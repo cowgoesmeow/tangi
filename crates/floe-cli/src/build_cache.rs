@@ -596,6 +596,10 @@ impl Standalone {
         if !self.complete {
             return;
         }
+        // Shared imports must not repeat ancestor inspection and canonicalization
+        // for every sibling. This memo is local to this validated input snapshot.
+        let mut inspection = publish::Inspection::default();
+        let mut selected_paths = BTreeMap::new();
         for (index, input) in inputs.iter().enumerate() {
             use floe_core::parser::{Parser, ast::ItemKind};
             let Ok(program) = Parser::parse(&input.source) else {
@@ -636,18 +640,20 @@ impl Standalone {
                     }
                 });
                 let path = parent.join(source);
-                let selected = |path: &Path| {
+                let mut selected = |path: &Path| {
+                    if let Some(selected) = selected_paths.get(path) {
+                        return *selected;
+                    }
                     // Normalize parent-relative edges only after rejecting
                     // symlinks: lexical `..` must not hide a different target.
-                    let Ok(()) = publish::inspect(path) else {
-                        return false;
-                    };
-                    let Ok(path) = path.canonicalize() else {
-                        return false;
-                    };
-                    self.modules
-                        .binary_search_by(|module| module.path.cmp(&path))
-                        .is_ok()
+                    let selected = inspection.inspect(path).is_ok()
+                        && path.canonicalize().is_ok_and(|canonical| {
+                            self.modules
+                                .binary_search_by(|module| module.path.cmp(&canonical))
+                                .is_ok()
+                        });
+                    selected_paths.insert(path.to_owned(), selected);
+                    selected
                 };
                 if !direct
                     || !descendant
@@ -772,6 +778,40 @@ mod tests {
             implicit: false,
             prefix: PathBuf::new(),
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shared_import_validation_rechecks_aliases_on_next_finish() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::write(root.join("package.json"), "{}").unwrap();
+        let sources = [
+            ("a.fl", "import { value } from \"./shared\"\nexport fn a(): number { value() }\n"),
+            ("b.fl", "import { value } from \"./shared\"\nexport fn b(): number { value() }\n"),
+            ("other.fl", "export fn value(): number { 2 }\n"),
+            ("shared.fl", "export fn value(): number { 1 }\n"),
+        ];
+        let files: Vec<_> = sources.iter().map(|(name, source)| {
+            let path = root.join(name);
+            fs::write(&path, source).unwrap();
+            path
+        }).collect();
+        let compiler = floe_core::build::PackageCompiler::new(root.clone());
+        let inputs: Vec<_> = files.iter().zip(sources).map(|(path, (_, source))| {
+            let input = compiler.compile_file(path, source.to_owned());
+            assert!(!input.has_errors());
+            input
+        }).collect();
+        let mut cache = Standalone::new(&project(&root), &files).unwrap();
+        cache.finish(&inputs, true);
+        assert!(cache.complete());
+        // Even a symlink to another selected module must not become eligible
+        // through a memoized success from the previous validation.
+        fs::remove_file(root.join("shared.fl")).unwrap();
+        std::os::unix::fs::symlink(root.join("other.fl"), root.join("shared.fl")).unwrap();
+        cache.finish(&inputs, true);
+        assert!(!cache.complete());
     }
 
     #[test]

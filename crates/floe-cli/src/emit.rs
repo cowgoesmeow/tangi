@@ -478,6 +478,7 @@ fn source_graph<'a>(
     let mut visited = BTreeSet::new();
     let mut edges = BTreeMap::new();
     let mut rewrite_maps = BTreeMap::new();
+    let mut resolutions = DeploymentRequests::default();
     for input in inputs {
         let source = input.path.canonicalize()?;
         let path = source_relative_to_cwd(&source, cwd)?.with_extension(if input.has_jsx {
@@ -538,7 +539,7 @@ fn source_graph<'a>(
                 code,
                 requests,
                 |name| {
-                    let target = deployment_target(&file, name, &mut targets)?;
+                    let target = resolutions.resolve(&file, name, &mut targets)?;
                     validate_deployment_request(&file, target.as_deref().unwrap_or(name), &root)?;
                     Ok(target)
                 },
@@ -1489,6 +1490,43 @@ fn js_request(base: &Path, source: &Path, stem: &str, suffix: &str) -> Result<St
     }
 }
 
+// Sibling modules commonly share a request (the scale fixture has 999 edges
+// to file-0). Resolve each directory/request pair once per graph, including
+// all ambiguity and alias checks. Never retain these results across builds.
+#[derive(Default)]
+struct DeploymentRequests {
+    directories: BTreeMap<PathBuf, BTreeMap<String, (Option<String>, BTreeSet<PathBuf>)>>,
+}
+
+impl DeploymentRequests {
+    fn resolve(
+        &mut self,
+        file: &Path,
+        name: &str,
+        pending: &mut BTreeSet<PathBuf>,
+    ) -> Result<Option<String>> {
+        // Declaration companions have different .cjs resolution semantics.
+        if (!name.starts_with("./") && !name.starts_with("../"))
+            || file.to_string_lossy().ends_with(".d.cts")
+        {
+            return deployment_target(file, name, pending);
+        }
+        let directory = file.parent().context("missing module directory")?;
+        if let Some((request, targets)) = self.directories.get(directory).and_then(|r| r.get(name)) {
+            pending.extend(targets.iter().cloned());
+            return Ok(request.clone());
+        }
+        let mut targets = BTreeSet::new();
+        let request = deployment_target(file, name, &mut targets)?;
+        pending.extend(targets.iter().cloned());
+        self.directories
+            .entry(directory.to_owned())
+            .or_default()
+            .insert(name.to_owned(), (request.clone(), targets));
+        Ok(request)
+    }
+}
+
 pub(super) fn deployment_target(
     file: &Path,
     name: &str,
@@ -1726,6 +1764,88 @@ mod commonjs_dependency_tests {
 #[cfg(test)]
 mod selection_tests {
     use super::*;
+    #[test]
+    fn shared_deployment_requests_preserve_edges_and_directory_boundaries() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let sibling = root.join("nested");
+        std::fs::create_dir(&sibling).unwrap();
+        for directory in [&root, &sibling] {
+            std::fs::write(directory.join("shared.fl"), "export const value = 1").unwrap();
+        }
+        let mut requests = DeploymentRequests::default();
+        for (file, target) in [
+            (root.join("first.fl"), root.join("shared.fl")),
+            (root.join("second.fl"), root.join("shared.fl")),
+            (sibling.join("third.fl"), sibling.join("shared.fl")),
+        ] {
+            let mut pending = BTreeSet::new();
+            assert_eq!(
+                requests.resolve(&file, "./shared", &mut pending).unwrap(),
+                Some("./shared.js".to_owned())
+            );
+            assert_eq!(pending, BTreeSet::from([target]));
+        }
+        // A new build must recheck all candidates, not reuse an old success.
+        std::fs::write(root.join("shared.ts"), "export const value = 2").unwrap();
+        let error = DeploymentRequests::default()
+            .resolve(&root.join("first.fl"), "./shared", &mut BTreeSet::new())
+            .unwrap_err();
+        assert!(error.to_string().contains("ambiguous relative module"));
+    }
+
+    #[test]
+    fn declaration_companions_do_not_reuse_runtime_resolution() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::write(root.join("shared.cjs"), "exports.value = 1").unwrap();
+        std::fs::write(root.join("shared.d.cts"), "export declare const value: number").unwrap();
+        let mut requests = DeploymentRequests::default();
+        for (file, target) in [
+            ("first.ts", "shared.cjs"),
+            ("second.d.cts", "shared.d.cts"),
+        ] {
+            let mut pending = BTreeSet::new();
+            assert_eq!(
+                requests.resolve(&root.join(file), "./shared.cjs", &mut pending).unwrap(),
+                None
+            );
+            assert_eq!(pending, BTreeSet::from([root.join(target)]));
+        }
+    }
+
+    #[test]
+    #[ignore = "small shared-import profiling; run explicitly with --nocapture"]
+    fn profile_shared_deployment_requests() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("file-0.fl"), "export fn step(x: number): number { x }").unwrap();
+        // Same directory and shared-import shape as performance-scale.ts, but
+        // bounded to 64 consumers for a focused resolver measurement.
+        let files: Vec<_> = (1..=64).map(|n| root.join(format!("file-{n}.fl"))).collect();
+        let expected = BTreeSet::from([root.join("file-0.fl").canonicalize().unwrap()]);
+        let baseline = std::time::Instant::now();
+        for _ in 0..20 {
+            for file in &files {
+                let mut actual = BTreeSet::new();
+                let result = deployment_target(file, "./file-0", &mut actual).unwrap();
+                assert_eq!(actual, expected);
+                assert_eq!(result.as_deref(), Some("./file-0.js"));
+            }
+        }
+        let baseline = baseline.elapsed();
+        let optimized = std::time::Instant::now();
+        for _ in 0..20 {
+            let mut requests = DeploymentRequests::default();
+            for file in &files {
+                let mut actual = BTreeSet::new();
+                let result = requests.resolve(file, "./file-0", &mut actual).unwrap();
+                assert_eq!(actual, expected);
+                assert_eq!(result.as_deref(), Some("./file-0.js"));
+            }
+        }
+        eprintln!("64 shared imports x20: uncached {baseline:?}; graph-local {:?}", optimized.elapsed());
+    }
 
     #[test]
     fn borrowed_emission_matches_owned_and_retains_unchanged_sources() {
