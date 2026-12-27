@@ -518,8 +518,12 @@ impl Standalone {
                 .then_some(files)
         };
         if self.modules.iter().all(|module| !module.changed) {
-            let Ok(source) = project.source.canonicalize() else { return };
-            let Ok(scope) = crate::source_relative_to_cwd(&source, &project.root) else { return };
+            let Ok(source) = project.source.canonicalize() else {
+                return;
+            };
+            let Ok(scope) = crate::source_relative_to_cwd(&source, &project.root) else {
+                return;
+            };
             match publish::cached_scope(&project.output, scope, &project.prefix, verified) {
                 Ok(Some(publish::CachedScope::Current)) => self.complete = true,
                 Ok(Some(publish::CachedScope::Republish(files))) => {
@@ -542,7 +546,11 @@ impl Standalone {
         self.complete && self.modules.iter().all(|module| !module.changed)
     }
 
-    pub fn republish_if_needed(&self, project: &Project, skipped: &[PathBuf]) -> anyhow::Result<()> {
+    pub fn republish_if_needed(
+        &self,
+        project: &Project,
+        skipped: &[PathBuf],
+    ) -> anyhow::Result<()> {
         if let Some(files) = &self.artifacts {
             let source = project.source.canonicalize()?;
             let scope = crate::source_relative_to_cwd(&source, &project.root)?;
@@ -787,22 +795,35 @@ mod tests {
         let root = dir.path().canonicalize().unwrap();
         fs::write(root.join("package.json"), "{}").unwrap();
         let sources = [
-            ("a.fl", "import { value } from \"./shared\"\nexport fn a(): number { value() }\n"),
-            ("b.fl", "import { value } from \"./shared\"\nexport fn b(): number { value() }\n"),
+            (
+                "a.fl",
+                "import { value } from \"./shared\"\nexport fn a(): number { value() }\n",
+            ),
+            (
+                "b.fl",
+                "import { value } from \"./shared\"\nexport fn b(): number { value() }\n",
+            ),
             ("other.fl", "export fn value(): number { 2 }\n"),
             ("shared.fl", "export fn value(): number { 1 }\n"),
         ];
-        let files: Vec<_> = sources.iter().map(|(name, source)| {
-            let path = root.join(name);
-            fs::write(&path, source).unwrap();
-            path
-        }).collect();
+        let files: Vec<_> = sources
+            .iter()
+            .map(|(name, source)| {
+                let path = root.join(name);
+                fs::write(&path, source).unwrap();
+                path
+            })
+            .collect();
         let compiler = floe_core::build::PackageCompiler::new(root.clone());
-        let inputs: Vec<_> = files.iter().zip(sources).map(|(path, (_, source))| {
-            let input = compiler.compile_file(path, source.to_owned());
-            assert!(!input.has_errors());
-            input
-        }).collect();
+        let inputs: Vec<_> = files
+            .iter()
+            .zip(sources)
+            .map(|(path, (_, source))| {
+                let input = compiler.compile_file(path, source.to_owned());
+                assert!(!input.has_errors());
+                input
+            })
+            .collect();
         let mut cache = Standalone::new(&project(&root), &files).unwrap();
         cache.finish(&inputs, true);
         assert!(cache.complete());
@@ -863,8 +884,14 @@ mod tests {
         cache.finish(&[input], true);
         assert!(cache.complete());
         let outputs = BTreeMap::from([
-            (PathBuf::from("value.ts"), "export const value = 1;".to_owned()),
-            (PathBuf::from("value.d.fl.ts"), "export declare const value: number;".to_owned()),
+            (
+                PathBuf::from("value.ts"),
+                "export const value = 1;".to_owned(),
+            ),
+            (
+                PathBuf::from("value.d.fl.ts"),
+                "export declare const value: number;".to_owned(),
+            ),
         ]);
         publish::publish(&project.output, Path::new(""), &outputs).unwrap();
         cache.fingerprint_outputs(&outputs);
@@ -875,7 +902,11 @@ mod tests {
         fs::write(&path, source).unwrap();
         fs::write(project.output.join("value.ts"), "tampered").unwrap();
         assert!(!Standalone::new(&project, &files).unwrap().unchanged());
-        fs::write(project.output.join("value.ts"), &outputs[Path::new("value.ts")]).unwrap();
+        fs::write(
+            project.output.join("value.ts"),
+            &outputs[Path::new("value.ts")],
+        )
+        .unwrap();
         assert!(Standalone::new(&project, &files).unwrap().unchanged());
         let owned = project.output.join("value.ts");
         fs::remove_file(&owned).unwrap();
@@ -907,7 +938,11 @@ mod tests {
         let baseline = std::time::Instant::now();
         for _ in 0..100 {
             for directory in &directories {
-                assert!(floe_core::environment::Config::load(directory).unwrap().is_none());
+                assert!(
+                    floe_core::environment::Config::load(directory)
+                        .unwrap()
+                        .is_none()
+                );
             }
         }
         let baseline = baseline.elapsed();
@@ -918,6 +953,9 @@ mod tests {
                 fingerprint_configuration(directory, &mut checked).unwrap();
             }
         }
-        eprintln!("24 small directories x100: original config discovery {baseline:?}; memoized discovery {:?}", optimized.elapsed());
+        eprintln!(
+            "24 small directories x100: original config discovery {baseline:?}; memoized discovery {:?}",
+            optimized.elapsed()
+        );
     }
 }

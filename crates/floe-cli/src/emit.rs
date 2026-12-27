@@ -1171,39 +1171,7 @@ fn artifacts_with_selection<'cache>(
                 let mut body = relocate_inline_map(code, &location)?;
                 let mut declaration = declaration;
                 if !prefix.as_os_str().is_empty() {
-                    // A stripped source tree no longer overlays handwritten modules
-                    // via rootDirs. Keep Floe siblings together, but point both
-                    // generated files at the original adapter, not an output namesake.
-                    let rebase = |name: &str| {
-                        let mut targets = BTreeSet::new();
-                        deployment_target(original, name, &mut targets)?;
-                        let Some(target) = targets.first() else {
-                            return Ok(None);
-                        };
-                        if target.extension().is_some_and(|ext| ext == "fl") {
-                            validate_deployment_request(original, name, &cwd.join(prefix))?;
-                            return Ok(None);
-                        }
-                        let request = match target.extension().and_then(|ext| ext.to_str()) {
-                            Some("ts" | "tsx") if name.ends_with(".js") => {
-                                target.with_extension("js")
-                            }
-                            Some("ts" | "tsx")
-                                if !name.ends_with(".ts") && !name.ends_with(".tsx") =>
-                            {
-                                target.with_extension("")
-                            }
-                            _ => target.clone(),
-                        };
-                        relative_request(location.parent, &request).map(Some)
-                    };
-                    rewrite(path, &mut body, Requests::All, rebase)?;
-                    rewrite(
-                        &path.with_extension("d.ts"),
-                        &mut declaration,
-                        Requests::All,
-                        rebase,
-                    )?;
+                    rebase_adapters(path, &location, prefix, &mut body, &mut declaration)?;
                 }
                 outputs.insert(path.with_extension("d.fl.ts"), declaration);
                 outputs.insert(path.to_owned(), body);
@@ -1529,12 +1497,51 @@ fn js_request(base: &Path, source: &Path, stem: &str, suffix: &str) -> Result<St
     }
 }
 
+// Stripping the source prefix breaks the usual rootDirs overlay. Keep Floe
+// siblings together but point both outputs at the original handwritten adapter.
+fn rebase_adapters(
+    path: &Path,
+    location: &SourceMapLocation<'_>,
+    prefix: &Path,
+    body: &mut String,
+    declaration: &mut String,
+) -> Result<()> {
+    let rebase = |name: &str| {
+        let mut targets = BTreeSet::new();
+        deployment_target(location.module, name, &mut targets)?;
+        let Some(target) = targets.first() else {
+            return Ok(None);
+        };
+        if target.extension().is_some_and(|ext| ext == "fl") {
+            validate_deployment_request(location.module, name, &location.package.join(prefix))?;
+            return Ok(None);
+        }
+        let request = match target.extension().and_then(|ext| ext.to_str()) {
+            Some("ts" | "tsx") if name.ends_with(".js") => target.with_extension("js"),
+            Some("ts" | "tsx") if !name.ends_with(".ts") && !name.ends_with(".tsx") => {
+                target.with_extension("")
+            }
+            _ => return relative_request(location.parent, target).map(Some),
+        };
+        relative_request(location.parent, &request).map(Some)
+    };
+    rewrite(path, body, Requests::All, rebase)?;
+    rewrite(
+        &path.with_extension("d.ts"),
+        declaration,
+        Requests::All,
+        rebase,
+    )
+}
+
 // Sibling modules commonly share a request (the scale fixture has 999 edges
 // to file-0). Resolve each directory/request pair once per graph, including
 // all ambiguity and alias checks. Never retain these results across builds.
+type DirectoryRequests = BTreeMap<String, (Option<String>, BTreeSet<PathBuf>)>;
+
 #[derive(Default)]
 struct DeploymentRequests {
-    directories: BTreeMap<PathBuf, BTreeMap<String, (Option<String>, BTreeSet<PathBuf>)>>,
+    directories: BTreeMap<PathBuf, DirectoryRequests>,
 }
 
 impl DeploymentRequests {

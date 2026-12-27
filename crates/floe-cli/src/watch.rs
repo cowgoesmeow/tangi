@@ -7,9 +7,9 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use notify::{RecursiveMode, Watcher};
 
-use crate::{Project, cmd_check, find_project_dir, publish, source_relative_to_cwd};
 #[cfg(test)]
 use crate::cmd_build;
+use crate::{Project, cmd_check, find_project_dir, publish, source_relative_to_cwd};
 
 // Emission owns the code strings. Retain diagnostic source only when warnings
 // need replaying; dependency membership lives separately in the revision graph.
@@ -629,7 +629,12 @@ fn rebuild(
         } else {
             // Only a scope observed at startup may be pruned.
             publish::publish_excluding_tracked(
-                output, scope, &Default::default(), &[], &settings.prefix, generated,
+                output,
+                scope,
+                &Default::default(),
+                &[],
+                &settings.prefix,
+                generated,
             )
         };
         ("build", result)
@@ -781,7 +786,10 @@ mod tests {
             save(&mut revision, &root, &old);
             save(&mut revision, &consumer, &root);
             save(&mut revision, &root, &new);
-            assert_eq!(revision.affected([old.clone()]), BTreeSet::from([old.clone()]));
+            assert_eq!(
+                revision.affected([old.clone()]),
+                BTreeSet::from([old.clone()])
+            );
             assert_eq!(
                 revision.affected([new.clone()]),
                 BTreeSet::from([new.clone(), root.clone(), consumer.clone()])
@@ -789,7 +797,10 @@ mod tests {
             // Removing a root must drop its outgoing edges but preserve incoming
             // edges: a surviving consumer still depends on the missing root.
             revision.retain_modules(|file, _| file != &root);
-            assert_eq!(revision.affected([new.clone()]), BTreeSet::from([new.clone()]));
+            assert_eq!(
+                revision.affected([new.clone()]),
+                BTreeSet::from([new.clone()])
+            );
             assert_eq!(
                 revision.affected([root.clone()]),
                 BTreeSet::from([root.clone(), consumer.clone()])
@@ -826,11 +837,7 @@ mod tests {
             std::fs::create_dir_all(leaf.parent().unwrap()).unwrap();
             std::fs::write(&leaf, "export const value = 1;").unwrap();
             let save = |revision: &mut Revision, file: &PathBuf, paths, complete| {
-                revision.save_dependencies(
-                    file.clone(),
-                    Dependencies { paths, complete },
-                    None,
-                );
+                revision.save_dependencies(file.clone(), Dependencies { paths, complete }, None);
             };
             // Scale independent packages without wall-clock assertions:
             // all of these cached roots used to be discarded on every save.
@@ -845,7 +852,11 @@ mod tests {
                 (&cycle, BTreeSet::from([leaf.clone()]), true),
                 (&consumer, BTreeSet::from([cycle.clone()]), true),
                 (&uncertain, BTreeSet::new(), false),
-                (&uncertain_consumer, BTreeSet::from([uncertain.clone()]), true),
+                (
+                    &uncertain_consumer,
+                    BTreeSet::from([uncertain.clone()]),
+                    true,
+                ),
                 (&unrelated, BTreeSet::new(), true),
             ] {
                 save(&mut revision, file, dependencies, complete);
@@ -864,7 +875,12 @@ mod tests {
             save(&mut revision, &uncertain, BTreeSet::new(), true);
             save(&mut revision, &leaf, BTreeSet::from([cycle.clone()]), true);
             save(&mut revision, &cycle, BTreeSet::from([leaf.clone()]), true);
-            save(&mut revision, &consumer, BTreeSet::from([cycle.clone()]), true);
+            save(
+                &mut revision,
+                &consumer,
+                BTreeSet::from([cycle.clone()]),
+                true,
+            );
             // A deleted dependency must still invalidate the whole cycle and
             // its consumer; independent packages remain reusable.
             std::fs::remove_file(&leaf).unwrap();
@@ -881,10 +897,19 @@ mod tests {
             std::fs::write(&leaf, "export const value = 2;").unwrap();
             save(&mut revision, &leaf, BTreeSet::from([cycle.clone()]), true);
             save(&mut revision, &cycle, BTreeSet::from([leaf.clone()]), true);
-            save(&mut revision, &consumer, BTreeSet::from([cycle.clone()]), true);
+            save(
+                &mut revision,
+                &consumer,
+                BTreeSet::from([cycle.clone()]),
+                true,
+            );
             assert!(revision.fresh(&consumer).is_some());
             assert!(revision.fresh(&unrelated).is_some());
-            assert!(independent.iter().all(|file| revision.fresh(file).is_some()));
+            assert!(
+                independent
+                    .iter()
+                    .all(|file| revision.fresh(file).is_some())
+            );
         }
     }
 
