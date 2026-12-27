@@ -137,13 +137,13 @@ fn convert_payload(parts: &[TsType], value: &str, outbound: bool) -> String {
 pub(super) fn convert(t: &TsType, value: &str, outbound: bool) -> String {
     match t {
         TsType::Union(parts) if t.is_nullable() => {
-            let inner = convert_payload(parts, value, outbound);
+            let inner = convert_payload(parts, "$nullable", outbound);
             let absent = if outbound && !parts.iter().any(|t| matches!(t, TsType::Undefined)) {
                 "null"
             } else {
                 "undefined"
             };
-            format!("({value} == null ? {absent} : {inner})")
+            format!("(($nullable: {}) => $nullable == null ? {absent} : {inner})({value})", ty(t, outbound))
         }
         TsType::Array(inner) | TsType::Rest(inner) => {
             let converted = convert(inner, "$item", outbound);
@@ -185,12 +185,13 @@ pub(super) fn convert(t: &TsType, value: &str, outbound: bool) -> String {
                 return value.into();
             }
             format!(
-                "({{ {} }})",
+                "(($object: {}) => ({{ {} }}))({value})",
+                ty(t, outbound),
                 fields
                     .iter()
                     .map(|f| {
                         let key = serde_json::Value::from(f.name.as_str());
-                        let field = format!("{value}[{key}]");
+                        let field = format!("$object[{key}]");
                         if !f.optional {
                             return format!("[{key}]: {}", convert(&f.ty, &field, outbound));
                         }
@@ -222,6 +223,10 @@ pub(super) fn convert(t: &TsType, value: &str, outbound: bool) -> String {
 #[cfg(all(test, feature = "native"))]
 #[path = "abi_tuple_tests.rs"]
 mod tuple_tests;
+
+#[cfg(all(test, feature = "native"))]
+#[path = "abi_required_tests.rs"]
+mod required_tests;
 
 #[cfg(all(test, feature = "native"))]
 mod tests {
