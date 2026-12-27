@@ -12,7 +12,10 @@ mod resolution;
 mod stdlib_hover;
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    include!("tests.rs");
+    include!("overlay_close_tests.rs");
+}
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -1368,6 +1371,12 @@ impl FloeLsp {
         let mut inputs = self.inputs.lock().await;
         let mut dependents = inputs.dependency_rechecks.remove(uri).unwrap_or_default();
         dependents.extend(self.dependents_of(uri).await);
+        // Closing an overlay changes importer inputs just like editing it.
+        // Install barriers before releasing the input gate, not when the
+        // asynchronous recheck eventually acquires a compiler slot.
+        for dependent in &dependents {
+            inputs.pending.entry(dependent.clone()).or_default();
+        }
         if let Some(ready) = inputs.pending.remove(uri) {
             ready.notify_waiters();
         }
