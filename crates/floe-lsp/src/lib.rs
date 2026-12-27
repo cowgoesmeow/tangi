@@ -16,6 +16,7 @@ mod tests {
     include!("tests.rs");
     include!("overlay_close_tests.rs");
     include!("pipe_lookup_tests.rs");
+    include!("memory_tests.rs");
 }
 
 use std::collections::{HashMap, HashSet};
@@ -306,6 +307,41 @@ impl Document {
             .filter(|member| member.receiver_span.end < offset && offset <= member.span.end)
             .min_by_key(|member| member.span.len())
     }
+}
+
+/// Primitive expression types carry no module identity or inference state.
+/// Share their allocations across snapshots; never intern compound types or
+/// type variables, whose identity and lifetime belong to their analysis.
+fn share_primitive_expression_types(program: &mut TypedProgram) {
+    static TYPES: std::sync::LazyLock<[Arc<Type>; 8]> = std::sync::LazyLock::new(|| {
+        [
+            Type::Number,
+            Type::String,
+            Type::Bool,
+            Type::Undefined,
+            Type::Unknown,
+            Type::Error,
+            Type::Unit,
+            Type::Never,
+        ]
+        .map(Arc::new)
+    });
+    floe_core::walk::walk_program_mut(program, &mut |expr| {
+        let index = match &*expr.ty {
+            Type::Number => 0,
+            Type::String => 1,
+            Type::Bool => 2,
+            Type::Undefined => 3,
+            Type::Unknown => 4,
+            Type::Error => 5,
+            Type::Unit => 6,
+            Type::Never => 7,
+            _ => return,
+        };
+        if !Arc::ptr_eq(&expr.ty, &TYPES[index]) {
+            expr.ty = TYPES[index].clone();
+        }
+    });
 }
 
 // ── LSP Protocol Constants ──────────────────────────────────────
@@ -826,6 +862,7 @@ impl FloeLsp {
         // overlap the next edit's checker. Release them before indexing.
         typed_program.resolution = Arc::default();
         floe_core::checker::mark_async_functions(&mut typed_program);
+        share_primitive_expression_types(&mut typed_program);
 
         let mut index = SymbolIndex::build(
             &typed_program,
