@@ -270,7 +270,11 @@ fn navigate(kind: &str, source: &Path, row: usize, column: usize) -> Result<Valu
         kind == "definition" || source.extension().is_some_and(|e| e == "fl"),
         "references and generated require a Floe declaration"
     );
-    let mut input = json!({"root":package,"source":source,"row":row,"column":column,"files":files,"kind":"requests"});
+    let mut artifacts = Vec::new();
+    for output in &outputs {
+        generated_files(output, &mut artifacts)?;
+    }
+    let mut input = json!({"root":package,"source":source,"row":row,"column":column,"files":files,"generatedFiles":artifacts,"kind":"requests"});
     let requests = invoke(&input)?;
     let mut resolutions = Vec::new();
     for request in requests.as_array().context("invalid module requests")? {
@@ -316,10 +320,6 @@ fn navigate(kind: &str, source: &Path, row: usize, column: usize) -> Result<Valu
     }
     // Validate build identity from source maps, not timestamps. The publication
     // manifest independently detects edits to generated implementations.
-    let mut artifacts = Vec::new();
-    for output in &outputs {
-        generated_files(output, &mut artifacts)?;
-    }
     let mut built = BTreeMap::<PathBuf, Vec<PathBuf>>::new();
     let mut generated_snapshot = BTreeMap::new();
     for artifact in artifacts {

@@ -10,6 +10,7 @@ catch (_) { throw new Error('Navigation requires Node.js and the project-local t
 const canonical = p => path.resolve(p);
 const files = new Map(input.files.map(f => [canonical(f.path), f.code]));
 const virtual = new Set(input.files.filter(f => f.floe).map(f => canonical(f.path)));
+const generated = new Set(input.generatedFiles.map(canonical));
 const defaults = { allowJs: true, jsx: ts.JsxEmit.Preserve, target: ts.ScriptTarget.Latest, module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext, noEmit: true };
 const configurations = new Map();
 function optionsFor(file) {
@@ -19,7 +20,8 @@ function optionsFor(file) {
     const read = ts.readConfigFile(config, ts.sys.readFile);
     if (read.error) throw new Error('Cannot read tsconfig for navigation');
     const parsed = ts.parseJsonConfigFileContent(read.config, ts.sys, path.dirname(config));
-    if (parsed.errors.length) throw new Error('Invalid tsconfig for navigation');
+    // Resolution options are useful even when disk globs cannot see virtual Floe inputs.
+    if (parsed.errors.some(error => error.code !== 18003)) throw new Error('Invalid tsconfig for navigation');
     configurations.set(config, { ...defaults, ...parsed.options, noEmit: true });
   }
   return configurations.get(config);
@@ -28,7 +30,9 @@ const options = optionsFor(input.source);
 const host = ts.createCompilerHost(options);
 const oldRead = host.readFile.bind(host), oldExists = host.fileExists.bind(host);
 host.readFile = p => files.get(canonical(p)) ?? oldRead(p);
-host.fileExists = p => files.has(canonical(p)) || oldExists(p);
+// Published Floe implementations must resolve through their virtual source modules,
+// not masquerade as native siblings via rootDirs or aliases.
+host.fileExists = p => !generated.has(canonical(p)) && (files.has(canonical(p)) || oldExists(p));
 const nativeResolution = (name, file) => ts.resolveModuleName(name, file, optionsFor(file), host).resolvedModule;
 if (input.kind === 'requests') {
   const requests = [];

@@ -346,3 +346,63 @@ fn navigation_uses_each_importers_nearest_config() {
         r["path"].as_str().unwrap().ends_with("src/app.tsx")
     }));
 }
+
+#[test]
+fn navigation_root_dirs_preserves_floe_identity_and_native_precedence() {
+    let temp = fixture();
+    let root = temp.path();
+    fs::write(
+        root.join("tsconfig.json"),
+        r#"{"compilerOptions":{"moduleResolution":"bundler","module":"esnext","rootDirs":["./src","./.floe/src"]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/app.tsx"),
+        "import { twice } from './math';\nexport const value = twice(2);\n",
+    )
+    .unwrap();
+    let definition = success(root, &["navigate", "definition", "src/app.tsx", "2", "22"]);
+    assert!(definition[0]["path"].as_str().unwrap().ends_with("src/math.fl"));
+    let references = success(root, &["navigate", "references", "src/math.fl", "1", "11"]);
+    assert!(references.as_array().unwrap().iter().any(|r| {
+        r["path"].as_str().unwrap().ends_with("src/app.tsx") && r["row"] == 2
+    }));
+    fs::write(
+        root.join("src/math.ts"),
+        "export const twice = (n: number) => n * 3;\n",
+    )
+    .unwrap();
+    let native = command(root, &["navigate", "definition", "src/app.tsx", "2", "22"]);
+    assert!(!native.status.success());
+    assert!(String::from_utf8_lossy(&native.stderr).contains("not an unambiguous Floe declaration"));
+}
+
+#[test]
+fn navigation_accepts_nested_configs_with_only_floe_inputs() {
+    let temp = fixture();
+    let root = temp.path();
+    fs::create_dir(root.join("src/nested")).unwrap();
+    fs::write(
+        root.join("src/nested/tsconfig.json"),
+        r#"{"compilerOptions":{"baseUrl":".","paths":{"@math":["../math.fl"]}},"include":["*.ts"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/nested/other.fl"),
+        "import { twice } from \"../math.fl\"\nexport fn quadruple(n: number): number { twice(twice(n)) }\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/app.tsx"),
+        "import { quadruple } from './nested/other.fl';\nexport const value = quadruple(2);\n",
+    )
+    .unwrap();
+    let build = command(root, &["build"]);
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    let definition = success(root, &["navigate", "definition", "src/app.tsx", "2", "22"]);
+    assert!(definition[0]["path"].as_str().unwrap().ends_with("src/nested/other.fl"));
+    let references = success(root, &["navigate", "references", "src/nested/other.fl", "2", "11"]);
+    assert!(references.as_array().unwrap().iter().any(|r| {
+        r["path"].as_str().unwrap().ends_with("src/app.tsx") && r["row"] == 2
+    }));
+}
