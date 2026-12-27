@@ -165,9 +165,6 @@ impl<'a> ForeignType<'a> {
             let Some((optional, is_rest)) = self.snapshot.parameter_modifiers(symbol)? else {
                 return self.project();
             };
-            if optional && !is_rest {
-                return self.project();
-            }
             let mut ty = self.snapshot.symbol_type(&symbol["reference"])?.project()?;
             if is_rest {
                 let TsType::Array(element) = ty else {
@@ -177,7 +174,7 @@ impl<'a> ForeignType<'a> {
             }
             inputs.push(FunctionParam {
                 ty,
-                optional: false,
+                optional: optional && !is_rest,
             });
         }
         let returned = self.snapshot.query(

@@ -989,11 +989,12 @@ fn callback_optional_and_rest_inputs_project_contextual_elements() {
         r#"{"compilerOptions":{"strict":true,"types":[]}}"#,
     )
     .unwrap();
-    fs::write(dir.path().join("sdk.d.ts"), "export function optional(cb: (value?: number) => number): number;\nexport function rest(cb: (...values: number[]) => number): number;").unwrap();
-    let source = r#"import trusted { optional, rest } from "./sdk"
+    fs::write(dir.path().join("sdk.d.ts"), "export function optional(cb: (value?: number) => number): number;\nexport function rest(cb: (...values: number[]) => number): number;\nexport function mixed(cb: (first?: number, ...others: number[]) => number): number;").unwrap();
+    let source = r#"import trusted { optional, rest, mixed } from "./sdk"
 export fn first() { optional((value) => 0) }
 export fn second() { rest((value) => value * 2) }
 export fn third() { rest((left, right) => left + right) }
+export fn fourth() { mixed((first, second, third) => second * 2 + third) }
 "#;
     let result = resolve(dir.path(), source);
     assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
@@ -1014,6 +1015,9 @@ export fn third() { rest((left, right) => left + right) }
         matches!(input("optional"), TsType::Union(parts) if parts.contains(&TsType::Undefined))
     );
     assert_eq!(input("rest"), TsType::Primitive("number".into()));
+    assert!(
+        matches!(input("mixed"), TsType::Union(parts) if parts.contains(&TsType::Undefined))
+    );
     let analysed = check(dir.path(), source);
     assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
     let bad = source.replace("(value) =>", "(value: string) =>");
