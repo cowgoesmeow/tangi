@@ -223,7 +223,7 @@ fn shorthand_sites(
                     field(key, value.span.start, value.span.end);
                 }
             }
-            ExprKind::Construct { args, .. } => {
+            ExprKind::Construct { args, .. } | ExprKind::Call { args, .. } => {
                 for arg in args {
                     if let Arg::Named { label, value } = arg {
                         let text = source.get(value.span.start..value.span.end).unwrap_or("");
@@ -613,20 +613,21 @@ mod tests {
     fn constructor_and_nested_pattern_shorthand_preserves_labels() {
         let source = concat!(
             "type Quote = { bags: number }\n",
+            "type Shipment = Packed { bags: number } | Empty\n",
             "const bags = 2\n",
             "const quote = Quote { bags }\n",
             "const explicit = Quote { bags: bags }\n",
             "const colon = Quote { bags: }\n",
-            "const count = match quote { Quote { bags } -> bags }\n",
+            "export fn count(x: Shipment) { match x { Packed { bags } -> bags, Empty -> 0 } }\n",
         );
         let program = floe_core::parser::Parser::new(source).parse_program().unwrap();
         let analysed = floe_core::analyse::analyse_parsed(
             program, floe_core::analyse::ModuleInputs::default(),
         );
         let sites = shorthand_sites(source, &analysed.program);
-        for (start, _) in source.match_indices("Quote { bags }") {
-            let offset = start + "Quote { ".len();
-            assert!(sites.contains(&(offset, offset + 4)));
+        for label in ["Quote { ", "Packed { "] {
+            let offset = source.find(&format!("{label}bags }}")).unwrap() + label.len();
+            assert!(sites.contains(&(offset, offset + 4)), "{offset}: {sites:?}");
         }
         let colon = source.find("bags: }").unwrap();
         assert!(sites.contains(&(colon, colon + 4)));
