@@ -99,33 +99,50 @@ pub(super) fn imported_type_context(
     resolved_imports: &HashMap<String, crate::resolve::ResolvedImports>,
 ) -> String {
     let mut source = String::new();
-    let mut names: HashSet<&str> = program.items.iter().filter_map(|item| {
-        if let ItemKind::TypeDecl(decl) = &item.kind { Some(decl.name.as_str()) } else { None }
-    }).collect();
-    let variants = unambiguous_variants(
-        resolved_imports.values().flat_map(|resolved| &resolved.type_decls),
-    );
-    let mut imports = HashSet::new();
-    for resolved in resolved_imports.values() {
-        for import in &resolved.npm_imports {
-            for spec in &import.specifiers {
+    for (index, item) in program.items.iter().enumerate() {
+        let ItemKind::Import(import) = &item.kind else { continue };
+        let Some(resolved) = resolved_imports.get(&import.source) else { continue };
+        // Each producer owns a lexical type scope. Never merge its private names
+        // or npm bindings into the consumer's module.
+        for (dependency, npm) in resolved.npm_imports.iter().enumerate() {
+            source.push_str(&format!(
+                "import * as $producer{index}dep{dependency} from {};\n",
+                serde_json::Value::from(npm.source.as_str()),
+            ));
+        }
+        source.push_str(&format!("namespace $producer{index} {{\n"));
+        for (dependency, npm) in resolved.npm_imports.iter().enumerate() {
+            for spec in &npm.specifiers {
                 let local = spec.alias.as_deref().unwrap_or(&spec.name);
-                if imports.insert(local) {
-                    source.push_str(&format!(
-                        "import {{ {} as {} }} from {};\n",
-                        spec.name, local, serde_json::Value::from(import.source.as_str()),
-                    ));
-                }
+                source.push_str(&format!(
+                    "import {local} = $producer{index}dep{dependency}.{};\n",
+                    spec.name,
+                ));
             }
         }
-        for decl in &resolved.type_decls {
+        let mut names = HashSet::new();
+        for decl in resolved.record_bindings.values().chain(&resolved.type_decls) {
             if names.insert(&decl.name) {
-                source.push_str(&type_decl_with_variants_to_ts(decl, &variants));
+                source.push_str("export ");
+                source.push_str(&type_decl_to_ts(decl));
                 source.push('\n');
             }
         }
+        source.push_str("}\n");
+        for spec in &import.specifiers {
+            let Some(decl) = resolved.record_bindings.get(&spec.name).or_else(||
+                resolved.type_decls.iter().rev().find(|decl| decl.exported && decl.name == spec.name)
+            ) else { continue };
+            let local = spec.alias.as_deref().unwrap_or(&spec.name);
+            let params = if decl.type_params.is_empty() { String::new() } else {
+                format!("<{}>", decl.type_params.join(", "))
+            };
+            source.push_str(&format!(
+                "type {local}{params} = $producer{index}.{}{params};\n",
+                decl.name,
+            ));
+        }
     }
-    source.push_str(&imported_record_aliases(program, resolved_imports));
     source
 }
 
