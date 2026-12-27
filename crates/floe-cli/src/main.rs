@@ -768,18 +768,7 @@ fn build_project(
     let mut standalone = (allow_standalone && inputs.is_none())
         .then(|| build_cache::Standalone::new(project, &files))
         .flatten();
-    if let Some(cache) = &mut standalone
-        && cache.unchanged()
-    {
-        let source = path.canonicalize()?;
-        let scope = source_relative_to_cwd(&source, &project.root)?;
-        publish::publish_excluding(
-            &project.output,
-            scope,
-            cache.take_artifacts(),
-            &skipped,
-            &project.prefix,
-        )?;
+    if standalone.as_ref().is_some_and(build_cache::Standalone::unchanged) {
         println!("\n{} file(s) compiled successfully", files.len());
         return Ok(());
     }

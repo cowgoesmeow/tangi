@@ -118,6 +118,12 @@ fn fingerprint(bytes: &[u8]) -> String {
 }
 
 fn read_manifest(root: &Path) -> Result<BTreeMap<PathBuf, Entry>> {
+    let result = load_manifest(root)?;
+    validate_owned_outputs(root, &result)?;
+    Ok(result)
+}
+
+fn load_manifest(root: &Path) -> Result<BTreeMap<PathBuf, Entry>> {
     let path = root.join(MANIFEST);
     inspect(&path)?;
     let bytes = match fs::read(&path) {
@@ -125,9 +131,7 @@ fn read_manifest(root: &Path) -> Result<BTreeMap<PathBuf, Entry>> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
         Err(error) => return Err(error.into()),
     };
-    let result = parse_manifest(&bytes)?;
-    validate_owned_outputs(root, &result)?;
-    Ok(result)
+    parse_manifest(&bytes)
 }
 
 fn parse_manifest(bytes: &[u8]) -> Result<BTreeMap<PathBuf, Entry>> {
@@ -278,27 +282,26 @@ fn in_scope(path: &Path, owner: &Path, scope: &Path) -> bool {
     path.starts_with(scope)
 }
 
-fn prepare_manifest<'a>(
-    root: &Path,
-    scope: &Path,
-    old: &'a BTreeMap<PathBuf, Entry>,
-    artifacts: &mut BTreeMap<PathBuf, String>,
-    skipped: &[PathBuf],
-    prefix: &Path,
-) -> Result<std::borrow::Cow<'a, BTreeMap<PathBuf, Entry>>> {
+fn emits_helpers(artifacts: &BTreeMap<PathBuf, String>) -> bool {
     // Deployment source modules include a source-map trailer; only the compiler's
     // complete embedded pair identifies helper emission. Persist that distinction
     // so a later partial build cannot take over another source scope's outputs.
-    let helpers = artifacts
+    artifacts
         .get(Path::new(crate::helpers::NAMES[0]))
         .is_some_and(|code| code == include_str!("helpers.js"))
         && artifacts
             .get(Path::new(crate::helpers::NAMES[1]))
-            .is_some_and(|code| code == include_str!("helpers.d.ts"));
-    // A complete unchanged scope has no stale paths or ownership transfers.
-    // Compare the ordered maps in lockstep instead of allocating another tree.
-    // Missing files still need staging even when the manifest digest matches.
-    if old.len() == artifacts.len()
+            .is_some_and(|code| code == include_str!("helpers.d.ts"))
+}
+
+fn matches_scope(
+    old: &BTreeMap<PathBuf, Entry>,
+    artifacts: &BTreeMap<PathBuf, String>,
+    scope: &Path,
+    prefix: &Path,
+) -> bool {
+    let helpers = emits_helpers(artifacts);
+    old.len() == artifacts.len()
         && old
             .iter()
             .zip(artifacts.iter())
@@ -312,12 +315,42 @@ fn prepare_manifest<'a>(
                                 .iter()
                                 .any(|name| path == Path::new(name)))
                     && entry.fingerprint == fingerprint(code.as_bytes())
-                    && root.join(path).exists()
             })
+}
+
+// A read-only hit requires the entire manifest. Any mismatch falls back to
+// the normal publisher, including its fresh checks before each mutation.
+pub(super) fn cached_scope_is_current(
+    root: &Path,
+    scope: &Path,
+    prefix: &Path,
+    load_verified: impl FnOnce() -> Option<BTreeMap<PathBuf, String>>,
+) -> Result<bool> {
+    relative(scope, true)?;
+    relative(prefix, true)?;
+    validate_output_root(root)?;
+    let _lock = publication_lock(root)?;
+    recover(root)?;
+    let old = load_manifest(root)?;
+    Ok(load_verified().is_some_and(|files| matches_scope(&old, &files, scope, prefix)))
+}
+
+fn prepare_manifest<'a>(
+    root: &Path,
+    scope: &Path,
+    old: &'a BTreeMap<PathBuf, Entry>,
+    artifacts: &mut BTreeMap<PathBuf, String>,
+    skipped: &[PathBuf],
+    prefix: &Path,
+) -> Result<std::borrow::Cow<'a, BTreeMap<PathBuf, Entry>>> {
+    // Even matching manifest entries can be missing on disk.
+    if matches_scope(old, artifacts, scope, prefix)
+        && artifacts.keys().all(|path| root.join(path).exists())
     {
         artifacts.clear();
         return Ok(std::borrow::Cow::Borrowed(old));
     }
+    let helpers = emits_helpers(artifacts);
     // An earlier explicit build may own a whole tree, including packages
     // that the current implicit build deliberately did not visit.
     let mut next: BTreeMap<_, _> = old
