@@ -70,7 +70,10 @@ local function verify()
   local tasks = {}
   vim.system = function(argv, opts, callback)
     tasks[#tasks + 1] = { argv, opts }
-    callback({ code = 0, stdout = 'finished', stderr = '' })
+    callback({ code = 1, stdout = 'human status output', stderr = vim.json.encode({
+      type = 'diagnostic', file = 'main.fl', line = 1, column = 7,
+      severity = 'Error', message = 'structured failure',
+    }) .. '\nnot a diagnostic' })
   end
   vim.cmd.FloeCheck()
   assert(#tasks == 0, 'CLI ignored unsaved project buffer')
@@ -79,6 +82,14 @@ local function verify()
   assert(#tasks == 3 and tasks[1][1][2] == 'check' and tasks[2][1][2] == 'build' and tasks[3][1][2] == 'test')
   assert(tasks[1][2].cwd == root and tasks[1][1][1] == '/custom/floe')
   vim.wait(100, function() return vim.fn.getqflist({ title = 0 }).title == 'Floe test' end)
+  local quickfix = vim.fn.getqflist()
+  assert(#quickfix == 1 and quickfix[1].lnum == 1 and quickfix[1].col == 7
+    and api.nvim_buf_get_name(quickfix[1].bufnr) == root .. '/main.fl'
+    and quickfix[1].text == 'structured failure', 'task failure is not navigable')
+  assert(tasks[1][1][3] == '--diagnostics-json', 'task parsed human diagnostics')
+  vim.cmd('cc')
+  assert(api.nvim_get_current_buf() == buf and api.nvim_win_get_cursor(0)[2] == 6,
+    'quickfix did not jump to the structured source column')
   api.nvim_set_current_buf(buf)
   local original_node, original_text = vim.treesitter.get_node, vim.treesitter.get_node_text
   local literal

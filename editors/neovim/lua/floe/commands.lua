@@ -68,11 +68,22 @@ local function run(buf, command, extra)
   end
   local argv = { vim.g.floe_executable or config.cmd[1], command }
   vim.list_extend(argv, extra or {})
+  argv[#argv + 1] = '--diagnostics-json'
   vim.system(argv, { cwd = root, text = true }, vim.schedule_wrap(function(result)
     local text = (result.stdout or '') .. (result.stderr or '')
-    vim.fn.setqflist({}, ' ', { title = 'Floe ' .. command, lines = vim.split(text, '\n'),
-      efm = '%f:%l:%c: %m,%f:%l: %m,%m' })
-    vim.cmd('copen')
+    local items = {}
+    for _, line in ipairs(vim.split(result.stderr or '', '\n')) do
+      local ok, diagnostic = pcall(vim.json.decode, line)
+      if ok and type(diagnostic) == 'table' and diagnostic.type == 'diagnostic' then
+        local path = diagnostic.file
+        if not path:match('^[/\\]') and not path:match('^%a:[/\\]') then path = root .. '/' .. path end
+        items[#items + 1] = { filename = path, lnum = diagnostic.line, col = diagnostic.column,
+          text = diagnostic.message, type = diagnostic.severity == 'Error' and 'E' or 'W' }
+      end
+    end
+    vim.fn.setqflist({}, ' ', { title = 'Floe ' .. command, items = items })
+    if #items > 0 then vim.cmd('copen')
+    elseif result.code ~= 0 then vim.notify(text, vim.log.levels.ERROR) end
     vim.notify('Floe ' .. command .. ' exited ' .. result.code,
       result.code == 0 and vim.log.levels.INFO or vim.log.levels.ERROR)
   end))

@@ -66,12 +66,60 @@ async function checkWorkspace(root) {
   }
   await doc.save();
 }
+async function checkTasks(root) {
+  const project = fs.mkdtempSync(path.join(root, 'tasks-'));
+  fs.writeFileSync(path.join(project, 'package.json'), '{}');
+  fs.mkdirSync(path.join(project, 'nested'));
+  fs.writeFileSync(path.join(project, 'nested/tsconfig.json'), '{}');
+  const uri = vscode.Uri.file(path.join(project, 'nested/main.fl'));
+  fs.writeFileSync(uri.fsPath, 'const broken: number = "wrong"\ntest "checked" { assert broken == 1 }\n');
+  const document = await vscode.workspace.openTextDocument(uri);
+  const editor = await vscode.window.showTextDocument(document);
+  for (const command of ['check', 'build', 'test']) {
+    await vscode.commands.executeCommand(`floe.${command}`);
+    const failures = vscode.languages.getDiagnostics(uri).filter(d => d.source === 'Floe tasks');
+    assert(failures.length > 0, `${command}: missing structured task diagnostics`);
+    assert.equal(failures[0].range.start.line, 0);
+    assert(failures[0].range.start.character > 0, `${command}: missing column`);
+  }
+  const replace = async text => {
+    const edit = new vscode.WorkspaceEdit();
+    edit.replace(uri, new vscode.Range(new vscode.Position(0, 0), document.positionAt(document.getText().length)), text);
+    assert(await vscode.workspace.applyEdit(edit));
+  };
+  await replace('test "selected \\u{1F680}" {\n  assert true\n}\ntest "selected \\u{1F680} sibling" { assert false }\n');
+  await document.save();
+  await vscode.window.showTextDocument(document);
+  editor.selection = new vscode.Selection(1, 3, 1, 3);
+  await vscode.commands.executeCommand('floe.testNearest');
+  assert.equal(vscode.languages.getDiagnostics(uri).filter(d => d.source === 'Floe tasks').length, 0,
+    'nearest ran a sibling test instead of the exact selected name');
+  await vscode.commands.executeCommand('floe.test');
+  const failure = vscode.languages.getDiagnostics(uri).find(d => d.source === 'Floe tasks');
+  assert(failure && failure.range.start.line === 3, 'runtime failure lost its source location');
+  await replace('export const saved: number = 42\n');
+  // A dirty buffer must not clear the previous task result or run the stale file.
+  await vscode.commands.executeCommand('floe.check');
+  assert(vscode.languages.getDiagnostics(uri).some(d => d.source === 'Floe tasks'),
+    'dirty buffer task ignored the unsaved-input guard');
+  await document.save();
+  await vscode.commands.executeCommand('floe.check');
+  assert.equal(vscode.languages.getDiagnostics(uri).filter(d => d.source === 'Floe tasks').length, 0);
+  await vscode.commands.executeCommand('floe.build');
+  assert(fs.existsSync(path.join(project, '.floe/nested/main.ts')),
+    'build used nested tsconfig or VS Code workspace root instead of package root');
+}
 exports.run = async function () {
   const extension = vscode.extensions.getExtension('cowgoesmoo.floe');
   assert(extension, 'Packaged extension installed');
   assert.equal(extension.packageJSON.version, process.env.FLOE_SMOKE_VERSION);
   assert(!extension.extensionPath.includes('driver'), 'Must test installed artifact');
   await extension.activate();
+  if (process.env.FLOE_SMOKE_TASKS_ONLY) {
+    await checkTasks(process.env.FLOE_SMOKE_PROJECT);
+    fs.writeFileSync(process.env.FLOE_SMOKE_RESULT, JSON.stringify({ tasks: true }));
+    return;
+  }
   const uri = vscode.Uri.file(path.join(process.env.FLOE_SMOKE_PROJECT, 'main.fl'));
   const document = await vscode.workspace.openTextDocument(uri);
   await vscode.window.showTextDocument(document);
@@ -114,5 +162,7 @@ exports.run = async function () {
   assert(await vscode.workspace.applyEdit(replacement));
   await until(() => vscode.languages.getDiagnostics(uri).some(d => d.severity === vscode.DiagnosticSeverity.Error && d.range.start.line >= 4), 'fresh diagnostics after restart');
   await checkWorkspace(process.env.FLOE_SMOKE_PROJECT);
+  if (extension.packageJSON.contributes.commands.some(command => command.command === 'floe.testNearest'))
+    await checkTasks(process.env.FLOE_SMOKE_PROJECT);
   fs.writeFileSync(process.env.FLOE_SMOKE_RESULT, JSON.stringify({ version: extension.packageJSON.version, language: document.languageId, diagnostics: true, completion: true, formatting: true, restart: true }));
 };

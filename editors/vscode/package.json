@@ -62,6 +62,10 @@
       }
     ],
     "commands": [
+      { "command": "floe.check", "title": "Floe: Check" },
+      { "command": "floe.build", "title": "Floe: Build" },
+      { "command": "floe.test", "title": "Floe: Test" },
+      { "command": "floe.testNearest", "title": "Floe: Test Nearest" },
       { "command": "floe.installCompiler", "title": "Floe: Install Compiler" },
       { "command": "floe.updateCompiler", "title": "Floe: Update Compiler" },
       { "command": "floe.selectCompiler", "title": "Floe: Select Compiler" },
