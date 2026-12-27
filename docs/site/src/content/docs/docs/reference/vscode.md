@@ -23,7 +23,7 @@ awk -v file="$vsix" '$2 == file { hash = $1; count++ }
   sha256sum --strict -c - && code --install-extension "./$vsix" --force
 ```
 
-The 0.31 VSIX (`cowgoesmoo.floe` version `0.32.1`) targets `0.32.0-privfloe.1`. Open a `.fl` file in a trusted folder to start discovery. The extension checks an explicit path, project mise pin, compatible `PATH` compiler and verified editor cache, in order. Install missing pins with `mise install`. In Restricted Mode only syntax highlighting and snippets are available. If you installed a 1.x preview, switch to the release channel and install 0.32.1 explicitly or use the `--force` command above.
+The 0.32 VSIX (`cowgoesmoo.floe` version `0.32.1`) targets `0.32.0-privfloe.1`. Open a `.fl` file in a trusted folder to start discovery. The extension checks an explicit path, project mise pin, compatible `PATH` compiler and verified editor cache, in order. Install missing pins with `mise install`. In Restricted Mode only syntax highlighting and snippets are available. If you installed a 1.x preview, switch to the release channel and install 0.32.1 explicitly or use the `--force` command above.
 
 When prompted, choose **Install compiler** to download a verified binary into editor storage on Linux x64 or ARM64 (glibc), or Windows x64. This requires `tar` and leaves your shell untouched. Click the Floe status bar item to inspect the compiler path and server state. Use **Floe: Select Compiler** for manual selection, or **Floe: Update Compiler** to refresh the managed compiler for this extension version.
 

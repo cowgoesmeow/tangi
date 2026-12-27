@@ -68,6 +68,12 @@ Next: [build a readings CLI](/tutorials/readings/), take the [language tour](/la
 
 ## Upgrade
 
+### Upgrade from 0.31
+
+Keep the previous mise pin and lockfile, then update the compiler and editor together. Run `floe check` before building. Numeric ranges require numbers: parse a textual input before matching it. Regenerate helpers and declarations and run your TypeScript checks. For libraries, run `floe doctor --package` to catch missing ESM values and unpublished dependency files.
+
+The new [sibling TypeScript layout](/projects/modules/#generate-a-sibling-tree-for-typescript) is optional. Before rolling back, remove `floe.rootDir` and pass the same path via `--root-dir` to 0.31. Restore your previous pin and lockfile and rebuild.
+
 ### Upgrade from 0.27 or a 1.0 preview
 
 The 1.0 previews have been retired. Replace any preview pin explicitly. If you installed a 1.x editor preview, [install the 0.32 extension](/projects/editor/) manually because its version is lower.
