@@ -25,6 +25,15 @@ From 0.16 the Linux gate uses `taskset` on the first two permitted CPUs (one if 
 
 A median increase above 20% fails. Timings with at least 20 samples also fail when p95 rises by **both** more than 50% and more than 1 ms. Investigate failures using the reported baseline and candidate values; do not compare debug and optimized binaries.
 
+From 0.31, run the scale gate separately on the same host. Calibrate with the previous release against itself **before** measuring the candidate. Keep the report fixed throughout investigation and retain both sets of raw observations.
+
+```sh
+bun run qualify:performance calibrate PREVIOUS controls.json > control-observations.json
+bun run qualify:performance compare PREVIOUS CANDIDATE controls.json > qualification.json
+```
+
+Six alternating pairs cover the first and repeat builds of 1,000 files, a shared dependency watch edit, editor latency and peak RSS with many open documents and dependency churn, and eight generated workloads plus bundle size. Each workload uses the median candidate/control ratio. Its limit is the largest symmetric variation in the control pairs, capped at 1.20. Missing observations or an obsolete calibration fail the run. Schema 2 uses 15 rounds of 32,768 calls per generated workload.
+
 ## 0.30 qualification
 
 Compared published `0.29.0-privfloe.1` with `0.30.0-privfloe.1` from `4b4ec476f4df` on Linux x64 (Bun 1.4.5, Node 26.15.1). Candidate executable SHA-256: `0d280177f02f57a43ee086d428fe9f75d6c81660d351bccad0fca1fbb625320d`.
