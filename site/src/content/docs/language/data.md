@@ -73,6 +73,36 @@ export function batch(): [Array<number>, number] {
 
 `readings()` returns `[1, 2]`; `batch()` returns `[[1, 2], 3]`. Floe uses parentheses for tuple syntax, while TypeScript uses square brackets for both tuples and arrays. Both representations become JavaScript arrays; the distinction is in their static types. Commas nested inside records, matches or JSX text likewise do not create an outer Floe tuple.
 
+## Infer a reducer's accumulator
+
+The store example computes regular and discounted cart totals in one pass. A
+tuple seed supplies both accumulator types, even though it follows the callback:
+
+```floe title="cart.fl"
+type CartItem = { price: number, discountedPrice: number, quantity: number }
+
+export fn totals(items: Array<CartItem>): (number, number) {
+    items |> Array.reduce((acc, item) => (
+        acc[0] + item.price * item.quantity,
+        acc[1] + item.discountedPrice * item.quantity,
+    ), (0, 0))
+}
+```
+
+Previously the piped form required `(acc: (number, number), item: CartItem) => ...`
+to avoid “cannot infer a parameter type from bracket access”, while
+`Array.reduce(items, callback, (0, 0))` inferred those types. Both forms, the
+type-directed `items |> reduce(...)` form and an explicit `_` pipe hole now use the
+seed before checking the callback. Existing annotations remain valid; a callback
+returning a different shape or accessing an out-of-bounds tuple index is still an
+error. This changes inference, not syntax or runtime evaluation order.
+
+For `[{ price: 12, discountedPrice: 10, quantity: 2 }]`, `totals` returns `[24, 20]`;
+an empty cart returns `[0, 0]`. Generated TypeScript preserves the readonly tuple
+result instead of widening it to `number[]`; TypeScript consumers must not rely
+on that accidental widening to mutate a Floe tuple. Inputs without a known
+collection or seed shape can still need annotations.
+
 ## Pipe a record
 
 `.name` in `map(.name)` means each item. `_.name` means the pipe input itself.

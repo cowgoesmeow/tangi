@@ -62,16 +62,13 @@ export for Array<CartItem> {
     }
 
     fn totals(self): (number, number, number) {
-        const subtotal = self
+        const (subtotal, discounted) = self
             |> Array.reduce(
-            (acc: number, item: CartItem) => acc + item.product.price * item.quantity,
-            0,
-        )
-
-        const discounted = self
-            |> Array.reduce(
-            (acc: number, item: CartItem) => acc + (item.product |> effectivePrice) * item.quantity,
-            0,
+            (acc, item) => (
+                acc[0] + item.product.price * item.quantity,
+                acc[1] + (item.product |> effectivePrice) * item.quantity,
+            ),
+            (0, 0),
         )
 
         (subtotal, subtotal - discounted, discounted)

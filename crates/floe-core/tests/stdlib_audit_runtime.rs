@@ -91,6 +91,156 @@ function assert(value: boolean): void { if (!value) throw Error("assertion faile
 }
 
 #[test]
+fn cart_reducers_infer_accumulators_from_the_seed_in_every_call_form() {
+    strict_run(
+        r#"
+type CartItem = { price: number, quantity: number }
+type Totals = { subtotal: number, count: number }
+export fn piped(items: Array<CartItem>) {
+    items |> Array.reduce((acc, item) => Totals {
+        subtotal: acc.subtotal + item.price * item.quantity,
+        count: acc.count + item.quantity,
+    }, Totals { subtotal: 0, count: 0 })
+}
+export fn bare(items: Array<CartItem>) {
+    items |> reduce((acc, item) => Totals {
+        subtotal: acc.subtotal + item.price * item.quantity,
+        count: acc.count + item.quantity,
+    }, Totals { subtotal: 0, count: 0 })
+}
+export fn direct(items: Array<CartItem>) {
+    Array.reduce(items, (acc, item) => Totals {
+        subtotal: acc.subtotal + item.price * item.quantity,
+        count: acc.count + item.quantity,
+    }, Totals { subtotal: 0, count: 0 })
+}
+export fn hole(items: Array<CartItem>) {
+    items |> Array.reduce(_, (acc, item) => Totals {
+        subtotal: acc.subtotal + item.price * item.quantity,
+        count: acc.count + item.quantity,
+    }, Totals { subtotal: 0, count: 0 })
+}
+export fn tupled(items: Array<CartItem>) {
+    items |> Array.reduce((acc, item) => (
+        acc[0] + item.price * item.quantity,
+        acc[1] + item.quantity,
+    ), (0, 0))
+}
+export fn tupleBare(items: Array<CartItem>) {
+    items |> reduce((acc, item) => (
+        acc[0] + item.price * item.quantity,
+        acc[1] + item.quantity,
+    ), (0, 0))
+}
+export fn tupleDirect(items: Array<CartItem>) {
+    Array.reduce(items, (acc, item) => (
+        acc[0] + item.price * item.quantity,
+        acc[1] + item.quantity,
+    ), (0, 0))
+}
+export fn tupleHole(items: Array<CartItem>) {
+    items |> Array.reduce(_, (acc, item) => (
+        acc[0] + item.price * item.quantity,
+        acc[1] + item.quantity,
+    ), (0, 0))
+}
+export fn annotated(items: Array<CartItem>) {
+    items |> Array.reduce((acc: (number, number), item: CartItem) => (
+        acc[0] + item.price * item.quantity,
+        acc[1] + item.quantity,
+    ), (0, 0))
+}
+export fn pairs(items: Array<CartItem>) {
+    items |> Array.map((item) => (item.price, item.quantity))
+}
+export fn directPairs(items: Array<CartItem>) {
+    Array.map(items, (item) => (item.price, item.quantity))
+}
+"#,
+        r#"
+for (const totals of [piped, bare, direct, hole]) {
+    const result: { subtotal: number; count: number } = totals([
+        { price: 12, quantity: 2 }, { price: 3, quantity: 4 }
+    ]);
+    equal(result, { subtotal: 36, count: 6 });
+    equal(totals([]), { subtotal: 0, count: 0 });
+}
+for (const totals of [tupled, tupleBare, tupleDirect, tupleHole, annotated]) {
+    const tuple: readonly [number, number] = totals([{ price: 12, quantity: 2 }]);
+    equal(tuple, [24, 2]);
+    equal(totals([]), [0, 0]);
+}
+for (const map of [pairs, directPairs]) {
+    const result: (readonly [number, number])[] = map([{ price: 12, quantity: 2 }]);
+    equal(result, [[12, 2]]);
+}
+"#,
+    );
+}
+
+#[test]
+fn stdlib_tuple_output_context_does_not_narrow_callback_inputs() {
+    strict_run(
+        r#"
+const pairs = [(1, 2)]
+export const swapped = pairs |> Array.map((p) => (p[1], p[0]))
+export const direct = Array.map(pairs, (p) => (p[1], p[0]))
+export const projected = pairs |> Array.map((p) => (p[0], p[1]))
+export const copied = pairs |> Array.map((p) => p)
+export const directCopied = Array.map(pairs, (p) => p)
+export fn shortened(xs: Array<number>) { xs |> Array.from((n) => n > 0) }
+"#,
+        r#"
+const piped: (readonly [number, number])[] = swapped;
+const qualified: (readonly [number, number])[] = direct;
+equal(piped, [[2, 1]]);
+equal(qualified, [[2, 1]]);
+equal(projected, [[1, 2]]);
+const identity: (readonly [number, number])[] = copied;
+const directIdentity: (readonly [number, number])[] = directCopied;
+equal(identity, [[1, 2]]);
+equal(directIdentity, [[1, 2]]);
+assert(copied[0] === pairs[0]);
+assert(directCopied[0] === pairs[0]);
+const flags: boolean[] = shortened([-1, 2]);
+equal(flags, [false, true]);
+"#,
+    );
+}
+
+#[test]
+fn stdlib_tuple_identity_preserves_unannotated_tuple_bindings() {
+    strict_run(
+        r#"
+const pair = (1, 2)
+const alias = pair
+const pairs = [pair, alias]
+export const copied = pairs |> Array.map((p) => p)
+export const direct = Array.map(pairs, (p) => p)
+export const swapped = pairs |> Array.map((p) => (p[1], p[0]))
+export fn local() {
+    const pair = (3, 4)
+    const pairs = [pair]
+    pairs |> Array.map((p) => p)
+}
+"#,
+        r#"
+const identity: (readonly [number, number])[] = copied;
+const directIdentity: (readonly [number, number])[] = direct;
+const swap: (readonly [number, number])[] = swapped;
+const localIdentity: (readonly [number, number])[] = local();
+equal(identity, [[1, 2], [1, 2]]);
+equal(directIdentity, [[1, 2], [1, 2]]);
+equal(swap, [[2, 1], [2, 1]]);
+equal(localIdentity, [[3, 4]]);
+assert(copied[0] === pair);
+assert(copied[1] === pair);
+assert(direct[0] === pair);
+"#,
+    );
+}
+
+#[test]
 fn stdlib_filter_map_calls_are_isolated_between_script_files() {
     strict_run_many(
         &[

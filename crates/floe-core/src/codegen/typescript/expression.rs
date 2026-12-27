@@ -135,7 +135,8 @@ impl<'a> TypeScriptGenerator<'a> {
                 // Generic inference otherwise widens a tuple literal to an array
                 // before a dependent callback gets a chance to constrain it.
                 if !async_fn
-                    && self.ctx.resolution.callback_hints.contains(&expr.id)
+                    && (self.ctx.resolution.callback_hints.contains(&expr.id)
+                        || self.ctx.resolution.tuple_callback_returns.contains(&expr.id))
                     && matches!(body.ty.as_ref(), crate::checker::Type::Tuple(_))
                     && let Some(result) = self.callback_input(&body.ty)
                 {
@@ -240,7 +241,17 @@ impl<'a> TypeScriptGenerator<'a> {
                     if i > 0 {
                         docs.push(pretty::str(", "));
                     }
+                    // A tuple stored in an inferred array must retain its
+                    // arity before a later callback returns or consumes it.
+                    // Keep the const-argument witness intact when present.
+                    let previous = self.capture_context;
+                    if previous == CaptureContext::Expression
+                        && matches!(elem.ty.as_ref(), crate::checker::Type::Tuple(_))
+                    {
+                        self.capture_context = CaptureContext::ControlFlow;
+                    }
                     docs.push(self.emit_expr(elem));
+                    self.capture_context = previous;
                 }
                 docs.push(pretty::str("]"));
                 // A tuple-shaped context preserves arity without narrowing
