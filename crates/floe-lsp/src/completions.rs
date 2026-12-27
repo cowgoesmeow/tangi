@@ -945,6 +945,14 @@ mod lexical_completion_tests {
     }
 
     #[tokio::test]
+    async fn normal_lookup_after_closing_brace_excludes_function_parameters() {
+        let source = "fn first(hidden: number) { hidden }";
+        let items = lookup(source, source.len()).await;
+        assert!(items.iter().any(|item| item.label == "first"));
+        assert!(!items.iter().any(|item| item.label == "hidden"));
+    }
+
+    #[tokio::test]
     async fn pipe_lookup_resolves_literals_calls_members_and_unwraps() {
         for (setup, expression, receiver) in [
             ("", "\"hello\"", "string"),

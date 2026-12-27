@@ -179,7 +179,7 @@ impl SymbolIndex {
             let scope = self.completion_scopes.iter()
                 .filter(|(start, end)| *start <= symbol.start && symbol.end <= *end)
                 .min_by_key(|(start, end)| end - start);
-            if scope.is_some_and(|(start, end)| offset < *start || offset > *end) {
+            if scope.is_some_and(|(start, end)| offset < *start || offset >= *end) {
                 continue;
             }
             if matches!(symbol.kind, SymbolKind::VARIABLE | SymbolKind::CONSTANT)
