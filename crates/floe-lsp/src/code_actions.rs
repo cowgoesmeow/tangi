@@ -93,11 +93,14 @@ impl FloeLsp {
         &self,
         params: CodeActionParams,
     ) -> Result<Option<CodeActionResponse>> {
-        if params.context.only.as_ref().is_some_and(|kinds| {
-            !kinds
-                .iter()
-                .any(|kind| CodeActionKind::QUICKFIX.as_str().starts_with(kind.as_str()))
-        }) {
+        let requested = |kind: &CodeActionKind| {
+            params.context.only.as_ref().is_none_or(|kinds| {
+                kinds.iter().any(|parent| kind.as_str().starts_with(parent.as_str()))
+            })
+        };
+        let quickfix = requested(&CodeActionKind::QUICKFIX);
+        let annotation = requested(&CodeActionKind::REFACTOR_REWRITE);
+        if !quickfix && !annotation {
             return Ok(None);
         }
         let docs = self.documents.read().await;
@@ -108,11 +111,21 @@ impl FloeLsp {
         let Some(program) = &doc.typed_program else {
             return Ok(None);
         };
-        if doc.action_diagnostics.is_empty() {
+        // A request carrying old diagnostics must not produce unrelated edits
+        // against a newer buffer, even if a refactor would otherwise be available.
+        if params.context.diagnostics.iter().any(|diagnostic| {
+            doc.action_diagnostics.binary_search(&diagnostic_key(diagnostic)).is_err()
+        }) {
             return Ok(None);
         }
         let mut actions = Vec::new();
+        if annotation {
+            annotation_actions(uri, doc, program, params.range, &mut actions);
+        }
         for diagnostic in &params.context.diagnostics {
+            if !quickfix {
+                break;
+            }
             if diagnostic.range.end < params.range.start
                 || diagnostic.range.start > params.range.end
                 || doc
@@ -233,14 +246,11 @@ impl FloeLsp {
                     else {
                         continue;
                     };
-                    let replacement = match ty {
-                        Type::Number => "number",
-                        Type::String => "string",
-                        Type::Bool => "boolean",
-                        _ => continue,
+                    let Some(replacement) = annotation_type(ty, 0) else {
+                        continue;
                     };
                     let current = doc.content[annotation.start..annotation.end].trim_end();
-                    if current == replacement {
+                    if current == replacement || contains_comment(current) {
                         continue;
                     }
                     actions.push(action(
@@ -250,7 +260,7 @@ impl FloeLsp {
                         &format!("Change type to `{replacement}`"),
                         annotation.start,
                         annotation.start + current.len(),
-                        replacement.into(),
+                        replacement,
                     ));
                 }
             }
@@ -266,6 +276,10 @@ impl FloeLsp {
             .map(|(uri, doc)| (uri.clone(), doc.content.clone()))
             .collect();
         let uri = uri.clone();
+        let dependency_snapshots: HashMap<_, _> = docs
+            .iter()
+            .map(|(uri, doc)| (uri.clone(), (doc.version, doc.content.clone())))
+            .collect();
         drop(docs);
         let check_uri = uri.clone();
         let mut actions = tokio::task::spawn_blocking(move || {
@@ -278,18 +292,85 @@ impl FloeLsp {
             .copied()
             .unwrap_or_default()
             .adapt(&mut actions);
-        if self
-            .documents
-            .read()
-            .await
-            .get(&uri)
-            .is_none_or(|doc| {
+        let current = self.documents.read().await;
+        if current.len() != dependency_snapshots.len()
+            || dependency_snapshots.iter().any(|(uri, (version, content))| {
+                current.get(uri).is_none_or(|doc| {
+                    doc.version != *version || !std::sync::Arc::ptr_eq(&doc.content, content)
+                })
+            })
+            || current.get(&uri).is_none_or(|doc| {
                 doc.version != version || !std::sync::Arc::ptr_eq(&doc.content, &snapshot)
             })
         {
             return Ok(None);
         }
         Ok((!actions.is_empty()).then_some(actions))
+    }
+}
+
+// Only emit surface types whose spelling and inference semantics are known.
+// In particular, do not freeze polymorphic variables or expose foreign/internal names.
+fn annotation_type(ty: &Type, depth: usize) -> Option<String> {
+    if depth > 16 {
+        return None;
+    }
+    Some(match ty {
+        Type::Number => "number".into(),
+        Type::String => "string".into(),
+        Type::Bool => "boolean".into(),
+        Type::Unit => "()".into(),
+        Type::Array(inner) => format!("Array<{}>", annotation_type(inner, depth + 1)?),
+        Type::Promise(inner) => format!("Promise<{}>", annotation_type(inner, depth + 1)?),
+        Type::Map { key, value } => format!(
+            "Map<{}, {}>", annotation_type(key, depth + 1)?, annotation_type(value, depth + 1)?
+        ),
+        Type::Set { element } => format!("Set<{}>", annotation_type(element, depth + 1)?),
+        Type::Tuple(items) => format!("({})", items.iter()
+            .map(|ty| annotation_type(ty, depth + 1))
+            .collect::<Option<Vec<_>>>()?.join(", ")),
+        _ => return None,
+    })
+}
+
+fn annotation_actions(
+    uri: &Url,
+    doc: &Document,
+    program: &floe_core::parser::ast::TypedProgram,
+    range: tower_lsp::lsp_types::Range,
+    actions: &mut Vec<CodeActionOrCommand>,
+) {
+    use floe_core::lexer::{Lexer, token::TokenKind};
+    use floe_core::parser::ast::ConstBinding;
+    let start = position_to_offset(&doc.content, range.start);
+    let end = position_to_offset(&doc.content, range.end);
+    for item in &program.items {
+        let ItemKind::Const(decl) = &item.kind else { continue };
+        let ConstBinding::Name(name) = &decl.binding else { continue };
+        let item_end = item.span.start + doc.content[item.span.start..item.span.end].trim_end().len();
+        if decl.type_ann.is_some() || start >= item_end || end < item.span.start {
+            continue;
+        }
+        let Some(ty) = annotation_type(&decl.value.ty, 0) else { continue };
+        let Some(prefix) = doc.content.get(item.span.start..decl.value.span.start) else { continue };
+        let mut lexer = Lexer::new(prefix);
+        let mut binding_end = None;
+        loop {
+            let token = lexer.next_token();
+            if token.kind == TokenKind::Eof { break; }
+            if prefix.get(token.span.start..token.span.end) == Some(name.as_str()) {
+                binding_end = Some(item.span.start + token.span.end);
+                break;
+            }
+        }
+        let Some(offset) = binding_end else { continue };
+        let CodeActionOrCommand::CodeAction(mut candidate) = action(
+            uri, doc, &Diagnostic::default(), "Add inferred type annotation",
+            offset, offset, format!(": {ty}"),
+        ) else { continue };
+        candidate.kind = Some(CodeActionKind::REFACTOR_REWRITE);
+        candidate.diagnostics = None;
+        actions.push(CodeActionOrCommand::CodeAction(candidate));
     }
 }
 
@@ -355,7 +436,7 @@ fn validated_actions(
     uri: &Url,
 ) -> Vec<CodeActionOrCommand> {
     let mut compiler = None;
-    let Some((_, baseline)) =
+    let Some((checked_doc, baseline)) =
         FloeLsp::analyse_document(&mut compiler, overlays, uri, source, version, || false)
     else {
         return Vec::new();
@@ -364,7 +445,9 @@ fn validated_actions(
         let CodeActionOrCommand::CodeAction(candidate) = candidate else {
             return false;
         };
-        if !candidate.diagnostics.as_ref().is_some_and(|targets| {
+        let annotation = candidate.kind == Some(CodeActionKind::REFACTOR_REWRITE)
+            && candidate.diagnostics.is_none();
+        if !annotation && !candidate.diagnostics.as_ref().is_some_and(|targets| {
             !targets.is_empty()
                 && targets.iter().all(|target| {
                     baseline.iter().any(|current| {
@@ -383,6 +466,18 @@ fn validated_actions(
         let Some(edits) = action_edits(candidate, source) else {
             return false;
         };
+        if annotation && checked_doc.typed_program.as_ref().is_none_or(|program| {
+            !program.items.iter().any(|item| {
+                edits.iter().all(|edit| item.span.start <= edit.start && edit.end <= item.span.end)
+                    && !baseline.iter().any(|diagnostic| {
+                        diagnostic.severity == Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR)
+                            && position_to_offset(source, diagnostic.range.start) < item.span.end
+                            && position_to_offset(source, diagnostic.range.end) > item.span.start
+                    })
+            })
+        }) {
+            return false;
+        }
         let Some(proposed) = suggestions::apply(source, &edits) else {
             return false;
         };
@@ -923,6 +1018,65 @@ fn match_insertion(source: &str) -> (usize, &'static str) {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn inferred_annotations_are_checked_and_do_not_freeze_polymorphism() {
+        let uri = Url::from_file_path(std::env::temp_dir().join("floe-annotation.fl")).unwrap();
+        for (text, expected) in [
+            ("const answer = 42\n", Some("const answer: number = 42\n")),
+            ("const flags = [true, false]\n", Some("const flags: Array<boolean> = [true, false]\n")),
+            ("const identity = (x) => x\n", None),
+            ("const broken = absent()\n", None),
+        ] {
+            let source: std::sync::Arc<str> = text.into();
+            let overlays = HashMap::from([(uri.clone(), source.clone())]);
+            let (doc, diagnostics) = FloeLsp::analyse_document(
+                &mut None, &overlays, &uri, &source, 7, || false,
+            ).unwrap();
+            if !text.contains("absent") {
+                assert!(diagnostics.iter().all(|d| d.severity != Some(
+                    tower_lsp::lsp_types::DiagnosticSeverity::ERROR
+                )), "{diagnostics:?}");
+            }
+            let mut candidates = Vec::new();
+            if let Some(program) = &doc.typed_program {
+                annotation_actions(&uri, &doc, program, Default::default(), &mut candidates);
+            }
+            let checked = validated_actions(candidates, &source, 7, &overlays, &uri);
+            if let Some(expected) = expected {
+                let [CodeActionOrCommand::CodeAction(action)] = checked.as_slice() else {
+                    panic!("expected one checked annotation for {text}");
+                };
+                let edits = action_edits(action, &source).unwrap();
+                assert_eq!(suggestions::apply(&source, &edits).as_deref(), Some(expected));
+            } else {
+                assert!(checked.is_empty(), "unsafe annotation for {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn collection_annotation_correction_removes_the_target_error() {
+        let uri = Url::from_file_path(std::env::temp_dir().join("floe-array-fix.fl")).unwrap();
+        let source: std::sync::Arc<str> = "const flags: number = [true, false]\n".into();
+        let overlays = HashMap::from([(uri.clone(), source.clone())]);
+        let (doc, diagnostics) = FloeLsp::analyse_document(
+            &mut None, &overlays, &uri, &source, 2, || false,
+        ).unwrap();
+        let diagnostic = diagnostics.iter().find(|d| d.message.contains("binding annotation")).unwrap();
+        let start = position_to_offset(&source, diagnostic.range.start);
+        let end = position_to_offset(&source, diagnostic.range.end);
+        let program = doc.typed_program.as_ref().unwrap();
+        let (span, ty) = correction_target(
+            &program.items[0], start, end, suggestions::diagnostic_message(&diagnostic.message),
+        ).unwrap();
+        let replacement = annotation_type(ty, 0).unwrap();
+        assert_eq!(replacement, "Array<boolean>");
+        let candidate = action(
+            &uri, &doc, diagnostic, "Change type to `Array<boolean>`",
+            span.start, span.start + source[span.start..span.end].trim_end().len(), replacement,
+        );
+        assert_eq!(validated_actions(vec![candidate], &source, 2, &overlays, &uri).len(), 1);
+    }
     use super::*;
     use std::path::Path;
 

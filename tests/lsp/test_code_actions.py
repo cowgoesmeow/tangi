@@ -31,7 +31,12 @@ class TestCodeActions:
 
     def test_valid_code_no_actions(self, lsp):
         open_doc(lsp, URI, F.SIMPLE)
-        actions = result_list(lsp.code_action(URI, 0))
+        request = lsp.send("textDocument/codeAction", {
+            "textDocument": {"uri": URI},
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+            "context": {"diagnostics": [], "only": ["quickfix"]},
+        })
+        actions = result_list(lsp.wait_response(request))
         assert len(actions) == 0, f"Got {len(actions)} unexpected actions"
 
 
