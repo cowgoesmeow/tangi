@@ -34,6 +34,40 @@ bun run qualify:performance compare PREVIOUS CANDIDATE controls.json > qualifica
 
 Six alternating pairs cover the first and repeat builds of 1,000 files, a shared dependency watch edit, editor latency and peak RSS with many open documents and dependency churn, and eight generated workloads plus bundle size. Each workload uses the median candidate/control ratio. Its limit is the largest symmetric variation in the control pairs, capped at 1.20. Missing observations or an obsolete calibration fail the run. Schema 2 uses 15 rounds of 32,768 calls per generated workload.
 
+## 0.32 qualification
+
+Compared published 0.31.0-privfloe.1 (identical to the installed CLI) with the staged Linux x64 0.32.0-privfloe.1 archive from 974032fc357b. Executable SHA-256: `7b45cfe3c2df68feba9b5666ac690522e39b19e01bc09965f56deac9a7e0ba55`. Bun 1.4.5, Node 26.15.1, CPUs 0 and 1 for the paired gates.
+
+All nine fast budgets passed at six and 36 alternating pairs. At 36 pairs, cold build took 17.358 → 17.272 ms, 25-file check 17.657 → 17.900 ms, emitted runtime 0.471 → 0.451 ms, local edit 0.122 → 0.122 ms, TypeScript-backed edit 0.367 → 0.367 ms and hover 0.037 → 0.037 ms. Peak server RSS was 49,438 → 49,628 KiB. Fifty tests took 159.002 → 159.450 ms; peak RSS stayed at 30,448 KiB.
+
+Six 0.31 self-pairs calibrated the limits before comparison. The first six comparison pairs missed one limit: worst dependency edit rose 10.4% (83.206 → 91.339 ms; limit 5.3%). Three candidate maxima exceeded 100 ms. All 16 limits passed over 12 alternating pairs with the same binaries and thresholds. The longer run still had outliers, including a 203 ms dependency edit. Do not infer consistently faster tail latency.
+
+Medians (ranges) in ms unless labeled otherwise. Paired change is the median of individual ratios, not the ratio of column medians. The three unbudgeted rows use 18 warm repeats per binary in opposite orders and ten alternating 80-edit sessions per binary.
+
+| Workload | 0.31 | 0.32 | Paired change | Limit |
+|---|---:|---:|---:|---:|
+| First build, 1,000 files | 350.636 (332.643–404.522) | 338.333 (321.750–608.361) | -2.6% | 6.2% |
+| Repeat build | 24.100 (21.248–28.008) | 23.729 (22.339–40.504) | 1.0% | 20.0% |
+| Shared dependency watch edit | 174.134 (161.775–193.715) | 163.582 (160.782–307.405) | -3.0% | 6.4% |
+| 64 buffers, peak RSS (MiB) | 569.859 (544.750–595.176) | 533.480 (503.008–546.102) | -6.8% | 7.4% |
+| 64 buffers, worst edit tail | 34.416 (30.140–44.832) | 34.312 (29.878–46.973) | -5.6% | 7.9% |
+| Churn, peak RSS (MiB) | 151.500 (148.086–189.105) | 149.143 (144.852–186.086) | -2.7% | 20.0% |
+| Churn, worst dependency edit | 84.219 (77.958–102.341) | 82.463 (77.197–202.661) | -1.7% | 5.3% |
+| Pattern matching | 0.095 (0.088–0.138) | 0.092 (0.088–0.117) | -3.6% | 3.0% |
+| Nested | 0.122 (0.109–0.148) | 0.120 (0.110–0.137) | -1.0% | 13.6% |
+| Pipes | 0.115 (0.110–0.118) | 0.113 (0.110–0.119) | 0.6% | 3.9% |
+| Partials | 0.105 (0.101–0.112) | 0.107 (0.101–0.112) | 0.6% | 4.3% |
+| Collections | 1.924 (1.822–2.005) | 1.908 (1.831–2.172) | 0.3% | 9.4% |
+| Records | 0.248 (0.234–0.426) | 0.244 (0.237–0.257) | -2.3% | 11.9% |
+| Propagation | 2.185 (2.072–2.886) | 2.197 (2.087–4.489) | 0.5% | 5.4% |
+| Strings | 0.920 (0.861–1.021) | 0.931 (0.862–1.145) | -0.3% | 11.6% |
+| Generated benchmark bundle (bytes) | 746 (746–746) | 746 (746–746) | 0.0% | 0.0% |
+| Warm 50-file check | 5.639 (4.659–7.686) | 5.294 (4.372–7.481) | — | — |
+| Service, disk cache cleared | 8.234 (6.918–13.272) | 8.373 (7.533–10.727) | — | — |
+| Burst peak RSS (MiB) | 61.736 (54.984–81.938) | 63.174 (43.172–91.910) | — | — |
+
+Peak memory fell with 64 open buffers and during dependency churn, but rose slightly in the shorter burst test. All eight [stretch targets](README.md#performance-targets) remain open. The repeat build was 1.0% slower by paired ratios despite its lower column median.
+
 ## 0.31 qualification
 
 Compared published `0.30.0-privfloe.1` with `0.31.0-privfloe.1` built from `83727e95287e` on Linux x64 (Bun 1.4.5, Node 26.15.1). Candidate executable SHA-256: `a353400696bd049ed09ce79aab1603339324478c9a5c0df2c4dee8867778772a`.
