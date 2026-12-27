@@ -29,7 +29,9 @@ fn nested_array_coverage_preserves_sibling_constraints() {
 #[test]
 fn rest_only_coverage_does_not_expand_a_large_exact_pattern() {
     let elements = vec!["true"; 4096].join(", ");
-    let source = format!("export fn f(xs: Array<boolean>) {{ match xs {{ [{elements}] -> 0, [.._] -> 1 }} }}");
+    let source = format!(
+        "export fn f(xs: Array<boolean>) {{ match xs {{ [{elements}] -> 0, [.._] -> 1 }} }}"
+    );
     let program = Parser::new(&source).parse_program().expect("valid syntax");
     let diagnostics = Checker::new().check(&program);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
