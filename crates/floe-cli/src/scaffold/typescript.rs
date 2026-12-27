@@ -26,7 +26,13 @@ pub(super) fn replace_field(
 }
 
 /// Patch JSONC by source spans rather than serializing away comments and aliases.
-pub(super) fn integrate(source: &str) -> Result<String> {
+pub(super) fn integrate(source: &str, output_dir: &str) -> Result<String> {
+    let generated = format!(
+        "./{}/src",
+        output_dir.trim_start_matches("./").trim_end_matches('/')
+    );
+    let required = ["./src", generated.as_str()];
+    let roots_json = format!("[\"./src\", {}]", serde_json::to_string(&generated)?);
     let mut parser = Parser { source, at: 0 };
     let root = parser.value(0)?;
     parser.space()?;
@@ -67,7 +73,7 @@ pub(super) fn integrate(source: &str) -> Result<String> {
                     })?;
                 paths.push(path);
             }
-            let additions: Vec<_> = ["./src", "./.floe/src"]
+            let additions: Vec<_> = required
                 .into_iter()
                 .filter(|required| {
                     !paths.iter().any(|path| {
@@ -75,11 +81,11 @@ pub(super) fn integrate(source: &str) -> Result<String> {
                             == std::path::Path::new(required.trim_start_matches("./"))
                     })
                 })
-                .map(|path| format!("\"{path}\""))
-                .collect();
+                .map(|path| serde_json::to_string(path))
+                .collect::<std::result::Result<Vec<_>, _>>()?;
             append(source, roots, entries.last(), &additions, &mut edits)?;
         } else {
-            missing.push("\"rootDirs\": [\"./src\", \"./.floe/src\"]".into());
+            missing.push(format!("\"rootDirs\": {roots_json}"));
         }
         append(
             source,
@@ -89,9 +95,15 @@ pub(super) fn integrate(source: &str) -> Result<String> {
             &mut edits,
         )?;
     } else {
-        append(source, &root, options.last().map(|(_, value)| value), &[
-            "\"compilerOptions\": {\"strict\": true, \"jsx\": \"react-jsx\", \"allowArbitraryExtensions\": true, \"rootDirs\": [\"./src\", \"./.floe/src\"]}".into(),
-        ], &mut edits)?;
+        append(
+            source,
+            &root,
+            options.last().map(|(_, value)| value),
+            &[format!(
+                "\"compilerOptions\": {{\"strict\": true, \"jsx\": \"react-jsx\", \"allowArbitraryExtensions\": true, \"rootDirs\": {roots_json}}}"
+            )],
+            &mut edits,
+        )?;
     }
     edits.sort_by_key(|(at, _)| *at);
     let mut output = source.to_owned();
@@ -300,8 +312,8 @@ mod tests {
     use super::*;
 
     fn check(source: &str) -> String {
-        let output = integrate(source).unwrap();
-        assert_eq!(integrate(&output).unwrap(), output);
+        let output = integrate(source, ".floe").unwrap();
+        assert_eq!(integrate(&output, ".floe").unwrap(), output);
         output
     }
 
@@ -349,7 +361,7 @@ mod tests {
     #[test]
     fn compliant_configuration_is_unchanged() {
         let source = r#"{"compilerOptions":{"strict":true,"jsx":"react-jsx","allowArbitraryExtensions":true,"rootDirs":["./src","./.floe/src"]}}"#;
-        assert_eq!(integrate(source).unwrap(), source);
+        assert_eq!(integrate(source, ".floe").unwrap(), source);
     }
 
     #[test]
@@ -376,7 +388,7 @@ mod tests {
             "{} trailing",
             "[]",
         ] {
-            assert!(integrate(source).is_err(), "accepted {source}");
+            assert!(integrate(source, ".floe").is_err(), "accepted {source}");
         }
     }
 }

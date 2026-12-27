@@ -105,9 +105,48 @@ pub(super) fn setup(dry_run: bool) -> Result<()> {
             .as_array()
             .context("package.json files must be an array")?;
         ensure!(
-            items.iter().any(|v| v
-                .as_str()
-                .is_some_and(|s| s.trim_end_matches('/') == output || s == "*" || s == "**/*")),
+            !output.contains(['*', '?', '[', ']', '{', '}', '!', '(', ')']),
+            "files rules for glob-sensitive output require manual helper setup. {suggestion}"
+        );
+        let patterns = items
+            .iter()
+            .map(|value| {
+                value
+                    .as_str()
+                    .context("package.json files must contain strings")
+            })
+            .collect::<Result<Vec<_>>>()?;
+        // Recognize only npm-compatible forms whose inclusion is unambiguous.
+        // General glob engines differ from npm's brace and extglob semantics.
+        ensure!(
+            NAMES.iter().all(|name| {
+                let extension = if name.ends_with(".d.ts") {
+                    "d.ts"
+                } else {
+                    "js"
+                };
+                let exact = format!("{output}/{name}");
+                let shallow = format!("{output}/*.{extension}");
+                let recursive = format!("{output}/**/*.{extension}");
+                let all = format!("{output}/**/*");
+                let subtree = format!("{output}/**");
+                patterns.iter().any(|pattern| {
+                    let pattern = pattern
+                        .strip_prefix("./")
+                        .unwrap_or(pattern)
+                        .trim_end_matches('/');
+                    matches!(pattern, "*" | "**/*")
+                        || [
+                            output.as_str(),
+                            &exact,
+                            &shallow,
+                            &recursive,
+                            &all,
+                            &subtree,
+                        ]
+                        .contains(&pattern)
+                })
+            }),
             "files rules may exclude helpers; include {output} without exclusions before setup. {suggestion}"
         );
         ensure!(
