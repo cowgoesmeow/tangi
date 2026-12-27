@@ -76,6 +76,38 @@ export function lengthOf(value: string | null): number;"#).unwrap();
 }
 
 #[test]
+fn nested_nullable_calls_preserve_overloads_and_strict_jsx() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"jsx":"preserve","types":[]}}"#).unwrap();
+    fs::write(dir.path().join("sdk.ts"), r#"
+declare global { namespace JSX { interface ElementChildrenAttribute { children: {}; } } }
+export function read(): string | null { return null; }
+export function pick(value: string): number;
+export function pick(value: string | null): boolean;
+export function pick(value: string | null): number | boolean { return true; }
+export function Panel(props: { title: string; children?: string }) { return null; }
+"#).unwrap();
+    let source = r#"import trusted { read, pick } from "./sdk"
+export fn run(): boolean { pick(read()) }"#;
+    let good = check(dir.path(), source);
+    assert!(good.diagnostics.is_empty(), "{:?}", good.diagnostics);
+    let bad = check(dir.path(), &source.replace("run(): boolean", "run(): number"));
+    assert!(!bad.diagnostics.is_empty(), "nullable overload returns boolean");
+    for element in [
+        "<Panel title={None} />",
+        "<Panel title={read()} />",
+        "<Panel title=\"ok\">{read()}</Panel>",
+    ] {
+        let source = format!(r#"import trusted {{ Panel, read }} from "./sdk"
+fn run() {{ {element} }}"#);
+        let result = resolve(dir.path(), &source);
+        assert!(result.diagnostics.iter().any(|d| d.code.as_deref() == Some("TS2322")),
+            "{element}: {:?}", result.diagnostics);
+    }
+}
+
+#[test]
 fn shared_unit_variants_keep_both_qualified_owners() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(

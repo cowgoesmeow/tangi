@@ -528,6 +528,30 @@ fn second() {{
         }
     }
 
+    #[cfg(feature = "native")]
+    #[test]
+    fn standalone_handler_probe_keeps_raw_calls() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("tsconfig.json"),
+            r#"{"compilerOptions":{"strict":true,"types":[]}}"#).unwrap();
+        let package = dir.path().join("node_modules/sdk");
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::write(package.join("package.json"),
+            r#"{"name":"sdk","types":"index.d.ts"}"#).unwrap();
+        std::fs::write(package.join("index.d.ts"),
+            "export interface Context { json(value: string, status: number): string; }").unwrap();
+        let source = r#"import trusted { Context } from "sdk"
+fn handler(c: Context): string { c.json("ok", 201) }"#;
+        let program = Parser::new(source).parse_program().unwrap();
+        let probe = generate_probe(&program, &HashMap::new(), &HashMap::new());
+        let mut native = None;
+        let project = crate::interop::native::Project::acquire(&mut native, dir.path()).unwrap();
+        let path = dir.path().join(".floe-probe.ts");
+        let snapshot = project.snapshot_in_revision(&path, &probe).unwrap();
+        let diagnostics = snapshot.diagnostics().unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    }
+
     #[test]
     fn generate_probe_basic_import() {
         let source = r#"import { useState } from "react"
