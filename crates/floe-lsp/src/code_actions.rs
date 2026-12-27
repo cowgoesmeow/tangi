@@ -113,7 +113,9 @@ impl FloeLsp {
         };
         // A request carrying old diagnostics must not produce unrelated edits
         // against a newer buffer, even if a refactor would otherwise be available.
-        if params.context.diagnostics.iter().any(|diagnostic| {
+        if params.context.diagnostics.iter().filter(|diagnostic| {
+            diagnostic.source.as_deref() == Some("floe")
+        }).any(|diagnostic| {
             doc.action_diagnostics.binary_search(&diagnostic_key(diagnostic)).is_err()
         }) {
             return Ok(None);
@@ -292,6 +294,19 @@ impl FloeLsp {
             .copied()
             .unwrap_or_default()
             .adapt(&mut actions);
+        // Match accepted inputs as well as published analyses. Hold the input
+        // gate through the document check so a pending edit cannot slip between.
+        let inputs = self.inputs.lock().await;
+        if !inputs.pending.is_empty()
+            || inputs.open.len() != dependency_snapshots.len()
+            || dependency_snapshots.iter().any(|(uri, (version, content))| {
+                inputs.open.get(uri).is_none_or(|input| {
+                    input.version != *version || !std::sync::Arc::ptr_eq(&input.source, content)
+                })
+            })
+        {
+            return Ok(None);
+        }
         let current = self.documents.read().await;
         if current.len() != dependency_snapshots.len()
             || dependency_snapshots.iter().any(|(uri, (version, content))| {
@@ -348,7 +363,12 @@ fn annotation_actions(
         let ItemKind::Const(decl) = &item.kind else { continue };
         let ConstBinding::Name(name) = &decl.binding else { continue };
         let item_end = item.span.start + doc.content[item.span.start..item.span.end].trim_end().len();
-        if decl.type_ann.is_some() || start >= item_end || end < item.span.start {
+        let outside = if start == end {
+            start < item.span.start || start >= item_end
+        } else {
+            start >= item_end || end <= item.span.start
+        };
+        if decl.type_ann.is_some() || outside {
             continue;
         }
         let Some(ty) = annotation_type(&decl.value.ty, 0) else { continue };

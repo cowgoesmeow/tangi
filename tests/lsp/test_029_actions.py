@@ -107,3 +107,40 @@ def test_common_collection_annotation_mismatch_fix(lsp):
     fixed = apply_action(source, URI, action)
     assert fixed == 'const flags: Array<boolean> = [true, false]\n'
     assert not open_doc(lsp, URI, fixed).errors
+
+
+def test_annotation_selection_end_is_exclusive(lsp):
+    source = 'const a = 1\nconst b = 2\n'
+    assert not open_doc(lsp, URI, source).errors
+    request = lsp.send("textDocument/codeAction", {
+        "textDocument": {"uri": URI},
+        "range": {"start": {"line": 0, "character": 0},
+                  "end": {"line": 1, "character": 0}},
+        "context": {"diagnostics": [], "only": ["refactor.rewrite"]},
+    })
+    actions = result_list(lsp.wait_response(request))
+    assert [apply_action(source, URI, action) for action in actions] == [
+        'const a: number = 1\nconst b = 2\n',
+    ]
+    cursor_actions = annotations(lsp, URI, line=1, only=["refactor.rewrite"])
+    assert [apply_action(source, URI, action) for action in cursor_actions] == [
+        'const a = 1\nconst b: number = 2\n',
+    ]
+
+
+def test_third_party_diagnostics_do_not_suppress_floe_fix(lsp):
+    source = 'const answer: number = "hello"\n'
+    diagnostic = next(d for d in open_doc(lsp, URI, source).all
+                      if 'binding annotation' in d['message'])
+    linter = {"range": diagnostic["range"], "message": "prefer another name",
+              "source": "external-linter", "severity": 2}
+    request = lsp.send("textDocument/codeAction", {
+        "textDocument": {"uri": URI},
+        "range": diagnostic["range"],
+        "context": {"diagnostics": [diagnostic, linter], "only": ["quickfix"]},
+    })
+    action = next(a for a in result_list(lsp.wait_response(request))
+                  if a["title"] == "Change type to `string`")
+    fixed = apply_action(source, URI, action)
+    assert fixed == 'const answer: string = "hello"\n'
+    assert not open_doc(lsp, URI, fixed).errors

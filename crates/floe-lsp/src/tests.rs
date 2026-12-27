@@ -5219,3 +5219,48 @@ async fn rename_preserves_record_keys_inside_template_interpolations() {
     );
     transport.abort();
 }
+
+#[tokio::test]
+async fn code_actions_reject_unpublished_dependency_inputs_and_pending_rechecks() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, _) = scheduling_project();
+    let dependency_path = dir.path().join("dep.fl");
+    let dependency_source = "export fn value(): number { 42 }";
+    std::fs::write(&dependency_path, dependency_source).unwrap();
+    let dependency = Url::from_file_path(&dependency_path).unwrap();
+    let uri = Url::from_file_path(dir.path().join("main.fl")).unwrap();
+    server.edit_document(dependency.clone(), dependency_source, 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    server.edit_document(
+        uri.clone(), "import { value } from \"./dep\"\nconst answer = value()\n", 1, true,
+    ).await;
+    scheduling_diagnostic(&mut wire).await;
+    let params: tower_lsp::lsp_types::CodeActionParams = serde_json::from_value(serde_json::json!({
+        "textDocument": { "uri": uri },
+        "range": { "start": { "line": 1, "character": 0 }, "end": { "line": 1, "character": 0 } },
+        "context": { "diagnostics": [], "only": ["refactor.rewrite"] }
+    })).unwrap();
+    assert!(server.handle_code_action(params.clone()).await.unwrap().is_some());
+    // Model the accepted-input/publication gap without timing or sleeps.
+    // The consumer and both published documents remain unchanged throughout.
+    for changed_source in [false, true] {
+        let original = {
+            let mut inputs = server.inputs.lock().await;
+            let original = inputs.open[&dependency].clone();
+            if changed_source {
+                let accepted = inputs.open.get_mut(&dependency).unwrap();
+                accepted.source = "export fn value(): string { \"new\" }".into();
+                accepted.version = 2;
+            } else {
+                inputs.pending.entry(dependency.clone()).or_default();
+            }
+            original
+        };
+        assert!(server.handle_code_action(params.clone()).await.unwrap().is_none());
+        let mut inputs = server.inputs.lock().await;
+        inputs.open.insert(dependency.clone(), original);
+        inputs.pending.remove(&dependency);
+    }
+    assert!(server.handle_code_action(params).await.unwrap().is_some());
+    transport.abort();
+}
