@@ -758,20 +758,6 @@ fn base_type_name_generic() {
     assert_eq!(base_type_name("Result<User, Error>"), "Result");
 }
 
-#[test]
-fn unwrap_result_type() {
-    assert_eq!(unwrap_type("Result<User, Error>"), "User");
-}
-
-#[test]
-fn unwrap_option_type() {
-    assert_eq!(unwrap_type("Option<string>"), "string");
-}
-
-#[test]
-fn unwrap_non_wrapper_type() {
-    assert_eq!(unwrap_type("string"), "string");
-}
 
 #[test]
 fn pipe_compatible_same_type() {
@@ -793,58 +779,6 @@ fn pipe_incompatible_types() {
     assert!(!is_pipe_compatible("Array<T>", "Option<T>"));
 }
 
-#[test]
-fn extract_identifier_simple() {
-    assert_eq!(extract_trailing_identifier("users"), "users");
-}
-
-#[test]
-fn extract_identifier_call() {
-    assert_eq!(extract_trailing_identifier("getUsers()"), "getUsers");
-}
-
-#[test]
-fn extract_identifier_member() {
-    assert_eq!(extract_trailing_identifier("a.b.c"), "c");
-}
-
-#[test]
-fn infer_literal_string() {
-    assert_eq!(infer_literal_type("\"hello\""), Some("string".to_string()));
-}
-
-#[test]
-fn infer_literal_number() {
-    assert_eq!(infer_literal_type("42"), Some("number".to_string()));
-}
-
-#[test]
-fn infer_literal_bool() {
-    assert_eq!(infer_literal_type("true"), Some("boolean".to_string()));
-}
-
-#[test]
-fn resolve_piped_type_from_type_map() {
-    let mut type_map = HashMap::new();
-    type_map.insert("users".to_string(), "Array<User>".to_string());
-    let source = "users |> ";
-    let result = resolve_piped_type(source, 9, &type_map);
-    assert_eq!(result, Some("Array<User>".to_string()));
-}
-
-#[test]
-fn resolve_piped_type_with_unwrap() {
-    let mut type_map = HashMap::new();
-    type_map.insert(
-        "fetchUser".to_string(),
-        "(number) -> Result<User, Error>".to_string(),
-    );
-    let source = "result? |> ";
-    let mut tm = HashMap::new();
-    tm.insert("result".to_string(), "Result<User, Error>".to_string());
-    let resolved = resolve_piped_type(source, 11, &tm);
-    assert_eq!(resolved, Some("User".to_string()));
-}
 
 #[test]
 fn function_symbol_stores_first_param_type() {

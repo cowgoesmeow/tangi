@@ -25,7 +25,7 @@ const EVENT_HANDLERS: &[&str] = &[
 
 use super::completion::{
     dot_access_completions, identifier_before_dot, is_in_comment, is_in_string_literal,
-    is_pipe_context, paths, resolve_piped_type,
+    is_pipe_context, paths,
 };
 use super::index::{SymbolIndex, VariantShapeHint, symbol_kind_to_completion};
 use super::stdlib_hover;
@@ -165,7 +165,7 @@ impl FloeLsp {
 
         // ── Pipe-aware completions ──────────────────────────────
         if is_pipe_context(&doc.content, offset) {
-            let piped_type = resolve_piped_type(&doc.content, offset - prefix.len(), &doc.type_map);
+            let piped_type = super::completion::pipe_receiver_type(doc, offset);
             let mut items =
                 Self::pipe_completions(&registry, &docs, &uri, &prefix, piped_type.as_deref());
             // Clients filter the initial list locally as the user types `Arr`.
@@ -882,6 +882,52 @@ mod lexical_completion_tests {
         let method = lookup(source, source.find("self.count").unwrap()).await;
         assert!(method.iter().any(|item| item.label == "qty"));
         assert!(method.iter().any(|item| item.label == "self"));
+    }
+
+    #[tokio::test]
+    async fn pipe_lookup_uses_the_lexical_receiver_not_last_parameter_name() {
+        let source = "fn first(xs: Option<number>): Option<number> { xs |> map(fn(x) { x }) }\nfn second(xs: Array<number>): Array<number> { xs |> map(fn(x) { x }) }\n";
+        for (start, module) in [(0, "Option"), (source.find("fn second").unwrap(), "Array")] {
+            let cursor = start + source[start..].find("|> ma").unwrap() + "|> ma".len();
+            let items = lookup(source, cursor).await;
+            let map = items.iter().find(|item| item.label == "map").unwrap();
+            assert!(map.detail.as_ref().unwrap().starts_with(&format!("(for {module})")),
+                "{module}: {map:?}");
+            assert!(map.sort_text.as_ref().unwrap().starts_with('0'));
+        }
+    }
+
+    #[tokio::test]
+    async fn normal_lookup_at_parameter_reference_start_keeps_visible_parameter() {
+        let source = "fn first(hidden: number) { hidden }\nfn second(visible: number) { visible }";
+        let items = lookup(source, source.rfind("visible").unwrap()).await;
+        assert!(items.iter().any(|item| item.label == "visible"), "{items:?}");
+        assert!(!items.iter().any(|item| item.label == "hidden"));
+    }
+
+    #[tokio::test]
+    async fn pipe_lookup_resolves_literals_calls_members_and_unwraps() {
+        for (setup, expression, receiver) in [
+            ("", "\"hello\"", "string"),
+            ("", "42", "number"),
+            ("", "true", "boolean"),
+            ("", "[1, 2]", "Array<number>"),
+            ("const users = [1, 2]\n", "users", "Array<number>"),
+            ("fn getUsers(): Array<number> { [1] }\n", "getUsers()", "Array<number>"),
+            ("const a = { b: { c: [1] } }\n", "a.b.c", "Array<number>"),
+        ] {
+            let source = format!("fn accept(value: {receiver}): {receiver} {{ value }}\n{setup}const output = {expression} |> accept");
+            let items = lookup(&source, source.len()).await;
+            let accept = items.iter().find(|item| item.label == "accept").unwrap();
+            assert!(accept.sort_text.as_ref().unwrap().starts_with('0'), "{expression}: {accept:?}");
+        }
+        for (wrapper, constructor) in [("Option<number>", "Some"), ("Result<number, string>", "Ok")] {
+            let source = format!("fn accept(value: number): number {{ value }}\nfn use(input: {wrapper}): {wrapper} {{ {constructor}(input? |> accept) }}");
+            let cursor = source.find("|> accept").unwrap() + "|> accept".len();
+            let items = lookup(&source, cursor).await;
+            let accept = items.iter().find(|item| item.label == "accept").unwrap();
+            assert!(accept.sort_text.as_ref().unwrap().starts_with('0'), "{wrapper}: {accept:?}");
+        }
     }
 
     #[test]
