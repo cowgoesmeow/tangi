@@ -760,9 +760,10 @@ pub(super) fn publish_excluding_tracked(
     artifacts: BTreeMap<PathBuf, String>,
     skipped: &[PathBuf],
     prefix: &Path,
-) -> Result<std::collections::BTreeSet<PathBuf>> {
+    generated: &mut std::collections::BTreeSet<PathBuf>,
+) -> Result<()> {
     publish_excluding_with(root, scope, artifacts, skipped, prefix, |next| {
-        next.keys().map(|path| root.join(path)).collect()
+        generated.extend(next.keys().map(|path| root.join(path)));
     })
 }
 
