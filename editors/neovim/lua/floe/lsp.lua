@@ -1,25 +1,49 @@
 local M = {}
 
-function M.setup(config)
-  vim.api.nvim_create_autocmd("FileType", {
-    group = vim.api.nvim_create_augroup("FloeLsp", { clear = true }),
-    pattern = "floe",
-    callback = function(args)
-      local root_file = vim.fs.find(config.root_markers, {
-        upward = true,
-        path = vim.fs.dirname(vim.api.nvim_buf_get_name(args.buf)),
-      })[1]
-      local root_dir = root_file and vim.fs.dirname(root_file) or vim.fn.getcwd()
+function M.is_floe(client)
+  return client.name == "floe" or client.name == "floe-lsp"
+    or (client.server_info and client.server_info.name == "floe-lsp")
+end
 
-      vim.lsp.start({
-        name = "floe",
-        cmd = config.cmd,
-        root_dir = root_dir,
-        capabilities = config.capabilities,
-        on_attach = config.on_attach,
-      })
+function M.root(buf, config)
+  local path = vim.api.nvim_buf_get_name(buf)
+  local marker = vim.fs.find(config.root_markers, {
+    upward = true, path = vim.fs.dirname(path),
+  })[1]
+  return marker and vim.fs.dirname(marker) or (path ~= "" and vim.fs.dirname(path) or vim.fn.getcwd())
+end
+
+function M.attach(buf, config)
+  if vim.g.floe_lsp == false then return end
+  for _, client in ipairs(vim.lsp.get_clients({ bufnr = buf })) do
+    if M.is_floe(client) then return end
+  end
+  -- Native user configurations own attachment and their settings.
+  if vim.lsp.is_enabled and (vim.lsp.is_enabled("floe-lsp") or vim.lsp.is_enabled("floe")) then return end
+  vim.lsp.start({
+    name = "floe", cmd = config.cmd, root_dir = M.root(buf, config),
+    capabilities = config.capabilities, on_attach = config.on_attach,
+    settings = config.settings, init_options = config.init_options,
+  }, { bufnr = buf, reuse_client = function(client, candidate)
+    return M.is_floe(client) and client.config.root_dir == candidate.root_dir
+  end })
+end
+
+function M.setup(config)
+  local group = vim.api.nvim_create_augroup("FloeLsp", { clear = true })
+  vim.api.nvim_create_autocmd("FileType", {
+    group = group, pattern = "floe",
+    callback = function(args) M.attach(args.buf, config) end,
+  })
+  vim.api.nvim_create_autocmd("BufWritePre", {
+    group = group, pattern = "*.fl",
+    callback = function(args)
+      if vim.g.floe_format_on_save == true then require("floe.commands").format(args.buf) end
     end,
   })
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_loaded(buf) and vim.bo[buf].filetype == "floe" then M.attach(buf, config) end
+  end
 end
 
 return M

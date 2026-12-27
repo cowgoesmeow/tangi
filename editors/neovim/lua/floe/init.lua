@@ -2,7 +2,7 @@ local M = {}
 M.version = require("floe.compat").version
 
 local defaults = {
-  cmd = { "floe", "lsp" },
+  cmd = nil,
   root_markers = { "floe.config.fl", "floe.jsonc", "package.json", "bun.lock", "bun.lockb", ".git" },
   on_attach = nil,
   capabilities = nil,
@@ -11,10 +11,13 @@ local defaults = {
 M.config = vim.deepcopy(defaults)
 
 function M.setup(opts)
+  defaults.cmd = { vim.g.floe_executable or "floe", "lsp" }
   M.config = vim.tbl_deep_extend("force", vim.deepcopy(defaults), opts or {})
+  M.configured = true
 
   require("floe.filetype").setup()
   require("floe.treesitter").setup()
+  require("floe.commands").setup()
   require("floe.lsp").setup(M.config)
   vim.api.nvim_create_user_command("FloeUpdateParser", function()
     require("floe.treesitter").update()
