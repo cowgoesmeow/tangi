@@ -97,6 +97,7 @@ pub(super) fn imported_record_aliases(
 pub(super) fn imported_type_context(
     program: &Program,
     resolved_imports: &HashMap<String, crate::resolve::ResolvedImports>,
+    source_dir: &std::path::Path,
 ) -> String {
     let mut source = String::new();
     for (index, item) in program.items.iter().enumerate() {
@@ -104,14 +105,22 @@ pub(super) fn imported_type_context(
         let Some(resolved) = resolved_imports.get(&import.source) else { continue };
         // Each producer owns a lexical type scope. Never merge its private names
         // or npm bindings into the consumer's module.
-        for (dependency, npm) in resolved.npm_imports.iter().enumerate() {
+        for (dependency, (module, _)) in resolved.npm_imports.iter()
+            .map(|import| (import.source.clone(), import))
+            .chain(resolved.probe_relative_imports.iter().map(|(path, import)|
+                (relative_probe_module(source_dir, path), import)
+            )).enumerate()
+        {
             source.push_str(&format!(
                 "import * as $producer{index}dep{dependency} from {};\n",
-                serde_json::Value::from(npm.source.as_str()),
+                serde_json::Value::from(module),
             ));
         }
         source.push_str(&format!("namespace $producer{index} {{\n"));
-        for (dependency, npm) in resolved.npm_imports.iter().enumerate() {
+        for (dependency, npm) in resolved.npm_imports.iter()
+            .chain(resolved.probe_relative_imports.iter().map(|(_, import)| import))
+            .enumerate()
+        {
             for spec in &npm.specifiers {
                 let local = spec.alias.as_deref().unwrap_or(&spec.name);
                 source.push_str(&format!(
@@ -144,6 +153,26 @@ pub(super) fn imported_type_context(
         }
     }
     source
+}
+
+fn relative_probe_module(source_dir: &std::path::Path, target: &std::path::Path) -> String {
+    let source = source_dir.components().collect::<Vec<_>>();
+    let target = target.components().collect::<Vec<_>>();
+    let common = source.iter().zip(&target).take_while(|(left, right)| left == right).count();
+    let mut relative = PathBuf::from(".");
+    for _ in common..source.len() {
+        relative.push("..");
+    }
+    for component in &target[common..] {
+        relative.push(component.as_os_str());
+    }
+    let module = relative.to_string_lossy().replace('\\', "/");
+    for extension in [".d.ts", ".tsx", ".ts"] {
+        if let Some(module) = module.strip_suffix(extension) {
+            return module.to_owned();
+        }
+    }
+    module
 }
 
 pub(super) fn parameter_to_ts(
@@ -2282,6 +2311,19 @@ fn union_decl_to_ts(
 
 /// Convert a Floe TypeExpr to a TypeScript type string.
 pub(super) fn type_expr_to_ts(ty: &TypeExpr) -> String {
+    type_expr_to_ts_at(ty, 0)
+}
+
+fn type_expr_to_ts_at(ty: &TypeExpr, minimum: u8) -> String {
+    let rendered = type_expr_to_ts_inner(ty);
+    if crate::type_layout::type_expr_precedence(ty) < minimum {
+        format!("({rendered})")
+    } else {
+        rendered
+    }
+}
+
+fn type_expr_to_ts_inner(ty: &TypeExpr) -> String {
     match &ty.kind {
         TypeExprKind::Named {
             name, type_args, ..
@@ -2299,12 +2341,14 @@ pub(super) fn type_expr_to_ts(ty: &TypeExpr) -> String {
                 "Settable" => {
                     let inner = type_args
                         .first()
-                        .map_or_else(|| "unknown".into(), type_expr_to_ts);
+                        .map_or_else(|| "unknown".into(), |ty| type_expr_to_ts_at(ty, 2));
                     return format!("({inner} | null | undefined)");
                 }
                 "OneOf" | "Intersect" => {
                     let separator = if name == "OneOf" { " | " } else { " & " };
-                    let parts: Vec<_> = type_args.iter().map(type_expr_to_ts).collect();
+                    let parts: Vec<_> = type_args.iter()
+                        .map(|ty| type_expr_to_ts_at(ty, if name == "Intersect" { 3 } else { 2 }))
+                        .collect();
                     return format!("({})", parts.join(separator));
                 }
                 "Result" => {
@@ -2350,7 +2394,7 @@ pub(super) fn type_expr_to_ts(ty: &TypeExpr) -> String {
             format!("({}) => {}", ps.join(", "), type_expr_to_ts(return_type))
         }
         TypeExprKind::Array(inner) => {
-            format!("{}[]", type_expr_to_ts(inner))
+            format!("{}[]", type_expr_to_ts_at(inner, 4))
         }
         TypeExprKind::Tuple(parts) => {
             let ps: Vec<String> = parts.iter().map(type_expr_to_ts).collect();
@@ -2358,7 +2402,7 @@ pub(super) fn type_expr_to_ts(ty: &TypeExpr) -> String {
         }
         TypeExprKind::TypeOf(name) => format!("typeof {name}"),
         TypeExprKind::Intersection(types) => {
-            let parts: Vec<String> = types.iter().map(type_expr_to_ts).collect();
+            let parts: Vec<String> = types.iter().map(|ty| type_expr_to_ts_at(ty, 3)).collect();
             parts.join(" & ")
         }
         TypeExprKind::StringLiteral(value) => serde_json::Value::from(value.as_str()).to_string(),

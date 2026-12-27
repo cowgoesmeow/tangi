@@ -578,6 +578,9 @@ pub struct ResolvedImports {
     /// aliases (e.g. `type Database = DrizzleD1Database<Schema>` needs
     /// `drizzle-orm` imported).
     pub npm_imports: Vec<ImportDecl>,
+    /// Producer-relative foreign dependencies, used only by native probes.
+    #[serde(default)]
+    pub probe_relative_imports: Vec<(PathBuf, ImportDecl)>,
 }
 
 impl ResolvedImports {
@@ -1635,6 +1638,11 @@ fn resolve_from_source<'a>(
             let is_relative = decl.source.starts_with('.');
             if !is_relative {
                 imports.npm_imports.push(decl.clone());
+            } else if let Some(dir) = resolved_path.parent()
+                && resolve_path_if(dir, &decl.source, Path::is_file).is_none()
+                && let Some(path) = resolve_ts_path(dir, &decl.source)
+            {
+                imports.probe_relative_imports.push((path, decl.clone()));
             }
         }
     }

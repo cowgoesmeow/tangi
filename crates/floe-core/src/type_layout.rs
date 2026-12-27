@@ -43,6 +43,19 @@ pub const TYPE_JSX_ELEMENT: &str = "JSX.Element";
 pub const TYPE_ONE_OF: &str = "OneOf";
 pub const TYPE_INTERSECT: &str = "Intersect";
 
+/// TypeScript grouping shared by source emission and native probe projection.
+pub(crate) fn type_expr_precedence<T>(expr: &crate::parser::ast::TypeExpr<T>) -> u8 {
+    use crate::parser::ast::TypeExprKind;
+    match &expr.kind {
+        TypeExprKind::Function { .. } => 1,
+        TypeExprKind::Named { name, .. }
+            if matches!(name.as_str(), TYPE_OPTION | TYPE_SETTABLE | TYPE_RESULT | TYPE_ONE_OF) => 2,
+        TypeExprKind::Named { name, .. } if name == TYPE_INTERSECT => 3,
+        TypeExprKind::Intersection(_) => 3,
+        _ => 4,
+    }
+}
+
 /// TypeScript built-in utility types that Floe passes through to TS unchanged.
 /// These have no runtime representation in Floe — they're type-level operations
 /// that TS handles at compile time. Used by structural aliases so

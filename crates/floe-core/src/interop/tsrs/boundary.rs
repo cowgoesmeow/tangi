@@ -146,7 +146,7 @@ pub(super) fn resolve(
     let imports = plan.collect_imports(program, resolved, dir, paths)?;
     plan.source
         .push_str(&super::probe_gen::imported_type_context(
-            program, resolved,
+            program, resolved, dir,
         ));
     let direct = plan.collect_calls(program, &imports).is_some();
     if !plan.jsx.is_empty() {
@@ -436,7 +436,7 @@ impl<'a> Plan<'a> {
             .push_str("type FloeOption<T> = T | null | undefined;\n");
         // Result arms cross the boundary unchanged, including nullable payloads.
         // Only ordinary nullable reads use present-value probe adaptation.
-        self.source.push_str("type $IsResult<T> = [T] extends [{ ok: true; value: unknown } | { ok: false; error: unknown }] ? [Extract<T, { ok: true; value: unknown }>] extends [never] ? false : [Extract<T, { ok: false; error: unknown }>] extends [never] ? false : true : false;\ntype $Present<T> = $IsResult<T> extends true ? T : T extends { __tag: string } ? T : T extends null | undefined ? never : T extends (...args: never[]) => unknown ? T : T extends object ? { [K in keyof T]: $Present<T[K]> } : T;\ndeclare function $out<T>(value: T): $Present<T>;\n");
+        self.source.push_str("type $IsResult<T> = [T] extends [{ ok: true; value: unknown } | { ok: false; error: unknown }] ? [Extract<T, { ok: true; value: unknown }>] extends [never] ? false : [Extract<T, { ok: false; error: unknown }>] extends [never] ? false : true : false;\ntype $Present<T> = $IsResult<T> extends true ? T : T extends { __tag: string } ? T : T extends null | undefined ? never : T extends (...args: never[]) => unknown ? T : T extends string | number | boolean | bigint | symbol ? T : T extends object ? { [K in keyof T]: $Present<T[K]> } : T;\ndeclare function $out<T>(value: T): $Present<T>;\n");
         self.source.push_str("type $Result<T> = { ok: true; value: T } | { ok: false; error: Error };\ndeclare function $caught<T>(value: T): [T] extends [Promise<infer U>] ? Promise<$Result<U>> : $Result<T>;\n");
         let mut bindings: Vec<_> = imports.keys().copied().collect();
         self.declare_locals(program, &mut bindings)?;

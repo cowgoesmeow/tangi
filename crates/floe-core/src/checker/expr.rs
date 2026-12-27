@@ -1973,7 +1973,7 @@ impl Checker {
                                 || self.foreign_calls.contains_key(&callee.id)
                                 || matches!(&callee.kind, ExprKind::Member { object, .. }
                                     if self.foreign_calls.contains_key(&object.id)))
-                                && self.native_tagged_argument(
+                                && self.native_argument_compatible(
                                     &resolved_param,
                                     arg_ty,
                                     i.checked_sub(param_offset)
@@ -4160,7 +4160,7 @@ impl Checker {
                         if !self.types_compatible(&resolved_first, left_ty)
                             && !((self.expr_types.resolution().foreign_types.contains_key(&right.id)
                                 || self.foreign_calls.contains_key(&right.id))
-                                && self.native_tagged_argument(&resolved_first, left_ty, None))
+                                && self.native_argument_compatible(&resolved_first, left_ty, None))
                         {
                             let (msg, label) = self.type_mismatch_detail(&resolved_first, left_ty);
                             self.emit_error(

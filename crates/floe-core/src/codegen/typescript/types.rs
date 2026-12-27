@@ -13,14 +13,7 @@ impl<'a> TypeScriptGenerator<'a> {
     }
 
     fn emit_type_expr_at(&mut self, type_expr: &TypedTypeExpr, minimum: u8) -> Document {
-        let precedence = match &type_expr.kind {
-            TypeExprKind::Function { .. } => 1,
-            TypeExprKind::Named { name, .. }
-                if matches!(name.as_str(), type_layout::TYPE_OPTION | type_layout::TYPE_SETTABLE | type_layout::TYPE_RESULT | type_layout::TYPE_ONE_OF) => 2,
-            TypeExprKind::Named { name, .. } if name == type_layout::TYPE_INTERSECT => 3,
-            TypeExprKind::Intersection(_) => 3,
-            _ => 4,
-        };
+        let precedence = type_layout::type_expr_precedence(type_expr);
         let doc = self.emit_type_expr_inner(type_expr);
         if precedence < minimum {
             pretty::concat([pretty::str("("), doc, pretty::str(")")])
