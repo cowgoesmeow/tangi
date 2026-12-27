@@ -79,6 +79,30 @@ local function verify()
   end
   assert(found, 'installed completion missed project helper: ' .. vim.inspect(completion))
   api.nvim_buf_set_lines(buf, 4, -1, false, {})
+  -- An incomplete edit must not suggest cases from an unrelated visible union.
+  api.nvim_buf_set_lines(buf, 4, -1, false, {
+    'type Paint = | Red | Blue',
+    'const current: Option<number> = Some(2)',
+    'const choice = match current {',
+    '    ',
+  })
+  wait('match edit diagnostics', function()
+    for _, diagnostic in ipairs(vim.diagnostic.get(buf)) do
+      if diagnostic.lnum >= 6 then return true end
+    end
+  end)
+  local arms = client():request_sync('textDocument/completion', {
+    textDocument = { uri = vim.uri_from_bufnr(buf) }, position = { line = 7, character = 4 },
+  }, 5000, buf)
+  assert(arms and not arms.err, vim.inspect(arms))
+  local cases = {}
+  for _, item in ipairs((arms.result or {}).items or arms.result or {}) do
+    if item.insertTextFormat == 2 and (item.insertText or ''):find(' -> ', 1, true) then
+      cases[item.label] = true
+    end
+  end
+  assert(cases.Some and cases.None and not cases.Red and not cases.Blue, vim.inspect(cases))
+  api.nvim_buf_set_lines(buf, 4, -1, false, {})
   api.nvim_win_set_cursor(0, { 1, 7 })
   vim.cmd.FloeAnnotate()
   wait('annotation edit', function() return api.nvim_buf_get_lines(buf, 0, 1, false)[1]:find(': number', 1, true) end)

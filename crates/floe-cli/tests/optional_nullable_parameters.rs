@@ -57,5 +57,7 @@ for (const [actual, expected] of checks) if (actual !== expected) throw Error(`$
         .args(["build", "main.fl", "--out-dir", "."]));
     checked(Command::new("node").current_dir(root).arg(modules.join("typescript/bin/tsc"))
         .args(["--strict", "--exactOptionalPropertyTypes", "--noEmitOnError", "--target", "es2022", "--module", "node16", "--outDir", "dist", "driver.ts"]));
-    checked(Command::new("node").current_dir(root).arg("dist/driver.js"));
+    for runtime in ["node", "bun"] {
+        checked(Command::new(runtime).current_dir(root).arg("dist/driver.js"));
+    }
 }
