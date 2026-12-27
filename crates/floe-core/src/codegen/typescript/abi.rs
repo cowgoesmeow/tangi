@@ -8,12 +8,21 @@ pub(super) fn parameter_ty(t: &TsType, floe: bool) -> String {
     render_type(t, floe, !floe)
 }
 
+fn union_member_type(t: &TsType, floe: bool, exact_optional: bool) -> String {
+    let rendered = render_type(t, floe, exact_optional);
+    if matches!(t, TsType::Function { .. }) {
+        format!("({rendered})")
+    } else {
+        rendered
+    }
+}
+
 fn render_type(t: &TsType, floe: bool, exact_optional: bool) -> String {
     match t {
         TsType::Union(parts) => {
             let mut types: Vec<_> = parts
                 .iter()
-                .map(|t| render_type(t, floe, exact_optional))
+                .map(|t| union_member_type(t, floe, exact_optional))
                 .collect();
             if floe && t.is_nullable() {
                 if !parts.contains(&TsType::Null) {
@@ -57,7 +66,7 @@ fn render_type(t: &TsType, floe: bool, exact_optional: bool) -> String {
                                 let types = parts
                                     .iter()
                                     .filter(|part| !matches!(part, TsType::Undefined))
-                                    .map(|part| render_type(part, false, exact_optional))
+                                    .map(|part| union_member_type(part, false, exact_optional))
                                     .collect::<Vec<_>>();
                                 if types.is_empty() {
                                     "never".into()

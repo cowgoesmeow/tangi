@@ -2,8 +2,12 @@ from .conftest import open_and_diagnose
 
 
 DECLARATION = '''export function select<T, U>(options: {
-  query: () => T; select: (value: T) => U
-}): U { return options.select(options.query()); }
+  query?: ((context: { meta: Record<string, unknown> }) => T) | symbol;
+  select?: (value: T) => U;
+}): U {
+  if (typeof options.query !== 'function' || !options.select) throw Error('missing callback');
+  return options.select(options.query({ meta: {} }));
+}
 '''
 
 SOURCE = '''import trusted { select } from "./foreign"

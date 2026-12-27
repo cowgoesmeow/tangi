@@ -118,14 +118,16 @@ const badDirect: string = api.directOptions()!({ id: 7, name: "Ada" });
   ]) {
     const usedImports = negativeImports.replace(/import trusted \{ ([^}]+) \} from "([^"]+)"\n/g,
       (_, names: string, module: string) => {
-        const used = names.split(", ").filter(name => new RegExp(`(?<![\\w.])${name}\\b`).test(call));
+        const used = names.split(", ").filter(name => new RegExp(`(?<![\\w.])${name}\\s*[.(]`).test(call));
         return used.length ? `import trusted { ${used.join(", ")} } from "${module}"\n` : "";
       });
     writeFileSync(join(workspace, "invalid.fl"), usedImports + `export fn invalid() { ${call} }\n`);
     const output = run(cli, ["check", "invalid.fl"], 1);
     assert(!output.includes("[E009]") && !output.includes("[E051]"), output);
     assert(output.includes("invalid.fl:") && /\[TS\d+\]|\[E001\]|\[E021\]/.test(output), output);
-    if (call.includes("person.missing")) assert(output.includes("missing"), output);
+    if (call.includes("person.missing")) {
+      assert(/\[TS2339\][^\n]*['"]missing['"][^\n]*does not exist/.test(output), output);
+    }
     const tsImports = usedImports.replaceAll("import trusted", "import").replace(/from "([^"]+)"\n/g, 'from "$1";\n');
     writeFileSync(join(workspace, "invalid.ts"), tsImports + `export const invalid = ${call};\n`);
     writeFileSync(join(workspace, "negative.json"), JSON.stringify({ compilerOptions, files: ["invalid.ts", "sdk.ts"] }));

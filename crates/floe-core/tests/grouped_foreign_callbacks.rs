@@ -4,18 +4,28 @@ use floe_core::build::PackageCompiler;
 use std::{fs, process::Command};
 
 const DECLARATION: &str = r#"
-export function select<T, U>(options: { query: () => T; select: (value: T) => U }): U {
-  return options.select(options.query());
+export function select<T, U>(options: {
+  query?: ((context: { meta: Record<string, unknown> }) => T) | symbol;
+  select?: (value: T) => U;
+}): U {
+  if (typeof options.query !== 'function' || !options.select) throw Error('missing callback');
+  return options.select(options.query({ meta: {} }));
+}
+export function callbackFor<T>(options: { query: () => T; select?: (value: T) => number }) {
+  return options;
 }
 "#;
 
 const SOURCE: &str = r#"
-import trusted { select } from "./foreign"
+import trusted { select, callbackFor } from "./foreign"
 export fn nextId() {
   select({ query: () => ({ id: 7, name: "Ada" }), select: (person) => person.id + 1 })
 }
 export fn identity() {
   select({ query: () => ({ id: 7, name: "Ada" }), select: (person) => (person.id) })
+}
+export fn callback() {
+  callbackFor({ query: () => ({ id: 7 }), select: (person) => person.id + 1 }).select
 }
 "#;
 
@@ -31,12 +41,19 @@ fn grouped_generic_callback_producers_preserve_inference_and_strict_exports() {
     assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
     fs::write(root.join("main.ts"), compiled.code).unwrap();
     fs::write(root.join("consumer.ts"), r#"
-import { nextId, identity } from './main';
+import { nextId, identity, callback } from './main';
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;
 type Contracts = [Assert<Equal<typeof nextId, () => number>>, Assert<Equal<typeof identity, () => number>>];
 // @ts-expect-error Generic callback result must not become any.
 const wrong: string = nextId();
+const select = callback()!;
+const selected: number = select({ id: 7 });
+// @ts-expect-error The optional callback retains its input contract.
+select({ id: 'wrong' });
+// @ts-expect-error The optional callback result must not become any.
+const wrongSelected: string = select({ id: 7 });
+if (selected !== 8) throw Error('incorrect optional callback result');
 if (nextId() !== 8 || identity() !== 7) throw Error('incorrect generic result');
 "#).unwrap();
     let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
