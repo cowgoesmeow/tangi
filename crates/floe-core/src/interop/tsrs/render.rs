@@ -119,7 +119,12 @@ pub(super) fn render_variants(
                 let start = out.len();
                 write!(out, "{}:", serde_json::to_string(key).ok()?).ok()?;
                 render_variants(out, e, scope, nested, regions, unit_variants)?;
-                regions.push((start..out.len(), e.span));
+                // Only None needs a second range for optional-key omission.
+                // Other key diagnostics belong to the object, not its value.
+                if matches!(&e.kind, ExprKind::Identifier(name) if name == crate::type_layout::VARIANT_NONE)
+                {
+                    regions.push((start..out.len(), e.span));
+                }
                 out.push(',');
             }
             out.push('}');
