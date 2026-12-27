@@ -128,6 +128,50 @@ function checkTypes(ts, entries) {
   }));
 }
 
+// Inspect module symbols rather than importing application code. TypeScript's
+// checker follows aliases and star exports, including renamed/default exports.
+function checkValues(ts, entries) {
+  const options = { allowJs: true, noEmit: true, module: ts.ModuleKind.NodeNext,
+    moduleResolution: ts.ModuleResolutionKind.NodeNext, target: ts.ScriptTarget.ES2022,
+    types: [] };
+  const runtimeFiles = entries.map(entry => fileURLToPath(import.meta.resolve(entry)));
+  const runtime = ts.createProgram(runtimeFiles, options);
+  const declarations = ts.createProgram([resolve('consumer.mts')], options);
+  const runtimeChecker = runtime.getTypeChecker();
+  const typeChecker = declarations.getTypeChecker();
+  const consumer = declarations.getSourceFile(resolve('consumer.mts'));
+  function isEsm(file) {
+    if (file.endsWith('.mjs')) return true;
+    if (file.endsWith('.cjs')) return false;
+    for (let dir = dirname(file); ; dir = dirname(dir)) {
+      const manifest = join(dir, 'package.json');
+      if (fs.existsSync(manifest)) return JSON.parse(fs.readFileSync(manifest, 'utf8')).type === 'module';
+      if (dirname(dir) === dir) return false;
+    }
+  }
+  function values(checker, symbol) {
+    return checker.getExportsOfModule(symbol).filter(symbol => {
+      if (symbol.declarations?.some(declaration => declaration.isTypeOnly
+          || declaration.parent?.isTypeOnly || declaration.parent?.parent?.isTypeOnly)) return false;
+      if (symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+      return !!(symbol.flags & ts.SymbolFlags.Value);
+    }).map(symbol => symbol.name);
+  }
+  for (let i = 0; i < entries.length; i++) {
+    // CJS named exports depend on Node's heuristic lexer and dynamic assignments;
+    // absence of an inferred symbol is not evidence that a CJS value is missing.
+    if (!isEsm(runtimeFiles[i])) continue;
+    const source = runtime.getSourceFile(runtimeFiles[i]);
+    const actualSymbol = source && runtimeChecker.getSymbolAtLocation(source);
+    const declaredSymbol = typeChecker.getSymbolAtLocation(consumer.statements[i].moduleSpecifier);
+    if (!declaredSymbol) continue; // Resolution errors are reported by checkTypes.
+    const actual = new Set(actualSymbol ? runtimeChecker.getExportsOfModule(actualSymbol).map(s => s.name) : []);
+    for (const name of values(typeChecker, declaredSymbol)) {
+      if (!actual.has(name)) throw new Error(`Missing runtime export ${name} in ${entries[i]}`);
+    }
+  }
+}
+
 try {
   const ts = producer('typescript');
   const library = install();
@@ -143,6 +187,7 @@ try {
   const entries = publicEntries(library);
   checkRuntime(ts, library, entries);
   checkTypes(ts, entries);
+  checkValues(ts, entries);
   console.log(`Doctor: Node and strict TypeScript resolved ${entries.join(', ')}`);
 } catch (error) {
   console.error(error.message);

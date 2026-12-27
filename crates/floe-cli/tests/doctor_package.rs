@@ -118,3 +118,21 @@ fn rejects_temporary_consumers_inside_the_producer() {
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("outside the project"));
 }
+
+#[test]
+fn declaration_values_must_exist_without_evaluating_esm() {
+    let tmp = library();
+    let root = tmp.path();
+    fs::write(root.join("lib/n.d.ts"),
+        "export declare const n: number; export interface Shape {} export declare const missing: number;").unwrap();
+    verify(root, false, "Missing runtime export missing");
+    fs::write(root.join("lib/n.d.ts"),
+        "export declare const n: number; export interface Shape {}").unwrap();
+    fs::write(root.join("lib/index.js"),
+        "export { n as default, n } from './n.js'; throw Error('never execute');").unwrap();
+    fs::write(root.join("lib/index.d.ts"),
+        "export { n as default, n } from './n.js'; export type { Shape } from './n.js';").unwrap();
+    verify(root, true, "Doctor: Node");
+    fs::write(root.join("lib/index.js"), "export { n } from './n.js';").unwrap();
+    verify(root, false, "Missing runtime export default");
+}
