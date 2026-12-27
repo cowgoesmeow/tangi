@@ -322,7 +322,6 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("typealias", "typealias ${1:Name} = ${0:Type}"),
     ("trait", "trait ${1:Name} {\n\t$0\n}"),
     ("impl", "impl ${1:Trait} for ${2:Type} {\n\t$0\n}"),
-    ("self", "self"),
     ("assert", "assert ${0:condition}"),
     ("when", "when "),
     ("collect", "collect "),
@@ -377,6 +376,7 @@ struct Projects {
 struct Project {
     analysis: Arc<Mutex<Option<(AmbientFingerprint, PackageCompiler)>>>,
     linked_exports: Arc<Mutex<floe_core::interop::native::LinkedExports>>,
+    local_exports: Arc<std::sync::Mutex<completion::workspace::LocalExports>>,
     syntax: std::sync::Mutex<SyntaxLiveness>,
     epoch: std::sync::atomic::AtomicU64,
     invalidate: std::sync::atomic::AtomicBool,
@@ -1554,13 +1554,6 @@ impl FloeLsp {
             }
         }
 
-        for item in completion::workspace::local_imports(current_uri, prefix, docs, Some(piped_type)) {
-            if item.sort_text.as_ref().is_some_and(|sort| sort.starts_with('0')) {
-                matched.push(item);
-            } else {
-                unmatched.push(item);
-            }
-        }
 
         // Add stdlib functions to pipe completions using bare names
         // (pipes use type-directed resolution: `|> map(...)` not `|> Array.map(...)`)

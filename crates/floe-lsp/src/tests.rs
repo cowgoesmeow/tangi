@@ -4466,7 +4466,7 @@ async fn scheduling_open_linked_package_prefers_bare_import_over_relative_path()
         .iter()
         .filter(|item| item.label == "publicWidget")
         .collect();
-    assert_eq!(matches.len(), 1);
+    assert_eq!(matches.len(), 1, "{matches:?}");
     assert_eq!(
         matches[0].additional_text_edits.as_ref().unwrap()[0].new_text,
         "import { publicWidget } from \"@demo/widgets\"\n"

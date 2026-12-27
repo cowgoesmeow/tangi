@@ -168,6 +168,10 @@ impl FloeLsp {
             let piped_type = super::completion::pipe_receiver_type(doc, offset);
             let mut items =
                 Self::pipe_completions(&registry, &docs, &uri, &prefix, piped_type.as_deref());
+            let imports = workspace::local_imports(&uri, &prefix, &docs, Some(piped_type.as_deref()));
+            drop(docs);
+            items.extend(tokio::task::spawn_blocking(move || imports.finish()).await
+                .expect("local pipe import worker panicked"));
             // Clients filter the initial list locally as the user types `Arr`.
             if prefix.is_empty() || prefix.starts_with(char::is_uppercase) {
                 let mut seen = items
@@ -255,6 +259,8 @@ impl FloeLsp {
         // TypeScript graph collection and checker acquisition can be slow.
         // Keep neither the document read lock nor any typed AST in that worker.
         drop(docs);
+        let relative_imports = tokio::task::spawn_blocking(move || relative_imports.finish()).await
+            .expect("local import worker panicked");
         for item in auto_imports.finish(prefix.clone(), linked_exports).await {
             if !seen.contains(&item.label) {
                 items.push(item);
@@ -848,13 +854,16 @@ mod lexical_completion_tests {
     use super::*;
 
     async fn lookup(source: &str, offset: usize) -> Vec<CompletionItem> {
+        lookup_uri(source, offset, tower_lsp::lsp_types::Url::parse("untitled:lexical-completion").unwrap()).await
+    }
+
+    async fn lookup_uri(source: &str, offset: usize, uri: tower_lsp::lsp_types::Url) -> Vec<CompletionItem> {
         let mut client = None;
         let (_service, _socket) = tower_lsp::LspService::new(|value| {
             client = Some(value.clone());
             FloeLsp::new(value)
         });
         let server = FloeLsp::new(client.unwrap());
-        let uri = tower_lsp::lsp_types::Url::parse("untitled:lexical-completion").unwrap();
         let (doc, _) = FloeLsp::analyse_document(
             &mut None, &std::collections::HashMap::new(), &uri,
             &std::sync::Arc::from(source), 1, || false,
@@ -895,6 +904,36 @@ mod lexical_completion_tests {
                 "{module}: {map:?}");
             assert!(map.sort_text.as_ref().unwrap().starts_with('0'));
         }
+    }
+
+    #[tokio::test]
+    async fn unopened_incompatible_map_does_not_hide_stdlib_pipe() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("package.json"), "{}").unwrap();
+        std::fs::write(project.path().join("other.fl"),
+            "export fn map(value: string): string { value }").unwrap();
+        let uri = tower_lsp::lsp_types::Url::from_file_path(project.path().join("main.fl")).unwrap();
+        let source = "fn first(xs: Array<number>): Array<number> { xs |> map(fn(x) { x }) }";
+        let cursor = source.find("|> ma").unwrap() + "|> ma".len();
+        let items = lookup_uri(source, cursor, uri).await;
+        let maps: Vec<_> = items.iter().filter(|item| item.label == "map").collect();
+        let stdlib = maps.iter().find(|item| item.additional_text_edits.is_none()).unwrap();
+        assert!(stdlib.detail.as_ref().unwrap().starts_with("(for Array)"), "{maps:?}");
+        assert!(stdlib.sort_text.as_ref().unwrap().starts_with('0'));
+        let imported = maps.iter().find(|item| item.additional_text_edits.is_some()).unwrap();
+        assert!(imported.sort_text.as_ref().unwrap().starts_with('1'));
+    }
+
+    #[tokio::test]
+    async fn loose_buffer_lookup_does_not_discover_unopened_neighbors() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join("unrelated.fl"),
+            "export const unrelatedNeighbor = 1").unwrap();
+        let uri = tower_lsp::lsp_types::Url::from_file_path(directory.path().join("main.fl")).unwrap();
+        let source = "const visible = 1\n";
+        let items = lookup_uri(source, source.len(), uri).await;
+        assert!(items.iter().any(|item| item.label == "visible"));
+        assert!(!items.iter().any(|item| item.label == "unrelatedNeighbor"));
     }
 
     #[tokio::test]

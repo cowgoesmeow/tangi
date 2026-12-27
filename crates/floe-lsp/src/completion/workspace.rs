@@ -194,95 +194,293 @@ pub(crate) fn import_item(
     }
 }
 
-/// Open buffers replace disk exports; unopened project files remain discoverable.
+#[derive(Clone)]
+struct LocalExport {
+    name: String,
+    kind: CompletionItemKind,
+    first_parameter: Option<String>,
+    signature: Option<String>,
+}
+
+fn local_exports<T>(program: &Program<T>) -> Vec<LocalExport> {
+    exported_names(program).into_iter().map(|(name, kind)| {
+        let function = program.items.iter().find_map(|item| match &item.kind {
+            ItemKind::Function(function) if function.name == name => Some(function),
+            _ => None,
+        });
+        let first_parameter = function.and_then(|f| f.params.first())
+            .map(|p| p.type_ann.as_ref().map_or_else(
+                || "unknown".into(), crate::index::type_expr_to_string));
+        let signature = function.map(|function| {
+            let params = function.params.iter().map(|param| {
+                param.type_ann.as_ref().map_or_else(
+                    || param.name.clone(),
+                    |ty| format!("{}: {}", param.name, crate::index::type_expr_to_string(ty)),
+                )
+            }).collect::<Vec<_>>().join(", ");
+            format!("fn {name}({params})")
+        });
+        LocalExport { name, kind, first_parameter, signature }
+    }).collect()
+}
+
+type DirectorySnapshot = (std::time::SystemTime, Vec<PathBuf>, Vec<PathBuf>);
+type ExportSnapshot = ((std::time::SystemTime, u64), Vec<LocalExport>);
+
+#[derive(Default)]
+pub(crate) struct LocalExports {
+    directories: HashMap<PathBuf, DirectorySnapshot>,
+    files: HashMap<PathBuf, ExportSnapshot>,
+    #[cfg(test)]
+    directory_reads: usize,
+    #[cfg(test)]
+    parses: usize,
+}
+
+fn project_marker(path: &Path) -> bool {
+    ["package.json", "floe.config.fl", "floe.jsonc", "tsconfig.json"]
+        .iter().any(|name| path.join(name).is_file())
+}
+
+fn project_contains(root: &Path, path: &Path) -> bool {
+    if !path.starts_with(root) { return false }
+    let Some(mut directory) = path.parent() else { return false };
+    while directory != root {
+        if project_marker(directory) { return false }
+        let Some(parent) = directory.parent() else { return false };
+        directory = parent;
+    }
+    true
+}
+
+impl LocalExports {
+    fn discover(&mut self, root: &Path) -> BTreeSet<PathBuf> {
+        let mut pending = vec![root.to_owned()];
+        let mut visited = BTreeSet::new();
+        let mut paths = BTreeSet::new();
+        while let Some(directory) = pending.pop() {
+            if directory != root && project_marker(&directory) {
+                continue;
+            }
+            let Ok(modified) = std::fs::metadata(&directory).and_then(|m| m.modified()) else { continue };
+            visited.insert(directory.clone());
+            if self.directories.get(&directory).is_none_or(|entry| entry.0 != modified) {
+                let Ok(entries) = std::fs::read_dir(&directory) else { continue };
+                #[cfg(test)]
+                { self.directory_reads += 1; }
+                let mut directories = Vec::new();
+                let mut files = Vec::new();
+                for entry in entries.flatten() {
+                    let Ok(kind) = entry.file_type() else { continue };
+                    let path = entry.path();
+                    if kind.is_dir() {
+                        if !matches!(entry.file_name().to_str(), Some("node_modules" | "target" | "dist"))
+                            && !entry.file_name().to_string_lossy().starts_with('.')
+                        {
+                            directories.push(path);
+                        }
+                    } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "fl") {
+                        files.push(path);
+                    }
+                }
+                self.directories.insert(directory.clone(), (modified, directories, files));
+            }
+            if let Some((_, directories, files)) = self.directories.get(&directory) {
+                pending.extend(directories.iter().cloned());
+                paths.extend(files.iter().cloned());
+            }
+        }
+        self.directories.retain(|path, _| visited.contains(path));
+        self.files.retain(|path, _| paths.contains(path));
+        paths
+    }
+
+    fn exports(&mut self, path: &Path) -> &[LocalExport] {
+        let stamp = std::fs::metadata(path).ok()
+            .and_then(|metadata| Some((metadata.modified().ok()?, metadata.len())));
+        let Some(stamp) = stamp else {
+            self.files.remove(path);
+            return &[];
+        };
+        if self.files.get(path).is_none_or(|entry| entry.0 != stamp) {
+            let Ok(content) = std::fs::read_to_string(path) else {
+                self.files.remove(path);
+                return &[];
+            };
+            #[cfg(test)]
+            { self.parses += 1; }
+            self.files.insert(path.to_owned(), (stamp, local_exports(&Parser::parse_lossy(&content).0)));
+        }
+        &self.files.get(path).expect("exports inserted").1
+    }
+}
+
+pub(crate) struct LocalImports {
+    uri: Url,
+    root: Option<PathBuf>,
+    prefix: String,
+    pipe: Option<Option<String>>,
+    overlays: HashMap<PathBuf, Vec<LocalExport>>,
+    imported: HashMap<PathBuf, BTreeSet<String>>,
+    cache: std::sync::Arc<std::sync::Mutex<LocalExports>>,
+}
+
+/// Capture only export descriptors while the document lock is held. Discovery
+/// and parsing run later on a blocking worker, with a project-owned cache.
 pub(crate) fn local_imports(
     uri: &Url,
     prefix: &str,
     documents: &HashMap<Url, crate::Document>,
     pipe: Option<Option<&str>>,
-) -> Vec<CompletionItem> {
-    let Ok(source) = uri.to_file_path() else { return Vec::new() };
-    let Some(base) = source.parent() else { return Vec::new() };
-    let root = crate::find_project_dir(base);
-    let mut pending = vec![root.clone()];
-    let mut paths = BTreeSet::new();
-    while let Some(directory) = pending.pop() {
-        let Ok(entries) = std::fs::read_dir(directory) else { continue };
-        for entry in entries.flatten() {
-            let Ok(kind) = entry.file_type() else { continue };
-            let path = entry.path();
-            if kind.is_dir() {
-                if !matches!(entry.file_name().to_str(),
-                    Some("node_modules" | "target" | "dist"))
-                    && !entry.file_name().to_string_lossy().starts_with('.')
-                {
-                    pending.push(path);
-                }
-            } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "fl") {
-                paths.insert(path);
-            }
-        }
-    }
-    paths.extend(documents.keys().filter_map(|uri| uri.to_file_path().ok())
-        .filter(|path| path.starts_with(&root) && path.extension().is_some_and(|ext| ext == "fl")));
-    let current = documents.get(uri).map(|doc| Parser::parse_lossy(&doc.content).0);
-    let mut items = Vec::new();
-    for path in paths {
-        let Ok(target) = Url::from_file_path(&path) else { continue };
-        if target == *uri || path.file_name().is_some_and(|name| name == "floe.config.fl") {
-            continue;
-        }
-        let canonical_path = path.canonicalize().unwrap_or_else(|_| path.clone());
-        let Some(specifier) = relative_import_specifier(uri, &target) else { continue };
-        let disk;
-        let content = if let Some(doc) = documents.get(&target) {
-            &*doc.content
+) -> LocalImports {
+    let source = uri.to_file_path().ok();
+    let base = source.as_deref().and_then(Path::parent);
+    let root = base.map(crate::find_project_dir).filter(|root| project_marker(root));
+    let mut overlays = HashMap::new();
+    for (other_uri, doc) in documents {
+        let Ok(path) = other_uri.to_file_path() else { continue };
+        let in_project = if root.is_none() {
+            // Explicitly opened loose buffers remain available to one another;
+            // only disk discovery requires a bounded project root.
+            path.parent().is_some_and(|parent| !project_marker(&crate::find_project_dir(parent)))
         } else {
-            let Ok(content) = std::fs::read_to_string(&path) else { continue };
-            disk = content;
-            &disk
+            match (documents.get(uri).and_then(|doc| doc.owner.as_ref()), doc.owner.as_ref()) {
+                (Some(current), Some(other)) => std::sync::Arc::ptr_eq(current, other)
+                    && root.as_ref().is_some_and(|root| project_contains(root, &path)),
+                _ => root.as_ref().is_some_and(|root| project_contains(root, &path)),
+            }
         };
-        let program = Parser::parse_lossy(content).0;
-        for (name, kind) in exported_names(&program) {
-            if !name.starts_with(prefix) { continue }
-            // Aliases already expose this exported binding under a local name.
-            if current.as_ref().is_some_and(|program| program.items.iter().any(|item| {
-                let ItemKind::Import(import) = &item.kind else { return false };
-                import.specifiers.iter().any(|entry| entry.name == name)
-                    && crate::FloeLsp::resolve_editor_import(documents, uri, &import.source)
-                        .is_some_and(|resolved| {
-                            resolved == path || resolved == canonical_path
-                        })
-            })) {
-                continue;
+        if !in_project || !path.extension().is_some_and(|ext| ext == "fl") { continue }
+        let exports = doc.typed_program.as_ref().map_or_else(
+            || local_exports(&Parser::parse_lossy(&doc.content).0), local_exports);
+        overlays.insert(path, exports);
+    }
+    let mut imported: HashMap<PathBuf, BTreeSet<String>> = HashMap::new();
+    if let Some(program) = documents.get(uri).and_then(|doc| doc.typed_program.as_ref()) {
+        for item in &program.items {
+            let ItemKind::Import(import) = &item.kind else { continue };
+            if let Some(path) = crate::FloeLsp::resolve_editor_import(documents, uri, &import.source) {
+                imported.entry(path).or_default().extend(import.specifiers.iter().map(|s| s.name.clone()));
             }
-            let mut item = import_item(name.clone(), kind, &specifier);
-            if let Some(receiver) = pipe {
-                let Some(function) = program.items.iter().find_map(|item| match &item.kind {
-                    ItemKind::Function(function) if function.name == name => Some(function),
-                    _ => None,
-                }) else { continue };
-                let Some(first) = function.params.first() else { continue };
-                let compatible = receiver.zip(first.type_ann.as_ref()).is_some_and(|(receiver, ty)| {
-                    super::is_pipe_compatible(&crate::index::type_expr_to_string(ty), receiver)
-                });
-                item.sort_text = Some(format!("{}1{name}", if compatible { "0" } else { "1" }));
-                let params = function.params.iter().map(|param| {
-                    param.type_ann.as_ref().map_or_else(
-                        || param.name.clone(),
-                        |ty| format!("{}: {}", param.name, crate::index::type_expr_to_string(ty)),
-                    )
-                }).collect::<Vec<_>>().join(", ");
-                item.detail = Some(format!("fn {name}({params}) (auto-import from {specifier})"));
-            }
-            items.push(item);
         }
     }
-    items
+    let cache = documents.get(uri).and_then(|doc| doc.owner.as_ref())
+        .map_or_else(Default::default, |project| project.local_exports.clone());
+    LocalImports { uri: uri.clone(), root, prefix: prefix.into(),
+        pipe: pipe.map(|receiver| receiver.map(str::to_owned)), overlays, imported, cache }
+}
+
+impl LocalImports {
+    pub(crate) fn finish(self) -> Vec<CompletionItem> {
+        let mut cache = self.cache.lock().expect("local export cache poisoned");
+        let mut paths = self.root.as_ref().map_or_else(BTreeSet::new, |root| cache.discover(root));
+        paths.extend(self.overlays.keys().cloned());
+        let mut items = Vec::new();
+        for path in paths {
+            let Ok(target) = Url::from_file_path(&path) else { continue };
+            if target == self.uri || path.file_name().is_some_and(|name| name == "floe.config.fl") { continue }
+            let Some(specifier) = relative_import_specifier(&self.uri, &target) else { continue };
+            let exports = self.overlays.get(&path).map_or_else(
+                || cache.exports(&path), Vec::as_slice);
+            if !exports.iter().any(|export| export.name.starts_with(&self.prefix)) { continue }
+            let imported = if self.imported.is_empty() {
+                None
+            } else {
+                self.imported.get(&path).or_else(|| {
+                    path.canonicalize().ok().and_then(|path| self.imported.get(&path))
+                })
+            };
+            for export in exports {
+                let name = &export.name;
+                if !name.starts_with(&self.prefix)
+                    || imported.is_some_and(|names| names.contains(name))
+                { continue }
+                let mut item = import_item(name.clone(), export.kind, &specifier);
+                if let Some(receiver) = &self.pipe {
+                    let Some(first) = &export.first_parameter else { continue };
+                    let compatible = receiver.as_ref().is_some_and(|receiver| super::is_pipe_compatible(first, receiver));
+                    item.sort_text = Some(format!("{}1{name}", if compatible { "0" } else { "1" }));
+                    item.detail = Some(format!("{} (auto-import from {specifier})",
+                        export.signature.as_deref().expect("function export")));
+                }
+                items.push(item);
+            }
+        }
+        items
+    }
 }
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn project_catalog_reuses_entries_and_revalidates_changes_and_deletions() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("package.json"), "{}").unwrap();
+        let path = project.path().join("other.fl");
+        std::fs::write(&path, "export const original = 1").unwrap();
+        let uri = Url::from_file_path(project.path().join("main.fl")).unwrap();
+        let (mut doc, _) = crate::FloeLsp::analyse_document(
+            &mut None, &HashMap::new(), &uri, &Arc::from("const current = 1"), 1, || false,
+        ).unwrap();
+        let owner = Arc::new(crate::Project::default());
+        doc.owner = Some(owner.clone());
+        let mut documents = HashMap::from([(uri.clone(), doc)]);
+        let first = local_imports(&uri, "", &documents, None).finish();
+        assert!(first.iter().any(|item| item.label == "original"));
+        let work = {
+            let cache = owner.local_exports.lock().unwrap();
+            (cache.directory_reads, cache.parses)
+        };
+        let second = local_imports(&uri, "", &documents, None).finish();
+        assert!(second.iter().any(|item| item.label == "original"));
+        {
+            let cache = owner.local_exports.lock().unwrap();
+            assert_eq!((cache.directory_reads, cache.parses), work);
+        }
+        std::fs::write(&path, "export const changedName = 22").unwrap();
+        let changed = local_imports(&uri, "", &documents, None).finish();
+        assert!(!changed.iter().any(|item| item.label == "original"));
+        assert!(changed.iter().any(|item| item.label == "changedName"));
+        let target = Url::from_file_path(&path).unwrap();
+        let (mut overlay, _) = crate::FloeLsp::analyse_document(
+            &mut None, &HashMap::new(), &target, &Arc::from("export const unsaved = 3"), 1, || false,
+        ).unwrap();
+        overlay.owner = Some(owner.clone());
+        documents.insert(target.clone(), overlay);
+        let open = local_imports(&uri, "", &documents, None).finish();
+        assert!(open.iter().any(|item| item.label == "unsaved"));
+        assert!(!open.iter().any(|item| item.label == "changedName"));
+        documents.remove(&target);
+        std::fs::remove_file(&path).unwrap();
+        let deleted = local_imports(&uri, "", &documents, None).finish();
+        assert!(!deleted.iter().any(|item| matches!(item.label.as_str(), "original" | "changedName" | "unsaved")));
+    }
+
+    #[test]
+    fn loose_buffers_and_nested_projects_do_not_contribute_disk_exports() {
+        let loose = tempfile::tempdir().unwrap();
+        std::fs::write(loose.path().join("unrelated.fl"), "export const unrelated = 1").unwrap();
+        let uri = Url::from_file_path(loose.path().join("main.fl")).unwrap();
+        let plan = local_imports(&uri, "", &HashMap::new(), None);
+        let cache = plan.cache.clone();
+        assert!(plan.finish().is_empty());
+        assert_eq!(cache.lock().unwrap().directory_reads, 0);
+
+        std::fs::write(loose.path().join("package.json"), "{}").unwrap();
+        let nested = loose.path().join("nested");
+        std::fs::create_dir(&nested).unwrap();
+        std::fs::write(nested.join("package.json"), "{}").unwrap();
+        std::fs::write(nested.join("foreign.fl"), "export const nestedExport = 1").unwrap();
+        let target = Url::from_file_path(nested.join("foreign.fl")).unwrap();
+        let (overlay, _) = crate::FloeLsp::analyse_document(
+            &mut None, &HashMap::new(), &target, &Arc::from("export const nestedUnsaved = 1"), 1, || false,
+        ).unwrap();
+        let documents = HashMap::from([(target, overlay)]);
+        let items = local_imports(&uri, "", &documents, None).finish();
+        assert!(items.iter().any(|item| item.label == "unrelated"));
+        assert!(!items.iter().any(|item| item.label == "nestedExport" || item.label == "nestedUnsaved"));
+    }
 
     #[test]
     fn local_imports_discover_unopened_modules_and_preserve_choices() {
@@ -294,10 +492,10 @@ mod tests {
         std::fs::write(dir.path().join("nested/second.fl"),
             "export fn shared(value: string): string { value }").unwrap();
         let uri = Url::from_file_path(dir.path().join("main.fl")).unwrap();
-        let items = local_imports(&uri, "shared", &HashMap::new(), None);
+        let items = local_imports(&uri, "shared", &HashMap::new(), None).finish();
         assert_eq!(items.len(), 2, "{items:?}");
         assert_ne!(items[0].detail, items[1].detail);
-        let pipes = local_imports(&uri, "", &HashMap::new(), Some(Some("number")));
+        let pipes = local_imports(&uri, "", &HashMap::new(), Some(Some("number"))).finish();
         assert_eq!(pipes.len(), 2, "{pipes:?}");
         assert_eq!(pipes.iter().filter(|item| item.sort_text.as_ref().unwrap().starts_with('0')).count(), 1);
         assert!(pipes.iter().all(|item| item.label != "hidden"));
@@ -307,10 +505,10 @@ mod tests {
             &Arc::from("export fn changed(value: number): number { value }"), 1, || false,
         ).unwrap();
         let documents = HashMap::from([(overlay_uri, overlay)]);
-        let shared = local_imports(&uri, "shared", &documents, None);
+        let shared = local_imports(&uri, "shared", &documents, None).finish();
         assert_eq!(shared.len(), 1);
         assert!(shared[0].detail.as_ref().unwrap().contains("nested/second"));
-        assert_eq!(local_imports(&uri, "changed", &documents, None).len(), 1);
+        assert_eq!(local_imports(&uri, "changed", &documents, None).finish().len(), 1);
     }
 
     #[test]
@@ -325,7 +523,7 @@ mod tests {
             &mut None, &HashMap::new(), &uri, &content, 1, || false,
         ).unwrap();
         let docs = HashMap::from([(uri.clone(), doc)]);
-        assert!(local_imports(&uri, "shared", &docs, None).is_empty());
+        assert!(local_imports(&uri, "shared", &docs, None).finish().is_empty());
         let pipes = crate::FloeLsp::pipe_completions(
             &floe_core::stdlib::StdlibRegistry::new(), &docs, &uri, "renamed", Some("number"),
         );
