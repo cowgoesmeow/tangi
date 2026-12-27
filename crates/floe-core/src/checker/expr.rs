@@ -5343,6 +5343,28 @@ impl Checker {
         resolved
     }
 
+    fn payload_mismatch(&self, expected: &Type, found: &Type) -> Option<(String, String)> {
+        // Only suggest unwrapping if the payload itself fits the destination.
+        if !expected.is_option()
+            && !expected.is_result()
+            && let Some(inner) = found.option_inner().or_else(|| found.result_ok())
+            && !inner.is_undetermined()
+            && !expected.is_undetermined()
+            && self.types_compatible(expected, inner)
+        {
+            let hint = if found.is_option() {
+                "match `Some` and `None` or supply a fallback with `Option.unwrapOr`"
+            } else {
+                "match `Ok` and `Err` or supply a fallback with `Result.unwrapOr`"
+            };
+            return Some((
+                format!("expected `{expected}`, found `{found}` — {hint}"),
+                format!("expected `{expected}`, found `{found}`"),
+            ));
+        }
+        None
+    }
+
     /// Returns extra diagnostic detail when there is a specific explanation for the mismatch.
     /// Returns `None` for ordinary mismatches — callers fall back to `"expected X, found Y"`.
     /// Returns `Some((annotation, inline_label))` for:
@@ -5365,22 +5387,8 @@ impl Checker {
             ));
         }
 
-        // Only suggest unwrapping if the payload itself fits the destination.
-        if !expected.is_option() && !expected.is_result()
-            && let Some(inner) = found.option_inner().or_else(|| found.result_ok())
-            && !inner.is_undetermined()
-            && !expected.is_undetermined()
-            && self.types_compatible(expected, inner)
-        {
-            let hint = if found.is_option() {
-                "match `Some` and `None` or supply a fallback with `Option.unwrapOr`"
-            } else {
-                "match `Ok` and `Err` or supply a fallback with `Result.unwrapOr`"
-            };
-            return Some((
-                format!("expected `{expected}`, found `{found}` — {hint}"),
-                format!("expected `{expected}`, found `{found}`"),
-            ));
+        if let Some(detail) = self.payload_mismatch(expected, found) {
+            return Some(detail);
         }
 
         // Bare `T` supplied where `Option<T>` expected: TS users coming from
