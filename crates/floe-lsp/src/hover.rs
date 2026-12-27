@@ -347,7 +347,9 @@ impl FloeLsp {
                 active_signature: Some(0), active_parameter: Some(active),
             }));
         } else if binding.is_some() {
-            doc.type_map.get(name).cloned()
+            symbol.and_then(|symbol| imported_floe_signature(&docs, &uri, doc, symbol))
+                .or_else(|| doc.type_map.get(name).map(|signature| signature
+                    .replace("&gt;", ">").replace("&lt;", "<").replace("&amp;", "&")))
         } else {
             let receiver = (piped && member.is_none())
                 .then(|| super::completion::pipe_receiver_type(doc, offset)).flatten();
@@ -423,6 +425,59 @@ fn call_at_offset(source: &str, offset: usize) -> Option<(&str, u32, usize)> {
     None
 }
 
+fn imported_floe_signature(
+    docs: &std::collections::HashMap<tower_lsp::lsp_types::Url, super::Document>,
+    uri: &tower_lsp::lsp_types::Url,
+    document: &super::Document,
+    symbol: &super::index::Symbol,
+) -> Option<String> {
+    let path = FloeLsp::resolve_editor_import(docs, uri, symbol.import_source.as_deref()?)?;
+    let target = tower_lsp::lsp_types::Url::from_file_path(path).ok()?;
+    let name = super::goto_def::imported_name(symbol, &document.content);
+    exported_floe_signature(docs, &target, name, &mut std::collections::HashSet::new())
+}
+
+fn exported_floe_signature(
+    docs: &std::collections::HashMap<tower_lsp::lsp_types::Url, super::Document>,
+    uri: &tower_lsp::lsp_types::Url,
+    name: &str,
+    visited: &mut std::collections::HashSet<(tower_lsp::lsp_types::Url, String)>,
+) -> Option<String> {
+    use floe_core::parser::{Parser, ast::ItemKind};
+    if !visited.insert((uri.clone(), name.to_owned())) {
+        return None;
+    }
+    let path = uri.to_file_path().ok()?;
+    if path.extension().and_then(|extension| extension.to_str()) != Some("fl") {
+        return None;
+    }
+    let source = if let Some(document) = docs.get(uri) {
+        document.content.clone()
+    } else {
+        std::sync::Arc::<str>::from(std::fs::read_to_string(path).ok()?)
+    };
+    let (program, _) = Parser::parse_lossy(&source);
+    for item in &program.items {
+        match &item.kind {
+            ItemKind::Function(function) if function.exported && function.name == name => {
+                return source.get(item.span.start..function.body.span.start)
+                    .map(|declaration| declaration.trim().to_owned());
+            }
+            ItemKind::ReExport(export) => {
+                for specifier in &export.specifiers {
+                    if specifier.alias.as_deref().unwrap_or(&specifier.name) == name {
+                        let path = FloeLsp::resolve_editor_import(docs, uri, &export.source)?;
+                        let target = tower_lsp::lsp_types::Url::from_file_path(path).ok()?;
+                        return exported_floe_signature(docs, &target, &specifier.name, visited);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 fn stdlib_signature(name: &str, module: Option<&str>, receiver: Option<&str>) -> Option<String> {
     let registry = floe_core::stdlib::StdlibRegistry::new();
     let function = if let Some(module) = module {
@@ -491,9 +546,12 @@ mod signature_tests {
         let directory = tempfile::tempdir().unwrap();
         std::fs::write(directory.path().join("dependency.fl"),
             "export fn imported(value: number, extra: number): number { value + extra }\n").unwrap();
+        std::fs::write(directory.path().join("barrel.fl"),
+            "export { imported as forwarded } from \"./dependency\"\n").unwrap();
         let uri = Url::from_file_path(directory.path().join("main.fl")).unwrap();
         let source = std::sync::Arc::<str>::from(concat!(
             "import { imported } from \"./dependency\"\n",
+            "import { forwarded as aliased } from \"./barrel\"\n",
             "fn local(value: number, extra: number): number { value + extra }\n",
             "const a = local(1, 2)\n",
             "const b = imported(1, 2)\n",
@@ -503,6 +561,7 @@ mod signature_tests {
             "fn array(xs: Array<number>) { xs |> map(fn(x) { x }) }\n",
             "fn delimit(value: string, separator: string = \",\"): string { value }\n",
             "const e = delimit(\"hello\", \",\")\n",
+            "const f = aliased(1, 2)\n",
         ));
         let sources = std::collections::HashMap::from([(uri.clone(), source.clone())]);
         let (document, _) = FloeLsp::analyse_document(&mut None, &sources, &uri, &source, 1, || false).unwrap();
@@ -513,7 +572,7 @@ mod signature_tests {
         });
         let server = FloeLsp::new(client.unwrap());
         server.documents.write().await.insert(uri.clone(), document);
-        for (marker, active) in [("local(1, ", 1), ("imported(1, ", 1), ("Array.map(", 0), ("|> Array.map(", 1)] {
+        for (marker, active) in [("local(1, ", 1), ("imported(1, ", 1), ("aliased(1, ", 1), ("Array.map(", 0), ("|> Array.map(", 1)] {
             let offset = source.find(marker).unwrap() + marker.len();
             let help = server.handle_signature_help(serde_json::from_value(serde_json::json!({
                 "textDocument": {"uri": uri},
@@ -521,6 +580,13 @@ mod signature_tests {
             })).unwrap()).await.unwrap().expect(marker);
             assert_eq!(help.active_parameter, Some(active), "{marker}: {help:?}");
             assert!(help.signatures[0].parameters.as_ref().unwrap().len() >= 2, "{marker}: {help:?}");
+            if marker == "imported(1, " || marker == "aliased(1, " {
+                assert!(help.signatures[0].label.contains("imported(value: number, extra: number): number"), "{help:?}");
+                assert!(!help.signatures[0].label.contains("&gt;"), "{help:?}");
+                let parameters = help.signatures[0].parameters.as_ref().unwrap();
+                assert_eq!(parameters[0].label, tower_lsp::lsp_types::ParameterLabel::Simple("value: number".into()));
+                assert_eq!(parameters[1].label, tower_lsp::lsp_types::ParameterLabel::Simple("extra: number".into()));
+            }
         }
         for (offset, module) in [
             (source.find("xs |> map(").unwrap(), "Option.map("),
