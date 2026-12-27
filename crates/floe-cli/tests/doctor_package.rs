@@ -181,6 +181,10 @@ fn linked_transitive_dependencies_are_checked_from_independent_archives() {
     let path = root.join("package.json");
     let mut pkg: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     pkg["dependencies"] = json!({"linked": "workspace:*"});
+    pkg["files"] = json!(["lib", "public.js", "public.d.ts"]);
+    pkg["exports"]["./*"] = json!({"types": "./*.d.ts", "import": "./*.js"});
+    fs::write(root.join("public.js"), "export const publicValue = 1;").unwrap();
+    fs::write(root.join("public.d.ts"), "export declare const publicValue: number;").unwrap();
     fs::write(path, pkg.to_string()).unwrap();
     fs::write(root.join("lib/n.js"),
         "import { value } from 'linked'; export const n = value;").unwrap();
@@ -212,4 +216,63 @@ fn linked_transitive_dependencies_are_checked_from_independent_archives() {
     fs::write(manifest, dependency.to_string()).unwrap();
     // The source file still exists through the workspace link but not in its pack.
     verify(root, false, "transitive");
+}
+
+#[test]
+fn unresolved_runtime_reexport_binding_fails_without_public_internal_entry() {
+    let tmp = library();
+    let root = tmp.path();
+    let path = root.join("package.json");
+    let mut pkg: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    pkg["exports"] = json!({
+        ".": {"types": "./lib/index.d.ts", "import": "./lib/index.js"}
+    });
+    fs::write(path, pkg.to_string()).unwrap();
+    fs::write(root.join("lib/n.js"), "export const other = 1;").unwrap();
+    verify(root, false, "Missing runtime export n");
+}
+
+#[test]
+fn wildcard_conditions_do_not_enumerate_shadowed_defaults() {
+    let tmp = library();
+    let root = tmp.path();
+    let path = root.join("package.json");
+    let mut pkg: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    pkg["files"] = json!(["lib", "fallback"]);
+    // Keep insertion order explicit even when serde_json uses sorted maps.
+    pkg["exports"]["./parts/*"] = json!("CONDITIONAL_PATTERN");
+    fs::write(&path, pkg.to_string().replace(
+        "\"CONDITIONAL_PATTERN\"",
+        r#"{"node":{"import":{"types":"./lib/*.d.ts","default":"./lib/*.js"}},"default":"./fallback/*.js"}"#,
+    )).unwrap();
+    fs::create_dir(root.join("fallback")).unwrap();
+    fs::write(root.join("fallback/extra.js"), "export const extra = 1;").unwrap();
+    fs::write(root.join("fallback/extra.d.ts"), "export declare const extra: number;").unwrap();
+    verify(root, true, "@fixture/example/parts/n");
+    // Ordering, not a hard-coded preference for node, selects the branch.
+    pkg["exports"]["./parts/*"] = serde_json::from_str(
+        r#"{"import":{"default":"./lib/*.js"},"node":"./fallback/*.js"}"#,
+    ).unwrap();
+    fs::write(path, pkg.to_string()).unwrap();
+    verify(root, true, "@fixture/example/parts/n");
+}
+
+#[test]
+fn type_only_star_does_not_require_declared_classes_at_runtime() {
+    let tmp = library();
+    let root = tmp.path();
+    let path = root.join("package.json");
+    let mut pkg: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    pkg["exports"] = json!({
+        ".": {"types": "./lib/index.d.ts", "import": "./lib/index.js"}
+    });
+    fs::write(path, pkg.to_string()).unwrap();
+    fs::write(root.join("lib/model.d.ts"), "export declare class Model {}").unwrap();
+    fs::write(root.join("lib/index.d.ts"),
+        "export { n } from './n.js'; export type * from './model.js';").unwrap();
+    verify(root, true, "Doctor: Node");
+    // The same edge without `type` promises a real class value.
+    fs::write(root.join("lib/index.d.ts"),
+        "export { n } from './n.js'; export * from './model.js';").unwrap();
+    verify(root, false, "Missing runtime export Model");
 }

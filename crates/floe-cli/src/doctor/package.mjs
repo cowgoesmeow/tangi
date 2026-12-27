@@ -69,15 +69,24 @@ function installDependencies(manifest, sourceRoot, installedRoot, ancestors) {
 }
 
 function publicEntries(library) {
-  function targetsFor(value) {
-    if (typeof value === 'string') return [value];
-    if (!value || typeof value !== 'object') return [];
-    if (Array.isArray(value)) return value.flatMap(targetsFor);
-    // Both Node and TypeScript may select nested conditions. Inactive browser
-    // and require-only branches must not introduce phantom consumer entries.
-    return Object.entries(value)
-      .filter(([condition]) => ['node', 'import', 'default', 'types'].includes(condition))
-      .flatMap(([, target]) => targetsFor(target));
+  function targetFor(value, conditions) {
+    if (typeof value === 'string' || value === null) return value;
+    if (Array.isArray(value)) {
+      for (const candidate of value) {
+        const target = targetFor(candidate, conditions);
+        if (target !== undefined && target !== null) return target;
+      }
+      return null;
+    }
+    if (!value || typeof value !== 'object') return undefined;
+    // Export conditions are ordered. A selected branch shadows later defaults,
+    // independently for Node's runtime and TypeScript's declaration resolver.
+    for (const [condition, candidate] of Object.entries(value)) {
+      if (condition !== 'default' && !conditions.has(condition)) continue;
+      const target = targetFor(candidate, conditions);
+      if (target !== undefined) return target;
+    }
+    return undefined;
   }
   const map = pkg.exports;
   const keys = map && typeof map === 'object' && Object.keys(map).some(k => k.startsWith('.'))
@@ -92,9 +101,15 @@ function publicEntries(library) {
     }
     // Expand against the archive, not the workspace. Node resolves the final
     // condition and any more specific exclusions for each concrete specifier.
-    files ??= fs.readdirSync(library, { recursive: true }).map(f => './' + f.split(sep).join('/'));
+    files ??= fs.readdirSync(library, { recursive: true })
+      .filter(f => !f.split(sep).includes('node_modules')
+        && fs.statSync(join(library, f)).isFile())
+      .map(f => './' + f.split(sep).join('/'));
     const candidates = new Set();
-    const targets = targetsFor(map[key]);
+    const targets = [
+      targetFor(map[key], new Set(['node', 'import'])),
+      targetFor(map[key], new Set(['node', 'import', 'types'])),
+    ].filter(target => typeof target === 'string');
     // Include adjacent declarations even when no explicit types branch exists.
     for (const target of [...targets]) {
       const declaration = target.replace(/\.([cm]?)js$/, '.d.$1ts');
@@ -206,12 +221,43 @@ function checkValues(ts, entries) {
       if (dirname(dir) === dir) return false;
     }
   }
-  function values(checker, symbol) {
-    return checker.getExportsOfModule(symbol).filter(symbol => {
+  function values(checker, module, visiting = new Set()) {
+    if (visiting.has(module)) return [];
+    visiting = new Set([...visiting, module]);
+    const sources = new Set(module.declarations?.filter(ts.isSourceFile));
+    const explicit = new Set();
+    const stars = new Set();
+    for (const source of sources) {
+      for (const statement of source.statements) {
+        if (!ts.isExportDeclaration(statement) || statement.isTypeOnly) continue;
+        if (statement.exportClause) {
+          if (ts.isNamedExports(statement.exportClause)) {
+            for (const element of statement.exportClause.elements) {
+              if (!element.isTypeOnly) explicit.add(element.name.text);
+            }
+          } else {
+            explicit.add(statement.exportClause.name.text);
+          }
+        } else if (statement.moduleSpecifier) {
+          const target = checker.getSymbolAtLocation(statement.moduleSpecifier);
+          if (target) {
+            for (const name of values(checker, target, visiting)) {
+              if (name !== 'default') stars.add(name);
+            }
+          }
+        }
+      }
+    }
+    return checker.getExportsOfModule(module).filter(symbol => {
+      const name = symbol.name;
       if (symbol.declarations?.some(declaration => declaration.isTypeOnly
           || declaration.parent?.isTypeOnly || declaration.parent?.parent?.isTypeOnly)) return false;
+      const local = symbol.declarations?.some(declaration => sources.has(declaration.getSourceFile()));
+      if (!local && !explicit.has(name) && !stars.has(name)) return false;
       if (symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
-      return !!(symbol.flags & ts.SymbolFlags.Value);
+      // An unresolved re-export alias retains its public name, but has no
+      // value declaration. Counting that name would accept a broken ESM module.
+      return !!(symbol.flags & ts.SymbolFlags.Value) && !!symbol.declarations?.length;
     }).map(symbol => symbol.name);
   }
   for (let i = 0; i < entries.length; i++) {
@@ -222,7 +268,7 @@ function checkValues(ts, entries) {
     const actualSymbol = source && runtimeChecker.getSymbolAtLocation(source);
     const declaredSymbol = typeChecker.getSymbolAtLocation(consumer.statements[i].moduleSpecifier);
     if (!declaredSymbol) continue; // Resolution errors are reported by checkTypes.
-    const actual = new Set(actualSymbol ? runtimeChecker.getExportsOfModule(actualSymbol).map(s => s.name) : []);
+    const actual = new Set(actualSymbol ? values(runtimeChecker, actualSymbol) : []);
     for (const name of values(typeChecker, declaredSymbol)) {
       if (!actual.has(name)) throw new Error(`Missing runtime export ${name} in ${entries[i]}`);
     }
