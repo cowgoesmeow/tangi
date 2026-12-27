@@ -75,3 +75,47 @@ check().catch(error => { throw error; });
     );
     assert_eq!(actual.trim(), "directional ABI");
 }
+
+#[test]
+fn nullable_rest_after_required_prefix_is_strict_with_empty_call_first() {
+    check_nullable_rest("const empty = sum(\"x\")\nconst values = sum(\"x\", None, Some(2))");
+}
+
+#[test]
+fn nullable_rest_after_required_prefix_is_strict_with_values_call_first() {
+    check_nullable_rest("const values = sum(\"x\", None, Some(2))\nconst empty = sum(\"x\")");
+}
+
+fn check_nullable_rest(calls: &str) {
+    let source = format!(
+        "import trusted {{ sum }} from \"wire\"\n\
+         export fn check(): (number, number) {{\n{calls}\n(empty, values)\n}}"
+    );
+    let dir = fixture(&[
+        (
+            "node_modules/wire/package.json",
+            r#"{"name":"wire","version":"1.0.0","main":"index.js","types":"index.d.ts"}"#,
+        ),
+        (
+            "node_modules/wire/index.d.ts",
+            "export function sum(label: string, ...values: (number | null)[]): number;",
+        ),
+        (
+            "node_modules/wire/index.js",
+            r#"exports.sum = (label, ...values) => {
+  if (label !== "x" || values.some(value => value === undefined)) throw Error("invalid ABI");
+  return values.reduce((total, value) => total + (value === null ? 10 : value), 0);
+};"#,
+        ),
+        ("main.fl", &source),
+    ]);
+    compile(dir.path(), "main.fl");
+    let actual = run_checked(
+        dir.path(),
+        "import { check } from './main';\n\
+         const result: readonly [number, number] = check();\n\
+         if (result[0] !== 0 || result[1] !== 12) throw Error('nullable rest');\n\
+         console.log('nullable rest');",
+    );
+    assert_eq!(actual.trim(), "nullable rest");
+}
