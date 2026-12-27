@@ -28,62 +28,6 @@ fn check(root: &std::path::Path, source: &str) -> floe_core::analyse::AnalysedMo
 }
 
 #[test]
-fn symbol_imports_report_open_tuple_guidance_only_for_affected_exports() {
-    let dir = tempfile::tempdir().unwrap();
-    fs::write(
-        dir.path().join("sdk.ts"),
-        "export declare const rest: [string, ...number[]];\n\
-         export declare const optional: [string, number?];\n\
-         export declare const nested: Map<string, [string, ...number[]]>;\n\
-         export declare const fixed: readonly [string, number];\n\
-         export declare const safe: number;",
-    )
-    .unwrap();
-    fs::write(
-        dir.path().join("other.ts"),
-        "export declare function pair(): [string, number];\n\
-         export declare function record(): { label: string };",
-    )
-    .unwrap();
-    for name in ["rest", "optional", "nested"] {
-        let source = format!(
-            "import trusted {{ safe }} from \"./sdk\"\n\
-             import trusted {{ {name} as value }} from \"./sdk\"\n\
-             import trusted {{ pair, record }} from \"./other\"\n\
-             const (left, right) = pair()\n\
-             const {{ label }} = record()\n\
-             export const good = safe\nexport const bad = value\n"
-        );
-        let result = resolve(dir.path(), &source);
-        assert_eq!(
-            result.diagnostics.len(),
-            1,
-            "{name}: {:?}",
-            result.diagnostics
-        );
-        let diagnostic = &result.diagnostics[0];
-        assert_eq!(diagnostic.code.as_deref(), Some("E059"));
-        assert!(diagnostic.message.contains("typed TypeScript wrapper"));
-        assert_eq!(diagnostic.span.start, source.find(name).unwrap());
-        assert!(result.calls.is_empty(), "expected symbol-mode resolution");
-    }
-    let source = "import trusted { safe, fixed } from \"./sdk\"\nexport const good = safe\nexport const pair = fixed\n";
-    let result = resolve(dir.path(), source);
-    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
-    assert_eq!(
-        result.exports["./sdk"]
-            .iter()
-            .find(|e| e.name == "fixed")
-            .unwrap()
-            .ts_type,
-        TsType::Tuple(vec![
-            TsType::Primitive("string".into()),
-            TsType::Primitive("number".into()),
-        ])
-    );
-}
-
-#[test]
 fn shared_unit_variants_keep_both_qualified_owners() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
@@ -1098,4 +1042,83 @@ export fn count(): number { z.string().transform((value) => value.length).parse(
         "{:?}",
         analysed.diagnostics
     );
+}
+
+#[test]
+fn symbol_imports_report_open_tuple_guidance_only_for_affected_exports() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("sdk.ts"),
+        "export declare const rest: [string, ...number[]];\n\
+         export declare const optional: [string, number?];\n\
+         export declare const nested: Map<string, [string, ...number[]]>;\n\
+         export declare const fixed: readonly [string, number];\n\
+         export declare const safe: number;",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("other.ts"),
+        "export declare function pair(): [string, number];\n\
+         export declare function record(): { label: string };",
+    )
+    .unwrap();
+    for name in ["rest", "optional", "nested"] {
+        let source = format!(
+            "import trusted {{ safe }} from \"./sdk\"\n\
+             import trusted {{ {name} as value }} from \"./sdk\"\n\
+             import trusted {{ pair, record }} from \"./other\"\n\
+             const (left, right) = pair()\n\
+             const {{ label }} = record()\n\
+             export const good = safe\nexport const bad = value\n"
+        );
+        let result = resolve(dir.path(), &source);
+        assert_eq!(
+            result.diagnostics.len(),
+            1,
+            "{name}: {:?}",
+            result.diagnostics
+        );
+        let diagnostic = &result.diagnostics[0];
+        assert_eq!(diagnostic.code.as_deref(), Some("E059"));
+        assert!(diagnostic.message.contains("typed TypeScript wrapper"));
+        assert_eq!(diagnostic.span.start, source.find(name).unwrap());
+        assert!(result.calls.is_empty(), "expected symbol-mode resolution");
+    }
+    let source = "import trusted { safe, fixed } from \"./sdk\"\nexport const good = safe\nexport const pair = fixed\n";
+    let result = resolve(dir.path(), source);
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    assert_eq!(
+        result.exports["./sdk"]
+            .iter()
+            .find(|e| e.name == "fixed")
+            .unwrap()
+            .ts_type,
+        TsType::Tuple(vec![
+            TsType::Primitive("string".into()),
+            TsType::Primitive("number".into()),
+        ])
+    );
+}
+
+
+#[test]
+fn generated_member_probes_preserve_open_tuple_diagnostics() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("sdk.ts"),
+        "export declare const sdk: { (): void; rest: [string, ...number[]]; fixed: readonly [string, number] };",
+    )
+    .unwrap();
+    let bad = "import trusted { sdk } from \"./sdk\"\nexport const bad = sdk.rest\n";
+    let result = resolve(dir.path(), bad);
+    assert_eq!(result.diagnostics.len(), 1, "{:?}", result.diagnostics);
+    let diagnostic = &result.diagnostics[0];
+    assert_eq!(diagnostic.code.as_deref(), Some("E059"));
+    assert!(diagnostic.message.contains("typed TypeScript wrapper"));
+    assert_eq!(diagnostic.span.start, bad.find("sdk").unwrap());
+    let good = "import trusted { sdk } from \"./sdk\"\nexport const good = sdk.fixed\n";
+    let result = resolve(dir.path(), good);
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    let analysed = check(dir.path(), good);
+    assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
 }
