@@ -41,13 +41,13 @@ Run **Floe: Create Project** to choose a starter and a new folder. **Floe: Open 
 
 ## Install the VSIX
 
-Download `floe-vscode-0.30.0-privfloe.1.vsix` and `SHA256SUMS` from the [0.30 release](https://github.com/cowgoesmeow/floe-releases/releases/tag/v0.30.0-privfloe.1). Verify the asset against its entry in `SHA256SUMS` before installing (for example `sha256sum floe-vscode-0.30.0-privfloe.1.vsix` on Linux). Then run:
+Download `floe-vscode-0.31.0-privfloe.1.vsix` and `SHA256SUMS` from the [0.31 release](https://github.com/cowgoesmeow/floe-releases/releases/tag/v0.31.0-privfloe.1). Verify the asset against its entry in `SHA256SUMS` before installing (for example `sha256sum floe-vscode-0.31.0-privfloe.1.vsix` on Linux). Then run:
 
 ```sh
-code --install-extension ./floe-vscode-0.30.0-privfloe.1.vsix --force
+code --install-extension ./floe-vscode-0.31.0-privfloe.1.vsix --force
 ```
 
-The 0.30 VSIX (`cowgoesmoo.floe` version `0.30.1`) targets `0.30.0-privfloe.1`. Disable the old `cowgoesmeow.privfloe` extension if you installed the original 0.26 GitHub VSIX. If you installed a 1.x preview, switch to the release channel and install 0.30.1 explicitly or use the `--force` command above.
+The 0.31 VSIX (`cowgoesmoo.floe` version `0.31.1`) targets `0.31.0-privfloe.1`. Disable the old `cowgoesmeow.privfloe` extension if you installed the original 0.26 GitHub VSIX. If you installed a 1.x preview, switch to the release channel and install 0.31.1 explicitly or use the `--force` command above.
 
 Install the matching CLI with the [project pin](/start/). Make it available on the editor's `PATH`, or set `floe.serverPath` to the absolute path of that executable. Run **Developer: Reload Window** or **Floe: Restart Language Server** after upgrades. To roll back to a release with a VSIX, install that verified VSIX with `--force`, restore its matching CLI and project artifact, and restart again.
 
