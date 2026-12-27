@@ -1,6 +1,7 @@
 // Executed inside a temporary consumer with the tarball extracted to package/.
 import * as fs from 'node:fs';
 import { createRequire, isBuiltin } from 'node:module';
+import { execFileSync } from 'node:child_process';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -22,14 +23,49 @@ function destination(name) {
 function install() {
   const library = destination(pkg.name);
   fs.renameSync('package', library);
-  const deps = { ...pkg.dependencies, ...pkg.peerDependencies, ...pkg.optionalDependencies };
-  for (const name of Object.keys(deps)) {
-    const target = destination(name);
-    const source = producer.resolve.paths(name)?.map(dir => join(dir, name))
-      .find(dir => fs.existsSync(join(dir, 'package.json')));
-    if (source) fs.symlinkSync(fs.realpathSync(source), target, 'junction');
-  }
+  installDependencies(pkg, root, library, new Set([fs.realpathSync(root)]));
   return library;
+}
+
+function installDependencies(manifest, sourceRoot, installedRoot, ancestors) {
+  const resolver = createRequire(join(sourceRoot, 'package.json'));
+  const deps = { ...manifest.dependencies, ...manifest.peerDependencies, ...manifest.optionalDependencies };
+  for (const [name, version] of Object.entries(deps)) {
+    // Validate names before using them as filesystem paths.
+    destination(name);
+    const source = resolver.resolve.paths(name)?.map(dir => join(dir, name))
+      .find(dir => fs.existsSync(join(dir, 'package.json')));
+    const local = /^(workspace:|file:|link:)/.test(version);
+    if (!source) {
+      if (local && !manifest.optionalDependencies?.[name]) {
+        throw new Error(`Missing linked workspace dependency ${name}`);
+      }
+      continue;
+    }
+    const real = fs.realpathSync(source);
+    const linked = local || !real.split(sep).includes('node_modules');
+    if (linked && ancestors.has(real)) continue; // Node resolves the installed ancestor.
+    const target = join(installedRoot, 'node_modules', name);
+    fs.mkdirSync(dirname(target), { recursive: true });
+    if (!linked) {
+      // Registry dependencies retain their installed dependency graph; never
+      // reinterpret a registry range as a same-named workspace package.
+      fs.symlinkSync(real, target, 'junction');
+      continue;
+    }
+    const staging = fs.mkdtempSync(resolve('dependency-pack-'));
+    try {
+      const archive = join(staging, 'dependency.tgz');
+      execFileSync('bun', ['pm', 'pack', '--ignore-scripts', '--quiet', '--filename', archive],
+        { cwd: real, stdio: 'pipe' });
+      execFileSync('tar', ['-xzf', archive, '-C', staging], { stdio: 'pipe' });
+      fs.renameSync(join(staging, 'package'), target);
+      const packed = JSON.parse(fs.readFileSync(join(target, 'package.json'), 'utf8'));
+      installDependencies(packed, real, target, new Set([...ancestors, real]));
+    } finally {
+      fs.rmSync(staging, { recursive: true, force: true });
+    }
+  }
 }
 
 function publicEntries(library) {
@@ -144,7 +180,19 @@ function checkValues(ts, entries) {
     moduleResolution: ts.ModuleResolutionKind.NodeNext, target: ts.ScriptTarget.ES2022,
     types: [] };
   const runtimeFiles = entries.map(entry => fileURLToPath(import.meta.resolve(entry)));
-  const runtime = ts.createProgram(runtimeFiles, options);
+  const host = ts.createCompilerHost(options);
+  host.resolveModuleNames = (names, containingFile) => names.map(name => {
+    if (isBuiltin(name)) return undefined;
+    try {
+      const file = fileURLToPath(import.meta.resolve(name, pathToFileURL(containingFile).href));
+      const extension = file.endsWith('.mjs') ? ts.Extension.Mjs
+        : file.endsWith('.cjs') ? ts.Extension.Cjs : ts.Extension.Js;
+      return { resolvedFileName: file, extension };
+    } catch {
+      return undefined; // checkRuntime reports missing modules before this check.
+    }
+  });
+  const runtime = ts.createProgram(runtimeFiles, options, host);
   const declarations = ts.createProgram([resolve('consumer.mts')], options);
   const runtimeChecker = runtime.getTypeChecker();
   const typeChecker = declarations.getTypeChecker();

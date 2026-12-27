@@ -154,3 +154,62 @@ fn nested_conditional_patterns_respect_private_exclusions() {
     fs::write(root.join("lib/absent.d.ts"), "export {};").unwrap();
     verify(root, false, "example/parts/absent");
 }
+
+#[test]
+fn commonjs_dynamic_values_are_not_rejected_as_missing_esm_exports() {
+    let tmp = library();
+    let root = tmp.path();
+    fs::write(root.join("lib/dynamic.cjs"),
+        "module.exports = Object.fromEntries([['dynamic', 1]]);").unwrap();
+    fs::write(root.join("lib/dynamic.d.cts"),
+        "export declare const dynamic: number;").unwrap();
+    let path = root.join("package.json");
+    let mut pkg: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    pkg["exports"]["./dynamic"] = json!({
+        "types": "./lib/dynamic.d.cts", "default": "./lib/dynamic.cjs"
+    });
+    fs::write(path, pkg.to_string()).unwrap();
+    verify(root, true, "Doctor: Node");
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_transitive_dependencies_are_checked_from_independent_archives() {
+    use std::os::unix::fs::symlink;
+    let tmp = library();
+    let root = tmp.path();
+    let path = root.join("package.json");
+    let mut pkg: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    pkg["dependencies"] = json!({"linked": "workspace:*"});
+    fs::write(path, pkg.to_string()).unwrap();
+    fs::write(root.join("lib/n.js"),
+        "import { value } from 'linked'; export const n = value;").unwrap();
+    for (name, dependencies, code) in [
+        ("linked", json!({"transitive": "workspace:*"}),
+            "export { value } from 'transitive';"),
+        ("transitive", json!({}), "export const value = 1;"),
+    ] {
+        let dir = root.join(name);
+        fs::create_dir_all(dir.join("dist")).unwrap();
+        fs::write(dir.join("dist/index.js"), code).unwrap();
+        fs::write(dir.join("dist/index.d.ts"), "export declare const value: number;").unwrap();
+        fs::write(dir.join("package.json"), json!({
+            "name": name, "version": "1.0.0", "type": "module",
+            "files": ["dist"], "dependencies": dependencies,
+            "exports": {"types": "./dist/index.d.ts", "import": "./dist/index.js"},
+            "scripts": {"prepack": "exit 1"}
+        }).to_string()).unwrap();
+    }
+    fs::create_dir(root.join("node_modules")).unwrap();
+    symlink(root.join("linked"), root.join("node_modules/linked")).unwrap();
+    symlink(root.join("transitive"), root.join("node_modules/transitive")).unwrap();
+    verify(root, true, "Doctor: Node");
+    let transitive = root.join("transitive");
+    let manifest = transitive.join("package.json");
+    let mut dependency: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    dependency["files"] = json!(["dist/index.d.ts"]);
+    fs::write(manifest, dependency.to_string()).unwrap();
+    // The source file still exists through the workspace link but not in its pack.
+    verify(root, false, "transitive");
+}
