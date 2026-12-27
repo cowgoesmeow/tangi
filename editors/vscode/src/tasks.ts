@@ -1,5 +1,9 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { access } from "node:fs/promises";
 import { dirname, join, relative, isAbsolute } from "node:path";
+
+export const run = promisify(execFile);
 
 export async function projectRoot(file: string): Promise<string> {
   let fallback: string | undefined;

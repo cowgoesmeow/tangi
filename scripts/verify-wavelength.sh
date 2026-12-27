@@ -14,7 +14,7 @@ if [[ -n ${3:-} ]]; then
     echo 'Pass distinct previous and candidate versions' >&2
     exit 1
   fi
-  stages+=(upgrade rollback)
+  stages+=(upgrade mixed rollback)
 fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
@@ -106,7 +106,7 @@ JSON
 export PATH="$work/bin:$PATH"
 for stage in "${stages[@]}"; do
   cli=$previous
-  if [[ $stage == upgrade ]]; then cli=$candidate; fi
+  if [[ $stage == upgrade || $stage == mixed ]]; then cli=$candidate; fi
   ln -sfn "$cli" bin/floe
   echo "$stage: $(floe --version)"
   # Never let a successful prior stage's outputs satisfy the next compiler.
@@ -114,7 +114,17 @@ for stage in "${stages[@]}"; do
   (
     cd packages/core
     floe check src/floe
-    bun run build
+    if [[ $stage == mixed ]]; then
+      # Exercise the one-command layout without the hand-maintained file list.
+      mv src/generated "$work/legacy"
+      floe build src/floe --root-dir src/floe --emit ts --out-dir src/generated
+      for module in "$work"/legacy/*.ts; do
+        test -f "src/generated/$(basename "$module")"
+      done
+      bun run tsdown
+    else
+      bun run build
+    fi
     bun run typecheck
     bun run test:unit
     find dist -type f -name '*.d.ts' -print0 | sort -z | xargs -0r sha256sum > "$work/$stage.types"
@@ -151,6 +161,10 @@ for stage in "${stages[@]}"; do
   else
     diff -u install.types "$stage.types"
     if [[ $stage == rollback ]]; then diff -r original packages/core/src/generated; fi
+  fi
+  if [[ $stage == mixed ]]; then
+    mv packages/core/src/generated "$work/mixed-output"
+    mv "$work/legacy" packages/core/src/generated
   fi
   echo "PASS Wavelength $stage"
 done

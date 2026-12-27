@@ -56,21 +56,41 @@ local function action(buf, annotation)
     else vim.ui.select(choices, { prompt = 'Floe import', format_item = function(item) return item.title end }, apply) end
   end, buf)
 end
+local task_generation = 0
 local function run(buf, command, extra)
   -- CLI tasks operate on disk; never silently discard or ignore modified inputs.
-  local config = require('floe').config
   local root = require('floe.lsp').project_root(buf)
+  task_generation = task_generation + 1
+  local generation = task_generation
+  local ticks = {}
   for _, candidate in ipairs(api.nvim_list_bufs()) do
     local path = api.nvim_buf_get_name(candidate)
     if vim.bo[candidate].modified and require('floe.lsp').contains(path, root) then
       warn('save modified project buffers before running ' .. command); return
     end
+    if api.nvim_buf_is_loaded(candidate) and path ~= '' and require('floe.lsp').contains(path, root) then
+      ticks[candidate] = { tick = api.nvim_buf_get_changedtick(candidate), path = path }
+    end
   end
-  local argv = { vim.g.floe_executable or config.cmd[1], command }
+  local argv = require('floe').command(command)
   vim.list_extend(argv, extra or {})
   local options = { cwd = root, text = true }
   local structured = false
+  local function current_run()
+    if generation ~= task_generation then return false end
+    for candidate, previous in pairs(ticks) do
+      if not api.nvim_buf_is_loaded(candidate) or api.nvim_buf_get_name(candidate) ~= previous.path
+        or api.nvim_buf_get_changedtick(candidate) ~= previous.tick or vim.bo[candidate].modified then return false end
+    end
+    for _, candidate in ipairs(api.nvim_list_bufs()) do
+      local path = api.nvim_buf_get_name(candidate)
+      if api.nvim_buf_is_loaded(candidate) and path ~= '' and require('floe.lsp').contains(path, root)
+        and not ticks[candidate] then return false end
+    end
+    return true
+  end
   local function finished(result)
+    if not current_run() then return end
     local text = (result.stdout or '') .. (result.stderr or '')
     local items, has_error = {}, false
     for _, line in ipairs(vim.split(result.stderr or '', '\n')) do
@@ -91,13 +111,16 @@ local function run(buf, command, extra)
       result.code == 0 and vim.log.levels.INFO or vim.log.levels.ERROR)
   end
   -- A project pin can predate structured diagnostics. Probe without running the task twice.
-  vim.system({ argv[1], command, '--help' }, options, function(help)
+  local probe = require('floe').command(command)
+  probe[#probe + 1] = '--help'
+  vim.system(probe, options, vim.schedule_wrap(function(help)
+    if not current_run() then return end
     if (help.stdout or ''):find('--diagnostics-json', 1, true) then
       structured = true
       argv[#argv + 1] = '--diagnostics-json'
     end
     vim.system(argv, options, vim.schedule_wrap(finished))
-  end)
+  end))
 end
 -- Floe strings use scalar Unicode escapes (including \u{...}), not JSON
 -- surrogate pairs. Preserve unknown escapes exactly as the lexer does.

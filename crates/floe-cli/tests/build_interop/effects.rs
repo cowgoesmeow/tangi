@@ -3,6 +3,44 @@ use super::{compile, fixture, run_checked, success, typecheck};
 use std::process::Command;
 
 #[test]
+fn confirmation_awaits_each_step_once_and_stops_before_dependent_work() {
+    let dir = fixture(&[(
+        "main.fl",
+        include_str!("../../../../examples/hono-api/src/confirm.fl"),
+    )]);
+    compile(dir.path(), "main.fl");
+    let stdout = run_checked(
+        dir.path(),
+        r#"import { confirm } from './main';
+async function run() {
+    const events: string[] = [];
+    for (const id of [null, 0, 7, 9]) {
+        try {
+            const result = await confirm(
+                async () => { events.push('lookup'); return id; },
+                async n => {
+                    events.push(`save:${n}`);
+                    if (n === 9) throw new Error('offline');
+                    return n === 7 ? undefined : '';
+                },
+            );
+            events.push(result.ok ? `ok:${result.value}` : result.error);
+        } catch (error) {
+            if (!(error instanceof Error)) throw error;
+            events.push(error.message);
+        }
+    }
+    console.log(events.join(','));
+}
+run();"#,
+    );
+    assert_eq!(
+        stdout.trim(),
+        "lookup,missing account,lookup,save:0,ok:,lookup,save:7,expired,lookup,save:9,offline"
+    );
+}
+
+#[test]
 fn nullable_async_workflow_stops_at_the_first_failed_effect() {
     let dir = fixture(&[(
         "main.fl",

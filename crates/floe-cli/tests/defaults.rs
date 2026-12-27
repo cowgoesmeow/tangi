@@ -26,6 +26,72 @@ fn success(root: &Path, args: &[&str]) -> Output {
 }
 
 #[test]
+fn mixed_project_generates_sibling_modules_and_prunes_only_owned_outputs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(
+        root,
+        "package.json",
+        r#"{"floe":{"source":"src/floe","rootDir":"src/floe","outDir":"src/generated"}}"#,
+    );
+    put(root, "src/floe/value.fl", SOURCE);
+    put(root, "src/generated/custom.ts", "export const offset = 2;");
+    put(
+        root,
+        "src/index.ts",
+        "import {value} from './generated/value'; import {offset} from './generated/custom'; console.log(value() + offset);",
+    );
+    success(root, &["build"]);
+    let result = Command::new("bun")
+        .current_dir(root)
+        .arg("src/index.ts")
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(result.stdout, b"3\n");
+    let generated = root.join("src/generated");
+    assert!(generated.join("value.d.fl.ts").is_file());
+    put(
+        root,
+        "src/floe/custom.ts",
+        "export const offset: number = 40;",
+    );
+    put(
+        root,
+        "src/floe/value.fl",
+        "import trusted { offset } from \"./custom\"\nexport fn value(): number { offset }\n",
+    );
+    success(root, &["build"]);
+    let result = Command::new("bun")
+        .current_dir(root)
+        .arg("src/index.ts")
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(result.stdout, b"42\n");
+    fs::rename(
+        root.join("src/floe/value.fl"),
+        root.join("src/floe/next.fl"),
+    )
+    .unwrap();
+    success(root, &["build"]);
+    assert!(!generated.join("value.ts").exists());
+    assert!(!generated.join("value.d.fl.ts").exists());
+    assert!(generated.join("next.ts").is_file());
+    assert!(generated.join("custom.ts").is_file());
+    success(root, &["build", "--root-dir", "."]);
+    assert!(generated.join("src/floe/next.ts").is_file());
+    for bad in ["..", "/tmp", "src/generated", ""] {
+        put(
+            root,
+            "package.json",
+            &format!(r#"{{"floe":{{"source":"src/floe","rootDir":"{bad}"}}}}"#),
+        );
+        assert!(!run(root, &["build"]).status.success(), "{bad}");
+    }
+}
+
+#[test]
 fn warm_checks_reject_changed_or_missing_dependencies_and_recover() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

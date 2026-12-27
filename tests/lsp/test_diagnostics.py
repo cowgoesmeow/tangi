@@ -19,6 +19,8 @@ def test_payload_fallback_guidance_points_to_wrong_argument(lsp, wrapper, helper
 
 
 @pytest.mark.parametrize("broken, replacement, message", [
+    ('match "5" { 1..10 -> true, _ -> false }',
+     'match 5 { 1..10 -> true, _ -> false }', "number range pattern used on type"),
     ('match 1 { x when "yes" -> x, _ -> 0 }',
      'match 1 { x when x > 0 -> x, _ -> 0 }', "match guard must be boolean"),
     ('match 1 { (a, b) -> 0 }', 'match (1, 2) { (a, b) -> 0 }',

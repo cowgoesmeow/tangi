@@ -23,6 +23,24 @@ fn editor_tasks_report_source_locations_without_ariadne() {
 }
 
 #[test]
+fn structured_errors_keep_byte_columns_across_crlf_and_unicode() {
+    let project = tempfile::tempdir().unwrap();
+    let lines = ["const a = \"café\" + missingFirst", "const b = \"雪\" + missingSecond"];
+    std::fs::write(project.path().join("main.fl"), lines.join("\r\n")).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_floe"))
+        .current_dir(project.path())
+        .args(["check", "main.fl", "--diagnostics-json"])
+        .output().unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    for (index, line) in lines.iter().enumerate() {
+        let column = line.find("missing").unwrap() + 1;
+        assert!(stderr.lines().filter_map(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+            .any(|d| d["line"] == index + 1 && d["column"] == column && d["severity"] == "Error"),
+            "{stderr}");
+    }
+}
+
+#[test]
 fn editor_test_failures_report_assertion_location() {
     let project = tempfile::tempdir().unwrap();
     for (source, line, column) in [

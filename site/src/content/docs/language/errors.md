@@ -92,6 +92,35 @@ Both return `"no readings"` for `status(0)` and `"warm"` for `status(2)`. This e
 
 In a function returning a compatible `Result`, `?` unwraps success or returns the error early. See [npm calls](/projects/interop/#trust-at-the-boundary) for boundary handling. Apply these ideas in [checkout validation](/tutorials/checkout/) and the [readings report](/tutorials/readings/).
 
+## Confirm an account without nesting matches
+
+When a missing value should stop the workflow, convert it to a specific error at the lookup. Only a successful lookup reaches `save`.
+
+```floe title="confirm.fl"
+export async fn confirm(
+    lookup: () -> Promise<Option<number>>,
+    save: (number) -> Promise<Option<string>>,
+): Result<string, string> {
+    const id = lookup() |> Promise.await |> Option.toResult("missing account")?
+    save(id) |> Promise.await |> Option.toResult("expired")
+}
+```
+
+```ts title="confirm.ts"
+type Result<T, E> = { ok: true; value: T } | { ok: false; error: E };
+export async function confirm(
+  lookup: () => Promise<number | null | undefined>,
+  save: (id: number) => Promise<string | null | undefined>,
+): Promise<Result<string, string>> {
+  const id = await lookup();
+  if (id == null) return { ok: false, error: "missing account" };
+  const receipt = await save(id);
+  return receipt == null ? { ok: false, error: "expired" } : { ok: true, value: receipt };
+}
+```
+
+Both versions preserve ID `0` and a receipt of `""`. A rejected promise still rejects: `Option.toResult` handles absence, not exceptions. For a checkout with several independent missing fields, use `collect` instead.
+
 ## Report independent failures together
 
 Use `collect` when the caller can fix several inputs at once. Both checks below run even if the first fails. If both fail, the errors arrive in input order. For dependent steps, use ordinary `?` so the first failure stops the sequence.

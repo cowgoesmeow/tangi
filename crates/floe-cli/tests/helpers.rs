@@ -455,6 +455,25 @@ if (!isTag(state, 'Ready')) {
   state.user;
 }
 const generated: string = matchResult(load(2), {Ok: n => n.toFixed(), Err: e => e.toUpperCase()});
+function fromExternal(value: unknown): null | undefined | 'present' {
+  if (isNone(value)) {
+    // @ts-expect-error absence is reachable even when the input is unknown
+    const impossible: never = value;
+    return value;
+  }
+  return 'present';
+}
+if (fromExternal(null) !== null || fromExternal(undefined) !== undefined || fromExternal(0) !== 'present') {
+  throw Error('unknown Option narrowing');
+}
+function optionalText(value: string | null): number {
+  if (isNone(value)) {
+    const absent: null = value;
+    return 0;
+  }
+  return value.length;
+}
+if (optionalText('ok') !== 2 || optionalText(null) !== 0) throw Error('nullable narrowing');
 const nick: string = unwrapOr(nickname(), 'fallback');
 const nullableNick: string | null = toNullable(nickname());
 if (nullableNick !== null) throw Error('generated None must become null');

@@ -1090,12 +1090,9 @@ fn report_diagnostics(filename: &str, source: &str, diags: &[diagnostic::Diagnos
         return false;
     }
     if STRUCTURED_DIAGNOSTICS.load(std::sync::atomic::Ordering::Relaxed) {
+        let lines = floe_core::line_numbers::LineNumbers::new(source);
         for diag in diags {
-            let offset = diag.span.start.min(source.len());
-            let prefix = &source.as_bytes()[..offset];
-            let line = prefix.iter().filter(|&&byte| byte == b'\n').count() + 1;
-            let column = prefix.iter().rposition(|&byte| byte == b'\n')
-                .map_or(offset + 1, |newline| offset - newline);
+            let (line, column) = lines.line_and_column_number(diag.span.start as u32);
             eprintln!("{}", serde_json::json!({
                 "type": "diagnostic", "file": filename, "line": line, "column": column,
                 "severity": diag.severity, "message": diag.message, "code": diag.code,

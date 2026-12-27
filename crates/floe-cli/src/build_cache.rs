@@ -518,8 +518,12 @@ impl Standalone {
                 .then_some(files)
         };
         if self.modules.iter().all(|module| !module.changed) {
-            let Ok(source) = project.source.canonicalize() else { return };
-            let Ok(scope) = crate::source_relative_to_cwd(&source, &project.root) else { return };
+            let Ok(source) = project.source.canonicalize() else {
+                return;
+            };
+            let Ok(scope) = crate::source_relative_to_cwd(&source, &project.root) else {
+                return;
+            };
             match publish::cached_scope(&project.output, scope, &project.prefix, verified) {
                 Ok(Some(publish::CachedScope::Current)) => self.complete = true,
                 Ok(Some(publish::CachedScope::Republish(files))) => {
@@ -542,7 +546,11 @@ impl Standalone {
         self.complete && self.modules.iter().all(|module| !module.changed)
     }
 
-    pub fn republish_if_needed(&self, project: &Project, skipped: &[PathBuf]) -> anyhow::Result<()> {
+    pub fn republish_if_needed(
+        &self,
+        project: &Project,
+        skipped: &[PathBuf],
+    ) -> anyhow::Result<()> {
         if let Some(files) = &self.artifacts {
             let source = project.source.canonicalize()?;
             let scope = crate::source_relative_to_cwd(&source, &project.root)?;
@@ -596,6 +604,10 @@ impl Standalone {
         if !self.complete {
             return;
         }
+        // Shared imports must not repeat ancestor inspection and canonicalization
+        // for every sibling. This memo is local to this validated input snapshot.
+        let mut inspection = publish::Inspection::default();
+        let mut selected_paths = BTreeMap::new();
         for (index, input) in inputs.iter().enumerate() {
             use floe_core::parser::{Parser, ast::ItemKind};
             let Ok(program) = Parser::parse(&input.source) else {
@@ -636,18 +648,20 @@ impl Standalone {
                     }
                 });
                 let path = parent.join(source);
-                let selected = |path: &Path| {
+                let mut selected = |path: &Path| {
+                    if let Some(selected) = selected_paths.get(path) {
+                        return *selected;
+                    }
                     // Normalize parent-relative edges only after rejecting
                     // symlinks: lexical `..` must not hide a different target.
-                    let Ok(()) = publish::inspect(path) else {
-                        return false;
-                    };
-                    let Ok(path) = path.canonicalize() else {
-                        return false;
-                    };
-                    self.modules
-                        .binary_search_by(|module| module.path.cmp(&path))
-                        .is_ok()
+                    let selected = inspection.inspect(path).is_ok()
+                        && path.canonicalize().is_ok_and(|canonical| {
+                            self.modules
+                                .binary_search_by(|module| module.path.cmp(&canonical))
+                                .is_ok()
+                        });
+                    selected_paths.insert(path.to_owned(), selected);
+                    selected
                 };
                 if !direct
                     || !descendant
@@ -774,6 +788,53 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn shared_import_validation_rechecks_aliases_on_next_finish() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::write(root.join("package.json"), "{}").unwrap();
+        let sources = [
+            (
+                "a.fl",
+                "import { value } from \"./shared\"\nexport fn a(): number { value() }\n",
+            ),
+            (
+                "b.fl",
+                "import { value } from \"./shared\"\nexport fn b(): number { value() }\n",
+            ),
+            ("other.fl", "export fn value(): number { 2 }\n"),
+            ("shared.fl", "export fn value(): number { 1 }\n"),
+        ];
+        let files: Vec<_> = sources
+            .iter()
+            .map(|(name, source)| {
+                let path = root.join(name);
+                fs::write(&path, source).unwrap();
+                path
+            })
+            .collect();
+        let compiler = floe_core::build::PackageCompiler::new(root.clone());
+        let inputs: Vec<_> = files
+            .iter()
+            .zip(sources)
+            .map(|(path, (_, source))| {
+                let input = compiler.compile_file(path, source.to_owned());
+                assert!(!input.has_errors());
+                input
+            })
+            .collect();
+        let mut cache = Standalone::new(&project(&root), &files).unwrap();
+        cache.finish(&inputs, true);
+        assert!(cache.complete());
+        // Even a symlink to another selected module must not become eligible
+        // through a memoized success from the previous validation.
+        fs::remove_file(root.join("shared.fl")).unwrap();
+        std::os::unix::fs::symlink(root.join("other.fl"), root.join("shared.fl")).unwrap();
+        cache.finish(&inputs, true);
+        assert!(!cache.complete());
+    }
+
     #[test]
     fn negative_config_discovery_expires_and_respects_package_boundaries() {
         let dir = tempfile::tempdir().unwrap();
@@ -823,8 +884,14 @@ mod tests {
         cache.finish(&[input], true);
         assert!(cache.complete());
         let outputs = BTreeMap::from([
-            (PathBuf::from("value.ts"), "export const value = 1;".to_owned()),
-            (PathBuf::from("value.d.fl.ts"), "export declare const value: number;".to_owned()),
+            (
+                PathBuf::from("value.ts"),
+                "export const value = 1;".to_owned(),
+            ),
+            (
+                PathBuf::from("value.d.fl.ts"),
+                "export declare const value: number;".to_owned(),
+            ),
         ]);
         publish::publish(&project.output, Path::new(""), &outputs).unwrap();
         cache.fingerprint_outputs(&outputs);
@@ -835,7 +902,11 @@ mod tests {
         fs::write(&path, source).unwrap();
         fs::write(project.output.join("value.ts"), "tampered").unwrap();
         assert!(!Standalone::new(&project, &files).unwrap().unchanged());
-        fs::write(project.output.join("value.ts"), &outputs[Path::new("value.ts")]).unwrap();
+        fs::write(
+            project.output.join("value.ts"),
+            &outputs[Path::new("value.ts")],
+        )
+        .unwrap();
         assert!(Standalone::new(&project, &files).unwrap().unchanged());
         let owned = project.output.join("value.ts");
         fs::remove_file(&owned).unwrap();
@@ -867,7 +938,11 @@ mod tests {
         let baseline = std::time::Instant::now();
         for _ in 0..100 {
             for directory in &directories {
-                assert!(floe_core::environment::Config::load(directory).unwrap().is_none());
+                assert!(
+                    floe_core::environment::Config::load(directory)
+                        .unwrap()
+                        .is_none()
+                );
             }
         }
         let baseline = baseline.elapsed();
@@ -878,6 +953,9 @@ mod tests {
                 fingerprint_configuration(directory, &mut checked).unwrap();
             }
         }
-        eprintln!("24 small directories x100: original config discovery {baseline:?}; memoized discovery {:?}", optimized.elapsed());
+        eprintln!(
+            "24 small directories x100: original config discovery {baseline:?}; memoized discovery {:?}",
+            optimized.elapsed()
+        );
     }
 }

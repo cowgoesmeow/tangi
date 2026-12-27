@@ -14,11 +14,22 @@ const cached = mkdtempSync(join(tmpdir(), 'floe-standalone-'));
 const write = (file, data) => writeFileSync(join(root, file), data);
 const read = file => readFileSync(join(root, file), 'utf8');
 const run = (binary, ...args) => execFileSync(binary, args, { cwd: root, stdio: 'inherit' });
-// Rollback restores the old compiler and consumer together. Compare every
-// shared contract in reverse, excluding only genuinely new helper exports.
-function rollbackBaseline() {
+// Check every shared declaration both ways, including the precise 0.32
+// correction. Never silently omit isNone from the API check.
+function sharedBaselines() {
   const original = JSON.parse(read('original.json'));
   const candidate = JSON.parse(read('candidate.json'));
+  const before = 'export declare function isNone<T>(value: T): value is Extract<T, null | undefined>;';
+  const after = 'export declare function isNone<T>(value: T): value is T & (null | undefined);';
+  const oldFile = original.entries['./helpers'];
+  const newFile = candidate.entries['./helpers'];
+  if (original.files[oldFile].includes(before)) {
+    assert.ok(candidate.files[newFile].includes(after), 'unexpected isNone declaration');
+    original.files[oldFile] = original.files[oldFile].replace(before, after);
+    candidate.files[newFile] = candidate.files[newFile].replace(after, before);
+    console.log('Expected API change: isNone narrows unknown to null | undefined instead of never');
+  }
+  write('upgrade.json', JSON.stringify(original));
   const helpers = snapshot => ts.createSourceFile('helpers.d.ts',
     snapshot.files[snapshot.entries['./helpers']], ts.ScriptTarget.Latest);
   const existing = new Set(helpers(original).statements.map(node => node.name?.text));
@@ -111,10 +122,13 @@ export fn count(pair: (string, number)): number { pair[1] }
     const entry = read('lib/index.fl');
     build(compiler, true);
     if (step === 0) run(compiler, 'api', 'snapshot', '--output', 'original.json');
-    else run(compiler, 'api', 'check', 'original.json');
-    if (step === 1) run(compiler, 'api', 'snapshot', '--output', 'candidate.json');
+    if (step === 1) {
+      run(compiler, 'api', 'snapshot', '--output', 'candidate.json');
+      sharedBaselines();
+      run(compiler, 'api', 'check', 'upgrade.json');
+    }
     if (step === 2) {
-      rollbackBaseline();
+      run(compiler, 'api', 'check', 'original.json');
       run(compiler, 'api', 'check', 'shared.json');
       run(compiler, 'api', 'snapshot', '--output', 'restored.json');
       assert.deepEqual(JSON.parse(read('restored.json')), JSON.parse(read('original.json')));
