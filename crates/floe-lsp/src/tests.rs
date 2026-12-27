@@ -29,6 +29,35 @@ fn build_index(source: &str) -> SymbolIndex {
 }
 
 #[test]
+fn required_undefined_editor_diagnostic_targets_the_real_field() {
+    use floe_core::interop::{DtsExport, FunctionParam, ObjectField, TsType};
+    let source = "import trusted { mixed } from \"sdk\"\nconst result = mixed({ label: None, required: None })";
+    let mut inputs = ModuleInputs::default();
+    inputs.externs.dts_imports.insert("sdk".into(), vec![DtsExport {
+        name: "mixed".into(),
+        ts_type: TsType::Function {
+            params: vec![FunctionParam {
+                ty: TsType::Object(vec![
+                    ObjectField { name: "label".into(), ty: TsType::Primitive("string".into()), optional: true },
+                    ObjectField { name: "required".into(), ty: TsType::Undefined, optional: false },
+                ]),
+                optional: false,
+            }],
+            return_type: Box::new(TsType::Primitive("boolean".into())),
+        },
+    }]);
+    let analysed = analyse::analyse_module(source, inputs);
+    let diagnostics = FloeLsp::convert_diagnostics(source, &analysed.diagnostics);
+    let mismatch = diagnostics.iter().find(|d| d.message.contains("field mismatch")).expect("field diagnostic");
+    assert_eq!(mismatch.range.start.line, 1);
+    assert!(mismatch.message.contains("`required`: expected `undefined`"), "{mismatch:?}");
+    assert!(mismatch.message.contains("typed TypeScript wrapper"), "{mismatch:?}");
+    for name in ["toString", "toLocaleString", "valueOf"] {
+        assert!(!mismatch.message.contains(name), "{mismatch:?}");
+    }
+}
+
+#[test]
 fn shorthand_callback_editor_diagnostics() {
     for (body, valid) in [
         (
@@ -2673,6 +2702,71 @@ async fn scheduling_shared_dependency_cache_lifetime_is_project_local() {
     scheduling_diagnostic(&mut wire).await;
     assert!(scheduling_syntax_paths(&*a.analysis.lock().await).is_empty());
     assert!(scheduling_syntax_paths(&*b.analysis.lock().await).is_empty());
+    transport.abort();
+}
+
+#[tokio::test]
+async fn scheduling_dependency_churn_releases_graph_bucket_storage() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, uri) = scheduling_project();
+    let mut source = String::new();
+    for index in 0..96 {
+        std::fs::write(
+            dir.path().join(format!("dep{index}.fl")),
+            format!("export fn value{index}(): number {{ {index} }}"),
+        )
+        .unwrap();
+        source.push_str(&format!("import {{ value{index} }} from \"./dep{index}\"\n"));
+    }
+    server.edit_document(uri.clone(), source, 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    let project = server.inputs.lock().await.open[&uri].project.clone();
+    let before = project.syntax.lock().unwrap().dependencies.capacity();
+    let reverse_before = server.reverse_deps.read().await.capacity();
+    assert!(before > 64);
+    assert!(reverse_before > 64);
+    server
+        .edit_document(
+            uri.clone(),
+            "import { value0 } from \"./dep0\"\nconst answer: number = value0()",
+            2,
+            false,
+        )
+        .await;
+    let diagnostic = scheduling_diagnostic(&mut wire).await;
+    assert_eq!(diagnostic["version"], 2);
+    assert!(
+        diagnostic["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|diagnostic| diagnostic["severity"] != 1),
+        "{diagnostic}"
+    );
+    let live = dir.path().join("dep0.fl").canonicalize().unwrap();
+    {
+        let syntax = project.syntax.lock().unwrap();
+        assert_eq!(syntax.dependencies.len(), 1);
+        assert_eq!(syntax.dependencies[&live], 1);
+        assert!(syntax.dependencies.capacity() < before);
+        eprintln!(
+            "96 -> 1 dependencies: liveness buckets {} -> {}",
+            before,
+            syntax.dependencies.capacity()
+        );
+    }
+    {
+        let reverse = server.reverse_deps.read().await;
+        assert_eq!(reverse.len(), 1);
+        assert!(reverse[&live].contains(&uri));
+        assert!(reverse.capacity() < reverse_before);
+    }
+    assert_eq!(
+        scheduling_syntax_paths(&*project.analysis.lock().await),
+        HashSet::from([live])
+    );
+    server.forget_document(&uri).await;
+    scheduling_diagnostic(&mut wire).await;
     transport.abort();
 }
 
