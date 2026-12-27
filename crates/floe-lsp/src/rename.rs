@@ -143,14 +143,23 @@ impl FloeLsp {
 /// Use syntax to distinguish `{ key }` from `{ key: key }`, then let the
 /// reference tracker decide which binding (including shadows) is renamed.
 fn object_shorthand_sites(doc: &Document) -> HashSet<(usize, usize)> {
+    doc.typed_program.as_ref().map_or_else(HashSet::new, |program| {
+        shorthand_sites(&doc.content, program)
+    })
+}
+
+fn shorthand_sites(
+    source: &str,
+    program: &floe_core::parser::ast::TypedProgram,
+) -> HashSet<(usize, usize)> {
     use floe_core::lexer::{
         Lexer,
         token::{TemplatePart, Token, TokenKind},
     };
-    use floe_core::parser::ast::{ExprKind, TypedExpr};
+    use floe_core::parser::ast::{Arg, ExprKind, Pattern, PatternKind, TypedExpr, VariantPatternFields};
 
     let mut sites = HashSet::new();
-    let tokens = Lexer::new(&doc.content).tokenize();
+    let tokens = Lexer::new(source).tokenize();
     fn collect_after_colon(tokens: &[Token], offsets: &mut HashSet<usize>) {
         offsets.extend(
             tokens
@@ -170,20 +179,58 @@ fn object_shorthand_sites(doc: &Document) -> HashSet<(usize, usize)> {
     }
     let mut after_colon = HashSet::new();
     collect_after_colon(&tokens, &mut after_colon);
-    if let Some(program) = &doc.typed_program {
-        floe_core::walk::walk_program(program, &mut |expr: &TypedExpr| {
-            if let ExprKind::Object(fields) = &expr.kind {
+    fn pattern_sites(pattern: &Pattern, source: &str, after_colon: &HashSet<usize>, sites: &mut HashSet<(usize, usize)>) {
+        match &pattern.kind {
+            PatternKind::Record { fields }
+            | PatternKind::Variant { fields: VariantPatternFields::Named(fields), .. } => {
                 for (key, value) in fields {
-                    if doc.content.get(value.span.start..value.span.end) != Some(key.as_str()) {
-                        continue;
-                    }
-                    if !after_colon.contains(&value.span.start) {
+                    if source.get(value.span.start..value.span.end) == Some(key.as_str())
+                        && !after_colon.contains(&value.span.start)
+                    {
                         sites.insert((value.span.start, value.span.end));
+                    }
+                    pattern_sites(value, source, after_colon, sites);
+                }
+            }
+            PatternKind::Tuple(fields)
+            | PatternKind::Array { elements: fields, .. }
+            | PatternKind::Variant { fields: VariantPatternFields::Positional(fields), .. } => {
+                for value in fields {
+                    pattern_sites(value, source, after_colon, sites);
+                }
+            }
+            _ => {}
+        }
+    }
+    floe_core::walk::walk_program(program, &mut |expr: &TypedExpr| {
+        let mut field = |key: &str, value: &TypedExpr| {
+            if source.get(value.span.start..value.span.end) == Some(key)
+                && !after_colon.contains(&value.span.start)
+            {
+                sites.insert((value.span.start, value.span.end));
+            }
+        };
+        match &expr.kind {
+            ExprKind::Object(fields) => {
+                for (key, value) in fields {
+                    field(key, value);
+                }
+            }
+            ExprKind::Construct { args, .. } => {
+                for arg in args {
+                    if let Arg::Named { label, value } = arg {
+                        field(label, value);
                     }
                 }
             }
-        });
-    }
+            ExprKind::Match { arms, .. } => {
+                for arm in arms {
+                    pattern_sites(&arm.pattern, source, &after_colon, &mut sites);
+                }
+            }
+            _ => {}
+        }
+    });
     sites
 }
 
@@ -543,6 +590,28 @@ mod tests {
 
     fn sp(start: usize, end: usize) -> Span {
         Span::new(start, end, 1, start + 1)
+    }
+
+    #[test]
+    fn constructor_and_nested_pattern_shorthand_preserves_labels() {
+        let source = concat!(
+            "type Quote = { bags: number }\n",
+            "const bags = 2\n",
+            "const quote = Quote { bags }\n",
+            "const explicit = Quote { bags: bags }\n",
+            "const count = match quote { Quote { bags } -> bags }\n",
+        );
+        let program = floe_core::parser::Parser::new(source).parse_program().unwrap();
+        let analysed = floe_core::analyse::analyse_parsed(
+            program, floe_core::analyse::ModuleInputs::default(),
+        );
+        let sites = shorthand_sites(source, &analysed.program);
+        for (start, _) in source.match_indices("Quote { bags }") {
+            let offset = start + "Quote { ".len();
+            assert!(sites.contains(&(offset, offset + 4)));
+        }
+        let explicit = source.find("bags: bags").unwrap() + 6;
+        assert!(!sites.contains(&(explicit, explicit + 4)));
     }
 
     #[test]
