@@ -450,19 +450,10 @@ fn try_parse_result_union(parts: &[&TsType]) -> Option<Type> {
 /// For `T | null` returns wrapped T. For bare `null` returns Unit.
 fn wrap_non_null_inner(ty: &TsType) -> Type {
     match ty {
-        TsType::Union(parts) => {
-            let non_null: Vec<&TsType> = parts
-                .iter()
-                .filter(|p| !matches!(p, TsType::Null | TsType::Undefined))
-                .collect();
-            if non_null.len() == 1 {
-                wrap_boundary_type(non_null[0])
-            } else if non_null.is_empty() {
-                Type::Unit
-            } else {
-                Type::Unknown
-            }
-        }
+        // Use the same normalization as required fields: native projection can
+        // supply boolean while declaration decoding supplies false | true.
+        // Both must retain the same payload after optionality is removed.
+        TsType::Union(parts) => wrap_union_boundary(parts).unwrap_option(),
         TsType::Null | TsType::Undefined => Type::Unit,
         other => wrap_boundary_type(other),
     }

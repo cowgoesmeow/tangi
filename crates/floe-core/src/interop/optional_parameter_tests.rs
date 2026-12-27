@@ -73,3 +73,40 @@ fn optional_nullable_literal_union_retains_its_payload_members() {
         ])))
     );
 }
+
+#[test]
+fn optional_field_unions_normalize_payloads_after_removing_absence() {
+    for (parts, expected) in [
+        (
+            vec![
+                TsType::BooleanLiteral(false),
+                TsType::BooleanLiteral(true),
+                TsType::Undefined,
+            ],
+            Type::Bool,
+        ),
+        (
+            vec![
+                TsType::StringLiteral("read".into()),
+                TsType::StringLiteral("write".into()),
+                TsType::Undefined,
+            ],
+            Type::TsUnion(vec![
+                Type::StringLiteral("read".into()),
+                Type::StringLiteral("write".into()),
+            ]),
+        ),
+    ] {
+        let Type::Record(fields) = wrap_boundary_type(&TsType::Object(vec![ObjectField {
+            name: "value".into(),
+            optional: true,
+            ty: TsType::Union(parts),
+        }])) else {
+            panic!("record")
+        };
+        assert_eq!(
+            fields.iter().find(|(name, _)| name == "value").unwrap().1,
+            Type::option_of(expected)
+        );
+    }
+}
