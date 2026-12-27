@@ -94,8 +94,12 @@ local function verify()
   end
   literal = '"selected \\u{1F680}"'
   vim.cmd.FloeTestNearest()
-  assert(tasks[#tasks][1][5] == 'selected 🚀' and tasks[#tasks][1][6] == '--exact',
+  assert(tasks[#tasks][1][4] == '--filter=selected 🚀' and tasks[#tasks][1][5] == '--exact',
     'nearest lost decoded Unicode or exact filtering')
+  local unicode = tasks[#tasks][1]
+  literal = '"--help"'
+  vim.cmd.FloeTestNearest()
+  local flag = tasks[#tasks][1]
   vim.treesitter.get_node, vim.treesitter.get_node_text = original_node, original_text
   vim.wait(100)
   if vim.env.FLOE_PROOF_CLI then
@@ -103,12 +107,16 @@ local function verify()
     vim.fn.writefile({
       'test "selected \\u{1F680}" { assert true }',
       'test "selected \\u{1F680} sibling" { assert false }',
+      'test "--help" { assert true }',
+      'test "--help sibling" { assert false }',
     }, fixture)
-    local argv = vim.deepcopy(tasks[#tasks][1])
-    argv[1], argv[3] = vim.env.FLOE_PROOF_CLI, fixture
-    local result = original_system(argv, { cwd = root, text = true }):wait()
-    assert(result.code == 0, (result.stdout or '') .. (result.stderr or ''))
-    assert((result.stdout or ''):find('selected 🚀', 1, true), 'real CLI missed decoded nearest name')
+    for _, case in ipairs({ { unicode, 'selected 🚀' }, { flag, '--help' } }) do
+      local argv = vim.deepcopy(case[1])
+      argv[1], argv[3] = vim.env.FLOE_PROOF_CLI, fixture
+      local result = original_system(argv, { cwd = root, text = true }):wait()
+      local output = (result.stdout or '') .. (result.stderr or '')
+      assert(result.code == 0 and output:find('PASS ' .. case[2], 1, true), output)
+    end
   end
   api.nvim_set_current_buf(buf)
   vim.cmd('runtime plugin/floe_navigation.lua')

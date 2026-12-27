@@ -120,7 +120,7 @@ local function nearest(buf)
   local literal = name and vim.treesitter.get_node_text(name, buf)
   local value = test_name(literal)
   if not value or value:find('\0', 1, true) then warn('cannot pass test name to the CLI'); return end
-  run(buf, 'test', { api.nvim_buf_get_name(buf), '--filter', value, '--exact' })
+  run(buf, 'test', { api.nvim_buf_get_name(buf), '--filter=' .. value, '--exact' })
 end
 local function functions(buf)
   local client = client_for(buf)
