@@ -173,7 +173,11 @@ For simple field access, use dot shorthand:
 todos |> Array.filter(.done == false)
 todos |> Array.map(.text)
 users |> Array.sortBy(.name)
+users |> Array.filter(.active && enabled)
+items |> Array.map(.price * 2)
 ```
+
+The shorthand reads one field. Here `enabled` comes from the surrounding scope; `&&` and `||` short-circuit as in an explicit callback. For two fields, write `(u) => u.active && u.verified`. If a value needs `?`, propagate it before the collection call so it exits the enclosing function, not the callback.
 
 ### Function Declarations and Function Values
 
