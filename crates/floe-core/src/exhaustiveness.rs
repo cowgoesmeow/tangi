@@ -20,6 +20,7 @@ enum TupleSlotValue {
     Variant(String, Vec<Self>, Option<std::sync::Arc<[String]>>),
     Tuple(Vec<Self>),
     Array(Vec<Self>),
+    UnknownArray,
     Record(Vec<(String, Self)>),
     Unknown,
     StringLiteral(String),
@@ -213,7 +214,7 @@ impl Coverage<'_> {
                     });
                     values.extend(self.product_values(inputs, depth, TupleSlotValue::Array));
                     if values.len() > 256 || !self.budget.spend(1) {
-                        return vec![TupleSlotValue::Unknown];
+                        return vec![TupleSlotValue::UnknownArray];
                     }
                 }
                 values
@@ -593,6 +594,9 @@ fn pattern_covers_value(
                 && patterns.iter().zip(values).all(|(p, v)| pattern_covers_value(p, v, budget)))
         }
         PatternKind::Array { elements, rest } => {
+            if matches!(value, TupleSlotValue::UnknownArray) {
+                return elements.is_empty() && rest.is_some();
+            }
             matches!(value, TupleSlotValue::Array(values)
                 if (elements.len() == values.len()
                     || (rest.is_some() && elements.len() <= values.len()))

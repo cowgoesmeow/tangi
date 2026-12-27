@@ -19,6 +19,28 @@ fn unconditional_array_length_coverage_skips_constrained_products() {
 }
 
 #[test]
+fn budgeted_nested_array_accepts_only_an_unconditional_rest() {
+    for (tail, valid) in [
+        ("([.._], _)", true),
+        ("([.._], true)", false),
+        ("([], _)", false),
+    ] {
+        let source = format!(
+            "export fn f(x: (Array<boolean>, boolean)) {{ match x {{ ([true,true,true,true,true,true,true,true], true) -> 1, {tail} -> 0 }} }}"
+        );
+        let program = Parser::new(&source).parse_program().expect("valid syntax");
+        let diagnostics = Checker::new().check(&program);
+        assert_eq!(
+            !diagnostics
+                .iter()
+                .any(|d| d.message.contains("non-exhaustive")),
+            valid,
+            "{source}: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
 fn nested_array_coverage_preserves_sibling_constraints() {
     let source = "export fn f(xs: (Array<boolean>, boolean)) { match xs { ([], _) -> 0, ([true, .._], true) -> 1, ([false, .._], true) -> 2, ([_, .._], false) -> 3 } }";
     let program = Parser::new(source).parse_program().expect("valid syntax");
