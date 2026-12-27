@@ -14,6 +14,11 @@ fn collect_rejects_incompatible_rigid_generic_errors() {
         ("(\"a\", E)", "(\"b\", F)"),
         ("(\"a\", E)", "(\"b\", string)"),
         ("Array<(\"a\", E)>", "Array<(\"b\", F)>"),
+        ("Map<string, \"a\">", "Map<string, \"b\">"),
+        ("Map<string, E>", "Map<string, F>"),
+        ("(\"a\", Map<string, E>)", "(\"b\", Map<string, F>)"),
+        ("Array<Map<string, \"a\">>", "Array<Map<string, \"b\">>"),
+        ("Map<string, unknown>", "Map<string, string>"),
     ] {
         let source = format!(
             "fn gather<E, F>(a: Result<number, {first}>, b: Result<number, {second}>) {{
@@ -30,7 +35,7 @@ fn collect_rejects_incompatible_rigid_generic_errors() {
         }",
     );
     assert!(!has_error_containing(&literal_pair, "collect has incompatible error types"), "{literal_pair:?}");
-    for error in ["E", "Array<E>", "(number, E)"] {
+    for error in ["E", "Array<E>", "(number, E)", "Map<string, E>"] {
         let source = format!(
             "fn gather<E>(a: Result<number, {error}>, b: Result<number, {error}>): Result<number, Array<{error}>> {{
                 collect {{ const first = a? b? }}

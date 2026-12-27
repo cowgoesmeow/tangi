@@ -673,64 +673,13 @@ impl Checker {
         }
     }
 
-    /// Check every corresponding slot: ordinary unification can stop at an
-    /// earlier literal mismatch before reaching a conflicting rigid variable.
-    fn collect_error_types_compatible(&self, a: &Type, b: &Type) -> bool {
-        if let Some(a) = self.unfold_structural_alias(a) {
-            return self.collect_error_types_compatible(&a, b);
-        }
-        if let Some(b) = self.unfold_structural_alias(b) {
-            return self.collect_error_types_compatible(a, &b);
-        }
-        let a = a.resolved();
-        let b = b.resolved();
-        let compatible = |a: &Type, b: &Type| self.collect_error_types_compatible(a, b);
-        match (&a, &b) {
-            (Type::Unknown | Type::Error | Type::Never, _)
-            | (_, Type::Unknown | Type::Error | Type::Never) => true,
-            (Type::Var(_), _) | (_, Type::Var(_)) => super::unify::unify(&a, &b).is_ok(),
-            (Type::Array(a), Type::Array(b))
-            | (Type::Promise(a), Type::Promise(b))
-            | (Type::Settable(a), Type::Settable(b))
-            | (Type::Set { element: a }, Type::Set { element: b }) => compatible(a, b),
-            (Type::Map { key: ak, value: av }, Type::Map { key: bk, value: bv })
-            | (Type::RecordMap { key: ak, value: av }, Type::RecordMap { key: bk, value: bv }) => {
-                compatible(ak, bk) && compatible(av, bv)
-            }
-            (Type::Tuple(a), Type::Tuple(b)) => {
-                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| compatible(a, b))
-            }
-            (Type::Function { params: ap, return_type: ar, .. },
-             Type::Function { params: bp, return_type: br, .. }) => {
-                ap.len() == bp.len()
-                    && ap.iter().zip(bp).all(|(a, b)| compatible(a, b))
-                    && compatible(ar, br)
-            }
-            (Type::Record(a), Type::Record(b)) => a.iter().all(|(name, a)| {
-                b.iter().find(|(other, _)| name == other)
-                    .is_some_and(|(_, b)| compatible(a, b))
-            }) && self.types_unifiable(&a, &b),
-            (Type::Union { name: an, variants: av }, Type::Union { name: bn, variants: bv }) => {
-                an == bn && av.iter().all(|(name, fields)| {
-                    bv.iter().find(|(other, _)| name == other).is_some_and(|(_, other)| {
-                        fields.len() == other.len()
-                            && fields.iter().zip(other).all(|(a, b)| compatible(a, b))
-                    })
-                })
-            }
-            (Type::Applied { name: an, args: aa }, Type::Applied { name: bn, args: ba }) => {
-                an == bn && aa.len() == ba.len()
-                    && aa.iter().zip(ba.iter()).all(|(a, b)| compatible(a, b))
-            }
-            (Type::Foreign { args: aa, .. }, Type::Foreign { args: ba, .. }) => {
-                self.types_unifiable(&a, &b)
-                    && aa.iter().zip(ba.iter()).all(|(a, b)| compatible(a, b))
-            }
-            (Type::TsUnion(parts), other) | (other, Type::TsUnion(parts)) => {
-                parts.iter().any(|part| compatible(part, other))
-            }
-            _ => self.types_unifiable(&a, &b),
-        }
+    /// Validate the inferred common error using the normal strict input rules.
+    /// Filling holes before comparison preserves unknown recovery and literal
+    /// widening, without bypassing rigid generics or invariant containers.
+    fn collect_error_types_compatible(&self, a: &Type, b: &Type, merged: &Type) -> bool {
+        self.types_unifiable(a, b)
+            && self.record_types_compatible(merged, &Self::merge_types(a, merged))
+            && self.record_types_compatible(merged, &Self::merge_types(b, merged))
     }
 
     fn check_unwrap(&mut self, inner: &Expr, span: Span) -> Type {
@@ -790,8 +739,9 @@ impl Checker {
                     let unified = super::unify::unify(&previous, &err);
                     let previous = previous.deep_resolved();
                     let err = err.deep_resolved();
+                    let merged = Self::merge_types(&previous, &err);
                     if matches!(unified, Err(super::unify::UnifyError::InfiniteType))
-                        || !self.collect_error_types_compatible(&previous, &err)
+                        || !self.collect_error_types_compatible(&previous, &err, &merged)
                     {
                         self.emit_error(
                             format!("collect has incompatible error types: `{previous}` and `{err}`"),
@@ -800,7 +750,7 @@ impl Checker {
                             format!("expected error type `{previous}`"),
                         );
                     } else {
-                        self.ctx.collect_err_type = Some(Self::merge_types(&previous, &err));
+                        self.ctx.collect_err_type = Some(merged);
                     }
                 } else {
                     self.ctx.collect_err_type = Some(err);
