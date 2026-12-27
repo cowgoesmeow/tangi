@@ -123,3 +123,62 @@ fn imported_callback_unions_keep_exported_type_precedence() {
         ), "{floe}: {:?}", rejected.diagnostics);
     }
 }
+
+#[test]
+fn foreign_record_fields_cannot_satisfy_unverified_local_contracts() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("models.ts"), "export interface Label { value: string }\n").unwrap();
+    fs::write(root.join("types.fl"), "import trusted { Label } from \"./models\"\nexport type User = { label: Label }\n").unwrap();
+    for body in [
+        "fn local(user: { label: () -> string }): string { user.label() }\nexport fn show(user: User): string { local(user) }\n",
+        "export fn show(user: User): { label: () -> string } { user }\n",
+    ] {
+        let source = format!("import {{ User }} from \"./types\"\n{body}");
+        fs::write(root.join("main.fl"), &source).unwrap();
+        let rejected = PackageCompiler::new(root.to_owned()).in_revision()
+            .compile_file(&root.join("main.fl"), source);
+        assert!(rejected.has_errors(), "{body}: {:?}", rejected.diagnostics);
+        assert!(rejected.diagnostics.iter().any(|diagnostic|
+            diagnostic.code.as_deref() == Some("E001")
+        ), "{body}: {:?}", rejected.diagnostics);
+    }
+}
+
+#[test]
+fn producer_relative_dependencies_preserve_filename_suffixes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("models.ts"), "export interface Label { value: number }\n").unwrap();
+    fs::write(root.join("models.generated.ts"), "export interface Label { value: string }\n").unwrap();
+    fs::write(root.join("types.fl"), "import trusted { Label as LocalLabel } from \"./models.generated\"\nexport type User = { label: LocalLabel }\n").unwrap();
+    fs::write(root.join("sdk.ts"), "export function text(user: { label: { value: string } }): string { return user.label.value; }\n").unwrap();
+    let source = "import { User as Person } from \"./types\"\nimport trusted { text } from \"./sdk\"\nexport fn show(user: Person): string { text(user) }\n";
+    fs::write(root.join("main.fl"), source).unwrap();
+    let compiled = PackageCompiler::new(root.to_owned()).in_revision()
+        .compile_file(&root.join("main.fl"), source.into());
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+}
+
+#[test]
+fn barrels_forward_producer_relative_dependencies() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("producer")).unwrap();
+    fs::write(root.join("producer/models.ts"), "export interface Label { value: string }\n").unwrap();
+    fs::write(root.join("producer/types.fl"), "import trusted { Label as LocalLabel } from \"./models\"\nexport type User = { label: LocalLabel }\n").unwrap();
+    fs::write(root.join("barrel.fl"), "export { User as Forwarded } from \"./producer/types\"\n").unwrap();
+    fs::write(root.join("outer.fl"), "export { Forwarded as ExportedUser } from \"./barrel\"\n").unwrap();
+    fs::write(root.join("sdk.ts"), "export function text(user: { label: { value: string } }): string { return user.label.value; }\n").unwrap();
+    let source = "import { ExportedUser as Person } from \"./outer\"\nimport trusted { text } from \"./sdk\"\nexport fn show(user: Person): string { text(user) }\n";
+    fs::write(root.join("main.fl"), source).unwrap();
+    let compiled = PackageCompiler::new(root.to_owned()).in_revision()
+        .compile_file(&root.join("main.fl"), source.into());
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+    fs::write(root.join("sdk.ts"), "export function text(user: { label: { value: number } }): string { return String(user.label.value); }\n").unwrap();
+    let rejected = PackageCompiler::new(root.to_owned()).in_revision()
+        .compile_file(&root.join("main.fl"), source.into());
+    assert!(rejected.diagnostics.iter().any(|diagnostic|
+        diagnostic.code.as_deref() == Some("TS2345")
+    ), "{:?}", rejected.diagnostics);
+}

@@ -297,6 +297,7 @@ impl Checker {
         expected: &Type,
         actual: &Type,
         argument: Option<&crate::parser::ast::Expr>,
+        native_verified: bool,
     ) -> bool {
         // Optional nullable foreign parameters add a third state without
         // invalidating callers that already supply Option<T> or a bare T.
@@ -308,22 +309,20 @@ impl Checker {
                 self.types_compatible(inner, actual)
             };
         }
-        if let Type::Settable(inner) = actual
-            && let Some(expected) = expected.option_inner()
-        {
-            return self.types_compatible(expected, inner);
+        let concrete = self.resolve_named_to_concrete(actual);
+        if native_verified && let Some(resolved @ Type::Foreign { .. }) = &concrete {
+            return self.types_compatible(expected, resolved);
         }
         let Type::Record(fields) = expected else {
             return false;
         };
-        let concrete = self.resolve_named_to_concrete(actual);
         if let Type::Record(actual_fields) = concrete.as_ref().unwrap_or(actual) {
             return fields.iter().all(|(name, expected)| {
                 actual_fields.iter().find(|(actual, _)| actual == name)
                     .map_or_else(
                         || expected.is_option() || expected.is_settable() || is_implicit_object_method(name),
                         |(_, actual)| self.types_compatible(expected, actual)
-                            || self.native_argument_compatible(expected, actual, None),
+                            || self.native_argument_compatible(expected, actual, None, native_verified),
                     )
             }) && actual_fields.iter().all(|(name, _)|
                 fields.iter().any(|(expected, _)| expected == name) || is_implicit_object_method(name)
@@ -573,12 +572,6 @@ impl Checker {
             && let Type::Record(exp_fields) = expected
         {
             return self.records_compatible(exp_fields, act_fields, unknown_is_absence);
-        }
-        // A producer-local foreign name can survive structural record expansion.
-        // Resolve its registered foreign contract rather than treating that
-        // unresolved spelling as a competing nominal Floe record.
-        if let Some(resolved @ Type::Foreign { .. }) = &actual_concrete {
-            return self.types_compatible_inner(expected, resolved, unknown_is_absence);
         }
 
         // TsUnion as actual: every member must be compatible with expected.

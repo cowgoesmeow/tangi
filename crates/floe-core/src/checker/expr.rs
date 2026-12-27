@@ -1982,6 +1982,7 @@ impl Checker {
                                             Arg::Positional(expr)
                                             | Arg::Named { value: expr, .. } => expr,
                                         }),
+                                    self.foreign_calls.contains_key(&callee.id),
                                 ))
                         {
                             let (msg, label) = self.type_mismatch_detail(&resolved_param, arg_ty);
@@ -4160,7 +4161,10 @@ impl Checker {
                         if !self.types_compatible(&resolved_first, left_ty)
                             && !((self.expr_types.resolution().foreign_types.contains_key(&right.id)
                                 || self.foreign_calls.contains_key(&right.id))
-                                && self.native_argument_compatible(&resolved_first, left_ty, None))
+                                && self.native_argument_compatible(
+                                    &resolved_first, left_ty, None,
+                                    self.foreign_calls.contains_key(&right.id),
+                                ))
                         {
                             let (msg, label) = self.type_mismatch_detail(&resolved_first, left_ty);
                             self.emit_error(

@@ -1421,6 +1421,16 @@ fn resolve_from_source<'a>(
                 .filter(|block| block.trait_name.is_some()),
         );
         imports.trait_decls.append(&mut resolved.trait_decls);
+        for dependency in resolved.probe_relative_imports {
+            if !imports.probe_relative_imports.contains(&dependency) {
+                imports.probe_relative_imports.push(dependency);
+            }
+        }
+        for name in resolved.foreign_type_names {
+            if !imports.foreign_type_names.contains(&name) {
+                imports.foreign_type_names.push(name);
+            }
+        }
     }
     imports.origins.extend(bound_origins);
     imports.type_decls.extend(bound_types);
@@ -1851,8 +1861,16 @@ fn resolve_spread_entries(
 /// Used when the import doesn't resolve to a `.fl` file.
 pub fn resolve_ts_path(base_dir: &Path, source: &str) -> Option<PathBuf> {
     let base = base_dir.join(source);
+    let extension = base.extension().and_then(|extension| extension.to_str());
+    if matches!(extension, Some("ts" | "tsx")) && base.is_file() {
+        return Some(base);
+    }
     for ext in ["ts", "tsx", "d.ts"] {
-        let candidate = base.with_extension(ext);
+        let candidate = if matches!(extension, Some("ts" | "tsx" | "js" | "jsx")) {
+            base.with_extension(ext)
+        } else {
+            base.with_added_extension(ext)
+        };
         if candidate.is_file() {
             return Some(candidate);
         }
