@@ -5264,3 +5264,46 @@ async fn code_actions_reject_unpublished_dependency_inputs_and_pending_rechecks(
     assert!(server.handle_code_action(params).await.unwrap().is_some());
     transport.abort();
 }
+
+#[tokio::test]
+async fn code_actions_allow_unrelated_project_pending_inputs() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, _) = scheduling_project();
+    let (other_dir, _) = scheduling_project();
+    let uri = Url::from_file_path(dir.path().join("main.fl")).unwrap();
+    let unrelated = Url::from_file_path(other_dir.path().join("other.fl")).unwrap();
+    server.edit_document(unrelated.clone(), "const other = 1", 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    for (version, source, kind) in [
+        (1, "const answer = 42", "refactor.rewrite"),
+        (2, "const answer: number = \"hello\"", "quickfix"),
+    ] {
+        server.edit_document(uri.clone(), source, version, version == 1).await;
+        let publication = scheduling_diagnostic(&mut wire).await;
+        let params: tower_lsp::lsp_types::CodeActionParams =
+            serde_json::from_value(serde_json::json!({
+                "textDocument": { "uri": uri },
+                "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 32 } },
+                "context": { "diagnostics": publication["diagnostics"], "only": [kind] }
+            })).unwrap();
+        {
+            let mut inputs = server.inputs.lock().await;
+            inputs.pending.entry(unrelated.clone()).or_default();
+            let accepted = inputs.open.get_mut(&unrelated).unwrap();
+            accepted.source = format!("const other = {}", version + 1).into();
+            accepted.version = version + 1;
+        }
+        let actions = server.handle_code_action(params).await.unwrap().unwrap();
+        let expected = if kind == "quickfix" {
+            "Change type to `string`"
+        } else {
+            "Add inferred type annotation"
+        };
+        assert!(actions.iter().any(|action| matches!(
+            action, tower_lsp::lsp_types::CodeActionOrCommand::CodeAction(action)
+                if action.title == expected && action.edit.is_some()
+        )));
+        server.inputs.lock().await.pending.remove(&unrelated);
+    }
+    transport.abort();
+}

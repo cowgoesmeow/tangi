@@ -121,6 +121,7 @@ impl FloeLsp {
             return Ok(None);
         }
         let mut actions = Vec::new();
+        let mut relevant = std::collections::HashSet::from([uri.clone()]);
         if annotation {
             annotation_actions(uri, doc, program, params.range, &mut actions);
         }
@@ -229,6 +230,7 @@ impl FloeLsp {
                         &[path],
                     ) && let Some(edit) = suggestion.edit
                     {
+                        relevant.insert(target.clone());
                         actions.push(action(
                             uri,
                             doc,
@@ -277,9 +279,24 @@ impl FloeLsp {
             .iter()
             .map(|(uri, doc)| (uri.clone(), doc.content.clone()))
             .collect();
+        // Imports introduced by an action are dependencies too. Include their
+        // closure, but do not let an unrelated project's analysis block edits.
+        let mut queue: Vec<_> = relevant.iter().cloned().collect();
+        while let Some(dependency) = queue.pop() {
+            if let Some(document) = docs.get(&dependency) {
+                for path in &document.dep_paths {
+                    if let Ok(dependency) = Url::from_file_path(path)
+                        && relevant.insert(dependency.clone())
+                    {
+                        queue.push(dependency);
+                    }
+                }
+            }
+        }
         let uri = uri.clone();
         let dependency_snapshots: HashMap<_, _> = docs
             .iter()
+            .filter(|(uri, _)| relevant.contains(*uri))
             .map(|(uri, doc)| (uri.clone(), (doc.version, doc.content.clone())))
             .collect();
         drop(docs);
@@ -297,23 +314,29 @@ impl FloeLsp {
         // Match accepted inputs as well as published analyses. Hold the input
         // gate through the document check so a pending edit cannot slip between.
         let inputs = self.inputs.lock().await;
-        if !inputs.pending.is_empty()
-            || inputs.open.len() != dependency_snapshots.len()
-            || dependency_snapshots.iter().any(|(uri, (version, content))| {
-                inputs.open.get(uri).is_none_or(|input| {
-                    input.version != *version || !std::sync::Arc::ptr_eq(&input.source, content)
-                })
-            })
+        if relevant.iter().any(|uri| {
+            inputs.pending.contains_key(uri)
+                || match (dependency_snapshots.get(uri), inputs.open.get(uri)) {
+                    (Some((version, content)), Some(input)) => {
+                        input.version != *version || !std::sync::Arc::ptr_eq(&input.source, content)
+                    }
+                    (None, None) => false,
+                    _ => true,
+                }
+        })
         {
             return Ok(None);
         }
         let current = self.documents.read().await;
-        if current.len() != dependency_snapshots.len()
-            || dependency_snapshots.iter().any(|(uri, (version, content))| {
-                current.get(uri).is_none_or(|doc| {
+        if relevant.iter().any(|uri| {
+            match (dependency_snapshots.get(uri), current.get(uri)) {
+                (Some((version, content)), Some(doc)) => {
                     doc.version != *version || !std::sync::Arc::ptr_eq(&doc.content, content)
-                })
-            })
+                }
+                (None, None) => false,
+                _ => true,
+            }
+        })
             || current.get(&uri).is_none_or(|doc| {
                 doc.version != version || !std::sync::Arc::ptr_eq(&doc.content, &snapshot)
             })
