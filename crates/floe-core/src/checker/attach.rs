@@ -122,13 +122,9 @@ struct Attacher<'a> {
 impl Attacher<'_> {
     fn program(self, program: UntypedProgram) -> TypedProgram {
         let items = program.items.into_iter().map(|i| self.item(i)).collect();
-        let mut resolution = Arc::clone(&self.types.resolution);
-        let recovery = self.recovery.into_inner();
-        if !recovery.is_empty() {
-            Arc::make_mut(&mut resolution).recovery = recovery;
-        }
         Program {
-            resolution,
+            resolution: Arc::clone(&self.types.resolution),
+            recovery: self.recovery.into_inner(),
             items,
             span: program.span,
         }
@@ -667,9 +663,21 @@ mod tests {
     }
 
     #[test]
+    fn invalid_expressions_share_resolution_without_losing_recovery() {
+        let source = "export const value = 42\nexport const bad = missing(value)";
+        let program = crate::parser::Parser::new(source).parse_program().unwrap();
+        let (_, types, invalid, shadowed) = crate::checker::Checker::new().check_full(&program);
+        let typed = attach_types(program, &types, &invalid, &shadowed);
+        assert!(Arc::ptr_eq(&typed.resolution, &types.resolution));
+        assert!(!typed.recovery.is_empty());
+        assert!(typed.recovery.iter().all(|(id, _)| invalid.contains(id)));
+    }
+
+    #[test]
     fn empty_program_roundtrips() {
         let program = Program {
             resolution: Arc::default(),
+            recovery: Vec::new(),
             items: Vec::new(),
             span: span(),
         };
@@ -695,6 +703,7 @@ mod tests {
         };
         let program = Program {
             resolution: Arc::default(),
+            recovery: Vec::new(),
             items: vec![Item {
                 kind: ItemKind::Expr(expr),
                 span: span(),
@@ -727,6 +736,7 @@ mod tests {
         };
         let program = Program {
             resolution: Arc::default(),
+            recovery: Vec::new(),
             items: vec![Item {
                 kind: ItemKind::Expr(expr),
                 span: span(),

@@ -514,8 +514,8 @@ impl<'a> TypeScriptGenerator<'a> {
     ) -> CodegenOutput {
         // Recovery is useful to editors, but no part of an invalid module
         // (including its public declarations) is a production artifact.
-        if !program.resolution.recovery.is_empty() {
-            for &(id, span) in &program.resolution.recovery {
+        if !program.recovery.is_empty() {
+            for &(id, span) in &program.recovery {
                 self.report_unemittable(id, span);
             }
             return CodegenOutput {
