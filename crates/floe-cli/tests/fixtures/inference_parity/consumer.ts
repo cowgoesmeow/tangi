@@ -41,4 +41,14 @@ if (false) {
   const wrongPipe: number[] = piped(input);
   // @ts-expect-error imported parameter constraints remain visible
   sizes([1]);
+  // @ts-expect-error numeric input only
+  labels(['wrong']);
+  // @ts-expect-error string overload only
+  stringSize(1);
+  // @ts-expect-error numeric overload only
+  numberLabel('wrong');
+  // @ts-expect-error nested callback accepts a string
+  nested(false);
+  // @ts-expect-error pipeline input must remain string[]
+  piped([1]);
 }
