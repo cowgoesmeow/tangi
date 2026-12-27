@@ -1,14 +1,14 @@
 # Floe roadmap
 
-[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility](COMPATIBILITY.md) · [0.28 roadmap](https://github.com/cowgoesmeow/privfloe/tree/v0.28.0-privfloe.1/floe-roadmap)
+[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility](COMPATIBILITY.md) · [0.29 roadmap](https://github.com/cowgoesmeow/privfloe/tree/v0.29.0-privfloe.1/floe-roadmap)
 
 Prioritize readable application code, predictable inference, TypeScript adoption and fast feedback. There is no 1.0 deadline. Keep framework work with the framework and native packaging with napi-rs. Use problems found in real projects to choose changes.
 
-## 0.29 — Editor setup, mixed projects and everyday performance
+## 0.30 — Correctness, TypeScript boundaries and editor feedback
 
-Install Neovim support from the compiler alone. Make the same project navigable from Floe and TypeScript without taking over the TypeScript editor.
+Make matching, equality and collection operations agree with the types accepted by the checker. Preserve omission, null and supplied values at TypeScript boundaries. Test direct SDK calls and real downstream consumers.
 
-Use strict TypeScript callers and real packages to test inference, optional fields and fallible pipelines. Measure the cost of edits, rebuilds and long editor sessions against 0.28.
+Keep rename and completion tied to source declarations. Measure watch publication, cached checks and editor recovery against 0.29. Protect output ownership and cache invalidation even when the faster path is available.
 
 ### Future 1.0 release decision
 
