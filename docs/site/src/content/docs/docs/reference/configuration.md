@@ -20,12 +20,14 @@ This builds `lib/index.fl` as `generated/index.js` with declarations and a sourc
 | --- | --- |
 | Input | Explicit path, `floe.source`, local `tsconfig.json` `compilerOptions.rootDir`, existing `src/`, package root |
 | Output | `--out-dir`, `floe.outDir`, `.floe/` |
-| Output paths relative to | `--root-dir`, otherwise the selected directory (file parent) for JS or the project root for TS |
+| Output paths relative to | `--root-dir`, `floe.rootDir`, otherwise the selected directory (file parent) for JS or the project root for TS |
 | Format | `--emit`, `floe.emit`, `ts` (or choose `js` for deployable ESM) |
 
 Package paths must stay inside the package and cannot contain `..`. The configured output cannot be the package root. With no input path, relative flags use the package root. With an explicit input path, Floe uses the current directory for paths and settings; it can check a tree of packages this way. File-only modes (`--module-json`, `--emit-stdout`) still require an input and always produce TypeScript.
 
 Only a directly declared local `rootDir` selects sources. Shared configs still supply type information and aliases. TypeScript’s `outDir` and `noEmit` apply to `tsc` only. Restart watch to change the selected source, output or emit mode. Use `floe doctor` to inspect these choices without writing files.
+
+To replace a per-file generation script, set `"floe":{"source":"src/floe","rootDir":"src/floe","outDir":"src/generated"}`. Both `floe build` and `floe watch` then generate `src/generated/orders.ts` from `src/floe/orders.fl`. Unlike `source`, `floe.rootDir` only changes output paths. It must contain the inputs. Reserve that output directory for the compiler; keep handwritten adapters beside it.
 
 Repeated standalone builds reuse checked modules and emission for selected closed
 Floe-only graphs, even alongside unrelated TypeScript files. A fully annotated

@@ -35,6 +35,24 @@ impl Project {
         root_dir: Option<PathBuf>,
     ) -> Result<Self> {
         let mut project = Self::resolve(path, out_dir, emit)?;
+        let root_dir = match (
+            root_dir,
+            project
+                .manifest
+                .as_ref()
+                .and_then(|m| m.pointer("/floe/rootDir")),
+        ) {
+            (None, Some(value)) => {
+                let path = relative(
+                    &project.root,
+                    value.as_str().context("floe.rootDir must be a string")?,
+                    "floe.rootDir",
+                )?;
+                check_boundary(&project.root, &path, "floe.rootDir")?;
+                Some(path)
+            }
+            (override_dir, _) => override_dir,
+        };
         if root_dir.is_none() && project.emit == Emit::Ts {
             return Ok(project);
         }
