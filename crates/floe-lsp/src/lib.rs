@@ -1583,7 +1583,16 @@ impl FloeLsp {
 
         // Add stdlib functions to pipe completions using bare names
         // (pipes use type-directed resolution: `|> map(...)` not `|> Array.map(...)`)
-        for f in stdlib.all_functions() {
+        let functions = stdlib.all_functions();
+        // Receiver-compatible overloads must win before bare-name deduplication.
+        let compatible_receiver = |f: &&floe_core::stdlib::StdlibFn| {
+            piped_type.zip(f.params.first()).is_some_and(|(pt, first)| {
+                completion::is_pipe_compatible(&stdlib_hover::format_type(first), pt)
+            })
+        };
+        for f in functions.iter().filter(compatible_receiver).chain(
+            functions.iter().filter(|f| !compatible_receiver(f)),
+        ) {
             if !prefix.is_empty() && !f.name.starts_with(prefix) {
                 continue;
             }

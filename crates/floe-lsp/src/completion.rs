@@ -433,3 +433,28 @@ fn type_base_name(ty: &Type) -> &str {
         Type::Error => "<error>",
     }
 }
+
+#[cfg(test)]
+mod pipe_ranking_tests {
+    use crate::FloeLsp;
+    use floe_core::stdlib::StdlibRegistry;
+    #[test]
+    fn pipe_map_selects_receiver_overload_before_deduplication() {
+        let registry = StdlibRegistry::new();
+        let uri = tower_lsp::lsp_types::Url::from_file_path("/tmp/floe-pipe-ranking.fl").unwrap();
+        for (receiver, module) in [
+            ("Array<number>", "Array"),
+            ("Option<number>", "Option"),
+            ("Result<number, string>", "Result"),
+        ] {
+            let items = FloeLsp::pipe_completions(
+                &registry, &std::collections::HashMap::new(), &uri, "map", Some(receiver),
+            );
+            let maps: Vec<_> = items.iter().filter(|item| item.label == "map").collect();
+            assert_eq!(maps.len(), 1, "{receiver}: {maps:?}");
+            assert!(maps[0].detail.as_ref().unwrap().starts_with(&format!("(for {module})")),
+                "{receiver}: {maps:?}");
+            assert!(maps[0].sort_text.as_ref().unwrap().starts_with('0'));
+        }
+    }
+}
