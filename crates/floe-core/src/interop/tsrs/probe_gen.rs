@@ -26,6 +26,8 @@ pub(super) struct Probe {
     pub source: String,
     pub regions: Vec<(std::ops::Range<usize>, Span)>,
     pub diagnostics: Vec<Diagnostic>,
+    /// Generated export name to its originating import or source expression.
+    pub export_origins: HashMap<String, Span>,
 }
 
 #[cfg(test)]
@@ -169,6 +171,8 @@ pub(super) fn plan_probe(
     // Collect external import specifiers (npm + relative TS) and their imported names
     let mut external_imports: Vec<(&ImportDecl, &Item)> = Vec::new();
     let mut imported_names: HashMap<String, String> = HashMap::new(); // name -> specifier
+    let mut import_origins = HashMap::new();
+    let mut export_origins = HashMap::new();
 
     for item in &program.items {
         if let ItemKind::Import(decl) = &item.kind
@@ -177,10 +181,12 @@ pub(super) fn plan_probe(
             external_imports.push((decl, item));
             if let Some(name) = &decl.default_import {
                 imported_names.insert(name.clone(), decl.source.clone());
+                import_origins.insert(name.clone(), item.span);
             }
             for spec in &decl.specifiers {
                 let effective_name = spec.alias.as_deref().unwrap_or(&spec.name);
                 imported_names.insert(effective_name.to_string(), decl.source.clone());
+                import_origins.insert(effective_name.to_string(), spec.span);
             }
         }
     }
@@ -360,6 +366,7 @@ pub(super) fn plan_probe(
                 type_name,
                 ts_args.join(", "),
             ));
+            export_origins.insert(format!("_r{probe_index}"), import_origins[type_name]);
             probe_index += 1;
             continue;
         }
@@ -432,12 +439,20 @@ pub(super) fn plan_probe(
                                 lines.push(format!(
                                     "export const __probe_{field}_{inlined_id} = _tmp_{inlined_id}.{field};"
                                 ));
+                                export_origins.insert(
+                                    format!("__probe_{field}_{inlined_id}"),
+                                    decl.value.span,
+                                );
                             }
                         } else {
                             let binding_name = decl.binding.binding_name();
                             lines.push(format!(
                                 "export const __probe_{binding_name}_{inlined_id} = {call_expr};"
                             ));
+                            export_origins.insert(
+                                format!("__probe_{binding_name}_{inlined_id}"),
+                                decl.value.span,
+                            );
                         }
                         // Don't increment probe_index — these don't use _rN naming
                         continue;
@@ -461,12 +476,20 @@ pub(super) fn plan_probe(
                         lines.push(format!(
                             "export const __probe_{field}_{inlined_id} = _tmp_{inlined_id}.{field};"
                         ));
+                        export_origins.insert(
+                            format!("__probe_{field}_{inlined_id}"),
+                            decl.value.span,
+                        );
                     }
                 } else {
                     let binding_name = decl.binding.binding_name();
                     lines.push(format!(
                         "export const __probe_{binding_name}_{inlined_id} = {call_ts};"
                     ));
+                    export_origins.insert(
+                        format!("__probe_{binding_name}_{inlined_id}"),
+                        decl.value.span,
+                    );
                 }
             }
         }
@@ -479,6 +502,7 @@ pub(super) fn plan_probe(
     sorted_import_names.sort();
     for name in sorted_import_names {
         lines.push(format!("export {{ {name} as _r{probe_index} }};"));
+        export_origins.insert(format!("_r{probe_index}"), import_origins[&name]);
         probe_index += 1;
     }
 
@@ -641,6 +665,9 @@ pub(super) fn plan_probe(
             ));
             for i in 0..names.len() {
                 lines.push(format!("export const _r{}_{i} = {tmp}[{i}];", call.index));
+                if let Some(span) = import_origins.get(call.callee.split('.').next().unwrap()) {
+                    export_origins.insert(format!("_r{}_{i}", call.index), *span);
+                }
             }
         } else if let ConstBinding::Object(fields) = &call.binding {
             // For object destructuring: const { data } = useSuspenseQuery(...)
@@ -658,12 +685,21 @@ pub(super) fn plan_probe(
                     "export const __probe_{}_r{}_{i} = {tmp}.{};",
                     f.field, call.index, f.field,
                 ));
+                if let Some(span) = import_origins.get(call.callee.split('.').next().unwrap()) {
+                    export_origins.insert(
+                        format!("__probe_{}_r{}_{i}", f.field, call.index),
+                        *span,
+                    );
+                }
             }
         } else {
             lines.push(format!(
                 "export const _r{} = {}{type_args_str}({args_str});",
                 call.index, call.callee,
             ));
+            if let Some(span) = import_origins.get(call.callee.split('.').next().unwrap()) {
+                export_origins.insert(format!("_r{}", call.index), *span);
+            }
         }
     }
 
@@ -678,6 +714,7 @@ pub(super) fn plan_probe(
         lines.push(format!(
             "export const __member_{obj}_{field} = {obj}.{field};",
         ));
+        export_origins.insert(format!("__member_{obj}_{field}"), import_origins[obj]);
     }
 
     // Build a map of parameter names (and self.field paths) to imported type names
@@ -770,6 +807,7 @@ pub(super) fn plan_probe(
     // Scan for chained method calls on imported names or parameters typed as
     // imported types (e.g. db.insert(...).values where db: Database from npm)
     let mut chain_paths: Vec<Vec<String>> = Vec::new();
+    let mut chain_origins = HashMap::new();
     // Track which chains are type-rooted (param with imported type) vs variable-rooted
     let mut type_rooted_chains: HashSet<String> = HashSet::new();
     // Track call arguments at each chain step for generic preservation (e.g.
@@ -814,6 +852,7 @@ pub(super) fn plan_probe(
             if let Some(path) = extract_import_chain_path(expr, &imported_names)
                 && path.len() > 2
             {
+                chain_origins.insert(path.join("$"), expr.span);
                 chain_paths.push(path);
                 return;
             }
@@ -823,6 +862,7 @@ pub(super) fn plan_probe(
             {
                 let mut type_path = vec![type_name];
                 type_path.extend(path[1..].iter().cloned());
+                chain_origins.insert(type_path.join("$"), expr.span);
                 let root_key = type_path[..=1].join("$");
                 type_rooted_chains.insert(root_key.clone());
 
@@ -896,18 +936,22 @@ pub(super) fn plan_probe(
                         }
                         let field = &path[end_idx];
                         lines.push(format!("export const {export_name} = {expr}.{field};"));
+                        let origin = chain_origins[&chain_key];
+                        export_origins.insert(export_name.clone(), origin);
                         // Also capture the result of CALLING the method (the builder value)
                         // and its awaited form. This handles thenable builders (e.g. drizzle's
                         // `.returning()` returns a PromiseLike that resolves to the rows).
                         // Calling in the probe is safe: tsrs only type-checks it, never executes.
                         let called_name = format!("__chain_called_{chain_key}");
                         lines.push(format!("export const {called_name} = {expr}.{field}();"));
+                        export_origins.insert(called_name.clone(), origin);
                         let await_name = format!("__chain_await_{chain_key}");
                         let await_fn = format!("{await_name}_fn");
                         lines.push(format!(
                             "declare function {await_fn}(): Awaited<typeof {called_name}>;"
                         ));
                         lines.push(format!("export const {await_name} = {await_fn}();"));
+                        export_origins.insert(await_name, origin);
                     }
                 }
             } else {
@@ -938,6 +982,7 @@ pub(super) fn plan_probe(
                     let export_name = format!("__chain_{chain_key}");
                     if emitted_chain_exports.insert(export_name.clone()) {
                         lines.push(format!("export const {export_name} = {ret_name}.{field};"));
+                        export_origins.insert(export_name, chain_origins[&chain_key]);
                     }
                 }
             }
@@ -969,6 +1014,7 @@ pub(super) fn plan_probe(
                         "export declare const __tprobe_{}: {};",
                         decl.name, ts_type
                     ));
+                    export_origins.insert(format!("__tprobe_{}", decl.name), item.span);
                     has_type_probes = true;
                 }
                 TypeDef::Record(entries) => {
@@ -1002,6 +1048,7 @@ pub(super) fn plan_probe(
                         // Emit the full type as a probe
                         let ts_type = type_decl_to_ts(decl);
                         lines.push(format!("export {ts_type}"));
+                        export_origins.insert(decl.name.clone(), item.span);
                         // Also emit a value probe so we can extract the resolved type
                         let ts_decl = type_decl_to_ts(decl);
                         // Extract the RHS of the type alias for the value probe
@@ -1011,6 +1058,7 @@ pub(super) fn plan_probe(
                                 "export declare const __tprobe_{}: {};",
                                 decl.name, rhs
                             ));
+                            export_origins.insert(format!("__tprobe_{}", decl.name), item.span);
                         }
                         has_type_probes = true;
                     }
@@ -1035,6 +1083,12 @@ pub(super) fn plan_probe(
                  _JCB<NonNullable<_Props<typeof {}>[\"{}\"]>>;",
                 probe.component, probe.prop, probe.component, probe.prop,
             ));
+            if let Some(span) = import_origins.get(probe.component.split('.').next().unwrap()) {
+                export_origins.insert(
+                    format!("__jsx_{}_{}", probe.component, probe.prop),
+                    *span,
+                );
+            }
         }
     }
     // Emit children render prop probes: extract each parameter type individually.
@@ -1059,12 +1113,18 @@ pub(super) fn plan_probe(
             lines.push(format!(
                 "export const __jsxc_{comp}_{i} = _jcParams_{comp}[{i}];",
             ));
+            if let Some(span) = import_origins.get(comp.split('.').next().unwrap()) {
+                export_origins.insert(format!("__jsxc_{comp}_{i}"), *span);
+            }
         }
     }
 
     let has_jsx_probes = !collector.probes.is_empty() || !collector.children_probes.is_empty();
 
-    let mut probe = Probe::default();
+    let mut probe = Probe {
+        export_origins,
+        ..Probe::default()
+    };
     emit_per_handler_chain_probes(program, &imported_names, &mut lines, &mut probe);
 
     if probe_index == 0
@@ -1172,9 +1232,15 @@ fn emit_per_handler_chain_probes(
                     expr = format!("{expr}.{step}");
                 }
                 lines.push(format!("export const __chain_{chain_key} = {expr};"));
+                probe
+                    .export_origins
+                    .insert(format!("__chain_{chain_key}"), ann.span);
                 lines.push(format!(
                     "export const __chain_called_{chain_key} = {expr}();"
                 ));
+                probe
+                    .export_origins
+                    .insert(format!("__chain_called_{chain_key}"), ann.span);
                 let await_fn = format!("__chain_await_{chain_key}_fn");
                 lines.push(format!(
                     "declare function {await_fn}(): Awaited<typeof __chain_called_{chain_key}>;"
@@ -1182,6 +1248,9 @@ fn emit_per_handler_chain_probes(
                 lines.push(format!(
                     "export const __chain_await_{chain_key} = {await_fn}();"
                 ));
+                probe
+                    .export_origins
+                    .insert(format!("__chain_await_{chain_key}"), ann.span);
             }
         }
     }
@@ -1332,15 +1401,18 @@ fn emit_handler_calls(
         }
         out.push(',');
         probe.regions.push((mark..out.len(), call.span));
-        sites.push(id);
+        sites.push((id, call.span));
     }
     out.push_str("};})();\n");
     probe.regions.push((start..out.len(), decl.body.span));
-    for id in sites {
+    for (id, span) in sites {
         let _ = writeln!(
             out,
             "export const __chain_call_site${id} = {base}$sites.${id};"
         );
+        probe
+            .export_origins
+            .insert(format!("__chain_call_site${id}"), span);
     }
 }
 

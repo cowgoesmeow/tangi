@@ -955,6 +955,30 @@ mod tests {
     }
 
     #[test]
+    fn rejects_open_tuple_lengths_without_losing_fixed_tuples() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut project = Project::open(dir.path()).unwrap();
+        let file = dir.path().join("query.ts");
+        let source = "declare const rest: [string, ...number[]]; declare const optional: [string, number?]; declare const fixed: readonly [string, number]; declare const empty: [];";
+        let snapshot = project.snapshot(&file, source).unwrap();
+        let query = |name| snapshot.type_at(source.find(name).unwrap()).unwrap();
+        for name in ["rest:", "optional:"] {
+            assert!(
+                query(name).project().unwrap_err().contains("typed TypeScript wrapper"),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            query("fixed:").project().unwrap(),
+            TsType::Tuple(vec![
+                TsType::Primitive("string".into()),
+                TsType::Primitive("number".into()),
+            ])
+        );
+        assert_eq!(query("empty:").project().unwrap(), TsType::Tuple(vec![]));
+    }
+
+    #[test]
     fn warm_queries_switch_roots_and_refresh_disk_declarations() {
         let tmp = tempfile::tempdir().unwrap();
         let mut project = Project::open(tmp.path()).unwrap();
@@ -1068,7 +1092,11 @@ mod tests {
             let file = dir.path().join("probe.ts");
             let snapshot = project.snapshot(&file, source).unwrap();
             snapshot
-                .exports(&mut Default::default(), |name| panic!("unresolved {name}"))
+                .exports(
+                    &mut Default::default(),
+                    |name| panic!("unresolved {name}"),
+                    |name, message| panic!("unsupported {name}: {message}"),
+                )
                 .unwrap()
                 .remove(0)
                 .ts_type

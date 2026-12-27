@@ -299,21 +299,36 @@ impl TsrsResolver {
                 }
             }
         }
-        let exports = snapshot.exports(&mut result.generic_param_defs, |specifier| {
-            if !result.missing_npm_packages.contains_key(specifier)
-                && let Some(item) = program.items.iter().find(
-                    |item| matches!(&item.kind, ItemKind::Import(decl) if decl.source == specifier),
-                )
+        let mut unsupported = Vec::new();
+        let exports = snapshot.exports(
+            &mut result.generic_param_defs,
+            |specifier| {
+                if !result.missing_npm_packages.contains_key(specifier)
+                    && let Some(item) = program.items.iter().find(
+                        |item| matches!(&item.kind, ItemKind::Import(decl) if decl.source == specifier),
+                    )
+                {
+                    result.diagnostics.push(
+                        crate::diagnostic::Diagnostic::error(
+                            format!("Cannot resolve module '{specifier}' or its type declarations"),
+                            item.span,
+                        )
+                        .with_code("TS2307"),
+                    );
+                }
+            },
+            |name, message| unsupported.push((name.to_owned(), message.to_owned())),
+        )?;
+        let mut reported = std::collections::HashSet::new();
+        for (name, message) in unsupported {
+            if let Some(&span) = probe.export_origins.get(&name)
+                && reported.insert(span)
             {
                 result.diagnostics.push(
-                    crate::diagnostic::Diagnostic::error(
-                        format!("Cannot resolve module '{specifier}' or its type declarations"),
-                        item.span,
-                    )
-                    .with_code("TS2307"),
+                    crate::diagnostic::Diagnostic::error(message, span).with_code("E059"),
                 );
             }
-        })?;
+        }
         result.dependencies = project.take_dependencies();
         result.exports = build_specifier_map(program, &exports, ts_imports, resolved_imports);
         Ok(())
