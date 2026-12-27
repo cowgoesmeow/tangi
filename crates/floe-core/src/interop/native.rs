@@ -288,10 +288,9 @@ impl Project {
     }
 
     fn refresh_sources(&mut self) -> Result<(), String> {
-        if let Some(files) = self.session.1.source_updates(&self.source_updates) {
-            if files != self.source_updates {
+        if let Some(changed) = self.session.1.source_updates(&mut self.source_updates) {
+            if changed {
                 self.ambient = None;
-                self.source_updates = files;
                 self.source_updates_pending = true;
             }
         } else {
