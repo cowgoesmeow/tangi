@@ -1349,6 +1349,10 @@ export function nullable(value: { label?: string; required: string | null }): bo
 export function nested(value: { inner: { label?: string } }): boolean;
 export function array(value: { label?: string }[]): boolean;
 export function strict(value: { label: string }): boolean;
+export function optionalOverload(value: { label?: string }): boolean;
+export function optionalOverload(value: { label?: number }): boolean;
+export function requiredOverload(value: { label: string }): boolean;
+export function requiredOverload(value: { label: number }): boolean;
 export function pick(value: { label?: string }): number;
 export function pick(value: { label: string | undefined }): boolean;"#,
     )
@@ -1360,6 +1364,7 @@ export function pick(value: { label: string | undefined }): boolean;"#,
         ("nested", "{ inner: { label: None } }", "boolean"),
         ("array", "[{ label: None }, { label: None }]", "boolean"),
         ("pick", "{ label: None }", "boolean"),
+        ("optionalOverload", "{ label: None }", "boolean"),
     ] {
         let source = format!(
             r#"import trusted {{ {name} }} from "./sdk"
@@ -1384,15 +1389,17 @@ export fn run(): {result} {{ {name}({value}) }}"#
         .unwrap();
         check_strict_result_consumer(dir.path());
     }
-    let bad = check(
-        dir.path(),
-        r#"import trusted { strict } from "./sdk"
-export fn run(): boolean { strict({ label: None }) }"#,
-    );
-    assert!(
-        !bad.diagnostics.is_empty(),
-        "required string must reject None"
-    );
+    for name in ["strict", "requiredOverload"] {
+        let source = format!(
+            r#"import trusted {{ {name} }} from "./sdk"
+export fn run(): boolean {{ {name}({{ label: None }}) }}"#
+        );
+        let bad = check(dir.path(), &source);
+        assert!(
+            !bad.diagnostics.is_empty(),
+            "required string/number must reject None"
+        );
+    }
 }
 
 #[test]

@@ -823,6 +823,11 @@ impl<'a> Plan<'a> {
         omissions: &mut Vec<Range<usize>>,
     ) {
         match (&expr.kind, ty) {
+            (_, TsType::Union(parts)) => {
+                for part in parts {
+                    self.optional_none_fields(expr, part, source, omissions);
+                }
+            }
             (ExprKind::Object(values), TsType::Object(fields)) => {
                 for (key, value) in values {
                     let Some(field) = fields.iter().find(|field| field.name == *key) else {
@@ -857,7 +862,7 @@ impl<'a> Plan<'a> {
         source: &str,
     ) -> Vec<Range<usize>> {
         let mut omissions = Vec::new();
-        if problems.iter().any(|p| matches!(p.code, 2375 | 2379)) {
+        if problems.iter().any(|p| matches!(p.code, 2375 | 2379 | 2769)) {
             for call in &self.calls {
                 if let Ok((params, _)) = snapshot.call_signature(call.end, call.args) {
                     for (arg, param) in call.args.iter().zip(&params) {
@@ -865,7 +870,7 @@ impl<'a> Plan<'a> {
                         if self.regions.iter().any(|(range, span)| {
                             *span == arg.span
                                 && problems.iter().any(|p| {
-                                    matches!(p.code, 2375 | 2379) && range.contains(&p.start)
+                                    matches!(p.code, 2375 | 2379 | 2769) && range.contains(&p.start)
                                 })
                         }) {
                             self.optional_none_fields(arg, &param.ty, source, &mut omissions);
