@@ -83,12 +83,43 @@ fn literal(expr: &TypedExpr) -> bool {
     )
 }
 
-fn stable(expr: &TypedExpr) -> bool {
-    literal(expr)
-        || matches!(
-            expr.kind,
-            ExprKind::Identifier(_) | ExprKind::Arrow { .. } | ExprKind::DotShorthand { .. }
-        )
+/// Only local immutable bindings and primitive literals can be read again
+/// or later without observing a different value. Imports are live bindings;
+/// members and indexes may invoke getters.
+pub(crate) fn stable_operand(hir: &Resolution, expr: &TypedExpr) -> bool {
+    match &expr.kind {
+        ExprKind::Number(_) | ExprKind::String(_) | ExprKind::Bool(_) => true,
+        ExprKind::Identifier(_) => hir
+            .references
+            .get(&expr.id)
+            .map(|symbol| hir.declaration(*symbol))
+            .is_some_and(|declaration| {
+                declaration.module == crate::hir::Module::Local
+                    && declaration
+                        .span
+                        .is_some_and(|span| !hir.imports.contains_key(&span))
+            }),
+        _ => false,
+    }
+}
+
+// Leave callback literals inline so the surrounding call context types their parameters.
+fn stable(hir: &Resolution, expr: &TypedExpr) -> bool {
+    matches!(
+        expr.kind,
+        ExprKind::Arrow { .. } | ExprKind::DotShorthand { .. } | ExprKind::Unit
+    ) || match &expr.kind {
+        ExprKind::Identifier(_) => hir.references.get(&expr.id).is_none_or(|id| {
+            let decl = hir.declaration(*id);
+            matches!(
+                decl.module,
+                crate::hir::Module::Local | crate::hir::Module::Prelude
+            ) && decl
+                .span
+                .is_none_or(|span| !hir.imports.contains_key(&span))
+        }),
+        _ => literal(expr),
+    }
 }
 
 impl Invocation {
@@ -158,13 +189,15 @@ impl Invocation {
         if let Some(left) = pipe {
             let moved = slots.first() != Some(&Input::Pipe) || slots[1..].contains(&Input::Pipe);
             let dynamic =
-                matches!(target, Target::Direct | Target::Guarded { .. }) && !stable(callee);
-            if dynamic || ((moved || reordered || target == Target::Intrinsic) && !stable(left)) {
+                matches!(target, Target::Direct | Target::Guarded { .. }) && !stable(hir, callee);
+            if dynamic
+                || ((moved || reordered || target == Target::Intrinsic) && !stable(hir, left))
+            {
                 bindings.push(Input::Pipe);
             }
         }
         if matches!(target, Target::Direct | Target::Guarded { .. })
-            && (partial || (reordered && !stable(callee)))
+            && (partial || (reordered && !stable(hir, callee)))
         {
             bindings.push(Input::Callee);
         }
@@ -172,7 +205,7 @@ impl Invocation {
             let expr = value(arg);
             if !matches!(expr.kind, ExprKind::Placeholder)
                 && ((partial && !literal(expr))
-                    || ((reordered || target == Target::Intrinsic) && !stable(expr)))
+                    || ((reordered || target == Target::Intrinsic) && !stable(hir, expr)))
             {
                 bindings.push(Input::Argument(i));
             }

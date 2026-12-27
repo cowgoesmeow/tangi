@@ -38,6 +38,34 @@ fn compile(root: &std::path::Path, imports: &str, body: &str) -> floe_core::buil
 }
 
 #[test]
+fn search_captures_a_live_needle_before_reading_the_first_element() {
+    let dir = fixture();
+    fs::write(dir.path().join("search.ts"), r#"
+export let needle = 1;
+export const data: number[] = [];
+Object.defineProperty(data, 0, { get() { needle = 2; return 1; } });
+export function reset() { needle = 1; }
+"#).unwrap();
+    let result = compile(
+        dir.path(),
+        r#"import trusted { data, needle } from "./search""#,
+        r#"
+export fn position(): Option<number> { Array.indexOf(data, needle) }
+export fn present(): boolean { data |> Array.contains(needle) }
+"#,
+    );
+    assert!(!result.has_errors(), "{:?}", result.diagnostics);
+    assert_typescript(&dir, &result);
+    assert_runtime(&dir, r#"
+import { position, present } from './main.ts';
+import { reset } from './search.ts';
+if (position() !== 0) throw Error('late index needle');
+reset();
+if (!present()) throw Error('late membership needle');
+"#);
+}
+
+#[test]
 fn imported_records_only_expose_own_entries() {
     let dir = fixture();
     fs::write(
