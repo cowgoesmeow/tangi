@@ -90,6 +90,9 @@ pub(super) struct Inputs {
 #[derive(Default)]
 struct Revision {
     modules: HashMap<PathBuf, SavedModule>,
+    // Exactly the reverse of SavedModule::dependencies, including self edges.
+    // Empty entries are removed so key membership also tracks known inputs.
+    importers: HashMap<PathBuf, BTreeSet<PathBuf>>,
     emission: crate::emit::Cache,
 }
 
@@ -122,17 +125,43 @@ impl Dependencies {
 }
 
 impl Revision {
-    fn affected(&self, paths: impl IntoIterator<Item = PathBuf>) -> BTreeSet<PathBuf> {
-        let mut affected: BTreeSet<_> = paths.into_iter().collect();
-        let mut importers: HashMap<&Path, Vec<&PathBuf>> = HashMap::new();
-        for (file, module) in &self.modules {
-            for dependency in &module.dependencies {
-                importers
-                    .entry(dependency.as_path())
-                    .or_default()
-                    .push(file);
+    fn remove_edges(
+        importers: &mut HashMap<PathBuf, BTreeSet<PathBuf>>,
+        file: &Path,
+        dependencies: impl IntoIterator<Item = impl AsRef<Path>>,
+    ) {
+        for dependency in dependencies {
+            let dependency = dependency.as_ref();
+            if let Some(parents) = importers.get_mut(dependency) {
+                parents.remove(file);
+                if parents.is_empty() {
+                    importers.remove(dependency);
+                }
             }
         }
+    }
+
+    fn retain_modules(&mut self, mut keep: impl FnMut(&PathBuf, &SavedModule) -> bool) {
+        let importers = &mut self.importers;
+        self.modules.retain(|file, module| {
+            if keep(file, module) {
+                true
+            } else {
+                Self::remove_edges(importers, file, &module.dependencies);
+                false
+            }
+        });
+    }
+
+    fn clear(&mut self) {
+        self.modules.clear();
+        self.importers.clear();
+        self.emission = Default::default();
+    }
+
+    fn affected(&self, paths: impl IntoIterator<Item = PathBuf>) -> BTreeSet<PathBuf> {
+        let mut affected: BTreeSet<_> = paths.into_iter().collect();
+        let importers = &self.importers;
         // An incomplete discovery can hide edges from this root, not from
         // every other package. Recheck it and its dependents conservatively.
         affected.extend(
@@ -145,8 +174,8 @@ impl Revision {
         while let Some(path) = pending.pop() {
             if let Some(parents) = importers.get(path.as_path()) {
                 for parent in parents {
-                    if affected.insert((*parent).clone()) {
-                        pending.push((*parent).clone());
+                    if affected.insert(parent.clone()) {
+                        pending.push(parent.clone());
                     }
                 }
             }
@@ -165,11 +194,12 @@ impl Revision {
                     && self.fresh(path).is_some_and(|saved| {
                         saved.complete
                             && saved.signature.is_some()
-                            && self.modules.iter().all(|(file, importer)| {
-                                !importer.dependencies.contains(*path)
-                                    || file == *path
-                                    || importer.dependency_signatures.get(*path)
-                                        == saved.signature.as_ref()
+                            && self.importers.get(*path).is_none_or(|parents| {
+                                parents.iter().all(|file| {
+                                    file == *path
+                                        || self.modules[file].dependency_signatures.get(*path)
+                                            == saved.signature.as_ref()
+                                })
                             })
                             && std::fs::read_to_string(path)
                                 .ok()
@@ -181,20 +211,15 @@ impl Revision {
             .collect();
         if rescan
             || paths.is_empty()
-            || paths.iter().any(|path| {
-                global_input(path)
-                    || !self
-                        .modules
-                        .values()
-                        .any(|module| module.dependencies.contains(path))
-            })
+            || paths
+                .iter()
+                .any(|path| global_input(path) || !self.importers.contains_key(path))
         {
-            self.modules.clear();
-            self.emission = Default::default();
+            self.clear();
             return;
         }
         let affected = self.affected(paths.difference(&unchanged).cloned());
-        self.modules.retain(|file, module| {
+        self.retain_modules(|file, module| {
             !paths.contains(file)
                 && module.dependencies.is_disjoint(&affected)
                 // Foreign graphs may expose implementation-sensitive types.
@@ -211,20 +236,14 @@ impl Revision {
         // Known paths include external transitive dependencies as well as roots.
         if rescan
             || paths.is_empty()
-            || paths.iter().any(|path| {
-                global_input(path)
-                    || !self
-                        .modules
-                        .values()
-                        .any(|module| module.dependencies.contains(path))
-            })
+            || paths
+                .iter()
+                .any(|path| global_input(path) || !self.importers.contains_key(path))
         {
-            self.modules.clear();
-            self.emission = Default::default();
+            self.clear();
         } else {
             let affected = self.affected(paths.iter().cloned());
-            self.modules
-                .retain(|_, module| module.dependencies.is_disjoint(&affected));
+            self.retain_modules(|_, module| module.dependencies.is_disjoint(&affected));
         }
     }
 
@@ -259,6 +278,26 @@ impl Revision {
             complete,
         } = dependencies;
         paths.insert(file.clone());
+        if let Some(previous) = self.modules.get(&file) {
+            Self::remove_edges(
+                &mut self.importers,
+                &file,
+                previous.dependencies.difference(&paths),
+            );
+            for dependency in paths.difference(&previous.dependencies) {
+                self.importers
+                    .entry(dependency.clone())
+                    .or_default()
+                    .insert(file.clone());
+            }
+        } else {
+            for dependency in &paths {
+                self.importers
+                    .entry(dependency.clone())
+                    .or_default()
+                    .insert(file.clone());
+            }
+        }
         self.modules.insert(
             file,
             SavedModule {
@@ -381,7 +420,7 @@ impl Inputs {
             .iter()
             .map(|file| file.canonicalize().unwrap_or_else(|_| file.to_owned()))
             .collect();
-        self.revision.modules.retain(|file, _| files.contains(file));
+        self.revision.retain_modules(|file, _| files.contains(file));
     }
 
     // Observe directories, not files: atomic replacement must keep working.
@@ -720,6 +759,57 @@ mod tests {
         );
         revision.invalidate(&leaf, false);
         assert!(revision.modules.is_empty());
+    }
+
+    #[test]
+    fn replaced_edges_and_removed_roots_do_not_leave_stale_membership() {
+        for compilation in [false, true] {
+            let mut revision = Revision::default();
+            let root = PathBuf::from("root.fl");
+            let consumer = PathBuf::from("consumer.fl");
+            let old = PathBuf::from("old.fl");
+            let new = PathBuf::from("new.fl");
+            let save = |revision: &mut Revision, file: &PathBuf, dependency: &PathBuf| {
+                revision.save_dependencies(
+                    file.clone(),
+                    Dependencies {
+                        paths: BTreeSet::from([dependency.clone()]),
+                        complete: true,
+                    },
+                    None,
+                );
+            };
+            save(&mut revision, &root, &old);
+            save(&mut revision, &consumer, &root);
+            save(&mut revision, &root, &new);
+            assert_eq!(revision.affected([old.clone()]), BTreeSet::from([old.clone()]));
+            assert_eq!(
+                revision.affected([new.clone()]),
+                BTreeSet::from([new.clone(), root.clone(), consumer.clone()])
+            );
+            // Removing a root must drop its outgoing edges but preserve incoming
+            // edges: a surviving consumer still depends on the missing root.
+            revision.retain_modules(|file, _| file != &root);
+            assert_eq!(revision.affected([new.clone()]), BTreeSet::from([new.clone()]));
+            assert_eq!(
+                revision.affected([root.clone()]),
+                BTreeSet::from([root.clone(), consumer.clone()])
+            );
+            // The orphaned dependency is now unknown, so its edit must trigger
+            // resolution-wide invalidation rather than reuse the consumer.
+            let changed = BTreeSet::from([new]);
+            if compilation {
+                revision.invalidate_compilation(&changed, false);
+            } else {
+                revision.invalidate(&changed, false);
+            }
+            assert!(revision.fresh(&consumer).is_none());
+            save(&mut revision, &root, &old);
+            // Rescans must also discard reverse edges from the prior revision.
+            revision.invalidate(&BTreeSet::from([root.clone()]), true);
+            save(&mut revision, &consumer, &root);
+            assert_eq!(revision.affected([old.clone()]), BTreeSet::from([old]));
+        }
     }
 
     #[test]
