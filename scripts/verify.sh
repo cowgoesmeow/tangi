@@ -26,6 +26,8 @@ verify() {
   "${tests[@]}" -p floe -E 'not binary(=build_interop)'
   # Bound hangs independently of compiler diagnostics and panic handling.
   timeout 30s "${tests[@]}" -p floe-core --test robustness
+  "${tests[@]}" -p floe-core --lib -E 'test(=interop::wrapper::optional_parameter_tests::optional_field_unions_normalize_payloads_after_removing_absence)'
+  "${tests[@]}" -p floe-lsp --lib -E 'test(=tests::pattern_admissibility_editor_diagnostics_preserve_nested_ranges)'
   for suite in snapshot_errors parse_runtime npm_exports_resolution \
     pattern_admissibility array_pattern_coverage named_variant_pattern_labels \
     collect_boundaries stdlib_audit_runtime optional_import_boundary; do
