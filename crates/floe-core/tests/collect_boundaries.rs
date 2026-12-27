@@ -634,3 +634,92 @@ for (const ok of [true, false]) {
 }
 "#);
 }
+
+#[test]
+fn default_expressions_guard_only_reads_on_the_selected_path() {
+    run(r#"
+export fn synchronous(flag: boolean, explicit: boolean, next: () -> Result<string, string>, transform: (string) -> string, validate: (string) -> Result<number, string>) {
+    collect {
+        const x = next()?
+        fn check(value: string = if flag { transform(x) } else { "valid" }): Result<number, string> { validate(value) }
+        if explicit { check("explicit")? } else { check()? }
+    }
+}
+export async fn asynchronous(flag: boolean, explicit: boolean, next: () -> Promise<Result<string, string>>, transform: (string) -> string, validate: (string) -> Promise<Result<number, string>>) {
+    collect {
+        const x = (next() |> Promise.await)?
+        async fn check(value: string = if flag { transform(x) } else { "valid" }): Result<number, string> { validate(value) |> Promise.await }
+        if explicit { (check("explicit") |> Promise.await)? } else { (check() |> Promise.await)? }
+    }
+}
+"#, r#"
+for (const fn of [synchronous, asynchronous]) for (const flag of [true, false]) for (const explicit of [true, false]) for (const ok of [true, false]) {
+  const calls = [];
+  const result = await fn(flag, explicit,
+    () => ok ? {ok:true,value:'captured'} : {ok:false,error:'next'},
+    value => { if (value !== 'captured') throw Error('unavailable default transform'); calls.push('transform'); return value; },
+    value => {
+      if (value !== (explicit ? 'explicit' : flag ? 'captured' : 'valid')) throw Error('selected default');
+      calls.push('validate'); return {ok:false,error:'validate'};
+    });
+  const validates = explicit || !flag || ok;
+  const expectedCalls = [...(!explicit && flag && ok ? ['transform'] : []), ...(validates ? ['validate'] : [])];
+  const errors = [...(!ok ? ['next'] : []), ...(validates ? ['validate'] : [])];
+  if (result.ok || result.error.join() !== errors.join() || calls.join() !== expectedCalls.join()) throw Error('default selected path');
+}
+"#);
+}
+
+#[test]
+fn unawaited_dependent_promises_observe_only_dependency_rejections() {
+    run(r#"
+export fn pending(delayed: boolean, explicit: boolean, next: () -> Result<string, string>, validate: (string) -> Promise<Result<number, string>>, gate: () -> Promise<boolean>, save: (Promise<Result<number, string>>) -> ()) {
+    collect {
+        const x = next()?
+        async fn check(value: string = x): Result<number, string> { validate(value) |> Promise.await }
+        async fn wrapper(): Result<number, string> {
+            const selected = if delayed { gate() |> Promise.await } else { true }
+            if selected {
+                if explicit { check("valid") |> Promise.await } else { check() |> Promise.await }
+            } else { Ok(0) }
+        }
+        const promise = wrapper()
+        const saved = save(promise)
+        1
+    }
+}
+"#, r#"
+const unhandled = [];
+const listener = error => unhandled.push(error);
+process.on('unhandledRejection', listener);
+const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+for (const delayed of [true, false]) for (const explicit of [true, false]) for (const ok of [true, false]) {
+  let saved;
+  let calls = 0;
+  const result = pending(delayed, explicit, () => ok ? {ok:true,value:'captured'} : {ok:false,error:'next'},
+    async value => {
+      if (value !== (explicit ? 'valid' : 'captured')) throw Error('unavailable async default');
+      calls++; return {ok:true,value:7};
+    }, async () => true, promise => { saved = promise; });
+  const outcome = await saved.then(value => ({ok:true,value}), error => ({ok:false,error}));
+  await tick();
+  const validates = explicit || ok;
+  if (result.ok !== ok || outcome.ok !== validates || calls !== Number(validates) || unhandled.length ||
+      (!validates && !(outcome.error instanceof Error))) throw Error('dependent promise recovery');
+}
+const thrown = new Error('ordinary user rejection');
+let saved;
+pending(false, true, () => ({ok:true,value:'captured'}), async () => { throw thrown; }, async () => true, promise => { saved = promise; });
+const caught = await saved.catch(error => error);
+await tick();
+if (caught !== thrown || unhandled.length) throw Error('observed user rejection changed');
+pending(false, true, () => ({ok:true,value:'captured'}), async () => { throw thrown; }, async () => true, () => {});
+await tick();
+if (unhandled.length !== 1 || unhandled[0] !== thrown) throw Error('unobserved user rejection swallowed');
+unhandled.length = 0;
+pending(true, false, () => ({ok:false,error:'next'}), async () => { throw Error('failed binding ran'); }, async () => true, () => {});
+await tick();
+if (unhandled.length) throw Error('unobserved dependency rejection escaped');
+process.off('unhandledRejection', listener);
+"#);
+}

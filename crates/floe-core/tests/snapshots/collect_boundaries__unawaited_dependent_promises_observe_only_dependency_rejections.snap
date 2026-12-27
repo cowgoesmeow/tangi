@@ -1,0 +1,29 @@
+---
+source: crates/floe-core/tests/collect_boundaries.rs
+expression: emitted.code
+---
+export function pending(delayed: boolean, explicit: boolean, next: () => { ok: true; value: string } | { ok: false; error: string }, validate: (_p0: string) => Promise<{ ok: true; value: number } | { ok: false; error: string }>, gate: () => Promise<boolean>, save: (_p0: Promise<{ ok: true; value: number } | { ok: false; error: string }>) => void) {
+  return (() => {
+    const $projection0 = Object.assign(new Error("Unavailable collected value"), { active: true }); const $projection1 = <T,>(ready: boolean, value: () => T): T => { if (!ready) throw $projection0; return value(); };
+    try {
+      const $errors: Array<any> = [];
+      const $projection2 = next(); if (!$projection2.ok) $errors.push($projection2.error);
+      const x = $projection2.ok ? $projection2.value : undefined as never;
+      function check(...args: Parameters<typeof $projection3>): ReturnType<typeof $projection3> { try { return $projection3(...args); } catch ($error) { if (($error === $projection0 && $projection0.active)) throw $error; return Promise.reject($error); } }
+      function $projection3(value: string = $projection1($projection2.ok, () => x)): Promise<{ ok: true; value: number } | { ok: false; error: string }> { return (async () => {
+        return (await validate(value));
+      })(); }
+      async function wrapper(): Promise<{ ok: true; value: number } | { ok: false; error: string }> {
+        const selected = ((delayed) ? (await gate()) : true);
+        return ((selected) ? ((explicit) ? (await check("valid")) : (await check())) : { ok: true as const, value: 0 });
+      }
+      let $projection5 = true; const $projection4 = (() => { try { return (<T, E>($result: { ok: true; value: Promise<T> } | { ok: false; error: E }) => { if (!$result.ok) return $result; const $observed: Promise<T> = $result.value.catch($error => { if ($error === $projection0) { $projection5 = false; void $observed.catch(() => {}); } throw $error; }); return { ok: true as const, value: $observed }; })((() => { return { ok: true as const, value: $projection1(true, () => wrapper)() }; })()); } catch ($error) { if ($error !== $projection0) throw $error; $projection5 = false; return { ok: true as const, value: undefined as never }; } })();
+      const promise = $projection5 && $projection4.ok ? $projection4.value : undefined as never;
+      let $projection7 = true; const $projection6 = (() => { try { return (() => { return { ok: true as const, value: save($projection1($projection5 && $projection4.ok, () => promise)) }; })(); } catch ($error) { if ($error !== $projection0) throw $error; $projection7 = false; return { ok: true as const, value: undefined as never }; } })();
+      const saved = $projection7 && $projection6.ok ? $projection6.value : undefined as never;
+      
+      if ($errors.length) return { ok: false as const, error: $errors };
+      return { ok: true as const, value: 1 };
+    } finally { $projection0.active = false; }
+  })();
+}

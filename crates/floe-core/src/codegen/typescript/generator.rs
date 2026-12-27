@@ -460,6 +460,7 @@ pub(super) type CollectReadRestore = (crate::lexer::span::Span, Option<Vec<(Stri
 
 pub(super) struct CollectScope {
     pub reader: String,
+    pub skip: String,
     pub used: bool,
     pub restored: Vec<CollectReadRestore>,
 }

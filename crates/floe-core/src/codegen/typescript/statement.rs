@@ -447,10 +447,15 @@ impl<'a> TypeScriptGenerator<'a> {
     // ── Function ─────────────────────────────────────────────────
 
     fn emit_function(&mut self, decl: &TypedFunctionDecl) -> Document {
-        self.emit_function_named(decl, &decl.name)
+        self.emit_function_named(decl, &decl.name, false)
     }
 
-    pub(super) fn emit_function_named(&mut self, decl: &TypedFunctionDecl, name: &str) -> Document {
+    pub(super) fn emit_function_named(
+        &mut self,
+        decl: &TypedFunctionDecl,
+        name: &str,
+        guarded_defaults: bool,
+    ) -> Document {
         // Derived function binding: fn name = expr → const name = expr;
         if decl.params.is_empty()
             && decl.return_type.is_none()
@@ -481,7 +486,7 @@ impl<'a> TypeScriptGenerator<'a> {
         if decl.exported {
             docs.push(pretty::str("export "));
         }
-        if decl.async_fn {
+        if decl.async_fn && !guarded_defaults {
             docs.push(pretty::str("async "));
         }
         docs.push(pretty::str("function "));
@@ -542,18 +547,38 @@ impl<'a> TypeScriptGenerator<'a> {
         }
 
         docs.push(pretty::str(" "));
-        if is_unit_return {
-            docs.push(self.emit_block_expr(&decl.body));
-        } else if let Some(ret) = &decl.return_type
-            && let Some(body) = self.emit_filter_map_function_body(&decl.body, ret)
-        {
-            docs.push(body);
-        } else {
-            docs.push(self.emit_block_expr_with_return(&decl.body));
-        }
+        docs.push(self.emit_function_contents(decl, is_unit_return, guarded_defaults));
 
         self.current_type_param_bounds.clear();
         pretty::concat(docs)
+    }
+
+    fn emit_function_contents(
+        &mut self,
+        decl: &TypedFunctionDecl,
+        is_unit_return: bool,
+        guarded_defaults: bool,
+    ) -> Document {
+        let context = std::mem::take(&mut self.collect_reads);
+        let body = if is_unit_return {
+            self.emit_block_expr(&decl.body)
+        } else if let Some(ret) = &decl.return_type
+            && let Some(body) = self.emit_filter_map_function_body(&decl.body, ret)
+        {
+            body
+        } else {
+            self.emit_block_expr_with_return(&decl.body)
+        };
+        self.collect_reads = context;
+        if guarded_defaults && decl.async_fn {
+            pretty::concat([
+                pretty::str("{ return (async () => "),
+                body,
+                pretty::str(")(); }"),
+            ])
+        } else {
+            body
+        }
     }
 
     fn emit_async_adoption_overload(&mut self, decl: &TypedFunctionDecl, name: &str) -> Document {

@@ -4,13 +4,13 @@ expression: emitted.code
 ---
 export function synchronous(mode: number, next: () => { ok: true; value: string } | { ok: false; error: string }, validate: (_p0: string) => { ok: true; value: number } | { ok: false; error: string }) {
   return (() => {
-    const $projection0 = { active: true }; const $projection1 = <T,>(ready: boolean, value: () => T): T => { if (!ready) { if ($projection0.active) throw $projection0; throw new Error("Unavailable collected value"); } return value(); };
+    const $projection0 = Object.assign(new Error("Unavailable collected value"), { active: true }); const $projection1 = <T,>(ready: boolean, value: () => T): T => { if (!ready) throw $projection0; return value(); };
     try {
       const $errors: Array<any> = [];
       const $projection2 = next(); if (!$projection2.ok) $errors.push($projection2.error);
       const x = $projection2.ok ? $projection2.value : undefined as never;
-      function check(...args: Parameters<typeof $projection3>): ReturnType<typeof $projection3> { if (args[0] === undefined) $projection1($projection2.ok, () => undefined); return $projection3(...args); }
-      function $projection3(value: string = x): { ok: true; value: number } | { ok: false; error: string } {
+      function check(...args: Parameters<typeof $projection3>): ReturnType<typeof $projection3> { return $projection3(...args); }
+      function $projection3(value: string = $projection1($projection2.ok, () => x)): { ok: true; value: number } | { ok: false; error: string } {
         return validate(value);
       }
       let $projection5 = true; const $projection4 = (() => { try { return (() => { const $return0 = mode;
@@ -55,15 +55,15 @@ export function synchronous(mode: number, next: () => { ok: true; value: string 
 
 export async function asynchronous(mode: number, next: () => Promise<{ ok: true; value: string } | { ok: false; error: string }>, validate: (_p0: string) => Promise<{ ok: true; value: number } | { ok: false; error: string }>) {
   return (await (async () => {
-    const $projection6 = { active: true }; const $projection7 = <T,>(ready: boolean, value: () => T): T => { if (!ready) { if ($projection6.active) throw $projection6; throw new Error("Unavailable collected value"); } return value(); };
+    const $projection6 = Object.assign(new Error("Unavailable collected value"), { active: true }); const $projection7 = <T,>(ready: boolean, value: () => T): T => { if (!ready) throw $projection6; return value(); };
     try {
       const $errors: Array<any> = [];
       const $projection8 = ((await next())); if (!$projection8.ok) $errors.push($projection8.error);
       const x = $projection8.ok ? $projection8.value : undefined as never;
-      function check(...args: Parameters<typeof $projection9>): ReturnType<typeof $projection9> { if (args[0] === undefined) $projection7($projection8.ok, () => undefined); return $projection9(...args); }
-      async function $projection9(value: string = x): Promise<{ ok: true; value: number } | { ok: false; error: string }> {
+      function check(...args: Parameters<typeof $projection9>): ReturnType<typeof $projection9> { try { return $projection9(...args); } catch ($error) { if (($error === $projection6 && $projection6.active)) throw $error; return Promise.reject($error); } }
+      function $projection9(value: string = $projection7($projection8.ok, () => x)): Promise<{ ok: true; value: number } | { ok: false; error: string }> { return (async () => {
         return (await validate(value));
-      }
+      })(); }
       let $projection11 = true; const $projection10 = await (async () => { try { return await (async () => { const $return0 = mode;
       let $return5;
       $return5$match: {

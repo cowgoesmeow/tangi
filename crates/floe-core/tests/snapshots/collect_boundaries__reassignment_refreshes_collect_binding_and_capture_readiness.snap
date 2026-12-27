@@ -4,7 +4,7 @@ expression: emitted.code
 ---
 export function synchronous(named: boolean, next: () => { ok: true; value: string } | { ok: false; error: string }, validate: (_p0: string) => { ok: true; value: number } | { ok: false; error: string }) {
   return (() => {
-    const $projection0 = { active: true }; const $projection1 = <T,>(ready: boolean, value: () => T): T => { if (!ready) { if ($projection0.active) throw $projection0; throw new Error("Unavailable collected value"); } return value(); };
+    const $projection0 = Object.assign(new Error("Unavailable collected value"), { active: true }); const $projection1 = <T,>(ready: boolean, value: () => T): T => { if (!ready) throw $projection0; return value(); };
     try {
       const $errors: Array<any> = [];
       const $projection2 = next(); if (!$projection2.ok) $errors.push($projection2.error);
@@ -45,7 +45,7 @@ export function synchronous(named: boolean, next: () => { ok: true; value: strin
 
 export async function asynchronous(named: boolean, next: () => Promise<{ ok: true; value: string } | { ok: false; error: string }>, validate: (_p0: string) => Promise<{ ok: true; value: number } | { ok: false; error: string }>) {
   return (await (async () => {
-    const $projection6 = { active: true }; const $projection7 = <T,>(ready: boolean, value: () => T): T => { if (!ready) { if ($projection6.active) throw $projection6; throw new Error("Unavailable collected value"); } return value(); };
+    const $projection6 = Object.assign(new Error("Unavailable collected value"), { active: true }); const $projection7 = <T,>(ready: boolean, value: () => T): T => { if (!ready) throw $projection6; return value(); };
     try {
       const $errors: Array<any> = [];
       const $projection8 = ((await next())); if (!$projection8.ok) $errors.push($projection8.error);
@@ -86,7 +86,7 @@ export async function asynchronous(named: boolean, next: () => Promise<{ ok: tru
 
 export function fallible(next: () => { ok: true; value: string } | { ok: false; error: string }, replacement: () => { ok: true; value: string } | { ok: false; error: string }, validate: (_p0: string) => { ok: true; value: number } | { ok: false; error: string }) {
   return (() => {
-    const $projection12 = { active: true }; const $projection13 = <T,>(ready: boolean, value: () => T): T => { if (!ready) { if ($projection12.active) throw $projection12; throw new Error("Unavailable collected value"); } return value(); };
+    const $projection12 = Object.assign(new Error("Unavailable collected value"), { active: true }); const $projection13 = <T,>(ready: boolean, value: () => T): T => { if (!ready) throw $projection12; return value(); };
     try {
       const $errors: Array<any> = [];
       const $projection14 = next(); if (!$projection14.ok) $errors.push($projection14.error);
@@ -101,7 +101,7 @@ export function fallible(next: () => { ok: true; value: string } | { ok: false; 
 
 export async function asyncFallible(next: () => Promise<{ ok: true; value: string } | { ok: false; error: string }>, replacement: () => Promise<{ ok: true; value: string } | { ok: false; error: string }>, validate: (_p0: string) => Promise<{ ok: true; value: number } | { ok: false; error: string }>) {
   return (await (async () => {
-    const $projection19 = { active: true }; const $projection20 = <T,>(ready: boolean, value: () => T): T => { if (!ready) { if ($projection19.active) throw $projection19; throw new Error("Unavailable collected value"); } return value(); };
+    const $projection19 = Object.assign(new Error("Unavailable collected value"), { active: true }); const $projection20 = <T,>(ready: boolean, value: () => T): T => { if (!ready) throw $projection19; return value(); };
     try {
       const $errors: Array<any> = [];
       const $projection21 = ((await next())); if (!$projection21.ok) $errors.push($projection21.error);

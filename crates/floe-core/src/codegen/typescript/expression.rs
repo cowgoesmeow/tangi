@@ -990,6 +990,7 @@ impl<'a> TypeScriptGenerator<'a> {
         let mut uses_reader = false;
         self.collect_scopes.push(CollectScope {
             reader: reader.clone(),
+            skip: skip.clone(),
             used: false,
             restored: Vec::new(),
         });
@@ -1094,9 +1095,14 @@ impl<'a> TypeScriptGenerator<'a> {
         } else {
             self.fresh_capture_name()
         };
-        let context = std::mem::take(&mut self.collect_reads);
-        let function = self.emit_function_named(declaration, &implementation);
-        self.collect_reads = context;
+        let function = if defaults.is_empty() {
+            let context = std::mem::take(&mut self.collect_reads);
+            let function = self.emit_function_named(declaration, &implementation, false);
+            self.collect_reads = context;
+            function
+        } else {
+            self.emit_function_named(declaration, &implementation, true)
+        };
         let function = if defaults.is_empty() {
             function
         } else {
@@ -1142,17 +1148,26 @@ impl<'a> TypeScriptGenerator<'a> {
         docs.push(pretty::str(format!(
             "(...args: Parameters<typeof {instantiated}>): ReturnType<typeof {instantiated}> {{"
         )));
-        for (index, reads) in defaults {
-            for (ready, reader) in reads {
+        let mut skips = Vec::new();
+        for (_, reads) in defaults {
+            for (_, reader) in reads {
                 if let Some(scope) = self.collect_scopes.iter_mut().find(|scope| scope.reader == *reader) {
                     scope.used = true;
+                    if !skips.contains(&scope.skip) {
+                        skips.push(scope.skip.clone());
+                    }
                 }
-                docs.push(pretty::str(format!(
-                    " if (args[{index}] === undefined) {reader}({ready}, () => undefined);"
-                )));
             }
         }
-        docs.push(pretty::str(format!(" return {instantiated}(...args); }}")));
+        if declaration.async_fn {
+            let unavailable = skips.iter().map(|skip| format!("($error === {skip} && {skip}.active)"))
+                .collect::<Vec<_>>().join(" || ");
+            docs.push(pretty::str(format!(
+                " try {{ return {instantiated}(...args); }} catch ($error) {{ if ({unavailable}) throw $error; return Promise.reject($error); }} }}"
+            )));
+        } else {
+            docs.push(pretty::str(format!(" return {instantiated}(...args); }}")));
+        }
         pretty::concat(docs)
     }
 
@@ -1310,6 +1325,11 @@ impl<'a> TypeScriptGenerator<'a> {
             );
         }
         let ready = self.fresh_capture_name();
+        let collected = if matches!(expr.ty.as_ref(), crate::checker::Type::Promise(_)) {
+            self.observe_collected_promise(collected, &ready)
+        } else {
+            collected
+        };
         let value = pretty::concat([
             pretty::str(format!("let {ready} = true; const {temp} = ")),
             pretty::str(if expr_contains_await(expr) {
@@ -1324,6 +1344,26 @@ impl<'a> TypeScriptGenerator<'a> {
         ]);
         let ready = format!("{ready} && {temp}.ok");
         (value, temp, ready)
+    }
+
+    fn observe_collected_promise(&self, collected: Document, ready: &str) -> Document {
+        // The binding keeps a rejected promise and becomes unavailable on
+        // dependency failure. Only that known rejection gets a sink. Other
+        // errors stay rejected on the returned promise, so consumers can
+        // handle them normally and unobserved user errors remain unhandled.
+        let unavailable = self.collect_scopes.iter().map(|scope| {
+            format!("$error === {}", scope.skip)
+        }).collect::<Vec<_>>().join(" || ");
+        pretty::concat([
+            pretty::str(
+                "(<T, E>($result: { ok: true; value: Promise<T> } | { ok: false; error: E }) => { if (!$result.ok) return $result; const $observed: Promise<T> = $result.value.catch($error => { ",
+            ),
+            pretty::str(format!(
+                "if ({unavailable}) {{ {ready} = false; void $observed.catch(() => {{}}); }} throw $error; }}); return {{ ok: true as const, value: $observed }}; }})("
+            )),
+            collected,
+            pretty::str(")"),
+        ])
     }
 
     // Each collected binding short-circuits independently. Its first error
@@ -1407,7 +1447,7 @@ fn finish_collect_block(
         pretty::concat([
             pretty::line(),
             pretty::str(format!(
-                "const {skip} = {{ active: true }}; const {reader} = <T,>(ready: boolean, value: () => T): T => {{ if (!ready) {{ if ({skip}.active) throw {skip}; throw new Error(\"Unavailable collected value\"); }} return value(); }};"
+                "const {skip} = Object.assign(new Error(\"Unavailable collected value\"), {{ active: true }}); const {reader} = <T,>(ready: boolean, value: () => T): T => {{ if (!ready) throw {skip}; return value(); }};"
             )),
             pretty::line(),
             pretty::str("try {"),
