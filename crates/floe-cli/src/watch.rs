@@ -399,19 +399,8 @@ fn watch_source(settings: &Project, mode: &Mode) -> Result<PathBuf> {
             .with_context(|| settings.source.display().to_string())
     }
 }
-pub(super) fn run(settings: &Project, mode: &Mode) -> Result<()> {
-    let source = watch_source(settings, mode)?;
-    let project = if settings.implicit {
-        settings.root.clone()
-    } else if source.starts_with(&settings.root) {
-        find_project_dir(&settings.root)
-    } else {
-        find_project_dir(source.parent().unwrap_or(&source))
-    };
-    let build = match mode {
-        Mode::Check | Mode::Test { .. } => None,
-        Mode::Build => Some(source_relative_to_cwd(&source, &settings.root)?),
-    };
+
+fn subscribe(project: PathBuf) -> Result<(Inputs, mpsc::Receiver<notify::Result<notify::Event>>)> {
     let (tx, rx) = mpsc::channel();
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
         if !matches!(&event, Ok(event) if event.kind.is_access()) {
@@ -427,6 +416,23 @@ pub(super) fn run(settings: &Project, mode: &Mode) -> Result<()> {
         revision: Revision::default(),
     };
     inputs.observe(&floe_core::resolve::project_inputs(&inputs.project))?;
+    Ok((inputs, rx))
+}
+
+pub(super) fn run(settings: &Project, mode: &Mode) -> Result<()> {
+    let source = watch_source(settings, mode)?;
+    let project = if settings.implicit {
+        settings.root.clone()
+    } else if source.starts_with(&settings.root) {
+        find_project_dir(&settings.root)
+    } else {
+        find_project_dir(source.parent().unwrap_or(&source))
+    };
+    let build = match mode {
+        Mode::Check | Mode::Test { .. } => None,
+        Mode::Build => Some(source_relative_to_cwd(&source, &settings.root)?),
+    };
+    let (mut inputs, rx) = subscribe(project)?;
     let mut generated = BTreeSet::new();
     if build.is_some() {
         generated.extend(publish::generated_paths(&settings.output)?);
@@ -440,14 +446,11 @@ pub(super) fn run(settings: &Project, mode: &Mode) -> Result<()> {
         let mut rescan = false;
         // Coalesce a save's truncate/write/rename events, including both
         // sides of an atomic replacement. Never walk node_modules on a save.
-        // A busy project may never be quiet. Leave later events queued for
-        // the next batch rather than starving a save behind unrelated writes.
-        let deadline = Instant::now() + Duration::from_millis(100);
-        for event in std::iter::once(first).chain(std::iter::from_fn(|| {
-            let remaining = deadline.checked_duration_since(Instant::now())?;
-            rx.recv_timeout(remaining.min(Duration::from_millis(25)))
-                .ok()
-        })) {
+        // Start the bound only after a meaningful event. Unrelated activity
+        // must neither consume a save's quiet window nor defer it forever.
+        let mut deadline = None;
+        let mut event = first;
+        loop {
             match event {
                 Ok(event) => {
                     dirty |= event.need_rescan();
@@ -485,6 +488,18 @@ pub(super) fn run(settings: &Project, mode: &Mode) -> Result<()> {
                     rescan = true;
                 }
             }
+            if !dirty && paths.is_empty() {
+                break;
+            }
+            let now = Instant::now();
+            let end = deadline.get_or_insert_with(|| now + Duration::from_millis(100));
+            let Some(remaining) = end.checked_duration_since(now) else {
+                break;
+            };
+            let Ok(next) = rx.recv_timeout(remaining.min(Duration::from_millis(25))) else {
+                break;
+            };
+            event = next;
         }
         // Never deduplicate against a disk fingerprint taken after compilation:
         // queued edits may restore earlier bytes after analysis saw an interim
