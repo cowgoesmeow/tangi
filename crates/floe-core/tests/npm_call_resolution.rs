@@ -170,6 +170,43 @@ export fn run(): boolean {{ {body} }}"#);
 }
 
 #[test]
+fn none_retries_observe_bound_option_adaptations() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"types":[]}}"#).unwrap();
+    fs::write(dir.path().join("sdk.d.ts"), r#"
+export function read(): string | null;
+export function pair(a: string | null, b: string | null): boolean;
+export function maybe(a: string | null): string | null;
+export function strict(a: string | null, b: string): boolean;
+"#).unwrap();
+    for (imports, body) in [
+        ("pair", "pair(x, None)"),
+        ("pair", "pair(None, x)"),
+        ("pair, maybe", "pair(x, maybe(None))"),
+        ("pair, maybe", "pair(maybe(None), x)"),
+        ("pair, maybe", "pair(maybe(x), None)"),
+        ("pair, maybe", "pair(None, maybe(x))"),
+    ] {
+        let source = format!(r#"import trusted {{ read, {imports} }} from "./sdk"
+export fn run(): boolean {{
+    const x: Option<string> = read()
+    {body}
+}}"#);
+        let analysed = check(dir.path(), &source);
+        assert!(analysed.diagnostics.is_empty(), "{body}: {:?}", analysed.diagnostics);
+    }
+    let source = r#"import trusted { read, strict } from "./sdk"
+export fn run(): boolean {
+    const x: Option<string> = read()
+    strict(x, None)
+}"#;
+    let bad = check(dir.path(), source);
+    assert!(bad.diagnostics.iter().any(|d| d.code.as_deref() == Some("TS2345")),
+        "{:?}", bad.diagnostics);
+}
+
+#[test]
 fn shared_unit_variants_keep_both_qualified_owners() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(

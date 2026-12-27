@@ -828,15 +828,17 @@ impl<'a> Plan<'a> {
                 source.replace_range(offset..offset + "$out".len(), "$out");
             }
         }
+        let snapshot = if let Some(source) = &adjusted {
+            project.snapshot_in_revision(&file, source)
+        } else {
+            Ok(snapshot)
+        }
+        .map_err(|e| (fallback, e))?;
         // Preserve applicable undefined overloads. TS may report only the first
         // rejected argument, so retry newly rejected None positions until no
         // progress remains. Each position changes at most once.
         let snapshot = if self.none_arguments.is_empty() {
-            if let Some(source) = &adjusted {
-                project.snapshot_in_revision(&file, source)
-            } else {
-                Ok(snapshot)
-            }
+            Ok(snapshot)
         } else {
             let mut problems = snapshot.diagnostics().map_err(|e| (fallback, e))?;
             drop(snapshot);
