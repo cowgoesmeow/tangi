@@ -1,10 +1,29 @@
 import trusted { identity, transform, apply, describe } from "@qualification/sdk"
-export fn echo<T>(value: T) { identity(value) }
-export fn sizes(values: Array<string>) { transform(values, (word) => word.length) }
-export fn labels(values: Array<number>) { transform(values, (n) => describe(n)) }
-export fn stringSize(value: string) { describe(value) }
-export fn numberLabel(value: number) { describe(value) }
-export fn nested(value: string) { apply(identity(value), (word) => describe(word)) }
+
+export fn echo<T>(value: T) {
+    identity(value)
+}
+
+export fn sizes(values: Array<string>) {
+    transform(values, (word) => word.length)
+}
+
+export fn labels(values: Array<number>) {
+    transform(values, (n) => describe(n))
+}
+
+export fn stringSize(value: string) {
+    describe(value)
+}
+
+export fn numberLabel(value: number) {
+    describe(value)
+}
+
+export fn nested(value: string) {
+    apply(identity(value), (word) => describe(word))
+}
+
 export fn piped(values: Array<string>) {
     values |> transform((word) => word.length) |> transform((n) => describe(n))
 }
