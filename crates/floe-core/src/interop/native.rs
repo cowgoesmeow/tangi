@@ -1107,11 +1107,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut project = Project::open(dir.path()).unwrap();
         let file = dir.path().join("query.ts");
-        for (source, expected) in [("const n = 1;", "number"), ("const n = 'ok';", "string")] {
+        for (source, expected) in [
+            ("const n = 1;", TsType::Primitive("number".into())),
+            ("const n = 'ok';", TsType::StringLiteral("ok".into())),
+            ("const n = 'changed';", TsType::StringLiteral("changed".into())),
+            ("let n = 'wide';", TsType::Primitive("string".into())),
+            ("const n: string = 'annotated';", TsType::Primitive("string".into())),
+        ] {
             let snapshot = project.snapshot(&file, source).unwrap();
             assert_eq!(
-                snapshot.type_at(source.find("n =").unwrap()).unwrap().project().unwrap(),
-                TsType::Primitive(expected.into())
+                snapshot.type_at(source.find(" n").unwrap() + 1).unwrap().project().unwrap(),
+                expected
             );
         }
         let source = "/*𐐀*/ const wrong: string = 42;";

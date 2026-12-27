@@ -5255,11 +5255,8 @@ impl Checker {
         expected: &Type,
         found: &Type,
     ) -> Option<(String, String)> {
-        // `Promise<T>` supplied where `T` expected — the call was not
-        // awaited. Without this branch the fn-return mismatch renders as
-        // `expected Promise<()>, found Promise<()>` (the fn-return check
-        // auto-unwraps `Promise<T>` on the declared side before comparing,
-        // so the printed sides match even though the types don't).
+        // `Promise<T>` supplied where the payload `T` is expected needs await.
+        // Promise-to-promise forwarding is valid and must not suggest awaiting.
         if let Type::Promise(inner) = found
             && !matches!(expected, Type::Promise(_))
             && self.types_compatible(expected, inner)

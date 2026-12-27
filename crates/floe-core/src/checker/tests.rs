@@ -1196,20 +1196,16 @@ fn _useNext(next: Next): Promise<()> {
 
 #[test]
 fn missing_await_emits_targeted_hint() {
-    // With #1326's fix the body of `next()` has its real `Promise<()>` shape
-    // instead of erased `Unknown`. The pre-existing fn-return check
-    // auto-unwraps `Promise<T>` on the DECLARED side before comparing, so
-    // a missing `|> await` renders as the nonsensical
-    // `expected Promise<()>, found Promise<()>`. The new detail path adds
-    // an await hint whenever `found` is a `Promise` whose inner matches the
-    // expected type.
+    // Forwarding Promise<T> is valid. The hint belongs to a payload contract
+    // receiving an unawaited promise, not to promise-to-promise forwarding.
     use crate::interop::{DtsExport, TsType};
     use std::collections::HashMap;
 
     let program = crate::parser::Parser::new(
         r#"
 import trusted { Next } from "hono"
-fn _useNext(next: Next): Promise<()> {
+fn _forward(next: Next): Promise<()> { next() }
+fn _useNext(next: Next): () {
     next()
 }
 "#,
@@ -1238,6 +1234,21 @@ fn _useNext(next: Next): Promise<()> {
         "expected missing-await hint, got: {:?}",
         diags.iter().map(|d| &d.message).collect::<Vec<_>>()
     );
+}
+
+#[test]
+fn promise_return_contracts_preserve_forwarding_and_payload_checks() {
+    let diagnostics = check(r#"
+export fn forward(value: Promise<number>): Promise<number> { value }
+export fn implicit(): Promise<number> { 1 }
+export async fn awaited(value: Promise<number>): number { value |> await }
+"#);
+    assert!(error_messages(&diagnostics).is_empty(), "{diagnostics:?}");
+    let diagnostics = check(
+        "export fn wrong(value: Promise<string>): Promise<number> { value }",
+    );
+    assert!(has_error(&diagnostics, ErrorCode::TypeMismatch), "{diagnostics:?}");
+    assert!(!has_error_containing(&diagnostics, "did you forget"), "{diagnostics:?}");
 }
 
 #[test]
@@ -5302,14 +5313,23 @@ fn unresolved_destructuring_does_not_infer_error_by_name() {
 #[test]
 fn partial_application_checks_captured_callback_bodies() {
     let diagnostics = check("export const positive = Array.count(_, (n) => n > 0)");
-    assert!(has_error(&diagnostics, ErrorCode::TypeMismatch), "{diagnostics:?}");
-    let diags = check(r#"
-fn apply(n: number, f: (number) -> string): string { f(n) }
-const wrong = apply(_, (n) => n + 1)
-const missing = apply(_, (n) => absent(n))
+    assert!(error_messages(&diagnostics).is_empty(), "{diagnostics:?}");
+    for (callback, expected) in [
+        ("(n) => n + 1", "expected `(number) -> string`"),
+        ("(n) => absent(n)", "`absent` is not defined"),
+        ("(n) => n.missing", "missing"),
+    ] {
+        let diagnostics = check(&format!(
+            "fn apply(n: number, f: (number) -> string): string {{ f(n) }}\n\
+             export const captured = apply(_, {callback})"
+        ));
+        assert!(has_error_containing(&diagnostics, expected), "{diagnostics:?}");
+    }
+    let diagnostics = check(r#"
+const positive = Array.count(_, (n) => n > 0)
+export const invalid = positive(["wrong"])
 "#);
-    assert!(has_error(&diags, ErrorCode::TypeMismatch), "{diags:?}");
-    assert!(has_error_containing(&diags, "absent"), "{diags:?}");
+    assert!(has_error(&diagnostics, ErrorCode::TypeMismatch), "{diagnostics:?}");
 }
 
 #[test]
