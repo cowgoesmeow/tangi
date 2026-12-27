@@ -385,7 +385,17 @@ impl<'a> TypeScriptGenerator<'a> {
             docs.push(pretty::str(") as "));
             docs.push(annotation);
         } else {
+            // Preserve a fresh tuple's arity at its original inferred binding,
+            // before identifiers carry it into arrays and callback inputs.
+            let previous = self.capture_context;
+            if decl.type_ann.is_none()
+                && matches!(decl.value.ty.as_ref(), Type::Tuple(_))
+                && previous == CaptureContext::Expression
+            {
+                self.capture_context = CaptureContext::ControlFlow;
+            }
             docs.push(self.emit_expr(&decl.value));
+            self.capture_context = previous;
         }
         docs.push(pretty::str(";"));
         pretty::concat(docs)

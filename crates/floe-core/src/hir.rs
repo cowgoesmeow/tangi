@@ -87,6 +87,8 @@ pub struct Resolution {
     pub(crate) generic_scopes: HashMap<String, HashMap<u64, String>>,
     pub(crate) completed_type_args: HashMap<ExprId, Vec<crate::parser::ast::TypeExpr>>,
     pub(crate) callback_hints: std::collections::HashSet<ExprId>,
+    /// Tuple output context without narrowing contextually inferred callback inputs.
+    pub(crate) tuple_callback_returns: std::collections::HashSet<ExprId>,
     pub(crate) validators: HashMap<ExprId, Type>,
     pub foreign_types: HashMap<ExprId, crate::interop::TsType>,
     pub(crate) foreign_imports: HashMap<Span, crate::interop::TsType>,

@@ -391,6 +391,48 @@ fn has_warning_containing(diagnostics: &[Diagnostic], text: &str) -> bool {
 }
 
 #[test]
+fn stdlib_shortened_callbacks_preserve_result_inference() {
+    for call in [
+        "xs |> Array.from((n) => true)",
+        "Array.from(xs, (n) => true)",
+        "xs |> Array.from(_, (n) => true)",
+    ] {
+        let bad = check(&format!(
+            "export fn bad(xs: Array<number>): Array<number> {{ {call} }}"
+        ));
+        assert!(has_error(&bad, ErrorCode::TypeMismatch), "{call}: {bad:?}");
+        let good = check(&format!(
+            "export fn good(xs: Array<number>): Array<boolean> {{ {call} }}"
+        ));
+        assert!(error_messages(&good).is_empty(), "{call}: {good:?}");
+    }
+}
+
+#[test]
+fn stdlib_reduce_seed_keeps_callback_errors_in_every_call_form() {
+    for call in [
+        "items |> Array.reduce((acc, item) => BODY, (0, 0))",
+        "items |> reduce((acc, item) => BODY, (0, 0))",
+        "Array.reduce(items, (acc, item) => BODY, (0, 0))",
+        "items |> Array.reduce(_, (acc, item) => BODY, (0, 0))",
+    ] {
+        let wrong_return = call.replace("BODY", "true");
+        let diagnostics = check(&format!("fn f(items: Array<number>) {{ {wrong_return} }}"));
+        assert!(
+            has_error(&diagnostics, ErrorCode::TypeMismatch),
+            "{call}: {diagnostics:?}"
+        );
+
+        let bad_index = call.replace("BODY", "(acc[2] + item, acc[1])");
+        let diagnostics = check(&format!("fn f(items: Array<number>) {{ {bad_index} }}"));
+        assert!(
+            has_error_containing(&diagnostics, "out of bounds"),
+            "{call}: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
 fn erased_payloads_must_be_distinguishable_from_absence() {
     for source in [
         "const x = Some(None)",
