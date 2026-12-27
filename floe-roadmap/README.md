@@ -4,13 +4,13 @@
 
 Prioritize readable application code, predictable inference, TypeScript adoption and fast feedback. There is no 1.0 deadline. Keep framework work with the framework and native packaging with napi-rs. Use problems found in real projects to choose changes.
 
-## 1.0 RC2 — Correctness and everyday feedback
+## 0.28 — Correctness and everyday feedback
 
-Compare `1.0.0-privfloe.2` with RC1 on the same host. Start from `dev`, including the napi-rs example. Keep the language surface fixed while checking the audit cases against executable regressions.
+0.28 supersedes both 1.0 previews. Keep the audit results as historical evidence and compare future changes with the published 0.x line.
 
 Prioritize silent changes to runtime values, unsafe foreign types and edits that change record keys. Then exercise the editor and generated starters, and measure cold and repeated builds in configured projects as well as pure Floe projects.
 
-### Release decision
+### Future 1.0 release decision
 
 - Resolve reproducible wrong-code findings. Explain changes to accepted source, emitted behavior and public types. Rehearse the [1.x contract](COMPATIBILITY.md) with old and new consumers in both directions.
 - Pass all mandatory gates on the reviewed tree, including nine performance budgets. Report regressions and missed stretch targets separately.
