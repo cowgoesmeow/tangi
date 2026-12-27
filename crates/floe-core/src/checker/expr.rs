@@ -5386,13 +5386,19 @@ impl Checker {
                         };
                         if compat {
                             None
+                        } else if matches!(exp_ty, Type::Undefined) && fnd_ty.is_option() {
+                            Some(format!(
+                                "`{name}`: expected `undefined`, found `{fnd_ty}` — a required literal undefined needs a typed TypeScript wrapper that constructs this field"
+                            ))
                         } else if let Some((msg, _)) = self.extra_mismatch_detail(exp_ty, fnd_ty) {
                             Some(format!("`{name}`: {msg}"))
                         } else {
                             Some(format!("`{name}`: expected `{exp_ty}`, found `{fnd_ty}`"))
                         }
                     }
-                    None if !exp_ty.is_settable() && !exp_ty.is_option() => {
+                    None if !exp_ty.is_settable()
+                        && !exp_ty.is_option()
+                        && !crate::interop::is_implicit_object_method(name) => {
                         Some(format!("`{name}` is missing"))
                     }
                     _ => None,
@@ -5403,7 +5409,7 @@ impl Checker {
                 let label = mismatches[0].clone();
                 return Some((
                     format!(
-                        "expected `{expected}`, found `{found}` — field mismatch — {}",
+                        "field mismatch — {}",
                         mismatches.join(", ")
                     ),
                     label,
