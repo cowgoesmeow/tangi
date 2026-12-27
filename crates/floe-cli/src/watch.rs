@@ -101,7 +101,49 @@ struct SavedModule {
     selected_test: bool,
 }
 
+pub(super) struct Dependencies {
+    paths: BTreeSet<PathBuf>,
+    complete: bool,
+}
+
+impl Dependencies {
+    pub(super) fn discover(paths: impl IntoIterator<Item = PathBuf>) -> Self {
+        let mut paths = paths.into_iter().collect();
+        let complete = crate::emit::watch_dependencies(&mut paths).is_ok();
+        Self { paths, complete }
+    }
+
+    pub(super) fn merge(&mut self, other: Self) {
+        self.paths.extend(other.paths);
+        self.complete &= other.complete;
+    }
+}
+
 impl Revision {
+    fn affected(&self, paths: impl IntoIterator<Item = PathBuf>) -> BTreeSet<PathBuf> {
+        let mut affected: BTreeSet<_> = paths.into_iter().collect();
+        if affected.is_empty() {
+            return affected;
+        }
+        let mut importers: HashMap<&Path, Vec<&PathBuf>> = HashMap::new();
+        for (file, module) in &self.modules {
+            for dependency in &module.dependencies {
+                importers.entry(dependency.as_path()).or_default().push(file);
+            }
+        }
+        let mut pending: Vec<_> = affected.iter().cloned().collect();
+        while let Some(path) = pending.pop() {
+            if let Some(parents) = importers.get(path.as_path()) {
+                for parent in parents {
+                    if affected.insert((*parent).clone()) {
+                        pending.push((*parent).clone());
+                    }
+                }
+            }
+        }
+        affected
+    }
+
     fn invalidate_compilation(&mut self, paths: &BTreeSet<PathBuf>, rescan: bool) {
         // Only roots are independently checked. An external leaf's body may
         // contain errors, so its importers must still be checked.
@@ -138,24 +180,11 @@ impl Revision {
                         .any(|module| module.dependencies.contains(path))
             })
         {
-            self.invalidate(paths, rescan);
+            self.modules.clear();
+            self.emission = Default::default();
             return;
         }
-        let mut affected: BTreeSet<_> = paths.difference(&unchanged).cloned().collect();
-        loop {
-            let importers: Vec<_> = self
-                .modules
-                .iter()
-                .filter(|(file, module)| {
-                    !affected.contains(*file) && !module.dependencies.is_disjoint(&affected)
-                })
-                .map(|(file, _)| file.clone())
-                .collect();
-            if importers.is_empty() {
-                break;
-            }
-            affected.extend(importers);
-        }
+        let affected = self.affected(paths.difference(&unchanged).cloned());
         self.modules.retain(|file, module| {
             !paths.contains(file)
                 && module.dependencies.is_disjoint(&affected)
@@ -185,21 +214,7 @@ impl Revision {
             self.modules.clear();
             self.emission = Default::default();
         } else {
-            let mut affected = paths.clone();
-            loop {
-                let importers: Vec<_> = self
-                    .modules
-                    .iter()
-                    .filter(|(file, module)| {
-                        !affected.contains(*file) && !module.dependencies.is_disjoint(&affected)
-                    })
-                    .map(|(file, _)| file.clone())
-                    .collect();
-                if importers.is_empty() {
-                    break;
-                }
-                affected.extend(importers);
-            }
+            let affected = self.affected(paths.iter().cloned());
             self.modules
                 .retain(|_, module| module.dependencies.is_disjoint(&affected));
         }
@@ -217,15 +232,24 @@ impl Revision {
         output: Option<floe_core::build::CompiledFile>,
     ) {
         let file = file.canonicalize().unwrap_or_else(|_| file.to_owned());
-        let mut dependencies = dependencies
-            .into_iter()
-            .chain(std::iter::once(file.clone()))
-            .collect();
-        let complete = crate::emit::watch_dependencies(&mut dependencies).is_ok();
+        let dependencies = Dependencies::discover(
+            dependencies.into_iter().chain(std::iter::once(file.clone())),
+        );
+        self.save_dependencies(file, dependencies, output);
+    }
+
+    fn save_dependencies(
+        &mut self,
+        file: PathBuf,
+        dependencies: Dependencies,
+        output: Option<floe_core::build::CompiledFile>,
+    ) {
+        let Dependencies { mut paths, complete } = dependencies;
+        paths.insert(file.clone());
         self.modules.insert(
             file.clone(),
             SavedModule {
-                dependencies,
+                dependencies: paths,
                 signature: None,
                 // Filled from consumed compiler snapshots, never from disk.
                 dependency_signatures: HashMap::new(),
@@ -315,6 +339,16 @@ impl Inputs {
         self.revision.save(file, dependencies, output);
     }
 
+    pub(super) fn remember_observed(
+        &mut self,
+        file: &Path,
+        dependencies: Dependencies,
+        output: Option<floe_core::build::CompiledFile>,
+    ) {
+        let file = file.canonicalize().unwrap_or_else(|_| file.to_owned());
+        self.revision.save_dependencies(file, dependencies, output);
+    }
+
     pub(super) fn selected_test_suite(&self, file: &Path) -> bool {
         self.revision
             .fresh(file)
@@ -324,9 +358,9 @@ impl Inputs {
     pub(super) fn remember_test_suite(
         &mut self,
         file: &Path,
-        dependencies: impl IntoIterator<Item = PathBuf>,
+        dependencies: Dependencies,
     ) {
-        self.revision.save(file, dependencies, None);
+        self.remember_observed(file, dependencies, None);
         let file = file.canonicalize().unwrap_or_else(|_| file.to_owned());
         if let Some(saved) = self.revision.modules.get_mut(&file) {
             saved.selected_test = true;
@@ -347,11 +381,13 @@ impl Inputs {
         &mut self,
         paths: impl IntoIterator<Item = &'a PathBuf>,
     ) -> Result<()> {
-        let mut paths: BTreeSet<_> = paths.into_iter().cloned().collect();
+        self.observe_dependencies(&Dependencies::discover(paths.into_iter().cloned()))
+    }
+
+    pub(super) fn observe_dependencies(&mut self, dependencies: &Dependencies) -> Result<()> {
         // Partial discovery still observes resolved inputs; incomplete graphs
         // force conservative invalidation when the next event arrives.
-        let _ = crate::emit::watch_dependencies(&mut paths);
-        for path in &paths {
+        for path in &dependencies.paths {
             if !path.starts_with(&self.project) {
                 self.watch_parent(path)?;
             }
@@ -578,6 +614,92 @@ fn rebuild(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn warm_cached_test_suite_is_retained_across_unrelated_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let suite = root.join("suite.fl");
+        let other = root.join("other.fl");
+        std::fs::write(root.join("package.json"), "{\"name\":\"watch-cache\"}").unwrap();
+        std::fs::write(&suite, "test \"passes\" { assert true }\n").unwrap();
+        std::fs::write(&other, "export const value = 1\n").unwrap();
+        let project = Project {
+            root: root.to_owned(),
+            source: root.to_owned(),
+            output: root.join("out"),
+            emit: crate::emit::Emit::Ts,
+            manifest: None,
+            tsconfig: None,
+            config: None,
+            implicit: false,
+            prefix: PathBuf::new(),
+        };
+        let options = crate::test_runner::Options::default();
+        // Populate the private artifact cache before constructing a new watch
+        // revision, so the first watched run takes the warm cache path.
+        crate::test_runner::run(&project, None, None, 1, &options).unwrap();
+        let mut inputs = Inputs {
+            watcher: notify::recommended_watcher(|_| {}).unwrap(),
+            project: root.to_owned(),
+            peers: BTreeSet::new(),
+            revision: Revision::default(),
+        };
+        crate::test_runner::run(&project, Some(&mut inputs), None, 1, &options).unwrap();
+        assert!(inputs.selected_test_suite(&suite));
+        std::fs::write(&other, "export const value = 2\n").unwrap();
+        inputs.revision.invalidate(&BTreeSet::from([other.clone()]), false);
+        assert!(inputs.selected_test_suite(&suite));
+        assert!(!inputs.checked(&other));
+        crate::test_runner::run(&project, Some(&mut inputs), None, 1, &options).unwrap();
+        assert!(inputs.selected_test_suite(&suite));
+        inputs.revision.invalidate(&BTreeSet::from([suite.clone()]), false);
+        assert!(!inputs.selected_test_suite(&suite));
+    }
+
+    #[test]
+    fn observed_graph_is_retained_without_rediscovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let file = root.join("main.fl");
+        let peer = root.join("peer.ts");
+        let leaf = root.join("leaf.ts");
+        std::fs::write(&file, "").unwrap();
+        std::fs::write(&peer, "export { value } from './leaf';").unwrap();
+        std::fs::write(&leaf, "export const value = 1;").unwrap();
+        let dependencies = Dependencies::discover([peer.clone()]);
+        assert!(dependencies.complete);
+        assert!(dependencies.paths.contains(&leaf));
+        // A queued edit must not cause retention to traverse a newer graph.
+        std::fs::write(&peer, "export const value = 2;").unwrap();
+        let mut revision = Revision::default();
+        revision.save_dependencies(file.clone(), dependencies, None);
+        assert!(revision.fresh(&file).unwrap().dependencies.contains(&leaf));
+        revision.invalidate(&BTreeSet::from([leaf]), false);
+        assert!(revision.fresh(&file).is_none());
+    }
+
+    #[test]
+    fn dependency_first_chain_invalidation_measurement() {
+        let mut revision = Revision::default();
+        for index in 0..128 {
+            let file = PathBuf::from(format!("module-{index}.fl"));
+            let mut paths = BTreeSet::from([file.clone()]);
+            if index > 0 {
+                paths.insert(PathBuf::from(format!("module-{}.fl", index - 1)));
+            }
+            revision.save_dependencies(file, Dependencies { paths, complete: true }, None);
+        }
+        let leaf = BTreeSet::from([PathBuf::from("module-0.fl")]);
+        let started = std::time::Instant::now();
+        for _ in 0..100 {
+            assert_eq!(revision.affected(leaf.iter().cloned()).len(), 128);
+        }
+        eprintln!("128-module chain, 100 invalidations: {:?}", started.elapsed());
+        revision.invalidate(&leaf, false);
+        assert!(revision.modules.is_empty());
+    }
+
     use super::*;
     use floe_core::build::PackageCompiler;
 
