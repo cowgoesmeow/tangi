@@ -44,6 +44,7 @@ struct Plan<'a> {
     calls: Vec<Call<'a>>,
     nested: HashMap<ExprId, usize>,
     bound_arguments: Vec<(usize, usize, usize)>,
+    none_arguments: Vec<usize>,
     reads: FieldReads<'a>,
     caught_imports: HashSet<&'a str>,
     unit_variants: Vec<&'a str>,
@@ -310,8 +311,8 @@ impl<'a> Plan<'a> {
             // Deep mapped types erase private members and widen literals in schema factories.
             let mut needs_present = false;
             let mut opaque = false;
-            crate::walk::walk_expr(arg, &mut |e| match e.kind {
-                ExprKind::Identifier(_) => needs_present = true,
+            crate::walk::walk_expr(arg, &mut |e| match &e.kind {
+                ExprKind::Identifier(name) if name != crate::type_layout::VARIANT_NONE => needs_present = true,
                 ExprKind::Call { .. } | ExprKind::Arrow { .. } => opaque = true,
                 _ => {}
             });
@@ -325,15 +326,24 @@ impl<'a> Plan<'a> {
                     self.source.push_str("$out(");
                 }
             }
-            super::render::render_inputs(
+            let region_start = self.regions.len();
+            super::render::render_variants(
                 &mut self.source,
                 arg,
                 scope,
                 &mut self.nested,
                 &mut self.regions,
                 &self.unit_variants,
-                true,
             )?;
+            crate::walk::walk_expr(arg, &mut |expr| {
+                if matches!(&expr.kind, ExprKind::Identifier(name) if name == crate::type_layout::VARIANT_NONE)
+                    && let Some((range, _)) = self.regions[region_start..].iter().find(|(range, span)| {
+                        *span == expr.span && self.source.get(range.clone()) == Some("undefined")
+                    })
+                {
+                    self.none_arguments.push(range.start);
+                }
+            });
             self.regions.push((offset..self.source.len(), arg.span));
             if adapt {
                 self.source.push(')');
@@ -462,11 +472,13 @@ impl<'a> Plan<'a> {
     fn attempt<T>(&mut self, render: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
         let start = self.source.len();
         let regions = self.regions.len();
+        let none_arguments = self.none_arguments.len();
         let bound = self.bound_arguments.len();
         let result = render(self);
         if result.is_none() {
             self.source.truncate(start);
             self.regions.truncate(regions);
+            self.none_arguments.truncate(none_arguments);
             self.bound_arguments.truncate(bound);
             self.nested.retain(|_, end| *end <= start);
         }
@@ -814,6 +826,18 @@ impl<'a> Plan<'a> {
                 }
                 let source = adjusted.get_or_insert_with(|| self.source.clone());
                 source.replace_range(offset..offset + "$out".len(), "$out");
+            }
+        }
+        // Preserve an applicable undefined overload. Only rejected None inputs
+        // get a second probe using null, the other erased Option representation.
+        if !self.none_arguments.is_empty() {
+            for problem in snapshot.diagnostics().map_err(|e| (fallback, e))? {
+                if matches!(problem.code, 2345 | 2769)
+                    && self.none_arguments.contains(&problem.start)
+                {
+                    let source = adjusted.get_or_insert_with(|| self.source.clone());
+                    source.replace_range(problem.start..problem.start + "undefined".len(), "null     ");
+                }
             }
         }
         let snapshot = if let Some(source) = &adjusted {

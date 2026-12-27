@@ -37,26 +37,13 @@ pub(super) fn render_variants(
     regions: &mut Vec<(Range<usize>, Span)>,
     unit_variants: &[&str],
 ) -> Option<()> {
-    render_inputs(out, expr, scope, nested, regions, unit_variants, false)
-}
-
-pub(super) fn render_inputs(
-    out: &mut String,
-    expr: &Expr,
-    scope: &[&str],
-    nested: &mut HashMap<ExprId, usize>,
-    regions: &mut Vec<(Range<usize>, Span)>,
-    unit_variants: &[&str],
-    boundary: bool,
-) -> Option<()> {
     let start = out.len();
     match &expr.kind {
-        ExprKind::Unwrap(inner) => render_inputs(out, inner, scope, nested, regions, unit_variants, boundary)?,
+        ExprKind::Unwrap(inner) => render_variants(out, inner, scope, nested, regions, unit_variants)?,
         ExprKind::Identifier(name) if scope.contains(&name.as_str()) => out.push_str(name),
-        // Boundary None has no null/undefined wire representation until the
-        // selected formal is known. Other probes must retain strict undefined.
+        // The boundary planner selects null only when undefined is rejected.
         ExprKind::Identifier(name) if name == crate::type_layout::VARIANT_NONE => {
-            out.push_str(if boundary { "$out(undefined)" } else { "undefined" })
+            out.push_str("undefined")
         }
         ExprKind::Construct { type_name, args, spread: None, .. }
             if args.is_empty() && unit_variants.contains(&type_name.as_str()) =>
@@ -75,7 +62,7 @@ pub(super) fn render_inputs(
                 ExprKind::Call {
                     callee, type_args, ..
                 } => {
-                    render_inputs(out, callee, scope, nested, regions, unit_variants, boundary)?;
+                    render_variants(out, callee, scope, nested, regions, unit_variants)?;
                     render_type_args(out, type_args);
                 }
                 ExprKind::Construct { type_name, .. } if scope.contains(&type_name.as_str()) => {
@@ -87,7 +74,7 @@ pub(super) fn render_inputs(
                     let [Arg::Positional(value)] = args.as_slice() else {
                         return None;
                     };
-                    return render_inputs(out, value, scope, nested, regions, unit_variants, boundary);
+                    return render_variants(out, value, scope, nested, regions, unit_variants);
                 }
                 _ => return None,
             }
@@ -97,7 +84,7 @@ pub(super) fn render_inputs(
                     return None;
                 };
                 // Recursive rendering records the most specific source origin.
-                render_inputs(out, arg, scope, nested, regions, unit_variants, boundary)?;
+                render_variants(out, arg, scope, nested, regions, unit_variants)?;
                 out.push(',');
             }
             out.push(')');
@@ -107,21 +94,21 @@ pub(super) fn render_inputs(
         ExprKind::String(s) => out.push_str(&serde_json::to_string(s).ok()?),
         ExprKind::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         ExprKind::Member { object, field } => {
-            render_inputs(out, object, scope, nested, regions, unit_variants, boundary)?;
+            render_variants(out, object, scope, nested, regions, unit_variants)?;
             out.push('.');
             out.push_str(field);
         }
         ExprKind::Binary { left, op, right } => {
             out.push('(');
-            render_inputs(out, left, scope, nested, regions, unit_variants, boundary)?;
+            render_variants(out, left, scope, nested, regions, unit_variants)?;
             write!(out, " {} ", crate::codegen::binop_str(*op)).ok()?;
-            render_inputs(out, right, scope, nested, regions, unit_variants, boundary)?;
+            render_variants(out, right, scope, nested, regions, unit_variants)?;
             out.push(')');
         }
         ExprKind::Array(elements) => {
             out.push('[');
             for e in elements {
-                render_inputs(out, e, scope, nested, regions, unit_variants, boundary)?;
+                render_variants(out, e, scope, nested, regions, unit_variants)?;
                 out.push(',');
             }
             out.push(']');
@@ -130,7 +117,7 @@ pub(super) fn render_inputs(
             out.push('{');
             for (key, e) in fields {
                 write!(out, "{}:", serde_json::to_string(key).ok()?).ok()?;
-                render_inputs(out, e, scope, nested, regions, unit_variants, boundary)?;
+                render_variants(out, e, scope, nested, regions, unit_variants)?;
                 out.push(',');
             }
             out.push('}');

@@ -108,6 +108,33 @@ fn run() {{ {element} }}"#);
 }
 
 #[test]
+fn nested_none_prefers_undefined_overloads_before_null_adaptation() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"types":[]}}"#).unwrap();
+    fs::write(dir.path().join("sdk.d.ts"), r#"
+export function pick(value: string): number;
+export function pick(value: string | undefined): boolean;
+export function nullOnly(value: string): number;
+export function nullOnly(value: string | null): boolean;
+export function expectBoolean(value: boolean): boolean;
+export function textOnly(value: string): boolean;
+"#).unwrap();
+    for call in ["pick(None)", "nullOnly(None)"] {
+        let name = call.split('(').next().unwrap();
+        let source = format!(r#"import trusted {{ {name}, expectBoolean }} from "./sdk"
+export fn run(): boolean {{ expectBoolean({call}) }}"#);
+        let analysed = check(dir.path(), &source);
+        assert!(analysed.diagnostics.is_empty(), "{call}: {:?}", analysed.diagnostics);
+        let bad = check(dir.path(), &source.replace("run(): boolean", "run(): number"));
+        assert!(!bad.diagnostics.is_empty(), "selected overload must remain boolean");
+    }
+    let bad = check(dir.path(), r#"import trusted { textOnly } from "./sdk"
+export fn run(): boolean { textOnly(None) }"#);
+    assert!(!bad.diagnostics.is_empty(), "neither None representation satisfies string");
+}
+
+#[test]
 fn shared_unit_variants_keep_both_qualified_owners() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
