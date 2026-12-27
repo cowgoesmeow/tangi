@@ -76,6 +76,8 @@ Use a TypeScript adapter for `ReadonlyMap`, objects with similar methods, or map
 
 ## Omit an argument or send null
 
+A required TypeScript field `value: T | null | undefined` maps to `Settable<T>`. `Clear` sends `null` and `Unchanged` sends `undefined` without removing the key. A required `value: T | null` remains `Option<T>`.
+
 For a TypeScript parameter `discount?: number | null`, use `Settable<number>` when the distinction matters. `Unchanged` omits a trailing argument, `Clear` sends `null`, and `Value(0)` sends zero. To keep later arguments in position, Floe sends `undefined` for a skipped middle argument. Plain values and existing `Option` arguments still work at the call site. Update explicit function types that describe the old two-state parameter.
 
 A required nullable parameter still takes an `Option`. Converting a required nullable field or nested object reads each getter once.

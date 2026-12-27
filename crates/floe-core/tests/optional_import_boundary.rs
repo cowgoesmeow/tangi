@@ -12,6 +12,10 @@ export function inspect(value: { label?: string; clear?: string | null }): strin
   if (Object.hasOwn(value, 'label') && typeof value.label !== 'string') throw Error('invalid optional label');
   return JSON.stringify(value);
 }
+export function required(input: { clear: string | null | undefined }): { clear: string | null | undefined } {
+  if (!Object.hasOwn(input, 'clear')) throw Error('required key omitted');
+  return input;
+}
 export function nested(values: Array<{ label?: string }>): string {
   return values.map(value => inspect(value)).join('|');
 }
@@ -20,9 +24,11 @@ export function read(present: boolean): { label?: string | undefined; clear?: st
 }
 "#).unwrap();
     let source = r#"
-import trusted { inspect, nested, read } from "./foreign"
+import trusted { inspect, nested, read, required } from "./foreign"
 typealias Input = { label: Option<string>, clear: Settable<string> }
 type Label = { label: Option<string> }
+type Required = { clear: Settable<string> }
+export fn roundTrip(value: Required): Settable<string> { required(value).clear }
 export fn relay(value: Input): string { inspect(value) }
 export fn relayNested(values: Array<Label>): string { nested(values) }
 export fn readBack(): Input {
@@ -42,7 +48,7 @@ export fn readRequiredBack(): Input {
     assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
     fs::write(root.join("main.ts"), compiled.code).unwrap();
     fs::write(root.join("consumer.ts"), r#"
-import { relay, relayNested, readBack, readMissingBack, readRequiredBack } from './main.ts';
+import { relay, relayNested, readBack, readMissingBack, readRequiredBack, roundTrip } from './main.ts';
 function equal(actual: string, expected: string) {
   if (actual !== expected) throw Error(`${actual} !== ${expected}`);
 }
@@ -52,6 +58,11 @@ equal(relay({ label: 'present', clear: 'set' }), '{"label":"present","clear":"se
 const input = { label: null, clear: undefined };
 equal(relay(input), '{}');
 if (!Object.hasOwn(input, 'label') || input.label !== null || !Object.hasOwn(input, 'clear')) throw Error('mutated input');
+for (const clear of [undefined, null, '', 'set']) {
+  let reads = 0;
+  const received = roundTrip({ get clear() { reads++; return clear; } });
+  if (reads !== 1 || received !== clear) throw Error('required tri-state field changed');
+}
 const returned = readBack();
 if (returned.label !== undefined || returned.clear !== null) throw Error('inbound optional states');
 const missing: { label?: string | null | undefined; clear?: string | null | undefined } = readMissingBack();

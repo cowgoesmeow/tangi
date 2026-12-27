@@ -201,7 +201,7 @@ pub(super) fn convert(t: &TsType, value: &str, outbound: bool) -> String {
                     .map(|f| {
                         let key = serde_json::Value::from(f.name.as_str());
                         let field = format!("$object[{key}]");
-                        if !f.optional {
+                        if !f.optional && !f.preserves_clear() {
                             return format!("[{key}]: {}", convert(&f.ty, &field, outbound));
                         }
                         // Read an accessor once. The presence check narrows the same
@@ -213,6 +213,13 @@ pub(super) fn convert(t: &TsType, value: &str, outbound: bool) -> String {
                             ),
                             other => (matches!(other, TsType::Null), convert(other, "$field", outbound)),
                         };
+                        if !f.optional {
+                            // A required three-state field retains its key, even for Unchanged.
+                            if payload == "$field" {
+                                return format!("[{key}]: {field}");
+                            }
+                            return format!("[{key}]: ($field => $field == null ? $field : {payload})({field})");
+                        }
                         let absent = if nullable { "=== undefined" } else { "== null" };
                         let present = if nullable && payload != "$field" {
                             format!("($field === null ? null : {payload})")

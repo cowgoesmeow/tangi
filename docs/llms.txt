@@ -207,6 +207,7 @@ type Config = {
 
 // For trusted TS f(x?: T | null), pass Unchanged (omit), Clear (null), or Value(x).
 // A missing nonfinal argument is undefined. A plain payload or legacy Option still works.
+// A required TS field x: T | null | undefined maps to Settable<T> and keeps its key.
 // Settable<T> — three-state type for partial updates (PATCH-style)
 type UpdateUser = {
     name: Settable<string> = Unchanged,

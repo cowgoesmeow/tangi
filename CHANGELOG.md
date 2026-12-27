@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - Use an asynchronous `collect` result in a binding, match or return. Independent final checks contribute their errors in order. All checks must agree on one error type.
 - Fix non-boolean `when` guards and tuple patterns on incompatible values before upgrading. A string pattern now reuses the same captures in its guard and body.
+- Required TypeScript fields that allow both `null` and `undefined` use `Settable` to preserve both states.
 - Preserve grouping in exported TypeScript types. SDK calls account for imported Floe types, default arguments and callback rest parameters.
 - Complete visible locals and unopened project exports, follow references into closed files, and see parameter hints for Floe and standard library calls. Run checks, builds and tests from both editors.
 - Reduce repeat-build reads and copying during watch publication and editor analysis.
