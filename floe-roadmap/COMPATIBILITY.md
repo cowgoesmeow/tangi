@@ -52,6 +52,17 @@ Keep the previous binary pin, package lock, API snapshot and deployable output t
 
 ## Release evidence
 
+### RC2 rehearsal
+
+Candidate `1.0.0-privfloe.2` ([#474](https://github.com/cowgoesmeow/privfloe/pull/474)), compiler `37c10187c303`, packaging `48753477c3d0`. Control: published RC1. See [measurements and remaining stretch targets](BASELINE.md#rc2-qualification).
+
+- Production Clippy and `bun run verify` passed, including 524 selected Rust cases, emitted TypeScript, Neovim parser and browser checks. The complementary run passed 2,563 compiler/editor/doc/WASM cases and seven installed-package checks. All 597 LSP integration tests passed. Repository-wide formatting and test-target lint still have pre-existing failures; production lint is the narrower check.
+- TypeScript 5.9, 6 and 7 consumer checks, migration fixtures, plugin integrations, the three example builds and new/existing React and TanStack projects passed. The site built 18 pages; 20 guide and four homepage cases passed. Review caught nullable rest, optional omission, tuple demand, JSX diagnostic location and missing sibling completion cases before promotion.
+- Staged install → upgrade → rollback passed on Linux x64, Linux ARM64 via QEMU and Windows x64 via Wine. Declaration consumers, package APIs, helpers, failed-build recovery and source-free Node/Bun deployments passed. Restoring the pin and lockfile reproduced the original deployment. The disposable Wavelength copy passed 291 unit tests at each step plus its typed consumer.
+- The packaged `cowgoesmoo.floe` extension passed clean-profile and same-profile `1.0.1` → `1.0.101` smoke checks: diagnostics, completion, formatting and restart. All three archive and executable pairs matched the installer pins. The extension ships the language client's shutdown helper rather than referring to the build machine.
+
+Still open: [fixed tuples of objects with optional fields](https://github.com/cowgoesmeow/privfloe/issues/496) and [required undefined alongside optional fields](https://github.com/cowgoesmeow/privfloe/issues/497) also reproduce on RC1. Keep [native platform evidence](https://github.com/cowgoesmeow/privfloe/issues/439) and [authorized production rollback](https://github.com/cowgoesmeow/privfloe/issues/440) separate. These checks cover staged assets, not published RC2 downloads or live production.
+
 ### RC1 rehearsal
 
 Control `0.27.0-privfloe.2` → `1.0.0-privfloe.1` (compiler `467dcf12195a`) → control. The Linux x64 CLI from a tracked-source rebuild matched the staged executable byte for byte. `bun run verify:compatibility` passed the package API checks in both directions, strict consumers, same-size edits, invalid builds and recovery, generated helpers and deployment without sources on Node and Bun.
