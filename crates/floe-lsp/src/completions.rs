@@ -421,7 +421,6 @@ pub(super) fn match_arm_snippet(name: &str, shape: Option<&VariantShapeHint>) ->
 
 /// Given a match expression text, try to find variant names for it.
 /// Looks up the expression as a type name in the symbol index.
-
 fn find_variants_for_expr(
     expr: &str,
     index: &SymbolIndex,
@@ -479,9 +478,8 @@ fn subject_variants(
     } else {
         return Vec::new();
     };
-    let owner = match ty {
-        Type::Named(name) | Type::Applied { name, .. } | Type::Union { name, .. } => name,
-        _ => return Vec::new(),
+    let (Type::Named(owner) | Type::Applied { name: owner, .. } | Type::Union { name: owner, .. }) = ty else {
+        return Vec::new();
     };
     if let Some(variants) = declared_variant_shapes(doc, owner) {
         return variants;

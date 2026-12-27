@@ -736,6 +736,18 @@ impl FloeLsp {
             .collect()
     }
 
+    // Retain union and alias contracts, not imported implementation trees.
+    fn imported_match_decls(
+        imports: HashMap<String, floe_core::resolve::ResolvedImports>,
+    ) -> HashMap<String, floe_core::parser::ast::TypeDecl> {
+        use floe_core::parser::ast::TypeDef;
+        imports.into_values()
+            .flat_map(|imports| imports.type_decls)
+            .filter(|decl| matches!(decl.def, TypeDef::Union(_) | TypeDef::Alias(_)))
+            .map(|decl| (decl.name.clone(), decl))
+            .collect()
+    }
+
     fn analyse_document(
         compiler_cache: &mut Option<(AmbientFingerprint, PackageCompiler)>,
         overlays: &HashMap<Url, Arc<str>>,
@@ -819,14 +831,7 @@ impl FloeLsp {
         // Add imported for-block functions to the symbol index.
         index.add_imported_for_blocks(&analysed.resolved_imports);
         let imported_fields = Self::imported_fields(&analysed.resolved_imports);
-        // Keep only union and alias contracts, not imported implementation trees.
-        let imported_match_decls = analysed.resolved_imports.into_iter()
-            .flat_map(|(_, imports)| imports.type_decls)
-            .filter(|decl| matches!(decl.def,
-                floe_core::parser::ast::TypeDef::Union(_)
-                | floe_core::parser::ast::TypeDef::Alias(_)))
-            .map(|decl| (decl.name.clone(), decl))
-            .collect();
+        let imported_match_decls = Self::imported_match_decls(analysed.resolved_imports);
 
         let combined = if !full_parse_ok {
             parse_diags
