@@ -381,11 +381,11 @@ fn run(command: Command) -> Result<()> {
                 .worker_threads(2)
                 .enable_all()
                 .build()?;
-            runtime.block_on(floe_lsp::run_lsp());
+            let result = runtime.block_on(floe_lsp::run_lsp());
             // Tokio's blocking stdin read cannot be cancelled by dropping
             // the transport. Do not wait for the editor to close its pipe.
             runtime.shutdown_background();
-            Ok(())
+            Ok(result?)
         }
     }
 }

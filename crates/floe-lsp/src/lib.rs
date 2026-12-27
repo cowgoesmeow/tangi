@@ -548,6 +548,7 @@ impl Project {
 /// The Floe Language Server.
 pub struct FloeLsp {
     client: Client,
+    shutdown: Arc<std::sync::OnceLock<()>>,
     documents: Arc<RwLock<HashMap<Url, Document>>>,
     // Metadata only: never held while analysing a project.
     projects: Mutex<Projects>,
@@ -644,6 +645,7 @@ impl FloeLsp {
     fn new(client: Client) -> Self {
         Self {
             client,
+            shutdown: Arc::default(),
             code_action_support: std::sync::OnceLock::new(),
             refactor_roots: std::sync::OnceLock::new(),
             documents: Arc::new(RwLock::new(HashMap::new())),
@@ -1703,12 +1705,13 @@ impl FloeLsp {
     }
 }
 
-/// Start the LSP server on stdin/stdout.
-pub async fn run_lsp() {
+/// Serve stdin/stdout, reporting an exit notification without a prior shutdown.
+pub async fn run_lsp() -> std::io::Result<()> {
     let stdin = tokio::io::stdin();
     let stdout = tokio::io::stdout();
 
     let (service, socket) = LspService::new(FloeLsp::new);
+    let shutdown = Arc::clone(&service.inner().shutdown);
     // tower-lsp stops accepting requests on exit, but its transport still
     // waits for stdin EOF. Neovim keeps that pipe open until we exit.
     let exit = Arc::new(tokio::sync::Notify::new());
@@ -1720,7 +1723,8 @@ pub async fn run_lsp() {
         request
     });
     tokio::select! {
-        () = Server::new(stdin, stdout, socket).serve(service) => {}
-        () = exit.notified() => {}
+        () = Server::new(stdin, stdout, socket).serve(service) => Ok(()),
+        () = exit.notified() => shutdown.get().copied()
+            .ok_or_else(|| std::io::Error::other("LSP exit before shutdown")),
     }
 }
