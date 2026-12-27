@@ -95,6 +95,7 @@ impl<'src> CstParser<'src> {
                 // Safety: if parse_item made no progress, skip the stuck token
                 // to prevent an infinite loop.
                 self.bump();
+                self.eat_trivia();
             }
         }
 
@@ -780,9 +781,18 @@ impl<'src> CstParser<'src> {
     }
 
     fn error_kind(&mut self, message: &str, kind: CstErrorKind) {
+        let span = self.current_span();
+        // Recovery can revisit a token with other diagnostics in between.
+        // Positions advance monotonically, so inspect only this position's errors.
+        if self.errors.iter().rev()
+            .take_while(|error| error.span.start == span.start)
+            .any(|error| error.span == span && error.kind == kind && error.message == message)
+        {
+            return;
+        }
         self.errors.push(CstError {
             message: message.to_string(),
-            span: self.current_span(),
+            span,
             kind,
         });
     }

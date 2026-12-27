@@ -1002,6 +1002,7 @@ impl<'src> CstParser<'src> {
             self.eat_trivia();
             if self.pos == prev_pos && !self.at_end() {
                 self.bump();
+                self.eat_trivia();
             }
         }
 
