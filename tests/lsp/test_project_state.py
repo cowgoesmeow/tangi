@@ -122,7 +122,8 @@ def test_semantic_dependency_overlay_save_and_repair(lsp, request, tmp_path, bod
     overlay = editor_errors()
     assert overlay and not saved_errors()
     dep.write_text(invalid)
-    lsp.send("textDocument/didSave", {"textDocument": {"uri": dep.as_uri()}}, notification=True)
+    watched(lsp, dep)
+    assert editor_errors() == saved_errors() == overlay
     lsp.send("textDocument/didClose", {"textDocument": {"uri": dep.as_uri()}}, notification=True)
     assert editor_errors() == saved_errors() == overlay
     dep.write_text("export fn value(): boolean { false }\n")
