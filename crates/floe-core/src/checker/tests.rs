@@ -11,6 +11,9 @@ fn collect_rejects_incompatible_rigid_generic_errors() {
         ("Array<E>", "Array<string>"),
         ("Array<E>", "Array<F>"),
         ("(number, E)", "(number, F)"),
+        ("(\"a\", E)", "(\"b\", F)"),
+        ("(\"a\", E)", "(\"b\", string)"),
+        ("Array<(\"a\", E)>", "Array<(\"b\", F)>"),
     ] {
         let source = format!(
             "fn gather<E, F>(a: Result<number, {first}>, b: Result<number, {second}>) {{
@@ -21,6 +24,12 @@ fn collect_rejects_incompatible_rigid_generic_errors() {
         assert!(has_error_containing(&diagnostics, "collect has incompatible error types"),
             "{first} vs {second}: {diagnostics:?}");
     }
+    let literal_pair = check(
+        "fn gather<E>(a: Result<number, (\"a\", E)>, b: Result<number, (\"b\", E)>) {
+            collect { const first = a? b? }
+        }",
+    );
+    assert!(!has_error_containing(&literal_pair, "collect has incompatible error types"), "{literal_pair:?}");
     for error in ["E", "Array<E>", "(number, E)"] {
         let source = format!(
             "fn gather<E>(a: Result<number, {error}>, b: Result<number, {error}>): Result<number, Array<{error}>> {{
