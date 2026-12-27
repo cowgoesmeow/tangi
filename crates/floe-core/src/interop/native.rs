@@ -715,6 +715,7 @@ impl Snapshot<'_> {
         {
             let formal = self.symbol_type(&symbol["reference"])?;
             let (mut optional, rest) = self.parameter_modifiers(symbol)?.unwrap_or_default();
+            optional |= rest;
             let result_error = if formal.flags == 134_217_728 {
                 let argument_location = self
                     .session

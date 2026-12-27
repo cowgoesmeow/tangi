@@ -91,6 +91,26 @@ function assert(value: boolean): void { if (!value) throw Error("assertion faile
 }
 
 #[test]
+fn bracket_index_preserves_safe_payloads_absence_and_tuple_options() {
+    strict_run(
+        r#"
+typealias Count = number
+export fn get(xs: Array<Count>, index: number): Option<number> { xs[index] }
+export fn tuple(xs: (Option<number>, number)): Option<number> { xs[0] }
+"#,
+        r#"
+equal(get([0, 7], 0), 0);
+equal(get([0, 7], 1), 7);
+assert(get([], 0) == null);
+assert(get([7], -1) == null);
+assert(get([7], 5) == null);
+equal(tuple([0, 1]), 0);
+assert(tuple([undefined, 1]) == null);
+"#,
+    );
+}
+
+#[test]
 fn cart_reducers_infer_accumulators_from_the_seed_in_every_call_form() {
     strict_run(
         r#"

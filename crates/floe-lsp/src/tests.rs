@@ -159,6 +159,21 @@ fn branching_generic_expansion_reports_an_editor_diagnostic() {
 }
 
 #[test]
+fn array_index_erased_option_reports_editor_diagnostic_through_aliases() {
+    let source = "typealias Maybe = Option<number>\ntypealias Values = Array<Maybe>\nfn get(xs: Values) { xs[0] }";
+    let analysed = analyse::analyse_module(source, ModuleInputs::default());
+    let diagnostics = FloeLsp::convert_diagnostics(source, &analysed.diagnostics);
+    assert!(
+        diagnostics.iter().any(|d| d.message.contains("cannot distinguish")
+            && d.range.start.line == 2),
+        "{diagnostics:?}"
+    );
+    let valid = "export fn get(xs: Array<number>): Option<number> { xs[0] }\nexport fn tuple(xs: (Option<number>, number)): Option<number> { xs[0] }";
+    let analysed = analyse::analyse_module(valid, ModuleInputs::default());
+    assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+}
+
+#[test]
 fn generic_record_diagnostics_reject_bad_payload_without_unbound_parameter() {
     let source = "typealias Box<T> = { value: T }\nconst good: Box<string> = { value: \"ok\" }\nconst bad: Box<number> = { value: \"wrong\" }";
     let analysed = analyse::analyse_module(source, ModuleInputs::default());
@@ -492,7 +507,10 @@ fn symbol_index_function() {
         "function detail should use a colon for the return type"
     );
     let pair = build_index("fn pair(): (number, number) { (1, 2) }");
-    assert_eq!(pair.find_by_name("pair")[0].detail, "fn pair(): (number, number)");
+    assert_eq!(
+        pair.find_by_name("pair")[0].detail,
+        "fn pair(): (number, number)"
+    );
 }
 
 #[test]
@@ -2627,7 +2645,8 @@ async fn scheduling_syntax_lifetime_tracks_live_imports_and_revalidates_reopened
             "export fn value(): number { 42 }",
         )
         .unwrap();
-        let source = format!("import {{ value }} from \"./{name}\"\nconst answer: number = value()");
+        let source =
+            format!("import {{ value }} from \"./{name}\"\nconst answer: number = value()");
         // Same compiler and input sequence without editor lifetime pruning.
         // This is a retained-tree comparison, not an allocator/RSS estimate.
         FloeLsp::analyse_document(
@@ -2927,7 +2946,9 @@ async fn scheduling_unrelated_overlay_does_not_repeat_semantic_analysis() {
         let server = server.clone();
         let uri = uri.clone();
         tokio::spawn(async move {
-            server.edit_document(uri, "const answer = 2", 2, false).await;
+            server
+                .edit_document(uri, "const answer = 2", 2, false)
+                .await;
         })
     };
     reached.await.unwrap();
@@ -2981,7 +3002,11 @@ async fn scheduling_close_and_reopen_do_not_resurrect_old_analysis() {
     let reopening = {
         let server = server.clone();
         let uri = uri.clone();
-        tokio::spawn(async move { server.edit_document(uri, "const fresh = true", 1, true).await })
+        tokio::spawn(async move {
+            server
+                .edit_document(uri, "const fresh = true", 1, true)
+                .await
+        })
     };
     scheduling_accepted(&server, &uri, 1).await;
     resume.send(()).unwrap();
@@ -2993,6 +3018,316 @@ async fn scheduling_close_and_reopen_do_not_resurrect_old_analysis() {
         "const fresh = true"
     );
     transport.abort();
+}
+
+async fn assert_unsaved_dependency_requests_wait(burst: bool) {
+    use std::future::Future;
+    use std::task::Poll;
+    use tower_lsp::LanguageServer;
+
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, uri) = scheduling_project();
+    let dependency = Url::from_file_path(dir.path().join("dep.fl")).unwrap();
+    let original = "export fn value(): number { 1 }";
+    std::fs::write(dir.path().join("dep.fl"), original).unwrap();
+    server
+        .edit_document(dependency.clone(), original, 1, true)
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    server
+        .edit_document(
+            uri.clone(),
+            "import { value } from \"./dep\"\nexport const answer = value()",
+            1,
+            true,
+        )
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    let project = server.inputs.lock().await.open[&dependency].project.clone();
+    let mut version = 1;
+    for (source, expected) in [
+        ("export fn value(): string { \"unsaved\" }", Some("string")),
+        ("export fn value(", None),
+        (original, Some("number")),
+    ] {
+        let (reached, resume) = scheduling_pause(&project).await;
+        let mut reached = Some(reached);
+        let mut edits = Vec::new();
+        let count = if burst { 4 } else { 1 };
+        for edit in 0..count {
+            version += 1;
+            let editing_server = server.clone();
+            let edited_dependency = dependency.clone();
+            edits.push(tokio::spawn(async move {
+                editing_server
+                    .edit_document(edited_dependency, source, version, false)
+                    .await;
+            }));
+            scheduling_accepted(&server, &dependency, version).await;
+            if edit == 0 {
+                tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                    // The first worker is paused before publication; later
+                    // versions are accepted without releasing its compiler.
+                    reached.take().unwrap().await.unwrap();
+                })
+                .await
+                .unwrap();
+            }
+        }
+        let mut hover = Box::pin(
+            server.hover(
+                serde_json::from_value(serde_json::json!({
+                    "textDocument": { "uri": uri },
+                    "position": { "line": 1, "character": 15 }
+                }))
+                .unwrap(),
+            ),
+        );
+        std::future::poll_fn(|cx| {
+            assert!(
+                hover.as_mut().poll(cx).is_pending(),
+                "importer request returned before unsaved dependency publication"
+            );
+            Poll::Ready(())
+        })
+        .await;
+        resume.send(()).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            for edit in edits {
+                edit.await.unwrap();
+            }
+            let answer = hover.await.unwrap();
+            if let Some(expected) = expected {
+                assert!(
+                    serde_json::to_string(&answer).unwrap().contains(expected),
+                    "{answer:?}"
+                );
+            }
+        })
+        .await
+        .expect("dependency cascade or waiting request deadlocked");
+        let mut imported = false;
+        let mut dependency_published = false;
+        while !imported || !dependency_published {
+            let publication = scheduling_diagnostic(&mut wire).await;
+            if publication["uri"] == uri.as_str() {
+                imported = true;
+                assert_eq!(publication["version"], 1);
+                assert_eq!(
+                    publication["diagnostics"].as_array().unwrap().is_empty(),
+                    expected.is_some(),
+                    "{publication}"
+                );
+            } else if publication["uri"] == dependency.as_str() {
+                dependency_published = true;
+                assert_eq!(publication["version"], version);
+            }
+        }
+        assert!(server.inputs.lock().await.pending.is_empty());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("dep.fl")).unwrap(),
+            original
+        );
+    }
+    transport.abort();
+}
+
+#[tokio::test]
+async fn scheduling_unsaved_dependency_requests_wait_and_recover() {
+    assert_unsaved_dependency_requests_wait(false).await;
+}
+
+#[tokio::test]
+async fn scheduling_unsaved_dependency_bursts_wait_and_recover() {
+    assert_unsaved_dependency_requests_wait(true).await;
+}
+
+#[tokio::test]
+async fn scheduling_unsaved_transitive_hover_waits_for_intermediate_snapshot() {
+    use std::task::Poll;
+    use tower_lsp::LanguageServer;
+
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, main) = scheduling_project();
+    let nested = dir.path().join("nested");
+    std::fs::create_dir(&nested).unwrap();
+    std::fs::write(nested.join("package.json"), "{}").unwrap();
+    let leaf = Url::from_file_path(dir.path().join("leaf.fl")).unwrap();
+    let middle = Url::from_file_path(nested.join("middle.fl")).unwrap();
+    let original = "export fn value(): number { 1 }";
+    let middle_source = "import { value } from \"../leaf\"\nexport const answer = value()";
+    std::fs::write(dir.path().join("leaf.fl"), original).unwrap();
+    std::fs::write(nested.join("middle.fl"), middle_source).unwrap();
+    for (uri, source) in [
+        (&leaf, original),
+        (&middle, middle_source),
+        (
+            &main,
+            "import { answer } from \"./nested/middle\"\nconst result = answer",
+        ),
+    ] {
+        server.edit_document(uri.clone(), source, 1, true).await;
+        scheduling_diagnostic(&mut wire).await;
+    }
+    let middle_project = server.inputs.lock().await.open[&middle].project.clone();
+    let held = middle_project.analysis.lock().await;
+    let editing = {
+        let server = server.clone();
+        let leaf = leaf.clone();
+        tokio::spawn(async move {
+            server
+                .edit_document(leaf, "export fn value(): string { \"new\" }", 2, false)
+                .await;
+        })
+    };
+    scheduling_accepted(&server, &leaf, 2).await;
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let inputs = server.inputs.lock().await;
+            if !inputs.pending.contains_key(&main) && inputs.pending.contains_key(&middle) {
+                break;
+            }
+            drop(inputs);
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let mut hover = Box::pin(
+        server.hover(
+            serde_json::from_value(serde_json::json!({
+                "textDocument": { "uri": main }, "position": { "line": 0, "character": 10 }
+            }))
+            .unwrap(),
+        ),
+    );
+    std::future::poll_fn(|cx| {
+        assert!(
+            hover.as_mut().poll(cx).is_pending(),
+            "read stale intermediate export"
+        );
+        Poll::Ready(())
+    })
+    .await;
+    drop(held);
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        editing.await.unwrap();
+        let answer = hover.await.unwrap();
+        assert!(
+            serde_json::to_string(&answer).unwrap().contains("string"),
+            "{answer:?}"
+        );
+    })
+    .await
+    .expect("intermediate publication deadlocked");
+    assert!(server.inputs.lock().await.pending.is_empty());
+    transport.abort();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn scheduling_unsaved_symlink_retarget_retains_barriers_through_supersession_and_close() {
+    for action in ["publish", "supersede", "close"] {
+        let (server, mut wire, transport) = scheduling_server().await;
+        let (dir, main) = scheduling_project();
+        let old = dir.path().join("old.fl");
+        let new = dir.path().join("new.fl");
+        let link = dir.path().join("dep.fl");
+        let original = "export fn value(): number { 1 }";
+        std::fs::write(&old, original).unwrap();
+        std::fs::write(&new, "export fn value(): string { \"new\" }").unwrap();
+        std::os::unix::fs::symlink(&old, &link).unwrap();
+        let dependency = Url::from_file_path(&link).unwrap();
+        server
+            .edit_document(dependency.clone(), original, 1, true)
+            .await;
+        scheduling_diagnostic(&mut wire).await;
+        server
+            .edit_document(
+                main.clone(),
+                "import { value } from \"./dep\"\nexport const answer: string = value()",
+                1,
+                true,
+            )
+            .await;
+        scheduling_diagnostic(&mut wire).await;
+        let project = server.inputs.lock().await.open[&dependency].project.clone();
+        let (reached, resume) = scheduling_pause(&project).await;
+        let editing = {
+            let server = server.clone();
+            let dependency = dependency.clone();
+            tokio::spawn(async move {
+                server.edit_document(dependency, original, 2, false).await;
+            })
+        };
+        reached.await.unwrap();
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&new, &link).unwrap();
+        let followup = match action {
+            "supersede" => {
+                let editing_server = server.clone();
+                let dependency = dependency.clone();
+                let task = tokio::spawn(async move {
+                    editing_server
+                        .edit_document(dependency, original, 3, false)
+                        .await;
+                });
+                scheduling_accepted(&server, &Url::from_file_path(&link).unwrap(), 3).await;
+                Some(task)
+            }
+            "close" => {
+                let server = server.clone();
+                let dependency = dependency.clone();
+                Some(tokio::spawn(async move {
+                    server.forget_document(&dependency).await
+                }))
+            }
+            _ => None,
+        };
+        if action == "close" {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                loop {
+                    if !server.inputs.lock().await.open.contains_key(&dependency) {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("close did not retire the paused input");
+        }
+        let waiting = {
+            let server = server.clone();
+            let main = main.clone();
+            tokio::spawn(async move { server.await_document(&main).await })
+        };
+        resume.send(()).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            editing.await.unwrap();
+            if let Some(followup) = followup {
+                followup.await.unwrap();
+            }
+            waiting.await.unwrap();
+        })
+        .await
+        .expect("retargeted dependency stranded importer barrier");
+        let mut refreshed = false;
+        while !refreshed {
+            let publication = scheduling_diagnostic(&mut wire).await;
+            if publication["uri"] == main.as_str() {
+                assert_eq!(
+                    publication["diagnostics"],
+                    serde_json::json!([]),
+                    "{action}: {publication}"
+                );
+                refreshed = true;
+            }
+        }
+        let inputs = server.inputs.lock().await;
+        assert!(inputs.pending.is_empty(), "{action}");
+        assert!(inputs.dependency_rechecks.is_empty(), "{action}");
+        transport.abort();
+    }
 }
 
 #[tokio::test]
@@ -3677,11 +4012,7 @@ async fn scheduling_duplicate_queued_rechecks_share_fresh_analysis() {
     scheduling_diagnostic(&mut wire).await;
     let project = server.inputs.lock().await.open[&uri].project.clone();
     let held = project.analysis.lock().await;
-    std::fs::write(
-        &dependency,
-        "export fn value(): string { \"changed\" }",
-    )
-    .unwrap();
+    std::fs::write(&dependency, "export fn value(): string { \"changed\" }").unwrap();
     let rechecking = {
         let server = server.clone();
         let uri = uri.clone();
@@ -4116,20 +4447,36 @@ async fn mixed_monorepo_editor_survives_dependency_repair_and_restart() {
     let app = dir.path().join("apps/web");
     let library = dir.path().join("packages/math");
     let foreign = dir.path().join("packages/foreign");
-    for path in [&app, &library, &foreign, &dir.path().join("node_modules/@demo")] {
+    for path in [
+        &app,
+        &library,
+        &foreign,
+        &dir.path().join("node_modules/@demo"),
+    ] {
         std::fs::create_dir_all(path).unwrap();
     }
     for (path, manifest) in [
-        (dir.path(), r#"{"private":true,"workspaces":["apps/*","packages/*"]}"#),
-        (app.as_path(), r#"{"dependencies":{"@demo/math":"workspace:*","@demo/foreign":"workspace:*"}}"#),
-        (library.as_path(), r#"{"name":"@demo/math","exports":{".":{"floe":"./index.fl"}}}"#),
-        (foreign.as_path(), r#"{"name":"@demo/foreign","exports":{".":{"source":"./index.ts"}}}"#),
+        (
+            dir.path(),
+            r#"{"private":true,"workspaces":["apps/*","packages/*"]}"#,
+        ),
+        (
+            app.as_path(),
+            r#"{"dependencies":{"@demo/math":"workspace:*","@demo/foreign":"workspace:*"}}"#,
+        ),
+        (
+            library.as_path(),
+            r#"{"name":"@demo/math","exports":{".":{"floe":"./index.fl"}}}"#,
+        ),
+        (
+            foreign.as_path(),
+            r#"{"name":"@demo/foreign","exports":{".":{"source":"./index.ts"}}}"#,
+        ),
     ] {
         std::fs::write(path.join("package.json"), manifest).unwrap();
     }
     for (name, path) in [("math", &library), ("foreign", &foreign)] {
-        std::os::unix::fs::symlink(path, dir.path().join("node_modules/@demo").join(name))
-            .unwrap();
+        std::os::unix::fs::symlink(path, dir.path().join("node_modules/@demo").join(name)).unwrap();
     }
     let dependency = library.join("index.fl");
     let original = "export fn read(): number { 42 }\n";
@@ -4154,81 +4501,136 @@ async fn mixed_monorepo_editor_survives_dependency_repair_and_restart() {
         let (server, mut wire, transport) = scheduling_server().await;
         server.edit_document(uri.clone(), source, 1, true).await;
         let publication = scheduling_diagnostic(&mut wire).await;
-        assert!(publication["diagnostics"].as_array().unwrap().is_empty(), "{publication}");
+        assert!(
+            publication["diagnostics"].as_array().unwrap().is_empty(),
+            "{publication}"
+        );
 
         for (path, replacement, broken) in [
-            (dependency.clone(), "export fn read(): string { \"changed\" }\n", true),
+            (
+                dependency.clone(),
+                "export fn read(): string { \"changed\" }\n",
+                true,
+            ),
             (dependency.clone(), original, false),
-            (foreign.join("index.ts"), "export function echo(value: string): string { return value; }\n", true),
-            (foreign.join("index.ts"), "export function echo(value: number): number { return value; }\n", false),
+            (
+                foreign.join("index.ts"),
+                "export function echo(value: string): string { return value; }\n",
+                true,
+            ),
+            (
+                foreign.join("index.ts"),
+                "export function echo(value: number): number { return value; }\n",
+                false,
+            ),
         ] {
             std::fs::write(&path, replacement).unwrap();
-            server.did_change_watched_files(
-                serde_json::from_value(serde_json::json!({
-                    "changes": [{"uri": Url::from_file_path(&path).unwrap(), "type": 2}]
-                })).unwrap(),
-            ).await;
+            server
+                .did_change_watched_files(
+                    serde_json::from_value(serde_json::json!({
+                        "changes": [{"uri": Url::from_file_path(&path).unwrap(), "type": 2}]
+                    }))
+                    .unwrap(),
+                )
+                .await;
             let publication = scheduling_diagnostic(&mut wire).await;
             assert_eq!(publication["uri"], uri.as_str());
             assert_eq!(publication["version"], 1);
             assert_eq!(
-                publication["diagnostics"].as_array().unwrap().iter().any(|d| d["severity"] == 1),
+                publication["diagnostics"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|d| d["severity"] == 1),
                 broken,
                 "restart {restart}: {publication}"
             );
-            let definition = server.goto_definition(
-                serde_json::from_value(serde_json::json!({
-                    "textDocument": {"uri": uri},
-                    "position": offset_to_position(source, source.find("read()").unwrap())
-                })).unwrap(),
-            ).await.unwrap().unwrap();
+            let definition = server
+                .goto_definition(
+                    serde_json::from_value(serde_json::json!({
+                        "textDocument": {"uri": uri},
+                        "position": offset_to_position(source, source.find("read()").unwrap())
+                    }))
+                    .unwrap(),
+                )
+                .await
+                .unwrap()
+                .unwrap();
             let GotoDefinitionResponse::Scalar(location) = definition else {
                 panic!("expected package definition");
             };
             assert_eq!(location.uri, dependency_uri);
         }
 
-        let rename = server.rename(
-            serde_json::from_value(serde_json::json!({
-                "textDocument": {"uri": uri},
-                "position": offset_to_position(source, source.find("read()").unwrap()),
-                "newName": "load"
-            })).unwrap(),
-        ).await.unwrap().unwrap();
+        let rename = server
+            .rename(
+                serde_json::from_value(serde_json::json!({
+                    "textDocument": {"uri": uri},
+                    "position": offset_to_position(source, source.find("read()").unwrap()),
+                    "newName": "load"
+                }))
+                .unwrap(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
         let changes = rename.changes.unwrap();
         assert_eq!(changes[&dependency_uri].len(), 1);
         assert_eq!(changes[&uri].len(), 2);
-        assert!(changes.values().flatten().all(|edit| edit.new_text == "load"));
+        assert!(
+            changes
+                .values()
+                .flatten()
+                .all(|edit| edit.new_text == "load")
+        );
 
         for (version, (suffix, label, import)) in [
             ("\nconst qualified = Array.ma", "map", None),
             ("\nconst piped = [1, 2] |> ma", "map", None),
             ("\nconst imported = rea", "read", Some("@demo/math")),
             ("\nconst foreign = ech", "echo", Some("@demo/foreign")),
-        ].into_iter().enumerate() {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let content = if import.is_some() {
                 suffix.to_owned()
             } else {
                 format!("{source}{suffix}")
             };
-            server.edit_document(uri.clone(), content.as_str(), version as i32 + 2, false).await;
+            server
+                .edit_document(uri.clone(), content.as_str(), version as i32 + 2, false)
+                .await;
             scheduling_diagnostic(&mut wire).await;
-            let result = server.completion(
-                serde_json::from_value(serde_json::json!({
-                    "textDocument": {"uri": uri},
-                    "position": offset_to_position(&content, content.len())
-                })).unwrap(),
-            ).await.unwrap().unwrap();
+            let result = server
+                .completion(
+                    serde_json::from_value(serde_json::json!({
+                        "textDocument": {"uri": uri},
+                        "position": offset_to_position(&content, content.len())
+                    }))
+                    .unwrap(),
+                )
+                .await
+                .unwrap()
+                .unwrap();
             let CompletionResponse::Array(items) = result else {
                 panic!("expected completions");
             };
-            let item = items.iter().find(|item| item.label == label)
+            let item = items
+                .iter()
+                .find(|item| item.label == label)
                 .unwrap_or_else(|| panic!("missing {label}: {items:?}"));
             if let Some(package) = import {
-                let edits = item.additional_text_edits.as_ref().expect("auto-import edit");
-                assert!(edits.iter().any(|edit| {
-                    edit.new_text == format!("import {{ {label} }} from \"{package}\"\n")
-                }), "{item:?}");
+                let edits = item
+                    .additional_text_edits
+                    .as_ref()
+                    .expect("auto-import edit");
+                assert!(
+                    edits.iter().any(|edit| {
+                        edit.new_text == format!("import {{ {label} }} from \"{package}\"\n")
+                    }),
+                    "{item:?}"
+                );
             }
         }
         transport.abort();
@@ -4343,5 +4745,144 @@ async fn relative_auto_imports_reject_test_dependencies_and_unsafe_specifiers() 
             }
         }
     }
+    transport.abort();
+}
+
+#[tokio::test]
+async fn rename_preserves_record_keys_and_shadowed_shorthand() {
+    use tower_lsp::LanguageServer;
+
+    let dir = tempfile::tempdir().unwrap();
+    let uri = Url::from_file_path(dir.path().join("main.fl")).unwrap();
+    let source = concat!(
+        "const name = \"outer\"\n",
+        "const record = { name, explicit: name, name2: name }\n",
+        "fn shadow(name: string) { { name } }\n",
+        "const result = record.name\n",
+    );
+    std::fs::write(uri.to_file_path().unwrap(), source).unwrap();
+    let (server, mut wire, transport) = scheduling_server().await;
+    server.edit_document(uri.clone(), source, 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    for (offset, expected) in [
+        (source.find("name =").unwrap(), concat!(
+            "const renamed = \"outer\"\n",
+            "const record = { name: renamed, explicit: renamed, name2: renamed }\n",
+            "fn shadow(name: string) { { name } }\n",
+            "const result = record.name\n",
+        )),
+        (source.find("name: string").unwrap(), concat!(
+            "const name = \"outer\"\n",
+            "const record = { name, explicit: name, name2: name }\n",
+            "fn shadow(renamed: string) { { name: renamed } }\n",
+            "const result = record.name\n",
+        )),
+    ] {
+        let response = server.rename(serde_json::from_value(serde_json::json!({
+            "textDocument": {"uri": uri},
+            "position": offset_to_position(source, offset),
+            "newName": "renamed"
+        })).unwrap()).await.unwrap().unwrap();
+        let changes = response.changes.unwrap();
+        let mut edited = source.to_owned();
+        let mut edits = changes[&uri].clone();
+        edits.sort_by_key(|edit| std::cmp::Reverse(edit.range.start));
+        for edit in edits {
+            let start = position_to_offset(source, edit.range.start);
+            let end = position_to_offset(source, edit.range.end);
+            edited.replace_range(start..end, &edit.new_text);
+        }
+        assert_eq!(edited, expected);
+        let program = Parser::new(&edited).parse_program().unwrap();
+        let analysed = analyse::analyse_parsed(program, ModuleInputs::default());
+        assert!(!analysed.diagnostics.iter().any(|d| d.severity == Severity::Error),
+            "{:?}", analysed.diagnostics);
+    }
+    transport.abort();
+}
+
+#[tokio::test]
+async fn rename_preserves_record_keys_through_import_aliases() {
+    use tower_lsp::LanguageServer;
+
+    let dir = tempfile::tempdir().unwrap();
+    let producer_uri = Url::from_file_path(dir.path().join("producer.fl")).unwrap();
+    let uri = Url::from_file_path(dir.path().join("main.fl")).unwrap();
+    let producer = "export const name = \"value\"\n";
+    let source = concat!(
+        "import { name as local } from \"./producer\"\n",
+        "const record = { local }\n",
+        "const explicit = { local: local }\n",
+    );
+    std::fs::write(producer_uri.to_file_path().unwrap(), producer).unwrap();
+    std::fs::write(uri.to_file_path().unwrap(), source).unwrap();
+    let (server, mut wire, transport) = scheduling_server().await;
+    server.edit_document(uri.clone(), source, 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    let renamed = server.rename(serde_json::from_value(serde_json::json!({
+        "textDocument": {"uri": uri},
+        "position": offset_to_position(source, source.find("local").unwrap()),
+        "newName": "renamed"
+    })).unwrap()).await.unwrap().unwrap();
+    let changes = renamed.changes.unwrap();
+    assert!(!changes.contains_key(&producer_uri));
+    let mut edited = source.to_owned();
+    let mut edits = changes[&uri].clone();
+    edits.sort_by_key(|edit| std::cmp::Reverse(edit.range.start));
+    for edit in edits {
+        let start = position_to_offset(source, edit.range.start);
+        let end = position_to_offset(source, edit.range.end);
+        edited.replace_range(start..end, &edit.new_text);
+    }
+    assert_eq!(edited, concat!(
+        "import { name as renamed } from \"./producer\"\n",
+        "const record = { local: renamed }\n",
+        "const explicit = { local: renamed }\n",
+    ));
+    transport.abort();
+}
+
+#[tokio::test]
+async fn rename_preserves_record_keys_inside_template_interpolations() {
+    use tower_lsp::LanguageServer;
+
+    let dir = tempfile::tempdir().unwrap();
+    let uri = Url::from_file_path(dir.path().join("main.fl")).unwrap();
+    let source = concat!(
+        "const name = \"value\"\n",
+        "const explicit = `${{ name: name }.name}`\n",
+        "const shorthand = `${{ name }.name}`\n",
+        "const nested = `${`${{ name: name }.name}:${{ name }.name}`}`\n",
+    );
+    std::fs::write(uri.to_file_path().unwrap(), source).unwrap();
+    let (server, mut wire, transport) = scheduling_server().await;
+    server.edit_document(uri.clone(), source, 1, true).await;
+    let publication = scheduling_diagnostic(&mut wire).await;
+    assert!(!publication["diagnostics"].as_array().unwrap().iter().any(|d| d["severity"] == 1),
+        "{publication}");
+    let renamed = server.rename(serde_json::from_value(serde_json::json!({
+        "textDocument": {"uri": uri},
+        "position": offset_to_position(source, source.find("name").unwrap()),
+        "newName": "renamed"
+    })).unwrap()).await.unwrap().unwrap();
+    let changes = renamed.changes.unwrap();
+    let mut edited = source.to_owned();
+    let mut edits = changes[&uri].clone();
+    edits.sort_by_key(|edit| std::cmp::Reverse(edit.range.start));
+    for edit in edits {
+        let start = position_to_offset(source, edit.range.start);
+        let end = position_to_offset(source, edit.range.end);
+        edited.replace_range(start..end, &edit.new_text);
+    }
+    assert_eq!(edited, concat!(
+        "const renamed = \"value\"\n",
+        "const explicit = `${{ name: renamed }.name}`\n",
+        "const shorthand = `${{ name: renamed }.name}`\n",
+        "const nested = `${`${{ name: renamed }.name}:${{ name: renamed }.name}`}`\n",
+    ));
+    server.edit_document(uri, edited.as_str(), 2, false).await;
+    let publication = scheduling_diagnostic(&mut wire).await;
+    assert!(!publication["diagnostics"].as_array().unwrap().iter().any(|d| d["severity"] == 1),
+        "{publication}");
     transport.abort();
 }
