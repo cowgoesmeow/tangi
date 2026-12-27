@@ -937,7 +937,13 @@ impl<'a> TypeScriptGenerator<'a> {
                 }
             };
             let tail = matches!(item.kind, ItemKind::Expr(_)) && i + 1 == items.len();
-            if tail && crate::lowering::returns::needs_plan(expr) {
+            // A fallible tail is another independent collection item: run it
+            // even after an earlier error. Only hoisted success-only work
+            // must wait until all collected bindings are known to be valid.
+            if tail
+                && crate::lowering::returns::needs_plan(expr)
+                && !crate::lowering::returns::has_unwrap(expr)
+            {
                 inner.push(pretty::str(
                     "if ($errors.length) return { ok: false as const, error: $errors };",
                 ));
@@ -1053,19 +1059,10 @@ impl<'a> TypeScriptGenerator<'a> {
     }
 }
 
-/// Check whether `emit_collect_block` wraps these items in an async IIFE.
+/// Check whether the collect expression needs an awaited async IIFE.
 ///
-/// A `collect { ... }` block that awaits inside emits `(async () => { ... })()`,
-/// so the emitted expression is a promise. The block's own type stays the
-/// `Result` it collects, so no type read can see that promise. This is the one
-/// async IIFE codegen builds for a reason the checker's type does not record,
-/// and return lowering reads this same function rather than the emitted
-/// text (glb #1522).
-///
-/// The per-item walk below is the checker's own: each item goes to
-/// [`expr_contains_await`], which is `body_has_promise_await`. So this is not a
-/// third answer to "does this await", it is the checker's answer asked once per
-/// item (glb #1516).
+/// The expression itself awaits this wrapper so every consumer sees the
+/// checked `Result` value, not an implementation-detail promise.
 pub(super) fn collect_block_is_async(items: &[TypedItem]) -> bool {
     items.iter().any(|item| match &item.kind {
         ItemKind::Expr(e) | ItemKind::Assign { value: e, .. } => expr_contains_await(e),

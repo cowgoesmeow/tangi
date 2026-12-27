@@ -1,0 +1,36 @@
+---
+source: crates/floe-core/tests/collect_boundaries.rs
+expression: emitted.code
+---
+export function sync(next: (_p0: number) => { ok: true; value: number } | { ok: false; error: string }) {
+  return (() => {
+    const $errors: Array<any> = [];
+    const $collected0 = next(1); if (!$collected0.ok) $errors.push($collected0.error);
+    const x = $collected0.ok ? $collected0.value : undefined as any;
+    const $collected1 = next(2); if (!$collected1.ok) $errors.push($collected1.error);
+    if ($errors.length) return { ok: false as const, error: $errors };
+    return { ok: true as const, value: $collected1.ok ? $collected1.value : undefined as never };
+  })();
+}
+
+export async function asynchronous(next: (_p0: number) => Promise<{ ok: true; value: number } | { ok: false; error: string }>) {
+  return (await (async () => {
+    const $errors: Array<any> = [];
+    const $collected0 = ((await next(1))); if (!$collected0.ok) $errors.push($collected0.error);
+    const x = $collected0.ok ? $collected0.value : undefined as any;
+    const $collected1 = ((await next(2))); if (!$collected1.ok) $errors.push($collected1.error);
+    if ($errors.length) return { ok: false as const, error: $errors };
+    return { ok: true as const, value: $collected1.ok ? $collected1.value : undefined as never };
+  })());
+}
+
+export function successOnly(next: () => { ok: true; value: string } | { ok: false; error: string }, effect: (_p0: string) => number) {
+  return (() => {
+    const $errors: Array<any> = [];
+    const $collected0 = next(); if (!$collected0.ok) $errors.push($collected0.error);
+    const x = $collected0.ok ? $collected0.value : undefined as any;
+    
+    if ($errors.length) return { ok: false as const, error: $errors };
+    return { ok: true as const, value: ((true) ? effect(x) : 0) };
+  })();
+}

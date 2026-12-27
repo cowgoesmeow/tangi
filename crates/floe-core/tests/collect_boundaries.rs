@@ -8,6 +8,7 @@ fn run(source: &str, driver: &str) {
     let typed = checker::lower_to_typed(program, &types, &invalid, &shadowed, &Default::default());
     let emitted = Codegen::new().preview_lowering(&typed);
     assert!(emitted.diagnostics.is_empty(), "{:?}", emitted.diagnostics);
+    insta::assert_snapshot!(std::thread::current().name().expect("test name"), emitted.code);
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("collect.ts");
     std::fs::write(&path, format!("{}\n{driver}", emitted.code)).unwrap();
@@ -43,5 +44,46 @@ for (const ok of [true, false]) {
   const value = await unwrap(next);
   if (value.ok !== ok || (ok ? value.value !== 7 : value.error.join() !== 'bad') || calls !== 4) throw Error('collect unwrap');
 }
+"#);
+}
+
+#[test]
+fn fallible_collect_tail_preserves_errors_and_success_only_work() {
+    run(r#"
+export fn sync(next: (number) -> Result<number, string>) {
+    collect {
+        const x = next(1)?
+        next(2)?
+    }
+}
+export async fn asynchronous(next: (number) -> Promise<Result<number, string>>) {
+    collect {
+        const x = (next(1) |> Promise.await)?
+        (next(2) |> Promise.await)?
+    }
+}
+export fn successOnly(next: () -> Result<string, string>, effect: (string) -> number) {
+    collect {
+        const x = next()?
+        if true { effect(x) } else { 0 }
+    }
+}
+"#, r#"
+for (const firstOk of [true, false]) for (const secondOk of [true, false]) {
+  for (const fn of [sync, asynchronous]) {
+    const calls = [];
+    const value = await fn(n => {
+      calls.push(n);
+      return (n === 1 ? firstOk : secondOk) ? {ok:true,value:n*10} : {ok:false,error:String(n)};
+    });
+    const errors = [!firstOk && '1', !secondOk && '2'].filter(Boolean);
+    if (calls.join() !== '1,2' || value.ok !== !errors.length ||
+        (value.ok ? value.value !== 20 : value.error.join() !== errors.join())) throw Error('fallible tail');
+  }
+}
+let effects = 0;
+const failed = successOnly(() => ({ok:false,error:'bad'}), () => { effects++; throw Error('dependent work ran'); });
+const passed = successOnly(() => ({ok:true,value:'yes'}), x => { effects++; return x.length; });
+if (failed.ok || failed.error.join() !== 'bad' || !passed.ok || passed.value !== 3 || effects !== 1) throw Error('success-only work');
 "#);
 }
