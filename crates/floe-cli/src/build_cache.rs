@@ -786,7 +786,8 @@ mod tests {
     #[test]
     fn repeat_cache_rejects_source_output_and_resolution_changes() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
+        let canonical_root = dir.path().canonicalize().unwrap();
+        let root = canonical_root.as_path();
         fs::write(root.join("package.json"), "{}").unwrap();
         let project = project(root);
         let path = root.join("value.fl");

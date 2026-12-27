@@ -123,6 +123,21 @@ struct Worker {
 }
 
 impl Worker {
+    fn write_response(&mut self, stream: &mut impl Write, result: &CompiledFile) -> Result<()> {
+        // Reuse ordinary responses, but do not retain a source-sized peak from
+        // an unusually large module across client revisions.
+        const MAX_RETAINED_RESPONSE: usize = 64 * 1024;
+        let mut response = std::mem::take(&mut self.response);
+        response.clear();
+        serde_json::to_writer(&mut response, result)?;
+        response.push(b'\n');
+        stream.write_all(&response)?;
+        if response.capacity() <= MAX_RETAINED_RESPONSE {
+            self.response = response;
+        }
+        Ok(())
+    }
+
     fn handle(&mut self, stream: TcpStream, secret: &str, cwd: &Path) -> Result<()> {
         let mut stream = channel(stream)?;
         let (token, proof) = secret.as_bytes().split_at(32);
@@ -193,12 +208,7 @@ impl Worker {
                     has_jsx: false,
                 }
             };
-            // Keep the transport buffer across modules and client revisions.
-            // A warm check should not allocate another source-sized JSON buffer.
-            self.response.clear();
-            serde_json::to_writer(&mut self.response, &result)?;
-            self.response.push(b'\n');
-            stream.get_mut().write_all(&self.response)?;
+            self.write_response(stream.get_mut(), &result)?;
         }
     }
 }
@@ -229,6 +239,41 @@ pub(super) fn serve() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worker_discards_large_response_then_reuses_small_response() {
+        let mut worker = Worker::default();
+        let mut result = CompiledFile {
+            source_path: PathBuf::from("main.fl"),
+            source: "x".repeat(128 * 1024),
+            dependencies: Default::default(),
+            code: String::new(),
+            diagnostics: Vec::new(),
+            has_jsx: false,
+        };
+        let mut output = Vec::new();
+        worker.write_response(&mut output, &result).unwrap();
+        let decoded: CompiledFile = serde_json::from_slice(&output).unwrap();
+        assert_eq!(decoded.source, result.source);
+        assert_eq!(output.last(), Some(&b'\n'));
+        assert_eq!(worker.response.capacity(), 0);
+
+        result.source = "export fn value(): number { 1 }\n".to_owned();
+        output.clear();
+        worker.write_response(&mut output, &result).unwrap();
+        let decoded: CompiledFile = serde_json::from_slice(&output).unwrap();
+        assert_eq!(decoded.source, result.source);
+        assert_eq!(output.last(), Some(&b'\n'));
+        let buffer = worker.response.as_ptr();
+        let capacity = worker.response.capacity();
+        assert!(capacity > 0 && capacity <= 64 * 1024);
+        output.clear();
+        worker.write_response(&mut output, &result).unwrap();
+        assert_eq!(worker.response.as_ptr(), buffer);
+        assert_eq!(worker.response.capacity(), capacity);
+        let decoded: CompiledFile = serde_json::from_slice(&output).unwrap();
+        assert_eq!(decoded.source, result.source);
+    }
 
     #[test]
     #[ignore = "small-input cold/warm profiling; run explicitly with --nocapture"]
