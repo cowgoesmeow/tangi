@@ -1306,6 +1306,26 @@ fn fallible_collection_ergonomics_reject_incompatible_payloads() {
 }
 
 #[test]
+fn collection_equality_checks_contents_and_array_length() {
+    strict_run(
+        r#"
+export fn sameMap(a: Map<string, Array<number>>, b: Map<string, Array<number>>): boolean { a == b }
+export fn sameSet(a: Set<number>, b: Set<number>): boolean { a == b }
+export fn sameArray(a: Array<number>, b: Array<number>): boolean { a == b }
+"#,
+        r#"
+const a = new Map([["a", [1]], ["b", [2]]]);
+assert(sameMap(a, new Map([["b", [2]], ["a", [1]]])));
+assert(!sameMap(a, new Map([["a", [1]], ["b", [3]]])));
+assert(!sameMap(a, new Map([["a", [1]], ["c", [2]]])));
+assert(!sameSet(new Set([1]), new Set([2])));
+assert(sameSet(new Set([1, 2]), new Set([2, 1])));
+assert(!sameArray([], new Array<number>(1)));
+"#,
+    );
+}
+
+#[test]
 fn fallible_collection_ergonomics_partial_and_sparse_traversal() {
     strict_run(
         r#"

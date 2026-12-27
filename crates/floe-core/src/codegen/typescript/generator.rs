@@ -757,6 +757,21 @@ fn deep_equal_doc() -> Document {
 function {DEEP_EQUAL_FN}(a: unknown, b: unknown, shape?: __FloeEqShape): boolean {{
   if (a == null || b == null) return a === b || (shape?.optional === true && a == null && b == null);
   if (typeof a !== "object" || typeof b !== "object") return a === b;
+  if (Array.isArray(a) || Array.isArray(b)) {{
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  }}
+  if (a instanceof globalThis.Map || b instanceof globalThis.Map) {{
+    if (!(a instanceof globalThis.Map && b instanceof globalThis.Map) || a.size !== b.size) return false;
+    for (const [key, value] of a) {{
+      if (!b.has(key) || !{DEEP_EQUAL_FN}(value, b.get(key), shape?.item)) return false;
+    }}
+    return true;
+  }}
+  if (a instanceof globalThis.Set || b instanceof globalThis.Set) {{
+    if (!(a instanceof globalThis.Set && b instanceof globalThis.Set) || a.size !== b.size) return false;
+    for (const value of a) if (!b.has(value)) return false;
+    return true;
+  }}
   const keys = Object.keys(a);
   if (keys.length !== Object.keys(b).length) return false;
   return keys.every(k => Object.prototype.hasOwnProperty.call(b, k) &&
