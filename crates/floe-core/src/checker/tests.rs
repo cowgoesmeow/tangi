@@ -7965,9 +7965,9 @@ fn _lookup(users: Array<User>, pending: Promise<boolean>): Option<User> {{
     }
     let diags = check(r#"
 type User = { active: boolean }
-fn _nested(_f: () -> boolean): boolean { true }
+fn _nested(_f: () -> Promise<boolean>): boolean { true }
 fn _lookup(users: Array<User>, pending: Promise<boolean>): Option<User> {
-    users |> Array.find(.active && _nested(() => pending |> await))
+    users |> Array.find(.active && _nested(() => Promise.resolve(pending |> await)))
 }
 "#);
     assert!(diags.is_empty(), "nested async callback owns its await: {diags:?}");

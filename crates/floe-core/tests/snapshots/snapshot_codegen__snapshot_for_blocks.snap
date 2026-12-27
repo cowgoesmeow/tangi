@@ -15,10 +15,10 @@ function User__greet(self: User, greeting: string): string {
 }
 
 function Array_User__adults(self: Array<User>): Array<User> {
-  return self.filter((_x) => _x.age >= 18);
+  return self.filter(($projection0) => $projection0.age >= 18);
 }
 
-const _filtered = [{ name: "Ryan", age: 25, active: true }].filter((_x) => _x.active);
+const _filtered = [{ name: "Ryan", age: 25, active: true }].filter(($projection1) => $projection1.active);
 
 const _arrLen = [1, 2, 3].length;
 

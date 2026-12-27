@@ -116,6 +116,11 @@ export fn captures(_x: User): Array<boolean> {
 export fn capturesEquality(_x: User): Array<boolean> {
     [User { id: 1, active: false }] |> Array.map(.id == _x.id)
 }
+fn _nested(_f: () -> Promise<boolean>): boolean { true }
+export fn nestedAwait(pending: Promise<boolean>): Array<boolean> {
+    [User { id: 1, active: true }]
+        |> Array.map(.active && _nested(() => Promise.resolve(pending |> await)))
+}
 "#,
         r#"
 const rhs = () => { throw Error("RHS evaluated"); };
@@ -124,6 +129,7 @@ equal(skippedOr(rhs), [true]);
 equal(arithmetic(), [5]);
 equal(captures({ id: 2, active: true }), [false]);
 equal(capturesEquality({ id: 2, active: true }), [false]);
+equal(nestedAwait(Promise.resolve(true)), [true]);
 for (const evaluate of [evaluatedAnd, evaluatedOr]) {
     let caught = false;
     try { evaluate(rhs); } catch { caught = true; }
