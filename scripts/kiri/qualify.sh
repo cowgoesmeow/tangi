@@ -8,8 +8,12 @@ runner=()
 case $platform in
   linux-x64) installer=(mise);;
   linux-arm64)
-    installer=(qemu-aarch64 /tools/mise)
-    runner=(qemu-aarch64 -L /usr/aarch64-linux-gnu);;
+    if [[ $(uname -m) == aarch64 ]]; then
+      installer=(mise)
+    else
+      installer=(qemu-aarch64 /tools/mise)
+      runner=(qemu-aarch64 -L /usr/aarch64-linux-gnu)
+    fi;;
   windows-x64)
     export WINEPREFIX="$HOME/wine" XDG_RUNTIME_DIR="$HOME"
     runner=(/usr/lib/wine/wine64)
@@ -42,6 +46,19 @@ compile_version() {
   for stem in index sample; do
     for suffix in js js.map d.ts; do test -s "$output/$stem.$suffix"; done
   done
+  if [[ $output == upgrade/dist ]]; then
+    cp -R "$output" saved
+    echo 'export const rejected: number = "wrong"' > "source files/rejected.fl"
+    if "${cli[@]}" build "source files" --emit js --out-dir "$output" >failure.log 2>&1; then
+      echo 'Invalid source replaced the staged release' >&2
+      exit 1
+    fi
+    grep -q 'rejected.fl' failure.log
+    diff -r saved "$output"
+    rm "source files/rejected.fl"
+    "${cli[@]}" build "source files" --emit js --out-dir "$output"
+    diff -r saved "$output"
+  fi
 }
 mv src "source files"
 install_version "$4" "$previous"
