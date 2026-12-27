@@ -314,8 +314,16 @@ impl<'a> Plan<'a> {
         for (index, arg) in args.iter().enumerate() {
             if self.pipe_results.contains(&arg.id) {
                 let start = self.source.len();
-                write!(self.source, "$result{},", arg.id.0).ok()?;
+                if !generic {
+                    self.bound_arguments.push((self.calls.len(), index, start));
+                    self.source.push_str("    (");
+                }
+                write!(self.source, "$result{}", arg.id.0).ok()?;
+                if !generic {
+                    self.source.push(')');
+                }
                 self.regions.push((start..self.source.len(), arg.span));
+                self.source.push(',');
                 continue;
             }
             // Mapping an unconstrained T through $Present leaves a conditional type,
@@ -844,6 +852,37 @@ impl<'a> Plan<'a> {
         }
     }
 
+    fn missing_undefined_field(
+        &self,
+        snapshot: &crate::interop::native::Snapshot<'_>,
+        span: Span,
+    ) -> Option<String> {
+        for call in &self.calls {
+            for (index, arg) in call.args.iter().enumerate() {
+                if arg.span != span && call.span != span {
+                    continue;
+                }
+                let ExprKind::Object(values) = &arg.kind else {
+                    continue;
+                };
+                let (params, _) = snapshot
+                    .project_signature(call.end, call.args.iter(), Some(index))
+                    .ok()?;
+                let TsType::Object(fields) = &params.get(index)?.ty else {
+                    continue;
+                };
+                if let Some(field) = fields.iter().find(|field| {
+                    !field.optional
+                        && matches!(field.ty, TsType::Undefined)
+                        && !values.iter().any(|(name, _)| name == &field.name)
+                }) {
+                    return Some(field.name.clone());
+                }
+            }
+        }
+        None
+    }
+
     fn origin(&self, byte: usize) -> Option<Span> {
         self.regions
             .iter()
@@ -895,6 +934,11 @@ impl<'a> Plan<'a> {
             }
             (ExprKind::Array(values), TsType::Array(element)) => {
                 for value in values {
+                    self.optional_none_fields(value, element, source, omissions);
+                }
+            }
+            (ExprKind::Array(values) | ExprKind::Tuple(values), TsType::Tuple(elements)) => {
+                for (value, element) in values.iter().zip(elements) {
                     self.optional_none_fields(value, element, source, omissions);
                 }
             }
@@ -1029,6 +1073,13 @@ impl<'a> Plan<'a> {
             let span = self.origin(problem.start).unwrap_or(fallback);
             let message = if matches!(problem.code, 2580 | 2591) {
                 problem.message.replace("npm i --save-dev", "bun add --dev")
+            } else if matches!(problem.code, 2345 | 2379 | 2741)
+                && let Some(field) = self.missing_undefined_field(&snapshot, span)
+            {
+                format!(
+                    "{} Use a typed TypeScript wrapper to supply `{field}: undefined`.",
+                    problem.message
+                )
             } else {
                 problem.message
             };

@@ -1501,7 +1501,25 @@ impl Checker {
                         }
                     };
                     if is_placeholder {
-                        arg_types[i] = piped_ty.clone();
+                        // TS may instantiate a const-generic hole as a tuple
+                        // while another occurrence accepts an ordinary array.
+                        // Keep the tuple context for its positions, but check
+                        // homogeneous contents against each array slot.
+                        arg_types[i] = match (&piped_ty, &argument_context) {
+                            (Type::Tuple(elements), Type::Function { params, .. })
+                                if args.iter().filter(|arg| is_hole(arg)).count() > 1 =>
+                            {
+                                match params.get(i) {
+                                    Some(Type::Array(element))
+                                        if elements.iter().all(|part| part == element.as_ref()) =>
+                                    {
+                                        Type::Array(element.clone())
+                                    }
+                                    _ => piped_ty.clone(),
+                                }
+                            }
+                            _ => piped_ty.clone(),
+                        };
                     }
                 }
             } else {
@@ -5346,6 +5364,24 @@ impl Checker {
             ));
         }
 
+        // Only suggest unwrapping if the payload itself fits the destination.
+        if !expected.is_option() && !expected.is_result()
+            && let Some(inner) = found.option_inner().or_else(|| found.result_ok())
+            && !inner.is_undetermined()
+            && !expected.is_undetermined()
+            && self.types_compatible(expected, inner)
+        {
+            let hint = if found.is_option() {
+                "match `Some` and `None` or supply a fallback with `Option.unwrapOr`"
+            } else {
+                "match `Ok` and `Err` or supply a fallback with `Result.unwrapOr`"
+            };
+            return Some((
+                format!("expected `{expected}`, found `{found}` — {hint}"),
+                format!("expected `{expected}`, found `{found}`"),
+            ));
+        }
+
         // Bare `T` supplied where `Option<T>` expected: TS users coming from
         // `T | undefined` subtyping hit this constantly; point them at the
         // constructors instead of a bare `expected X, found Y`.
@@ -5410,7 +5446,11 @@ impl Checker {
                     None if !exp_ty.is_settable()
                         && !exp_ty.is_option()
                         && !crate::interop::is_implicit_object_method(name) => {
-                        Some(format!("`{name}` is missing"))
+                        if matches!(exp_ty, Type::Undefined) {
+                            Some(format!("`{name}` is missing — use a typed TypeScript wrapper to supply the required `undefined` field"))
+                        } else {
+                            Some(format!("`{name}` is missing (expected `{exp_ty}`)"))
+                        }
                     }
                     _ => None,
                 })

@@ -1297,6 +1297,17 @@ fn _useNext(next: Next): () {
 }
 
 #[test]
+fn payload_guidance_requires_a_compatible_inner_type() {
+    for (wrapper, helper) in [("Option<number>", "Option.unwrapOr"), ("Result<number, string>", "Result.unwrapOr")] {
+        let errors = check(&format!("export fn value(x: {wrapper}): number {{ x }}"));
+        assert!(has_error_containing(&errors, helper), "{errors:?}");
+        let unrelated = check(&format!("export fn value(x: {wrapper}): boolean {{ x }}"));
+        assert!(has_error_containing(&unrelated, "expected return type `boolean`"), "{unrelated:?}");
+        assert!(!has_error_containing(&unrelated, helper), "{unrelated:?}");
+    }
+}
+
+#[test]
 fn promise_return_contracts_preserve_forwarding_and_payload_checks() {
     let diagnostics = check(r#"
 export fn forward(value: Promise<number>): Promise<number> { value }

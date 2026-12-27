@@ -669,6 +669,17 @@ impl Snapshot<'_> {
         end: usize,
         args: impl Iterator<Item = &'a crate::parser::ast::Expr>,
     ) -> Result<(Vec<crate::interop::FunctionParam>, ForeignType<'_>), String> {
+        self.project_signature(end, args, None)
+    }
+
+    // Ordinarily object projection visits only supplied keys. For a rejected
+    // object we also need the formal fields that the caller omitted.
+    pub(crate) fn project_signature<'a>(
+        &self,
+        end: usize,
+        args: impl Iterator<Item = &'a crate::parser::ast::Expr>,
+        rejected_object: Option<usize>,
+    ) -> Result<(Vec<crate::interop::FunctionParam>, ForeignType<'_>), String> {
         let data = self
             .session
             .snapshot_data(self.id)
@@ -716,6 +727,13 @@ impl Snapshot<'_> {
             let formal = self.symbol_type(&symbol["reference"])?;
             let (mut optional, rest) = self.parameter_modifiers(symbol)?.unwrap_or_default();
             optional |= rest;
+            if rejected_object == Some(params.len()) {
+                params.push(crate::interop::FunctionParam {
+                    optional,
+                    ty: formal.project()?,
+                });
+                continue;
+            }
             let result_error = if formal.flags == 134_217_728 {
                 let argument_location = self
                     .session
