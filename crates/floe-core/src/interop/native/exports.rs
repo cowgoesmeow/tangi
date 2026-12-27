@@ -452,7 +452,6 @@ mod tests {
     use super::*;
     use crate::interop::native::Project;
 
-
     #[test]
     fn exports_reject_open_tuples_including_nested_map_arguments() {
         let dir = tempfile::tempdir().unwrap();

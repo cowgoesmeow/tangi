@@ -854,7 +854,8 @@ fn cmd_check(project: &Project, mut inputs: Option<&mut watch::Inputs>, cache: b
         let diagnostics = if let Some(inputs) = &mut inputs {
             match compiler.analyse_path(file, &source) {
                 Ok(pass) => {
-                    let dependencies = watch::Dependencies::discover(pass.dep_paths.iter().cloned());
+                    let dependencies =
+                        watch::Dependencies::discover(pass.dep_paths.iter().cloned());
                     inputs.observe_dependencies(&dependencies)?;
                     if !pass
                         .analysed

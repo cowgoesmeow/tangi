@@ -312,7 +312,9 @@ impl<'a> Plan<'a> {
             let mut needs_present = false;
             let mut opaque = false;
             crate::walk::walk_expr(arg, &mut |e| match &e.kind {
-                ExprKind::Identifier(name) if name != crate::type_layout::VARIANT_NONE => needs_present = true,
+                ExprKind::Identifier(name) if name != crate::type_layout::VARIANT_NONE => {
+                    needs_present = true
+                }
                 ExprKind::Call { .. } | ExprKind::Arrow { .. } => opaque = true,
                 _ => {}
             });
@@ -337,9 +339,11 @@ impl<'a> Plan<'a> {
             )?;
             crate::walk::walk_expr(arg, &mut |expr| {
                 if matches!(&expr.kind, ExprKind::Identifier(name) if name == crate::type_layout::VARIANT_NONE)
-                    && let Some((range, _)) = self.regions[region_start..].iter().find(|(range, span)| {
-                        *span == expr.span && self.source.get(range.clone()) == Some("undefined")
-                    })
+                    && let Some((range, _)) =
+                        self.regions[region_start..].iter().find(|(range, span)| {
+                            *span == expr.span
+                                && self.source.get(range.clone()) == Some("undefined")
+                        })
                 {
                     for (origin, span) in &self.regions[region_start..] {
                         if *span == expr.span {
@@ -802,7 +806,11 @@ impl<'a> Plan<'a> {
 
     fn rejected_none(&self, code: u32, start: usize) -> Option<usize> {
         matches!(code, 2322 | 2345 | 2769)
-            .then(|| self.none_arguments.iter().find(|(origin, _)| *origin == start))
+            .then(|| {
+                self.none_arguments
+                    .iter()
+                    .find(|(origin, _)| *origin == start)
+            })
             .flatten()
             .map(|(_, offset)| *offset)
     }
@@ -853,9 +861,10 @@ impl<'a> Plan<'a> {
         for _ in 0..self.none_arguments.len() {
             let source = adjusted.as_deref().unwrap_or(&self.source);
             let progress = problems.iter().any(|problem| {
-                self.rejected_none(problem.code, problem.start).is_some_and(|offset| {
-                    source.get(offset..offset + "undefined".len()) == Some("undefined")
-                })
+                self.rejected_none(problem.code, problem.start)
+                    .is_some_and(|offset| {
+                        source.get(offset..offset + "undefined".len()) == Some("undefined")
+                    })
             });
             if !progress {
                 break;

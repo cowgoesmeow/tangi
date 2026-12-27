@@ -428,7 +428,7 @@ fn prepare_suite(
     }
     // Warm artifact hits need no compiler, ambient setup or native sessions.
     let compiler = state.compiler(&root, environment);
-    let compiled = compile(file, parsed.0, parsed.1, &compiler, inputs.as_deref_mut());
+    let compiled = compile(file, parsed.0, parsed.1, &compiler, inputs);
     state.compilers.insert(root.clone(), compiler);
     let Some((compiled, dependencies)) = compiled? else {
         return Ok(None);
@@ -836,18 +836,21 @@ fn compile(
     if report_diagnostics(&file.to_string_lossy(), &source, &output.diagnostics) {
         return Ok(None);
     }
-    Ok(Some((CompiledFile {
-        source_path: file.to_owned(),
-        dependencies: pass.dep_paths,
-        code: output.code,
-        has_jsx: output.has_jsx,
-        diagnostics: analysed
-            .diagnostics
-            .into_iter()
-            .chain(output.diagnostics)
-            .collect(),
-        source,
-    }, dependencies)))
+    Ok(Some((
+        CompiledFile {
+            source_path: file.to_owned(),
+            dependencies: pass.dep_paths,
+            code: output.code,
+            has_jsx: output.has_jsx,
+            diagnostics: analysed
+                .diagnostics
+                .into_iter()
+                .chain(output.diagnostics)
+                .collect(),
+            source,
+        },
+        dependencies,
+    )))
 }
 
 fn execute(suite: &Suite, browser_harness: Option<&Path>) -> Execution {

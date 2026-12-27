@@ -7972,23 +7972,33 @@ fn dot_shorthand_rejects_await_only_in_its_own_callback() {
         "pending |> Promise.await",
         "Promise.await(pending)",
     ] {
-        let source = format!(r#"
+        let source = format!(
+            r#"
 type User = {{ active: boolean }}
 fn _lookup(users: Array<User>, pending: Promise<boolean>): Option<User> {{
     users |> Array.find(.active && ({awaited}))
 }}
-"#);
+"#
+        );
         let diags = check(&source);
-        assert!(has_error_containing(&diags, "synchronous shorthand callback"), "{awaited}: {diags:?}");
+        assert!(
+            has_error_containing(&diags, "synchronous shorthand callback"),
+            "{awaited}: {diags:?}"
+        );
     }
-    let diags = check(r#"
+    let diags = check(
+        r#"
 type User = { active: boolean }
 fn _nested(_f: () -> Promise<boolean>): boolean { true }
 fn _lookup(users: Array<User>, pending: Promise<boolean>): Option<User> {
     users |> Array.find(.active && _nested(() => Promise.resolve(pending |> await)))
 }
-"#);
-    assert!(diags.is_empty(), "nested async callback owns its await: {diags:?}");
+"#,
+    );
+    assert!(
+        diags.is_empty(),
+        "nested async callback owns its await: {diags:?}"
+    );
 }
 
 #[test]
@@ -8024,9 +8034,15 @@ fn _numeric(users: Array<User>, f: (User) -> number): Array<number> { users |> A
         "fn lookup(id: Option<number>): Option<Array<number>> { Some(_numeric(users, .id + id?)) }",
     ] {
         let diags = check(&format!("{prefix}\n{expression}"));
-        assert!(diags.iter().any(|d| d.severity == Severity::Error), "{expression} must be rejected: {diags:?}");
+        assert!(
+            diags.iter().any(|d| d.severity == Severity::Error),
+            "{expression} must be rejected: {diags:?}"
+        );
         if expression.contains("id?") {
-            assert!(has_error_containing(&diags, "`?` operator requires"), "{diags:?}");
+            assert!(
+                has_error_containing(&diags, "`?` operator requires"),
+                "{diags:?}"
+            );
         }
     }
 }

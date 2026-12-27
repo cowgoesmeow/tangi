@@ -1495,7 +1495,7 @@ impl FloeLsp {
                 // Other modules expose only their top-level exported functions.
                 if !is_current
                     && (sym.import_source.is_some()
-                        || !doc.index.is_exported_function(sym, doc.typed_program.as_ref()))
+                        || !SymbolIndex::is_exported_function(sym, doc.typed_program.as_ref()))
                 {
                     continue;
                 }
@@ -1532,10 +1532,7 @@ impl FloeLsp {
                             start: Position::new(0, 0),
                             end: Position::new(0, 0),
                         },
-                        new_text: format!(
-                            "import {{ {} }} from \"{}\"\n",
-                            sym.name, relative_path
-                        ),
+                        new_text: format!("import {{ {} }} from \"{}\"\n", sym.name, relative_path),
                     }]);
                     // Cross-file sorts after same-file
                     item.sort_text = Some(format!("{sort_prefix}1{}", sym.name));
@@ -1694,7 +1691,11 @@ impl FloeLsp {
             if exported
                 && matches!(
                     pair[0].kind,
-                    TokenKind::Const | TokenKind::Let | TokenKind::Type | TokenKind::Trait | TokenKind::Fn
+                    TokenKind::Const
+                        | TokenKind::Let
+                        | TokenKind::Type
+                        | TokenKind::Trait
+                        | TokenKind::Fn
                 )
                 && matches!(&pair[1].kind, TokenKind::Identifier(name) if name == symbol_name)
             {

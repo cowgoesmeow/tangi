@@ -128,7 +128,10 @@ impl Revision {
         let mut importers: HashMap<&Path, Vec<&PathBuf>> = HashMap::new();
         for (file, module) in &self.modules {
             for dependency in &module.dependencies {
-                importers.entry(dependency.as_path()).or_default().push(file);
+                importers
+                    .entry(dependency.as_path())
+                    .or_default()
+                    .push(file);
             }
         }
         let mut pending: Vec<_> = affected.iter().cloned().collect();
@@ -233,7 +236,9 @@ impl Revision {
     ) {
         let file = file.canonicalize().unwrap_or_else(|_| file.to_owned());
         let dependencies = Dependencies::discover(
-            dependencies.into_iter().chain(std::iter::once(file.clone())),
+            dependencies
+                .into_iter()
+                .chain(std::iter::once(file.clone())),
         );
         self.save_dependencies(file, dependencies, output);
     }
@@ -244,10 +249,13 @@ impl Revision {
         dependencies: Dependencies,
         output: Option<floe_core::build::CompiledFile>,
     ) {
-        let Dependencies { mut paths, complete } = dependencies;
+        let Dependencies {
+            mut paths,
+            complete,
+        } = dependencies;
         paths.insert(file.clone());
         self.modules.insert(
-            file.clone(),
+            file,
             SavedModule {
                 dependencies: paths,
                 signature: None,
@@ -355,11 +363,7 @@ impl Inputs {
             .is_some_and(|saved| saved.selected_test)
     }
 
-    pub(super) fn remember_test_suite(
-        &mut self,
-        file: &Path,
-        dependencies: Dependencies,
-    ) {
+    pub(super) fn remember_test_suite(&mut self, file: &Path, dependencies: Dependencies) {
         self.remember_observed(file, dependencies, None);
         let file = file.canonicalize().unwrap_or_else(|_| file.to_owned());
         if let Some(saved) = self.revision.modules.get_mut(&file) {
@@ -648,12 +652,16 @@ mod tests {
         crate::test_runner::run(&project, Some(&mut inputs), None, 1, &options).unwrap();
         assert!(inputs.selected_test_suite(&suite));
         std::fs::write(&other, "export const value = 2\n").unwrap();
-        inputs.revision.invalidate(&BTreeSet::from([other.clone()]), false);
+        inputs
+            .revision
+            .invalidate(&BTreeSet::from([other.clone()]), false);
         assert!(inputs.selected_test_suite(&suite));
         assert!(!inputs.checked(&other));
         crate::test_runner::run(&project, Some(&mut inputs), None, 1, &options).unwrap();
         assert!(inputs.selected_test_suite(&suite));
-        inputs.revision.invalidate(&BTreeSet::from([suite.clone()]), false);
+        inputs
+            .revision
+            .invalidate(&BTreeSet::from([suite.clone()]), false);
         assert!(!inputs.selected_test_suite(&suite));
     }
 
@@ -688,14 +696,24 @@ mod tests {
             if index > 0 {
                 paths.insert(PathBuf::from(format!("module-{}.fl", index - 1)));
             }
-            revision.save_dependencies(file, Dependencies { paths, complete: true }, None);
+            revision.save_dependencies(
+                file,
+                Dependencies {
+                    paths,
+                    complete: true,
+                },
+                None,
+            );
         }
         let leaf = BTreeSet::from([PathBuf::from("module-0.fl")]);
         let started = std::time::Instant::now();
         for _ in 0..100 {
             assert_eq!(revision.affected(leaf.iter().cloned()).len(), 128);
         }
-        eprintln!("128-module chain, 100 invalidations: {:?}", started.elapsed());
+        eprintln!(
+            "128-module chain, 100 invalidations: {:?}",
+            started.elapsed()
+        );
         revision.invalidate(&leaf, false);
         assert!(revision.modules.is_empty());
     }

@@ -476,10 +476,8 @@ pub(super) fn plan_probe(
                         lines.push(format!(
                             "export const __probe_{field}_{inlined_id} = _tmp_{inlined_id}.{field};"
                         ));
-                        export_origins.insert(
-                            format!("__probe_{field}_{inlined_id}"),
-                            decl.value.span,
-                        );
+                        export_origins
+                            .insert(format!("__probe_{field}_{inlined_id}"), decl.value.span);
                     }
                 } else {
                     let binding_name = decl.binding.binding_name();
@@ -686,10 +684,8 @@ pub(super) fn plan_probe(
                     f.field, call.index, f.field,
                 ));
                 if let Some(span) = import_origins.get(call.callee.split('.').next().unwrap()) {
-                    export_origins.insert(
-                        format!("__probe_{}_r{}_{i}", f.field, call.index),
-                        *span,
-                    );
+                    export_origins
+                        .insert(format!("__probe_{}_r{}_{i}", f.field, call.index), *span);
                 }
             }
         } else {
@@ -1084,10 +1080,7 @@ pub(super) fn plan_probe(
                 probe.component, probe.prop, probe.component, probe.prop,
             ));
             if let Some(span) = import_origins.get(probe.component.split('.').next().unwrap()) {
-                export_origins.insert(
-                    format!("__jsx_{}_{}", probe.component, probe.prop),
-                    *span,
-                );
+                export_origins.insert(format!("__jsx_{}_{}", probe.component, probe.prop), *span);
             }
         }
     }

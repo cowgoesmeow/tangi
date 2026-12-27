@@ -107,7 +107,8 @@ fn rest_calls_use_their_own_signature_in_both_orders() {
         } else {
             "sum"
         };
-        let source = format!("import trusted {{ {name} }} from \"./sdk\"\nexport const bad = {call}\n");
+        let source =
+            format!("import trusted {{ {name} }} from \"./sdk\"\nexport const bad = {call}\n");
         assert!(
             !check(dir.path(), &source).diagnostics.is_empty(),
             "{source}"
@@ -1024,7 +1025,6 @@ fn second() { rest((value) => value) }
     );
 }
 
-
 #[test]
 fn guarded_bindings_and_nested_nullable_calls_keep_boundary_contracts() {
     let dir = tempfile::tempdir().unwrap();
@@ -1034,150 +1034,268 @@ fn guarded_bindings_and_nested_nullable_calls_keep_boundary_contracts() {
     ).unwrap();
     let package = dir.path().join("node_modules/sdk");
     fs::create_dir_all(&package).unwrap();
-    fs::write(package.join("package.json"), r#"{"name":"sdk","types":"index.d.ts"}"#).unwrap();
+    fs::write(
+        package.join("package.json"),
+        r#"{"name":"sdk","types":"index.d.ts"}"#,
+    )
+    .unwrap();
     fs::write(
         package.join("index.d.ts"),
         r#"export function read(): number;
 export function consume(value: { ok: true; value: number } | { ok: false; error: Error }): boolean;
 export function nullable(value: string | null): string | null;
 export function lengthOf(value: string | null): number;"#,
-    ).unwrap();
+    )
+    .unwrap();
     for annotation in ["", ": Result<number, Error>"] {
-        let source = format!(r#"import {{ read }} from "sdk"
+        let source = format!(
+            r#"import {{ read }} from "sdk"
 import trusted {{ consume }} from "sdk"
 export fn run(): boolean {{
     const value{annotation} = read()
     consume(value)
-}}"#);
+}}"#
+        );
         let analysed = check(dir.path(), &source);
-        assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+        assert!(
+            analysed.diagnostics.is_empty(),
+            "{:?}",
+            analysed.diagnostics
+        );
         let bad = check(dir.path(), &source.replace("consume(value)", "consume(1)"));
-        assert!(!bad.diagnostics.is_empty(), "raw numbers cannot satisfy Result");
+        assert!(
+            !bad.diagnostics.is_empty(),
+            "raw numbers cannot satisfy Result"
+        );
     }
     for body in [
         "lengthOf(nullable(None))",
         "const value = nullable(None)\n lengthOf(value)",
     ] {
-        let source = format!(r#"import trusted {{ nullable, lengthOf }} from "sdk"
-export fn run(): number {{ {body} }}"#);
+        let source = format!(
+            r#"import trusted {{ nullable, lengthOf }} from "sdk"
+export fn run(): number {{ {body} }}"#
+        );
         let analysed = check(dir.path(), &source);
-        assert!(analysed.diagnostics.is_empty(), "{body}: {:?}", analysed.diagnostics);
-        let bad = check(dir.path(), &source.replace("nullable(None)", "nullable(123)"));
-        assert!(!bad.diagnostics.is_empty(), "invalid nested input must fail");
-        fs::write(package.join("index.d.ts"), r#"export function nullable(value: string | null): string | null;
-export function lengthOf(value: string): number;"#).unwrap();
+        assert!(
+            analysed.diagnostics.is_empty(),
+            "{body}: {:?}",
+            analysed.diagnostics
+        );
+        let bad = check(
+            dir.path(),
+            &source.replace("nullable(None)", "nullable(123)"),
+        );
+        assert!(
+            !bad.diagnostics.is_empty(),
+            "invalid nested input must fail"
+        );
+        fs::write(
+            package.join("index.d.ts"),
+            r#"export function nullable(value: string | null): string | null;
+export function lengthOf(value: string): number;"#,
+        )
+        .unwrap();
         let strict = check(dir.path(), &source);
-        assert!(!strict.diagnostics.is_empty(), "nullable return cannot satisfy string");
-        fs::write(package.join("index.d.ts"), r#"export function nullable(value: string | null): string | null;
-export function lengthOf(value: string | null): number;"#).unwrap();
+        assert!(
+            !strict.diagnostics.is_empty(),
+            "nullable return cannot satisfy string"
+        );
+        fs::write(
+            package.join("index.d.ts"),
+            r#"export function nullable(value: string | null): string | null;
+export function lengthOf(value: string | null): number;"#,
+        )
+        .unwrap();
     }
 }
 
 #[test]
 fn nested_nullable_calls_preserve_overloads_and_strict_jsx() {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("tsconfig.json"),
-        r#"{"compilerOptions":{"strict":true,"jsx":"preserve","types":[]}}"#).unwrap();
-    fs::write(dir.path().join("sdk.ts"), r#"
+    fs::write(
+        dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"jsx":"preserve","types":[]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("sdk.ts"),
+        r#"
 declare global { namespace JSX { interface ElementChildrenAttribute { children: {}; } } }
 export function read(): string | null { return null; }
 export function pick(value: string): number;
 export function pick(value: string | null): boolean;
 export function pick(value: string | null): number | boolean { return true; }
 export function Panel(props: { title: string; children?: string }) { return null; }
-"#).unwrap();
+"#,
+    )
+    .unwrap();
     let source = r#"import trusted { read, pick } from "./sdk"
 export fn run(): boolean { pick(read()) }"#;
     let good = check(dir.path(), source);
     assert!(good.diagnostics.is_empty(), "{:?}", good.diagnostics);
-    let bad = check(dir.path(), &source.replace("run(): boolean", "run(): number"));
-    assert!(!bad.diagnostics.is_empty(), "nullable overload returns boolean");
+    let bad = check(
+        dir.path(),
+        &source.replace("run(): boolean", "run(): number"),
+    );
+    assert!(
+        !bad.diagnostics.is_empty(),
+        "nullable overload returns boolean"
+    );
     for element in [
         "<Panel title={None} />",
         "<Panel title={read()} />",
         "<Panel title=\"ok\">{read()}</Panel>",
     ] {
-        let source = format!(r#"import trusted {{ Panel, read }} from "./sdk"
-fn run() {{ {element} }}"#);
+        let source = format!(
+            r#"import trusted {{ Panel, read }} from "./sdk"
+fn run() {{ {element} }}"#
+        );
         let result = resolve(dir.path(), &source);
-        assert!(result.diagnostics.iter().any(|d| d.code.as_deref() == Some("TS2322")),
-            "{element}: {:?}", result.diagnostics);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.code.as_deref() == Some("TS2322")),
+            "{element}: {:?}",
+            result.diagnostics
+        );
     }
 }
 
 #[test]
 fn nested_none_prefers_undefined_overloads_before_null_adaptation() {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("tsconfig.json"),
-        r#"{"compilerOptions":{"strict":true,"types":[]}}"#).unwrap();
-    fs::write(dir.path().join("sdk.d.ts"), r#"
+    fs::write(
+        dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"types":[]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("sdk.d.ts"),
+        r#"
 export function pick(value: string): number;
 export function pick(value: string | undefined): boolean;
 export function nullOnly(value: string): number;
 export function nullOnly(value: string | null): boolean;
 export function expectBoolean(value: boolean): boolean;
 export function textOnly(value: string): boolean;
-"#).unwrap();
+"#,
+    )
+    .unwrap();
     for call in ["pick(None)", "nullOnly(None)"] {
         let name = call.split('(').next().unwrap();
-        let source = format!(r#"import trusted {{ {name}, expectBoolean }} from "./sdk"
-export fn run(): boolean {{ expectBoolean({call}) }}"#);
+        let source = format!(
+            r#"import trusted {{ {name}, expectBoolean }} from "./sdk"
+export fn run(): boolean {{ expectBoolean({call}) }}"#
+        );
         let analysed = check(dir.path(), &source);
-        assert!(analysed.diagnostics.is_empty(), "{call}: {:?}", analysed.diagnostics);
-        let bad = check(dir.path(), &source.replace("run(): boolean", "run(): number"));
-        assert!(!bad.diagnostics.is_empty(), "selected overload must remain boolean");
+        assert!(
+            analysed.diagnostics.is_empty(),
+            "{call}: {:?}",
+            analysed.diagnostics
+        );
+        let bad = check(
+            dir.path(),
+            &source.replace("run(): boolean", "run(): number"),
+        );
+        assert!(
+            !bad.diagnostics.is_empty(),
+            "selected overload must remain boolean"
+        );
     }
-    let bad = check(dir.path(), r#"import trusted { textOnly } from "./sdk"
-export fn run(): boolean { textOnly(None) }"#);
-    assert!(!bad.diagnostics.is_empty(), "neither None representation satisfies string");
+    let bad = check(
+        dir.path(),
+        r#"import trusted { textOnly } from "./sdk"
+export fn run(): boolean { textOnly(None) }"#,
+    );
+    assert!(
+        !bad.diagnostics.is_empty(),
+        "neither None representation satisfies string"
+    );
 }
 
 #[test]
 fn none_adaptation_retries_newly_rejected_arguments_only() {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("tsconfig.json"),
-        r#"{"compilerOptions":{"strict":true,"types":[]}}"#).unwrap();
-    fs::write(dir.path().join("sdk.d.ts"), r#"
+    fs::write(
+        dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"types":[]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("sdk.d.ts"),
+        r#"
 export function pair(a: string | null, b: string | null): boolean;
 export function mixed(a: string, b: string | null): number;
 export function mixed(a: string | undefined, b: string | null): boolean;
 export function nullable(a: string | null, b: string | null): string | null;
 export function strict(a: string | null, b: string): boolean;
-"#).unwrap();
+"#,
+    )
+    .unwrap();
     for (imports, body) in [
         ("pair", "pair(None, None)"),
         ("mixed", "mixed(None, None)"),
         ("pair, nullable", "pair(nullable(None, None), None)"),
         ("pair, nullable", "pair(None, nullable(None, None))"),
     ] {
-        let source = format!(r#"import trusted {{ {imports} }} from "./sdk"
-export fn run(): boolean {{ {body} }}"#);
+        let source = format!(
+            r#"import trusted {{ {imports} }} from "./sdk"
+export fn run(): boolean {{ {body} }}"#
+        );
         let analysed = check(dir.path(), &source);
-        assert!(analysed.diagnostics.is_empty(), "{body}: {:?}", analysed.diagnostics);
-        let bad = check(dir.path(), &source.replace("run(): boolean", "run(): number"));
+        assert!(
+            analysed.diagnostics.is_empty(),
+            "{body}: {:?}",
+            analysed.diagnostics
+        );
+        let bad = check(
+            dir.path(),
+            &source.replace("run(): boolean", "run(): number"),
+        );
         assert!(!bad.diagnostics.is_empty(), "{body} must return boolean");
     }
     for body in ["strict(None, None)", "strict(nullable(None, None), None)"] {
-        let imports = if body.contains("nullable") { "strict, nullable" } else { "strict" };
-        let source = format!(r#"import trusted {{ {imports} }} from "./sdk"
-export fn run(): boolean {{ {body} }}"#);
+        let imports = if body.contains("nullable") {
+            "strict, nullable"
+        } else {
+            "strict"
+        };
+        let source = format!(
+            r#"import trusted {{ {imports} }} from "./sdk"
+export fn run(): boolean {{ {body} }}"#
+        );
         let analysed = check(dir.path(), &source);
-        assert!(analysed.diagnostics.iter().any(|d| d.code.as_deref() == Some("TS2345")),
-            "{body}: {:?}", analysed.diagnostics);
+        assert!(
+            analysed
+                .diagnostics
+                .iter()
+                .any(|d| d.code.as_deref() == Some("TS2345")),
+            "{body}: {:?}",
+            analysed.diagnostics
+        );
     }
 }
 
 #[test]
 fn none_retries_observe_bound_option_adaptations() {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("tsconfig.json"),
-        r#"{"compilerOptions":{"strict":true,"types":[]}}"#).unwrap();
-    fs::write(dir.path().join("sdk.d.ts"), r#"
+    fs::write(
+        dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"types":[]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("sdk.d.ts"),
+        r#"
 export function read(): string | null;
 export function pair(a: string | null, b: string | null): boolean;
 export function maybe(a: string | null): string | null;
 export function strict(a: string | null, b: string): boolean;
-"#).unwrap();
+"#,
+    )
+    .unwrap();
     for (imports, body) in [
         ("pair", "pair(x, None)"),
         ("pair", "pair(None, x)"),
@@ -1186,13 +1304,19 @@ export function strict(a: string | null, b: string): boolean;
         ("pair, maybe", "pair(maybe(x), None)"),
         ("pair, maybe", "pair(None, maybe(x))"),
     ] {
-        let source = format!(r#"import trusted {{ read, {imports} }} from "./sdk"
+        let source = format!(
+            r#"import trusted {{ read, {imports} }} from "./sdk"
 export fn run(): boolean {{
     const x: Option<string> = read()
     {body}
-}}"#);
+}}"#
+        );
         let analysed = check(dir.path(), &source);
-        assert!(analysed.diagnostics.is_empty(), "{body}: {:?}", analysed.diagnostics);
+        assert!(
+            analysed.diagnostics.is_empty(),
+            "{body}: {:?}",
+            analysed.diagnostics
+        );
     }
     let source = r#"import trusted { read, strict } from "./sdk"
 export fn run(): boolean {
@@ -1200,16 +1324,26 @@ export fn run(): boolean {
     strict(x, None)
 }"#;
     let bad = check(dir.path(), source);
-    assert!(bad.diagnostics.iter().any(|d| d.code.as_deref() == Some("TS2345")),
-        "{:?}", bad.diagnostics);
+    assert!(
+        bad.diagnostics
+            .iter()
+            .any(|d| d.code.as_deref() == Some("TS2345")),
+        "{:?}",
+        bad.diagnostics
+    );
 }
 
 #[test]
 fn structural_none_arguments_keep_nullable_fields_and_elements() {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("tsconfig.json"),
-        r#"{"compilerOptions":{"strict":true,"types":[]}}"#).unwrap();
-    fs::write(dir.path().join("sdk.d.ts"), r#"
+    fs::write(
+        dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"types":[]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("sdk.d.ts"),
+        r#"
 export function save(input: { value: string | null }): boolean;
 export function saveMany(input: { first: string | null; second: string | null }): boolean;
 export function saveArray(input: (string | null)[]): boolean;
@@ -1218,7 +1352,9 @@ export function saveNested(input: { values: (string | null)[] }): boolean;
 export function strict(input: { value: string }): boolean;
 export function strictArray(input: string[]): boolean;
 export function strictObjects(input: { value: string }[]): boolean;
-"#).unwrap();
+"#,
+    )
+    .unwrap();
     for (name, value) in [
         ("save", "{ value: None }"),
         ("saveMany", "{ first: None, second: None }"),
@@ -1226,20 +1362,31 @@ export function strictObjects(input: { value: string }[]): boolean;
         ("saveObjects", "[{ value: None }, { value: None }]"),
         ("saveNested", "{ values: [None, None] }"),
     ] {
-        let source = format!(r#"import trusted {{ {name} }} from "./sdk"
-export fn run(): boolean {{ {name}({value}) }}"#);
+        let source = format!(
+            r#"import trusted {{ {name} }} from "./sdk"
+export fn run(): boolean {{ {name}({value}) }}"#
+        );
         let analysed = check(dir.path(), &source);
-        assert!(analysed.diagnostics.is_empty(), "{name}: {:?}", analysed.diagnostics);
+        assert!(
+            analysed.diagnostics.is_empty(),
+            "{name}: {:?}",
+            analysed.diagnostics
+        );
     }
     for (name, value) in [
         ("strict", "{ value: None }"),
         ("strictArray", "[None, None]"),
         ("strictObjects", "[{ value: None }]"),
     ] {
-        let source = format!(r#"import trusted {{ {name} }} from "./sdk"
-export fn run(): boolean {{ {name}({value}) }}"#);
+        let source = format!(
+            r#"import trusted {{ {name} }} from "./sdk"
+export fn run(): boolean {{ {name}({value}) }}"#
+        );
         let analysed = check(dir.path(), &source);
-        assert!(!analysed.diagnostics.is_empty(), "{name} cannot accept None");
+        assert!(
+            !analysed.diagnostics.is_empty(),
+            "{name} cannot accept None"
+        );
     }
 }
 
@@ -1407,7 +1554,6 @@ fn symbol_imports_report_open_tuple_guidance_only_for_affected_exports() {
     );
 }
 
-
 #[test]
 fn generated_member_probes_preserve_open_tuple_diagnostics() {
     let dir = tempfile::tempdir().unwrap();
@@ -1427,5 +1573,9 @@ fn generated_member_probes_preserve_open_tuple_diagnostics() {
     let result = resolve(dir.path(), good);
     assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
     let analysed = check(dir.path(), good);
-    assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+    assert!(
+        analysed.diagnostics.is_empty(),
+        "{:?}",
+        analysed.diagnostics
+    );
 }

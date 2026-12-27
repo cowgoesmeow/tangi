@@ -81,7 +81,7 @@ pub(super) fn integrate(source: &str, output_dir: &str) -> Result<String> {
                             == std::path::Path::new(required.trim_start_matches("./"))
                     })
                 })
-                .map(|path| serde_json::to_string(path))
+                .map(serde_json::to_string)
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             append(source, roots, entries.last(), &additions, &mut edits)?;
         } else {
