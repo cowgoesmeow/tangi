@@ -129,6 +129,49 @@ fn fixture_formatting_is_stable_and_independent_of_indentation() {
     }
 }
 
+#[test]
+fn indexed_expressions_preserve_token_and_node_operands() {
+    for (source, expected) in [
+        ("acc [ 0 ]", "acc[0]"),
+        ("acc [ key ]", "acc[key]"),
+        ("acc [ key+1 ]", "acc[key + 1]"),
+        ("acc [ index() ]", "acc[index()]"),
+        ("load() [ 0 ]", "load()[0]"),
+        ("record.values [ index ]", "record.values[index]"),
+        ("matrix [ row ] [ col ]", "matrix[row][col]"),
+        ("[10,20] [ index ]", "[10, 20][index]"),
+        ("(10,20) [ 0 ]", "(10, 20)[0]"),
+        ("(items |> choose) [ index+1 ]", "(items |> choose)[index + 1]"),
+        ("load() [ index() ].value", "load()[index()].value"),
+    ] {
+        assert_fmt(source, expected);
+        assert_idempotent(source);
+    }
+}
+
+#[test]
+fn indexed_reducer_operands_survive_formatting() {
+    let source = r#"
+type Item = { price: number, quantity: number }
+export fn totals(items: Array<Item>) {
+    items |> Array.reduce((acc, item) => (
+        acc[0] + item.price * item.quantity,
+        acc[1] + item.quantity,
+    ), (0, 0))
+}
+"#;
+    let formatted = format(source).expect("cart reducer should format");
+    let program = crate::parser::Parser::new(&formatted)
+        .parse_program()
+        .expect("formatted reducer should parse");
+    let diagnostics = crate::checker::Checker::new().check(&program);
+    assert!(
+        diagnostics.iter().all(|d| d.severity != crate::diagnostic::Severity::Error),
+        "{formatted}\n{diagnostics:?}"
+    );
+    assert_idempotent(&formatted);
+}
+
 // ── Literals & Declarations ─────────────────────────────────
 
 #[test]
