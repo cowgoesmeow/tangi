@@ -568,6 +568,8 @@ count |> Result.unwrapOrElse((e) => recover(e))             // Err only
 user.nickname |> Option.map((n) => toUpperCase(n))
 user.nickname |> Option.filter((n) => String.length(n) > 3)
 user.nickname |> Option.inspect((n) => Console.log(n))
+// Inside an async fn returning Result<..., string>, fail before the next effect:
+const id = lookup() |> Promise.await |> Option.toResult("missing account")?
 Option.zip(firstName, lastName)        // Option<(string, string)>
 Option.all([Some(1), Some(2), None])   // None
 Option.any([None, Some(1), None])      // Some(1)
