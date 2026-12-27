@@ -31,12 +31,21 @@ fn build_index(source: &str) -> SymbolIndex {
 #[test]
 fn shorthand_callback_editor_diagnostics() {
     for (body, valid) in [
-        ("const _r: Array<number> = users |> Array.map(.id + 1)", true),
+        (
+            "const _r: Array<number> = users |> Array.map(.id + 1)",
+            true,
+        ),
         ("const _r = users |> Array.find(.active && true)", true),
         ("const _r = users |> Array.find(.active || false)", true),
         ("const _r = users |> Array.find(.active && 42)", false),
-        ("fn lookup(id: Option<number>): Option<User> { users |> Array.find(.id == id?) }", false),
-        ("fn lookup(pending: Promise<boolean>): Option<User> { users |> Array.find(.active && (pending |> await)) }", false),
+        (
+            "fn lookup(id: Option<number>): Option<User> { users |> Array.find(.id == id?) }",
+            false,
+        ),
+        (
+            "fn lookup(pending: Promise<boolean>): Option<User> { users |> Array.find(.active && (pending |> await)) }",
+            false,
+        ),
     ] {
         let source = format!(
             "type User = {{ id: number, active: boolean }}\nconst users = [User {{ id: 1, active: true }}]\n{body}"
@@ -44,12 +53,16 @@ fn shorthand_callback_editor_diagnostics() {
         let program = Parser::new(&source).parse_program().unwrap();
         let analysed = analyse::analyse_parsed(program, ModuleInputs::default());
         let diagnostics = FloeLsp::convert_diagnostics(&source, &analysed.diagnostics);
-        let errors: Vec<_> = diagnostics.iter()
+        let errors: Vec<_> = diagnostics
+            .iter()
             .filter(|d| d.severity == Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR))
             .collect();
         assert_eq!(errors.is_empty(), valid, "{body}: {diagnostics:?}");
         if !valid {
-            assert!(errors.iter().any(|d| d.range.start.line == 2), "{diagnostics:?}");
+            assert!(
+                errors.iter().any(|d| d.range.start.line == 2),
+                "{diagnostics:?}"
+            );
         }
     }
 }
@@ -190,13 +203,18 @@ fn array_index_erased_option_reports_editor_diagnostic_through_aliases() {
     let analysed = analyse::analyse_module(source, ModuleInputs::default());
     let diagnostics = FloeLsp::convert_diagnostics(source, &analysed.diagnostics);
     assert!(
-        diagnostics.iter().any(|d| d.message.contains("cannot distinguish")
-            && d.range.start.line == 2),
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("cannot distinguish") && d.range.start.line == 2),
         "{diagnostics:?}"
     );
     let valid = "export fn get(xs: Array<number>): Option<number> { xs[0] }\nexport fn tuple(xs: (Option<number>, number)): Option<number> { xs[0] }";
     let analysed = analyse::analyse_module(valid, ModuleInputs::default());
-    assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+    assert!(
+        analysed.diagnostics.is_empty(),
+        "{:?}",
+        analysed.diagnostics
+    );
 }
 
 #[test]
@@ -4682,11 +4700,24 @@ async fn editor_resolves_closed_constants_and_accessible_relative_pipe_imports()
     let (server, mut wire, transport) = scheduling_server().await;
     server.edit_document(uri.clone(), source, 1, true).await;
     scheduling_diagnostic(&mut wire).await;
-    assert!(!server.documents.read().await.contains_key(&Url::from_file_path(&constants).unwrap()));
-    let definition = server.goto_definition(serde_json::from_value(serde_json::json!({
-        "textDocument": {"uri": uri},
-        "position": offset_to_position(source, source.rfind("value").unwrap())
-    })).unwrap()).await.unwrap().unwrap();
+    assert!(
+        !server
+            .documents
+            .read()
+            .await
+            .contains_key(&Url::from_file_path(&constants).unwrap())
+    );
+    let definition = server
+        .goto_definition(
+            serde_json::from_value(serde_json::json!({
+                "textDocument": {"uri": uri},
+                "position": offset_to_position(source, source.rfind("value").unwrap())
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
     let GotoDefinitionResponse::Scalar(location) = definition else {
         panic!("expected exported constant");
     };
@@ -4699,29 +4730,72 @@ async fn editor_resolves_closed_constants_and_accessible_relative_pipe_imports()
         "fn takePrivate(value: number): number { value }\n",
     );
     std::fs::write(functions_uri.to_file_path().unwrap(), functions).unwrap();
-    server.edit_document(functions_uri.clone(), functions, 1, true).await;
+    server
+        .edit_document(functions_uri.clone(), functions, 1, true)
+        .await;
     scheduling_diagnostic(&mut wire).await;
-    for (version, content) in [
-        "const result = 1 |> take",
-        "const result = take",
-    ].into_iter().enumerate() {
-        server.edit_document(uri.clone(), content, version as i32 * 2 + 2, false).await;
+    for (version, content) in ["const result = 1 |> take", "const result = take"]
+        .into_iter()
+        .enumerate()
+    {
+        server
+            .edit_document(uri.clone(), content, version as i32 * 2 + 2, false)
+            .await;
         scheduling_diagnostic(&mut wire).await;
-        let response = server.completion(serde_json::from_value(serde_json::json!({
-            "textDocument": {"uri": uri},
-            "position": offset_to_position(content, content.len())
-        })).unwrap()).await.unwrap().unwrap();
-        let CompletionResponse::Array(items) = response else { panic!("expected completions"); };
-        assert!(!items.iter().any(|item| item.label == "takePrivate"), "{items:?}");
-        let public = items.iter().find(|item| item.label == "takePublic").expect("public function");
+        let response = server
+            .completion(
+                serde_json::from_value(serde_json::json!({
+                    "textDocument": {"uri": uri},
+                    "position": offset_to_position(content, content.len())
+                }))
+                .unwrap(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let CompletionResponse::Array(items) = response else {
+            panic!("expected completions");
+        };
+        assert!(
+            !items.iter().any(|item| item.label == "takePrivate"),
+            "{items:?}"
+        );
+        let public = items
+            .iter()
+            .find(|item| item.label == "takePublic")
+            .expect("public function");
         let edits = public.additional_text_edits.as_ref().unwrap();
-        assert_eq!(edits[0].new_text, "import { takePublic } from \"../lib/helpers.fl\"\n");
-        let repaired = format!("{}{}", edits[0].new_text, content.replace("take", "takePublic"));
-        let repaired = if version == 0 { repaired } else { format!("{repaired}(1)") };
-        server.edit_document(uri.clone(), repaired.as_str(), version as i32 * 2 + 3, false).await;
+        assert_eq!(
+            edits[0].new_text,
+            "import { takePublic } from \"../lib/helpers.fl\"\n"
+        );
+        let repaired = format!(
+            "{}{}",
+            edits[0].new_text,
+            content.replace("take", "takePublic")
+        );
+        let repaired = if version == 0 {
+            repaired
+        } else {
+            format!("{repaired}(1)")
+        };
+        server
+            .edit_document(
+                uri.clone(),
+                repaired.as_str(),
+                version as i32 * 2 + 3,
+                false,
+            )
+            .await;
         let publication = scheduling_diagnostic(&mut wire).await;
-        assert!(!publication["diagnostics"].as_array().unwrap().iter().any(|d| d["severity"] == 1),
-            "{publication}");
+        assert!(
+            !publication["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["severity"] == 1),
+            "{publication}"
+        );
     }
     transport.abort();
 }
@@ -4746,7 +4820,9 @@ async fn relative_auto_imports_reject_test_dependencies_and_unsafe_specifiers() 
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let source = format!("export fn {name}(value: number): number {{ value }}\n");
         std::fs::write(&path, &source).unwrap();
-        server.edit_document(Url::from_file_path(path).unwrap(), source.as_str(), 1, true).await;
+        server
+            .edit_document(Url::from_file_path(path).unwrap(), source.as_str(), 1, true)
+            .await;
         scheduling_diagnostic(&mut wire).await;
     }
     for (path, allow_tests) in [("app/main.fl", false), ("app/main.test.fl", true)] {
@@ -4754,20 +4830,42 @@ async fn relative_auto_imports_reject_test_dependencies_and_unsafe_specifiers() 
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let uri = Url::from_file_path(&path).unwrap();
         for (version, content) in ["const result = 1 |> take", "const result = take"]
-            .into_iter().enumerate()
+            .into_iter()
+            .enumerate()
         {
             std::fs::write(&path, content).unwrap();
-            server.edit_document(uri.clone(), content, version as i32 + 1, version == 0).await;
+            server
+                .edit_document(uri.clone(), content, version as i32 + 1, version == 0)
+                .await;
             scheduling_diagnostic(&mut wire).await;
-            let response = server.completion(serde_json::from_value(serde_json::json!({
-                "textDocument": {"uri": uri},
-                "position": offset_to_position(content, content.len())
-            })).unwrap()).await.unwrap().unwrap();
-            let CompletionResponse::Array(items) = response else { panic!("expected completions"); };
-            assert!(items.iter().any(|item| item.label == "takePublic"), "{items:?}");
-            assert_eq!(items.iter().any(|item| item.label == "takeTest"), allow_tests, "{items:?}");
+            let response = server
+                .completion(
+                    serde_json::from_value(serde_json::json!({
+                        "textDocument": {"uri": uri},
+                        "position": offset_to_position(content, content.len())
+                    }))
+                    .unwrap(),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            let CompletionResponse::Array(items) = response else {
+                panic!("expected completions");
+            };
+            assert!(
+                items.iter().any(|item| item.label == "takePublic"),
+                "{items:?}"
+            );
+            assert_eq!(
+                items.iter().any(|item| item.label == "takeTest"),
+                allow_tests,
+                "{items:?}"
+            );
             for name in ["takeQuote", "takeSlash", "takeLine", "takeReturn"] {
-                assert!(!items.iter().any(|item| item.label == name), "{name}: {items:?}");
+                assert!(
+                    !items.iter().any(|item| item.label == name),
+                    "{name}: {items:?}"
+                );
             }
         }
     }
@@ -4791,24 +4889,37 @@ async fn rename_preserves_record_keys_and_shadowed_shorthand() {
     server.edit_document(uri.clone(), source, 1, true).await;
     scheduling_diagnostic(&mut wire).await;
     for (offset, expected) in [
-        (source.find("name =").unwrap(), concat!(
-            "const renamed = \"outer\"\n",
-            "const record = { name: renamed, explicit: renamed, name2: renamed }\n",
-            "fn shadow(name: string) { { name } }\n",
-            "const result = record.name\n",
-        )),
-        (source.find("name: string").unwrap(), concat!(
-            "const name = \"outer\"\n",
-            "const record = { name, explicit: name, name2: name }\n",
-            "fn shadow(renamed: string) { { name: renamed } }\n",
-            "const result = record.name\n",
-        )),
+        (
+            source.find("name =").unwrap(),
+            concat!(
+                "const renamed = \"outer\"\n",
+                "const record = { name: renamed, explicit: renamed, name2: renamed }\n",
+                "fn shadow(name: string) { { name } }\n",
+                "const result = record.name\n",
+            ),
+        ),
+        (
+            source.find("name: string").unwrap(),
+            concat!(
+                "const name = \"outer\"\n",
+                "const record = { name, explicit: name, name2: name }\n",
+                "fn shadow(renamed: string) { { name: renamed } }\n",
+                "const result = record.name\n",
+            ),
+        ),
     ] {
-        let response = server.rename(serde_json::from_value(serde_json::json!({
-            "textDocument": {"uri": uri},
-            "position": offset_to_position(source, offset),
-            "newName": "renamed"
-        })).unwrap()).await.unwrap().unwrap();
+        let response = server
+            .rename(
+                serde_json::from_value(serde_json::json!({
+                    "textDocument": {"uri": uri},
+                    "position": offset_to_position(source, offset),
+                    "newName": "renamed"
+                }))
+                .unwrap(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
         let changes = response.changes.unwrap();
         let mut edited = source.to_owned();
         let mut edits = changes[&uri].clone();
@@ -4821,8 +4932,14 @@ async fn rename_preserves_record_keys_and_shadowed_shorthand() {
         assert_eq!(edited, expected);
         let program = Parser::new(&edited).parse_program().unwrap();
         let analysed = analyse::analyse_parsed(program, ModuleInputs::default());
-        assert!(!analysed.diagnostics.iter().any(|d| d.severity == Severity::Error),
-            "{:?}", analysed.diagnostics);
+        assert!(
+            !analysed
+                .diagnostics
+                .iter()
+                .any(|d| d.severity == Severity::Error),
+            "{:?}",
+            analysed.diagnostics
+        );
     }
     transport.abort();
 }
@@ -4845,11 +4962,18 @@ async fn rename_preserves_record_keys_through_import_aliases() {
     let (server, mut wire, transport) = scheduling_server().await;
     server.edit_document(uri.clone(), source, 1, true).await;
     scheduling_diagnostic(&mut wire).await;
-    let renamed = server.rename(serde_json::from_value(serde_json::json!({
-        "textDocument": {"uri": uri},
-        "position": offset_to_position(source, source.find("local").unwrap()),
-        "newName": "renamed"
-    })).unwrap()).await.unwrap().unwrap();
+    let renamed = server
+        .rename(
+            serde_json::from_value(serde_json::json!({
+                "textDocument": {"uri": uri},
+                "position": offset_to_position(source, source.find("local").unwrap()),
+                "newName": "renamed"
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
     let changes = renamed.changes.unwrap();
     assert!(!changes.contains_key(&producer_uri));
     let mut edited = source.to_owned();
@@ -4860,11 +4984,14 @@ async fn rename_preserves_record_keys_through_import_aliases() {
         let end = position_to_offset(source, edit.range.end);
         edited.replace_range(start..end, &edit.new_text);
     }
-    assert_eq!(edited, concat!(
-        "import { name as renamed } from \"./producer\"\n",
-        "const record = { local: renamed }\n",
-        "const explicit = { local: renamed }\n",
-    ));
+    assert_eq!(
+        edited,
+        concat!(
+            "import { name as renamed } from \"./producer\"\n",
+            "const record = { local: renamed }\n",
+            "const explicit = { local: renamed }\n",
+        )
+    );
     transport.abort();
 }
 
@@ -4884,13 +5011,26 @@ async fn rename_preserves_record_keys_inside_template_interpolations() {
     let (server, mut wire, transport) = scheduling_server().await;
     server.edit_document(uri.clone(), source, 1, true).await;
     let publication = scheduling_diagnostic(&mut wire).await;
-    assert!(!publication["diagnostics"].as_array().unwrap().iter().any(|d| d["severity"] == 1),
-        "{publication}");
-    let renamed = server.rename(serde_json::from_value(serde_json::json!({
-        "textDocument": {"uri": uri},
-        "position": offset_to_position(source, source.find("name").unwrap()),
-        "newName": "renamed"
-    })).unwrap()).await.unwrap().unwrap();
+    assert!(
+        !publication["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["severity"] == 1),
+        "{publication}"
+    );
+    let renamed = server
+        .rename(
+            serde_json::from_value(serde_json::json!({
+                "textDocument": {"uri": uri},
+                "position": offset_to_position(source, source.find("name").unwrap()),
+                "newName": "renamed"
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
     let changes = renamed.changes.unwrap();
     let mut edited = source.to_owned();
     let mut edits = changes[&uri].clone();
@@ -4900,15 +5040,24 @@ async fn rename_preserves_record_keys_inside_template_interpolations() {
         let end = position_to_offset(source, edit.range.end);
         edited.replace_range(start..end, &edit.new_text);
     }
-    assert_eq!(edited, concat!(
-        "const renamed = \"value\"\n",
-        "const explicit = `${{ name: renamed }.name}`\n",
-        "const shorthand = `${{ name: renamed }.name}`\n",
-        "const nested = `${`${{ name: renamed }.name}:${{ name: renamed }.name}`}`\n",
-    ));
+    assert_eq!(
+        edited,
+        concat!(
+            "const renamed = \"value\"\n",
+            "const explicit = `${{ name: renamed }.name}`\n",
+            "const shorthand = `${{ name: renamed }.name}`\n",
+            "const nested = `${`${{ name: renamed }.name}:${{ name: renamed }.name}`}`\n",
+        )
+    );
     server.edit_document(uri, edited.as_str(), 2, false).await;
     let publication = scheduling_diagnostic(&mut wire).await;
-    assert!(!publication["diagnostics"].as_array().unwrap().iter().any(|d| d["severity"] == 1),
-        "{publication}");
+    assert!(
+        !publication["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["severity"] == 1),
+        "{publication}"
+    );
     transport.abort();
 }

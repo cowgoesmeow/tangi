@@ -964,7 +964,10 @@ mod tests {
         let query = |name| snapshot.type_at(source.find(name).unwrap()).unwrap();
         for name in ["rest:", "optional:"] {
             assert!(
-                query(name).project().unwrap_err().contains("typed TypeScript wrapper"),
+                query(name)
+                    .project()
+                    .unwrap_err()
+                    .contains("typed TypeScript wrapper"),
                 "{name}"
             );
         }

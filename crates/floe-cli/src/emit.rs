@@ -35,7 +35,11 @@ struct SourceInput<'a> {
 
 impl From<CompiledFile> for SourceInput<'static> {
     fn from(input: CompiledFile) -> Self {
-        Self { path: input.source_path, code: Cow::Owned(input.code), has_jsx: input.has_jsx }
+        Self {
+            path: input.source_path,
+            code: Cow::Owned(input.code),
+            has_jsx: input.has_jsx,
+        }
     }
 }
 
@@ -576,7 +580,9 @@ pub(super) fn test_artifacts(
         environment,
     )?;
     let mut sources: Files = std::mem::take(&mut graph.sources)
-        .into_iter().map(|(path, code)| (path, code.into_owned())).collect();
+        .into_iter()
+        .map(|(path, code)| (path, code.into_owned()))
+        .collect();
     if direct_typescript {
         pin_portable_imports(
             cwd,
@@ -983,7 +989,15 @@ pub(super) fn artifacts_incremental(
     cache: Option<&mut Cache>,
     dirty: &BTreeSet<PathBuf>,
 ) -> Result<Files> {
-    artifacts_with_selection(cwd, inputs.into_iter().map(SourceInput::from).collect(), mode, layout, cache, dirty, None)
+    artifacts_with_selection(
+        cwd,
+        inputs.into_iter().map(SourceInput::from).collect(),
+        mode,
+        layout,
+        cache,
+        dirty,
+        None,
+    )
 }
 
 pub(super) fn artifacts_borrowed(
@@ -994,7 +1008,15 @@ pub(super) fn artifacts_borrowed(
     cache: Option<&mut Cache>,
     dirty: &BTreeSet<PathBuf>,
 ) -> Result<Files> {
-    artifacts_with_selection(cwd, inputs.into_iter().map(SourceInput::from).collect(), mode, layout, cache, dirty, None)
+    artifacts_with_selection(
+        cwd,
+        inputs.into_iter().map(SourceInput::from).collect(),
+        mode,
+        layout,
+        cache,
+        dirty,
+        None,
+    )
 }
 
 fn selected_sources(graph: &SourceGraph, selected: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
@@ -1728,53 +1750,133 @@ mod selection_tests {
         assert!(!input.has_errors());
         let mut cache = Cache::default();
         for mode in [Emit::Ts, Emit::Js] {
-            cache.select_layout(&OutputLayout { prefix: Path::new(""), directory: Path::new("reset") });
-            let layout = OutputLayout { prefix: Path::new(""), directory: Path::new("out") };
-            let first = artifacts_borrowed(root, vec![&input], mode, layout, Some(&mut cache), &BTreeSet::new()).unwrap();
+            cache.select_layout(&OutputLayout {
+                prefix: Path::new(""),
+                directory: Path::new("reset"),
+            });
+            let layout = OutputLayout {
+                prefix: Path::new(""),
+                directory: Path::new("out"),
+            };
+            let first = artifacts_borrowed(
+                root,
+                vec![&input],
+                mode,
+                layout,
+                Some(&mut cache),
+                &BTreeSet::new(),
+            )
+            .unwrap();
             let body = cache.sources[Path::new("value.ts")].as_ptr();
-            let second = artifacts_borrowed(root, vec![&input], mode, layout, Some(&mut cache), &BTreeSet::new()).unwrap();
+            let second = artifacts_borrowed(
+                root,
+                vec![&input],
+                mode,
+                layout,
+                Some(&mut cache),
+                &BTreeSet::new(),
+            )
+            .unwrap();
             assert_eq!(second, first);
             assert!(cache.selected.is_empty());
             assert_eq!(cache.sources[Path::new("value.ts")].as_ptr(), body);
-            assert_eq!(second, artifacts(root, vec![compiler.compile_file(&file, source.to_owned())], mode, layout).unwrap());
+            assert_eq!(
+                second,
+                artifacts(
+                    root,
+                    vec![compiler.compile_file(&file, source.to_owned())],
+                    mode,
+                    layout
+                )
+                .unwrap()
+            );
         }
         let changed = "export fn value(): number { 200 }\n";
         std::fs::write(&file, changed).unwrap();
         input = compiler.compile_file(&file, changed.to_owned());
-        let layout = OutputLayout { prefix: Path::new(""), directory: Path::new("out") };
-        let changed_outputs = artifacts_borrowed(root, vec![&input], Emit::Js, layout, Some(&mut cache), &BTreeSet::from([file.clone()])).unwrap();
-        assert_eq!(changed_outputs, artifacts(root, vec![compiler.compile_file(&file, changed.to_owned())], Emit::Js, layout).unwrap());
+        let layout = OutputLayout {
+            prefix: Path::new(""),
+            directory: Path::new("out"),
+        };
+        let changed_outputs = artifacts_borrowed(
+            root,
+            vec![&input],
+            Emit::Js,
+            layout,
+            Some(&mut cache),
+            &BTreeSet::from([file.clone()]),
+        )
+        .unwrap();
+        assert_eq!(
+            changed_outputs,
+            artifacts(
+                root,
+                vec![compiler.compile_file(&file, changed.to_owned())],
+                Emit::Js,
+                layout
+            )
+            .unwrap()
+        );
         assert!(changed_outputs[Path::new("value.js")].contains("200"));
     }
 
     #[test]
     fn measure_borrowed_generated_bodies() {
         let dir = tempfile::tempdir().unwrap();
-        let inputs: Vec<_> = (0..32).map(|index| {
-            let file = dir.path().join(format!("module-{index}.fl"));
-            std::fs::write(&file, "").unwrap();
-            CompiledFile {
-                source_path: file,
-                code: format!("// {}\nexport const value = {index};\n", "x".repeat(8192)),
-                dependencies: Default::default(),
-                diagnostics: Vec::new(),
-                source: String::new(),
-                has_jsx: false,
-            }
-        }).collect();
+        let inputs: Vec<_> = (0..32)
+            .map(|index| {
+                let file = dir.path().join(format!("module-{index}.fl"));
+                std::fs::write(&file, "").unwrap();
+                CompiledFile {
+                    source_path: file,
+                    code: format!("// {}\nexport const value = {index};\n", "x".repeat(8192)),
+                    dependencies: Default::default(),
+                    diagnostics: Vec::new(),
+                    source: String::new(),
+                    has_jsx: false,
+                }
+            })
+            .collect();
         let start = std::time::Instant::now();
         for _ in 0..100 {
-            let graph = source_graph(dir.path(), inputs.iter().map(SourceInput::from), None, Path::new(""), None).unwrap();
-            assert_eq!(graph.sources.values().filter(|body| matches!(body, Cow::Owned(_))).count(), 0);
+            let graph = source_graph(
+                dir.path(),
+                inputs.iter().map(SourceInput::from),
+                None,
+                Path::new(""),
+                None,
+            )
+            .unwrap();
+            assert_eq!(
+                graph
+                    .sources
+                    .values()
+                    .filter(|body| matches!(body, Cow::Owned(_)))
+                    .count(),
+                0
+            );
             std::hint::black_box(graph);
         }
         let borrowed = start.elapsed();
         let start = std::time::Instant::now();
         for _ in 0..100 {
-            let graph = source_graph(dir.path(), inputs.iter().map(|input| SourceInput::from(crate::watch::emission_input(input))), None, Path::new(""), None).unwrap();
+            let graph = source_graph(
+                dir.path(),
+                inputs
+                    .iter()
+                    .map(|input| SourceInput::from(crate::watch::emission_input(input))),
+                None,
+                Path::new(""),
+                None,
+            )
+            .unwrap();
             std::hint::black_box(graph);
         }
-        eprintln!("32 x 8 KiB generated bodies, 100 graphs: borrowed {borrowed:?}, clone preparation {:?}; avoided {} body bytes per revision", start.elapsed(), inputs.iter().map(|input| input.code.len()).sum::<usize>());
+        eprintln!(
+            "32 x 8 KiB generated bodies, 100 graphs: borrowed {borrowed:?}, clone preparation {:?}; avoided {} body bytes per revision",
+            start.elapsed(),
+            inputs.iter().map(|input| input.code.len()).sum::<usize>()
+        );
     }
 
     fn chain(count: usize) -> SourceGraph<'static> {
@@ -1808,14 +1910,20 @@ mod selection_tests {
     #[test]
     fn leaf_change_selects_transitive_importers_not_unrelated_modules() {
         let mut graph = chain(8);
-        graph.sources.insert("unrelated.ts".into(), Cow::Borrowed(""));
+        graph
+            .sources
+            .insert("unrelated.ts".into(), Cow::Borrowed(""));
         // Include a cycle: traversal must terminate without losing its importers.
         graph.edges.insert(
             "0007.ts".into(),
             BTreeSet::from([PathBuf::from("/project/0006.fl")]),
         );
         let cache = Cache {
-            sources: graph.sources.iter().map(|(path, code)| (path.clone(), code.to_string())).collect(),
+            sources: graph
+                .sources
+                .iter()
+                .map(|(path, code)| (path.clone(), code.to_string()))
+                .collect(),
             ..Cache::default()
         };
         let selected = graph.selected(
@@ -1836,7 +1944,11 @@ mod selection_tests {
     fn measure_thousand_file_selection() {
         let graph = chain(1000);
         let cache = Cache {
-            sources: graph.sources.iter().map(|(path, code)| (path.clone(), code.to_string())).collect(),
+            sources: graph
+                .sources
+                .iter()
+                .map(|(path, code)| (path.clone(), code.to_string()))
+                .collect(),
             ..Cache::default()
         };
         let dirty = BTreeSet::from([PathBuf::from("/project/0999.fl")]);

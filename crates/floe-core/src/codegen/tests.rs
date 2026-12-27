@@ -50,21 +50,51 @@ export fn captured(x: number): number { 10 * match x + 0 { 1 -> 2, _ -> 3 } + 1 
     );
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("matches.ts");
-    std::fs::write(&file, format!(r#"{output}
+    std::fs::write(
+        &file,
+        format!(
+            r#"{output}
 for (const [x, a, m, n] of [[1, 21, 3, 7], [0, 31, 5, 9]]) {{
     if (arithmetic(x) !== a || member(x) !== m || nested(x) !== n ||
         guarded(x) !== a || captured(x) !== a) throw Error(`wrong match operand ${{x}}`);
 }}
-"#)).unwrap();
+"#
+        ),
+    )
+    .unwrap();
     let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../node_modules/typescript/bin/tsc");
-    let checked = std::process::Command::new("bun").arg(tsc)
-        .args(["--strict", "--skipLibCheck", "--target", "ES2023", "--module", "commonjs", "--outDir"])
-        .arg(dir.path().join("js")).arg(&file).output().unwrap();
-    assert!(checked.status.success(), "{output}\n{}{}", String::from_utf8_lossy(&checked.stdout), String::from_utf8_lossy(&checked.stderr));
+    let checked = std::process::Command::new("bun")
+        .arg(tsc)
+        .args([
+            "--strict",
+            "--skipLibCheck",
+            "--target",
+            "ES2023",
+            "--module",
+            "commonjs",
+            "--outDir",
+        ])
+        .arg(dir.path().join("js"))
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(
+        checked.status.success(),
+        "{output}\n{}{}",
+        String::from_utf8_lossy(&checked.stdout),
+        String::from_utf8_lossy(&checked.stderr)
+    );
     for (runtime, path) in [("bun", file), ("node", dir.path().join("js/matches.js"))] {
-        let result = std::process::Command::new(runtime).arg(path).output().unwrap();
-        assert!(result.status.success(), "{runtime}: {}", String::from_utf8_lossy(&result.stderr));
+        let result = std::process::Command::new(runtime)
+            .arg(path)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{runtime}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
     }
 }
 

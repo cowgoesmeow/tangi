@@ -24,7 +24,11 @@ impl Checker {
         stdlib: bool,
         trait_name: Option<String>,
     ) {
-        if stdlib && receiver == "Promise" && method == "await" && self.ctx.synchronous_callback {
+        if stdlib
+            && receiver == "Promise"
+            && method == "await"
+            && self.ctx.callback == Some(super::CallbackKind::Shorthand)
+        {
             self.emit_error_with_help(
                 "`await` cannot be used inside a synchronous shorthand callback",
                 span,

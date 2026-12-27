@@ -324,9 +324,9 @@ impl TsrsResolver {
             if let Some(&span) = probe.export_origins.get(&name)
                 && reported.insert(span)
             {
-                result.diagnostics.push(
-                    crate::diagnostic::Diagnostic::error(message, span).with_code("E059"),
-                );
+                result
+                    .diagnostics
+                    .push(crate::diagnostic::Diagnostic::error(message, span).with_code("E059"));
             }
         }
         result.dependencies = project.take_dependencies();
@@ -547,14 +547,23 @@ fn second() {{
     #[test]
     fn standalone_handler_probe_keeps_raw_calls() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("tsconfig.json"),
-            r#"{"compilerOptions":{"strict":true,"types":[]}}"#).unwrap();
+        std::fs::write(
+            dir.path().join("tsconfig.json"),
+            r#"{"compilerOptions":{"strict":true,"types":[]}}"#,
+        )
+        .unwrap();
         let package = dir.path().join("node_modules/sdk");
         std::fs::create_dir_all(&package).unwrap();
-        std::fs::write(package.join("package.json"),
-            r#"{"name":"sdk","types":"index.d.ts"}"#).unwrap();
-        std::fs::write(package.join("index.d.ts"),
-            "export interface Context { json(value: string, status: number): string; }").unwrap();
+        std::fs::write(
+            package.join("package.json"),
+            r#"{"name":"sdk","types":"index.d.ts"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            package.join("index.d.ts"),
+            "export interface Context { json(value: string, status: number): string; }",
+        )
+        .unwrap();
         let source = r#"import trusted { Context } from "sdk"
 fn handler(c: Context): string { c.json("ok", 201) }"#;
         let program = Parser::new(source).parse_program().unwrap();
