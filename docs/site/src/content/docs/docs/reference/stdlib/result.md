@@ -29,6 +29,7 @@ Functions for working with `Result<T, E>` (`Ok(v)` / `Err(e)`) values.
 | `Result.inspect` | `(Result<T, E>, (T) -> ()) -> Result<T, E>` | Side-effect on Ok value |
 | `Result.inspectErr` | `(Result<T, E>, (E) -> ()) -> Result<T, E>` | Side-effect on Err value |
 | `Result.all` | `(Array<Result<T, E>>) -> Result<Array<T>, E>` | Collect all Ok values, fail on first Err |
+| `Result.collect` | `(Array<Result<T, E>>) -> Result<Array<T>, Array<E>>` | All Ok values, or every error in input order |
 | `Result.any` | `(Array<Result<T, E>>) -> Result<T, Array<E>>` | First Ok, or all Errs |
 | `Result.guard` | `(Result<T, E>, (E) -> U, (T) -> U) -> U` | Bail with onErr on Err, continue with Ok value (for `use`) |
 
@@ -72,6 +73,23 @@ const result = fetchUser(id)
   |> Result.inspect((u) => Console.log("got user", u))
   |> Result.mapErr((e) => AppError(e))
 ```
+
+## Accumulate collection errors
+
+Use `inputs |> Array.map(validate) |> Result.collect` for independent checks.
+Unlike `Result.all`, `collect` visits every Result and returns all errors in
+input order. When there are no errors it returns all success values in order;
+`Result.collect([])` is `Ok([])`. Values and errors, including `0`, `false`,
+and `""`, are preserved without conversion. The input expression is evaluated once.
+
+```floe
+const checked = ["0", "bad", "2"] |> Array.map((s) => Number.parse(s)) |> Result.collect
+// Err containing every parse error, rather than only the first.
+```
+
+To keep successful values even when some checks fail, use
+[`Array.partitionMap`](/docs/reference/stdlib/array/).
+Both operations consume every item; neither catches exceptions.
 
 ## Guard Pattern
 

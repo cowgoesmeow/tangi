@@ -119,9 +119,25 @@ pub(super) fn request(
 #[derive(Default)]
 struct Worker {
     package: Option<(PathBuf, PackageCompiler)>,
+    response: Vec<u8>,
 }
 
 impl Worker {
+    fn write_response(&mut self, stream: &mut impl Write, result: &CompiledFile) -> Result<()> {
+        // Reuse ordinary responses, but do not retain a source-sized peak from
+        // an unusually large module across client revisions.
+        const MAX_RETAINED_RESPONSE: usize = 64 * 1024;
+        let mut response = std::mem::take(&mut self.response);
+        response.clear();
+        serde_json::to_writer(&mut response, result)?;
+        response.push(b'\n');
+        stream.write_all(&response)?;
+        if response.capacity() <= MAX_RETAINED_RESPONSE {
+            self.response = response;
+        }
+        Ok(())
+    }
+
     fn handle(&mut self, stream: TcpStream, secret: &str, cwd: &Path) -> Result<()> {
         let mut stream = channel(stream)?;
         let (token, proof) = secret.as_bytes().split_at(32);
@@ -192,9 +208,7 @@ impl Worker {
                     has_jsx: false,
                 }
             };
-            let mut response = serde_json::to_vec(&result)?;
-            response.push(b'\n');
-            stream.get_mut().write_all(&response)?;
+            self.write_response(stream.get_mut(), &result)?;
         }
     }
 }
@@ -220,4 +234,72 @@ pub(super) fn serve() -> Result<()> {
         let _ = worker.handle(incoming?, &key, &cwd);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_discards_large_response_then_reuses_small_response() {
+        let mut worker = Worker::default();
+        let mut result = CompiledFile {
+            source_path: PathBuf::from("main.fl"),
+            source: "x".repeat(128 * 1024),
+            dependencies: Default::default(),
+            code: String::new(),
+            diagnostics: Vec::new(),
+            has_jsx: false,
+        };
+        let mut output = Vec::new();
+        worker.write_response(&mut output, &result).unwrap();
+        let decoded: CompiledFile = serde_json::from_slice(&output).unwrap();
+        assert_eq!(decoded.source, result.source);
+        assert_eq!(output.last(), Some(&b'\n'));
+        assert_eq!(worker.response.capacity(), 0);
+
+        result.source = "export fn value(): number { 1 }\n".to_owned();
+        output.clear();
+        worker.write_response(&mut output, &result).unwrap();
+        let decoded: CompiledFile = serde_json::from_slice(&output).unwrap();
+        assert_eq!(decoded.source, result.source);
+        assert_eq!(output.last(), Some(&b'\n'));
+        let buffer = worker.response.as_ptr();
+        let capacity = worker.response.capacity();
+        assert!(capacity > 0 && capacity <= 64 * 1024);
+        output.clear();
+        worker.write_response(&mut output, &result).unwrap();
+        assert_eq!(worker.response.as_ptr(), buffer);
+        assert_eq!(worker.response.capacity(), capacity);
+        let decoded: CompiledFile = serde_json::from_slice(&output).unwrap();
+        assert_eq!(decoded.source, result.source);
+    }
+
+    #[test]
+    #[ignore = "small-input cold/warm profiling; run explicitly with --nocapture"]
+    fn profile_cold_and_warm_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("package.json"), "{}").unwrap();
+        let source = "export fn value(): number { 1 }\n";
+        let paths: Vec<_> = (0..8)
+            .map(|index| {
+                let path = root.join(format!("module{index}.fl"));
+                std::fs::write(&path, source).unwrap();
+                path
+            })
+            .collect();
+        let start = std::time::Instant::now();
+        let compiler = PackageCompiler::new(root.to_owned()).in_revision();
+        for path in &paths {
+            assert!(compiler.check_file(path, source).is_empty());
+        }
+        let cold = start.elapsed();
+        let start = std::time::Instant::now();
+        let compiler = compiler.next_revision();
+        for path in &paths {
+            assert!(compiler.check_file(path, source).is_empty());
+        }
+        eprintln!("8 small modules: cold check {cold:?}; warm check {:?}", start.elapsed());
+    }
 }

@@ -128,7 +128,11 @@ impl TypeScriptGenerator<'_> {
             Type::Var(_) => {
                 let resolved = ty.resolved();
                 if matches!(resolved, Type::Var(_)) {
-                    self.ctx.resolution.generic_names.get(&ty.var_id()?).cloned()
+                    self.ctx
+                        .resolution
+                        .generic_names
+                        .get(&ty.var_id()?)
+                        .cloned()
                 } else {
                     self.callback_input(&resolved)
                 }
@@ -221,6 +225,19 @@ impl TypeScriptGenerator<'_> {
         self.emit_invocation(right, Some(left))
     }
 
+    fn intrinsic_hole_types(&self, stage: &TypedExpr) -> Vec<String> {
+        let Type::Function { params, .. } = stage.ty.as_ref() else {
+            return Vec::new();
+        };
+        params
+            .iter()
+            .map(|ty| {
+                self.callback_input(ty)
+                    .unwrap_or_else(|| intrinsic_parameter(ty))
+            })
+            .collect()
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(super) fn emit_invocation(
         &mut self,
@@ -306,17 +323,8 @@ impl TypeScriptGenerator<'_> {
         } else {
             Vec::new()
         };
-        let intrinsic_holes = if partial
-            && !bindings.contains(&Input::Callee)
-            && let Type::Function { params, .. } = stage.ty.as_ref()
-        {
-            params
-                .iter()
-                .map(|ty| {
-                    self.callback_input(ty)
-                        .unwrap_or_else(|| intrinsic_parameter(ty))
-                })
-                .collect::<Vec<_>>()
+        let intrinsic_holes = if partial && !bindings.contains(&Input::Callee) {
+            self.intrinsic_hole_types(stage)
         } else {
             Vec::new()
         };
@@ -355,11 +363,16 @@ impl TypeScriptGenerator<'_> {
             });
             let generic_pair = array_predicate
                 && matches!(plan.slots.as_slice(), [Input::Hole(_), Input::Hole(_)]);
-            docs.push(pretty::str(if generic_pair {
-                "<$Item extends unknown>("
-            } else {
-                "("
-            }));
+            let collect = dispatch.is_some_and(|d| d.receiver == "Result" && d.method == "collect");
+            let partition_map =
+                dispatch.is_some_and(|d| d.receiver == "Array" && d.method == "partitionMap");
+            let mapper_hole = partition_map && matches!(plan.slots.get(1), Some(Input::Hole(_)));
+            let array_hole = matches!(plan.slots.first(), Some(Input::Hole(_)));
+            docs.push(pretty::str(partial_prefix(
+                collect || mapper_hole,
+                mapper_hole && array_hole,
+                generic_pair,
+            )));
             let mut holes: Vec<_> = plan
                 .slots
                 .iter()
@@ -385,6 +398,19 @@ impl TypeScriptGenerator<'_> {
                                 };
                                 format!("Parameters<{callable}>[{slot}]")
                             })
+                    } else if collect {
+                        "Array<{ ok: true; value: $Value } | { ok: false; error: $Error }>".into()
+                    } else if mapper_hole {
+                        if *slot == 0 {
+                            "Array<$Item>".into()
+                        } else {
+                            let item = if array_hole {
+                                "$Item".into()
+                            } else {
+                                format!("(typeof {})[number]", name(plan.slots[0]))
+                            };
+                            format!("(item: {item}) => {{ ok: true; value: $Value }} | {{ ok: false; error: $Error }}")
+                        }
                     } else if generic_pair {
                         if *slot == 0 { "Array<$Item>".into() } else { "(item: $Item) => boolean".into() }
                     } else if array_predicate && *slot == 1 {
@@ -644,6 +670,18 @@ impl TypeScriptGenerator<'_> {
         } else {
             reference
         }
+    }
+}
+
+fn partial_prefix(result: bool, item: bool, predicate: bool) -> &'static str {
+    if item {
+        "<$Item, $Value, $Error,>("
+    } else if result {
+        "<$Value, $Error,>("
+    } else if predicate {
+        "<$Item extends unknown>("
+    } else {
+        "("
     }
 }
 

@@ -1,0 +1,180 @@
+-- nvim --headless -u NONE -i NONE -l scripts/verify-editor-commands.lua
+local api = vim.api
+vim.opt.runtimepath:prepend(vim.fn.getcwd() .. '/editors/neovim')
+local root = vim.fn.tempname()
+vim.fn.mkdir(root, 'p')
+vim.fn.writefile({ '{}' }, root .. '/package.json')
+vim.fn.writefile({ 'const answer = 42' }, root .. '/main.fl')
+local function verify()
+  vim.g.floe_lsp = false
+  vim.g.floe_executable = '/custom/floe'
+  vim.cmd('runtime plugin/floe.lua')
+  vim.cmd('filetype on')
+  vim.cmd.edit(root .. '/main.fl')
+  local buf = api.nvim_get_current_buf()
+  assert(vim.wait(1000, function() return require('floe').configured end))
+  assert(vim.bo.filetype == 'floe')
+  assert(#vim.lsp.get_clients() == 0, 'opt-out launched a client')
+  for _, name in ipairs({ 'Format', 'Import', 'Annotate', 'Functions', 'Check', 'Build', 'Test', 'TestNearest', 'Info', 'Restart' }) do
+    assert(vim.fn.exists(':Floe' .. name) == 2, name)
+    assert(api.nvim_get_commands({})['Floe' .. name] == nil, 'command leaked globally: ' .. name)
+  end
+  assert(require('floe').config.cmd[1] == '/custom/floe')
+  local lsp = require('floe.lsp')
+  assert(lsp.contains('C:\\PROJECT\\src\\main.fl', 'c:/project', true), 'Windows path containment')
+  assert(not lsp.contains('C:\\PROJECT-other\\main.fl', 'c:/project', true), 'Windows sibling containment')
+  vim.fn.mkdir(root .. '/nested/src', 'p')
+  vim.fn.writefile({ '{}' }, root .. '/nested/tsconfig.json')
+  vim.fn.writefile({ '{}' }, root .. '/nested/src/bun.lock')
+  local nested = api.nvim_create_buf(true, false)
+  api.nvim_buf_set_name(nested, root .. '/nested/src/child.fl')
+  assert(lsp.project_root(nested) == root, 'nested lockfile/tsconfig split package task root')
+  vim.fn.delete(root .. '/package.json')
+  assert(lsp.project_root(nested) == root .. '/nested', 'tsconfig fallback root')
+  vim.fn.writefile({ '{}' }, root .. '/package.json')
+  api.nvim_buf_delete(nested, { force = true })
+  local original_start, original_clients = vim.lsp.start, vim.lsp.get_clients
+  local starts = 0
+  vim.lsp.start = function() starts = starts + 1 end
+  vim.g.floe_lsp = nil
+  vim.lsp.get_clients = function() return { { name = 'floe-lsp' } } end
+  require('floe.lsp').attach(0, require('floe').config)
+  assert(starts == 0, 'duplicated existing floe-lsp client')
+  vim.lsp.get_clients = function() return {} end
+  vim.lsp.config('floe-lsp', { cmd = { '/custom/floe', 'lsp' }, filetypes = {} })
+  vim.lsp.enable('floe-lsp')
+  require('floe.lsp').attach(0, require('floe').config)
+  assert(starts == 0, 'duplicated enabled native configuration')
+  vim.lsp.enable('floe-lsp', false)
+  vim.g.floe_lsp = false
+  require('floe').setup({ cmd = { '/manual/floe', 'lsp' }, settings = { custom = true } })
+  assert(require('floe').config.cmd[1] == '/manual/floe' and require('floe').config.settings.custom)
+  local requests, edits = {}, 0
+  local client = { id = 100, name = 'floe-lsp', offset_encoding = 'utf-16' }
+  function client:request(method, params, callback)
+    requests[#requests + 1] = { method, params, callback }
+  end
+  vim.lsp.get_clients = function() return { client } end
+  local original_apply = vim.lsp.util.apply_workspace_edit
+  vim.lsp.util.apply_workspace_edit = function() edits = edits + 1 end
+  vim.cmd.FloeAnnotate()
+  assert(requests[1][2].context.only[1] == 'refactor.rewrite')
+  requests[1][3](nil, { { title = 'Add inferred type annotation', edit = {} } })
+  assert(edits == 1, 'annotation edit not applied')
+  vim.cmd.FloeImport()
+  assert(requests[2][2].context.only[1] == 'quickfix')
+  api.nvim_buf_set_lines(0, 0, -1, false, { 'const changed = 0' })
+  requests[2][3](nil, { { title = 'Import answer from "./answer"', edit = {} } })
+  assert(edits == 1, 'stale import edit applied')
+  local original_system = vim.system
+  local tasks = {}
+  vim.system = function(argv, opts, callback)
+    tasks[#tasks + 1] = { argv, opts }
+    callback({ code = 0, stdout = 'finished', stderr = '' })
+  end
+  vim.cmd.FloeCheck()
+  assert(#tasks == 0, 'CLI ignored unsaved project buffer')
+  vim.cmd('silent write')
+  for _, command in ipairs({ 'Check', 'Build', 'Test' }) do vim.cmd('Floe' .. command) end
+  assert(#tasks == 3 and tasks[1][1][2] == 'check' and tasks[2][1][2] == 'build' and tasks[3][1][2] == 'test')
+  assert(tasks[1][2].cwd == root and tasks[1][1][1] == '/custom/floe')
+  vim.wait(100, function() return vim.fn.getqflist({ title = 0 }).title == 'Floe test' end)
+  api.nvim_set_current_buf(buf)
+  local original_node, original_text = vim.treesitter.get_node, vim.treesitter.get_node_text
+  local literal
+  vim.treesitter.get_node = function()
+    return { type = function() return 'test_block' end, field = function() return { {} } end }
+  end
+  vim.treesitter.get_node_text = function() return literal end
+  for _, escaped in ipairs({ '\\u0000', '\\u{0}', '\\0' }) do
+    literal = '"selected' .. escaped .. '"'
+    local count = #tasks
+    vim.cmd.FloeTestNearest()
+    assert(#tasks == count, 'nearest launched a shortened NUL-containing name: ' .. escaped)
+  end
+  literal = '"selected \\u{1F680}"'
+  vim.cmd.FloeTestNearest()
+  assert(tasks[#tasks][1][4] == '--filter=selected 🚀' and tasks[#tasks][1][5] == '--exact',
+    'nearest lost decoded Unicode or exact filtering')
+  local unicode = tasks[#tasks][1]
+  literal = '"--help"'
+  vim.cmd.FloeTestNearest()
+  local flag = tasks[#tasks][1]
+  vim.treesitter.get_node, vim.treesitter.get_node_text = original_node, original_text
+  vim.wait(100)
+  if vim.env.FLOE_PROOF_CLI then
+    local fixture = root .. '/nearest.fl'
+    vim.fn.writefile({
+      'test "selected \\u{1F680}" { assert true }',
+      'test "selected \\u{1F680} sibling" { assert false }',
+      'test "--help" { assert true }',
+      'test "--help sibling" { assert false }',
+    }, fixture)
+    for _, case in ipairs({ { unicode, 'selected 🚀' }, { flag, '--help' } }) do
+      local argv = vim.deepcopy(case[1])
+      argv[1], argv[3] = vim.env.FLOE_PROOF_CLI, fixture
+      local result = original_system(argv, { cwd = root, text = true }):wait()
+      local output = (result.stdout or '') .. (result.stderr or '')
+      assert(result.code == 0 and output:find('PASS ' .. case[2], 1, true), output)
+    end
+  end
+  api.nvim_set_current_buf(buf)
+  vim.cmd('runtime plugin/floe_navigation.lua')
+  vim.fn.writefile({ 'export { answer } from "./main.fl"' }, root .. '/bridge.ts')
+  vim.fn.writefile({ 'import { answer } from "../bridge"' }, root .. '/nested/main.ts')
+  vim.cmd.edit(root .. '/bridge.ts')
+  local bridge = api.nvim_get_current_buf()
+  vim.cmd.edit(root .. '/nested/main.ts')
+  local source = api.nvim_get_current_buf()
+  vim.bo[source].filetype = 'typescript'
+  local function blocked(label)
+    local count = #tasks
+    vim.cmd.FloeDefinition()
+    assert(#tasks == count, label)
+  end
+  api.nvim_buf_set_lines(bridge, 0, -1, false, { 'export const answer = 0' })
+  blocked('navigation ignored unsaved intermediate outside nested tsconfig')
+  vim.bo[bridge].modified = false
+  local navigation_callback
+  vim.system = function(argv, opts, callback)
+    tasks[#tasks + 1] = { argv, opts }
+    navigation_callback = callback
+  end
+  vim.cmd.FloeDefinition()
+  assert(tasks[#tasks][2].cwd == root, 'nested tsconfig narrowed navigation package')
+  api.nvim_buf_set_lines(bridge, 0, -1, false, { 'export const answer = 1' })
+  navigation_callback({ code = 0, stdout = vim.json.encode({
+    { path = root .. '/main.fl', row = 1, column = 0 },
+  }) })
+  vim.wait(100, function() return api.nvim_get_current_buf() ~= source end)
+  assert(api.nvim_get_current_buf() == source, 'navigation used stale intermediate after request')
+  vim.bo[bridge].modified = false
+  vim.fn.writefile({ '{"workspaces":["packages/*"]}' }, root .. '/package.json')
+  vim.fn.mkdir(root .. '/packages/app/nested', 'p')
+  vim.fn.writefile({ '{}' }, root .. '/packages/app/package.json')
+  vim.fn.writefile({ '{}' }, root .. '/packages/app/nested/tsconfig.json')
+  vim.fn.writefile({ 'import { answer } from "../../../bridge"' }, root .. '/packages/app/nested/main.ts')
+  vim.cmd.edit(root .. '/packages/app/nested/main.ts')
+  vim.bo.filetype = 'typescript'
+  api.nvim_buf_set_lines(bridge, 0, -1, false, { 'export const answer = 2' })
+  blocked('navigation ignored unsaved workspace intermediate outside package')
+  vim.bo[bridge].modified = false
+  vim.cmd.FloeDefinition()
+  assert(tasks[#tasks][2].cwd == root, 'navigation did not select workspace owner')
+  api.nvim_set_current_buf(buf)
+  local formats = 0
+  local original_format = vim.lsp.buf.format
+  vim.lsp.buf.format = function() formats = formats + 1 end
+  vim.cmd('silent write')
+  assert(formats == 0, 'format-on-save was not opt-in')
+  vim.g.floe_format_on_save = true
+  vim.cmd('silent write')
+  vim.cmd.FloeFormat()
+  assert(formats == 2, 'explicit and save formatting did not use attached client')
+  vim.lsp.start, vim.lsp.get_clients = original_start, original_clients
+  vim.lsp.util.apply_workspace_edit, vim.system, vim.lsp.buf.format = original_apply, original_system, original_format
+  print('Editor commands passed: setup, client ownership, actions, task guards, Unicode/NUL nearest, package/workspace navigation guards, format opt-in')
+end
+local ok, err = xpcall(verify, debug.traceback)
+vim.fn.delete(root, 'rf')
+if not ok then error(err) end

@@ -8,6 +8,7 @@ local install_info = {
 }
 
 local function register_with_legacy_nvim_treesitter()
+  if vim.fn.filereadable(install_info.url .. "/src/parser.c") == 0 then return false end
   local ok, parsers = pcall(require, "nvim-treesitter.parsers")
   if not ok or type(parsers.get_parser_configs) ~= "function" then
     return false
@@ -41,12 +42,17 @@ function M.setup()
       start_highlighting(args.buf)
     end,
   })
-
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_loaded(buf) and vim.bo[buf].filetype == "floe" then start_highlighting(buf) end
+  end
 end
 
 -- Only an explicit user command writes a parser. Never change editor config.
 function M.update()
   local source = install_info.url
+  if vim.fn.filereadable(source .. "/src/parser.c") == 0 then
+    error("This installed Floe package has no parser sources. Run `floe install-neovim` to update the matching runtime and parser, then restart Neovim")
+  end
   local target = vim.fn.stdpath("data") .. "/site/parser/floe.so"
   if vim.fn.has("win32") == 1 then
     error("Build src/parser.c as a shared library and install parser/floe.dll on your runtime path")

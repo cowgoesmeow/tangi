@@ -2,6 +2,31 @@
 title: Editor setup
 ---
 
+## Neovim
+
+With Floe on your path and Neovim 0.11 or newer, close Neovim and run:
+
+```sh
+floe install-neovim
+floe install-neovim --check
+```
+
+The CLI bundles the plugin, native parser and queries for Linux x64/ARM64 and Windows x64. Installation works offline, honors `NVIM_APPNAME` and leaves your configuration alone. Disable other Floe plugins and remove any shadowing parser first. Open a `.fl` file, run `:checkhealth floe`, type `Array.` and press `Ctrl-X Ctrl-O` for completion.
+
+| Task                                                            | Commands                                                    |
+| --------------------------------------------------------------- | ----------------------------------------------------------- |
+| Format, import a missing name or annotate a binding             | `:FloeFormat`, `:FloeImport`, `:FloeAnnotate`               |
+| List functions or inspect the running server                    | `:FloeFunctions`, `:FloeInfo`, `:FloeRestart`               |
+| Check, build or run saved tests                                 | `:FloeCheck`, `:FloeBuild`, `:FloeTest`, `:FloeTestNearest` |
+| Jump from a TypeScript import to Floe                           | `:FloeDefinition`                                           |
+| Find TypeScript callers or view generated code at a Floe export | `:FloeReferences`, `:FloeGenerated`                         |
+
+For cross-language navigation, use a trusted project with Node and a local `typescript` dependency. Save the workspace and run `floe build` first. The plugin leaves your key mappings and TypeScript language server alone.
+
+In `init.lua`, set `vim.g.floe_format_on_save = true` to opt in to formatting. Set `vim.g.floe_lsp = false` if you manage the server yourself, `vim.g.floe_navigation = false` to disable navigation or `vim.g.floe_executable` to an absolute CLI path.
+
+After switching compiler versions, rerun `floe install-neovim` and restart the editor. To roll back to 0.28, run `floe uninstall-neovim` **before** switching binaries and restore your old plugin. If the CLI reports local edits, move the package aside before retrying.
+
 ## Install from Open VSX
 
 Install [Floe (Private Fork)](https://open-vsx.org/extension/cowgoesmoo/floe) (`cowgoesmoo.floe`) for this fork. It is independent of the [official Floe extension](https://open-vsx.org/extension/floeorg/floe) (`floeorg.floe`). The original 0.26 GitHub VSIX uses `cowgoesmeow.privfloe`. Enable only one extension to avoid competing language servers.
@@ -16,13 +41,13 @@ Run **Floe: Create Project** to choose a starter and a new folder. **Floe: Open 
 
 ## Install the VSIX
 
-Download `floe-vscode-0.28.0-privfloe.1.vsix` and `SHA256SUMS` from the [0.28 release](https://github.com/cowgoesmeow/floe-releases/releases/tag/v0.28.0-privfloe.1). Verify the asset against its entry in `SHA256SUMS` before installing (for example `sha256sum floe-vscode-0.28.0-privfloe.1.vsix` on Linux). Then run:
+Download `floe-vscode-0.29.0-privfloe.1.vsix` and `SHA256SUMS` from the [0.29 release](https://github.com/cowgoesmeow/floe-releases/releases/tag/v0.29.0-privfloe.1). Verify the asset against its entry in `SHA256SUMS` before installing (for example `sha256sum floe-vscode-0.29.0-privfloe.1.vsix` on Linux). Then run:
 
 ```sh
-code --install-extension ./floe-vscode-0.28.0-privfloe.1.vsix --force
+code --install-extension ./floe-vscode-0.29.0-privfloe.1.vsix --force
 ```
 
-The 0.28 VSIX (`cowgoesmoo.floe` version `0.28.1`) targets `0.28.0-privfloe.1`. Disable the old `cowgoesmeow.privfloe` extension if you installed the original 0.26 GitHub VSIX. If you installed a 1.x preview, switch to the release channel and install 0.28.1 explicitly or use the `--force` command above.
+The 0.29 VSIX (`cowgoesmoo.floe` version `0.29.1`) targets `0.29.0-privfloe.1`. Disable the old `cowgoesmeow.privfloe` extension if you installed the original 0.26 GitHub VSIX. If you installed a 1.x preview, switch to the release channel and install 0.29.1 explicitly or use the `--force` command above.
 
 Install the matching CLI with the [project pin](/start/). Make it available on the editor's `PATH`, or set `floe.serverPath` to the absolute path of that executable. Run **Developer: Reload Window** or **Floe: Restart Language Server** after upgrades. To roll back to a release with a VSIX, install that verified VSIX with `--force`, restore its matching CLI and project artifact, and restart again.
 
@@ -38,6 +63,6 @@ After upgrading the compiler, restart the language server so the editor uses the
 
 ## Highlighting and formatting
 
-The release VSIX provides VS Code support separately from the CLI archives. The private checkout also includes a Neovim plugin with tree-sitter queries. With checkout access, load `editors/neovim` on the runtime path and call `require("floe").setup({})`. Keep the parser and queries from the same revision.
+The VSIX includes its own syntax grammar. Neovim uses the parser and queries bundled with the matching CLI.
 
 Use `floe fmt src/` to rewrite files. Run `floe fmt --check src/` in automation to report formatting problems without changing the working tree. See the [CLI reference](/reference/cli/).

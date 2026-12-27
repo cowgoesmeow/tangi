@@ -1,0 +1,16 @@
+import trusted { nullable, undef, optional, patch, optionalFlag } from "./wire"
+export fn nullBool(value: Option<boolean>): Option<boolean> { nullable(value) }
+export fn undefinedNumber(value: Option<number>): Option<number> { undef(value) }
+export fn optionalText(value: Option<string>): Option<string> { optional(value) }
+export fn patchBool(value: Settable<boolean>) { patch({ flag: value }) }
+export type Fields = { flag: Settable<boolean> = Unchanged, count: Settable<number> = Unchanged, text: Settable<string> = Unchanged }
+export fn fields(flag: Settable<boolean>, count: Settable<number>, text: Settable<string>): Fields {
+    Fields { flag: flag, count: count, text: text }
+}
+export fn classifyFlag(value: Option<boolean>): number { match value { Some(flag) -> if flag { 1 } else { 0 }, None -> -1 } }
+export fn classifyCount(value: Option<number>): number { match value { Some(count) -> count, None -> -1 } }
+export fn classifyText(value: Option<string>): string { match value { Some(text) -> text, None -> "absent" } }
+export fn copyFields(value: Fields): Fields {
+    Fields { flag: value.flag, count: value.count, text: value.text }
+}
+export fn foreignFlag(mode: number): Option<boolean> { optionalFlag(mode).flag }

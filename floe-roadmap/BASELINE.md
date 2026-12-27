@@ -25,6 +25,28 @@ From 0.16 the Linux gate uses `taskset` on the first two permitted CPUs (one if 
 
 A median increase above 20% fails. Timings with at least 20 samples also fail when p95 rises by **both** more than 50% and more than 1 ms. Investigate failures using the reported baseline and candidate values; do not compare debug and optimized binaries.
 
+## 0.29 qualification
+
+Compared published `0.28.0-privfloe.1` with `0.29.0-privfloe.1` from `6dc0d928193d` on Linux x64 (Bun 1.4.5, Node 26.15.1). Candidate executable SHA-256: `4c86f07820cc63d21f83632638abda8630473b9c423ad654a8b26d7c7daf4469`.
+
+All nine release budgets passed at six and 36 alternating pairs on CPUs 0 and 1. In the longer run, cold build median was 17.17 → 17.07 ms, 25-file check 17.61 → 17.65 ms, local edit 0.120 → 0.122 ms, TypeScript-backed edit 0.365 → 0.370 ms and hover 0.036 → 0.037 ms. Server peak RSS was 48,696 → 49,062 KiB. Emitted runtime was 0.614 → 0.604 ms. The 50-suite run took 157.42 → 157.48 ms with peak RSS of 30,448 → 30,424 KiB.
+
+Separate scale measurements below show medians (ranges). None of the six stretch targets was met. The initial build improved, but repeat builds and shared dependency edits were effectively flat.
+
+| Workload | 0.28 | 0.29 |
+|---|---:|---:|
+| First 1,000-file build, ms | 273.88 (257.81–314.42) | 257.15 (255.67–286.07) |
+| Repeat build, ms | 25.98 (23.27–26.78) | 26.06 (22.48–26.26) |
+| Shared dependency edit, ms | 122.55 (117.10–123.95) | 123.15 (118.91–125.43) |
+| Warm 50-file check, ms | 4.26 (3.98–5.13) | 4.67 (4.11–5.21) |
+| Warm service, disk cache cleared, ms | 6.56 (6.15–8.53) | 6.41 (6.14–7.19) |
+| 80-edit peak RSS, MiB | 67.03 (50.52–78.61) | 73.68 (54.59–84.13) |
+| 1,920-edit dependency churn peak RSS, MiB | 112.84 (102.28–152.92) | 104.62 (101.49–146.95) |
+
+`performance-baseline.ts --scale` ran five rounds. The first three-round `compiler-performance.ts` run suggested a warm service slowdown (7.07 → 11.75 ms). Two ten-round runs in opposite orders did not reproduce it: the table pools 18 repeat samples per binary. Ordinary cached checks were slower.
+
+`bench_edits.ts` ran ten fresh sessions per binary per workload, alternating order. Churn used `FLOE_LSP_AMBIENT=1 FLOE_LSP_DEPENDENCY_CHANGES=1 FLOE_LSP_TRIALS=120`. Median final RSS fell from 111.52 to 100.21 MiB with churn but rose from 63.48 to 73.68 MiB in short bursts. Median worst tail per session was 48.42 → 51.03 ms with churn and 31.76 → 29.18 ms for bursts. The ranges overlap; these results do not establish a general memory reduction.
+
 ## RC2 qualification
 
 Published `1.0.0-privfloe.1` versus stripped `1.0.0-privfloe.2` from `37c10187c303`, Linux x64, Bun 1.4.5, Node 26.15.1. The initial six alternating pairs failed one budget: 25-file check p95 rose from 21.97 to 36.26 ms. With 36 pairs on the same CPUs (0,1), independent workspaces and unchanged thresholds, all nine passed. The larger sample had 144 checks per binary and p95 of 19.59 → 19.44 ms.

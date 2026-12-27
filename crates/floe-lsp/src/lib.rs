@@ -482,6 +482,14 @@ impl Inputs {
     }
 }
 
+// Dependency churn must release bucket storage as well as payloads. Keep
+// headroom and shrink geometrically so steady edits do not rehash live graphs.
+fn compact_dependency_map<K: Eq + std::hash::Hash, V>(map: &mut HashMap<K, V>) {
+    if map.capacity() > 64 && map.len() <= map.capacity() / 4 {
+        map.shrink_to(map.len().saturating_mul(2));
+    }
+}
+
 #[derive(Default)]
 struct SyntaxLiveness {
     dependencies: HashMap<PathBuf, usize>,
@@ -500,6 +508,7 @@ impl SyntaxLiveness {
 
     fn prune(&mut self, cache: &Option<(AmbientFingerprint, PackageCompiler)>) {
         if self.dirty {
+            compact_dependency_map(&mut self.dependencies);
             if let Some((_, compiler)) = cache {
                 compiler.retain_editor_syntax(|path| self.dependencies.contains_key(path));
             }
@@ -908,6 +917,7 @@ impl FloeLsp {
         for path in new_deps.difference(old_deps) {
             reverse.entry(path.clone()).or_default().insert(uri.clone());
         }
+        compact_dependency_map(&mut reverse);
         old_owner.filter(|_| !same_owner)
     }
 
@@ -1383,6 +1393,7 @@ impl FloeLsp {
                     }
                 }
             }
+            compact_dependency_map(&mut reverse);
         }
         self.client
             .publish_diagnostics(uri.clone(), Vec::new(), None)

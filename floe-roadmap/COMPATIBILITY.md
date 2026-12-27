@@ -1,6 +1,6 @@
 # What a 1.0 freeze would cover
 
-0.28 compares against `0.27.0-privfloe.2`. The 1.0 rehearsals below are historical; development continues on 0.x. The freeze starts only after the [RC blockers](#rc-blockers) are cleared. Review changes against the last published compiler, even if current examples still build.
+0.29 compares against `0.28.0-privfloe.1`. The 1.0 rehearsals below are historical; development continues on 0.x. The freeze starts only after the [RC blockers](#rc-blockers) are cleared. Review changes against the last published compiler, even if current examples still build.
 
 | Surface | Keep compatible | Outside the promise |
 |---|---|---|
@@ -20,6 +20,13 @@ The [0.27 client](../tests/compatibility/0.27/consumer.mts) runs the earlier con
 For each change, record whether existing valid source still checks, emitted values and effects still agree, and strict callers still compile. Treat an intentional rejection of invalid input separately: keep a negative regression and explain the correction. A dependency on new syntax or a new export requires rolling the consumer back with its compiler. No change to the standard library, layout or configuration defaults is implicit in a major version number.
 
 The [0.13 client](../tests/compatibility/0.13/consumer.mts) consumes the frozen 0.12 library through its package exports. Run `node scripts/verify-contracts.mjs /absolute/candidate/floe /absolute/previous/floe` on Linux. It keeps the same project and caches through install, upgrade and rollback, checks the public API in both directions and compiles the strict client each time. Each stage changes and restores an implementation without changing the source length or public API, checks successful and failed timing reports, compares every published file after a broken edit, runs the client with Bun, repairs the source and reruns it with Node. The single-binary form checks one stage during `bun run verify`. CLI helper tests also cover opt-out, collisions and variant exhaustiveness.
+
+## 0.29 upgrade and rollback
+
+- Keep the 0.28 pin and the original lockfile. Rebuild generated modules and declarations together. At TypeScript boundaries, check tuple length and order as well as `Array.isArray`. A required `field: undefined` still requires a key; use a typed TypeScript wrapper when an omitted optional field would change the contract.
+- `Result.collect` returns all successes or every failure in input order. `Array.partitionMap` keeps both groups in encounter order. Neither changes the existing tag layout. Remove uses of the new helpers before compiling the same source with 0.28.
+- Use one editor integration at a time. Check `:FloeInfo` and `:checkhealth floe` after restarting Neovim. To return to a manual setup, run the **0.29** `floe uninstall-neovim` before restoring the 0.28 compiler and previous editor files. The 0.28 CLI predates this installer. VS Code users can reinstall the previous VSIX and select the corresponding compiler.
+- Mixed-project navigation needs Node and a trusted project-local TypeScript installation. Save changes and rebuild before navigating to generated code. The [migration tutorial](../site/src/content/docs/tutorials/migration.md) exercises the two implementations side by side.
 
 ## RC1 compatibility decisions
 

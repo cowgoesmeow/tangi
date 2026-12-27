@@ -157,14 +157,20 @@ pub(super) fn convert(t: &TsType, value: &str, outbound: bool) -> String {
             if !needs_conversion(t) {
                 return value.into();
             }
-            // Contextual tuple typing retains arity and element positions
-            // without making the result readonly or asserting its payload types.
+            // Capture the tuple and each position once: element accessors and
+            // the expression producing the tuple may both have effects.
+            // `satisfies` retains a mutable tuple without asserting payloads.
             format!(
-                "([{}] satisfies [{}])",
+                "((([{}]: {}) => ([{}] satisfies [{}]))({value}))",
+                (0..parts.len())
+                    .map(|i| format!("$tuple{i}"))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                ty(t, outbound),
                 parts
                     .iter()
                     .enumerate()
-                    .map(|(i, t)| convert(t, &format!("{value}[{i}]"), outbound))
+                    .map(|(i, t)| convert(t, &format!("$tuple{i}"), outbound))
                     .collect::<Vec<_>>()
                     .join(", "),
                 parts
@@ -212,6 +218,10 @@ pub(super) fn convert(t: &TsType, value: &str, outbound: bool) -> String {
         _ => value.into(),
     }
 }
+
+#[cfg(all(test, feature = "native"))]
+#[path = "abi_tuple_tests.rs"]
+mod tuple_tests;
 
 #[cfg(all(test, feature = "native"))]
 mod tests {

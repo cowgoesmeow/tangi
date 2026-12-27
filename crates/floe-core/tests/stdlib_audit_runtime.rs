@@ -1214,3 +1214,140 @@ fn published_error_adapter_recipe_typechecks_as_a_typescript_consumer() {
         String::from_utf8_lossy(&checked.stderr)
     );
 }
+
+#[test]
+fn fallible_collection_ergonomics_preserve_types_order_and_effects() {
+    strict_run(
+        r#"
+typealias Mapper = (number) -> Result<boolean, string>
+export fn collect(xs: Array<Result<boolean, string>>) { Result.collect(xs) }
+export fn collectPipe(xs: Array<Result<boolean, string>>) { xs |> Result.collect }
+export fn collectSource(source: () -> Array<Result<boolean, string>>) { Result.collect(source()) }
+export fn partition(xs: Array<number>, mapper: Mapper) { Array.partitionMap(xs, mapper) }
+export fn partitionPipe(xs: Array<number>, mapper: Mapper) { xs |> Array.partitionMap(mapper) }
+export fn ordered(source: () -> Array<number>, factory: () -> Mapper) { Array.partitionMap(source(), factory()) }
+export fn orderedPipe(source: () -> Array<number>, factory: () -> Mapper) { source() |> Array.partitionMap(factory()) }
+export fn partial(mapper: Mapper) { Array.partitionMap(_, mapper) }
+export fn captured(_array: Array<number>, _mapper: string) { Array.partitionMap(_array, (n) => if n > 0 { Ok(_mapper) } else { Err(n) }) }
+export const inferred = [0, 1, 2] |> Array.partitionMap((n) => if n > 0 { Ok(n) } else { Err("") })
+export const inferredCollect = [0, 1] |> Array.map((n) => if n > 0 { Ok(n) } else { Err(false) }) |> Result.collect
+export fn genericCollect<T, E>(xs: Array<Result<T, E>>): Result<Array<T>, Array<E>> { Result.collect(xs) }
+export fn genericPartition<T, U, E>(xs: Array<T>, mapper: (T) -> Result<U, E>): (Array<U>, Array<E>) { Array.partitionMap(xs, mapper) }
+export fn emptyCollect(): Result<Array<number>, Array<string>> { Result.collect([]) }
+export fn emptyPartition(): (Array<number>, Array<string>) { Array.partitionMap([], (n: number) => if n > 0 { Ok(n) } else { Err("") }) }
+"#,
+        r#"
+type R<T, E> = {ok: true; value: T} | {ok: false; error: E};
+const typedPartition: readonly [number[], string[]] = inferred;
+const typedCollect: R<number[], boolean[]> = inferredCollect;
+equal(typedPartition, [[1, 2], [""]]);
+equal(typedCollect, {ok: false, error: [false]});
+equal(emptyCollect(), {ok: true, value: []});
+equal(emptyPartition(), [[], []]);
+equal(genericCollect([{ok: true, value: 0}]), {ok: true, value: [0]});
+equal(genericPartition(["", "x"], s => s ? {ok: false, error: false} : {ok: true, value: ""}), [[""], [false]]);
+equal(captured([0, 1, 2], ""), [["", ""], [0]]);
+for (const gather of [collect, collectPipe]) {
+    const empty: R<boolean[], string[]> = gather([]);
+    equal(empty, {ok: true, value: []});
+    equal(gather([{ok: true, value: false}, {ok: true, value: true}]), {ok: true, value: [false, true]});
+    equal(gather([{ok: false, error: ""}, {ok: true, value: false}, {ok: false, error: "last"}]),
+        {ok: false, error: ["", "last"]});
+}
+let sources = 0;
+equal(collectSource(() => { sources++; return [{ok: true, value: false}]; }), {ok: true, value: [false]});
+assert(sources === 1);
+for (const split of [partition, partitionPipe]) {
+    const visits: number[] = [];
+    const mapper = (n: number): R<boolean, string> => {
+        visits.push(n); return n % 2 ? {ok: false, error: String(n)} : {ok: true, value: false};
+    };
+        const result: readonly [boolean[], string[]] = split([0, 1, 2, 3], mapper);
+        equal(result, [[false, false], ["1", "3"]]);
+        equal(visits, [0, 1, 2, 3]);
+        equal(split([], () => { throw Error("empty mapper"); }), [[], []]);
+        const failure = new Error("mapper failure");
+        let thrown: unknown;
+        try { split([1], () => { throw failure; }); } catch (error) { thrown = error; }
+        assert(thrown === failure);
+}
+equal(partial(n => n ? {ok: false, error: ""} : {ok: true, value: false})([0, 1]), [[false], [""]]);
+for (const split of [ordered, orderedPipe]) {
+    const calls: string[] = [];
+    equal(split(
+        () => { calls.push("source"); return [0, 1, 2]; },
+        () => { calls.push("factory"); return n => { calls.push(String(n)); return n === 1 ? {ok: false, error: ""} : {ok: true, value: false}; }; }
+    ), [[false, false], [""]]);
+    equal(calls, ["source", "factory", "0", "1", "2"]);
+}
+const original = {message: "same error"};
+const collected = collect([{ok: false, error: original as unknown as string}]);
+assert(!collected.ok && (collected.error[0] as unknown) === original);
+"#,
+    );
+}
+
+#[test]
+fn fallible_collection_ergonomics_reject_incompatible_payloads() {
+    for source in [
+        "const bad = Result.collect([1, 2])",
+        "const bad = Array.partitionMap([1, 2], (n) => n + 1)",
+        "const bad: Result<Array<string>, Array<string>> = Result.collect([Ok(1)])",
+        "const bad: (Array<string>, Array<string>) = Array.partitionMap([1], (n) => Ok(n))",
+        "const bad = Array.partitionMap([1], (n: string) => Ok(n))",
+    ] {
+        let program = Parser::new(source).parse_program().expect("source parses");
+        let (diagnostics, _, _, _) = Checker::new().check_full(&program);
+        assert!(
+            diagnostics.iter().any(|d| d.severity == Severity::Error),
+            "accepted incompatible collection pipeline: {source}"
+        );
+    }
+}
+
+#[test]
+fn fallible_collection_ergonomics_partial_and_sparse_traversal() {
+    strict_run(
+        r#"
+export const gather = Result.collect(_)
+export const split = Array.partitionMap([1, 2], _)
+export const both = Array.partitionMap(_, _)
+export fn partition(xs: Array<number>, mapper: (number) -> Result<string, boolean>) { Array.partitionMap(xs, mapper) }
+export fn piped(xs: Array<number>, mapper: (number) -> Result<string, boolean>) { xs |> Array.partitionMap(mapper) }
+export fn select(source: () -> Array<number>) { Array.partitionMap(source(), _) }
+export const gatheredFloe: Result<Array<number>, Array<string>> = gather([Ok(0), Err("")])
+export const splitFloe: (Array<string>, Array<boolean>) = split((n) => if n > 1 { Ok("") } else { Err(false) })
+export const bothFloe: (Array<number>, Array<string>) = both([1, 2], (n) => if n > 1 { Ok(n) } else { Err("") })
+"#,
+        r#"
+type R<T, E> = {ok: true; value: T} | {ok: false; error: E};
+equal(gatheredFloe, {ok: false, error: [""]});
+equal(splitFloe, [[""], [false]]);
+equal(bothFloe, [[2], [""]]);
+const gathered: R<number[], string[]> = gather([{ok: true, value: 0}, {ok: false, error: ""}]);
+equal(gathered, {ok: false, error: [""]});
+const gatheredAgain: R<boolean[], number[]> = gather([{ok: true, value: false}]);
+equal(gatheredAgain, {ok: true, value: [false]});
+const values: readonly [string[], boolean[]] = split(n => n === 1 ? {ok: true, value: ""} : {ok: false, error: false});
+equal(values, [[""], [false]]);
+const others: readonly [number[], string[]] = split(n => ({ok: true, value: n}));
+equal(others, [[1, 2], []]);
+const strings: readonly [number[], boolean[]] = both(["", "a"], s => s ? {ok: true, value: s.length} : {ok: false, error: false});
+equal(strings, [[1], [false]]);
+let captures = 0;
+const selected = select(() => { captures++; return [1, 2]; });
+equal(selected(n => ({ok: true, value: n})), [[1, 2], []]);
+equal(selected(n => ({ok: false, error: n})), [[], [1, 2]]);
+assert(captures === 1);
+for (const run of [partition, piped, (xs: number[], mapper: (n: number) => R<string, boolean>) => both(xs, mapper)]) {
+    const xs = [1, 2, 3];
+    delete xs[1];
+    const visits: number[] = [];
+    equal(run(xs, n => { visits.push(n); xs.push(9); return {ok: true, value: n.toFixed()}; }), [["1", "3"], []]);
+    equal(visits, [1, 3]);
+    const deleted = [1, 2, 3];
+    equal(run(deleted, n => { delete deleted[2]; return {ok: true, value: n.toFixed()}; }), [["1", "2"], []]);
+}
+"#,
+    );
+}

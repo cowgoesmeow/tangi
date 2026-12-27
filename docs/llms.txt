@@ -598,6 +598,8 @@ result |> Result.inspect((v) => Console.log(v))
 result |> Result.inspectErr((e) => Console.error(e))
 Result.zip(fetchUser(id), fetchProfile(id))   // Result<(User, Profile), Error>
 Result.all([Ok(1), Ok(2), Err("fail")])        // Err("fail")
+Result.collect([Ok(0), Err("a"), Err("b")])  // Err(["a", "b"]); collect([]) is Ok([])
+// collect visits every Result, preserves order and payloads, and accumulates every error.
 Result.any([Err("a"), Ok(1), Err("b")])        // Ok(1)
 users |> Array.mapResult(validateUser)          // Result<Array<ValidUser>, Error>
 result |> Result.orElse((e) => tryFallback(e))   // lazy fallback chain
@@ -609,6 +611,8 @@ products |> Array.sortWith((a, b) => compare(a, b))  // sort with a comparator: 
 items |> Array.count(.active)                    // count matches without allocating a filtered array
 items |> Array.filterMap((x) => if_valid(x))     // map + filter in one pass (callback returns Option)
 items |> Array.partition(.active)                 // (active, inactive) — split by predicate
+items |> Array.partitionMap(validateItem)          // (Array<ValidItem>, Array<Error>)
+// Calls the Result-returning mapper once per item, left to right, keeping both successes and errors.
 nested |> Array.flatten                           // Array<Array<T>> -> Array<T>
 users |> Array.uniqueBy(.email)                   // deduplicate by key function (keeps first)
 const idx = ["a", "b", "c"] |> Array.indexOf("b")  // Some(1) — Option<number>, None if not found
@@ -1341,7 +1345,11 @@ Runtime `.js` import spelling is preserved when it resolves to TypeScript source
 ```bash
 floe doctor                  # read-only roots, workspace membership, integration hints and import checks
 floe doctor --package        # after JS build: pack without hooks, verify ESM exports and strict TS declarations in isolation (Bun, tar, Node 22+, local TypeScript)
-floe doctor --editors        # clean Neovim compatibility probe; no project/config changes
+floe install-neovim          # offline plugin + native parser for Neovim 0.11+
+floe install-neovim --check  # read-only inventory check
+floe uninstall-neovim        # refuses modified or unmanaged files
+floe test src/cart.fl --filter checkout --exact  # whole test name
+floe doctor --editors        # clean Neovim compatibility probe
 # Omit the path for build/check/watch/check --watch/test: nearest package.json > tsconfig directory > cwd.
 # package.json: "floe": {"source":"lib","outDir":"generated","emit":"js"}; all optional.
 # Source: explicit path > floe.source > local tsconfig rootDir > src > package root. Skip nested packages by default.
@@ -1496,5 +1504,4 @@ Mappings do not bypass runtime checks. Shared declarations must agree across tar
 16. **No array destructure in bindings** — `[a, b]` is a parse error in a `const` or `let` binding because it would lie about runtime length on arrays and hide the shape on tuples. Tuples: `const (a, b) = pair`. Arrays: `Array.at(arr, i)` (returns `Option<T>`) or `match arr { [a, b, ..] -> ..., _ -> ... }`. `useState(0)` returns a tuple, so `const (count, setCount) = useState(0)`
 17. **`__` is Floe's fingerprint in emitted TypeScript** — tagged-union discriminators compile to `__tag`, for-block methods mangle to `Type__method`. User records are free to use a plain `tag` field without colliding
 
-Neovim synchronization: run `:checkhealth floe` in the live session to compare CLI, plugin and initialized LSP versions and exercise actual loaded parser keyword captures. Statuses distinguish absent, stale and unknown. Parser release versions are unknown; ABI and syntax compatibility are checked separately. `floe doctor --editors` uses a clean runtime, so config-managed plugins and another process's LSP may be unknown. Run `:FloeUpdateParser` explicitly to compile/install the sibling grammar using cc, then restart Neovim and the LSP. Opening files never installs parsers or edits user config.
-Parser updates validate ABI and keyword captures in a fresh Neovim process before replacement and preserve the installed file on failure. Shadowing runtime parsers block the update with the conflicting path. If the clean doctor probe cannot see highlight queries, parser compatibility is unknown, not stale.
+Neovim: rerun `floe install-neovim` after changing CLI versions, restart Neovim and run `:checkhealth floe`. `vim.g.floe_lsp = false` disables automatic attachment. `vim.g.floe_format_on_save = true` enables save formatting. `:FloeUpdateParser` is for source checkouts only. Use `:FloeDefinition` on a TypeScript import and `:FloeReferences` or `:FloeGenerated` at a Floe export in a saved, built, trusted project with Node and TypeScript installed.

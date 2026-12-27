@@ -20,6 +20,7 @@ type Files = BTreeMap<PathBuf, String>;
 struct DirectoryFingerprints {
     ambient: BTreeSet<PathBuf>,
     packages: BTreeSet<PathBuf>,
+    configurations: BTreeSet<PathBuf>,
 }
 
 fn fingerprint_directory(
@@ -44,9 +45,7 @@ fn fingerprint_directory(
             return None;
         }
     }
-    if floe_core::environment::Config::load(dir).ok()?.is_some() {
-        return None;
-    }
+    fingerprint_configuration(dir, checked)?;
     // Nested packages can change how a peer is emitted.
     for nested in dir.ancestors().take_while(|p| *p != root) {
         if !checked.packages.insert(nested.to_owned()) {
@@ -56,6 +55,25 @@ fn fingerprint_directory(
         if config.try_exists().ok()? {
             config.hash(key);
             fs::read(config).ok()?.hash(key);
+        }
+    }
+    Some(())
+}
+
+fn fingerprint_configuration(dir: &Path, checked: &mut DirectoryFingerprints) -> Option<()> {
+    // Eligibility only needs discovery, not parsing a configuration. Remember
+    // negative discovery within this fingerprint, never across invocations.
+    for parent in dir.ancestors() {
+        if !checked.configurations.insert(parent.to_owned()) {
+            break;
+        }
+        if parent.join("floe.config.fl").try_exists().ok()?
+            || parent.join("floe.jsonc").try_exists().ok()?
+        {
+            return None;
+        }
+        if parent.join("package.json").is_file() {
+            break;
         }
     }
     Some(())
@@ -429,7 +447,7 @@ impl Standalone {
                 if kind.is_dir()
                     || kind.is_symlink()
                     || matches!(
-                        entry.path().extension().and_then(|ext| ext.to_str()),
+                        Path::new(&name).extension().and_then(|ext| ext.to_str()),
                         Some(
                             "fl" | "ts"
                                 | "tsx"
@@ -714,5 +732,124 @@ impl Standalone {
         if publish::inspect(&self.path).is_ok() {
             let _ = fs::remove_file(&self.path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project(root: &Path) -> Project {
+        Project {
+            root: root.to_owned(),
+            source: root.to_owned(),
+            output: root.join("dist"),
+            emit: Emit::Ts,
+            manifest: None,
+            tsconfig: None,
+            config: None,
+            implicit: false,
+            prefix: PathBuf::new(),
+        }
+    }
+
+    #[test]
+    fn negative_config_discovery_expires_and_respects_package_boundaries() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let child = root.join("child");
+        fs::create_dir(&child).unwrap();
+        fs::write(root.join("package.json"), "{}").unwrap();
+        let eligible = || {
+            fingerprint_directory(
+                root,
+                &child,
+                &mut DefaultHasher::new(),
+                &mut DirectoryFingerprints::default(),
+            )
+            .is_some()
+        };
+        assert!(eligible());
+        // Even malformed configuration must force the real compiler path.
+        fs::write(root.join("floe.jsonc"), "invalid").unwrap();
+        assert!(!eligible());
+        fs::write(child.join("package.json"), "{}").unwrap();
+        assert!(eligible());
+        fs::write(child.join("floe.config.fl"), "invalid").unwrap();
+        assert!(!eligible());
+        fs::remove_file(child.join("floe.config.fl")).unwrap();
+        assert!(eligible());
+        fs::remove_file(child.join("package.json")).unwrap();
+        assert!(!eligible());
+    }
+
+    #[test]
+    fn repeat_cache_rejects_source_output_and_resolution_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let canonical_root = dir.path().canonicalize().unwrap();
+        let root = canonical_root.as_path();
+        fs::write(root.join("package.json"), "{}").unwrap();
+        let project = project(root);
+        let path = root.join("value.fl");
+        let source = "export fn value(): number { 1 }\n";
+        fs::write(&path, source).unwrap();
+        let files = vec![path.clone()];
+        let mut cache = Standalone::new(&project, &files).unwrap();
+        assert!(!cache.reusing());
+        let input = floe_core::build::PackageCompiler::new(root.to_owned())
+            .compile_file(&path, source.to_owned());
+        assert!(!input.has_errors());
+        cache.finish(&[input], true);
+        assert!(cache.complete());
+        let outputs = BTreeMap::from([
+            (PathBuf::from("value.ts"), "export const value = 1;".to_owned()),
+            (PathBuf::from("value.d.fl.ts"), "export declare const value: number;".to_owned()),
+        ]);
+        fs::create_dir(&project.output).unwrap();
+        for (path, code) in &outputs {
+            fs::write(project.output.join(path), code).unwrap();
+        }
+        cache.fingerprint_outputs(&outputs);
+        cache.save(&project);
+        assert!(Standalone::new(&project, &files).unwrap().unchanged());
+        fs::write(&path, "export fn value(): string { \"new\" }\n").unwrap();
+        assert!(!Standalone::new(&project, &files).unwrap().reusing());
+        fs::write(&path, source).unwrap();
+        fs::write(project.output.join("value.ts"), "tampered").unwrap();
+        assert!(!Standalone::new(&project, &files).unwrap().reusing());
+        fs::write(project.output.join("value.ts"), &outputs[Path::new("value.ts")]).unwrap();
+        assert!(Standalone::new(&project, &files).unwrap().unchanged());
+        fs::write(root.join("value.ts"), "export const value = 2;").unwrap();
+        assert!(!Standalone::new(&project, &files).unwrap().reusing());
+    }
+
+    #[test]
+    #[ignore = "small-input profiling; run explicitly with --nocapture"]
+    fn profile_negative_configuration_discovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("package.json"), "{}").unwrap();
+        let directories: Vec<_> = (0..24)
+            .map(|index| {
+                let path = root.join(format!("src/group{index}/nested"));
+                fs::create_dir_all(&path).unwrap();
+                path
+            })
+            .collect();
+        let baseline = std::time::Instant::now();
+        for _ in 0..100 {
+            for directory in &directories {
+                assert!(floe_core::environment::Config::load(directory).unwrap().is_none());
+            }
+        }
+        let baseline = baseline.elapsed();
+        let optimized = std::time::Instant::now();
+        for _ in 0..100 {
+            let mut checked = DirectoryFingerprints::default();
+            for directory in &directories {
+                fingerprint_configuration(directory, &mut checked).unwrap();
+            }
+        }
+        eprintln!("24 small directories x100: original config discovery {baseline:?}; memoized discovery {:?}", optimized.elapsed());
     }
 }

@@ -1,5 +1,29 @@
 export const demos = [
   {
+    label: "Incremental migration",
+    name: "checkout",
+    file: "checkout",
+    source: `export fn checkout(unitCents: number, quantity: number): string {
+    if quantity <= 0 {
+        "Cannot checkout: Quantity must be positive"
+    } else {
+        let subtotal = unitCents * quantity
+        let shipping = if subtotal >= 2000 { 0 } else { 300 }
+        \`Total cents: \${subtotal + shipping}\`
+    }
+}`,
+    typescript: `export function checkout(unitCents: number, quantity: number): string {
+  if (quantity <= 0) return "Cannot checkout: Quantity must be positive";
+  const subtotal = unitCents * quantity;
+  const shipping = subtotal >= 2000 ? 0 : 300;
+  return \`Total cents: \${subtotal + shipping}\`;
+}`,
+    note: "Move one checkout rule at a time and keep the same TypeScript-facing function. This browser example is self-contained: it does not simulate foreign modules. The repository’s examples/mixed-playground runs the real CLI with a TypeScript catalog consumed by Floe and a strict TypeScript receipt app consuming Floe, including rejected calls on both boundaries.",
+    call: "checkout(450, 2)",
+    result: "Total cents: 1200",
+    link: "/tutorials/migration/",
+  },
+  {
     label: "Data types",
     name: "label",
     file: "delivery",

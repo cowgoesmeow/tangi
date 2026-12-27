@@ -6,6 +6,28 @@ from .conftest import URI, open_doc
 from . import fixtures as F
 
 
+@pytest.mark.parametrize("wrapper,helper", [
+    ("Option<number>", "Option.unwrapOr"),
+    ("Result<number, string>", "Result.unwrapOr"),
+])
+def test_payload_fallback_guidance_points_to_wrong_argument(lsp, wrapper, helper):
+    source = f"fn take(n: number) {{ n }}\nexport fn run(x: {wrapper}) {{ take(x) }}"
+    error, = open_doc(lsp, URI, source).errors
+    assert helper in error["message"] and "expected `number`" in error["message"], error
+    assert error["range"]["start"] == {"line": 1, "character": source.splitlines()[1].rindex("x")}
+    assert not open_doc(lsp, URI, source.replace("take(x)", f"take({helper}(x, 0))")).errors
+
+
+def test_foreign_callback_pipe_uses_preceding_return_type(lsp, tmp_path):
+    (tmp_path / "sdk.ts").write_text("export function transform<T,U>(xs:T[], cb:(v:T)=>U):U[] { return xs.map(cb) }")
+    uri = (tmp_path / "main.fl").as_uri()
+    source = ('import trusted { transform } from "./sdk"\n'
+              'export fn sizes(xs: Array<string>) { xs |> transform((s) => s.length) |> transform((n) => n.missing) }')
+    errors = open_doc(lsp, uri, source).errors
+    assert any("missing" in e["message"] and "number" in e["message"] for e in errors), errors
+    assert not open_doc(lsp, uri, source.replace("n.missing", "n + 1")).errors
+
+
 @pytest.mark.parametrize("broken,repaired,target,message", [
     ("const value = (1 +)", "const value = (1 + 2)", ")", "expected expression"),
     ("const value = 1 +)", "const value = 1 + 2", ")", "expected expression"),

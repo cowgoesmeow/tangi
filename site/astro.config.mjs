@@ -34,6 +34,7 @@ export default defineConfig({
           items: [
             "tutorials",
             "tutorials/cookbook",
+            "tutorials/migration",
             "tutorials/backend",
             "tutorials/readings",
             "tutorials/checkout",

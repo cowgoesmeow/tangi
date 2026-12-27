@@ -110,8 +110,12 @@ fn parse_foreign_generics(s: &str) -> Option<(String, Vec<String>)> {
 
 impl Checker {
     pub(super) fn check_expr(&mut self, expr: &Expr) -> Type {
+        self.check_expr_with_pipe_literal(expr, false)
+    }
+
+    fn check_expr_with_pipe_literal(&mut self, expr: &Expr, pipe_array_literal: bool) -> Type {
         let error_count = self.problems.error_count();
-        let ty = self.check_expr_inner(expr);
+        let ty = self.check_expr_inner(expr, pipe_array_literal);
         if self.problems.error_count() == error_count
             && matches!(expr.kind, ExprKind::Call { .. } | ExprKind::Pipe { .. })
             && let Some(inner) = ty.option_inner()
@@ -146,7 +150,7 @@ impl Checker {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn check_expr_inner(&mut self, expr: &Expr) -> Type {
+    fn check_expr_inner(&mut self, expr: &Expr, pipe_array_literal: bool) -> Type {
         match &expr.kind {
             ExprKind::Number(_) => Type::Number,
             ExprKind::String(_) => Type::String,
@@ -179,8 +183,12 @@ impl Checker {
             ExprKind::Unary { op, operand } => self.check_unary(*op, operand, expr.span),
             ExprKind::Pipe { left, right } => {
                 let checked_callee = self.prepare_pipe_callee(right);
-                let expected =
-                    self.pipe_input_context(right, checked_callee.as_ref().map(|(_, ty)| ty));
+                let array_literal = matches!(Self::call_target(left).kind, ExprKind::Array(_));
+                let expected = self.pipe_input_context(
+                    right,
+                    checked_callee.as_ref().map(|(_, ty)| ty),
+                    array_literal,
+                );
                 let left_ty = self.check_expr_with_expected(left, expected);
                 // Special case: `chain_call() |> await` — look up the awaited chain probe
                 // which captures `Awaited<ReturnType<typeof chain>>`. This handles drizzle-style
@@ -214,7 +222,7 @@ impl Checker {
                         ctx.pipe_input_literal = literal;
                         ctx.checked_pipe_callee = checked_callee;
                     },
-                    |this| this.check_pipe_right(&left_ty, right),
+                    |this| this.check_pipe_right(&left_ty, right, array_literal),
                 )
             }
             ExprKind::Unwrap(inner) => self.check_unwrap(inner, expr.span),
@@ -228,7 +236,7 @@ impl Checker {
                 let is_untrusted =
                     self.is_untrusted_call(callee) || self.is_callee_on_untrusted_foreign(callee);
                 let piped = self.ctx.pipe_input_type.is_some();
-                let ret = self.check_call(callee, type_args, args, expr.span);
+                let ret = self.check_call(callee, type_args, args, expr.span, pipe_array_literal);
                 // A partial captures a callable; its effect belongs to the later
                 // invocation, not to creation of the closure.
                 if !piped
@@ -375,8 +383,14 @@ impl Checker {
                 last_type
             }),
             ExprKind::Grouped(inner) | ExprKind::Spread(inner) => self.check_expr(inner),
-            ExprKind::Array(elements) => self.check_array(elements),
-            ExprKind::Tuple(elements) => {
+            ExprKind::Array(elements)
+                if !matches!(&self.ctx.expected_type, Some(Type::Tuple(types)) if types.len() == elements.len()) =>
+            {
+                self.check_array(elements)
+            }
+            // A literal at a fixed tuple boundary has checked positions and
+            // length. Ordinary arrays (including bindings) remain arrays.
+            ExprKind::Array(elements) | ExprKind::Tuple(elements) => {
                 let expected = self.ctx.expected_type.clone();
                 let types = elements
                     .iter()
@@ -1263,6 +1277,7 @@ impl Checker {
         type_args: &[TypeExpr],
         args: &[Arg],
         span: Span,
+        pipe_array_literal: bool,
     ) -> Type {
         if type_args.is_empty()
             && !args.iter().any(is_hole)
@@ -1488,6 +1503,7 @@ impl Checker {
         // Handle piped value insertion
         if let Some(piped_ty) = piped_ty {
             if has_placeholder {
+                let repeated_holes = args.iter().filter(|arg| is_hole(arg)).count() > 1;
                 for (i, arg) in args.iter().enumerate() {
                     let is_placeholder = match arg {
                         Arg::Positional(e) | Arg::Named { value: e, .. } => {
@@ -1495,7 +1511,25 @@ impl Checker {
                         }
                     };
                     if is_placeholder {
-                        arg_types[i] = piped_ty.clone();
+                        // TS may instantiate a const-generic hole as a tuple
+                        // while another occurrence accepts an ordinary array.
+                        // Keep the tuple context for its positions, but check
+                        // homogeneous contents against each array slot.
+                        arg_types[i] = match (&piped_ty, &argument_context) {
+                            (Type::Tuple(elements), Type::Function { params, .. })
+                                if repeated_holes && pipe_array_literal =>
+                            {
+                                match params.get(i) {
+                                    Some(Type::Array(element))
+                                        if elements.iter().all(|part| part == element.as_ref()) =>
+                                    {
+                                        Type::Array(element.clone())
+                                    }
+                                    _ => piped_ty.clone(),
+                                }
+                            }
+                            _ => piped_ty.clone(),
+                        };
                     }
                 }
             } else {
@@ -1951,6 +1985,13 @@ impl Checker {
                                     previous + 1, location.line, location.column
                                 ))
                             });
+                            let help = if matches!(&resolved_param, Type::Tuple(_))
+                                && matches!(arg_ty.deep_resolved(), Type::Array(_))
+                            {
+                                "use a tuple literal such as `(first, second)` instead of an array; fixed tuple parameters require exactly their declared number of elements"
+                            } else {
+                                "pass a value of the parameter's expected type"
+                            };
                             self.emit_error_with_help(
                                 format!("argument {} to `{callee_name}`: {}", i + 1, msg),
                                 i.checked_sub(param_offset)
@@ -1960,9 +2001,7 @@ impl Checker {
                                     }),
                                 ErrorCode::TypeMismatch,
                                 label,
-                                origin
-                                    .as_deref()
-                                    .unwrap_or("pass a value of the parameter's expected type"),
+                                origin.as_deref().unwrap_or(help),
                             );
                         }
                     }
@@ -3785,7 +3824,12 @@ impl Checker {
         Some((callee.id, self.check_expr_with_expected(callee, None)))
     }
 
-    fn pipe_input_context(&mut self, right: &Expr, checked_callee: Option<&Type>) -> Option<Type> {
+    fn pipe_input_context(
+        &mut self,
+        right: &Expr,
+        checked_callee: Option<&Type>,
+        array_literal: bool,
+    ) -> Option<Type> {
         let (callee, args) = match &right.kind {
             ExprKind::Call { callee, args, .. } => (callee.as_ref(), args.as_slice()),
             _ => (right, &[][..]),
@@ -3840,7 +3884,17 @@ impl Checker {
                     }?;
                     params.get(slot)
                 })
-                .find(|ty| !ty.is_undetermined())
+                .filter(|ty| !ty.is_undetermined())
+                .reduce(|first, next| {
+                    if array_literal
+                        && !matches!(first, Type::Tuple(_))
+                        && matches!(next, Type::Tuple(_))
+                    {
+                        next
+                    } else {
+                        first
+                    }
+                })
         } else {
             params.first()
         }?;
@@ -3848,7 +3902,7 @@ impl Checker {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn check_pipe_right(&mut self, left_ty: &Type, right: &Expr) -> Type {
+    fn check_pipe_right(&mut self, left_ty: &Type, right: &Expr, array_literal: bool) -> Type {
         let dispatch_expr = match &right.kind {
             ExprKind::Call { callee, .. } => callee.as_ref(),
             _ => right,
@@ -4040,7 +4094,7 @@ impl Checker {
         let left_ty_clone = left_ty.clone();
         let right_ty = self.with_context(
             |ctx| ctx.pipe_input_type = Some(left_ty_clone),
-            |this| this.check_expr(right),
+            |this| this.check_expr_with_pipe_literal(right, array_literal),
         );
 
         if has_overload || has_trait_method {
@@ -5313,6 +5367,28 @@ impl Checker {
         resolved
     }
 
+    fn payload_mismatch(&self, expected: &Type, found: &Type) -> Option<(String, String)> {
+        // Only suggest unwrapping if the payload itself fits the destination.
+        if !expected.is_option()
+            && !expected.is_result()
+            && let Some(inner) = found.option_inner().or_else(|| found.result_ok())
+            && !inner.is_undetermined()
+            && !expected.is_undetermined()
+            && self.types_compatible(expected, inner)
+        {
+            let hint = if found.is_option() {
+                "match `Some` and `None` or supply a fallback with `Option.unwrapOr`"
+            } else {
+                "match `Ok` and `Err` or supply a fallback with `Result.unwrapOr`"
+            };
+            return Some((
+                format!("expected `{expected}`, found `{found}` — {hint}"),
+                format!("expected `{expected}`, found `{found}`"),
+            ));
+        }
+        None
+    }
+
     /// Returns extra diagnostic detail when there is a specific explanation for the mismatch.
     /// Returns `None` for ordinary mismatches — callers fall back to `"expected X, found Y"`.
     /// Returns `Some((annotation, inline_label))` for:
@@ -5333,6 +5409,10 @@ impl Checker {
                 format!("expected `{expected}`, found `{found}` — did you forget `|> await`?"),
                 format!("expected `{expected}`"),
             ));
+        }
+
+        if let Some(detail) = self.payload_mismatch(expected, found) {
+            return Some(detail);
         }
 
         // Bare `T` supplied where `Option<T>` expected: TS users coming from
@@ -5386,14 +5466,24 @@ impl Checker {
                         };
                         if compat {
                             None
+                        } else if matches!(exp_ty, Type::Undefined) && fnd_ty.is_option() {
+                            Some(format!(
+                                "`{name}`: expected `undefined`, found `{fnd_ty}` — a required literal undefined needs a typed TypeScript wrapper that constructs this field"
+                            ))
                         } else if let Some((msg, _)) = self.extra_mismatch_detail(exp_ty, fnd_ty) {
                             Some(format!("`{name}`: {msg}"))
                         } else {
                             Some(format!("`{name}`: expected `{exp_ty}`, found `{fnd_ty}`"))
                         }
                     }
-                    None if !exp_ty.is_settable() && !exp_ty.is_option() => {
-                        Some(format!("`{name}` is missing"))
+                    None if !exp_ty.is_settable()
+                        && !exp_ty.is_option()
+                        && !crate::interop::is_implicit_object_method(name) => {
+                        if matches!(exp_ty, Type::Undefined) {
+                            Some(format!("`{name}` is missing — use a typed TypeScript wrapper to supply the required `undefined` field"))
+                        } else {
+                            Some(format!("`{name}` is missing (expected `{exp_ty}`)"))
+                        }
                     }
                     _ => None,
                 })
@@ -5403,7 +5493,7 @@ impl Checker {
                 let label = mismatches[0].clone();
                 return Some((
                     format!(
-                        "expected `{expected}`, found `{found}` — field mismatch — {}",
+                        "field mismatch — {}",
                         mismatches.join(", ")
                     ),
                     label,
