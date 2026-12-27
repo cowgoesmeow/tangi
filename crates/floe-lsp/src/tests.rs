@@ -4328,3 +4328,48 @@ async fn rename_preserves_record_keys_through_import_aliases() {
     ));
     transport.abort();
 }
+
+#[tokio::test]
+async fn rename_preserves_record_keys_inside_template_interpolations() {
+    use tower_lsp::LanguageServer;
+
+    let dir = tempfile::tempdir().unwrap();
+    let uri = Url::from_file_path(dir.path().join("main.fl")).unwrap();
+    let source = concat!(
+        "const name = \"value\"\n",
+        "const explicit = `${{ name: name }.name}`\n",
+        "const shorthand = `${{ name }.name}`\n",
+        "const nested = `${`${{ name: name }.name}:${{ name }.name}`}`\n",
+    );
+    std::fs::write(uri.to_file_path().unwrap(), source).unwrap();
+    let (server, mut wire, transport) = scheduling_server().await;
+    server.edit_document(uri.clone(), source, 1, true).await;
+    let publication = scheduling_diagnostic(&mut wire).await;
+    assert!(!publication["diagnostics"].as_array().unwrap().iter().any(|d| d["severity"] == 1),
+        "{publication}");
+    let renamed = server.rename(serde_json::from_value(serde_json::json!({
+        "textDocument": {"uri": uri},
+        "position": offset_to_position(source, source.find("name").unwrap()),
+        "newName": "renamed"
+    })).unwrap()).await.unwrap().unwrap();
+    let changes = renamed.changes.unwrap();
+    let mut edited = source.to_owned();
+    let mut edits = changes[&uri].clone();
+    edits.sort_by_key(|edit| std::cmp::Reverse(edit.range.start));
+    for edit in edits {
+        let start = position_to_offset(source, edit.range.start);
+        let end = position_to_offset(source, edit.range.end);
+        edited.replace_range(start..end, &edit.new_text);
+    }
+    assert_eq!(edited, concat!(
+        "const renamed = \"value\"\n",
+        "const explicit = `${{ name: renamed }.name}`\n",
+        "const shorthand = `${{ name: renamed }.name}`\n",
+        "const nested = `${`${{ name: renamed }.name}:${{ name: renamed }.name}`}`\n",
+    ));
+    server.edit_document(uri, edited.as_str(), 2, false).await;
+    let publication = scheduling_diagnostic(&mut wire).await;
+    assert!(!publication["diagnostics"].as_array().unwrap().iter().any(|d| d["severity"] == 1),
+        "{publication}");
+    transport.abort();
+}

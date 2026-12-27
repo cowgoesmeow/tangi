@@ -142,15 +142,27 @@ impl FloeLsp {
 /// Use syntax to distinguish `{ key }` from `{ key: key }`, then let the
 /// reference tracker decide which binding (including shadows) is renamed.
 fn object_shorthand_sites(doc: &Document) -> HashSet<(usize, usize)> {
-    use floe_core::lexer::{Lexer, token::TokenKind};
+    use floe_core::lexer::{Lexer, token::{TemplatePart, Token, TokenKind}};
     use floe_core::parser::ast::{ExprKind, TypedExpr};
 
     let mut sites = HashSet::new();
     let tokens = Lexer::new(&doc.content).tokenize();
-    let after_colon: HashSet<_> = tokens.windows(2)
-        .filter(|pair| pair[0].kind == TokenKind::Colon)
-        .map(|pair| pair[1].span.start)
-        .collect();
+    fn collect_after_colon(tokens: &[Token], offsets: &mut HashSet<usize>) {
+        offsets.extend(tokens.windows(2)
+            .filter(|pair| pair[0].kind == TokenKind::Colon)
+            .map(|pair| pair[1].span.start));
+        for token in tokens {
+            if let TokenKind::TemplateLiteral(parts) = &token.kind {
+                for part in parts {
+                    if let TemplatePart::Interpolation(tokens) = part {
+                        collect_after_colon(tokens, offsets);
+                    }
+                }
+            }
+        }
+    }
+    let mut after_colon = HashSet::new();
+    collect_after_colon(&tokens, &mut after_colon);
     if let Some(program) = &doc.typed_program {
         floe_core::walk::walk_program(program, &mut |expr: &TypedExpr| {
             if let ExprKind::Object(fields) = &expr.kind {
