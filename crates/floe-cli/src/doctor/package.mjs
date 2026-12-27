@@ -222,8 +222,22 @@ function checkValues(ts, entries) {
     types: [] };
   const runtimeFiles = entries.map(entry => fileURLToPath(import.meta.resolve(entry)));
   const host = ts.createCompilerHost(options);
+  // Give the checker real builtin export names so aliases survive through
+  // multiple barrels. Do not load any application or dependency module.
+  const builtins = new Map();
+  const readSource = host.getSourceFile;
+  host.getSourceFile = (file, ...args) => builtins.get(file) ?? readSource(file, ...args);
   host.resolveModuleNames = (names, containingFile) => names.map(name => {
-    if (isBuiltin(name)) return undefined;
+    if (isBuiltin(name)) {
+      const file = resolve(`builtin-${encodeURIComponent(name)}.d.mts`);
+      if (!builtins.has(file)) {
+        const bindings = Object.keys(producer(name)).filter(key => key !== 'default')
+          .map(key => `export { binding as ${JSON.stringify(key)} };`).join('\n');
+        builtins.set(file, ts.createSourceFile(file,
+          `declare const binding: unknown; export default binding;\n${bindings}`, options.target, true));
+      }
+      return { resolvedFileName: file, extension: ts.Extension.Dmts };
+    }
     try {
       const file = fileURLToPath(import.meta.resolve(name, pathToFileURL(containingFile).href));
       const extension = file.endsWith('.mjs') ? ts.Extension.Mjs
@@ -253,27 +267,9 @@ function checkValues(ts, entries) {
     const sources = new Set(module.declarations?.filter(ts.isSourceFile));
     const explicit = new Set();
     const stars = new Set();
-    const builtins = new Set();
     for (const source of sources) {
       for (const statement of source.statements) {
         if (!ts.isExportDeclaration(statement) || statement.isTypeOnly) continue;
-        const specifier = statement.moduleSpecifier?.text;
-        if (checker === runtimeChecker && specifier && isBuiltin(specifier)) {
-          // The JS program has no declarations for Node internals. Read only
-          // the builtin's own export names, never import an application module.
-          const names = new Set(Object.keys(producer(specifier)));
-          if (!statement.exportClause) {
-            for (const name of names) builtins.add(name);
-          } else if (ts.isNamedExports(statement.exportClause)) {
-            for (const element of statement.exportClause.elements) {
-              const name = (element.propertyName ?? element.name).text;
-              if (name === 'default' || names.has(name)) builtins.add(element.name.text);
-            }
-          } else {
-            builtins.add(statement.exportClause.name.text);
-          }
-          continue;
-        }
         if (statement.exportClause) {
           if (ts.isNamedExports(statement.exportClause)) {
             for (const element of statement.exportClause.elements) {
@@ -292,7 +288,7 @@ function checkValues(ts, entries) {
         }
       }
     }
-    const exports = checker.getExportsOfModule(module).filter(symbol => {
+    return checker.getExportsOfModule(module).filter(symbol => {
       const name = symbol.name;
       if (symbol.declarations?.some(declaration => declaration.isTypeOnly
           || declaration.parent?.isTypeOnly || declaration.parent?.parent?.isTypeOnly)) return false;
@@ -303,7 +299,6 @@ function checkValues(ts, entries) {
       // value declaration. Counting that name would accept a broken ESM module.
       return !!(symbol.flags & ts.SymbolFlags.Value) && !!symbol.declarations?.length;
     }).map(symbol => symbol.name);
-    return exports.concat([...builtins]);
   }
   for (let i = 0; i < entries.length; i++) {
     // CJS named exports depend on Node's heuristic lexer and dynamic assignments;
