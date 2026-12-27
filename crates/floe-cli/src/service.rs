@@ -119,6 +119,7 @@ pub(super) fn request(
 #[derive(Default)]
 struct Worker {
     package: Option<(PathBuf, PackageCompiler)>,
+    response: Vec<u8>,
 }
 
 impl Worker {
@@ -192,9 +193,12 @@ impl Worker {
                     has_jsx: false,
                 }
             };
-            let mut response = serde_json::to_vec(&result)?;
-            response.push(b'\n');
-            stream.get_mut().write_all(&response)?;
+            // Keep the transport buffer across modules and client revisions.
+            // A warm check should not allocate another source-sized JSON buffer.
+            self.response.clear();
+            serde_json::to_writer(&mut self.response, &result)?;
+            self.response.push(b'\n');
+            stream.get_mut().write_all(&self.response)?;
         }
     }
 }
@@ -220,4 +224,37 @@ pub(super) fn serve() -> Result<()> {
         let _ = worker.handle(incoming?, &key, &cwd);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "small-input cold/warm profiling; run explicitly with --nocapture"]
+    fn profile_cold_and_warm_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("package.json"), "{}").unwrap();
+        let source = "export fn value(): number { 1 }\n";
+        let paths: Vec<_> = (0..8)
+            .map(|index| {
+                let path = root.join(format!("module{index}.fl"));
+                std::fs::write(&path, source).unwrap();
+                path
+            })
+            .collect();
+        let start = std::time::Instant::now();
+        let compiler = PackageCompiler::new(root.to_owned()).in_revision();
+        for path in &paths {
+            assert!(compiler.check_file(path, source).is_empty());
+        }
+        let cold = start.elapsed();
+        let start = std::time::Instant::now();
+        let compiler = compiler.next_revision();
+        for path in &paths {
+            assert!(compiler.check_file(path, source).is_empty());
+        }
+        eprintln!("8 small modules: cold check {cold:?}; warm check {:?}", start.elapsed());
+    }
 }
