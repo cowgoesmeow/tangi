@@ -17,12 +17,14 @@ export fn findBundle(bundles: Array<Array<string>>, requested: Array<string>): s
 // The migrated business rule consumes the existing TypeScript catalog.
 export fn quote(sku: string, quantity: number): Result<number, string> {
     let price = unitPrice(sku)
+
     if quantity <= 0 {
         Err("Quantity must be positive")
     } else if price < 0 {
         Err("Product unavailable")
     } else {
         let subtotal = price * quantity
+
         Ok(subtotal + shippingCents(subtotal))
     }
 }
