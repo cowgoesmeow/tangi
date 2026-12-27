@@ -500,3 +500,53 @@ fn plan_checks_conflicts_before_writing_and_reruns_are_clean() {
         assert_eq!(read("vite.config.ts").matches("floe()").count(), 1);
     }
 }
+
+#[test]
+fn framework_custom_output_preserves_user_configuration() {
+    for template in ["react", "tanstack"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir_all(root.join("src/routes")).unwrap();
+        let mut package: serde_json::Value = serde_json::from_str(PACKAGE).unwrap();
+        package["floe"] = serde_json::json!({"emit":"ts","outDir":"generated/types"});
+        fs::write(root.join("package.json"), package.to_string()).unwrap();
+        let config = if template == "react" {
+            VITE.to_owned()
+        } else {
+            format!(
+                "import {{tanstackStart}} from '@tanstack/react-start/plugin/vite'\n{}",
+                VITE.replace("[react()]", "[tanstackStart(),react()]")
+            )
+        };
+        fs::write(root.join("vite.config.ts"), config).unwrap();
+        let entry = if template == "react" {
+            "src/App.tsx"
+        } else {
+            "src/routes/index.tsx"
+        };
+        fs::write(root.join(entry), if template == "react" {
+            "export default function App(){return <h1>Mine</h1>}"
+        } else {
+            "export const Route = createFileRoute('/')({component:Home}); function Home(){return (<main>Mine</main>)}"
+        }).unwrap();
+        let tsconfig = "{/* user config */\"compilerOptions\":{\"rootDirs\":[\"src\",\"custom\"]},\"include\":[\"src\"]}";
+        fs::write(root.join("tsconfig.json"), tsconfig).unwrap();
+        let runtime = "{ // keep runtime\n \"runtime\": \"bun\"\n}";
+        fs::write(root.join("floe.jsonc"), runtime).unwrap();
+        run(root, &["add", template], true);
+        let after = fs::read_to_string(root.join("tsconfig.json")).unwrap();
+        assert!(after.contains("/* user config */"));
+        assert!(after.contains("\"custom\""));
+        assert!(after.contains("\"./generated/types/src\""));
+        assert!(!after.contains(".floe/src"));
+        assert_eq!(
+            fs::read_to_string(root.join("floe.jsonc")).unwrap(),
+            runtime
+        );
+        run(root, &["add", template], true);
+        assert_eq!(
+            fs::read_to_string(root.join("tsconfig.json")).unwrap(),
+            after
+        );
+    }
+}

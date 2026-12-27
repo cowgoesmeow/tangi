@@ -104,10 +104,29 @@ pub(super) fn setup(dry_run: bool) -> Result<()> {
         let items = files
             .as_array()
             .context("package.json files must be an array")?;
+        let patterns = items
+            .iter()
+            .map(|value| {
+                let pattern = value
+                    .as_str()
+                    .context("package.json files must contain strings")?;
+                Ok((
+                    pattern,
+                    globset::GlobBuilder::new(pattern.trim_start_matches("./"))
+                        .literal_separator(true)
+                        .build()?
+                        .compile_matcher(),
+                ))
+            })
+            .collect::<Result<Vec<_>>>()?;
         ensure!(
-            items.iter().any(|v| v
-                .as_str()
-                .is_some_and(|s| s.trim_end_matches('/') == output || s == "*" || s == "**/*")),
+            NAMES
+                .iter()
+                .all(|name| patterns.iter().any(|(pattern, matcher)| {
+                    *pattern == "*"
+                        || pattern.trim_start_matches("./").trim_end_matches('/') == output
+                        || matcher.is_match(format!("{output}/{name}"))
+                })),
             "files rules may exclude helpers; include {output} without exclusions before setup. {suggestion}"
         );
         ensure!(

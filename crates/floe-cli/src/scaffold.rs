@@ -332,7 +332,18 @@ fn integrate(plan: &mut Plan<'_>, template: Framework, fresh: Option<Layout>) ->
     }
     plan.edit("package.json", |s| package(s, fresh))?;
     plan.edit("vite.config.ts", |s| bundler::integrate(s, tanstack))?;
-    plan.edit(config, typescript::integrate)?;
+    let manifest: Value = serde_json::from_str(&fs::read_to_string(root.join("package.json"))?)?;
+    let output = manifest
+        .pointer("/floe/outDir")
+        .map(|value| {
+            value
+                .as_str()
+                .filter(|dir| !dir.trim().is_empty())
+                .context("floe.outDir must be a non-empty string")
+        })
+        .transpose()?
+        .unwrap_or(".floe");
+    plan.edit(config, |source| typescript::integrate(source, output))?;
     plan.edit(app, |s| entry::integrate(s, tanstack))?;
     plan.create("src/review.fl", REVIEW)?;
     plan.create("src/FloeReview.tsx", REVIEW_UI)?;
