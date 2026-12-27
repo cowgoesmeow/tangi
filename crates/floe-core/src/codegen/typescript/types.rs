@@ -9,6 +9,27 @@ impl<'a> TypeScriptGenerator<'a> {
     // ── Type Expressions ─────────────────────────────────────────
 
     pub(super) fn emit_type_expr(&mut self, type_expr: &TypedTypeExpr) -> Document {
+        self.emit_type_expr_at(type_expr, 0)
+    }
+
+    fn emit_type_expr_at(&mut self, type_expr: &TypedTypeExpr, minimum: u8) -> Document {
+        let precedence = match &type_expr.kind {
+            TypeExprKind::Function { .. } => 1,
+            TypeExprKind::Named { name, .. }
+                if matches!(name.as_str(), type_layout::TYPE_OPTION | type_layout::TYPE_SETTABLE | type_layout::TYPE_RESULT | type_layout::TYPE_ONE_OF) => 2,
+            TypeExprKind::Named { name, .. } if name == type_layout::TYPE_INTERSECT => 3,
+            TypeExprKind::Intersection(_) => 3,
+            _ => 4,
+        };
+        let doc = self.emit_type_expr_inner(type_expr);
+        if precedence < minimum {
+            pretty::concat([pretty::str("("), doc, pretty::str(")")])
+        } else {
+            doc
+        }
+    }
+
+    fn emit_type_expr_inner(&mut self, type_expr: &TypedTypeExpr) -> Document {
         match &type_expr.kind {
             TypeExprKind::Named {
                 name, type_args, ..
@@ -25,7 +46,10 @@ impl<'a> TypeScriptGenerator<'a> {
                 // `Option`, which TypeScript does not declare. See #1521.
                 if name == type_layout::TYPE_OPTION || name == type_layout::TYPE_SETTABLE {
                     return pretty::concat([
-                        self.emit_type_arg_or_unknown(type_args, 0),
+                        type_args.first().map_or_else(
+                            || pretty::str(type_layout::TYPE_UNKNOWN),
+                            |arg| self.emit_type_expr_at(arg, 2),
+                        ),
                         pretty::str(" | null | undefined"),
                     ]);
                 }
@@ -94,7 +118,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 pretty::concat(docs)
             }
             TypeExprKind::Array(inner) => {
-                pretty::concat([self.emit_type_expr(inner), pretty::str("[]")])
+                pretty::concat([self.emit_type_expr_at(inner, 4), pretty::str("[]")])
             }
             TypeExprKind::Tuple(types) => {
                 let mut docs = vec![pretty::str("readonly [")];
@@ -162,7 +186,7 @@ impl<'a> TypeScriptGenerator<'a> {
             if i > 0 {
                 docs.push(pretty::str(sep.to_string()));
             }
-            docs.push(self.emit_type_expr(ty));
+            docs.push(self.emit_type_expr_at(ty, if sep == " & " { 3 } else { 2 }));
         }
         pretty::concat(docs)
     }
