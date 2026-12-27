@@ -4269,6 +4269,23 @@ async fn scheduling_duplicate_queued_rechecks_share_fresh_analysis() {
     transport.abort();
 }
 
+#[tokio::test]
+async fn scheduling_in_flight_overlay_survives_replacement_and_close() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (_dir, uri) = scheduling_project();
+    server.edit_document(uri.clone(), "const answer = 1", 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    let first = server.inputs.lock().await.overlays.clone();
+    server.edit_document(uri.clone(), "const answer = 2", 2, false).await;
+    scheduling_diagnostic(&mut wire).await;
+    let second = server.inputs.lock().await.overlays.clone();
+    server.forget_document(&uri).await;
+    assert_eq!(&*first[&uri], "const answer = 1");
+    assert_eq!(&*second[&uri], "const answer = 2");
+    assert!(!server.inputs.lock().await.overlays.contains_key(&uri));
+    transport.abort();
+}
+
 #[test]
 fn scheduling_dependency_overlay_uses_canonical_file_url_identity() {
     let dir = tempfile::tempdir().unwrap();
@@ -4281,7 +4298,7 @@ fn scheduling_dependency_overlay_uses_canonical_file_url_identity() {
     let source: Arc<str> = Arc::from("export const value = \"unsaved\"");
     let unrelated = Url::from_file_path(dir.path().join("other.fl")).unwrap();
     let retained = FloeLsp::dependency_overlays(
-        HashMap::from([
+        &HashMap::from([
             (client_uri.clone(), source.clone()),
             (unrelated.clone(), Arc::from("const unrelated = true")),
         ]),
@@ -5261,9 +5278,10 @@ async fn code_actions_reject_unpublished_dependency_inputs_and_pending_rechecks(
             let mut inputs = server.inputs.lock().await;
             let original = inputs.open[&dependency].clone();
             if changed_source {
-                let accepted = inputs.open.get_mut(&dependency).unwrap();
+                let mut accepted = original.clone();
                 accepted.source = "export fn value(): string { \"new\" }".into();
                 accepted.version = 2;
+                inputs.insert(dependency.clone(), accepted);
             } else {
                 inputs.pending.entry(dependency.clone()).or_default();
             }
@@ -5271,7 +5289,7 @@ async fn code_actions_reject_unpublished_dependency_inputs_and_pending_rechecks(
         };
         assert!(server.handle_code_action(params.clone()).await.unwrap().is_none());
         let mut inputs = server.inputs.lock().await;
-        inputs.open.insert(dependency.clone(), original);
+        inputs.insert(dependency.clone(), original);
         inputs.pending.remove(&dependency);
     }
     assert!(server.handle_code_action(params).await.unwrap().is_some());
@@ -5302,9 +5320,10 @@ async fn code_actions_allow_unrelated_project_pending_inputs() {
         {
             let mut inputs = server.inputs.lock().await;
             inputs.pending.entry(unrelated.clone()).or_default();
-            let accepted = inputs.open.get_mut(&unrelated).unwrap();
+            let mut accepted = inputs.open[&unrelated].clone();
             accepted.source = format!("const other = {}", version + 1).into();
             accepted.version = version + 1;
+            inputs.insert(unrelated.clone(), accepted);
         }
         let actions = server.handle_code_action(params).await.unwrap().unwrap();
         let expected = if kind == "quickfix" {

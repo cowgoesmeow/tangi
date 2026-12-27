@@ -442,6 +442,8 @@ impl Input {
 #[derive(Default)]
 struct Inputs {
     open: HashMap<Url, Input>,
+    // Readers share an immutable revision. Only overlapping writes copy the map.
+    overlays: Arc<HashMap<Url, Arc<str>>>,
     pending: HashMap<Url, Arc<tokio::sync::Notify>>,
     // Keep ownership of installed barriers even if canonical paths change or
     // an edit is superseded before its dependency cascade starts.
@@ -453,11 +455,17 @@ struct Inputs {
 }
 
 impl Inputs {
-    fn overlays(&self) -> HashMap<Url, Arc<str>> {
-        self.open
-            .iter()
-            .map(|(uri, input)| (uri.clone(), input.source.clone()))
-            .collect()
+    fn insert(&mut self, uri: Url, input: Input) -> Option<Input> {
+        Arc::make_mut(&mut self.overlays).insert(uri.clone(), input.source.clone());
+        self.open.insert(uri, input)
+    }
+
+    fn remove(&mut self, uri: &Url) -> Option<Input> {
+        let input = self.open.remove(uri)?;
+        let overlays = Arc::make_mut(&mut self.overlays);
+        overlays.remove(uri);
+        compact_dependency_map(overlays);
+        Some(input)
     }
 
     fn current(&self, uri: &Url, input: &Input) -> bool {
@@ -954,7 +962,7 @@ impl FloeLsp {
     }
 
     fn dependency_overlays(
-        mut overlays: HashMap<Url, Arc<str>>,
+        overlays: &HashMap<Url, Arc<str>>,
         dependencies: &HashSet<PathBuf>,
     ) -> HashMap<Url, Arc<str>> {
         // Use the resolver/validation direction. On Windows canonical paths
@@ -962,7 +970,7 @@ impl FloeLsp {
         dependencies
             .iter()
             .filter_map(|path| Url::from_file_path(path).ok())
-            .filter_map(|uri| overlays.remove_entry(&uri))
+            .filter_map(|uri| overlays.get(&uri).map(|source| (uri, source.clone())))
             .collect()
     }
 
@@ -1047,7 +1055,7 @@ impl FloeLsp {
         uri: &Url,
         input: &Input,
         cache: AnalysisGuard,
-        overlays: HashMap<Url, Arc<str>>,
+        overlays: Arc<HashMap<Url, Arc<str>>>,
     ) -> (
         AnalysisGuard,
         Option<(Document, Vec<Diagnostic>)>,
@@ -1060,7 +1068,6 @@ impl FloeLsp {
         let cancellation = input.cancelled.clone();
         let (cache, result, overlays) = tokio::task::spawn_blocking(move || {
             let mut cache = cache;
-            let mut overlays = overlays;
             #[cfg(test)]
             input_project
                 .analyses
@@ -1081,12 +1088,10 @@ impl FloeLsp {
             );
             // Only imported overlays can affect publication validation.
             // Release unrelated buffers before waiting for the input gate.
-            if let Some((document, _)) = &result {
-                overlays = Self::dependency_overlays(overlays, &document.dep_paths);
-            } else {
-                overlays.clear();
-            }
-            (cache, result, overlays)
+            let retained = result.as_ref()
+                .map(|(document, _)| Self::dependency_overlays(&overlays, &document.dep_paths))
+                .unwrap_or_default();
+            (cache, result, retained)
         })
         .await
         .expect("LSP analysis worker panicked");
@@ -1145,7 +1150,7 @@ impl FloeLsp {
                     input.project.epoch(),
                     analysis,
                     requests.requested.load(Relaxed),
-                    inputs.overlays(),
+                    inputs.overlays.clone(),
                 )
             };
             let (cache, result, overlays) = Self::run_analysis(&uri, &input, cache, overlays).await;
@@ -1335,7 +1340,7 @@ impl FloeLsp {
             if let Some(previous) = inputs.open.get(&uri) {
                 previous.cancelled.send_replace(true);
             }
-            let previous = inputs.open.insert(
+            let previous = inputs.insert(
                 uri.clone(),
                 Input {
                     source: source.into(),
@@ -1395,7 +1400,7 @@ impl FloeLsp {
         if let Some(ready) = inputs.pending.remove(uri) {
             ready.notify_waiters();
         }
-        if let Some(input) = inputs.open.remove(uri) {
+        if let Some(input) = inputs.remove(uri) {
             input.cancelled.send_replace(true);
         }
         let removed = self.documents.write().await.remove(uri);
