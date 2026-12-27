@@ -113,3 +113,43 @@ for (const fn of [synchronous, asynchronous]) for (const ok of [true, false]) {
 }
 "#);
 }
+
+#[test]
+fn dependent_fallible_tails_require_only_the_bindings_they_read() {
+    run(r#"
+export fn synchronous(next: (number) -> Result<string, string>, validate: (string) -> Result<number, string>) {
+    collect {
+        const unrelated = next(0)?
+        const x = next(1)?
+        const alias = x
+        validate(alias)?
+    }
+}
+export async fn asynchronous(next: (number) -> Promise<Result<string, string>>, validate: (string) -> Promise<Result<number, string>>) {
+    collect {
+        const unrelated = (next(0) |> Promise.await)?
+        const x = (next(1) |> Promise.await)?
+        const alias = x
+        (validate(alias) |> Promise.await)?
+    }
+}
+"#, r#"
+for (const fn of [synchronous, asynchronous]) {
+  for (const unrelatedOk of [true, false]) for (const dependencyOk of [true, false]) for (const tailOk of [true, false]) {
+    const calls = [];
+    const result = await fn(n => {
+      calls.push(`next:${n}`);
+      return (n === 0 ? unrelatedOk : dependencyOk) ? {ok:true,value:'valid'} : {ok:false,error:String(n)};
+    }, value => {
+      if (value !== 'valid') throw Error('invalid dependent value');
+      calls.push('validate');
+      return tailOk ? {ok:true,value:5} : {ok:false,error:'tail'};
+    });
+    const expectedCalls = ['next:0', 'next:1', ...(dependencyOk ? ['validate'] : [])];
+    const errors = [...(!unrelatedOk ? ['0'] : []), ...(!dependencyOk ? ['1'] : []), ...(dependencyOk && !tailOk ? ['tail'] : [])];
+    if (calls.join() !== expectedCalls.join() || result.ok !== !errors.length ||
+        (result.ok ? result.value !== 5 : result.error.join() !== errors.join())) throw Error('dependency handling');
+  }
+}
+"#);
+}

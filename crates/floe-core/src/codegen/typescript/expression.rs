@@ -926,6 +926,7 @@ impl<'a> TypeScriptGenerator<'a> {
             pretty::str("const $errors: Array<any> = [];"),
         ];
         let mut result = pretty::str("undefined");
+        let mut dependencies = std::collections::HashMap::<&str, Vec<usize>>::new();
         for (i, item) in items.iter().enumerate() {
             inner.push(pretty::line());
             let (expr, binding) = match &item.kind {
@@ -937,17 +938,53 @@ impl<'a> TypeScriptGenerator<'a> {
                 }
             };
             let tail = matches!(item.kind, ItemKind::Expr(_)) && i + 1 == items.len();
-            // A fallible tail is another independent collection item: run it
-            // even after an earlier error. Only hoisted success-only work
-            // must wait until all collected bindings are known to be valid.
+            // Track the actual collected bindings read by this item. An
+            // unrelated failure must not prevent an independent tail from
+            // running, or suppress a new error from a valid dependency.
+            let mut required = std::collections::BTreeSet::new();
+            crate::walk::walk_expr(expr, &mut |node| {
+                if let ExprKind::Identifier(name) = &node.kind
+                    && let Some(indices) = dependencies.get(name.as_str())
+                {
+                    required.extend(indices);
+                }
+            });
             if tail
+                && !required.is_empty()
                 && crate::lowering::returns::needs_plan(expr)
-                && !crate::lowering::returns::has_unwrap(expr)
             {
-                inner.push(pretty::str(
-                    "if ($errors.length) return { ok: false as const, error: $errors };",
-                ));
+                let ready = required
+                    .iter()
+                    .map(|index| format!("$collected{index}.ok"))
+                    .collect::<Vec<_>>()
+                    .join(" && ");
+                inner.push(pretty::str(format!(
+                    "if (!({ready})) return {{ ok: false as const, error: $errors }};"
+                )));
                 inner.push(pretty::line());
+            }
+            let mut required = required.into_iter().copied().collect::<Vec<_>>();
+            if crate::lowering::returns::has_unwrap(expr) {
+                required.push(i);
+            }
+            if let Some(decl) = binding {
+                match &decl.binding {
+                    ConstBinding::Name(name) => {
+                        dependencies.insert(name, required);
+                    }
+                    ConstBinding::Tuple(names) => {
+                        for name in names {
+                            dependencies.insert(name, required.clone());
+                        }
+                    }
+                    ConstBinding::Object(fields) => {
+                        for field in fields {
+                            dependencies.insert(field.bound_name(), required.clone());
+                        }
+                    }
+                }
+            } else if let ItemKind::Assign { name, .. } = &item.kind {
+                dependencies.insert(name, required);
             }
             let Some(collected) = self.emit_collected_result(expr) else {
                 if let Some(plan) = self.ctx.lowering.returns.plan(expr) {
