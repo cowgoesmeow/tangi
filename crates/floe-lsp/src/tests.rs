@@ -2765,6 +2765,70 @@ async fn scheduling_dependency_churn_releases_graph_bucket_storage() {
         scheduling_syntax_paths(&*project.analysis.lock().await),
         HashSet::from([live])
     );
+    // Exercise gradual removals too: a high-water allocation must not survive
+    // indefinitely merely because each individual edit removes only one edge.
+    let mut version = 2;
+    for cycle in 1..=2 {
+        for count in (1..=96).rev() {
+            let mut source = String::new();
+            let expected: HashSet<_> = (0..count)
+                .map(|index| {
+                    source.push_str(&format!(
+                        "import {{ value{index} }} from \"./dep{index}\"\n"
+                    ));
+                    dir.path()
+                        .join(format!("dep{index}.fl"))
+                        .canonicalize()
+                        .unwrap()
+                })
+                .collect();
+            for index in 0..count {
+                source.push_str(&format!(
+                    "export const answer{index}: number = value{index}()\n"
+                ));
+            }
+            version += 1;
+            server
+                .edit_document(uri.clone(), source, version, false)
+                .await;
+            let diagnostic = scheduling_diagnostic(&mut wire).await;
+            assert_eq!(diagnostic["version"], version);
+            assert!(
+                diagnostic["diagnostics"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|diagnostic| diagnostic["severity"] != 1),
+                "{diagnostic}"
+            );
+            let syntax_capacity = {
+                let syntax = project.syntax.lock().unwrap();
+                assert_eq!(
+                    syntax.dependencies.keys().cloned().collect::<HashSet<_>>(),
+                    expected
+                );
+                assert!(syntax.dependencies.values().all(|count| *count == 1));
+                assert!(syntax.dependencies.capacity() <= (count * 4).max(64));
+                syntax.dependencies.capacity()
+            };
+            let reverse_capacity = {
+                let reverse = server.reverse_deps.read().await;
+                assert_eq!(reverse.keys().cloned().collect::<HashSet<_>>(), expected);
+                assert!(reverse.values().all(|uris| uris.len() == 1 && uris.contains(&uri)));
+                assert!(reverse.capacity() <= (count * 4).max(64));
+                reverse.capacity()
+            };
+            assert_eq!(
+                scheduling_syntax_paths(&*project.analysis.lock().await),
+                expected
+            );
+            if matches!(count, 96 | 24 | 1) {
+                eprintln!(
+                    "cycle {cycle}, {count} dependencies: liveness={syntax_capacity}, reverse={reverse_capacity}"
+                );
+            }
+        }
+    }
     server.forget_document(&uri).await;
     scheduling_diagnostic(&mut wire).await;
     transport.abort();
