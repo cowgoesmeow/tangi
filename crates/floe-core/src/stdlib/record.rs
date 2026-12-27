@@ -6,7 +6,7 @@ pub fn register(fns: &mut Vec<StdlibFn>) {
     let u = tv(1);
 
     fns.extend([
-        stdlib_fn!("Record", "get", [record_of(t.clone(), u.clone()), t.clone()], option_of(u.clone()), "(Object.prototype.hasOwnProperty.call($0, $1) ? $0[$1] : undefined)"),
+        stdlib_fn!("Record", "get", [record_of(t.clone(), u.clone()), t.clone()], option_of(u.clone()), "(function <$K extends PropertyKey, $V>($record: Record<$K, $V>, $key: $K) { if (Object.prototype.hasOwnProperty.call($record, $key)) return $record[$key]; return undefined; })($0, $1)"),
         stdlib_fn!("Record", "has", [record_of(t.clone(), u.clone()), t.clone()], Type::Bool, "Object.prototype.hasOwnProperty.call($0, $1)"),
         stdlib_fn!("Record", "keys", [record_of(t.clone(), u.clone())], array_of(t.clone()), "Object.keys($0)"),
         stdlib_fn!("Record", "values", [record_of(t.clone(), u.clone())], array_of(u.clone()), "Object.values($0)"),
