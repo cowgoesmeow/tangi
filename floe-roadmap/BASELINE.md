@@ -34,6 +34,43 @@ bun run qualify:performance compare PREVIOUS CANDIDATE controls.json > qualifica
 
 Six alternating pairs cover the first and repeat builds of 1,000 files, a shared dependency watch edit, editor latency and peak RSS with many open documents and dependency churn, and eight generated workloads plus bundle size. Each workload uses the median candidate/control ratio. Its limit is the largest symmetric variation in the control pairs, capped at 1.20. Missing observations or an obsolete calibration fail the run. Schema 2 uses 15 rounds of 32,768 calls per generated workload.
 
+## 0.31 qualification
+
+Compared published `0.30.0-privfloe.1` with `0.31.0-privfloe.1` built from `83727e95287e` on Linux x64 (Bun 1.4.5, Node 26.15.1). Candidate executable SHA-256: `a353400696bd049ed09ce79aab1603339324478c9a5c0df2c4dee8867778772a`.
+
+All nine fast budgets passed at six and 36 alternating pairs on CPUs 0 and 1. Across 36 pairs, cold build median was 16.850 → 16.899 ms, 25-file check 17.411 → 17.452 ms, emitted runtime 0.666 → 0.664 ms, local edit 0.121 → 0.120 ms, TypeScript-backed edit 0.360 → 0.366 ms and hover 0.036 → 0.036 ms. Server peak RSS was 49,132 → 49,424 KiB. The 50-test run took 154.852 → 155.778 ms and used 30,448 → 30,454 KiB.
+
+All 16 scale limits passed. The first calibration showed unstable short generated workloads. Before measuring the candidate, we increased the batch and round counts, capped timing and memory allowances at 20%, and recalibrated with six 0.30 self-pairs. The table uses six alternating comparison pairs on the same CPUs. Values are medians (ranges) in milliseconds unless labeled otherwise. Change is the median of paired ratios, so its sign can differ from the change between column medians. The limit is the maximum permitted increase.
+
+| Scale workload | 0.30 | 0.31 | Paired change | Limit |
+|---|---:|---:|---:|---:|
+| First build, 1,000 files | 339.200 (328.723–350.323) | 339.909 (328.036–347.823) | -1.1% | 20.0% |
+| Repeat build | 30.356 (29.208–30.904) | 21.946 (21.331–23.472) | -26.7% | 20.0% |
+| Shared dependency watch edit | 166.781 (162.240–168.556) | 162.835 (160.807–164.845) | -1.8% | 8.8% |
+| 64 buffers, peak RSS (MiB) | 569.584 (539.328–575.152) | 563.514 (555.590–573.809) | -0.8% | 3.8% |
+| 64 buffers, worst edit tail | 34.316 (31.304–35.854) | 33.639 (32.680–33.935) | -2.4% | 20.0% |
+| Churn, peak RSS (MiB) | 147.053 (145.230–149.465) | 150.529 (146.617–159.215) | 2.5% | 19.4% |
+| Churn, worst dependency edit | 80.418 (76.849–82.562) | 80.952 (78.453–82.666) | 0.1% | 20.0% |
+| Pattern matching | 0.092 (0.088–0.095) | 0.093 (0.088–0.094) | 0.1% | 20.0% |
+| Nested | 0.120 (0.110–0.129) | 0.120 (0.111–0.128) | 0.4% | 16.0% |
+| Pipes | 0.114 (0.111–0.115) | 0.111 (0.110–0.117) | -1.0% | 15.4% |
+| Partials | 0.105 (0.103–0.108) | 0.103 (0.101–0.108) | -1.5% | 17.8% |
+| Collections | 1.856 (1.824–2.217) | 1.847 (1.810–2.091) | -0.3% | 7.3% |
+| Records | 0.245 (0.236–0.249) | 0.243 (0.238–0.251) | 0.2% | 6.5% |
+| Propagation | 2.171 (2.107–2.207) | 2.133 (2.050–2.180) | -2.2% | 20.0% |
+| Strings | 1.325 (1.256–1.349) | 0.904 (0.879–0.914) | -31.8% | 11.0% |
+| Generated benchmark bundle (bytes) | 807 (807–807) | 746 (746–746) | -7.6% | 0.0% |
+
+Separate stretch checks: 18 warm repeats per binary in opposite orders, and ten alternating 80-edit sessions per binary.
+
+| Workload | 0.30 | 0.31 |
+|---|---:|---:|
+| Warm 50-file check | 4.45 (4.05–5.74) | 4.20 (3.98–4.73) |
+| Service, disk cache cleared | 6.60 (6.11–12.77) | 6.69 (6.13–12.33) |
+| Burst peak RSS (MiB) | 64.99 (58.38–78.51) | 60.76 (51.45–78.78) |
+
+The repeat build met the 22 ms stretch target. First build, watch edit, warm check, burst memory and 1,920-edit churn memory missed their targets. Peak churn memory rose 2.5% in paired runs; the overlapping ranges do not establish a general memory improvement. Compare within this run: the new scale gate pins CPU affinity and interleaves binaries, unlike earlier standalone measurements.
+
 ## 0.30 qualification
 
 Compared published `0.29.0-privfloe.1` with `0.30.0-privfloe.1` from `4b4ec476f4df` on Linux x64 (Bun 1.4.5, Node 26.15.1). Candidate executable SHA-256: `0d280177f02f57a43ee086d428fe9f75d6c81660d351bccad0fca1fbb625320d`.
