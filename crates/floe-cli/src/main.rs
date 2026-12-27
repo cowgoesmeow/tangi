@@ -768,7 +768,8 @@ fn build_project(
     let mut standalone = (allow_standalone && inputs.is_none())
         .then(|| build_cache::Standalone::new(project, &files))
         .flatten();
-    if standalone.as_ref().is_some_and(build_cache::Standalone::unchanged) {
+    if let Some(cache) = standalone.as_ref().filter(|cache| cache.unchanged()) {
+        cache.republish_if_needed(project, &skipped)?;
         println!("\n{} file(s) compiled successfully", files.len());
         return Ok(());
     }

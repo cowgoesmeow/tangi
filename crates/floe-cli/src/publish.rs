@@ -318,21 +318,32 @@ fn matches_scope(
             })
 }
 
+pub(super) enum CachedScope {
+    Current,
+    Republish(BTreeMap<PathBuf, String>),
+}
+
 // A read-only hit requires the entire manifest. Any mismatch falls back to
 // the normal publisher, including its fresh checks before each mutation.
-pub(super) fn cached_scope_is_current(
+pub(super) fn cached_scope(
     root: &Path,
     scope: &Path,
     prefix: &Path,
     load_verified: impl FnOnce() -> Option<BTreeMap<PathBuf, String>>,
-) -> Result<bool> {
+) -> Result<Option<CachedScope>> {
     relative(scope, true)?;
     relative(prefix, true)?;
     validate_output_root(root)?;
     let _lock = publication_lock(root)?;
     recover(root)?;
     let old = load_manifest(root)?;
-    Ok(load_verified().is_some_and(|files| matches_scope(&old, &files, scope, prefix)))
+    Ok(load_verified().map(|files| {
+        if matches_scope(&old, &files, scope, prefix) {
+            CachedScope::Current
+        } else {
+            CachedScope::Republish(files)
+        }
+    }))
 }
 
 fn prepare_manifest<'a>(
@@ -842,6 +853,14 @@ fn publish_prepared(
     next: &BTreeMap<PathBuf, Entry>,
     artifacts: &BTreeMap<PathBuf, String>,
 ) -> Result<()> {
+    // Stage only changed or missing bodies. Borrow the watch cache throughout
+    // publication so its complete output set survives both success and failure.
+    let changed: Vec<_> = artifacts.iter()
+        .filter(|(path, _)| old.get(*path) != next.get(*path) || !root.join(path).exists())
+        .collect();
+    if changed.is_empty() && old == next {
+        return Ok(());
+    }
     // Read-only inspection may share parent checks, but no such cached result
     // authorizes a mutation. Recheck full paths at every mutation boundary.
     validate_output_root(root)?;
@@ -852,11 +871,6 @@ fn publish_prepared(
     let backup = staging.path().join("backup");
     fs::create_dir(&fresh)?;
     fs::create_dir(&backup)?;
-    // Stage only changed or missing bodies. Borrow the watch cache throughout
-    // publication so its complete output set survives both success and failure.
-    let changed: Vec<_> = artifacts.iter()
-        .filter(|(path, _)| old.get(*path) != next.get(*path) || !root.join(path).exists())
-        .collect();
     for (index, (_, content)) in changed.iter().enumerate() {
         fs::write(fresh.join(index.to_string()), content)?;
     }
@@ -1285,6 +1299,10 @@ mod tests {
             )
         };
         publish_pair("before")?;
+        publish(root, Path::new("other"), outputs(&[("other/b.js", "peer")]))?;
+        let manifest = fs::File::open(root.join(MANIFEST))?;
+        publish_pair("before")?;
+        assert_eq!(manifest.metadata()?.ino(), fs::metadata(root.join(MANIFEST))?.ino());
         let declaration = root.join("src/a.d.ts");
         let original = fs::File::open(&declaration)?;
         publish_pair("after")?;
