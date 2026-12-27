@@ -1494,6 +1494,7 @@ impl Checker {
         // Handle piped value insertion
         if let Some(piped_ty) = piped_ty {
             if has_placeholder {
+                let repeated_holes = args.iter().filter(|arg| is_hole(arg)).count() > 1;
                 for (i, arg) in args.iter().enumerate() {
                     let is_placeholder = match arg {
                         Arg::Positional(e) | Arg::Named { value: e, .. } => {
@@ -1507,7 +1508,7 @@ impl Checker {
                         // homogeneous contents against each array slot.
                         arg_types[i] = match (&piped_ty, &argument_context) {
                             (Type::Tuple(elements), Type::Function { params, .. })
-                                if args.iter().filter(|arg| is_hole(arg)).count() > 1 =>
+                                if repeated_holes =>
                             {
                                 match params.get(i) {
                                     Some(Type::Array(element))
