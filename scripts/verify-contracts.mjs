@@ -58,7 +58,8 @@ function checkStandalone(compiler, legacy) {
   cpSync('tests/compatibility/0.12/src', join(root, 'lib'), { recursive: true });
   mkdirSync(join(cached, 'src'));
   writeFileSync(join(cached, 'package.json'), '{"type":"module"}');
-  cpSync('tests/compatibility/0.13/consumer.mts', join(root, 'consumer.mts'));
+  cpSync('tests/compatibility/0.13/consumer.mts', join(root, 'legacy.mts'));
+  cpSync('tests/compatibility/0.27/consumer.mts', join(root, 'consumer.mts'));
   write('package.json', JSON.stringify({
     name: '@example/readings', type: 'module', floe: { source: 'lib', emit: 'js', outDir: 'output' },
     exports: { '.': { types: './output/index.d.ts', import: './output/index.js' } },
@@ -73,7 +74,10 @@ function checkStandalone(compiler, legacy) {
     .map(entry => [join(entry.parentPath, entry.name), readFileSync(join(entry.parentPath, entry.name))]));
   // Keep the package, output tree and caches in place across compiler changes.
   for (const [step, compiler] of (previous ? [previous, cli, previous] : [cli]).entries()) {
-    const legacy = /^floe 0\.21\./.test(execFileSync(compiler, ['--version'], { encoding: 'utf8' }));
+    const version = execFileSync(compiler, ['--version'], { encoding: 'utf8' });
+    const [major, minor] = version.slice('floe '.length).split('.').map(Number);
+    const legacy = major === 0 && minor < 22;
+    const client = major === 0 && minor < 27 ? 'legacy' : 'consumer';
     cpSync('tests/compatibility/0.12/src', join(root, 'lib'), { recursive: true });
     if (!legacy) run(compiler, 'check', 'lib', '--fix');
     const sample = read('lib/sample.fl');
@@ -88,8 +92,8 @@ function checkStandalone(compiler, legacy) {
       run(compiler, 'api', 'snapshot', '--output', 'restored.json');
       assert.deepEqual(JSON.parse(read('restored.json')), JSON.parse(read('original.json')));
     }
-    run(process.execPath, tsc, '--strict', '--module', 'nodenext', '--target', 'es2022', '--exactOptionalPropertyTypes', '--noUncheckedIndexedAccess', 'consumer.mts');
-    run(process.execPath, 'consumer.mjs');
+    run(process.execPath, tsc, '--strict', '--module', 'nodenext', '--target', 'es2022', '--exactOptionalPropertyTypes', '--noUncheckedIndexedAccess', `${client}.mts`);
+    run(process.execPath, `${client}.mjs`);
     checkStandalone(compiler, legacy);
     // The configured package also needs to replace its implementation through public exports.
     write('lib/index.fl', entry.replace('scale(_, 2)', 'scale(_, 3)'));
@@ -102,16 +106,16 @@ function checkStandalone(compiler, legacy) {
     `);
     write('lib/index.fl', entry);
     build(compiler, true);
-    run(process.execPath, 'consumer.mjs');
+    run(process.execPath, `${client}.mjs`);
     const files = published();
     write('lib/sample.fl', `export ${legacy ? "let" : "const"} invalid: number = "wrong"\n`);
     build(compiler, false);
     assert.equal(read('package.json'), manifest);
     assert.deepEqual(published(), files, 'failed build modified published output');
-    run('bun', 'consumer.mjs');
+    run('bun', `${client}.mjs`);
     write('lib/sample.fl', sample);
     build(compiler, true);
-    run(process.execPath, 'consumer.mjs');
+    run(process.execPath, `${client}.mjs`);
     console.log(`PASS ${['install', 'upgrade', 'rollback'][step]}: package API, timings, helper subpath, same-size edits, failure preservation and recovery`);
   }
 } finally {
