@@ -355,6 +355,27 @@ fn single_file_watch_rebuilds_for_project_inputs_and_publishes_deletion() {
 }
 
 #[test]
+fn a_save_rebuilds_while_unrelated_writes_continue() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("package.json"), "{}").unwrap();
+    std::fs::write(root.join("main.fl"), SOURCE).unwrap();
+    let watch = Watch::start(root, "main.fl", ".floe");
+    std::fs::write(root.join("next.tmp"), EDITED).unwrap();
+    std::fs::rename(root.join("next.tmp"), root.join("main.fl")).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        std::fs::write(root.join("activity.log"), "busy").unwrap();
+        match watch.lines.recv_timeout(Duration::from_millis(4)) {
+            Ok(line) if line.contains("watch build complete") => break,
+            Err(mpsc::RecvTimeoutError::Disconnected) => panic!("watch exited"),
+            _ => assert!(std::time::Instant::now() < deadline, "save starved"),
+        }
+    }
+    assert_clean(root, "main.fl", ".floe", &["main.ts", "main.d.fl.ts"]);
+}
+
+#[test]
 fn generated_outputs_and_transient_probes_do_not_trigger_rebuilds() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

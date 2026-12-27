@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createMessageConnection } from "vscode-jsonrpc/node";
 import { compare, pairedCpus, type Metric, type Samples } from "./performance-budget";
+import { deadline } from "./performance-baseline";
 
 const [base, candidate = "target/ci/floe"] = process.argv.slice(2);
 assert(base, "usage: bun run verify:performance <baseline-binary> [candidate-binary]");
@@ -72,7 +73,7 @@ async function measure({ source, binary, dir, runner, samples }: Fixture) {
   const rpc = createMessageConnection(child.stdout, child.stdin);
   rpc.listen();
   try {
-    await rpc.sendRequest("initialize", { rootUri: pathToFileURL(dir).href, capabilities: {} });
+    await deadline(rpc.sendRequest("initialize", { rootUri: pathToFileURL(dir).href, capabilities: {} }), `${binary} initialize`, 5000);
     await rpc.sendNotification("initialized", {});
     let version = 0;
     for (const text of [source, mixed]) {
@@ -90,17 +91,19 @@ async function measure({ source, binary, dir, runner, samples }: Fixture) {
         } else {
           await rpc.sendNotification("textDocument/didChange", { textDocument: document, contentChanges: [{ text: text(i) }] });
         }
-        assert.deepEqual(await ready, []);
+        assert.deepEqual(await deadline(ready, `${binary} diagnostics ${uri} v${version}`, 5000), []);
         if (i >= 2) record(text === source ? "warm_edit_ms" : "foreign_edit_ms", performance.now() - start);
         const hoverStart = performance.now();
-        const hover = await rpc.sendRequest("textDocument/hover", { textDocument: { uri }, position: { line: text === source ? 0 : 1, character: 12 } });
+        const hover = await deadline(rpc.sendRequest("textDocument/hover", {
+          textDocument: { uri }, position: { line: text === source ? 0 : 1, character: 12 },
+        }), `${binary} hover ${uri} v${version}`, 5000);
         if (i >= 2) record("hover_ms", performance.now() - hoverStart);
         assert.match(JSON.stringify(hover), /number/);
       }
     }
     const status = readFileSync(`/proc/${child.pid}/status`, "utf8");
     record("peak_rss_kib", Number(status.match(/^VmHWM:\s+(\d+)/m)![1]));
-    await rpc.sendRequest("shutdown");
+    await deadline(rpc.sendRequest("shutdown"), `${binary} shutdown`, 5000);
     await rpc.sendNotification("exit");
   } finally {
     rpc.dispose();
