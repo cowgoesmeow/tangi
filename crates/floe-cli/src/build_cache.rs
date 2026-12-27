@@ -826,7 +826,7 @@ mod tests {
             (PathBuf::from("value.ts"), "export const value = 1;".to_owned()),
             (PathBuf::from("value.d.fl.ts"), "export declare const value: number;".to_owned()),
         ]);
-        publish::publish(&project.output, Path::new(""), outputs.clone()).unwrap();
+        publish::publish(&project.output, Path::new(""), &outputs).unwrap();
         cache.fingerprint_outputs(&outputs);
         cache.save(&project);
         assert!(Standalone::new(&project, &files).unwrap().unchanged());
@@ -841,7 +841,7 @@ mod tests {
         fs::remove_file(&owned).unwrap();
         assert!(!Standalone::new(&project, &files).unwrap().unchanged());
         fs::write(&owned, &outputs[Path::new("value.ts")]).unwrap();
-        publish::publish(&project.output, Path::new("value.fl"), outputs).unwrap();
+        publish::publish(&project.output, Path::new("value.fl"), &outputs).unwrap();
         let hit = Standalone::new(&project, &files).unwrap();
         assert!(hit.unchanged());
         hit.republish_if_needed(&project, &[]).unwrap();

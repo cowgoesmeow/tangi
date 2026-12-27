@@ -616,7 +616,7 @@ impl Generated {
                 include_str!("test_harness.mjs").into(),
             );
             let directory = root.join(".floe/tests").join(&name);
-            crate::publish::publish(&directory, Path::new(""), output.files)?;
+            crate::publish::publish(&directory, Path::new(""), &output.files)?;
             println!(
                 "generated environment={name}: {} (not executed)",
                 directory.join("manifest.json").display()
@@ -795,18 +795,19 @@ fn flush_one(state: &mut Run, options: &Options) -> Result<()> {
                 }
                 match results {
                     Ok(results) => {
-                        if crate::STRUCTURED_DIAGNOSTICS.load(std::sync::atomic::Ordering::Relaxed) {
-                            if let Some(rows) = results["results"].as_array() {
-                                for row in rows.iter().filter(|row| row["status"] == "failed") {
-                                    eprintln!("{}", json!({
-                                        "type": "diagnostic", "file": suite.file,
-                                        "line": row.get("failure_line").unwrap_or(&row["line"]),
-                                        "column": row.get("failure_column").unwrap_or(&row["column"]),
-                                        "severity": "Error", "message": row["error"],
-                                    }));
-                                }
+                        if crate::STRUCTURED_DIAGNOSTICS.load(std::sync::atomic::Ordering::Relaxed)
+                            && let Some(rows) = results["results"].as_array()
+                        {
+                            for row in rows.iter().filter(|row| row["status"] == "failed") {
+                                eprintln!("{}", json!({
+                                    "type": "diagnostic", "file": suite.file,
+                                    "line": row.get("failure_line").unwrap_or(&row["line"]),
+                                    "column": row.get("failure_column").unwrap_or(&row["column"]),
+                                    "severity": "Error", "message": row["error"],
+                                }));
                             }
                         }
+
                         state.report.record(&suite, &results, options)?;
                         let passed = results["results"]
                             .as_array()

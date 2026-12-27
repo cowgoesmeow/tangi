@@ -614,7 +614,7 @@ fn cmd_build_file_stdout(path: &Path) -> Result<()> {
     publish::publish(
         &cwd.join(".floe"),
         &relative.with_extension("d.fl.ts"),
-        artifacts,
+        &artifacts,
     )?;
     print!("{body}");
 
