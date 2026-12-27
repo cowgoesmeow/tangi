@@ -16,7 +16,8 @@ export function calibrate(control: string, before: Observations, after: Observat
   assert(control, "missing released control identity");
   validate(before, pairs); validate(after, pairs);
   return { schema: 1, control, pairs, ratios: Object.fromEntries(Object.keys(before).map(key => [key,
-    Math.max(...before[key].map((n, i) => Math.max(n / after[key][i], after[key][i] / n)))])) };
+    // An outlier must never make this gate looser than the fast median budget.
+    Math.min(1.2, Math.max(...before[key].map((n, i) => Math.max(n / after[key][i], after[key][i] / n))))])) };
 }
 export function parseCalibration(value: unknown): Calibration {
   assert(value && typeof value === "object", "invalid calibration");
@@ -26,7 +27,7 @@ export function parseCalibration(value: unknown): Calibration {
   assert.deepEqual(Object.keys(value.ratios).sort(), [...required].sort(), "missing calibrated workloads");
   const ratios: Record<string, number> = {};
   for (const [key, ratio] of Object.entries(value.ratios)) {
-    assert(typeof ratio === "number" && Number.isFinite(ratio) && ratio >= 1, `${key}: invalid calibrated ratio`);
+    assert(typeof ratio === "number" && Number.isFinite(ratio) && ratio >= 1 && ratio <= 1.2, `${key}: invalid calibrated ratio`);
     ratios[key] = ratio;
   }
   return { schema: 1, control: value.control, pairs: value.pairs, ratios };

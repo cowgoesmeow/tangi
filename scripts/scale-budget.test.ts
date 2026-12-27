@@ -25,12 +25,16 @@ describe("paired scale qualification", () => {
     expect(() => calibrate("released", missing, missing, 6)).toThrow();
     expect(() => calibrate("released", observations(10), observations(10), 5)).toThrow();
   });
-  test("uses observed released-control variation, not fixed thresholds", () => {
+  test("uses observed variation without allowing a noisy control to hide a large regression", () => {
     const calibration = calibrate("released", observations(10), observations(12), 6);
     expect(decide(calibration, observations(10), observations(12), 6).every(row => !row.regression)).toBe(true);
     expect(decide(calibration, observations(10), observations(13), 6).every(row => row.regression)).toBe(true);
     const noisier = calibrate("released", observations(10), observations(15), 6);
-    expect(decide(noisier, observations(10), observations(13), 6).every(row => !row.regression)).toBe(true);
+    expect(decide(noisier, observations(10), observations(13), 6).every(row => row.regression)).toBe(true);
+    const quieter = calibrate("released", observations(10), observations(11), 6);
+    expect(decide(quieter, observations(10), observations(12), 6).every(row => row.regression)).toBe(true);
+    noisier.ratios.generated_matching_ms = 17;
+    expect(() => parseCalibration(noisier)).toThrow();
   });
   test("uses paired median and rejects corrupt calibration", () => {
     const calibration = calibrate("released", observations(10), observations(11), 6);

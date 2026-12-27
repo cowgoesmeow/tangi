@@ -45,7 +45,9 @@ async function measure(binary: string, samples: Observations) {
     record("dependency_churn_peak_kib", churn.peakKiB);
     record("dependency_churn_ms", Math.max(...churn.dependencyEditMs));
     const generated = JSON.parse(execFileSync("node", ["scripts/generated-performance.mjs"], { encoding: "utf8", timeout: 180000,
-      env: { ...process.env, FLOE: binary, FLOE_BASELINE: "" } }));
+      // Keep short functions off the JIT tier-up boundary and prevent caller
+      // overrides from comparing different batch sizes against a saved control.
+      env: { ...process.env, FLOE: binary, FLOE_BASELINE: "", FLOE_BENCH_CALLS: "32768", FLOE_BENCH_ROUNDS: "15" } }));
     for (const variant of generated.workloads.variants.filter((v: { label: string }) => v.label === "compiled")) {
       for (const sample of variant.cases) record(`generated_${sample.name}_ms`, sample.median_ms);
       record("generated_bundle_bytes", variant.bundle_bytes);
