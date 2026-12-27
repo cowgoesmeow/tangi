@@ -341,17 +341,27 @@ pub fn walk_expr_children<'a, T, R: WalkDecision>(
     }
 }
 
+fn walk_function<'a, T, R: WalkDecision>(
+    function: &'a FunctionDecl<T>,
+    f: &mut impl FnMut(&'a Expr<T>) -> R,
+) {
+    walk_expr(&function.body, f);
+    for param in &function.params {
+        if let Some(default) = &param.default {
+            walk_expr(default, f);
+        }
+    }
+}
+
 pub fn walk_item<'a, T, R: WalkDecision>(item: &'a Item<T>, f: &mut impl FnMut(&'a Expr<T>) -> R) {
     match &item.kind {
         ItemKind::Const(decl) => {
             walk_expr(&decl.value, f);
         }
-        ItemKind::Function(decl) => {
-            walk_expr(&decl.body, f);
-        }
+        ItemKind::Function(decl) => walk_function(decl, f),
         ItemKind::ForBlock(block) => {
             for func in &block.functions {
-                walk_expr(&func.body, f);
+                walk_function(func, f);
             }
         }
         ItemKind::TestBlock(test) => {

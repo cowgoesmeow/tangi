@@ -399,3 +399,238 @@ for (const fn of [fallible, asyncFallible]) for (const firstOk of [true, false])
 }
 "#);
 }
+
+#[test]
+fn collected_defaults_are_checked_only_when_the_argument_uses_them() {
+    run(r#"
+export fn synchronous(mode: number, next: () -> Result<string, string>, validate: (string) -> Result<number, string>) {
+    collect {
+        const x = next()?
+        fn check(value: string = x): Result<number, string> { validate(value) }
+        match mode {
+            0 -> check()?,
+            1 -> check("valid")?,
+            2 -> ("valid" |> check)?,
+            _ -> check(value: "valid")?,
+        }
+    }
+}
+export async fn asynchronous(mode: number, next: () -> Promise<Result<string, string>>, validate: (string) -> Promise<Result<number, string>>) {
+    collect {
+        const x = (next() |> Promise.await)?
+        async fn check(value: string = x): Result<number, string> { validate(value) |> Promise.await }
+        match mode {
+            0 -> (check() |> Promise.await)?,
+            1 -> (check("valid") |> Promise.await)?,
+            2 -> ("valid" |> check |> Promise.await)?,
+            _ -> (check(value: "valid") |> Promise.await)?,
+        }
+    }
+}
+"#, r#"
+for (const fn of [synchronous, asynchronous]) for (const mode of [0, 1, 2, 3]) for (const ok of [true, false]) {
+  const calls = [];
+  const result = await fn(mode,
+    () => ok ? {ok:true,value:'captured'} : {ok:false,error:'next'},
+    value => {
+      if (value !== (mode === 0 ? 'captured' : 'valid')) throw Error('invalid default value');
+      calls.push('validate'); return {ok:false,error:'validate'};
+    });
+  const validates = mode !== 0 || ok;
+  const errors = [...(!ok ? ['next'] : []), ...(validates ? ['validate'] : [])];
+  if (result.ok || result.error.join() !== errors.join() || calls.length !== Number(validates)) throw Error('lazy default readiness');
+}
+"#);
+}
+
+#[test]
+fn default_checks_preserve_effect_order_and_async_exception_boundaries() {
+    run(r#"
+export fn synchronous(next: () -> Result<string, string>, make: (string) -> string, validate: (string) -> Result<number, string>) {
+    collect {
+        const x = next()?
+        fn check(prefix: string, value: string = make(x)): Result<number, string> { validate(prefix + value) }
+        ("prefix:" |> check)?
+    }
+}
+export async fn asynchronous(next: () -> Promise<Result<string, string>>, make: (string) -> string, validate: (string) -> Promise<Result<number, string>>) {
+    collect {
+        const x = (next() |> Promise.await)?
+        async fn check(prefix: string, value: string = make(x)): Result<number, string> { validate(prefix + value) |> Promise.await }
+        ("prefix:" |> check |> Promise.await)?
+    }
+}
+export fn unawaited(next: () -> Result<string, string>, validate: (string) -> Promise<Result<number, string>>) {
+    collect {
+        const x = next()?
+        async fn check(value: string = x): Result<number, string> { validate(value) |> Promise.await }
+        const pending = check()
+        1
+    }
+}
+"#, r#"
+for (const fn of [synchronous, asynchronous]) for (const ok of [true, false]) {
+  const calls = [];
+  const result = await fn(() => ok ? {ok:true,value:'captured'} : {ok:false,error:'next'},
+    value => { if (value !== 'captured') throw Error('invalid default effect'); calls.push('make'); return value; },
+    value => { if (value !== 'prefix:captured') throw Error('default parameter order'); calls.push('validate'); return {ok:true,value:7}; });
+  if (result.ok !== ok || calls.join() !== (ok ? 'make,validate' : '') ||
+      (ok ? result.value !== 7 : result.error.join() !== 'next')) throw Error('default effects');
+  const thrown = new Error('default user exception');
+  let caught;
+  try { await fn(() => ({ok:true,value:'captured'}), () => { throw thrown; }, () => ({ok:true,value:7})); } catch (error) { caught = error; }
+  if (caught !== thrown) throw Error('default exception changed');
+}
+let calls = 0;
+const failed = unawaited(() => ({ok:false,error:'next'}), async () => { calls++; throw Error('invalid async default'); });
+await Promise.resolve();
+if (failed.ok || failed.error.join() !== 'next' || calls !== 0) throw Error('async default sentinel escape');
+"#);
+}
+
+#[test]
+fn nested_collections_track_default_parameter_captures() {
+    run(r#"
+export fn synchronous(explicit: boolean, next: () -> Result<string, string>, validate: (string) -> Result<number, string>, independent: () -> Result<number, string>) {
+    collect {
+        const x = next()?
+        const inner = collect {
+            fn check(value: string = x): Result<number, string> { validate(value) }
+            if explicit { ("valid" |> check)? } else { check()? }
+        }
+        independent()?
+    }
+}
+export async fn asynchronous(explicit: boolean, next: () -> Promise<Result<string, string>>, validate: (string) -> Promise<Result<number, string>>, independent: () -> Promise<Result<number, string>>) {
+    collect {
+        const x = (next() |> Promise.await)?
+        const inner = collect {
+            async fn check(value: string = x): Result<number, string> { validate(value) |> Promise.await }
+            if explicit { ("valid" |> check |> Promise.await)? } else { (check() |> Promise.await)? }
+        }
+        (independent() |> Promise.await)?
+    }
+}
+export fn unused(next: () -> Result<string, string>) {
+    collect {
+        const x = next()?
+        fn check(value: string = x): string { value }
+        1
+    }
+}
+"#, r#"
+for (const fn of [synchronous, asynchronous]) for (const explicit of [true, false]) for (const ok of [true, false]) {
+  const calls = [];
+  const result = await fn(explicit,
+    () => ok ? {ok:true,value:'captured'} : {ok:false,error:'next'},
+    value => {
+      if (value !== (explicit ? 'valid' : 'captured')) throw Error('nested default value');
+      calls.push('validate'); return {ok:false,error:'validate'};
+    },
+    () => { calls.push('independent'); return {ok:false,error:'independent'}; });
+  if (result.ok || result.error.join() !== (ok ? 'independent' : 'next,independent') ||
+      calls.join() !== [...(ok || explicit ? ['validate'] : []), 'independent'].join()) throw Error('nested default recovery');
+}
+const result = unused(() => ({ok:false,error:'next'}));
+if (result.ok || result.error.join() !== 'next') throw Error('unused default declaration');
+"#);
+}
+
+#[test]
+fn default_checks_survive_aliases_wrappers_and_generic_calls() {
+    run(r#"
+export fn synchronous(mode: number, next: () -> Result<string, string>, validate: (string) -> Result<number, string>) {
+    collect {
+        const x = next()?
+        fn check<T>(input: T, value: string = x): Result<T, string> {
+            const ignored = validate(value)?
+            Ok(input)
+        }
+        const alias = check
+        fn wrapper(): Result<number, string> { check<number>(7, "valid") }
+        match mode {
+            0 -> alias<number>(7)?,
+            1 -> alias<number>(7, "valid")?,
+            2 -> wrapper()?,
+            _ -> (7 |> alias(value: "valid"))?,
+        }
+    }
+}
+export async fn asynchronous(mode: number, next: () -> Promise<Result<string, string>>, validate: (string) -> Promise<Result<number, string>>) {
+    collect {
+        const x = (next() |> Promise.await)?
+        async fn check<T>(input: T, value: string = x): Result<T, string> {
+            const ignored = (validate(value) |> Promise.await)?
+            Ok(input)
+        }
+        const alias = check
+        async fn wrapper(): Result<number, string> { check<number>(7, "valid") |> Promise.await }
+        match mode {
+            0 -> (alias<number>(7) |> Promise.await)?,
+            1 -> (alias<number>(7, "valid") |> Promise.await)?,
+            2 -> (wrapper() |> Promise.await)?,
+            _ -> (7 |> alias(value: "valid") |> Promise.await)?,
+        }
+    }
+}
+"#, r#"
+for (const fn of [synchronous, asynchronous]) for (const mode of [0, 1, 2, 3]) for (const ok of [true, false]) {
+  let calls = 0;
+  const result = await fn(mode, () => ok ? {ok:true,value:'captured'} : {ok:false,error:'next'}, value => {
+    if (value !== (mode === 0 ? 'captured' : 'valid')) throw Error('aliased default value');
+    calls++; return {ok:false,error:'validate'};
+  });
+  const validates = mode !== 0 || ok;
+  const errors = [...(!ok ? ['next'] : []), ...(validates ? ['validate'] : [])];
+  if (result.ok || result.error.join() !== errors.join() || calls !== Number(validates)) throw Error('aliased default guard');
+}
+"#);
+}
+
+#[test]
+fn nested_async_defaults_and_escaped_callables_keep_safe_boundaries() {
+    run(r#"
+export fn nested(flag: boolean, next: () -> Result<string, string>, validate: (string) -> Promise<Result<number, string>>, fallback: () -> Promise<Result<number, string>>, independent: () -> Result<number, string>) {
+    collect {
+        const x = next()?
+        const pending = if flag {
+            async fn check(value: string = x): Result<number, string> { validate(value) |> Promise.await }
+            check()
+        } else { fallback() }
+        independent()?
+    }
+}
+export fn escape(next: () -> Result<string, string>, save: ((string) -> Result<number, string>) -> (), validate: (string) -> Result<number, string>) {
+    collect {
+        const x = next()?
+        fn check(value: string = x): Result<number, string> { validate(value) }
+        const saved = save(check)
+        1
+    }
+}
+"#, r#"
+for (const flag of [true, false]) for (const ok of [true, false]) {
+  const calls = [];
+  const result = nested(flag, () => ok ? {ok:true,value:'captured'} : {ok:false,error:'next'},
+    async value => { if (value !== 'captured') throw Error('nested async default'); calls.push('validate'); return {ok:true,value:1}; },
+    async () => { calls.push('fallback'); return {ok:true,value:1}; },
+    () => { calls.push('independent'); return {ok:false,error:'independent'}; });
+  await Promise.resolve();
+  const expected = [...(flag ? (ok ? ['validate'] : []) : ['fallback']), 'independent'];
+  if (result.ok || result.error.join() !== (ok ? 'independent' : 'next,independent') || calls.join() !== expected.join()) throw Error('nested async recovery');
+}
+for (const ok of [true, false]) {
+  let saved;
+  const result = escape(() => ok ? {ok:true,value:'captured'} : {ok:false,error:'next'},
+    fn => { saved = fn; }, value => ({ok:true,value:value.length}));
+  if (result.ok !== ok || typeof saved !== 'function' || saved('valid').value !== 5) throw Error('explicit escaped argument');
+  if (ok) {
+    if (saved().value !== 8) throw Error('escaped valid default');
+  } else {
+    let caught;
+    try { saved(); } catch (error) { caught = error; }
+    if (!(caught instanceof Error)) throw Error('private sentinel escaped');
+  }
+}
+"#);
+}

@@ -7,7 +7,7 @@ export function synchronous(next: () => { ok: true; value: string } | { ok: fals
   return (() => {
     const $errors: Array<any> = [];
     const $projection2 = next(); if (!$projection2.ok) $errors.push($projection2.error);
-    const x = $projection2.ok ? $projection2.value : undefined as any;
+    const x = $projection2.ok ? $projection2.value : undefined as never;
     
     if ($errors.length) return { ok: false as const, error: $errors };
     return { ok: true as const, value: ($projection3 = load(), ($projection3 === true ? effect() : ($projection3 === false ? 0 : (() => { throw new Error("non-exhaustive match"); })()))) };
@@ -18,7 +18,7 @@ export async function asynchronous(next: () => Promise<{ ok: true; value: string
   return (await (async () => {
     const $errors: Array<any> = [];
     const $projection6 = ((await next())); if (!$projection6.ok) $errors.push($projection6.error);
-    const x = $projection6.ok ? $projection6.value : undefined as any;
+    const x = $projection6.ok ? $projection6.value : undefined as never;
     if ($errors.length) return { ok: false as const, error: $errors };
     let $projection7; {const $return0 = ((await load()));
     let $return1;

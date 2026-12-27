@@ -1,0 +1,125 @@
+---
+source: crates/floe-core/tests/collect_boundaries.rs
+expression: emitted.code
+---
+export function synchronous(mode: number, next: () => { ok: true; value: string } | { ok: false; error: string }, validate: (_p0: string) => { ok: true; value: number } | { ok: false; error: string }) {
+  return (() => {
+    const $projection0 = { active: true }; const $projection1 = <T,>(ready: boolean, value: () => T): T => { if (!ready) { if ($projection0.active) throw $projection0; throw new Error("Unavailable collected value"); } return value(); };
+    try {
+      const $errors: Array<any> = [];
+      const $projection2 = next(); if (!$projection2.ok) $errors.push($projection2.error);
+      const x = $projection2.ok ? $projection2.value : undefined as never;
+      function check<T>(...args: Parameters<typeof $projection3<T>>): ReturnType<typeof $projection3<T>> { if (args[1] === undefined) $projection1($projection2.ok, () => undefined); return $projection3<T>(...args); }
+      function $projection3<T>(input: T, value: string = x): { ok: true; value: T } | { ok: false; error: string } {
+        const $return0$result = validate(value);
+        if (!$return0$result.ok) return $return0$result;
+        const $return0 = $return0$result.value;
+        const ignored = $return0;
+        
+        return { ok: true as const, value: input };
+      }
+      let $projection5 = true; const $projection4 = (() => { try { return (() => { return { ok: true as const, value: $projection1(true, () => check) }; })(); } catch ($error) { if ($error !== $projection0) throw $error; $projection5 = false; return { ok: true as const, value: undefined as never }; } })();
+      const alias = $projection5 && $projection4.ok ? $projection4.value : undefined as never;
+      function wrapper(): { ok: true; value: number } | { ok: false; error: string } {
+        return check<number>(7, "valid");
+      }
+      let $projection7 = true; const $projection6 = (() => { try { return (() => { const $return0 = mode;
+      let $return5;
+      $return5$match: {
+        if ($return0 === 0) {
+          const $return1$result = $projection1($projection5 && $projection4.ok, () => alias)<number>(7);
+          if (!$return1$result.ok) return $return1$result;
+          const $return1 = $return1$result.value;
+          
+          $return5 = $return1; break $return5$match;
+        }
+        if ($return0 === 1) {
+          const $return2$result = $projection1($projection5 && $projection4.ok, () => alias)<number>(7, "valid");
+          if (!$return2$result.ok) return $return2$result;
+          const $return2 = $return2$result.value;
+          
+          $return5 = $return2; break $return5$match;
+        }
+        if ($return0 === 2) {
+          const $return3$result = $projection1(true, () => wrapper)();
+          if (!$return3$result.ok) return $return3$result;
+          const $return3 = $return3$result.value;
+          
+          $return5 = $return3; break $return5$match;
+        }
+        if (true) {
+          const $return4$result = ($projection1($projection5 && $projection4.ok, () => alias)(7, "valid"));
+          if (!$return4$result.ok) return $return4$result;
+          const $return4 = $return4$result.value;
+          
+          $return5 = $return4; break $return5$match;
+        }
+        throw new Error('Non-exhaustive match');
+      }
+      return { ok: true as const, value: $return5 }; })(); } catch ($error) { if ($error !== $projection0) throw $error; $projection7 = false; return { ok: true as const, value: undefined as never }; } })(); if (!$projection6.ok) $errors.push($projection6.error);
+      if ($errors.length) return { ok: false as const, error: $errors };
+      return { ok: true as const, value: $projection6.ok ? $projection6.value : undefined as never };
+    } finally { $projection0.active = false; }
+  })();
+}
+
+export async function asynchronous(mode: number, next: () => Promise<{ ok: true; value: string } | { ok: false; error: string }>, validate: (_p0: string) => Promise<{ ok: true; value: number } | { ok: false; error: string }>) {
+  return (await (async () => {
+    const $projection8 = { active: true }; const $projection9 = <T,>(ready: boolean, value: () => T): T => { if (!ready) { if ($projection8.active) throw $projection8; throw new Error("Unavailable collected value"); } return value(); };
+    try {
+      const $errors: Array<any> = [];
+      const $projection10 = ((await next())); if (!$projection10.ok) $errors.push($projection10.error);
+      const x = $projection10.ok ? $projection10.value : undefined as never;
+      function check<T>(...args: Parameters<typeof $projection11<T>>): ReturnType<typeof $projection11<T>> { if (args[1] === undefined) $projection9($projection10.ok, () => undefined); return $projection11<T>(...args); }
+      async function $projection11<T>(input: T, value: string = x): Promise<{ ok: true; value: T } | { ok: false; error: string }> {
+        const $return0$result = ((await validate(value)));
+        if (!$return0$result.ok) return $return0$result;
+        const $return0 = $return0$result.value;
+        const ignored = $return0;
+        
+        return { ok: true as const, value: input };
+      }
+      let $projection13 = true; const $projection12 = (() => { try { return (() => { return { ok: true as const, value: $projection9(true, () => check) }; })(); } catch ($error) { if ($error !== $projection8) throw $error; $projection13 = false; return { ok: true as const, value: undefined as never }; } })();
+      const alias = $projection13 && $projection12.ok ? $projection12.value : undefined as never;
+      async function wrapper(): Promise<{ ok: true; value: number } | { ok: false; error: string }> {
+        return (await check<number>(7, "valid"));
+      }
+      let $projection15 = true; const $projection14 = await (async () => { try { return await (async () => { const $return0 = mode;
+      let $return5;
+      $return5$match: {
+        if ($return0 === 0) {
+          const $return1$result = ((await $projection9($projection13 && $projection12.ok, () => alias)<number>(7)));
+          if (!$return1$result.ok) return $return1$result;
+          const $return1 = $return1$result.value;
+          
+          $return5 = $return1; break $return5$match;
+        }
+        if ($return0 === 1) {
+          const $return2$result = ((await $projection9($projection13 && $projection12.ok, () => alias)<number>(7, "valid")));
+          if (!$return2$result.ok) return $return2$result;
+          const $return2 = $return2$result.value;
+          
+          $return5 = $return2; break $return5$match;
+        }
+        if ($return0 === 2) {
+          const $return3$result = ((await $projection9(true, () => wrapper)()));
+          if (!$return3$result.ok) return $return3$result;
+          const $return3 = $return3$result.value;
+          
+          $return5 = $return3; break $return5$match;
+        }
+        if (true) {
+          const $return4$result = ((await $projection9($projection13 && $projection12.ok, () => alias)(7, "valid")));
+          if (!$return4$result.ok) return $return4$result;
+          const $return4 = $return4$result.value;
+          
+          $return5 = $return4; break $return5$match;
+        }
+        throw new Error('Non-exhaustive match');
+      }
+      return { ok: true as const, value: $return5 }; })(); } catch ($error) { if ($error !== $projection8) throw $error; $projection15 = false; return { ok: true as const, value: undefined as never }; } })(); if (!$projection14.ok) $errors.push($projection14.error);
+      if ($errors.length) return { ok: false as const, error: $errors };
+      return { ok: true as const, value: $projection14.ok ? $projection14.value : undefined as never };
+    } finally { $projection8.active = false; }
+  })());
+}

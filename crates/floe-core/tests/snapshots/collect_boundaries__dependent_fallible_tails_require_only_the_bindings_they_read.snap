@@ -4,32 +4,36 @@ expression: emitted.code
 ---
 export function synchronous(next: (_p0: number) => { ok: true; value: string } | { ok: false; error: string }, validate: (_p0: string) => { ok: true; value: number } | { ok: false; error: string }) {
   return (() => {
-    const $projection0 = Symbol(); const $projection1 = <T,>(ready: boolean, value: () => T): T => { if (!ready) throw $projection0; return value(); };
-    const $errors: Array<any> = [];
-    const $projection2 = next(0); if (!$projection2.ok) $errors.push($projection2.error);
-    const unrelated = $projection2.ok ? $projection2.value : undefined as any;
-    const $projection3 = next(1); if (!$projection3.ok) $errors.push($projection3.error);
-    const x = $projection3.ok ? $projection3.value : undefined as any;
-    let $projection5 = true; const $projection4 = (() => { try { return (() => { return { ok: true as const, value: $projection1($projection3.ok, () => x) }; })(); } catch ($error) { if ($error !== $projection0) throw $error; $projection5 = false; return { ok: true as const, value: undefined as any }; } })();
-    const alias = $projection5 && $projection4.ok ? $projection4.value : undefined as any;
-    let $projection7 = true; const $projection6 = (() => { try { return validate($projection1($projection5 && $projection4.ok, () => alias)); } catch ($error) { if ($error !== $projection0) throw $error; $projection7 = false; return { ok: true as const, value: undefined as any }; } })(); if (!$projection6.ok) $errors.push($projection6.error);
-    if ($errors.length) return { ok: false as const, error: $errors };
-    return { ok: true as const, value: $projection6.ok ? $projection6.value : undefined as never };
+    const $projection0 = { active: true }; const $projection1 = <T,>(ready: boolean, value: () => T): T => { if (!ready) { if ($projection0.active) throw $projection0; throw new Error("Unavailable collected value"); } return value(); };
+    try {
+      const $errors: Array<any> = [];
+      const $projection2 = next(0); if (!$projection2.ok) $errors.push($projection2.error);
+      const unrelated = $projection2.ok ? $projection2.value : undefined as never;
+      const $projection3 = next(1); if (!$projection3.ok) $errors.push($projection3.error);
+      const x = $projection3.ok ? $projection3.value : undefined as never;
+      let $projection5 = true; const $projection4 = (() => { try { return (() => { return { ok: true as const, value: $projection1($projection3.ok, () => x) }; })(); } catch ($error) { if ($error !== $projection0) throw $error; $projection5 = false; return { ok: true as const, value: undefined as never }; } })();
+      const alias = $projection5 && $projection4.ok ? $projection4.value : undefined as never;
+      let $projection7 = true; const $projection6 = (() => { try { return validate($projection1($projection5 && $projection4.ok, () => alias)); } catch ($error) { if ($error !== $projection0) throw $error; $projection7 = false; return { ok: true as const, value: undefined as never }; } })(); if (!$projection6.ok) $errors.push($projection6.error);
+      if ($errors.length) return { ok: false as const, error: $errors };
+      return { ok: true as const, value: $projection6.ok ? $projection6.value : undefined as never };
+    } finally { $projection0.active = false; }
   })();
 }
 
 export async function asynchronous(next: (_p0: number) => Promise<{ ok: true; value: string } | { ok: false; error: string }>, validate: (_p0: string) => Promise<{ ok: true; value: number } | { ok: false; error: string }>) {
   return (await (async () => {
-    const $projection8 = Symbol(); const $projection9 = <T,>(ready: boolean, value: () => T): T => { if (!ready) throw $projection8; return value(); };
-    const $errors: Array<any> = [];
-    const $projection10 = ((await next(0))); if (!$projection10.ok) $errors.push($projection10.error);
-    const unrelated = $projection10.ok ? $projection10.value : undefined as any;
-    const $projection11 = ((await next(1))); if (!$projection11.ok) $errors.push($projection11.error);
-    const x = $projection11.ok ? $projection11.value : undefined as any;
-    let $projection13 = true; const $projection12 = (() => { try { return (() => { return { ok: true as const, value: $projection9($projection11.ok, () => x) }; })(); } catch ($error) { if ($error !== $projection8) throw $error; $projection13 = false; return { ok: true as const, value: undefined as any }; } })();
-    const alias = $projection13 && $projection12.ok ? $projection12.value : undefined as any;
-    let $projection15 = true; const $projection14 = await (async () => { try { return ((await validate($projection9($projection13 && $projection12.ok, () => alias)))); } catch ($error) { if ($error !== $projection8) throw $error; $projection15 = false; return { ok: true as const, value: undefined as any }; } })(); if (!$projection14.ok) $errors.push($projection14.error);
-    if ($errors.length) return { ok: false as const, error: $errors };
-    return { ok: true as const, value: $projection14.ok ? $projection14.value : undefined as never };
+    const $projection8 = { active: true }; const $projection9 = <T,>(ready: boolean, value: () => T): T => { if (!ready) { if ($projection8.active) throw $projection8; throw new Error("Unavailable collected value"); } return value(); };
+    try {
+      const $errors: Array<any> = [];
+      const $projection10 = ((await next(0))); if (!$projection10.ok) $errors.push($projection10.error);
+      const unrelated = $projection10.ok ? $projection10.value : undefined as never;
+      const $projection11 = ((await next(1))); if (!$projection11.ok) $errors.push($projection11.error);
+      const x = $projection11.ok ? $projection11.value : undefined as never;
+      let $projection13 = true; const $projection12 = (() => { try { return (() => { return { ok: true as const, value: $projection9($projection11.ok, () => x) }; })(); } catch ($error) { if ($error !== $projection8) throw $error; $projection13 = false; return { ok: true as const, value: undefined as never }; } })();
+      const alias = $projection13 && $projection12.ok ? $projection12.value : undefined as never;
+      let $projection15 = true; const $projection14 = await (async () => { try { return ((await validate($projection9($projection13 && $projection12.ok, () => alias)))); } catch ($error) { if ($error !== $projection8) throw $error; $projection15 = false; return { ok: true as const, value: undefined as never }; } })(); if (!$projection14.ok) $errors.push($projection14.error);
+      if ($errors.length) return { ok: false as const, error: $errors };
+      return { ok: true as const, value: $projection14.ok ? $projection14.value : undefined as never };
+    } finally { $projection8.active = false; }
   })());
 }

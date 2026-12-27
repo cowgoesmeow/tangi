@@ -18,11 +18,11 @@ function validateForm(input: { name: string; email: string; age: number }): { ok
   return (() => {
     const $errors: Array<any> = [];
     const $projection2 = validateName(input.name); if (!$projection2.ok) $errors.push($projection2.error);
-    const name = $projection2.ok ? $projection2.value : undefined as any;
+    const name = $projection2.ok ? $projection2.value : undefined as never;
     const $projection3 = validateEmail(input.email); if (!$projection3.ok) $errors.push($projection3.error);
-    const email = $projection3.ok ? $projection3.value : undefined as any;
+    const email = $projection3.ok ? $projection3.value : undefined as never;
     const $projection4 = validateAge(input.age); if (!$projection4.ok) $errors.push($projection4.error);
-    const age = $projection4.ok ? $projection4.value : undefined as any;
+    const age = $projection4.ok ? $projection4.value : undefined as never;
     
     if ($errors.length) return { ok: false as const, error: $errors };
     return { ok: true as const, value: { name: name, email: email, age: age } };
