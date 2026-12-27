@@ -152,7 +152,7 @@ struct Run {
     errors: usize,
     selected: usize,
     failed: BTreeSet<PathBuf>,
-    dependencies: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
+    dependencies: BTreeMap<PathBuf, crate::watch::Dependencies>,
     // Revision-local only: disk/config changes start a new Run, including watch.
     compilers: BTreeMap<PathBuf, PackageCompiler>,
 }
@@ -438,11 +438,13 @@ fn prepare_suite(
             .dependencies
             .iter()
             .all(|dependency| dependency == file);
-    let mut dependencies: BTreeSet<_> = compiled.dependencies.iter().cloned().collect();
-    if let Some(inputs) = inputs {
-        let _ = emit::watch_dependencies(&mut dependencies);
-        inputs.observe(&dependencies)?;
-    }
+    let dependencies = if let Some(inputs) = inputs {
+        let dependencies = crate::watch::Dependencies::discover(compiled.dependencies.iter().cloned());
+        inputs.observe_dependencies(&dependencies)?;
+        Some(dependencies)
+    } else {
+        None
+    };
     let direct_typescript = host == "bun" && runtime == Runtime::Es && !options.emit_only;
     let directory = if options.emit_only {
         root.join(".floe/tests")
@@ -505,7 +507,7 @@ fn prepare_suite(
         host: host.into(),
         conditions,
         runner,
-        dependencies: dependencies.into_iter().collect(),
+        dependencies,
         artifacts,
     }))
 }
@@ -620,7 +622,7 @@ struct Suite {
     host: String,
     conditions: Vec<String>,
     runner: PathBuf,
-    dependencies: Vec<PathBuf>,
+    dependencies: Option<crate::watch::Dependencies>,
     artifacts: BTreeMap<PathBuf, String>,
 }
 
@@ -638,7 +640,7 @@ impl Suite {
             host: "bun".into(),
             conditions: vec!["import".into(), "default".into()],
             runner: relative.with_extension("test.mjs"),
-            dependencies: Vec::new(),
+            dependencies: None,
             artifacts,
         }
     }
@@ -784,11 +786,16 @@ fn flush_one(state: &mut Run, options: &Options) -> Result<()> {
                             .as_array()
                             .is_some_and(|rows| rows.iter().all(|row| row["status"] == "passed"));
                         if output.status.success() && passed {
-                            state
-                                .dependencies
-                                .entry(suite.file)
-                                .or_default()
-                                .extend(suite.dependencies);
+                            if let Some(dependencies) = suite.dependencies {
+                                match state.dependencies.entry(suite.file) {
+                                    std::collections::btree_map::Entry::Vacant(entry) => {
+                                        entry.insert(dependencies);
+                                    }
+                                    std::collections::btree_map::Entry::Occupied(mut entry) => {
+                                        entry.get_mut().merge(dependencies);
+                                    }
+                                }
+                            }
                             return Ok(());
                         }
                         if passed {
@@ -819,17 +826,20 @@ fn compile(
     inputs: Option<&mut crate::watch::Inputs>,
 ) -> Result<Option<CompiledFile>> {
     let pass = compiler.analyse_parsed(file, &source, program, |_| None);
-    if let Some(inputs) = inputs {
-        inputs.observe(&pass.dep_paths)?;
-    }
     let analysed = pass.analysed;
     if report_diagnostics(&file.to_string_lossy(), &source, &analysed.diagnostics) {
+        if let Some(inputs) = inputs {
+            inputs.observe(&pass.dep_paths)?;
+        }
         return Ok(None);
     }
     let output = Codegen::with_imports(&analysed.resolved_imports)
         .with_test_mode()
         .generate_mapped(&analysed.program, file, &source);
     if report_diagnostics(&file.to_string_lossy(), &source, &output.diagnostics) {
+        if let Some(inputs) = inputs {
+            inputs.observe(&pass.dep_paths)?;
+        }
         return Ok(None);
     }
     Ok(Some(CompiledFile {
