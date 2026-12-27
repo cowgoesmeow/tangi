@@ -76,6 +76,11 @@ pub(super) fn render_variants(
         ExprKind::Unwrap(inner) => {
             render_variants(out, inner, scope, nested, regions, unit_variants)?
         }
+        ExprKind::Grouped(inner) => {
+            out.push('(');
+            render_variants(out, inner, scope, nested, regions, unit_variants)?;
+            out.push(')');
+        }
         ExprKind::Identifier(name) if scope.contains(&name.as_str()) => out.push_str(name),
         // The boundary planner selects null only when undefined is rejected.
         ExprKind::Identifier(name) if name == crate::type_layout::VARIANT_NONE => {

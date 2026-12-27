@@ -49,6 +49,7 @@ export async function cached(id: number): Promise<number> {
 `;
 const imports = `import trusted { z } from "zod"
 import trusted { tableName, predicate, render, queryKey, request, cached } from "./sdk"
+import trusted { queryOptions } from "@tanstack/react-query"
 `;
 const source = imports + `
 export fn parsed(value: string) { z.string().trim().min(1).transform((text) => text.length).parse(value) }
@@ -58,6 +59,10 @@ export fn view(value: string): string { render(value) }
 export fn key(id: number): string { queryKey(id) }
 export async fn hello(name: string): string { request(name) |> Promise.await }
 export async fn query(id: number): number { cached(id) |> Promise.await }
+export fn directOptions() {
+  queryOptions({ queryKey: ["person"], queryFn: () => ({ id: 7, name: "Ada" }),
+    select: (person) => person.name.length }).select
+}
 `;
 const compilerOptions = { strict: true, exactOptionalPropertyTypes: true, noUncheckedIndexedAccess: true,
   skipLibCheck: true, target: "ES2022", module: "ESNext", moduleResolution: "bundler", noEmit: true, types: [] };
@@ -80,7 +85,9 @@ type Contracts = [
   Assert<Equal<typeof api.view, (value: string) => string>>,
   Assert<Equal<typeof api.key, (id: number) => string>>,
   Assert<Equal<typeof api.hello, (name: string) => Promise<string>>>,
-  Assert<Equal<typeof api.query, (id: number) => Promise<number>>>
+  Assert<Equal<typeof api.query, (id: number) => Promise<number>>>,
+  Assert<Equal<Parameters<NonNullable<ReturnType<typeof api.directOptions>>>[0], { id: number; name: string }>>,
+  Assert<Equal<ReturnType<NonNullable<ReturnType<typeof api.directOptions>>>, number>>
 ];
 // @ts-expect-error Zod transform output must not leak any
 const badOutput: string = api.parsed("Ada");
@@ -92,6 +99,10 @@ api.view(7);
 api.hello(7);
 // @ts-expect-error TanStack cache input remains numeric
 api.query("7");
+// @ts-expect-error Direct generic callback input has no missing field
+type MissingDirect = Parameters<NonNullable<ReturnType<typeof api.directOptions>>>[0]["missing"];
+// @ts-expect-error Direct generic result must not become any
+const badDirect: string = api.directOptions()!({ id: 7, name: "Ada" });
 `);
   writeFileSync(join(workspace, "tsconfig.json"), JSON.stringify({ compilerOptions,
     files: ["consumer.ts", ".floe/main.ts", "sdk.ts"] }));
@@ -103,6 +114,7 @@ api.query("7");
   for (const call of [
     'z.string().min("one")', 'getTableName(42)', 'predicate("7")',
     'render(42)', 'queryKey("7")', 'request(42)', 'cached("7")',
+    'queryOptions({ queryKey: ["person"], queryFn: () => ({ id: 7, name: "Ada" }), select: (person) => person.missing })',
   ]) {
     const usedImports = negativeImports.replace(/import trusted \{ ([^}]+) \} from "([^"]+)"\n/g,
       (_, names: string, module: string) => {
@@ -112,7 +124,8 @@ api.query("7");
     writeFileSync(join(workspace, "invalid.fl"), usedImports + `export fn invalid() { ${call} }\n`);
     const output = run(cli, ["check", "invalid.fl"], 1);
     assert(!output.includes("[E009]") && !output.includes("[E051]"), output);
-    assert(output.includes("invalid.fl:") && /\[TS\d+\]|\[E001\]/.test(output), output);
+    assert(output.includes("invalid.fl:") && /\[TS\d+\]|\[E001\]|\[E021\]/.test(output), output);
+    if (call.includes("person.missing")) assert(output.includes("missing"), output);
     const tsImports = usedImports.replaceAll("import trusted", "import").replace(/from "([^"]+)"\n/g, 'from "$1";\n');
     writeFileSync(join(workspace, "invalid.ts"), tsImports + `export const invalid = ${call};\n`);
     writeFileSync(join(workspace, "negative.json"), JSON.stringify({ compilerOptions, files: ["invalid.ts", "sdk.ts"] }));
@@ -134,6 +147,7 @@ api.query("7");
   assert.deepEqual(JSON.parse(await api.hello("Ada & Grace")), { name: "Ada & Grace" });
   assert.equal(await api.query(0), 0);
   assert.equal(await api.query(42), 42);
+  assert.equal(api.directOptions()({ id: 7, name: "Ada" }), 3);
   console.log("PASS: Zod, Drizzle, Hono, React and TanStack real declarations, strict consumers, negative controls and runtime behavior");
 } finally {
   rmSync(workspace, { recursive: true, force: true });
