@@ -60,3 +60,23 @@ fn nested_array_patterns_do_not_match_scalar_elements() {
         "{diagnostics:?}"
     );
 }
+
+#[test]
+fn nested_array_bindings_preserve_element_and_rest_types() {
+    use floe_core::analyse::{analyse_module, ModuleInputs};
+    use floe_core::diagnostic::Severity;
+
+    for (element, expected) in [("number", "number"), ("string", "string")] {
+        let source = format!(
+            "fn inspect(xs: Array<Array<{element}>>) {{ match xs {{ [[head, ..inner], ..outer] -> {{ const _head: {element} = head const _inner: Array<{element}> = inner const _outer: Array<Array<{element}>> = outer 1 }}, _ -> 0 }} }}"
+        );
+        let analysed = analyse_module(&source, ModuleInputs::default());
+        assert!(
+            !analysed.diagnostics.iter().any(|d| d.severity == Severity::Error),
+            "{source}: {:?}", analysed.diagnostics
+        );
+        assert_eq!(analysed.name_types.get("head").map(String::as_str), Some(expected));
+        assert_eq!(analysed.name_types["inner"], format!("Array<{element}>"));
+        assert_eq!(analysed.name_types["outer"], format!("Array<Array<{element}>>"));
+    }
+}

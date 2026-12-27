@@ -87,6 +87,50 @@ def test_watched_foreign_declaration_replaces_prior_diagnostics(lsp, tmp_path):
     lsp.send("textDocument/didClose", {"textDocument": {"uri": main}}, notification=True)
 
 
+SEMANTIC_EDITS = json.loads(
+    (Path(__file__).resolve().parents[2] / "crates/floe-cli/tests/fixtures/semantic_edits.json").read_text()
+)
+
+
+@pytest.mark.parametrize("body", SEMANTIC_EDITS.values(), ids=SEMANTIC_EDITS.keys())
+def test_semantic_dependency_overlay_save_and_repair(lsp, request, tmp_path, body):
+    dep = tmp_path / "dep.fl"
+    main = tmp_path / "main.fl"
+    source = f'import {{ value }} from "./dep"\n{body}\n'
+    dep.write_text("export fn value(): boolean { true }\n")
+    main.write_text(source)
+    uri = main.as_uri()
+    assert not open_and_diagnose(lsp, uri, source).errors
+
+    def saved_errors():
+        result = subprocess.run(
+            [request.config.getoption("--floe-bin"), "check", str(main), "--diagnostics-json"],
+            capture_output=True, text=True,
+        )
+        reports = [json.loads(line) for line in result.stderr.splitlines() if line.startswith("{")]
+        failures = sorted((d["code"], d["line"], d["column"]) for d in reports if d["severity"] == "Error")
+        assert result.returncode == int(bool(failures)), result.stderr
+        return failures
+
+    def editor_errors():
+        # ASCII fixtures: one-based CLI byte columns equal UTF-16 offsets plus one.
+        return sorted((d["code"], d["range"]["start"]["line"] + 1,
+                       d["range"]["start"]["character"] + 1) for d in errors(lsp, uri))
+
+    invalid = "export fn value(): number { 1 }\n"
+    lsp.open_doc(dep.as_uri(), invalid)
+    overlay = editor_errors()
+    assert overlay and not saved_errors()
+    dep.write_text(invalid)
+    watched(lsp, dep)
+    assert editor_errors() == saved_errors() == overlay
+    lsp.send("textDocument/didClose", {"textDocument": {"uri": dep.as_uri()}}, notification=True)
+    assert editor_errors() == saved_errors() == overlay
+    dep.write_text("export fn value(): boolean { false }\n")
+    watched(lsp, dep)
+    assert editor_errors() == saved_errors() == []
+
+
 def test_foreign_dependency_change_preserves_cli_editor_diagnostic_parity(lsp, request, tmp_path):
     lib = tmp_path / "lib.d.ts"
     path = tmp_path / "app.fl"

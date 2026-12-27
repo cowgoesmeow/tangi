@@ -303,6 +303,66 @@ fn linked_source_edits_deletion_and_recovery_match_clean_builds() {
 }
 
 #[test]
+fn semantic_dependency_failures_keep_the_last_build_in_both_modes() {
+    use std::{collections::BTreeMap, fs};
+
+    let cases: BTreeMap<String, String> =
+        serde_json::from_str(include_str!("fixtures/semantic_edits.json")).unwrap();
+    for mode in ["ts", "js"] {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
+        let src = root.join("src");
+        fs::create_dir(&src).unwrap();
+        let dep = src.join("dep.fl");
+        fs::write(&dep, "export fn value(): boolean { true }\n").unwrap();
+        for (name, body) in &cases {
+            fs::write(
+                src.join(format!("{name}.fl")),
+                format!("import {{ value }} from \"./dep\"\n{body}\n"),
+            )
+            .unwrap();
+        }
+        let args = ["build", "src", "--emit", mode, "--out-dir", "clean"];
+        let watch = Watch::with_args(root, &["watch", "src", "--emit", mode, "--out-dir", "dist"]);
+        let snapshot = |out: &str| {
+            let mut files = BTreeMap::new();
+            let dir = root.join(out);
+            let (base, extensions): (_, &[&str]) = if mode == "ts" {
+                (dir.join("src"), &["ts", "d.fl.ts"])
+            } else {
+                (dir, &["js", "d.ts", "js.map"])
+            };
+            for name in cases.keys().map(String::as_str).chain(["dep"]) {
+                for ext in extensions {
+                    let file = format!("{name}.{ext}");
+                    // Sibling output directories keep map paths identical.
+                    let contents = fs::read(base.join(&file)).unwrap();
+                    files.insert(file, contents);
+                }
+            }
+            files
+        };
+        let before = snapshot("dist");
+        fs::write(&dep, "export fn value(): number { 1 }\n").unwrap();
+        watch.until("watch build failed");
+        watch.same_diagnostics(root, &args);
+        assert_eq!(snapshot("dist"), before);
+        fs::write(&dep, "export fn value(): boolean { false }\n").unwrap();
+        watch.rebuilt();
+        let clean = Command::new(env!("CARGO_BIN_EXE_floe"))
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(clean.status.success(), "{clean:?}");
+        let repaired = snapshot("dist");
+        assert_ne!(before, repaired);
+        assert_eq!(repaired, snapshot("clean"));
+    }
+}
+
+#[test]
 fn actual_notify_edits_creation_and_deletion_match_clean_builds() {
     for output in [".floe", "generated", "."] {
         let dir = tempfile::tempdir().unwrap();

@@ -34,6 +34,38 @@ bun run qualify:performance compare PREVIOUS CANDIDATE controls.json > qualifica
 
 Six alternating pairs cover the first and repeat builds of 1,000 files, a shared dependency watch edit, editor latency and peak RSS with many open documents and dependency churn, and eight generated workloads plus bundle size. Each workload uses the median candidate/control ratio. Its limit is the largest symmetric variation in the control pairs, capped at 1.20. Missing observations or an obsolete calibration fail the run. Schema 2 uses 15 rounds of 32,768 calls per generated workload.
 
+## 0.33 qualification
+
+Compared published 0.32.0-privfloe.1 (byte-identical to the installed CLI) with the extracted Linux x64 0.33.0-privfloe.1 binary, SHA-256 `3972b32834a80b6dc2d50d8cf439ed3016d86cc43c751c9231ebe7906f2b073c`. Bun 1.4.5, Node 26.15.1, CPUs 0 and 1 for the paired gates.
+
+All nine fast budgets passed at six and 36 alternating pairs. At 36 pairs, cold build took 16.936 → 16.863 ms, 25-file check 17.471 → 17.472 ms, emitted runtime 0.630 → 0.611 ms, local edit 0.120 → 0.122 ms, TypeScript-backed edit 0.366 → 0.367 ms and hover 0.036 → 0.037 ms. Peak server RSS was 49,564 → 49,736 KiB. Fifty tests took 156.165 → 157.036 ms; peak RSS was 30,450 → 30,444 KiB.
+
+Six 0.32 self-pairs calibrated the limits. All 16 scale and generated-code budgets passed at six alternating pairs. Values are medians (ranges) in ms unless labeled. Paired change is the median of individual ratios. The final three rows use 18 warm repeats per binary in opposite orders and ten alternating 80-edit sessions per binary.
+
+| Workload | 0.32 | 0.33 | Paired change | Limit |
+|---|---:|---:|---:|---:|
+| First build, 1,000 files | 335.615 (333.773–344.905) | 340.478 (319.680–346.042) | 0.1% | 7.7% |
+| Repeat build | 23.656 (22.488–24.367) | 23.174 (21.367–23.793) | -1.8% | 9.5% |
+| Shared dependency watch edit | 162.404 (158.854–166.548) | 161.366 (158.738–165.795) | 0.3% | 6.0% |
+| 64 buffers, peak RSS (MiB) | 534.861 (508.719–545.211) | 525.633 (518.898–540.313) | -0.9% | 2.5% |
+| 64 buffers, worst edit tail | 31.321 (28.806–34.584) | 32.105 (30.342–33.490) | 0.5% | 7.2% |
+| Churn, peak RSS (MiB) | 148.986 (146.141–155.926) | 148.951 (144.750–175.152) | -0.1% | 20.0% |
+| Churn, worst dependency edit | 80.790 (78.844–82.065) | 81.684 (79.766–83.296) | 0.8% | 20.0% |
+| Pattern matching | 0.091 (0.088–0.109) | 0.091 (0.088–0.093) | -2.4% | 7.2% |
+| Nested | 0.119 (0.112–0.138) | 0.123 (0.117–0.126) | 4.1% | 7.0% |
+| Pipes | 0.113 (0.111–0.116) | 0.114 (0.110–0.115) | -0.4% | 7.1% |
+| Partials | 0.105 (0.099–0.110) | 0.107 (0.099–0.109) | 2.7% | 7.2% |
+| Collections | 1.887 (1.855–2.076) | 1.903 (1.819–1.953) | -0.4% | 4.9% |
+| Records | 0.241 (0.239–0.245) | 0.240 (0.233–0.245) | -0.2% | 2.6% |
+| Propagation | 2.120 (2.082–2.224) | 2.092 (2.057–2.157) | -1.4% | 20.0% |
+| Strings | 0.906 (0.872–0.934) | 0.872 (0.847–0.930) | -3.1% | 6.9% |
+| Generated benchmark bundle (bytes) | 746 (746–746) | 746 (746–746) | 0.0% | 0.0% |
+| Warm 50-file check | 4.467 (3.919–5.711) | 4.530 (4.045–5.224) | — | — |
+| Service, disk cache cleared | 6.669 (6.176–7.642) | 6.465 (6.171–12.647) | — | — |
+| Burst peak RSS (MiB) | 60.236 (42.078–81.465) | 59.895 (56.105–78.059) | — | — |
+
+No broad speedup: repeat builds improved slightly while the nested runtime case was 4.1% slower by paired ratios. All eight [long-term targets](README.md#performance-targets) remain open.
+
 ## 0.32 qualification
 
 Compared published 0.31.0-privfloe.1 (identical to the installed CLI) with the staged Linux x64 0.32.0-privfloe.1 archive from 974032fc357b. Executable SHA-256: `7b45cfe3c2df68feba9b5666ac690522e39b19e01bc09965f56deac9a7e0ba55`. Bun 1.4.5, Node 26.15.1, CPUs 0 and 1 for the paired gates.

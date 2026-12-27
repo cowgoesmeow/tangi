@@ -72,10 +72,17 @@ impl Checker {
             subject_ty
         };
 
+        // Descendants of a rejected constructor must retain the error marker.
+        // Unknown would make a guard on a nested binding fail a second time.
+        let fallback = if matches!(subject_ty, Type::Error) {
+            &Type::Error
+        } else {
+            &Type::Unknown
+        };
         match &pattern.kind {
             PatternKind::Wildcard => {}
             PatternKind::Literal(lit) | PatternKind::Range { start: lit, .. } => {
-                if !matches!(subject_ty, Type::Unknown | Type::Foreign { .. }) {
+                if !matches!(subject_ty, Type::Unknown | Type::Error | Type::Foreign { .. }) {
                     let compatible = match lit {
                         LiteralPattern::Bool(_) => matches!(subject_ty, Type::Bool),
                         LiteralPattern::Number(_) => matches!(subject_ty, Type::Number),
@@ -144,19 +151,16 @@ impl Checker {
                     );
                     handled = true;
                 }
-                if subject_ty.is_option()
-                    && name == crate::type_layout::VARIANT_SOME
-                    && let VariantPatternFields::Positional(pats) = fields
-                    && let Some(pat) = pats.first()
-                    && let Some(inner) = subject_ty.option_inner()
-                {
-                    self.check_pattern(pat, inner);
-                    handled = true;
-                }
-                // Ok/Err destructuring emits a Result discriminant check. A
-                // plain value (including a relative TS return) has no such tag.
+                // Known structural and scalar subjects cannot match an unrelated
+                // constructor. Keep foreign and unresolved subjects permissive.
                 if !handled
-                    && (matches!(subject_ty, Type::Record(_)) || matches!(
+                    && (matches!(
+                        subject_ty,
+                        Type::Record(_) | Type::Union { .. } | Type::Bool | Type::Number
+                            | Type::String | Type::StringLiteral(_) | Type::Tuple(_) | Type::Array(_)
+                            | Type::Map { .. } | Type::RecordMap { .. } | Type::Set { .. }
+                            | Type::Promise(_) | Type::Function { .. } | Type::Unit | Type::Undefined
+                    ) || matches!(
                         name.as_str(),
                         crate::type_layout::VARIANT_OK | crate::type_layout::VARIANT_ERR
                     ))
@@ -169,8 +173,13 @@ impl Checker {
                         "variant pattern does not match the subject type",
                         if matches!(subject_ty, Type::Record(_)) {
                             "match the fields of the record directly"
-                        } else {
+                        } else if matches!(
+                            name.as_str(),
+                            crate::type_layout::VARIANT_OK | crate::type_layout::VARIANT_ERR
+                        ) {
                             "match Ok/Err on a Result; relative TypeScript calls return values directly. Use `parse<T>(value)` to validate data first"
+                        } else {
+                            "use a constructor belonging to the subject type, or a `_` catch-all"
                         },
                     );
                     for pat in fields.patterns() {
@@ -181,7 +190,7 @@ impl Checker {
                 // Unknown subjects still register bindings for error recovery.
                 if !handled {
                     for pat in fields.patterns() {
-                        self.check_pattern(pat, &Type::Unknown);
+                        self.check_pattern(pat, fallback);
                     }
                 }
             }
@@ -194,7 +203,7 @@ impl Checker {
             }
             PatternKind::StringPattern { segments } => {
                 // String patterns require the subject to be a string type
-                if !matches!(subject_ty, Type::String | Type::Unknown) {
+                if !matches!(subject_ty, Type::String | Type::Unknown | Type::Error) {
                     self.emit_error(
                         format!("string pattern used on non-string type `{subject_ty}`"),
                         pattern.span,
@@ -278,7 +287,7 @@ impl Checker {
                         );
                     }
                     for pat in patterns {
-                        self.check_pattern(pat, &Type::Unknown);
+                        self.check_pattern(pat, fallback);
                     }
                 }
             }
@@ -293,22 +302,21 @@ impl Checker {
                     );
                 }
                 // Determine element type from subject
-                let elem_ty = if let Type::Array(inner) = subject_ty {
-                    inner.as_ref().clone()
-                } else {
-                    Type::Unknown
+                let elem_ty = match subject_ty {
+                    Type::Array(inner) => inner.as_ref(),
+                    _ => fallback,
                 };
 
                 // Bind each element pattern
                 for pat in elements {
-                    self.check_pattern(pat, &elem_ty);
+                    self.check_pattern(pat, elem_ty);
                 }
 
                 // Bind rest as array of same element type
                 if let Some(name) = rest
                     && name != "_"
                 {
-                    let rest_ty = if let Type::Array(_) = subject_ty {
+                    let rest_ty = if matches!(subject_ty, Type::Array(_) | Type::Error) {
                         subject_ty.clone()
                     } else {
                         Type::Array(Arc::new(Type::Unknown))

@@ -29,6 +29,32 @@ fn build_index(source: &str) -> SymbolIndex {
 }
 
 #[test]
+fn pattern_admissibility_editor_diagnostics_preserve_nested_ranges() {
+    for (ty, pattern, offending, message) in [
+        ("number", "Ready(n)", "Ready(n)", "does not belong to type"),
+        ("State", "Other(n)", "Other(n)", "does not belong to type"),
+        ("Array<number>", "[true, .._]", "true", "boolean literal pattern"),
+        ("(number, string)", "(a, b, c)", "(a, b, c)", "tuple pattern has"),
+        ("Row", "{ count: true }", "true", "boolean literal pattern"),
+        ("string", "1..3", "1..3", "number range pattern"),
+    ] {
+        let source = format!(
+            "type State = Ready(number) | Empty\ntypealias Row = {{ count: number }}\nfn inspect(value: {ty}) {{\nmatch value {{ {pattern} -> 0, _ -> 1 }}\n}}"
+        );
+        let analysed = analyse::analyse_module(&source, ModuleInputs::default());
+        let diagnostics = FloeLsp::convert_diagnostics(&source, &analysed.diagnostics);
+        let diagnostic = diagnostics.iter()
+            .find(|d| d.message.contains(message))
+            .unwrap_or_else(|| panic!("{source}: {diagnostics:?}"));
+        let start = source.find(&format!("{pattern} ->")).unwrap()
+            + pattern.find(offending).unwrap();
+        assert_eq!(diagnostic.range, offset_to_range(&source, start, start + offending.len()));
+        assert_eq!(diagnostic.severity, Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR));
+        assert!(diagnostic.code.is_some(), "{diagnostic:?}");
+    }
+}
+
+#[test]
 fn match_guard_editor_diagnostic_targets_non_boolean_guard() {
     let source = "fn invalid() {\nmatch 1 { value when \"yes\" -> value, _ -> 0 }\n}";
     let analysed = analyse::analyse_module(source, ModuleInputs::default());

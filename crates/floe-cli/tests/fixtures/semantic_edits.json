@@ -1,0 +1,7 @@
+{
+  "literal": "export fn run() { match value() { true -> 1, _ -> 0 } }",
+  "coverage": "export fn run() { match value() { true -> 1, false -> 0 } }",
+  "branch": "export fn run() { if value() { 1 } else { 0 } }",
+  "propagation": "export fn run(): Result<boolean, string> { const flag = Ok(value())?\n Ok(!flag) }",
+  "absence": "export fn run(): boolean { Some(value()) |> Option.unwrapOr(false) }"
+}
