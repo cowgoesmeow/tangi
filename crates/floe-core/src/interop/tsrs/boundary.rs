@@ -828,22 +828,41 @@ impl<'a> Plan<'a> {
                 source.replace_range(offset..offset + "$out".len(), "$out");
             }
         }
-        // Preserve an applicable undefined overload. Only rejected None inputs
-        // get a second probe using null, the other erased Option representation.
-        if !self.none_arguments.is_empty() {
-            for problem in snapshot.diagnostics().map_err(|e| (fallback, e))? {
-                if matches!(problem.code, 2345 | 2769)
-                    && self.none_arguments.contains(&problem.start)
-                {
-                    let source = adjusted.get_or_insert_with(|| self.source.clone());
-                    source.replace_range(problem.start..problem.start + "undefined".len(), "null     ");
-                }
+        // Preserve applicable undefined overloads. TS may report only the first
+        // rejected argument, so retry newly rejected None positions until no
+        // progress remains. Each position changes at most once.
+        let snapshot = if self.none_arguments.is_empty() {
+            if let Some(source) = &adjusted {
+                project.snapshot_in_revision(&file, source)
+            } else {
+                Ok(snapshot)
             }
-        }
-        let snapshot = if let Some(source) = &adjusted {
-            project.snapshot_in_revision(&file, source)
         } else {
-            Ok(snapshot)
+            let mut problems = snapshot.diagnostics().map_err(|e| (fallback, e))?;
+            drop(snapshot);
+            for _ in 0..self.none_arguments.len() {
+                let mut progress = false;
+                for problem in problems {
+                    if matches!(problem.code, 2345 | 2769)
+                        && self.none_arguments.contains(&problem.start)
+                    {
+                        let source = adjusted.get_or_insert_with(|| self.source.clone());
+                        let range = problem.start..problem.start + "undefined".len();
+                        if source.get(range.clone()) == Some("undefined") {
+                            source.replace_range(range, "null     ");
+                            progress = true;
+                        }
+                    }
+                }
+                if !progress {
+                    break;
+                }
+                problems = project
+                    .snapshot_in_revision(&file, adjusted.as_ref().unwrap())
+                    .and_then(|snapshot| snapshot.diagnostics())
+                    .map_err(|e| (fallback, e))?;
+            }
+            project.snapshot_in_revision(&file, adjusted.as_deref().unwrap_or(&self.source))
         }
         .map_err(|e| (fallback, e))?;
         result.queried = true;

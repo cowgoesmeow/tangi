@@ -135,6 +135,41 @@ export fn run(): boolean { textOnly(None) }"#);
 }
 
 #[test]
+fn none_adaptation_retries_newly_rejected_arguments_only() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"types":[]}}"#).unwrap();
+    fs::write(dir.path().join("sdk.d.ts"), r#"
+export function pair(a: string | null, b: string | null): boolean;
+export function mixed(a: string, b: string | null): number;
+export function mixed(a: string | undefined, b: string | null): boolean;
+export function nullable(a: string | null, b: string | null): string | null;
+export function strict(a: string | null, b: string): boolean;
+"#).unwrap();
+    for (imports, body) in [
+        ("pair", "pair(None, None)"),
+        ("mixed", "mixed(None, None)"),
+        ("pair, nullable", "pair(nullable(None, None), None)"),
+        ("pair, nullable", "pair(None, nullable(None, None))"),
+    ] {
+        let source = format!(r#"import trusted {{ {imports} }} from "./sdk"
+export fn run(): boolean {{ {body} }}"#);
+        let analysed = check(dir.path(), &source);
+        assert!(analysed.diagnostics.is_empty(), "{body}: {:?}", analysed.diagnostics);
+        let bad = check(dir.path(), &source.replace("run(): boolean", "run(): number"));
+        assert!(!bad.diagnostics.is_empty(), "{body} must return boolean");
+    }
+    for body in ["strict(None, None)", "strict(nullable(None, None), None)"] {
+        let imports = if body.contains("nullable") { "strict, nullable" } else { "strict" };
+        let source = format!(r#"import trusted {{ {imports} }} from "./sdk"
+export fn run(): boolean {{ {body} }}"#);
+        let analysed = check(dir.path(), &source);
+        assert!(analysed.diagnostics.iter().any(|d| d.code.as_deref() == Some("TS2345")),
+            "{body}: {:?}", analysed.diagnostics);
+    }
+}
+
+#[test]
 fn shared_unit_variants_keep_both_qualified_owners() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
