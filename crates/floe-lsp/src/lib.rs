@@ -802,6 +802,13 @@ impl FloeLsp {
             .collect()
     }
 
+    fn prepare_editor_program(typed_program: &mut TypedProgram) {
+        // Release emitter-only plans and the interner before indexing.
+        typed_program.resolution = Arc::default();
+        floe_core::checker::mark_async_functions(typed_program);
+        share_primitive_expression_types(typed_program);
+    }
+
     fn analyse_document(
         compiler_cache: &mut Option<(AmbientFingerprint, PackageCompiler)>,
         overlays: &HashMap<Url, Arc<str>>,
@@ -866,13 +873,7 @@ impl FloeLsp {
         let value_exports =
             floe_core::suggestions::value_exports(&analysed.program, &analysed.resolved_imports);
         let mut typed_program = analysed.program;
-        // The editor consumes expression types and ReferenceTracker, not the
-        // emitter's HIR plan. In particular, foreign call/type plans and the
-        // declaration interner otherwise survive for every open buffer and
-        // overlap the next edit's checker. Release them before indexing.
-        typed_program.resolution = Arc::default();
-        floe_core::checker::mark_async_functions(&mut typed_program);
-        share_primitive_expression_types(&mut typed_program);
+        Self::prepare_editor_program(&mut typed_program);
 
         let mut index = SymbolIndex::build(
             &typed_program,
