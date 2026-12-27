@@ -4,6 +4,12 @@
 
 Prioritize readable application code, predictable inference, TypeScript adoption and fast feedback. There is no 1.0 deadline. Keep framework work with the framework and native packaging with napi-rs. Use problems found in real projects to choose changes.
 
+## Release workflow
+
+Use one temporary JJ workspace, one release bookmark and one draft PR to `dev` for the whole release. Resume them across sessions. Each task gets at least one separate commit and independent review, without a task workspace, bookmark or PR.
+
+Verify and independently review the integrated candidate locally. Wait for explicit approval before merging into `dev` and promoting `dev` to `main`. After publication and verification, remove the clean, inactive, fully merged release workspace. Keep `default` and `floe-docs`. See the [release checklist](../.claude/skills/floe-release/SKILL.md).
+
 ## 0.31 — Correctness, TypeScript contracts and editor usability
 
 Protect Result collection and pattern matching from accepted programs that violate their declared types. Make emitted TypeScript contracts and SDK checks agree, including nested types and default arguments.

@@ -1,5 +1,9 @@
 # CLAUDE.md
 
+## Privfloe roadmap and release work
+
+Follow [floe-release](.claude/skills/floe-release/SKILL.md) instead of the generic per-issue worktree, PR and hosted release rules. Use one temporary JJ workspace, one release bookmark and one draft PR to `dev` for the whole roadmap. Give each task its own commit, not a workspace or PR. Require independent review, local verification and explicit approval before promotion.
+
 ## Before Starting Any Issue - MANDATORY
 
 **Read the relevant docs before writing code:**
@@ -43,7 +47,7 @@ Write the file and the line, the rule it breaks, what breaks later if nobody fix
 
 Do **not** use parser generators (pest, nom, lalrpop). The parser is handwritten recursive descent for better error recovery and LSP integration.
 
-## Releases & Versioning
+## Upstream releases and versioning (not Privfloe)
 
 This project uses **conventional commits** + **release-please** for automated versioning and releases.
 
