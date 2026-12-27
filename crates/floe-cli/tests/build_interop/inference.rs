@@ -1671,3 +1671,45 @@ console.log([twice(1), next(undefined), next(3), name(42), consumeLater()].join(
     );
     assert_eq!(result.trim(), "33554432,1,4,42,7");
 }
+
+#[test]
+fn foreign_pipe_intermediates_adapt_null_and_undefined_for_each_consumer() {
+    let dir = fixture(&[
+        (
+            "sdk.ts",
+            r#"
+export function lookupNull(x:number):number|null { return x < 0 ? null : x }
+export function lookupUndefined(x:number):number|undefined { return x < 0 ? undefined : x }
+export function readUndefined(x:number|undefined):number {
+    if (x === null) throw new Error("expected undefined, not null");
+    return x === undefined ? 10 : x + 1;
+}
+export function readNull(x:number|null):number {
+    if (x === undefined) throw new Error("expected null, not undefined");
+    return x === null ? 20 : x + 2;
+}
+"#,
+        ),
+        (
+            "main.fl",
+            r#"
+import trusted { lookupNull, lookupUndefined, readUndefined, readNull } from "./sdk"
+export fn toUndefined(x: number): number {
+    x |> lookupNull(_) |> readUndefined(_)
+}
+export fn toNull(x: number): number {
+    x |> lookupUndefined(_) |> readNull(_)
+}
+"#,
+        ),
+    ]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(
+        dir.path(),
+        r#"
+import { toUndefined, toNull } from "./main";
+console.log([toUndefined(-1), toUndefined(3), toNull(-1), toNull(3)].join(","));
+"#,
+    );
+    assert_eq!(result.trim(), "10,4,20,5");
+}
