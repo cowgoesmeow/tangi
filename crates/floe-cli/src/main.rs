@@ -76,6 +76,9 @@ fn source_project(file_path: &Path) -> PathBuf {
 #[derive(Parser)]
 #[command(name = "floe", version, about = "The Floe compiler")]
 struct Cli {
+    /// Emit newline-delimited source diagnostics on stderr for editor tasks.
+    #[arg(long, global = true)]
+    diagnostics_json: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -290,6 +293,7 @@ impl TimingFormat {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    STRUCTURED_DIAGNOSTICS.store(cli.diagnostics_json, std::sync::atomic::Ordering::Relaxed);
     let (name, format) = match &cli.command {
         Command::Build { timings, .. } => ("build", *timings),
         Command::Check { timings, .. } => ("check", *timings),
@@ -1087,15 +1091,29 @@ fn ensure_fl_files_found(path: &Path, implicit: bool) -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
+static STRUCTURED_DIAGNOSTICS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// Show all diagnostics; only errors fail the command.
 fn report_diagnostics(filename: &str, source: &str, diags: &[diagnostic::Diagnostic]) -> bool {
     if diags.is_empty() {
         return false;
     }
-    eprint!(
-        "{}",
-        diagnostic::render_diagnostics(filename, source, diags)
-    );
+    if STRUCTURED_DIAGNOSTICS.load(std::sync::atomic::Ordering::Relaxed) {
+        for diag in diags {
+            let offset = diag.span.start.min(source.len());
+            let prefix = &source.as_bytes()[..offset];
+            let line = prefix.iter().filter(|&&byte| byte == b'\n').count() + 1;
+            let column = prefix.iter().rposition(|&byte| byte == b'\n')
+                .map_or(offset + 1, |newline| offset - newline);
+            eprintln!("{}", serde_json::json!({
+                "type": "diagnostic", "file": filename, "line": line, "column": column,
+                "severity": diag.severity, "message": diag.message, "code": diag.code,
+            }));
+        }
+    } else {
+        eprint!("{}", diagnostic::render_diagnostics(filename, source, diags));
+    }
     diags
         .iter()
         .any(|d| d.severity == diagnostic::Severity::Error)
