@@ -31,7 +31,9 @@ try {
   assert.match(rejectedFloe, /string/);
   assert.match(rejectedFloe, /number/);
   assert.ok(!existsSync(join(root, "fixtures/rejected-catalog.ts")));
-  const { demos } = await import(pathToFileURL(join(repo, "site/src/demos.ts")));
+  cpSync(join(repo, "site/src/demos.ts"), join(root, "demos.ts"));
+  run(process.execPath, [tsc, ...flags, "demos.ts"]);
+  const { demos } = await import(pathToFileURL(join(root, "dist/demos.js")));
   const demo = demos.find(demo => demo.name === "checkout");
   assert.ok(demo, "migration demo must remain discoverable");
   writeFileSync(join(root, "browser-demo.fl"), demo.source);
