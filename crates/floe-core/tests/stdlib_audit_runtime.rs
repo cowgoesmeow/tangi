@@ -1388,6 +1388,44 @@ equal(distinct(), true);
 }
 
 #[test]
+fn string_patterns_match_once_per_attempt_even_on_guard_fallthrough() {
+    strict_run(
+        r#"
+export fn route(url: string): string {
+    match url {
+        "/{section}/{id}" when section == "users" -> id,
+        "/{section}/{id}" -> section,
+        _ -> "missing",
+    }
+}
+export fn plain(url: string): string {
+    match url {
+        "/{section}/{id}" -> section + id,
+        _ -> "missing",
+    }
+}
+"#,
+        r#"
+const original = String.prototype.match;
+let attempts = 0;
+String.prototype.match = function(this: string, pattern: RegExp | string) {
+    attempts++;
+    return original.call(this, pattern as RegExp);
+} as typeof original;
+equal(route("/users/1"), "1");
+equal(attempts, 1);
+equal(route("/teams/2"), "teams");
+equal(attempts, 3);
+equal(plain("/teams/3"), "teams3");
+equal(attempts, 4);
+equal(plain("missing"), "missing");
+equal(attempts, 5);
+String.prototype.match = original;
+"#,
+    );
+}
+
+#[test]
 fn fallible_collection_ergonomics_partial_and_sparse_traversal() {
     strict_run(
         r#"

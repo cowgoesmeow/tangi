@@ -1447,15 +1447,8 @@ impl TypeScriptGenerator<'_> {
     ) {
         let label = format!("{name}$match");
         let mut arm_docs = Vec::new();
-        let subject_str = self.emit_expr_string(subject);
         for arm in arms {
-            let condition = self.emit_pattern_condition(subject, &arm.original.pattern);
-            let bindings = super::match_emit::collect_bindings(
-                &subject_str,
-                &subject.ty,
-                &arm.original.pattern,
-                self.ctx,
-            );
+            let (condition, bindings) = self.emit_pattern(subject, &arm.original.pattern);
             let mut body = Vec::new();
             for (binding, access) in bindings {
                 body.push(pretty::str(format!("const {binding} = {access};")));
