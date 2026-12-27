@@ -7,6 +7,40 @@ use crate::parser::ast::{Arg, Expr, ExprId, ExprKind};
 
 use super::probe_gen::type_expr_to_ts;
 
+/// Both the TS probe and its projected signature must see arguments in
+/// runtime order. Borrow the pipe input, preserving all original source IDs.
+#[derive(Clone, Copy)]
+pub(super) struct Arguments<'a> {
+    args: &'a [Arg],
+    input: Option<&'a Expr>,
+}
+
+impl<'a> Arguments<'a> {
+    pub(super) fn new(args: &'a [Arg], input: Option<&'a Expr>) -> Option<Self> {
+        args.iter()
+            .all(|arg| matches!(arg, Arg::Positional(_)))
+            .then_some(Self { args, input })
+    }
+
+    pub(super) fn iter(self) -> impl Iterator<Item = &'a Expr> {
+        let prefix = self.input.filter(|_| {
+            !self.args.iter().any(
+                |arg| matches!(arg, Arg::Positional(e) if matches!(e.kind, ExprKind::Placeholder)),
+            )
+        });
+        prefix.into_iter().chain(self.args.iter().map(move |arg| {
+            let Arg::Positional(e) = arg else {
+                unreachable!()
+            };
+            if matches!(e.kind, ExprKind::Placeholder) {
+                self.input.unwrap_or(e)
+            } else {
+                e
+            }
+        }))
+    }
+}
+
 pub(super) fn render_type_args(out: &mut String, type_args: &[crate::parser::ast::TypeExpr]) {
     if !type_args.is_empty() {
         out.push('<');
@@ -39,17 +73,46 @@ pub(super) fn render_variants(
 ) -> Option<()> {
     let start = out.len();
     match &expr.kind {
-        ExprKind::Unwrap(inner) => render_variants(out, inner, scope, nested, regions, unit_variants)?,
+        ExprKind::Unwrap(inner) => {
+            render_variants(out, inner, scope, nested, regions, unit_variants)?
+        }
         ExprKind::Identifier(name) if scope.contains(&name.as_str()) => out.push_str(name),
         // The boundary planner selects null only when undefined is rejected.
         ExprKind::Identifier(name) if name == crate::type_layout::VARIANT_NONE => {
             out.push_str("undefined")
         }
-        ExprKind::Construct { type_name, args, spread: None, .. }
-            if args.is_empty() && unit_variants.contains(&type_name.as_str()) =>
-        {
-            write!(out, "{{ {}: {} }}", crate::type_layout::TAG_FIELD,
-                serde_json::to_string(type_name).ok()?).ok()?;
+        ExprKind::Construct {
+            type_name,
+            args,
+            spread: None,
+            ..
+        } if args.is_empty() && unit_variants.contains(&type_name.as_str()) => {
+            write!(
+                out,
+                "{{ {}: {} }}",
+                crate::type_layout::TAG_FIELD,
+                serde_json::to_string(type_name).ok()?
+            )
+            .ok()?;
+        }
+        ExprKind::Pipe { left, right } => {
+            let ExprKind::Call {
+                callee,
+                type_args,
+                args,
+            } = &right.kind
+            else {
+                return None;
+            };
+            render_variants(out, callee, scope, nested, regions, unit_variants)?;
+            render_type_args(out, type_args);
+            out.push('(');
+            for arg in Arguments::new(args, Some(left))?.iter() {
+                render_variants(out, arg, scope, nested, regions, unit_variants)?;
+                out.push(',');
+            }
+            out.push(')');
+            nested.insert(right.id, out.len());
         }
         ExprKind::Call { args, .. }
         | ExprKind::Construct {

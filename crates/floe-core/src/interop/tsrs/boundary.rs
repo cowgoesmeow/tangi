@@ -29,7 +29,7 @@ struct NamedBinding<'a> {
 struct Call<'a> {
     id: ExprId,
     import: Option<(&'a str, &'a str)>,
-    args: &'a [Arg],
+    args: super::render::Arguments<'a>,
     callee: ExprId,
     member: Option<&'a str>,
     span: Span,
@@ -271,7 +271,10 @@ impl<'a> Plan<'a> {
     ) -> Option<Vec<&'s str>> {
         if let ItemKind::Const(decl) = item
             && matches!(decl.binding, crate::parser::ast::ConstBinding::Name(_))
-            && matches!(decl.value.kind, ExprKind::Call { .. })
+            && matches!(
+                decl.value.kind,
+                ExprKind::Call { .. } | ExprKind::Pipe { .. }
+            )
         {
             return Some(Vec::new());
         }
@@ -300,12 +303,14 @@ impl<'a> Plan<'a> {
         Some(scope)
     }
 
-    fn render_arguments(&mut self, args: &[Arg], scope: &[&str], generic: bool) -> Option<()> {
+    fn render_arguments(
+        &mut self,
+        args: super::render::Arguments<'_>,
+        scope: &[&str],
+        generic: bool,
+    ) -> Option<()> {
         self.source.push('(');
         for (index, arg) in args.iter().enumerate() {
-            let Arg::Positional(arg) = arg else {
-                return None;
-            };
             // Mapping an unconstrained T through $Present leaves a conditional type,
             // not the scoped type parameter selected by the original call.
             // Deep mapped types erase private members and widen literals in schema factories.
@@ -502,7 +507,11 @@ impl<'a> Plan<'a> {
     ) -> Option<usize> {
         // Preorder traversal: use the contextual signature already rendered by
         // the enclosing call, including calls inside callbacks.
-        if let Some(end) = self.nested.remove(&expr.id) {
+        let (call, input) = match &expr.kind {
+            ExprKind::Pipe { left, right } => (right.as_ref(), Some(left.as_ref())),
+            _ => (expr, None),
+        };
+        if let Some(end) = self.nested.remove(&call.id) {
             return Some(end);
         }
         let start = self.source.len();
@@ -521,7 +530,7 @@ impl<'a> Plan<'a> {
         } else {
             write!(self.source, "const $result{} = ", expr.id.0).ok()?;
         }
-        let args = match &expr.kind {
+        let args = match &call.kind {
             ExprKind::Call {
                 callee,
                 args,
@@ -545,7 +554,7 @@ impl<'a> Plan<'a> {
             }
             _ => return None,
         };
-        self.render_arguments(args, scope, generic)?;
+        self.render_arguments(super::render::Arguments::new(args, input)?, scope, generic)?;
         self.regions.push((start..self.source.len(), expr.span));
         Some(self.source.len() - 2)
     }
@@ -641,6 +650,7 @@ impl<'a> Plan<'a> {
         let mut valid = true;
         for (index, item) in program.items.iter().enumerate() {
             let names = Self::binding_names(&item.kind);
+            let mut pipe_stages = HashSet::new();
             let module_scope = matches!(item.kind, ItemKind::Const(_));
             let inherited = bindings.len();
             let inherited_reads = self.reads.bindings.len();
@@ -667,7 +677,17 @@ impl<'a> Plan<'a> {
                     references.insert(expr.id);
                 }
                 self.reads.observe(expr, &names, module_scope);
-                let Some((binding, member, args)) = Self::call_parts(expr, imports) else {
+                // Visit the complete pipe before its children, so contextual
+                // callback types flow through every preceding stage.
+                let (stage, input) = match &expr.kind {
+                    ExprKind::Pipe { left, right } => {
+                        pipe_stages.insert(right.id);
+                        (right.as_ref(), Some(left.as_ref()))
+                    }
+                    ExprKind::Call { .. } if pipe_stages.contains(&expr.id) => return,
+                    _ => (expr, None),
+                };
+                let Some((binding, member, args)) = Self::call_parts(stage, imports) else {
                     return;
                 };
                 let Some(root) = Self::probe_root(expr, binding, &mut references) else {
@@ -693,6 +713,10 @@ impl<'a> Plan<'a> {
                     valid = false;
                     return;
                 };
+                let Some(args) = super::render::Arguments::new(args, input) else {
+                    valid = false;
+                    return;
+                };
                 let name = names.get(&expr.id).copied();
                 let guarded = caught.contains(&root);
                 let Some(end) =
@@ -709,7 +733,7 @@ impl<'a> Plan<'a> {
                     }
                 }
                 self.calls.push(Call {
-                    id: expr.id,
+                    id: stage.id,
                     import: if direct { import } else { None },
                     args,
                     callee: binding.id,
@@ -867,9 +891,8 @@ impl<'a> Plan<'a> {
             .any(|p| matches!(p.code, 2375 | 2379 | 2769))
         {
             for call in &self.calls {
-                if let Ok((params, _)) = snapshot.call_signature(call.end, call.args) {
+                if let Ok((params, _)) = snapshot.call_signature(call.end, call.args.iter()) {
                     for (arg, param) in call.args.iter().zip(&params) {
-                        let Arg::Positional(arg) = arg else { continue };
                         if self.regions.iter().any(|(range, span)| {
                             *span == arg.span
                                 && problems.iter().any(|p| {
@@ -906,7 +929,7 @@ impl<'a> Plan<'a> {
         let mut adjusted = None;
         for group in self.bound_arguments.chunk_by(|a, b| a.0 == b.0) {
             let call = &self.calls[group[0].0];
-            let signature = snapshot.call_signature(call.end, call.args);
+            let signature = snapshot.call_signature(call.end, call.args.iter());
             for &(_, index, offset) in group {
                 if let Ok((params, _)) = &signature
                     && params
@@ -995,7 +1018,7 @@ impl<'a> Plan<'a> {
         }
         for call in &self.calls {
             let (params, returned) = snapshot
-                .call_signature(call.end, call.args)
+                .call_signature(call.end, call.args.iter())
                 .map_err(|e| (call.span, e))?;
             let value = self.project_result(call.id, call.span, &returned, result)?;
             let ts_type = TsType::Function {

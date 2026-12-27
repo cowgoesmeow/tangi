@@ -82,11 +82,10 @@ impl<'a> ForeignType<'a> {
     // a number supplied to `number | Options` never needs Options' callbacks.
     pub(super) fn project_input(
         &self,
-        arg: &crate::parser::ast::Arg,
+        expr: &crate::parser::ast::Expr,
         optional: &mut bool,
         result_error: Option<&ForeignType<'_>>,
     ) -> Result<TsType, String> {
-        use crate::parser::ast::Arg;
         if matches!(self.flags, 1 | 2) {
             return Ok(TsType::Unknown);
         }
@@ -98,9 +97,6 @@ impl<'a> ForeignType<'a> {
         {
             return Ok(result);
         }
-        let Arg::Positional(expr) = arg else {
-            return self.project();
-        };
         self.project_literal(expr, optional)
     }
 
@@ -118,16 +114,6 @@ impl<'a> ForeignType<'a> {
                     *part = TsType::Primitive("string".into());
                 }
             }
-        }
-        if let TsType::Tuple(parts) = &projected
-            && let Some(first) = parts.first()
-            && parts.len() == elements.len()
-            && parts.iter().all(|part| part == first)
-        {
-            // Const generic inference contextualizes an array literal as a
-            // tuple in TS. Floe keeps that expression as an array; retain
-            // its homogeneous element contract after TS checked positions.
-            return Ok(TsType::Array(Box::new(first.clone())));
         }
         Ok(projected)
     }

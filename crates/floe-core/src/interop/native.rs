@@ -664,10 +664,10 @@ impl Snapshot<'_> {
     }
 
     /// Leave the result in this snapshot until the caller selects what crosses the boundary.
-    pub(crate) fn call_signature(
+    pub(crate) fn call_signature<'a>(
         &self,
         end: usize,
-        args: &[crate::parser::ast::Arg],
+        args: impl Iterator<Item = &'a crate::parser::ast::Expr>,
     ) -> Result<(Vec<crate::interop::FunctionParam>, ForeignType<'_>), String> {
         let data = self
             .session
