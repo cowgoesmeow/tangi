@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.27.0-privfloe.1`
+
+- Deploy relative `.cjs` loaders and `.d.cts` declarations alongside ESM. Package native binaries separately. Use standard TypeScript maps directly, with checked keys and values.
+- `Option.unwrapOr` emits `??` for safe literal fallbacks. Effectful defaults still run eagerly.
+- Import `toNullable` from the opt-in `./helpers` export for null-only TypeScript APIs. `None` still compiles to `undefined`.
+
 ### Private fork release `0.26.0-privfloe.1`
 
 - Unannotated functions keep the relationship between arguments and results in strict TypeScript and across Floe modules. If a member access needs more information, the diagnostic points to the access and asks for an annotation.

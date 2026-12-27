@@ -17,7 +17,7 @@ Before accepting a change, build the same consumer with both compilers. A source
 
 The [0.13 client](../tests/compatibility/0.13/consumer.mts) consumes the frozen 0.12 library through its package exports. Run `node scripts/verify-contracts.mjs /absolute/candidate/floe /absolute/previous/floe` on Linux. It keeps the same project and caches through install, upgrade and rollback, checks the public API in both directions and compiles the strict client each time. Each stage changes and restores an implementation without changing the source length or public API, checks successful and failed timing reports, compares every published file after a broken edit, runs the client with Bun, repairs the source and reruns it with Node. The single-binary form checks one stage during `bun run verify`. CLI helper tests also cover opt-out, collisions and variant exhaustiveness.
 
-## 0.26 support matrix
+## 0.27 support matrix
 
 | Project | Supported path | Boundary |
 |---|---|---|
@@ -28,9 +28,9 @@ The [0.13 client](../tests/compatibility/0.13/consumer.mts) consumes the frozen 
 
 ## Upgrade and rollback
 
-For 0.25 → 0.26, keep the old pin, lockfile, package manifest and deployable tree as one rollback unit. Run `bun run verify:compatibility` after `bun run dist:matrix`. The native Linux drill uses both checksummed mise installs. It checks API snapshots, runs a starter's tests, rejects a bad build, switches Node and Bun back to the saved application before rebuilding, then reproduces it with the original pin and lockfile. Run `bun run verify:adoption` separately for the mixed workspace, packed library and external TypeScript callers.
+For 0.26 → 0.27, keep the old pin, lockfile, package manifest and deployable tree as one rollback unit. Run `bun run verify:compatibility` after `bun run dist:matrix`. The native Linux drill uses both checksummed mise installs. It checks API snapshots, runs a starter's tests, rejects a bad build, switches Node and Bun back to the saved application before rebuilding, then reproduces it with the original pin and lockfile. Run `bun run verify:adoption` separately for the mixed workspace, packed library and external TypeScript callers.
 
-Verify the separate 0.26 VSIX against the release checksums before installation. If returning to 0.25, disable the fork extension and restore your previous editor configuration; there is no 0.25 VSIX. Only after publication, check public downloads and run the [native installation drill](#native-windows-handoff) on each available host. Local mise archive checks do not test GitHub asset selection.
+Verify the 0.27 VSIX against the release checksums. On rollback, restore the matching 0.26 editor and CLI. Disable the old `cowgoesmeow.privfloe` extension before installing `cowgoesmoo.floe` or vice versa. Only after publication, check public downloads and run the [native installation drill](#native-windows-handoff) on each available host. Local mise archive checks do not test GitHub asset selection.
 
 From 0.24, keep existing build scripts until the new compiler and real callers pass. Package aliases are opt-in for existing projects. Preview the [package changes](../docs/site/src/content/docs/docs/reference/configuration.md#package-imports-and-deployment) from the member directory. If rolling back, restore its manifest and scripts with the pin: 0.24 has no `add imports` command. A rollback drill should exercise the restored artifact before any rebuild.
 
@@ -39,6 +39,15 @@ For the 0.22 syntax change, preview with `floe check src --fix --dry-run`, then 
 Keep the previous binary pin, package lock, API snapshot and deployable output together. Before changing the pin, run `floe api snapshot --output public-api.json` for each public package. Check the same sources with the candidate, rebuild into a fresh output directory and run `floe api check public-api.json`. Typecheck actual callers and exercise runtime behavior separately: declarations cannot tell whether a key was omitted or whether a function ran twice. If a contract fails, restore the previous application and toolchain together. Do not mix generated trees or reuse caches from another compiler version.
 
 ## Release evidence
+
+### 0.27 candidate
+
+Qualified `3c5603971a96` against published `0.26.0-privfloe.1` on Linux x64. See [measurements](BASELINE.md#027-qualification).
+
+- **Compiler and editors.** `bun run verify` passed (144 interop and 311 other CLI tests), as did 576 LSP cases, 60 real-package and snapshot tests including ignored cases, production Clippy and the documentation parser. The broader core and Map run passed 2,125 tests with 14 skipped. Three failures also reproduced without the compiler changes: the missing-await hint, captured callback diagnostics and a virtual-source snapshot expecting `string` instead of `"ok"`. All-target Clippy still reports test-code debt.
+- **Consumers.** The Node and Bun napi-rs probes passed with installed and relative loaders, including missing and corrupt native binaries. The separate state-lookup fixture exercised typed Maps, a literal fallback and `toNullable` under strict TypeScript and both runtimes. This was not a Wavelength checkout test. Package, tooling, backend, migration, terminal-width and adoption checks passed, as did builds of all three example apps. Verified the TanStack starter and interop page in Chromium. The site passed build, check, 18 guide and four homepage examples.
+- **Distribution.** All three archives matched the separate publisher-layout build byte for byte. Verified checksums, local mise install, upgrade and rollback on Linux x64, plus Linux ARM64 under QEMU and Windows x64 under Wine. The frozen client retained every shared export and restored the exact original API. Restore the consumer too: a caller using the new `toNullable` helper needs the new compiler. The previous application ran without sources or compiler before the old pin and lockfile reproduced it.
+- **VS Code.** The actual published 0.26.1 VSIX, 0.27.1 candidate and restored 0.26.1 passed completion, diagnostics, formatting and restart with their matching CLIs. Switch extension IDs rather than running both. The archive gate rejected stale installer pins before packaging was accepted. Native Windows and ARM64 hosts, public downloads and deployed-site checks remain separate.
 
 ### 0.26 candidate
 
@@ -176,7 +185,7 @@ On an authorized Windows x64 machine with Node and mise on `PATH`, copy only `sc
 ```powershell
 node --version
 mise --version
-node .\verify-native.mjs 0.25.0-privfloe.1 0.26.0-privfloe.1
+node .\verify-native.mjs 0.26.0-privfloe.1 0.27.0-privfloe.1
 if ($LASTEXITCODE -ne 0) { throw 'Floe qualification failed' }
 ```
 

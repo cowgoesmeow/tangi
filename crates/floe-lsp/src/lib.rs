@@ -1440,9 +1440,8 @@ impl FloeLsp {
 
     /// Generate pipe-aware completions.
     /// Only shows functions (not keywords/types/consts), ranked by first-param compatibility.
-    #[allow(clippy::unused_self)]
     fn pipe_completions(
-        &self,
+        stdlib: &floe_core::stdlib::StdlibRegistry,
         docs: &HashMap<Url, Document>,
         current_uri: &Url,
         prefix: &str,
@@ -1524,7 +1523,6 @@ impl FloeLsp {
 
         // Add stdlib functions to pipe completions using bare names
         // (pipes use type-directed resolution: `|> map(...)` not `|> Array.map(...)`)
-        let stdlib = floe_core::stdlib::StdlibRegistry::new();
         for f in stdlib.all_functions() {
             if !prefix.is_empty() && !f.name.starts_with(prefix) {
                 continue;

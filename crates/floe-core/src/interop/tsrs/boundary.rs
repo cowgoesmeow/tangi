@@ -395,26 +395,30 @@ impl<'a> Plan<'a> {
         self.source.push_str("type $Result<T> = { ok: true; value: T } | { ok: false; error: Error };\ndeclare function $caught<T>(value: T): [T] extends [Promise<infer U>] ? Promise<$Result<U>> : $Result<T>;\n");
         let mut bindings: Vec<_> = imports.keys().copied().collect();
         self.declare_locals(program, &mut bindings)?;
-        let bare_variants = unambiguous_variants(program.items.iter().filter_map(|item| {
-            match &item.kind {
+        let bare_variants =
+            unambiguous_variants(program.items.iter().filter_map(|item| match &item.kind {
                 ItemKind::TypeDecl(decl) => Some(decl),
                 _ => None,
-            }
-        }));
+            }));
         for item in &program.items {
             if let ItemKind::TypeDecl(decl) = &item.kind {
-                self.source.push_str(&type_decl_with_variants_to_ts(decl, &bare_variants));
+                self.source
+                    .push_str(&type_decl_with_variants_to_ts(decl, &bare_variants));
                 self.source.push('\n');
                 if let crate::parser::ast::TypeDef::Union(variants) = &decl.def {
                     self.unit_variants.extend(
-                        variants.iter().filter(|variant| variant.fields.is_empty())
+                        variants
+                            .iter()
+                            .filter(|variant| variant.fields.is_empty())
                             .map(|variant| variant.name.as_str()),
                     );
                     if variants.iter().any(|variant| variant.fields.is_empty()) {
                         bindings.push(decl.name.as_str());
                     }
                     bindings.extend(variants.iter().filter_map(|variant| {
-                        bare_variants.contains(variant.name.as_str()).then_some(variant.name.as_str())
+                        bare_variants
+                            .contains(variant.name.as_str())
+                            .then_some(variant.name.as_str())
                     }));
                 }
             }
@@ -865,6 +869,14 @@ impl<'a> Plan<'a> {
             }
             result.calls.insert(call.callee, ts_type);
         }
+        self.project_contextual_reads(&snapshot, result)
+    }
+
+    fn project_contextual_reads(
+        &self,
+        snapshot: &crate::interop::native::Snapshot<'_>,
+        result: &mut TsrsResult,
+    ) -> Result<(), (Span, String)> {
         // Callback primitives retain their Floe type, but member selection is
         // owned by the native contextual signature, not Floe's record rules.
         // Attach evidence only to this receiver occurrence.
@@ -879,6 +891,10 @@ impl<'a> Plan<'a> {
             let receiver = snapshot
                 .type_at(range.start)
                 .map_err(|e| (member.span, e))?;
+            if let Some(map) = receiver.standard_map().map_err(|e| (member.span, e))? {
+                result.calls.insert(object.id, map);
+                continue;
+            }
             let Some((selected, optional)) = receiver
                 .lookup_property(field)
                 .map_err(|e| (member.span, e))?
@@ -905,6 +921,9 @@ impl<'a> Plan<'a> {
         receiver: &ForeignType<'_>,
         result: &mut TsrsResult,
     ) -> Result<TsType, (Span, String)> {
+        if let Some(map) = receiver.standard_map().map_err(|e| (span, e))? {
+            return Ok(map);
+        }
         // Only narrow a producer when every use selects a field. In particular,
         // nullable receivers and values that escape must keep their contracts.
         if let Some(members) = self.reads.by_source.get(&id)

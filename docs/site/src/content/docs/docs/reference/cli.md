@@ -9,11 +9,11 @@ The Floe compiler is a single binary called `floe`.
 On Linux x64 (glibc), run `bun install --frozen-lockfile` and `bun run dist:verify` from the repository. This builds the locked release binary and tests the tarballs without publishing. Copy `dist/linux-x64/` to the consuming machine, check `sha256sum -c SHA256SUMS` inside that directory, then install the exact CLI tarball with Bun:
 
 ```bash
-bun add -d ./linux-x64/cli-0.26.0-privfloe.1.tgz
+bun add -d ./linux-x64/cli-0.27.0-privfloe.1.tgz
 bunx --no-install floe --version
 ```
 
-The fork version in this checkout is `0.26.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
+The fork version in this checkout is `0.27.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
 
 The CLI tarball contains a standalone executable, Floe's license and third-party notices. No Rust toolchain is required to run it. For local plugins install the matching core and plugin tarballs together; use a Bun `overrides` entry for `@floeorg/core` pointing at the local core tarball to avoid registry resolution. Commit the consumer lockfile. These are local artifacts, not a public release.
 
@@ -329,6 +329,34 @@ Use an ESM package (`"type": "module"`). Relative imports name `.js` files,
 including reachable local TypeScript dependencies. Package imports stay external.
 The deployment build checks the generated and local TypeScript together. Consumers
 need neither Floe nor a TypeScript loader. Use a directory build to publish a package.
+
+Relative CommonJS imports such as `import trusted { compute } from "../native/index.cjs"`
+keep their `.cjs` runtime path. Deployment copies the loader and its paired
+`index.d.cts` declaration unchanged, along with explicitly referenced relative
+`.cjs` modules and their declarations. Static requests include `require` and
+`module.require`, with quoted strings or substitution-free template literals.
+Declaration imports such as `import type { Options } from "./options.cjs"` in a
+`.d.cts` companion copy `options.d.cts` when present without requiring
+`options.cjs`; nested declaration dependencies are included too.
+
+These files must remain inside the project and `--root-dir`. Preserved relative
+requests cannot traverse outside that root and then re-enter it: for example,
+`../src/dep.cjs` from a root-level loader does not relocate safely when the root
+is `src/`. Use `./dep.cjs` instead, or choose a root containing the entire request.
+If `native/` is a sibling of `src/`, use
+`floe build src/ --root-dir . --emit js --out-dir dist`; the output keeps both
+`dist/src/` and `dist/native/`. Watch observes the loader, nested modules and typed
+companions. Missing relative `.cjs` fallbacks executed inside a caught `try` remain
+optional; deferred function bodies, default parameters and instance field/accessor
+initializers need their own catch. Static initializers and computed class keys
+retain the class definition's enclosing catch.
+Watch also notices when optional files appear or disappear. Symlinked loader
+or declaration aliases are rejected; import the actual module path instead.
+Bare package imports remain external.
+
+The compiler never runs CommonJS loaders or discovers native binaries. Dynamic
+`require` calls remain untouched; package any `.node` files and other runtime
+assets yourself at the paths expected by the loader.
 
 Keep `.floe-manifest.json` in the output directory between builds. A successful
 build removes obsolete files it owns in the rebuilt scope, not unrelated files.

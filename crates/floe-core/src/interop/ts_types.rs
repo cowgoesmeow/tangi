@@ -45,6 +45,12 @@ pub enum TsType {
     Named(String),
     /// Generic type: `Promise<T>`, `Array<T>`
     Generic { name: String, args: Vec<TsType> },
+    /// Standard-library mutable Map, identified by its native checker symbol.
+    /// A named or structural `Map` must not acquire this identity.
+    StandardMap {
+        key: Box<TsType>,
+        value: Box<TsType>,
+    },
     /// Union: `T | U | V`
     Union(Vec<TsType>),
     /// Function: `(params) => ReturnType`
@@ -93,6 +99,11 @@ pub fn ts_type_to_string(ty: &TsType) -> String {
             let args_str: Vec<String> = args.iter().map(ts_type_to_string).collect();
             format!("{}<{}>", name, args_str.join(", "))
         }
+        TsType::StandardMap { key, value } => format!(
+            "Map<{}, {}>",
+            ts_type_to_string(key),
+            ts_type_to_string(value)
+        ),
         TsType::Union(parts) => {
             let parts_str: Vec<String> = parts.iter().map(ts_type_to_string).collect();
             parts_str.join(" | ")

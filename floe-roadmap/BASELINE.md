@@ -25,6 +25,24 @@ From 0.16 the Linux gate uses `taskset` on the first two permitted CPUs (one if 
 
 A median increase above 20% fails. Timings with at least 20 samples also fail when p95 rises by **both** more than 50% and more than 1 ms. Investigate failures using the reported baseline and candidate values; do not compare debug and optimized binaries.
 
+## 0.27 qualification
+
+Published 0.26 versus the stripped 0.27 Linux x64 CLI from `3c5603971a96`. All nine budgets passed six alternating pairs on CPUs 0,1. Median cold build 16.72 → 16.59 ms, 25-file check 17.39 → 17.23 ms, runtime 0.681 → 0.625 ms, warm edit 0.126 → 0.131 ms, foreign edit 0.366 → 0.358 ms, hover 0.039 → 0.042 ms, server peak 49,050 → 48,984 KiB, 50-suite run 151.67 → 153.34 ms and test peak 30,334 → 30,332 KiB.
+
+| Separate workload (median) | 0.26 | 0.27 |
+|---|---:|---:|
+| First / repeat 1,000-file build | 273.70 / 24.95 ms | 266.56 / 25.55 ms |
+| First / repeat 50-file build | 37.64 / 5.02 ms | 41.52 / 5.57 ms |
+| Warm 50-file check | 4.33 ms | 4.72 ms |
+| Watch edit / Vite HMR | 46.35 / 2.29 ms | 44.82 / 2.94 ms |
+| Editor burst peak | 59.45 MiB | 62.77 MiB |
+| Ambient dependency peak | 100.84 MiB | 106.96 MiB |
+| Dependency edit | 49.86 ms | 50.48 ms |
+| 40-file uncached / repeat service check | 8.95 / 6.89 ms | 8.85 / 6.67 ms |
+| 40-file body-edit build | 29.57 ms | 33.92 ms |
+
+Five standalone rounds, twelve paired bursts, six paired ambient runs of 24 edits and three service rounds. The larger initial build improved, but small builds, HMR and editor memory rose. These are separate probes, not a change to the budgets. The generated benchmark stayed at 2,797 JS bytes and 549 bundled; the lookup fixture emitted a direct nullish fallback without a continuation.
+
 ## 0.26 qualification
 
 Published 0.25 versus optimized Linux x64 archive from `cee4b46bd89e`. Medians (min–max) for five standalone rounds, twelve alternating editor pairs and six dependency-change pairs using the commands above.

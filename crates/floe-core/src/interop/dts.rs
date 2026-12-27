@@ -1146,6 +1146,7 @@ fn merge_intersection(parts: Vec<TsType>) -> TsType {
 fn intersection_member_rank(ty: &TsType) -> u8 {
     match ty {
         TsType::Generic { .. }
+        | TsType::StandardMap { .. }
         | TsType::Function { .. }
         | TsType::Array(_)
         | TsType::Rest(_)
@@ -1215,6 +1216,10 @@ fn resolve_this_in_type(ty: &mut TsType, self_name: &str) {
             }
         }
         TsType::Array(inner) | TsType::Rest(inner) => resolve_this_in_type(inner, self_name),
+        TsType::StandardMap { key, value } => {
+            resolve_this_in_type(key, self_name);
+            resolve_this_in_type(value, self_name);
+        }
         TsType::Generic { args, .. } => {
             for a in args {
                 resolve_this_in_type(a, self_name);
@@ -1898,6 +1903,10 @@ fn resolve_field_type_aliases(ty: &mut TsType, aliases: &HashMap<String, TsType>
                 *ty = resolved.clone();
             }
         }
+        TsType::StandardMap { key, value } => {
+            resolve_field_type_aliases(key, aliases);
+            resolve_field_type_aliases(value, aliases);
+        }
         TsType::Union(members) => {
             for member in members {
                 resolve_field_type_aliases(member, aliases);
@@ -1994,6 +2003,10 @@ fn resolve_generic_params(ty: &mut TsType, bounds: &HashMap<String, TsType>) {
             for arg in args {
                 resolve_generic_params(arg, bounds);
             }
+        }
+        TsType::StandardMap { key, value } => {
+            resolve_generic_params(key, bounds);
+            resolve_generic_params(value, bounds);
         }
         TsType::Function {
             params,

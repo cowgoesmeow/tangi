@@ -108,6 +108,21 @@ const label = matchTag(state, {
 ```
 
 `isOk`, `isErr` and `matchResult` use Result's `ok` discriminator and infer payloads.
+
+For a TypeScript API that accepts `string | null` but rejects `undefined`,
+normalize the result at the boundary:
+
+```ts
+import { toNullable } from "@acme/users/helpers";
+
+const name: string | null = toNullable(user.nickname);
+```
+
+`toNullable` maps `undefined` and `null` to `null` and keeps present values,
+including `false`, `0` and `""`. It also works as a callback, such as
+`names.map(toNullable)`. Keep `Settable` values separate: normalizing them
+would lose the distinction between an unchanged field and a cleared one.
+
 `isSome`, `isNone`, `matchOption(value, { Some, None })` and `unwrapOr` treat null
 and undefined as absent, preserving `false`, `0` and `""`. Do not use Option
 helpers to interpret `Settable`: use explicit `=== null` and `=== undefined`
@@ -115,6 +130,21 @@ checks to preserve its distinct states. `isTag(value, tag)` narrows tagged union
 `matchTag` requires every `__tag` handler and passes the variant itself, including
 named, positional and empty variants. Adding a variant makes missing handlers a
 TypeScript error. These functions consume already-typed values, not arbitrary JSON.
+
+## Generated Option expressions
+
+`Option.unwrapOr` evaluates its fallback eagerly, even when the option is present.
+Use `Option.unwrapOrElse` when fallback computation should run only for None.
+
+For an unknown-result option read or call and a primitive literal or local
+immutable fallback binding, generated TypeScript can use nullish coalescing
+without a continuation wrapper. Known Some/None expressions retain conditional
+output to satisfy TypeScript's always/never-nullish operand checks. For example,
+`Option.unwrapOr(Map.get(map, key), "")` with simple local bindings emits
+`((map.has(key) ? map.get(key) : undefined) ?? (""))`.
+The lookup is evaluated once and preserves the `has`-then-`get` order. Calls,
+property reads, allocations and imported fallback bindings retain eager evaluation.
+`false`, `0` and `""` remain present values, not fallback triggers.
 
 ## Runtime environments
 
