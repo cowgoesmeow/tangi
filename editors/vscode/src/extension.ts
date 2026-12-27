@@ -268,7 +268,9 @@ export async function activate(context: vscode.ExtensionContext) {
       cached: () => cachedCompiler(storage, version),
     });
     if (!selected) throw new Error("No matching project compiler. Install or select a compiler first.");
-    const args = [kind, "--diagnostics-json"];
+    const args: string[] = [kind];
+    const [major, minor] = selected.version.split(".").map(Number);
+    if (major > 0 || minor >= 31) args.push("--diagnostics-json");
     if (nearest) {
       const name = nearestTest(editor.document.getText(), editor.document.offsetAt(editor.selection.active));
       if (name === undefined) throw new Error("Cursor is not inside a test block.");

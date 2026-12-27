@@ -87,7 +87,7 @@ Set `vim.g.floe_format_on_save = true` before loading the plugin.
 
 ## Features
 
-Save project buffers before using `:FloeCheck`, `:FloeBuild`, `:FloeTest` or `:FloeTestNearest`. Source diagnostics populate quickfix. Use `:cnext` and `:cprev` to jump between locations.
+Save project buffers before using `:FloeCheck`, `:FloeBuild`, `:FloeTest` or `:FloeTestNearest`. Test Nearest requires a unique name in the file. Source diagnostics populate quickfix on 0.31 or later. Older compilers show plain task output. Use `:cnext` and `:cprev` to jump between locations.
 
 All LSP features work out of the box:
 

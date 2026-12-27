@@ -68,8 +68,9 @@ local function run(buf, command, extra)
   end
   local argv = { vim.g.floe_executable or config.cmd[1], command }
   vim.list_extend(argv, extra or {})
-  argv[#argv + 1] = '--diagnostics-json'
-  vim.system(argv, { cwd = root, text = true }, vim.schedule_wrap(function(result)
+  local options = { cwd = root, text = true }
+  local structured = false
+  local function finished(result)
     local text = (result.stdout or '') .. (result.stderr or '')
     local items, has_error = {}, false
     for _, line in ipairs(vim.split(result.stderr or '', '\n')) do
@@ -84,10 +85,19 @@ local function run(buf, command, extra)
     end
     vim.fn.setqflist({}, ' ', { title = 'Floe ' .. command, items = items })
     if #items > 0 then vim.cmd('copen') end
-    if result.code ~= 0 and not has_error then vim.notify(text, vim.log.levels.ERROR) end
+    if result.code ~= 0 and not has_error then vim.notify(text, vim.log.levels.ERROR)
+    elseif not structured and text ~= '' then vim.notify(text) end
     vim.notify('Floe ' .. command .. ' exited ' .. result.code,
       result.code == 0 and vim.log.levels.INFO or vim.log.levels.ERROR)
-  end))
+  end
+  -- A project pin can predate structured diagnostics. Probe without running the task twice.
+  vim.system({ argv[1], command, '--help' }, options, function(help)
+    if (help.stdout or ''):find('--diagnostics-json', 1, true) then
+      structured = true
+      argv[#argv + 1] = '--diagnostics-json'
+    end
+    vim.system(argv, options, vim.schedule_wrap(finished))
+  end)
 end
 -- Floe strings use scalar Unicode escapes (including \u{...}), not JSON
 -- surrogate pairs. Preserve unknown escapes exactly as the lexer does.
@@ -132,6 +142,14 @@ local function nearest(buf)
   local literal = name and vim.treesitter.get_node_text(name, buf)
   local value = test_name(literal)
   if not value or value:find('\0', 1, true) then warn('cannot pass test name to the CLI'); return end
+  for sibling in node:parent():iter_children() do
+    if sibling:type() == 'test_block' and sibling ~= node then
+      local other = sibling:field('name')[1]
+      if other and test_name(vim.treesitter.get_node_text(other, buf)) == value then
+        warn('duplicate test name; rename one test before running Test Nearest'); return
+      end
+    end
+  end
   run(buf, 'test', { api.nvim_buf_get_name(buf), '--filter=' .. value, '--exact' })
 end
 local function functions(buf)

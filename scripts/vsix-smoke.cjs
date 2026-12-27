@@ -114,6 +114,18 @@ async function checkTasks(root) {
   await vscode.commands.executeCommand('floe.build');
   assert(fs.existsSync(path.join(project, '.floe/nested/main.ts')),
     'build used nested tsconfig or VS Code workspace root instead of package root');
+  if (process.env.PREVIOUS_FLOE) {
+    const config = vscode.workspace.getConfiguration('floe');
+    const previous = config.get('serverPath');
+    try {
+      await config.update('serverPath', process.env.PREVIOUS_FLOE, vscode.ConfigurationTarget.Global);
+      fs.unlinkSync(path.join(project, '.floe/nested/main.ts'));
+      await vscode.commands.executeCommand('floe.build');
+      assert(fs.existsSync(path.join(project, '.floe/nested/main.ts')), 'older project compiler could not build');
+    } finally {
+      await config.update('serverPath', previous, vscode.ConfigurationTarget.Global);
+    }
+  }
 }
 exports.run = async function () {
   const extension = vscode.extensions.getExtension('cowgoesmoo.floe');

@@ -21,6 +21,8 @@ The CLI bundles the plugin, native parser and queries for Linux x64/ARM64 and Wi
 | Jump from a TypeScript import to Floe                           | `:FloeDefinition`                                           |
 | Find TypeScript callers or view generated code at a Floe export | `:FloeReferences`, `:FloeGenerated`                         |
 
+Test Nearest requires a unique test name in the file. With a pre-0.31 compiler, editor tasks show plain output instead of source locations.
+
 Use `:copen` to inspect diagnostics from a check. Press Enter on a quickfix entry to jump to the reported source location.
 
 For cross-language navigation, use a trusted project with Node and a local `typescript` dependency. Save the workspace and run `floe build` first. The plugin leaves your key mappings and TypeScript language server alone.

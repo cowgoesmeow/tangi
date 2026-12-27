@@ -13,6 +13,14 @@ test("nearest test ignores comments, nested blocks and string braces and decodes
   expect(nearestTest('test "--help" { assert true }', 20)).toBe("--help");
 });
 
+test("nearest rejects either occurrence of a duplicated decoded name", () => {
+  const source = 'test "same" { assert true }\ntest "s\\u0061me" { assert false }\ntest "other" { assert true }';
+  for (const token of ["assert true", "assert false"]) {
+    expect(() => nearestTest(source, source.indexOf(token))).toThrow("Duplicate test name");
+  }
+  expect(nearestTest(source, source.lastIndexOf("assert true"))).toBe("other");
+});
+
 test("nearest test skips nested block comments before and inside tests", () => {
   const source = '/* outer /* inner */ { test "fake" { */\ntest "selected" {\n  /* outer /* inner */ } */\n  assert false\n}\ntest "sibling" { assert false }';
   expect(nearestTest(source, source.indexOf("assert false"))).toBe("selected");

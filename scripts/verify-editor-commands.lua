@@ -70,6 +70,7 @@ local function verify()
   local tasks = {}
   local task_severity, task_stderr = 'Error', 'not a diagnostic'
   vim.system = function(argv, opts, callback)
+    if argv[3] == '--help' then callback({ code = 0, stdout = '--diagnostics-json' }); return end
     tasks[#tasks + 1] = { argv, opts }
     callback({ code = 1, stdout = 'human status output', stderr = vim.json.encode({
       type = 'diagnostic', file = 'main.fl', line = 1, column = 7,
@@ -105,7 +106,8 @@ local function verify()
   local original_node, original_text = vim.treesitter.get_node, vim.treesitter.get_node_text
   local literal
   vim.treesitter.get_node = function()
-    return { type = function() return 'test_block' end, field = function() return { {} } end }
+    return { type = function() return 'test_block' end, field = function() return { {} } end,
+      parent = function() return { iter_children = function() return ipairs({}) end } end }
   end
   vim.treesitter.get_node_text = function() return literal end
   for _, escaped in ipairs({ '\\u0000', '\\u{0}', '\\0' }) do

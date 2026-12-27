@@ -90,7 +90,7 @@ Full IDE features powered by `floe lsp`:
 - **Document Symbols** - outline view of functions, types, and constants
 - **Quick Fix: Add return type** - auto-insert inferred return type on exported functions
 
-Save your files before running **Floe: Check**, **Floe: Build**, **Floe: Test** or **Floe: Test Nearest**. Select a diagnostic in **Problems** to navigate to its source. For command output and non-source failures, open **Output → Floe tasks**.
+Save your files before running **Floe: Check**, **Floe: Build**, **Floe: Test** or **Floe: Test Nearest**. Test Nearest requires a unique name in the file. With older compilers, use the task output instead of structured diagnostics. Select a diagnostic in **Problems** to navigate to its source. For command output and non-source failures, open **Output → Floe tasks**.
 
 Enable `"[floe]": { "editor.formatOnSave": true }` in VS Code settings for comment-preserving formatting. Save TypeScript changes before checking them from a Floe buffer.
 

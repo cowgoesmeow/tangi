@@ -140,9 +140,10 @@ local function verify()
   vim.cmd.FloeRestart()
   wait('restarted LSP', function() return client() and client().id ~= old_id and client().initialized end)
   local original_notify = vim.notify
-  local last_task
+  local last_task, duplicate
   vim.notify = function(message, level, opts)
     if type(message) == 'string' and message:match('^Floe %w+ exited ') then last_task = message end
+    if type(message) == 'string' and message:find('duplicate test name', 1, true) then duplicate = true end
     original_notify(message, level, opts)
   end
   local function task(command, name)
@@ -155,29 +156,56 @@ local function verify()
   task('FloeCheck', 'check')
   task('FloeBuild', 'build')
   task('FloeTest', 'test')
+  if vim.env.FLOE_PREVIOUS_BIN then
+    vim.g.floe_executable = vim.env.FLOE_PREVIOUS_BIN
+    task('FloeCheck', 'check')
+    task('FloeBuild', 'build')
+    task('FloeTest', 'test')
+    vim.g.floe_executable = vim.env.FLOE_PROOF_CLI
+  end
   api.nvim_set_current_buf(buf)
   local lines = api.nvim_buf_get_lines(buf, 0, -1, false)
-  local selected_row
+  local selected_row, sibling_row
   for row, line in ipairs(lines) do
     if line:find('test "selected sibling"', 1, true) then
-      lines[row] = line:gsub('selected sibling', 'selected 🚀 sibling'):gsub('assert true', 'assert false')
+      lines[row] = line:gsub('selected sibling', 'selected 🚀 sibling')
+      sibling_row = row
     end
     if line:find('test "selected"', 1, true) then
       lines[row] = line:gsub('"selected"', '"selected \\u{1F680}"')
       selected_row = row
     end
   end
+  assert(lines[assert(sibling_row) + 1]:find('assert true', 1, true), 'expected formatted sibling assertion')
+  lines[sibling_row + 1] = '    assert false'
   api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   vim.cmd('silent write')
+  last_task = nil
+  vim.cmd.FloeTest()
+  wait('failing sibling', function() return last_task ~= nil end)
+  assert(last_task:match('^Floe test exited [1-9]'), last_task)
+  local rejected = false
+  for _, item in ipairs(vim.fn.getqflist()) do
+    if item.type == 'E' and item.lnum == sibling_row + 1 and item.text:find('assertion failed', 1, true) then
+      rejected = true
+    end
+  end
+  assert(rejected, 'full suite did not report the sibling assertion')
+  api.nvim_set_current_buf(buf)
   parser:parse()
   api.nvim_win_set_cursor(0, { assert(selected_row), 20 })
   task('FloeTestNearest', 'test')
-  -- A substring filter would include the intentionally failing sibling above.
-  local output = {}
-  for _, item in ipairs(vim.fn.getqflist()) do output[#output + 1] = item.text end
-  assert(not table.concat(output, '\n'):find('sibling', 1, true), 'nearest included unrelated test')
-  assert(table.concat(output, '\n'):find('selected 🚀', 1, true),
-    'nearest did not execute decoded test name: ' .. table.concat(output, '\n'))
+  api.nvim_set_current_buf(buf)
+  api.nvim_win_set_cursor(0, { selected_row, 20 })
+  -- A substring filter would also run the failing sibling. A duplicate exact
+  -- name must be rejected before either test is launched.
+  api.nvim_buf_set_lines(buf, -1, -1, false, { 'test "selected 🚀" { assert false }' })
+  vim.cmd('silent write')
+  parser:parse()
+  last_task = nil
+  vim.cmd.FloeTestNearest()
+  assert(duplicate and last_task == nil, 'ambiguous test selection was not rejected')
+
   vim.notify = original_notify
   print('Installed Neovim passed: runtime-only auto LSP, completion, parser/highlights/indents/tags, health versions, ten buffer commands, real actions, restart, tasks and exact nearest')
 end

@@ -38,6 +38,8 @@ export function nearestTest(source: string, offset: number): string | undefined 
     } else if (!token[0].startsWith("//")) tokens.push(token);
   }
   let depth = 0;
+  let selected: string | undefined;
+  const names = new Set<string>();
   for (let index = 0; index < tokens.length; index++) {
     const token = tokens[index];
     if (token[0] === "test" && depth === 0 && tokens[index + 1]?.[0].startsWith('"') && tokens[index + 2]?.[0] === "{") {
@@ -46,7 +48,7 @@ export function nearestTest(source: string, offset: number): string | undefined 
         if (tokens[end][0] === "{") nesting++;
         if (tokens[end][0] === "}") nesting--;
       }
-      if (!nesting && offset >= token.index! && offset < tokens[end - 1].index! + 1) {
+      if (!nesting) {
         const literal = tokens[index + 1][0].slice(1, -1);
         const name = literal.replace(/\\(u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|[\s\S])/g, (_, escape: string) => {
           if (escape.startsWith("u")) {
@@ -56,8 +58,12 @@ export function nearestTest(source: string, offset: number): string | undefined 
           }
           return ({ n: "\n", t: "\t", r: "\r", "0": "\0", '"': '"', "\\": "\\" } as Record<string, string>)[escape] ?? `\\${escape}`;
         });
-        if (name.includes("\0")) throw new Error("Cannot pass a NUL-containing test name to the CLI");
-        return name;
+        const inside = offset >= token.index! && offset < tokens[end - 1].index! + 1;
+        if (inside && name.includes("\0")) throw new Error("Cannot pass a NUL-containing test name to the CLI");
+        if ((inside && names.has(name)) || selected === name)
+          throw new Error("Duplicate test name. Rename one test before running Test Nearest.");
+        if (inside) selected = name;
+        names.add(name);
       }
       index = end - 1;
       continue;
@@ -65,6 +71,7 @@ export function nearestTest(source: string, offset: number): string | undefined 
     if (token[0] === "{") depth++;
     if (token[0] === "}") depth--;
   }
+  return selected;
 }
 
 export type TaskDiagnostic = { type: "diagnostic"; file: string; line: number; column: number; severity: string; message: string };

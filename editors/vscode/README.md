@@ -52,9 +52,9 @@ mise exec -- floe --version
 Open the Command Palette and type `Floe:`.
 
 - **Check**, **Build** and **Test** run saved package sources from the nearest package root (or nearest tsconfig/file directory without a package).
-- **Test Nearest** runs only the test containing the cursor, with its exact decoded name.
+- **Test Nearest** runs only the test containing the cursor, with its exact decoded name. Rename duplicate tests in the same file first.
 
-Tasks rediscover the compiler from the project root, honoring the project mise pin and explicit compiler settings. Save modified project buffers first; tasks never silently save or run stale inputs. Compiler and test failures appear as navigable **Problems** using structured source locations. Non-source failures and full command output appear in **Output → Floe tasks**.
+Tasks rediscover the compiler from the project root, honoring the project mise pin and explicit compiler settings. Save modified project buffers first; tasks never silently save or run stale inputs. Compiler and test failures appear as navigable **Problems** using structured source locations. Compilers before 0.31 show plain output instead. Non-source failures and full command output appear in **Output → Floe tasks**.
 
 - **Install Compiler** downloads the extension-matched compiler if it isn't already cached.
 - **Update Compiler** checks the managed installation against this extension’s target. Update the extension to get a new verified target. Neither command changes mise, PATH or an explicit selection.
