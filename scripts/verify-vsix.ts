@@ -32,8 +32,13 @@ try {
   assertEditorUpgrade(previousRelease, release);
   if (!process.env.PREVIOUS_VSIX) await packVsix(previous, previousRelease);
   verifyVsix(previous, previousRelease);
-  for (const [file, version] of [[previous, previousRelease], [artifact, release]]) {
-    writeFileSync(join(work, "profile/User/settings.json"), JSON.stringify({ ...(version === release ? { "floe.serverPath": floe } : {}), "extensions.autoUpdate": false, "extensions.autoCheckUpdates": false, "update.mode": "none", "telemetry.telemetryLevel": "off", "security.workspace.trust.enabled": false }));
+  // PATH discovery intentionally rejects compilers from a different minor.
+  const previousFloe = process.env.PREVIOUS_FLOE ? resolve(process.env.PREVIOUS_FLOE) : floe;
+  if (process.env.PREVIOUS_FLOE) {
+    assert.equal(execFileSync(previousFloe, ["--version"], { encoding: "utf8" }).trim(), `floe ${previousRelease}`);
+  }
+  for (const [file, version, compiler] of [[previous, previousRelease, previousFloe], [artifact, release, floe]]) {
+    writeFileSync(join(work, "profile/User/settings.json"), JSON.stringify({ "floe.serverPath": compiler, "extensions.autoUpdate": false, "extensions.autoCheckUpdates": false, "update.mode": "none", "telemetry.telemetryLevel": "off", "security.workspace.trust.enabled": false }));
     run(["--install-extension", file, "--force"]);
     writeFileSync(join(work, "project/main.fl"), 'fn greeting( name:string):string{ name }\nconst broken: number = "wrong"\ngre\n');
     const result = join(work, "result.json");
