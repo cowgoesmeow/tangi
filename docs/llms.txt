@@ -436,6 +436,11 @@ boolean choices and `match` for patterns and exhaustive multi-way choices.
 
 ## Match Expressions
 
+Use constructors declared by the subject's union. A catch-all does not make
+an unrelated constructor valid. Match records by fields and scalar values by
+literals or ranges. Arms run in order; a failing guard continues the search.
+Exhaustiveness does not imply a warning for every shadowed arm.
+
 ```floe
 // Variant pattern shape must match declaration:
 //   `Variant(...)` variants → `Variant(pat, ...)` patterns

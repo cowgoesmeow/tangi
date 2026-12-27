@@ -26,7 +26,9 @@ verify() {
   "${tests[@]}" -p floe -E 'not binary(=build_interop)'
   # Bound hangs independently of compiler diagnostics and panic handling.
   timeout 30s "${tests[@]}" -p floe-core --test robustness
-  for suite in snapshot_errors parse_runtime npm_exports_resolution; do
+  for suite in snapshot_errors parse_runtime npm_exports_resolution \
+    pattern_admissibility array_pattern_coverage named_variant_pattern_labels \
+    collect_boundaries stdlib_audit_runtime optional_import_boundary; do
     "${tests[@]}" -p floe-core --test "$suite"
   done
 

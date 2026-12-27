@@ -68,6 +68,14 @@ Next: [build a readings CLI](/tutorials/readings/), take the [language tour](/la
 
 ## Upgrade
 
+### Upgrade from 0.32
+
+Keep your current pin, lockfile and working build. Install the 0.33 pin above, restart the language server and run `floe check`. A constructor such as `Ready(n)` must belong to the type you match. If you already extracted the number, match it directly or move the match to the original union. Adding `_` does not fix a mismatched constructor.
+
+Rebuild and run your TypeScript checks. Overlapping boolean patterns now compile without TypeScript's disjoint-literal error. If your module also uses `Record.get`, an imported `enabled?: boolean | undefined` keeps its `Option<boolean>` type. `false` is still present.
+
+To roll back, restore the previous compiler, editor, lockfile and application output together. No project layout change is required.
+
 ### Upgrade from 0.31
 
 Keep the previous mise pin and lockfile, then update the compiler and editor together. Run `floe check` before building. Numeric ranges require numbers: parse a textual input before matching it. Regenerate helpers and declarations and run your TypeScript checks. For libraries, run `floe doctor --package` to catch missing ESM values and unpublished dependency files.

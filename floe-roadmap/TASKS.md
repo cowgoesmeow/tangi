@@ -1,27 +1,35 @@
-# Floe 0.33 proposal — Trust the semantics
+# Floe 0.33 candidate — Trust the semantics
 
 [Long-term roadmap](README.md) · [0.32 completed tasks](https://github.com/cowgoesmeow/privfloe/blob/v0.32.0-privfloe.1/floe-roadmap/TASKS.md) · [Compatibility contract](COMPATIBILITY.md)
 
 **Deliverable:** A change to matching, evaluation or failure handling should fail a focused test if it violates a supported rule, even when generated code still type-checks. Start with the existing suites. Do not introduce a new test runner, rewrite the compiler or promise new syntax in this milestone.
 
-## Order of work
+## Candidate evidence
 
-- [ ] **288. Establish the semantic inventory and application baseline.** Map each family below to the [semantics reference](../docs/site/src/content/docs/docs/reference/semantics.md) and current tests. Identify untested combinations, conflicting rules and deliberate exclusions. Capture the [shared scenarios](README.md#shared-application-evidence) on 0.32 with their observable results and friction counts. Reuse completed coverage by reference. Resolve ambiguous expected behavior before implementing it.
-- [ ] **289. Verify pattern admissibility and bindings.** Cover literals, numeric ranges, tuples, records, arrays, nested variants, aliases and guards. For each restriction pair a legal case with a minimally different rejected one. Assert the bound variable types, offending span and editor diagnostic. Extend the [array coverage suite](../crates/floe-core/tests/array_pattern_coverage.rs) and relevant checker tests.
-- [ ] **290. Verify coverage and reachability independently.** After 289, enumerate booleans, small tagged unions and bounded products, including nested patterns. Compare first matching arms with coverage and unreachable-arm diagnostics. Include guards that can fail, overlapping ranges and exact versus rest array lengths. Use explicit boundary witnesses for unbounded domains; sampling does not prove exhaustiveness.
-- [ ] **291. Verify single evaluation and ordering.** Trace effectful subjects, getters, call arguments, pipes with placeholders, record updates and short-circuit branches. Check exact order, counts and skipped branches in both emission paths. Include throws and early returns. Extend [conditional runtime coverage](../crates/floe-core/tests/conditional_runtime.rs).
-- [ ] **292. Verify failure and suspension paths.** Build on 291 using [account confirmation](../examples/hono-api/src/confirm.fl). Cover synchronous and awaited success, absence, typed failure and rejected promises. Check `?` stops dependent effects, `collect` preserves independent failures in the documented order, and neither path returns a promise where a value is expected.
-- [ ] **293. Verify value and absence semantics at boundaries.** Cross omitted, explicit `undefined`, `null`, `false`, zero, empty strings, sparse holes and inherited keys with supported operations. Check equality, membership, lookup, callback counts and optional-field conversion. Use [standard library runtime tests](../crates/floe-core/tests/stdlib_audit_runtime.rs) and strict TypeScript callers. Mark intentional platform differences explicitly.
-- [ ] **294. Compare clean, incremental and editor answers.** Replay a representative failure from each family through an unsaved edit, save, dependency change, failed build and repair. Check CLI and LSP agree on saved source, stale diagnostics clear, failed builds preserve prior artifacts, and successful watch output matches a fresh build. Include TypeScript and JavaScript output and source locations.
-- [ ] **295. Make the evidence permanent.** Ensure focused tests run under existing release commands, with a deterministic bounded subset for normal development. Retain minimized regressions and reproduction commands. Link each rule to evidence, document intentional changes and rollback, and record the [C exit decision](README.md#c--trust-the-semantics) and remaining TypeScript classifications. Do not declare a rule supported on the strength of a snapshot alone.
+**C exit decision:** move the tested rules to maintenance on acceptance. The independent comparisons exposed three gaps: unrelated constructors, overlapping boolean arms rejected by strict TypeScript and optional booleans losing their payload type. The regressions below exercise all three. No additional syntax or runtime representation is required.
 
-## Working agreement
+- [x] **288. Establish the semantic inventory and application baseline.** The [starting evidence](#288--starting-evidence-0320-privfloe1) records the control and prior gaps. The same storefront, confirmation, packed consumers and disposable Wavelength stages remain release checks.
+- [x] **289. Verify pattern admissibility and bindings.** [Paired cases](../crates/floe-core/tests/pattern_admissibility.rs) assert offending spans, guard types and nested aliases. `Ready(n)` is legal on its union, not the extracted number. A rejected payload must not add a bogus guard error. [Array bindings](../crates/floe-core/tests/array_pattern_coverage.rs) distinguish elements and rest.
+- [x] **290. Verify coverage and reachability independently.** [The oracle](../crates/floe-cli/tests/semantic_runtime/pattern_coverage_oracle.rs) compares 157 nonempty ordered subsets against hand-authored value sets for booleans, pairs and nested tagged records. A guarded arm cannot complete coverage. With guards both on and off, compare the selected arm in both outputs, including shadowed cases. Ranges and arrays have explicit boundary witnesses, not a finite proof. Floe has no general unreachable-arm diagnostic; selection is the observable contract.
+- [x] **291. Verify single evaluation and ordering.** [Runtime traces](../crates/floe-cli/tests/semantic_runtime.rs) cover effectful subjects, getters, placeholder argument order, updates, short circuits and abrupt exits. Strict TypeScript plus Bun and emitted JavaScript plus Node must agree. Earlier boolean arms must not make a later comparison fail TS2367.
+- [x] **292. Verify failure and suspension paths.** [Confirmation and collection](../crates/floe-cli/tests/build_interop/effects.rs) check result tags, rejection identity and exact traces. A rejected lookup cannot save or become a missing account. [Collection boundaries](../crates/floe-core/tests/collect_boundaries.rs) keep dependent work behind successful results.
+- [x] **293. Verify value and absence semantics.** [Runtime cases](../crates/floe-core/tests/stdlib_audit_runtime.rs) distinguish own keys, inherited entries, holes and falsy values. Native callback traversal is intentional. A nullable lookup payload needs a distinct wrapper. [Strict callers](../crates/floe-core/tests/optional_import_boundary.rs) distinguish omitted fields from explicit clear and retain `false` with a `Record` import.
+- [x] **294. Compare clean, incremental and editor answers.** The [same five dependency edits](../crates/floe-cli/tests/fixtures/semantic_edits.json) drive [CLI and LSP diagnostics](../tests/lsp/test_project_state.py) before save, after notification, after close and after repair. [Watch](../crates/floe-cli/tests/watch.rs) preserves the prior tree on failure and compares repaired output against clean builds in both modes.
+- [x] **295. Make the evidence permanent.** [Local verification](../scripts/verify.sh) runs the executable suites; the LSP gate runs the editor cases. See [upgrade and rollback](COMPATIBILITY.md#033-upgrade-and-rollback) and [measurements](BASELINE.md). New lowering or pattern changes must extend the corresponding row.
 
-288 precedes all implementation. Then 289 → 290, 291 → 292 and 293 can proceed independently. Bring their cases together in 294 before 295. Start each task by identifying what is already proven. If a counterexample reveals a separate root cause, give the fix its own tracked commit and regression rather than widening an unrelated task.
+**Boundary for T:** optional booleans and strict generated comparisons are supported. Trusted foreign inputs still require caller validation. The packed SDK cases do not establish parity for arbitrary TypeScript; direct, adapted and unsupported cases belong in the [next matrix](README.md#t--move-a-module-across-the-typescript-boundary).
 
-For each family record: **rule → accepted example → rejected or boundary example → expected value, trace or diagnostic → test location → result or explicit exclusion**. Keep the rule in the reference and the evidence in executable tests; do not copy source fixtures into a second catalog.
+For a bounded local replay after installing dependencies, run from the repository root:
 
-A confirmed wrong-code case blocks completion. A design question requires a decision, not a guessed golden output. New syntax, a larger library, SDK expansion and performance rewrites belong to later milestones unless required for correctness. Existing mandatory checks still apply. This is a planning document, not release authorization.
+```sh
+cargo test --locked -p floe-core --test pattern_admissibility --test array_pattern_coverage
+cargo test --locked -p floe --test semantic_runtime
+cargo test --locked -p floe --test build_interop effects:: -- --include-ignored
+cargo test --locked -p floe-core --test optional_import_boundary --test stdlib_audit_runtime -- --include-ignored
+cargo test --locked -p floe --test watch semantic_dependency -- --include-ignored
+cargo build --locked -p floe
+python3 -m pytest tests/lsp/ --floe-bin=./target/debug/floe -k 'semantic_dependency or pattern'
+```
 
 ## 288 · Starting evidence (0.32.0-privfloe.1)
 
@@ -30,7 +38,7 @@ The [selection and call rules](../docs/site/src/content/docs/docs/reference/sema
 | Rule | Existing evidence | Missing comparison |
 |---|---|---|
 | Admissibility and coverage | [Checker cases](../crates/floe-core/src/checker/tests.rs) reject tuple arity, shape, range and guard errors. [Array cases](../crates/floe-core/tests/array_pattern_coverage.rs) distinguish exact and rest lengths. | Binding types and precise editor locations inside nested patterns; independently enumerate finite inputs and selected arms. |
-| Evaluate once in source order | [Conditionals](../crates/floe-core/tests/conditional_runtime.rs) cover branch selection, including async branches. | Trace projections, call arguments and record updates together, including an abrupt exit. |
+| Evaluate once in source order | [Conditionals](../crates/floe-cli/tests/semantic_runtime.rs) cover branch selection, including async branches. | Trace projections, call arguments and record updates together, including an abrupt exit. |
 | Fail fast versus accumulate | [Confirmation](../crates/floe-cli/tests/build_interop/effects.rs) checks missing accounts and save failures. [Collect boundaries](../crates/floe-core/tests/collect_boundaries.rs) check both error positions. | A lookup rejection must not become a domain error. Check real suspension and subsequent effects through a strict caller. |
 | Absence versus falsy payloads | [Library audit](../crates/floe-core/tests/stdlib_audit_runtime.rs) checks sparse traversal and lookup. | Compare actual callback traces and strict external consumers across omitted and explicit values. |
 | Current source wins | [Watch](../crates/floe-cli/tests/watch.rs) checks output replacement. [Project state](../tests/lsp/test_project_state.py) checks foreign invalidation. | Replay the same language failures in overlays, on disk and through a repaired dependency in both build modes. |

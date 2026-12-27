@@ -2,13 +2,15 @@
 title: Language semantics
 ---
 
-This reference specifies the observable behavior of the core language in 0.16. [Syntax](/docs/reference/syntax/) describes the forms a program can use. The two examples below form one program: save them as `reading.fl` and `main.fl` in the same directory.
+This reference specifies the observable behavior of the core language. [Syntax](/docs/reference/syntax/) describes the forms a program can use. The two examples below form one program: save them as `reading.fl` and `main.fl` in the same directory.
 
 Parentheses group an expression. In `([1, 2])` the comma belongs to the array, so the result is still an array. In `([1, 2], 3)` the comma after the array creates a tuple. Commas in JSX text do not separate tuple elements.
 
 ## Inference and generic parameters
 
 A binding without a type annotation takes its type from its initializer. The last expression of a block supplies its value. This applies to exported functions too: changing a body can change its inferred public return type. An explicit annotation checks the body against a declared result and exposes that type to callers, even if the body constructs only one variant.
+
+For an imported TypeScript property `enabled?: boolean | undefined`, the Floe field is `Option<boolean>`. Reading `false` gives `Some(false)`; reading an omitted or `undefined` property gives `None`. When passing this field back to an optional parameter object, `None` omits the key.
 
 ```floe
 export type Reading = Missing | Measured(number)
@@ -41,6 +43,8 @@ A transparent alias of a record accepts the same brace constructor as the record
 `match` evaluates its subject once and tries arms in source order. A successful pattern binds names for that arm's guard and body. Guards must be boolean. A tuple pattern requires a compatible tuple subject. A false guard resumes the search; only the selected body runs. The first arm above cannot cover every `Measured` value because its guard can fail. Removing the second arm makes the match non-exhaustive. `_` ignores a value; it binds no name. Positional and named variant patterns must follow their declaration's shape. Named fields must be declared and unique, even when you bind them to aliases. Array matches must cover every possible length and element: `[]` and `[_, _, .._]` miss singletons, and `[]` and `[true, .._]` miss lists starting with `false`.
 
 An `if` expression requires a boolean condition. An `else if` tests its condition only when all preceding conditions failed. The final `else` supplies the remaining case. As with `match`, the selected branch supplies the value and each branch must satisfy the expected result type.
+
+The subject determines which constructors you can match. For example, if `Ready(number)` belongs to `State`, use `Ready(n)` on a `State`, not on the number it carries. A later `_` arm cannot make an invalid constructor legal. Match a record's fields directly. Floe checks exhaustiveness but does not warn about every shadowed arm; put more specific cases first.
 
 ## Calls, pipes and propagation
 
