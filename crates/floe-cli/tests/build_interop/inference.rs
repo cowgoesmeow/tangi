@@ -1746,3 +1746,41 @@ console.log([absent, present].join(","));
     );
     assert_eq!(result.trim(), "true,false");
 }
+
+#[test]
+fn foreign_pipe_and_bound_arguments_adapt_successive_rejections() {
+    let dir = fixture(&[
+        (
+            "sdk.ts",
+            r#"
+export function lookup(x:number):number|null { return x < 0 ? null : x }
+export function consume(a:number|undefined,b:number|undefined):number {
+    if (a === null || b === null) throw new Error("expected undefined");
+    return (a ?? 10) + (b ?? 20);
+}
+"#,
+        ),
+        (
+            "main.fl",
+            r#"
+import trusted { lookup, consume } from "./sdk"
+export fn bound(n: number): number {
+    const x = lookup(n)
+    consume(x, x)
+}
+export fn piped(n: number): number {
+    n |> lookup(_) |> consume(_, _)
+}
+"#,
+        ),
+    ]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(
+        dir.path(),
+        r#"
+import { bound, piped } from "./main";
+console.log([bound(-1), bound(3), piped(-1), piped(3)].join(","));
+"#,
+    );
+    assert_eq!(result.trim(), "30,6,30,6");
+}

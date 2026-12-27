@@ -1017,15 +1017,20 @@ impl<'a> Plan<'a> {
         &self,
         snapshot: &crate::interop::native::Snapshot<'_>,
         problems: &[crate::interop::native::Problem],
-    ) -> Option<String> {
+        source: &str,
+    ) -> Vec<usize> {
         // Prefer valid raw overloads. Only rejected arguments need structural
         // nullable adaptation, including recursive producers. Nominal parameters
         // retain private members and overloads. Keep source offsets stable.
-        let mut adjusted = None;
+        let mut offsets = Vec::new();
         for group in self.bound_arguments.chunk_by(|a, b| a.0 == b.0) {
             let call = &self.calls[group[0].0];
             let signature = snapshot.call_signature(call.end, call.args.iter());
             for &(_, index, offset) in group {
+                // Each placeholder transitions to $out at most once.
+                if source.get(offset..offset + "$out".len()) != Some("    ") {
+                    continue;
+                }
                 if !self.regions.iter().any(|(range, _)| {
                     range.start == offset
                         && problems
@@ -1041,11 +1046,10 @@ impl<'a> Plan<'a> {
                 {
                     continue;
                 }
-                let source = adjusted.get_or_insert_with(|| self.source.clone());
-                source.replace_range(offset..offset + "$out".len(), "$out");
+                offsets.push(offset);
             }
         }
-        adjusted
+        offsets
     }
 
     fn run(
@@ -1058,32 +1062,31 @@ impl<'a> Plan<'a> {
         let fallback = self.calls[0].span;
         let file = dir.join(".floe-foreign.ts");
         let project = Project::acquire(native, root).map_err(|e| (fallback, e))?;
-        let snapshot = project
+        let mut snapshot = project
             .snapshot_in_revision(&file, &self.source)
             .map_err(|e| (fallback, e))?;
-        let problems = snapshot.diagnostics().map_err(|e| (fallback, e))?;
-        let mut adjusted = self.adapt_bound_arguments(&snapshot, &problems);
-        let snapshot = if let Some(source) = &adjusted {
-            project.snapshot_in_revision(&file, source)
-        } else {
-            Ok(snapshot)
-        }
-        .map_err(|e| (fallback, e))?;
-        // Prefer applicable raw overloads. Rejected None values may become null,
-        // while optional literal fields may be omitted. Each position can make
-        // at most those two transitions, preserving all source offsets.
-        let mut snapshot = snapshot;
+        let mut adjusted: Option<String> = None;
         let mut problems = snapshot.diagnostics().map_err(|e| (fallback, e))?;
-        for _ in 0..self.none_arguments.len() * 2 {
+        // TypeScript can expose only one rejected argument per call at a time.
+        // Bound arguments transition once; literal None positions transition at
+        // most twice. Retry together so newly exposed errors can also adapt.
+        for _ in 0..self.bound_arguments.len() + self.none_arguments.len() * 2 {
             let source = adjusted.as_deref().unwrap_or(&self.source);
+            let adaptations = self.adapt_bound_arguments(&snapshot, &problems, source);
             let omissions = self.optional_omissions(&snapshot, &problems, source);
-            let progress = !omissions.is_empty()
+            let progress = !adaptations.is_empty()
+                || !omissions.is_empty()
                 || problems.iter().any(|problem| {
                     self.rejected_input(problem.code, problem.start, source)
                         .is_some()
                 });
             if !progress {
                 break;
+            }
+            for offset in adaptations {
+                adjusted
+                    .get_or_insert_with(|| self.source.clone())
+                    .replace_range(offset..offset + "$out".len(), "$out");
             }
             for range in omissions {
                 adjusted
