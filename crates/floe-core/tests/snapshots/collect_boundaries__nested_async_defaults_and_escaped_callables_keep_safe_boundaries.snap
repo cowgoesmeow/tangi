@@ -9,10 +9,10 @@ export function nested(flag: boolean, next: () => { ok: true; value: string } | 
       const $errors: Array<any> = [];
       const $projection2 = next(); if (!$projection2.ok) $errors.push($projection2.error);
       const x = $projection2.ok ? $projection2.value : undefined as never;
-      let $projection5 = true; const $projection4 = (() => { try { return (<T, E>($result: { ok: true; value: Promise<T> } | { ok: false; error: E }) => { if (!$result.ok) return $result; const $observed: Promise<T> = $result.value.catch($error => { if ($error === $projection0) { $projection5 = false; void $observed.catch(() => {}); } throw $error; }); return { ok: true as const, value: $observed }; })((() => { return { ok: true as const, value: ((flag) ? (() => { function check(...args: Parameters<typeof $projection3>): ReturnType<typeof $projection3> { try { return $projection3(...args); } catch ($error) { if (($error === $projection0 && $projection0.active)) throw $error; return Promise.reject($error); } }
+      let $projection5 = true; const $projection4 = (() => { try { return (() => { return { ok: true as const, value: ((flag) ? (() => { function check(...args: Parameters<typeof $projection3>): ReturnType<typeof $projection3> { try { const $observed = $projection3(...args).catch($error => { if ($error === $projection0) void $observed.catch(() => {}); throw $error; }); return $observed; } catch ($error) { if (($error === $projection0 && $projection0.active)) throw $error; const $rejected = Promise.reject($error); if ($error === $projection0) void $rejected.catch(() => {}); return $rejected; } }
 function $projection3(value: string = $projection1($projection2.ok, () => x)): Promise<{ ok: true; value: number } | { ok: false; error: string }> { return (async () => {
   return (await validate(value));
-})(); } return $projection1(true, () => check)();  })() : fallback()) }; })()); } catch ($error) { if ($error !== $projection0) throw $error; $projection5 = false; return { ok: true as const, value: undefined as never }; } })();
+})(); } return $projection1(true, () => check)();  })() : fallback()) }; })(); } catch ($error) { if ($error !== $projection0) throw $error; $projection5 = false; return { ok: true as const, value: undefined as never }; } })();
       const pending = $projection5 && $projection4.ok ? $projection4.value : undefined as never;
       const $projection6 = independent(); if (!$projection6.ok) $errors.push($projection6.error);
       if ($errors.length) return { ok: false as const, error: $errors };

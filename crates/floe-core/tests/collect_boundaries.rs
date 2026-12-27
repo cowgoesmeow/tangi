@@ -671,8 +671,49 @@ for (const fn of [synchronous, asynchronous]) for (const flag of [true, false]) 
 }
 
 #[test]
+fn collected_promise_aliases_preserve_identity_and_rejection_ownership() {
+    run(r#"
+export fn nested(next: () -> Result<string, string>, work: (string) -> Promise<number>, save: (Promise<number>, Promise<number>) -> (), extra: () -> Result<number, string>) {
+    collect {
+        const inner = collect {
+            const x = next()?
+            const pending = work(x)
+            const alias = pending
+            const saved = save(pending, alias)
+            1
+        }
+        extra()?
+    }
+}
+"#, r#"
+const unhandled = [];
+process.on('unhandledRejection', error => unhandled.push(error));
+const thrown = new Error('ordinary inner rejection');
+for (const promise of [Promise.resolve(1), Promise.reject(thrown)]) {
+  let saved;
+  const result = nested(() => ({ok:true,value:'input'}), () => promise, (p, alias) => {
+    if (p !== promise || p !== alias) throw Error('promise identity changed');
+    saved = p.catch(error => error);
+  }, () => ({ok:true,value:3}));
+  if (!result.ok || result.value !== 3 || await saved !== await promise.catch(error => error)) throw Error('nested promise outcome changed');
+}
+await new Promise(resolve => setTimeout(resolve, 0));
+if (unhandled.length) throw Error('alias manufactured an unhandled rejection');
+"#);
+}
+
+#[test]
 fn unawaited_dependent_promises_observe_only_dependency_rejections() {
     run(r#"
+export fn inferred(next: () -> Result<string, string>, validate: (string) -> Promise<Result<number, string>>) {
+    collect {
+        const x = next()?
+        async fn check(value: string = x): Result<number, string> { validate(value) |> Promise.await }
+        const wrapper = () => check() |> Promise.await
+        const pending = wrapper()
+        1
+    }
+}
 export fn pending(delayed: boolean, explicit: boolean, next: () -> Result<string, string>, validate: (string) -> Promise<Result<number, string>>, gate: () -> Promise<boolean>, save: (Promise<Result<number, string>>) -> ()) {
     collect {
         const x = next()?
@@ -720,6 +761,13 @@ unhandled.length = 0;
 pending(true, false, () => ({ok:false,error:'next'}), async () => { throw Error('failed binding ran'); }, async () => true, () => {});
 await tick();
 if (unhandled.length) throw Error('unobserved dependency rejection escaped');
+let inferredCalls = 0;
+for (const ok of [false, true]) {
+  const result = inferred(() => ok ? {ok:true,value:'captured'} : {ok:false,error:'next'},
+    async value => { inferredCalls++; return {ok:true,value:1}; });
+  await tick();
+  if (result.ok !== ok || inferredCalls !== Number(ok) || unhandled.length) throw Error('async arrow leaked dependency rejection');
+}
 process.off('unhandledRejection', listener);
 "#);
 }

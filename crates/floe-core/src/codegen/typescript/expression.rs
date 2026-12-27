@@ -12,7 +12,7 @@ use super::super::{
     DEEP_EQUAL_FN, GlobalName, binop_str, checker_agrees, escape_string, unaryop_str,
 };
 use super::generator::{
-    CaptureContext, CollectDefaultReads, CollectReadRestore, CollectScope, THROW_NOT_IMPLEMENTED,
+    CaptureContext, CollectReadRestore, CollectScope, THROW_NOT_IMPLEMENTED,
     THROW_UNREACHABLE, TypeScriptGenerator,
 };
 
@@ -75,6 +75,17 @@ impl<'a> TypeScriptGenerator<'a> {
                 let context = std::mem::take(&mut self.collect_reads);
                 let mut closure = self.emit_expr_at(expr, jsx_root);
                 self.collect_reads = context;
+                if matches!(expr.kind, ExprKind::Arrow { async_fn: true, .. }) {
+                    let skips = self.collect_recovery_scopes(&reads);
+                    let observe = Self::observe_collect_producer("fn(...args)", &skips);
+                    closure = pretty::concat([
+                        pretty::str(format!(
+                            "(<A extends unknown[], T>(fn: (...args: A) => Promise<T>) => (...args: A) => {{ {observe} }})("
+                        )),
+                        closure,
+                        pretty::str(")"),
+                    ]);
+                }
                 for (ready, reader) in reads {
                     closure = pretty::concat([
                         pretty::str(format!("{reader}({ready}, () => ")),
@@ -1086,41 +1097,28 @@ impl<'a> TypeScriptGenerator<'a> {
         declaration: &crate::parser::ast::TypedFunctionDecl,
     ) -> Document {
         let mut reads = self.collect_read_dependencies(&declaration.body);
-        let defaults = declaration.params.iter().enumerate().filter_map(|(index, param)| {
-            let reads = self.collect_read_dependencies(param.default.as_ref()?);
-            (!reads.is_empty()).then_some((index, reads))
-        }).collect::<CollectDefaultReads>();
-        let implementation = if defaults.is_empty() {
-            declaration.name.clone()
-        } else {
-            self.fresh_capture_name()
-        };
-        let function = if defaults.is_empty() {
-            let context = std::mem::take(&mut self.collect_reads);
-            let function = self.emit_function_named(declaration, &implementation, false);
-            self.collect_reads = context;
-            function
-        } else {
-            self.emit_function_named(declaration, &implementation, true)
-        };
-        let function = if defaults.is_empty() {
-            function
-        } else {
-            // Default dependencies are conditional. Carry recovery markers
-            // through aliases without reading a default until it is selected.
-            for (_, required) in &defaults {
-                for (_, reader) in required {
-                    let marker = ("true".to_owned(), reader.clone());
-                    if !reads.contains(&marker) {
-                        reads.push(marker);
-                    }
+        let mut guarded_defaults = false;
+        for default in declaration.params.iter().filter_map(|param| param.default.as_ref()) {
+            for (_, reader) in self.collect_read_dependencies(default) {
+                guarded_defaults = true;
+                // The default checks the selected path at invocation, not at capture.
+                let marker = ("true".to_owned(), reader);
+                if !reads.contains(&marker) {
+                    reads.push(marker);
                 }
             }
+        }
+        let observe = declaration.async_fn && !reads.is_empty();
+        let function = if guarded_defaults || observe {
+            let implementation = self.fresh_capture_name();
+            let function = self.emit_function_named(declaration, &implementation, true);
             pretty::concat([
-                self.emit_collect_default_wrapper(declaration, &implementation, &defaults),
+                self.emit_collect_function_wrapper(declaration, &implementation, &reads),
                 pretty::line(),
                 function,
             ])
+        } else {
+            self.emit_function_named(declaration, &declaration.name, false)
         };
         if !reads.is_empty() {
             self.set_collect_reads(item.span, reads);
@@ -1128,11 +1126,32 @@ impl<'a> TypeScriptGenerator<'a> {
         function
     }
 
-    fn emit_collect_default_wrapper(
+    fn collect_recovery_scopes(&mut self, reads: &[(String, String)]) -> Vec<&str> {
+        let mut skips = Vec::new();
+        for scope in &mut self.collect_scopes {
+            if reads.iter().any(|(_, reader)| *reader == scope.reader) {
+                scope.used = true;
+                skips.push(scope.skip.as_str());
+            }
+        }
+        skips
+    }
+
+    // Observe the producer once. Attaching a catch chain to each alias
+    // would change promise identity and manufacture unhandled rejections.
+    fn observe_collect_producer(call: &str, skips: &[&str]) -> String {
+        let unavailable = skips.iter().map(|skip| format!("$error === {skip}"))
+            .collect::<Vec<_>>().join(" || ");
+        format!(
+            "const $observed = {call}.catch($error => {{ if ({unavailable}) void $observed.catch(() => {{}}); throw $error; }}); return $observed;"
+        )
+    }
+
+    fn emit_collect_function_wrapper(
         &mut self,
         declaration: &crate::parser::ast::TypedFunctionDecl,
         implementation: &str,
-        defaults: &CollectDefaultReads,
+        reads: &[(String, String)],
     ) -> Document {
         let types = if declaration.type_params.is_empty() {
             String::new()
@@ -1148,22 +1167,15 @@ impl<'a> TypeScriptGenerator<'a> {
         docs.push(pretty::str(format!(
             "(...args: Parameters<typeof {instantiated}>): ReturnType<typeof {instantiated}> {{"
         )));
-        let mut skips = Vec::new();
-        for (_, reads) in defaults {
-            for (_, reader) in reads {
-                if let Some(scope) = self.collect_scopes.iter_mut().find(|scope| scope.reader == *reader) {
-                    scope.used = true;
-                    if !skips.contains(&scope.skip) {
-                        skips.push(scope.skip.clone());
-                    }
-                }
-            }
-        }
+let skips = self.collect_recovery_scopes(reads);
         if declaration.async_fn {
-            let unavailable = skips.iter().map(|skip| format!("($error === {skip} && {skip}.active)"))
+            let observe = Self::observe_collect_producer(&format!("{instantiated}(...args)"), &skips);
+            let unavailable = skips.iter().map(|skip| format!("$error === {skip}"))
+                .collect::<Vec<_>>().join(" || ");
+            let active = skips.iter().map(|skip| format!("($error === {skip} && {skip}.active)"))
                 .collect::<Vec<_>>().join(" || ");
             docs.push(pretty::str(format!(
-                " try {{ return {instantiated}(...args); }} catch ($error) {{ if ({unavailable}) throw $error; return Promise.reject($error); }} }}"
+                " try {{ {observe} }} catch ($error) {{ if ({active}) throw $error; const $rejected = Promise.reject($error); if ({unavailable}) void $rejected.catch(() => {{}}); return $rejected; }} }}"
             )));
         } else {
             docs.push(pretty::str(format!(" return {instantiated}(...args); }}")));
@@ -1325,11 +1337,6 @@ impl<'a> TypeScriptGenerator<'a> {
             );
         }
         let ready = self.fresh_capture_name();
-        let collected = if matches!(expr.ty.as_ref(), crate::checker::Type::Promise(_)) {
-            self.observe_collected_promise(collected, &ready)
-        } else {
-            collected
-        };
         let value = pretty::concat([
             pretty::str(format!("let {ready} = true; const {temp} = ")),
             pretty::str(if expr_contains_await(expr) {
@@ -1344,26 +1351,6 @@ impl<'a> TypeScriptGenerator<'a> {
         ]);
         let ready = format!("{ready} && {temp}.ok");
         (value, temp, ready)
-    }
-
-    fn observe_collected_promise(&self, collected: Document, ready: &str) -> Document {
-        // The binding keeps a rejected promise and becomes unavailable on
-        // dependency failure. Only that known rejection gets a sink. Other
-        // errors stay rejected on the returned promise, so consumers can
-        // handle them normally and unobserved user errors remain unhandled.
-        let unavailable = self.collect_scopes.iter().map(|scope| {
-            format!("$error === {}", scope.skip)
-        }).collect::<Vec<_>>().join(" || ");
-        pretty::concat([
-            pretty::str(
-                "(<T, E>($result: { ok: true; value: Promise<T> } | { ok: false; error: E }) => { if (!$result.ok) return $result; const $observed: Promise<T> = $result.value.catch($error => { ",
-            ),
-            pretty::str(format!(
-                "if ({unavailable}) {{ {ready} = false; void $observed.catch(() => {{}}); }} throw $error; }}); return {{ ok: true as const, value: $observed }}; }})("
-            )),
-            collected,
-            pretty::str(")"),
-        ])
     }
 
     // Each collected binding short-circuits independently. Its first error

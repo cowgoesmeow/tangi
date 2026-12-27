@@ -64,7 +64,7 @@ export async function asynchronous(explicit: boolean, next: () => Promise<{ ok: 
         const $projection14 = Object.assign(new Error("Unavailable collected value"), { active: true }); const $projection15 = <T,>(ready: boolean, value: () => T): T => { if (!ready) throw $projection14; return value(); };
         try {
           const $errors: Array<any> = [];
-          function check(...args: Parameters<typeof $projection16>): ReturnType<typeof $projection16> { try { return $projection16(...args); } catch ($error) { if (($error === $projection11 && $projection11.active)) throw $error; return Promise.reject($error); } }
+          function check(...args: Parameters<typeof $projection16>): ReturnType<typeof $projection16> { try { const $observed = $projection16(...args).catch($error => { if ($error === $projection11) void $observed.catch(() => {}); throw $error; }); return $observed; } catch ($error) { if (($error === $projection11 && $projection11.active)) throw $error; const $rejected = Promise.reject($error); if ($error === $projection11) void $rejected.catch(() => {}); return $rejected; } }
           function $projection16(value: string = $projection12($projection13.ok, () => x)): Promise<{ ok: true; value: number } | { ok: false; error: string }> { return (async () => {
             return (await validate(value));
           })(); }

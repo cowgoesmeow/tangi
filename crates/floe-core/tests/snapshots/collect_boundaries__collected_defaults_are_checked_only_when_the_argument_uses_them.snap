@@ -60,7 +60,7 @@ export async function asynchronous(mode: number, next: () => Promise<{ ok: true;
       const $errors: Array<any> = [];
       const $projection8 = ((await next())); if (!$projection8.ok) $errors.push($projection8.error);
       const x = $projection8.ok ? $projection8.value : undefined as never;
-      function check(...args: Parameters<typeof $projection9>): ReturnType<typeof $projection9> { try { return $projection9(...args); } catch ($error) { if (($error === $projection6 && $projection6.active)) throw $error; return Promise.reject($error); } }
+      function check(...args: Parameters<typeof $projection9>): ReturnType<typeof $projection9> { try { const $observed = $projection9(...args).catch($error => { if ($error === $projection6) void $observed.catch(() => {}); throw $error; }); return $observed; } catch ($error) { if (($error === $projection6 && $projection6.active)) throw $error; const $rejected = Promise.reject($error); if ($error === $projection6) void $rejected.catch(() => {}); return $rejected; } }
       function $projection9(value: string = $projection7($projection8.ok, () => x)): Promise<{ ok: true; value: number } | { ok: false; error: string }> { return (async () => {
         return (await validate(value));
       })(); }

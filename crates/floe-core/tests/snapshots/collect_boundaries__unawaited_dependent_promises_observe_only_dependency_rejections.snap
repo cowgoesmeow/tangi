@@ -2,28 +2,51 @@
 source: crates/floe-core/tests/collect_boundaries.rs
 expression: emitted.code
 ---
-export function pending(delayed: boolean, explicit: boolean, next: () => { ok: true; value: string } | { ok: false; error: string }, validate: (_p0: string) => Promise<{ ok: true; value: number } | { ok: false; error: string }>, gate: () => Promise<boolean>, save: (_p0: Promise<{ ok: true; value: number } | { ok: false; error: string }>) => void) {
+export function inferred(next: () => { ok: true; value: string } | { ok: false; error: string }, validate: (_p0: string) => Promise<{ ok: true; value: number } | { ok: false; error: string }>) {
   return (() => {
     const $projection0 = Object.assign(new Error("Unavailable collected value"), { active: true }); const $projection1 = <T,>(ready: boolean, value: () => T): T => { if (!ready) throw $projection0; return value(); };
     try {
       const $errors: Array<any> = [];
       const $projection2 = next(); if (!$projection2.ok) $errors.push($projection2.error);
       const x = $projection2.ok ? $projection2.value : undefined as never;
-      function check(...args: Parameters<typeof $projection3>): ReturnType<typeof $projection3> { try { return $projection3(...args); } catch ($error) { if (($error === $projection0 && $projection0.active)) throw $error; return Promise.reject($error); } }
+      function check(...args: Parameters<typeof $projection3>): ReturnType<typeof $projection3> { try { const $observed = $projection3(...args).catch($error => { if ($error === $projection0) void $observed.catch(() => {}); throw $error; }); return $observed; } catch ($error) { if (($error === $projection0 && $projection0.active)) throw $error; const $rejected = Promise.reject($error); if ($error === $projection0) void $rejected.catch(() => {}); return $rejected; } }
       function $projection3(value: string = $projection1($projection2.ok, () => x)): Promise<{ ok: true; value: number } | { ok: false; error: string }> { return (async () => {
         return (await validate(value));
       })(); }
-      async function wrapper(): Promise<{ ok: true; value: number } | { ok: false; error: string }> {
-        const selected = ((delayed) ? (await gate()) : true);
-        return ((selected) ? ((explicit) ? (await check("valid")) : (await check())) : { ok: true as const, value: 0 });
-      }
-      let $projection5 = true; const $projection4 = (() => { try { return (<T, E>($result: { ok: true; value: Promise<T> } | { ok: false; error: E }) => { if (!$result.ok) return $result; const $observed: Promise<T> = $result.value.catch($error => { if ($error === $projection0) { $projection5 = false; void $observed.catch(() => {}); } throw $error; }); return { ok: true as const, value: $observed }; })((() => { return { ok: true as const, value: $projection1(true, () => wrapper)() }; })()); } catch ($error) { if ($error !== $projection0) throw $error; $projection5 = false; return { ok: true as const, value: undefined as never }; } })();
-      const promise = $projection5 && $projection4.ok ? $projection4.value : undefined as never;
-      let $projection7 = true; const $projection6 = (() => { try { return (() => { return { ok: true as const, value: save($projection1($projection5 && $projection4.ok, () => promise)) }; })(); } catch ($error) { if ($error !== $projection0) throw $error; $projection7 = false; return { ok: true as const, value: undefined as never }; } })();
-      const saved = $projection7 && $projection6.ok ? $projection6.value : undefined as never;
+      let $projection5 = true; const $projection4 = (() => { try { return (() => { return { ok: true as const, value: $projection1(true, () => (<A extends unknown[], T>(fn: (...args: A) => Promise<T>) => (...args: A) => { const $observed = fn(...args).catch($error => { if ($error === $projection0) void $observed.catch(() => {}); throw $error; }); return $observed; })(async () => (await check()))) }; })(); } catch ($error) { if ($error !== $projection0) throw $error; $projection5 = false; return { ok: true as const, value: undefined as never }; } })();
+      const wrapper = $projection5 && $projection4.ok ? $projection4.value : undefined as never;
+      let $projection7 = true; const $projection6 = (() => { try { return (() => { return { ok: true as const, value: $projection1($projection5 && $projection4.ok, () => wrapper)() }; })(); } catch ($error) { if ($error !== $projection0) throw $error; $projection7 = false; return { ok: true as const, value: undefined as never }; } })();
+      const pending = $projection7 && $projection6.ok ? $projection6.value : undefined as never;
       
       if ($errors.length) return { ok: false as const, error: $errors };
       return { ok: true as const, value: 1 };
     } finally { $projection0.active = false; }
+  })();
+}
+
+export function pending(delayed: boolean, explicit: boolean, next: () => { ok: true; value: string } | { ok: false; error: string }, validate: (_p0: string) => Promise<{ ok: true; value: number } | { ok: false; error: string }>, gate: () => Promise<boolean>, save: (_p0: Promise<{ ok: true; value: number } | { ok: false; error: string }>) => void) {
+  return (() => {
+    const $projection8 = Object.assign(new Error("Unavailable collected value"), { active: true }); const $projection9 = <T,>(ready: boolean, value: () => T): T => { if (!ready) throw $projection8; return value(); };
+    try {
+      const $errors: Array<any> = [];
+      const $projection10 = next(); if (!$projection10.ok) $errors.push($projection10.error);
+      const x = $projection10.ok ? $projection10.value : undefined as never;
+      function check(...args: Parameters<typeof $projection11>): ReturnType<typeof $projection11> { try { const $observed = $projection11(...args).catch($error => { if ($error === $projection8) void $observed.catch(() => {}); throw $error; }); return $observed; } catch ($error) { if (($error === $projection8 && $projection8.active)) throw $error; const $rejected = Promise.reject($error); if ($error === $projection8) void $rejected.catch(() => {}); return $rejected; } }
+      function $projection11(value: string = $projection9($projection10.ok, () => x)): Promise<{ ok: true; value: number } | { ok: false; error: string }> { return (async () => {
+        return (await validate(value));
+      })(); }
+      function wrapper(...args: Parameters<typeof $projection12>): ReturnType<typeof $projection12> { try { const $observed = $projection12(...args).catch($error => { if ($error === $projection8) void $observed.catch(() => {}); throw $error; }); return $observed; } catch ($error) { if (($error === $projection8 && $projection8.active)) throw $error; const $rejected = Promise.reject($error); if ($error === $projection8) void $rejected.catch(() => {}); return $rejected; } }
+      function $projection12(): Promise<{ ok: true; value: number } | { ok: false; error: string }> { return (async () => {
+        const selected = ((delayed) ? (await gate()) : true);
+        return ((selected) ? ((explicit) ? (await check("valid")) : (await check())) : { ok: true as const, value: 0 });
+      })(); }
+      let $projection14 = true; const $projection13 = (() => { try { return (() => { return { ok: true as const, value: $projection9(true, () => wrapper)() }; })(); } catch ($error) { if ($error !== $projection8) throw $error; $projection14 = false; return { ok: true as const, value: undefined as never }; } })();
+      const promise = $projection14 && $projection13.ok ? $projection13.value : undefined as never;
+      let $projection16 = true; const $projection15 = (() => { try { return (() => { return { ok: true as const, value: save($projection9($projection14 && $projection13.ok, () => promise)) }; })(); } catch ($error) { if ($error !== $projection8) throw $error; $projection16 = false; return { ok: true as const, value: undefined as never }; } })();
+      const saved = $projection16 && $projection15.ok ? $projection15.value : undefined as never;
+      
+      if ($errors.length) return { ok: false as const, error: $errors };
+      return { ok: true as const, value: 1 };
+    } finally { $projection8.active = false; }
   })();
 }

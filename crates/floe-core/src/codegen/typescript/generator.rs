@@ -455,7 +455,6 @@ pub(super) enum CaptureContext {
     ConstArgument,
 }
 
-pub(super) type CollectDefaultReads = Vec<(usize, Vec<(String, String)>)>;
 pub(super) type CollectReadRestore = (crate::lexer::span::Span, Option<Vec<(String, String)>>);
 
 pub(super) struct CollectScope {

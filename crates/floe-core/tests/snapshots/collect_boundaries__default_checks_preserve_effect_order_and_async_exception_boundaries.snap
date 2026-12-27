@@ -27,7 +27,7 @@ export async function asynchronous(next: () => Promise<{ ok: true; value: string
       const $errors: Array<any> = [];
       const $projection8 = ((await next())); if (!$projection8.ok) $errors.push($projection8.error);
       const x = $projection8.ok ? $projection8.value : undefined as never;
-      function check(...args: Parameters<typeof $projection9>): ReturnType<typeof $projection9> { try { return $projection9(...args); } catch ($error) { if (($error === $projection6 && $projection6.active)) throw $error; return Promise.reject($error); } }
+      function check(...args: Parameters<typeof $projection9>): ReturnType<typeof $projection9> { try { const $observed = $projection9(...args).catch($error => { if ($error === $projection6) void $observed.catch(() => {}); throw $error; }); return $observed; } catch ($error) { if (($error === $projection6 && $projection6.active)) throw $error; const $rejected = Promise.reject($error); if ($error === $projection6) void $rejected.catch(() => {}); return $rejected; } }
       function $projection9(prefix: string, value: string = make($projection7($projection8.ok, () => x))): Promise<{ ok: true; value: number } | { ok: false; error: string }> { return (async () => {
         return (await validate(prefix + value));
       })(); }
@@ -45,11 +45,11 @@ export function unawaited(next: () => { ok: true; value: string } | { ok: false;
       const $errors: Array<any> = [];
       const $projection14 = next(); if (!$projection14.ok) $errors.push($projection14.error);
       const x = $projection14.ok ? $projection14.value : undefined as never;
-      function check(...args: Parameters<typeof $projection15>): ReturnType<typeof $projection15> { try { return $projection15(...args); } catch ($error) { if (($error === $projection12 && $projection12.active)) throw $error; return Promise.reject($error); } }
+      function check(...args: Parameters<typeof $projection15>): ReturnType<typeof $projection15> { try { const $observed = $projection15(...args).catch($error => { if ($error === $projection12) void $observed.catch(() => {}); throw $error; }); return $observed; } catch ($error) { if (($error === $projection12 && $projection12.active)) throw $error; const $rejected = Promise.reject($error); if ($error === $projection12) void $rejected.catch(() => {}); return $rejected; } }
       function $projection15(value: string = $projection13($projection14.ok, () => x)): Promise<{ ok: true; value: number } | { ok: false; error: string }> { return (async () => {
         return (await validate(value));
       })(); }
-      let $projection17 = true; const $projection16 = (() => { try { return (<T, E>($result: { ok: true; value: Promise<T> } | { ok: false; error: E }) => { if (!$result.ok) return $result; const $observed: Promise<T> = $result.value.catch($error => { if ($error === $projection12) { $projection17 = false; void $observed.catch(() => {}); } throw $error; }); return { ok: true as const, value: $observed }; })((() => { return { ok: true as const, value: $projection13(true, () => check)() }; })()); } catch ($error) { if ($error !== $projection12) throw $error; $projection17 = false; return { ok: true as const, value: undefined as never }; } })();
+      let $projection17 = true; const $projection16 = (() => { try { return (() => { return { ok: true as const, value: $projection13(true, () => check)() }; })(); } catch ($error) { if ($error !== $projection12) throw $error; $projection17 = false; return { ok: true as const, value: undefined as never }; } })();
       const pending = $projection17 && $projection16.ok ? $projection16.value : undefined as never;
       
       if ($errors.length) return { ok: false as const, error: $errors };
