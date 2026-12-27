@@ -3,6 +3,25 @@ use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
 #[test]
+fn match_guards_require_boolean_and_infer_parameters() {
+    for guard in ["1", r#""yes""#, "[1]", "Some(1)", "Ok(1)"] {
+        let diagnostics = check(&format!(
+            "fn invalid() {{ match 1 {{ value when {guard} -> value, _ -> 0 }} }}"
+        ));
+        assert!(has_error_containing(&diagnostics, "match guard must be boolean"), "{guard}: {diagnostics:?}");
+    }
+    let diagnostics = check(
+        "fn valid(flag): number { match 1 { value when flag -> value, _ -> 0 } }
+         const bad = valid(1)",
+    );
+    assert!(has_error(&diagnostics, ErrorCode::TypeMismatch), "{diagnostics:?}");
+    let diagnostics = check(
+        "fn valid(flag: boolean): number { match 1 { value when flag && value > 0 -> value, _ -> 0 } }",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
 fn literal_union_function_returns() {
     let diagnostics = check(r#"
 typealias Field = OneOf<"img_url", "background_img_url">

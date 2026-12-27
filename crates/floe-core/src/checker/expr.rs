@@ -1062,7 +1062,7 @@ impl Checker {
             self.check_pattern(&arm.pattern, &subject_ty);
             // Type-check guard expression if present
             if let Some(guard) = &arm.guard {
-                self.check_expr_with_expected(guard, None);
+                self.check_boolean_condition(guard, "match guard");
             }
             let arm_type = self.check_literal_result(&arm.body);
             self.env.pop_scope();
@@ -1102,41 +1102,45 @@ impl Checker {
         }
     }
 
+    fn check_boolean_condition(&mut self, condition: &Expr, context: &str) {
+        let ty = self.check_expr_with_expected(condition, None);
+        let concrete = self.resolve_type_to_concrete(&ty);
+        if !matches!(concrete, Type::Bool | Type::Error)
+            && (!matches!(concrete, Type::Var(_))
+                || super::unify::unify(&ty, &Type::Bool).is_err())
+        {
+            let help = match &concrete {
+                Type::Number => "compare the number explicitly, for example `count > 0`",
+                Type::String => {
+                    "compare the string explicitly, for example `name != \"\"`; boolean literals have no quotes"
+                }
+                Type::Array(_) => {
+                    "test the length explicitly, for example `Array.length(items) > 0`"
+                }
+                ty if ty.is_option() => {
+                    "match on `Some(value)` and `None` to handle absence explicitly"
+                }
+                ty if ty.is_result() => {
+                    "match on `Ok(value)` and `Err(error)` to handle failure explicitly"
+                }
+                _ => {
+                    "Floe does not coerce values to booleans; use a comparison or match on the value"
+                }
+            };
+            self.emit_error_with_help(
+                format!("{context} must be boolean, found `{ty}`"),
+                condition.span,
+                ErrorCode::TypeMismatch,
+                "expected `boolean`",
+                help,
+            );
+        }
+    }
+
     fn check_if(&mut self, branches: &[crate::parser::ast::IfBranch], otherwise: &Expr) -> Type {
         let mut types = Vec::with_capacity(branches.len());
         for branch in branches {
-            let ty = self.check_expr_with_expected(&branch.condition, None);
-            let concrete = self.resolve_type_to_concrete(&ty);
-            if !matches!(concrete, Type::Bool | Type::Error)
-                && (!matches!(concrete, Type::Var(_))
-                    || super::unify::unify(&ty, &Type::Bool).is_err())
-            {
-                let help = match &concrete {
-                    Type::Number => "compare the number explicitly, for example `count > 0`",
-                    Type::String => {
-                        "compare the string explicitly, for example `name != \"\"`; boolean literals have no quotes"
-                    }
-                    Type::Array(_) => {
-                        "test the length explicitly, for example `Array.length(items) > 0`"
-                    }
-                    ty if ty.is_option() => {
-                        "match on `Some(value)` and `None` to handle absence explicitly"
-                    }
-                    ty if ty.is_result() => {
-                        "match on `Ok(value)` and `Err(error)` to handle failure explicitly"
-                    }
-                    _ => {
-                        "Floe does not coerce values to booleans; use a comparison or match on the value"
-                    }
-                };
-                self.emit_error_with_help(
-                    format!("if condition must be boolean, found `{ty}`"),
-                    branch.condition.span,
-                    ErrorCode::TypeMismatch,
-                    "expected `boolean`",
-                    help,
-                );
-            }
+            self.check_boolean_condition(&branch.condition, "if condition");
             self.env.push_scope();
             types.push(self.check_literal_result(&branch.body));
             self.env.pop_scope();
