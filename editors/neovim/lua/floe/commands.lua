@@ -59,7 +59,6 @@ end
 local task_generation = 0
 local function run(buf, command, extra)
   -- CLI tasks operate on disk; never silently discard or ignore modified inputs.
-  local config = require('floe').config
   local root = require('floe.lsp').project_root(buf)
   task_generation = task_generation + 1
   local generation = task_generation

@@ -1,5 +1,5 @@
 -- Run: nvim --headless -u NONE -l editors/neovim/tests/tasks.lua
-vim.opt.runtimepath:append('editors/neovim')
+vim.opt.runtimepath:prepend(vim.fn.getcwd() .. '/editors/neovim')
 local floe = require('floe')
 floe.config.cmd = { 'mise', 'exec', 'floe@0.32.0', '--', 'floe', 'lsp' }
 local expected = { 'mise', 'exec', 'floe@0.32.0', '--', 'floe', 'check' }
@@ -25,7 +25,9 @@ vim.notify = function(message) messages[#messages + 1] = message end
 require('floe.commands').setup()
 local function finish(index, result)
   pending[index].callback(result)
-  vim.wait(20, function() return false end)
+  local flushed = false
+  vim.schedule(function() flushed = true end)
+  assert(vim.wait(1000, function() return flushed end))
 end
 vim.cmd('FloeCheck')
 vim.cmd('FloeBuild')
