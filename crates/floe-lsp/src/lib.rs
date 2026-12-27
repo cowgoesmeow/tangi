@@ -970,8 +970,7 @@ impl FloeLsp {
         .await;
     }
 
-    // A request immediately following didOpen/didChange must not read an
-    // absent or older snapshot. Only wait for edits to the requested URI.
+    // Requests must wait for accepted edits to this URI or its dependencies.
     async fn await_document(&self, uri: &Url) {
         let ready = self
             .inputs
@@ -1286,6 +1285,12 @@ impl FloeLsp {
             let project = projects.roots.entry(root.clone()).or_default().clone();
             let overlapping = !opening && inputs.pending.contains_key(&uri);
             inputs.pending.entry(uri.clone()).or_default();
+            // Install dependent barriers under the same gate as the overlay.
+            // Requests must not observe an older importer while this edit is
+            // being analysed, before its cascade gets a compiler slot.
+            for dependent in self.dependents_of(&uri).await {
+                inputs.pending.entry(dependent).or_default();
+            }
             if let Some(previous) = inputs.open.get(&uri) {
                 previous.cancelled.send_replace(true);
             }

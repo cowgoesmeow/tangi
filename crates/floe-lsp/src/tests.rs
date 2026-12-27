@@ -492,7 +492,10 @@ fn symbol_index_function() {
         "function detail should use a colon for the return type"
     );
     let pair = build_index("fn pair(): (number, number) { (1, 2) }");
-    assert_eq!(pair.find_by_name("pair")[0].detail, "fn pair(): (number, number)");
+    assert_eq!(
+        pair.find_by_name("pair")[0].detail,
+        "fn pair(): (number, number)"
+    );
 }
 
 #[test]
@@ -2627,7 +2630,8 @@ async fn scheduling_syntax_lifetime_tracks_live_imports_and_revalidates_reopened
             "export fn value(): number { 42 }",
         )
         .unwrap();
-        let source = format!("import {{ value }} from \"./{name}\"\nconst answer: number = value()");
+        let source =
+            format!("import {{ value }} from \"./{name}\"\nconst answer: number = value()");
         // Same compiler and input sequence without editor lifetime pruning.
         // This is a retained-tree comparison, not an allocator/RSS estimate.
         FloeLsp::analyse_document(
@@ -2927,7 +2931,9 @@ async fn scheduling_unrelated_overlay_does_not_repeat_semantic_analysis() {
         let server = server.clone();
         let uri = uri.clone();
         tokio::spawn(async move {
-            server.edit_document(uri, "const answer = 2", 2, false).await;
+            server
+                .edit_document(uri, "const answer = 2", 2, false)
+                .await;
         })
     };
     reached.await.unwrap();
@@ -2981,7 +2987,11 @@ async fn scheduling_close_and_reopen_do_not_resurrect_old_analysis() {
     let reopening = {
         let server = server.clone();
         let uri = uri.clone();
-        tokio::spawn(async move { server.edit_document(uri, "const fresh = true", 1, true).await })
+        tokio::spawn(async move {
+            server
+                .edit_document(uri, "const fresh = true", 1, true)
+                .await
+        })
     };
     scheduling_accepted(&server, &uri, 1).await;
     resume.send(()).unwrap();
@@ -2993,6 +3003,128 @@ async fn scheduling_close_and_reopen_do_not_resurrect_old_analysis() {
         "const fresh = true"
     );
     transport.abort();
+}
+
+async fn assert_unsaved_dependency_requests_wait(burst: bool) {
+    use std::future::Future;
+    use std::task::Poll;
+    use tower_lsp::LanguageServer;
+
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, uri) = scheduling_project();
+    let dependency = Url::from_file_path(dir.path().join("dep.fl")).unwrap();
+    let original = "export fn value(): number { 1 }";
+    std::fs::write(dir.path().join("dep.fl"), original).unwrap();
+    server
+        .edit_document(dependency.clone(), original, 1, true)
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    server
+        .edit_document(
+            uri.clone(),
+            "import { value } from \"./dep\"\nexport const answer = value()",
+            1,
+            true,
+        )
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    let project = server.inputs.lock().await.open[&dependency].project.clone();
+    let mut version = 1;
+    for (source, expected) in [
+        ("export fn value(): string { \"unsaved\" }", Some("string")),
+        ("export fn value(", None),
+        (original, Some("number")),
+    ] {
+        let (reached, resume) = scheduling_pause(&project).await;
+        let mut reached = Some(reached);
+        let mut edits = Vec::new();
+        let count = if burst { 4 } else { 1 };
+        for edit in 0..count {
+            version += 1;
+            let editing_server = server.clone();
+            let edited_dependency = dependency.clone();
+            edits.push(tokio::spawn(async move {
+                editing_server
+                    .edit_document(edited_dependency, source, version, false)
+                    .await;
+            }));
+            scheduling_accepted(&server, &dependency, version).await;
+            if edit == 0 {
+                tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                    // The first worker is paused before publication; later
+                    // versions are accepted without releasing its compiler.
+                    reached.take().unwrap().await.unwrap();
+                })
+                .await
+                .unwrap();
+            }
+        }
+        let mut hover = Box::pin(
+            server.hover(
+                serde_json::from_value(serde_json::json!({
+                    "textDocument": { "uri": uri },
+                    "position": { "line": 1, "character": 15 }
+                }))
+                .unwrap(),
+            ),
+        );
+        std::future::poll_fn(|cx| {
+            assert!(
+                hover.as_mut().poll(cx).is_pending(),
+                "importer request returned before unsaved dependency publication"
+            );
+            Poll::Ready(())
+        })
+        .await;
+        resume.send(()).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            for edit in edits {
+                edit.await.unwrap();
+            }
+            let answer = hover.await.unwrap();
+            if let Some(expected) = expected {
+                assert!(
+                    serde_json::to_string(&answer).unwrap().contains(expected),
+                    "{answer:?}"
+                );
+            }
+        })
+        .await
+        .expect("dependency cascade or waiting request deadlocked");
+        let mut imported = false;
+        let mut dependency_published = false;
+        while !imported || !dependency_published {
+            let publication = scheduling_diagnostic(&mut wire).await;
+            if publication["uri"] == uri.as_str() {
+                imported = true;
+                assert_eq!(publication["version"], 1);
+                assert_eq!(
+                    publication["diagnostics"].as_array().unwrap().is_empty(),
+                    expected.is_some(),
+                    "{publication}"
+                );
+            } else if publication["uri"] == dependency.as_str() {
+                dependency_published = true;
+                assert_eq!(publication["version"], version);
+            }
+        }
+        assert!(server.inputs.lock().await.pending.is_empty());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("dep.fl")).unwrap(),
+            original
+        );
+    }
+    transport.abort();
+}
+
+#[tokio::test]
+async fn scheduling_unsaved_dependency_requests_wait_and_recover() {
+    assert_unsaved_dependency_requests_wait(false).await;
+}
+
+#[tokio::test]
+async fn scheduling_unsaved_dependency_bursts_wait_and_recover() {
+    assert_unsaved_dependency_requests_wait(true).await;
 }
 
 #[tokio::test]
@@ -3677,11 +3809,7 @@ async fn scheduling_duplicate_queued_rechecks_share_fresh_analysis() {
     scheduling_diagnostic(&mut wire).await;
     let project = server.inputs.lock().await.open[&uri].project.clone();
     let held = project.analysis.lock().await;
-    std::fs::write(
-        &dependency,
-        "export fn value(): string { \"changed\" }",
-    )
-    .unwrap();
+    std::fs::write(&dependency, "export fn value(): string { \"changed\" }").unwrap();
     let rechecking = {
         let server = server.clone();
         let uri = uri.clone();
@@ -4116,20 +4244,36 @@ async fn mixed_monorepo_editor_survives_dependency_repair_and_restart() {
     let app = dir.path().join("apps/web");
     let library = dir.path().join("packages/math");
     let foreign = dir.path().join("packages/foreign");
-    for path in [&app, &library, &foreign, &dir.path().join("node_modules/@demo")] {
+    for path in [
+        &app,
+        &library,
+        &foreign,
+        &dir.path().join("node_modules/@demo"),
+    ] {
         std::fs::create_dir_all(path).unwrap();
     }
     for (path, manifest) in [
-        (dir.path(), r#"{"private":true,"workspaces":["apps/*","packages/*"]}"#),
-        (app.as_path(), r#"{"dependencies":{"@demo/math":"workspace:*","@demo/foreign":"workspace:*"}}"#),
-        (library.as_path(), r#"{"name":"@demo/math","exports":{".":{"floe":"./index.fl"}}}"#),
-        (foreign.as_path(), r#"{"name":"@demo/foreign","exports":{".":{"source":"./index.ts"}}}"#),
+        (
+            dir.path(),
+            r#"{"private":true,"workspaces":["apps/*","packages/*"]}"#,
+        ),
+        (
+            app.as_path(),
+            r#"{"dependencies":{"@demo/math":"workspace:*","@demo/foreign":"workspace:*"}}"#,
+        ),
+        (
+            library.as_path(),
+            r#"{"name":"@demo/math","exports":{".":{"floe":"./index.fl"}}}"#,
+        ),
+        (
+            foreign.as_path(),
+            r#"{"name":"@demo/foreign","exports":{".":{"source":"./index.ts"}}}"#,
+        ),
     ] {
         std::fs::write(path.join("package.json"), manifest).unwrap();
     }
     for (name, path) in [("math", &library), ("foreign", &foreign)] {
-        std::os::unix::fs::symlink(path, dir.path().join("node_modules/@demo").join(name))
-            .unwrap();
+        std::os::unix::fs::symlink(path, dir.path().join("node_modules/@demo").join(name)).unwrap();
     }
     let dependency = library.join("index.fl");
     let original = "export fn read(): number { 42 }\n";
@@ -4154,81 +4298,136 @@ async fn mixed_monorepo_editor_survives_dependency_repair_and_restart() {
         let (server, mut wire, transport) = scheduling_server().await;
         server.edit_document(uri.clone(), source, 1, true).await;
         let publication = scheduling_diagnostic(&mut wire).await;
-        assert!(publication["diagnostics"].as_array().unwrap().is_empty(), "{publication}");
+        assert!(
+            publication["diagnostics"].as_array().unwrap().is_empty(),
+            "{publication}"
+        );
 
         for (path, replacement, broken) in [
-            (dependency.clone(), "export fn read(): string { \"changed\" }\n", true),
+            (
+                dependency.clone(),
+                "export fn read(): string { \"changed\" }\n",
+                true,
+            ),
             (dependency.clone(), original, false),
-            (foreign.join("index.ts"), "export function echo(value: string): string { return value; }\n", true),
-            (foreign.join("index.ts"), "export function echo(value: number): number { return value; }\n", false),
+            (
+                foreign.join("index.ts"),
+                "export function echo(value: string): string { return value; }\n",
+                true,
+            ),
+            (
+                foreign.join("index.ts"),
+                "export function echo(value: number): number { return value; }\n",
+                false,
+            ),
         ] {
             std::fs::write(&path, replacement).unwrap();
-            server.did_change_watched_files(
-                serde_json::from_value(serde_json::json!({
-                    "changes": [{"uri": Url::from_file_path(&path).unwrap(), "type": 2}]
-                })).unwrap(),
-            ).await;
+            server
+                .did_change_watched_files(
+                    serde_json::from_value(serde_json::json!({
+                        "changes": [{"uri": Url::from_file_path(&path).unwrap(), "type": 2}]
+                    }))
+                    .unwrap(),
+                )
+                .await;
             let publication = scheduling_diagnostic(&mut wire).await;
             assert_eq!(publication["uri"], uri.as_str());
             assert_eq!(publication["version"], 1);
             assert_eq!(
-                publication["diagnostics"].as_array().unwrap().iter().any(|d| d["severity"] == 1),
+                publication["diagnostics"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|d| d["severity"] == 1),
                 broken,
                 "restart {restart}: {publication}"
             );
-            let definition = server.goto_definition(
-                serde_json::from_value(serde_json::json!({
-                    "textDocument": {"uri": uri},
-                    "position": offset_to_position(source, source.find("read()").unwrap())
-                })).unwrap(),
-            ).await.unwrap().unwrap();
+            let definition = server
+                .goto_definition(
+                    serde_json::from_value(serde_json::json!({
+                        "textDocument": {"uri": uri},
+                        "position": offset_to_position(source, source.find("read()").unwrap())
+                    }))
+                    .unwrap(),
+                )
+                .await
+                .unwrap()
+                .unwrap();
             let GotoDefinitionResponse::Scalar(location) = definition else {
                 panic!("expected package definition");
             };
             assert_eq!(location.uri, dependency_uri);
         }
 
-        let rename = server.rename(
-            serde_json::from_value(serde_json::json!({
-                "textDocument": {"uri": uri},
-                "position": offset_to_position(source, source.find("read()").unwrap()),
-                "newName": "load"
-            })).unwrap(),
-        ).await.unwrap().unwrap();
+        let rename = server
+            .rename(
+                serde_json::from_value(serde_json::json!({
+                    "textDocument": {"uri": uri},
+                    "position": offset_to_position(source, source.find("read()").unwrap()),
+                    "newName": "load"
+                }))
+                .unwrap(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
         let changes = rename.changes.unwrap();
         assert_eq!(changes[&dependency_uri].len(), 1);
         assert_eq!(changes[&uri].len(), 2);
-        assert!(changes.values().flatten().all(|edit| edit.new_text == "load"));
+        assert!(
+            changes
+                .values()
+                .flatten()
+                .all(|edit| edit.new_text == "load")
+        );
 
         for (version, (suffix, label, import)) in [
             ("\nconst qualified = Array.ma", "map", None),
             ("\nconst piped = [1, 2] |> ma", "map", None),
             ("\nconst imported = rea", "read", Some("@demo/math")),
             ("\nconst foreign = ech", "echo", Some("@demo/foreign")),
-        ].into_iter().enumerate() {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let content = if import.is_some() {
                 suffix.to_owned()
             } else {
                 format!("{source}{suffix}")
             };
-            server.edit_document(uri.clone(), content.as_str(), version as i32 + 2, false).await;
+            server
+                .edit_document(uri.clone(), content.as_str(), version as i32 + 2, false)
+                .await;
             scheduling_diagnostic(&mut wire).await;
-            let result = server.completion(
-                serde_json::from_value(serde_json::json!({
-                    "textDocument": {"uri": uri},
-                    "position": offset_to_position(&content, content.len())
-                })).unwrap(),
-            ).await.unwrap().unwrap();
+            let result = server
+                .completion(
+                    serde_json::from_value(serde_json::json!({
+                        "textDocument": {"uri": uri},
+                        "position": offset_to_position(&content, content.len())
+                    }))
+                    .unwrap(),
+                )
+                .await
+                .unwrap()
+                .unwrap();
             let CompletionResponse::Array(items) = result else {
                 panic!("expected completions");
             };
-            let item = items.iter().find(|item| item.label == label)
+            let item = items
+                .iter()
+                .find(|item| item.label == label)
                 .unwrap_or_else(|| panic!("missing {label}: {items:?}"));
             if let Some(package) = import {
-                let edits = item.additional_text_edits.as_ref().expect("auto-import edit");
-                assert!(edits.iter().any(|edit| {
-                    edit.new_text == format!("import {{ {label} }} from \"{package}\"\n")
-                }), "{item:?}");
+                let edits = item
+                    .additional_text_edits
+                    .as_ref()
+                    .expect("auto-import edit");
+                assert!(
+                    edits.iter().any(|edit| {
+                        edit.new_text == format!("import {{ {label} }} from \"{package}\"\n")
+                    }),
+                    "{item:?}"
+                );
             }
         }
         transport.abort();
