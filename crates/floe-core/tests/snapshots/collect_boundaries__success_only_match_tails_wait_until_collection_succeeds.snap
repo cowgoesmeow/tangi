@@ -23,11 +23,11 @@ export async function asynchronous(next: () => Promise<{ ok: true; value: string
     let $projection7; {const $return0 = ((await load()));
     let $return1;
     $return1$match: {
-      if ($return0 === true) {
+      if ($return0 === (true as boolean)) {
         
         $return1 = effect(); break $return1$match;
       }
-      if ($return0 === false) {
+      if ($return0 === (false as boolean)) {
         
         $return1 = 0; break $return1$match;
       }

@@ -1,8 +1,8 @@
-//! Execute conditional lowering in both TypeScript and stripped JavaScript with Bun.
-use floe_core::checker::{self, Checker};
-use floe_core::codegen::Codegen;
-use floe_core::diagnostic::Severity;
-use floe_core::parser::Parser;
+//! Run the same observable contracts against both production emitters.
+#[path = "semantic_runtime/pattern_coverage_oracle.rs"]
+mod pattern_coverage_oracle;
+
+use std::fs;
 use std::process::Command;
 
 #[test]
@@ -115,21 +115,6 @@ export fn nestedGuardedUnit(flag: boolean, guard: (number) -> boolean, effect: (
     }
 }
 "#;
-    let program = Parser::new(source).parse_program().expect("source parses");
-    let (diagnostics, expr_types, invalid, shadowed) = Checker::new().check_full(&program);
-    assert!(
-        diagnostics.iter().all(|d| d.severity != Severity::Error),
-        "{diagnostics:?}"
-    );
-    let typed = checker::lower_to_typed(
-        program,
-        &expr_types,
-        &invalid,
-        &shadowed,
-        &Default::default(),
-    );
-    let emitted = Codegen::new().preview_lowering(&typed);
-    assert!(emitted.diagnostics.is_empty(), "{:?}", emitted.diagnostics);
     let driver = r#"
 const same = (actual, expected) => {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -249,49 +234,57 @@ results.push(fallible(7, undefined, true) ?? null,
   narrowed);
 console.log(JSON.stringify(results));
 "#;
-    let dir = tempfile::tempdir().expect("temporary directory");
-    let ts = dir.path().join("conditional.ts");
-    std::fs::write(&ts, format!("{}\n{driver}", emitted.code)).expect("write TypeScript");
-    let strict = dir.path().join("strict.ts");
-    std::fs::write(&strict, &emitted.code).expect("write strict TypeScript");
-    let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../node_modules/typescript/bin/tsc");
-    let checked = Command::new("bun")
-        .arg(tsc)
-        .args([
-            "--strict",
-            "--noEmit",
-            "--skipLibCheck",
-            "--target",
-            "ES2022",
-            "--module",
-            "ESNext",
-        ])
-        .arg(&strict)
-        .output()
-        .expect("TypeScript is required");
-    assert!(
-        checked.status.success(),
-        "{}{}\n{}",
-        String::from_utf8_lossy(&checked.stdout),
-        String::from_utf8_lossy(&checked.stderr),
-        emitted.code
-    );
-    let js = dir.path().join("conditional.mjs");
-    let transform = Command::new("bun")
-        .args(["-e", "const [input, output] = Bun.argv.slice(1); await Bun.write(output, new Bun.Transpiler({loader: 'ts'}).transformSync(await Bun.file(input).text()));"])
-        .arg(&ts).arg(&js).output().expect("Bun is required");
-    assert!(
-        transform.status.success(),
-        "{}",
-        String::from_utf8_lossy(&transform.stderr)
-    );
     let expected = "[[10,[\"test:1\",\"branch:10\"]],[10,[\"test:1\",\"branch:10\"]],[20,[\"test:1\",\"test:2\",\"branch:20\"]],[20,[\"test:1\",\"test:2\",\"branch:20\"]],[30,[\"test:1\",\"test:2\",\"branch:30\"]],[30,[\"test:1\",\"test:2\",\"branch:30\"]],8,12,[10,[]],[20,[\"test:2\",\"branch:20\"]],[30,[\"test:2\"]],7,9,null,1,2,3,null,1]";
-    for path in [&ts, &js] {
-        let result = Command::new("bun")
-            .arg(path)
+    execute_both(source, driver, expected);
+}
+
+fn execute_both(source: &str, driver: &str, expected: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
+    fs::write(root.join("main.fl"), source).unwrap();
+    for mode in ["ts", "js"] {
+        let build = Command::new(env!("CARGO_BIN_EXE_floe"))
+            .current_dir(root)
+            .args(["build", "main.fl", "--emit", mode, "--out-dir", mode])
             .output()
-            .expect("Bun is required");
+            .unwrap();
+        assert!(
+            build.status.success(),
+            "{}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        let path = root.join(mode).join(format!("main.{mode}"));
+        let code = fs::read_to_string(&path).unwrap();
+        if mode == "ts" {
+            let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../node_modules/typescript/bin/tsc");
+            let checked = Command::new("bun")
+                .arg(tsc)
+                .args([
+                    "--strict",
+                    "--noEmit",
+                    "--skipLibCheck",
+                    "--target",
+                    "ES2022",
+                    "--module",
+                    "ESNext",
+                ])
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert!(
+                checked.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&checked.stdout),
+                String::from_utf8_lossy(&checked.stderr)
+            );
+        }
+        fs::write(&path, format!("{code}\n{driver}")).unwrap();
+        let result = Command::new(if mode == "js" { "node" } else { "bun" })
+            .arg(&path)
+            .output()
+            .expect("runtime required");
         assert!(
             result.status.success(),
             "{}",

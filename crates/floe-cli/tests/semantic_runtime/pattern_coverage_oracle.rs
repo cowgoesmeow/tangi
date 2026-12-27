@@ -1,10 +1,4 @@
-use floe_core::{
-    checker::{self, Checker},
-    codegen::Codegen,
-    diagnostic::Severity,
-    parser::Parser,
-};
-use std::process::Command;
+use floe_core::{checker::Checker, diagnostic::Severity, parser::Parser};
 
 // This oracle describes concrete values, not the checker's pattern representation.
 // A bit is one value in declaration/product order. Guards can fail, so only
@@ -56,18 +50,11 @@ fn enumerate(declarations: &str, ty: &str, values: &[&str], candidates: &[Arm]) 
             .filter_map(|(index, arm)| (subset & (1 << index) != 0).then_some(arm))
             .collect::<Vec<_>>();
         let mut covered = 0;
-        let mut first = vec![None; count as usize];
-        for (index, arm) in arms.iter().enumerate() {
+        for arm in &arms {
             if !arm.guarded {
-                for (value, winner) in first.iter_mut().enumerate() {
-                    if winner.is_none() && arm.values & (1 << value) != 0 {
-                        *winner = Some(index);
-                    }
-                }
                 covered |= arm.values;
             }
         }
-        assert_eq!(first.iter().all(Option::is_some), covered == universe);
         assert_coverage(declarations, ty, &arms, covered == universe);
         let body = arms
             .iter()
@@ -88,13 +75,10 @@ fn enumerate(declarations: &str, ty: &str, values: &[&str], candidates: &[Arm]) 
             for allow in [false, true] {
                 let name = format!("result{subset}_{value_index}_{allow}");
                 runtime.push_str(&format!("\nconst input{name}: {ty} = {value}\nexport const {name} = case{subset}(input{name}, {allow})"));
-                let expected = if allow {
-                    arms.iter()
-                        .position(|arm| arm.values & (1 << value_index) != 0)
-                } else {
-                    first[value_index]
-                }
-                .map_or(-1, |index| index as i32);
+                let expected = arms
+                    .iter()
+                    .position(|arm| (allow || !arm.guarded) && arm.values & (1 << value_index) != 0)
+                    .map_or(-1, |index| index as i32);
                 driver.push_str(&format!(
                     "if ({name} !== {expected}) throw Error('{name}: ' + {name});\n"
                 ));
@@ -105,40 +89,7 @@ fn enumerate(declarations: &str, ty: &str, values: &[&str], candidates: &[Arm]) 
 }
 
 fn execute(runtime: &str, driver: &str) {
-    let program = Parser::new(runtime)
-        .parse_program()
-        .expect("runtime oracle parses");
-    let (diagnostics, types, invalid, shadowed) = Checker::new().check_full(&program);
-    assert!(
-        diagnostics.iter().all(|d| d.severity != Severity::Error),
-        "{diagnostics:?}"
-    );
-    let typed = checker::lower_to_typed(program, &types, &invalid, &shadowed, &Default::default());
-    let emitted = Codegen::new().preview_lowering(&typed);
-    assert!(emitted.diagnostics.is_empty(), "{:?}", emitted.diagnostics);
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let path = directory.path().join("oracle.ts");
-    std::fs::write(&path, format!("{}\n{driver}", emitted.code)).expect("write runtime oracle");
-    let js = directory.path().join("oracle.js");
-    let transform = Command::new("bun").args(["-e", "await Bun.write(Bun.argv[2], new Bun.Transpiler({loader: 'ts'}).transformSync(await Bun.file(Bun.argv[1]).text()));"])
-        .arg(&path).arg(&js).output().expect("Bun is required");
-    assert!(
-        transform.status.success(),
-        "{}",
-        String::from_utf8_lossy(&transform.stderr)
-    );
-    for path in [&path, &js] {
-        let output = Command::new("bun")
-            .arg(path)
-            .output()
-            .expect("Bun is required");
-        assert!(
-            output.status.success(),
-            "{}: {}",
-            path.display(),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
+    super::execute_both(runtime, driver, "");
 }
 
 #[test]
