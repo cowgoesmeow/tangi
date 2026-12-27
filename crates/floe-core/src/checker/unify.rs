@@ -33,8 +33,12 @@ pub enum UnifyError {
 /// Unify two types, destructively updating any `Unbound` variables on either
 /// side so they point to the other type. Returns `Ok(())` when the two types
 /// are made equal, or a `UnifyError` when they cannot be reconciled.
-#[allow(clippy::too_many_lines)]
 pub fn unify(a: &Type, b: &Type) -> Result<(), UnifyError> {
+    unify_slot(a, b, false)
+}
+
+#[allow(clippy::too_many_lines)]
+fn unify_slot(a: &Type, b: &Type, invariant: bool) -> Result<(), UnifyError> {
     // Fast-path: follow `Link` chains so the outer match never sees them.
     let a = a.resolved();
     let b = b.resolved();
@@ -44,8 +48,9 @@ pub fn unify(a: &Type, b: &Type) -> Result<(), UnifyError> {
         return Ok(());
     }
 
-    // Unknown widens on either side (TypeScript-ish assignability).
-    if matches!(a, Type::Unknown) || matches!(b, Type::Unknown) {
+    // In a mutable Map, unknown is the actual key/value type. Bind a
+    // fresh variable to it before later arguments can narrow the map.
+    if !invariant && (matches!(a, Type::Unknown) || matches!(b, Type::Unknown)) {
         return Ok(());
     }
 
@@ -73,6 +78,8 @@ pub fn unify(a: &Type, b: &Type) -> Result<(), UnifyError> {
             );
             Ok(())
         }
+
+        (Type::Unknown, _) | (_, Type::Unknown) => Ok(()),
 
         // Two Generic vars with the same id → equal. Different ids → mismatch.
         (Type::Var(va), Type::Var(vb)) => {
@@ -143,11 +150,11 @@ pub fn unify(a: &Type, b: &Type) -> Result<(), UnifyError> {
         | (Type::Settable(x), Type::Settable(y))
         | (Type::Set { element: x }, Type::Set { element: y }) => unify(x, y),
 
-        (Type::Map { key: k1, value: v1 }, Type::Map { key: k2, value: v2 })
-        | (
-            Type::RecordMap { key: k1, value: v1 },
-            Type::RecordMap { key: k2, value: v2 },
-        ) => {
+        (Type::Map { key: k1, value: v1 }, Type::Map { key: k2, value: v2 }) => {
+            unify_slot(k1, k2, true)?;
+            unify_slot(v1, v2, true)
+        }
+        (Type::RecordMap { key: k1, value: v1 }, Type::RecordMap { key: k2, value: v2 }) => {
             unify(k1, k2)?;
             unify(v1, v2)
         }

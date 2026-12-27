@@ -214,6 +214,16 @@ const invalid = f("wrong", false)
     assert {e["range"]["start"]["line"] for e in result.errors} == {4}, result.errors
 
 
+def test_bare_map_size_preserves_unknown_entry_types(lsp):
+    source = """fn size(xs: Map): number { xs |> Map.size }
+fn direct(xs: Map): number { Map.size(xs) }
+fn narrow(xs: Map): Map<string, number> { xs }
+"""
+    result = open_doc(lsp, URI, source)
+    assert [e["range"]["start"]["line"] for e in result.errors] == [2], result.errors
+    assert "Map<string, number>" in result.errors[0]["message"]
+
+
 def test_stdlib_pipe_extra_argument_errors(lsp):
     """`[3, 1, 2] |> Array.sort(cmp)` should report the wrong arity (#1492)."""
     result = open_doc(lsp, URI, F.STDLIB_PIPE_EXTRA_ARG)

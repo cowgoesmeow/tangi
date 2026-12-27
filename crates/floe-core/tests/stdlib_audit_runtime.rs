@@ -223,6 +223,16 @@ export fn local() {
     const pairs = [pair]
     pairs |> Array.map((p) => p)
 }
+export fn replace(xs: Array<number>) {
+    let pairs = [(1, 2)]
+    pairs = Array.map(xs, (n) => (n, n))
+    pairs
+}
+export fn replaceNested(xs: Array<number>) {
+    let groups = [[(1, 2)]]
+    groups = [Array.map(xs, (n) => (n, n))]
+    groups
+}
 "#,
         r#"
 const identity: (readonly [number, number])[] = copied;
@@ -233,6 +243,8 @@ equal(identity, [[1, 2], [1, 2]]);
 equal(directIdentity, [[1, 2], [1, 2]]);
 equal(swap, [[2, 1], [2, 1]]);
 equal(localIdentity, [[3, 4]]);
+equal(replace([3, 5]), [[3, 3], [5, 5]]);
+equal(replaceNested([3, 5]), [[[3, 3], [5, 5]]]);
 assert(copied[0] === pair);
 assert(copied[1] === pair);
 assert(direct[0] === pair);

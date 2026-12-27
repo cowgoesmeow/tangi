@@ -46,7 +46,7 @@ for stage in install upgrade rollback; do
     bun run build
     bun run typecheck
     bun run test:unit
-    find dist -name '*.d.ts' -print0 | sort -z | xargs -0 sha256sum > "$work/$stage.types"
+    find dist -type f -name '*.d.ts' -print0 | sort -z | xargs -0r sha256sum > "$work/$stage.types"
     test -s "$work/$stage.types"
     for runtime in node bun; do
       "$runtime" --input-type=module -e '
