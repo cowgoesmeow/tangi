@@ -86,6 +86,7 @@ impl FloeLsp {
             origin = target;
         }
 
+        let mut shorthand_sites = HashMap::new();
         let mut changes: HashMap<Url, Vec<TextEdit>> = HashMap::new();
         for_each_symbol_site(
             docs,
@@ -96,7 +97,14 @@ impl FloeLsp {
             |site_uri, source, start, end| {
                 changes.entry(site_uri.clone()).or_default().push(TextEdit {
                     range: offset_to_range(source, start, end),
-                    new_text: params.new_name.clone(),
+                    new_text: if shorthand_sites.entry(site_uri.clone())
+                        .or_insert_with(|| object_shorthand_sites(&docs[site_uri]))
+                        .contains(&(start, end))
+                    {
+                        format!("{}: {}", &source[start..end], params.new_name)
+                    } else {
+                        params.new_name.clone()
+                    },
                 });
             },
         );
@@ -128,6 +136,36 @@ impl FloeLsp {
 
         self.refactor_edit(snapshot, changes).await
     }
+}
+
+/// The typed tree retains the value's source span for shorthand fields.
+/// Use syntax to distinguish `{ key }` from `{ key: key }`, then let the
+/// reference tracker decide which binding (including shadows) is renamed.
+fn object_shorthand_sites(doc: &Document) -> HashSet<(usize, usize)> {
+    use floe_core::lexer::{Lexer, token::TokenKind};
+    use floe_core::parser::ast::{ExprKind, TypedExpr};
+
+    let mut sites = HashSet::new();
+    let tokens = Lexer::new(&doc.content).tokenize();
+    let after_colon: HashSet<_> = tokens.windows(2)
+        .filter(|pair| pair[0].kind == TokenKind::Colon)
+        .map(|pair| pair[1].span.start)
+        .collect();
+    if let Some(program) = &doc.typed_program {
+        floe_core::walk::walk_program(program, &mut |expr: &TypedExpr| {
+            if let ExprKind::Object(fields) = &expr.kind {
+                for (key, value) in fields {
+                    if doc.content.get(value.span.start..value.span.end) != Some(key.as_str()) {
+                        continue;
+                    }
+                    if !after_colon.contains(&value.span.start) {
+                        sites.insert((value.span.start, value.span.end));
+                    }
+                }
+            }
+        });
+    }
+    sites
 }
 
 /// Resolve tracker uses or the exact declaration name token.

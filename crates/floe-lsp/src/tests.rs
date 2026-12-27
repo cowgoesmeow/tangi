@@ -4234,3 +4234,97 @@ async fn mixed_monorepo_editor_survives_dependency_repair_and_restart() {
         transport.abort();
     }
 }
+
+#[tokio::test]
+async fn rename_preserves_record_keys_and_shadowed_shorthand() {
+    use tower_lsp::LanguageServer;
+
+    let dir = tempfile::tempdir().unwrap();
+    let uri = Url::from_file_path(dir.path().join("main.fl")).unwrap();
+    let source = concat!(
+        "const name = \"outer\"\n",
+        "const record = { name, explicit: name, name2: name }\n",
+        "fn shadow(name: string) { { name } }\n",
+        "const result = record.name\n",
+    );
+    std::fs::write(uri.to_file_path().unwrap(), source).unwrap();
+    let (server, mut wire, transport) = scheduling_server().await;
+    server.edit_document(uri.clone(), source, 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    for (offset, expected) in [
+        (source.find("name =").unwrap(), concat!(
+            "const renamed = \"outer\"\n",
+            "const record = { name: renamed, explicit: renamed, name2: renamed }\n",
+            "fn shadow(name: string) { { name } }\n",
+            "const result = record.name\n",
+        )),
+        (source.find("name: string").unwrap(), concat!(
+            "const name = \"outer\"\n",
+            "const record = { name, explicit: name, name2: name }\n",
+            "fn shadow(renamed: string) { { name: renamed } }\n",
+            "const result = record.name\n",
+        )),
+    ] {
+        let response = server.rename(serde_json::from_value(serde_json::json!({
+            "textDocument": {"uri": uri},
+            "position": offset_to_position(source, offset),
+            "newName": "renamed"
+        })).unwrap()).await.unwrap().unwrap();
+        let changes = response.changes.unwrap();
+        let mut edited = source.to_owned();
+        let mut edits = changes[&uri].clone();
+        edits.sort_by_key(|edit| std::cmp::Reverse(edit.range.start));
+        for edit in edits {
+            let start = position_to_offset(source, edit.range.start);
+            let end = position_to_offset(source, edit.range.end);
+            edited.replace_range(start..end, &edit.new_text);
+        }
+        assert_eq!(edited, expected);
+        let program = Parser::new(&edited).parse_program().unwrap();
+        let analysed = analyse::analyse_parsed(program, ModuleInputs::default());
+        assert!(!analysed.diagnostics.iter().any(|d| d.severity == Severity::Error),
+            "{:?}", analysed.diagnostics);
+    }
+    transport.abort();
+}
+
+#[tokio::test]
+async fn rename_preserves_record_keys_through_import_aliases() {
+    use tower_lsp::LanguageServer;
+
+    let dir = tempfile::tempdir().unwrap();
+    let producer_uri = Url::from_file_path(dir.path().join("producer.fl")).unwrap();
+    let uri = Url::from_file_path(dir.path().join("main.fl")).unwrap();
+    let producer = "export const name = \"value\"\n";
+    let source = concat!(
+        "import { name as local } from \"./producer\"\n",
+        "const record = { local }\n",
+        "const explicit = { local: local }\n",
+    );
+    std::fs::write(producer_uri.to_file_path().unwrap(), producer).unwrap();
+    std::fs::write(uri.to_file_path().unwrap(), source).unwrap();
+    let (server, mut wire, transport) = scheduling_server().await;
+    server.edit_document(uri.clone(), source, 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    let renamed = server.rename(serde_json::from_value(serde_json::json!({
+        "textDocument": {"uri": uri},
+        "position": offset_to_position(source, source.find("local").unwrap()),
+        "newName": "renamed"
+    })).unwrap()).await.unwrap().unwrap();
+    let changes = renamed.changes.unwrap();
+    assert!(!changes.contains_key(&producer_uri));
+    let mut edited = source.to_owned();
+    let mut edits = changes[&uri].clone();
+    edits.sort_by_key(|edit| std::cmp::Reverse(edit.range.start));
+    for edit in edits {
+        let start = position_to_offset(source, edit.range.start);
+        let end = position_to_offset(source, edit.range.end);
+        edited.replace_range(start..end, &edit.new_text);
+    }
+    assert_eq!(edited, concat!(
+        "import { name as renamed } from \"./producer\"\n",
+        "const record = { local: renamed }\n",
+        "const explicit = { local: renamed }\n",
+    ));
+    transport.abort();
+}
