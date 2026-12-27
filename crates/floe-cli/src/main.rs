@@ -6,6 +6,7 @@ mod env;
 mod fixes;
 mod helpers;
 mod migrate;
+mod navigate;
 mod neovim;
 mod project;
 mod publish;
@@ -212,6 +213,16 @@ enum Command {
         #[arg(long, requires = "analyze", conflicts_with_all = ["dry_run", "interactive"])]
         json: bool,
     },
+    /// Resolve saved Floe and TypeScript locations for editors (JSON)
+    Navigate {
+        #[arg(value_parser = ["definition", "references", "generated"])]
+        kind: String,
+        source: PathBuf,
+        /// One-based line number
+        row: usize,
+        /// Zero-based UTF-8 byte column
+        column: usize,
+    },
     /// Install the bundled Neovim plugin, parser and queries offline
     InstallNeovim {
         /// Check the installed files without writing
@@ -345,6 +356,12 @@ fn run(command: Command) -> Result<()> {
                 migrate::run(&path, dry_run, analyze, interactive)
             }
         }
+        Command::Navigate {
+            kind,
+            source,
+            row,
+            column,
+        } => navigate::run(&kind, &source, row, column),
         Command::InstallNeovim { check } => neovim::install(check),
         Command::UninstallNeovim => neovim::uninstall(),
         Command::Doctor { package: true, .. } => doctor::package(),

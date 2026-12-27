@@ -1,0 +1,283 @@
+use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn command(root: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_floe"))
+        .current_dir(root)
+        .args(args)
+        .output()
+        .unwrap()
+}
+fn success(root: &Path, args: &[&str]) -> Value {
+    let output = command(root, args);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+fn fixture() -> tempfile::TempDir {
+    // Inherit only the development TypeScript compiler, not a consumer runtime.
+    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let temp = tempfile::Builder::new()
+        .prefix(".navigation-test-")
+        .tempdir_in(workspace)
+        .unwrap();
+    fs::create_dir(temp.path().join("src")).unwrap();
+    fs::write(temp.path().join("package.json"), "{\"type\":\"module\"}").unwrap();
+    fs::write(
+        temp.path().join("src/math.fl"),
+        "export fn twice(n: number): number { n * 2 }\n",
+    )
+    .unwrap();
+    fs::write(
+        temp.path().join("src/bridge.ts"),
+        "export { twice as renamed } from './math.fl';\n",
+    )
+    .unwrap();
+    fs::write(temp.path().join("src/app.tsx"), "import { renamed as double } from './bridge.js';\nexport const value = double(2);\nfunction unrelated(double: (n: number) => number) { return double(3); }\n").unwrap();
+    let build = command(temp.path(), &["build"]);
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    temp
+}
+
+#[test]
+fn navigation_follows_aliases_and_excludes_shadowed_uses() {
+    let temp = fixture();
+    let root = temp.path();
+    let definition = success(root, &["navigate", "definition", "src/app.tsx", "2", "22"]);
+    assert!(
+        definition[0]["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("src/math.fl")
+    );
+    assert_eq!(definition[0]["row"], 1);
+    let references = success(root, &["navigate", "references", "src/math.fl", "1", "11"]);
+    let app: Vec<_> = references
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["path"].as_str().unwrap().ends_with("app.tsx"))
+        .collect();
+    assert!(app.iter().any(|r| r["row"] == 2));
+    assert!(
+        !app.iter().any(|r| r["row"] == 3),
+        "shadowed local is not a Floe reference"
+    );
+    let generated = success(root, &["navigate", "generated", "src/math.fl", "1", "11"]);
+    assert!(generated[0]["path"].as_str().unwrap().contains(".floe/"));
+    assert!(generated[0]["text"].as_str().unwrap().contains("twice"));
+    fs::write(
+        root.join("src/math.fl"),
+        "export fn twice(n: number): number { n * 3 }\n",
+    )
+    .unwrap();
+    let stale = command(root, &["navigate", "definition", "src/app.tsx", "2", "22"]);
+    assert!(!stale.status.success());
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("Stale build"));
+}
+
+#[test]
+fn navigation_rejects_modified_generated_implementation() {
+    let temp = fixture();
+    let generated = success(
+        temp.path(),
+        &["navigate", "generated", "src/math.fl", "1", "11"],
+    );
+    let path = PathBuf::from(generated[0]["path"].as_str().unwrap());
+    let mut code = fs::read_to_string(&path).unwrap();
+    code.push_str("\n// unsanctioned generated edit\n");
+    fs::write(path, code).unwrap();
+    let output = command(
+        temp.path(),
+        &["navigate", "generated", "src/math.fl", "1", "11"],
+    );
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("modified"));
+}
+
+#[test]
+fn navigation_neovim_commands_and_dirty_buffer_guard() {
+    let temp = fixture();
+    let editor = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../editors/neovim")
+        .canonicalize()
+        .unwrap();
+    let lua = format!(
+        r#"
+vim.opt.rtp:append({editor})
+vim.g.floe_executable = {executable}
+local warnings = {{}}
+vim.notify = function(message) warnings[#warnings+1] = message end
+vim.cmd('runtime plugin/floe_navigation.lua')
+vim.keymap.set('n', 'gd', ':echo "existing TS LSP mapping"<CR>')
+local previous = vim.fn.maparg('gd', 'n')
+vim.cmd('edit src/app.tsx')
+vim.bo.filetype = 'typescriptreact'
+vim.api.nvim_win_set_cursor(0, {{2, 22}})
+vim.cmd('FloeDefinition')
+assert(vim.wait(10000, function() return vim.api.nvim_buf_get_name(0):match('/src/math.fl$') ~= nil end), table.concat(warnings, '\n'))
+assert(vim.fn.maparg('gd', 'n') == previous, 'TypeScript navigation mapping changed')
+vim.bo.filetype = 'floe'
+vim.api.nvim_win_set_cursor(0, {{1, 11}})
+vim.cmd('FloeReferences')
+assert(vim.wait(10000, function() return #vim.fn.getqflist() > 0 end), table.concat(warnings, '\n'))
+vim.cmd('cclose')
+vim.cmd('edit src/math.fl')
+vim.bo.filetype = 'floe'
+vim.api.nvim_win_set_cursor(0, {{1, 11}})
+vim.cmd('FloeGenerated')
+assert(vim.wait(10000, function() return vim.api.nvim_buf_get_name(0):find('/.floe/', 1, true) ~= nil end), table.concat(warnings, '\n'))
+vim.cmd('edit src/math.fl')
+vim.bo.filetype = 'floe'
+vim.api.nvim_buf_set_lines(0, -1, -1, false, {{'// unsaved'}})
+vim.cmd('FloeGenerated')
+assert(warnings[#warnings]:find('save modified project buffers', 1, true), 'unsaved edit was not rejected')
+assert(vim.api.nvim_buf_get_name(0):match('/src/math.fl$'))
+vim.cmd('qa!')
+"#,
+        editor = serde_json::to_string(&editor).unwrap(),
+        executable = serde_json::to_string(env!("CARGO_BIN_EXE_floe")).unwrap()
+    );
+    let script = temp.path().join("navigation.lua");
+    fs::write(&script, lua).unwrap();
+    let output = Command::new("nvim")
+        .args(["--headless", "-u", "NONE", "-i", "NONE", "-l"])
+        .arg(script)
+        .current_dir(temp.path())
+        .output()
+        .expect("Neovim is required for editor navigation qualification");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn navigation_crosses_workspace_packages_and_configured_output() {
+    let temp = fixture();
+    let root = temp.path();
+    fs::remove_dir_all(root.join("src")).unwrap();
+    fs::remove_dir_all(root.join(".floe")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"type":"module","workspaces":["packages/*"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("tsconfig.json"),
+        r#"{"compilerOptions":{"baseUrl":".","paths":{"@math":["packages/math/lib/math.fl"]}}}"#,
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("packages/math/lib")).unwrap();
+    fs::create_dir_all(root.join("packages/app/src")).unwrap();
+    fs::write(
+        root.join("packages/math/package.json"),
+        r#"{"name":"@fixture/math","type":"module","floe":{"source":"lib","outDir":"generated"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/app/package.json"),
+        r#"{"name":"@fixture/app","type":"module"}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/math/lib/math.fl"),
+        "export fn twice(n: number): number { n * 2 }\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/app/src/app.ts"),
+        "import { twice as double } from '@math';\nexport const value = double(2);\n",
+    )
+    .unwrap();
+    let build = command(&root.join("packages/math"), &["build"]);
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let definition = success(
+        &root.join("packages/app"),
+        &["navigate", "definition", "src/app.ts", "2", "22"],
+    );
+    assert!(
+        definition[0]["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("packages/math/lib/math.fl")
+    );
+    let references = success(
+        &root.join("packages/math"),
+        &["navigate", "references", "lib/math.fl", "1", "11"],
+    );
+    assert!(references.as_array().unwrap().iter().any(|r| {
+        r["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("packages/app/src/app.ts")
+            && r["row"] == 2
+    }));
+    let generated = success(
+        &root.join("packages/math"),
+        &["navigate", "generated", "lib/math.fl", "1", "11"],
+    );
+    assert!(
+        generated[0]["path"]
+            .as_str()
+            .unwrap()
+            .contains("/generated/")
+    );
+}
+
+#[test]
+fn navigation_default_export_and_namespace_imports() {
+    let temp = fixture();
+    let root = temp.path();
+    fs::write(
+        root.join("src/math.fl"),
+        "export fn twice(n: number): number { n * 2 }\nexport default twice\n",
+    )
+    .unwrap();
+    fs::write(root.join("src/app.tsx"), "import double from './math.fl';\nimport * as math from './math.fl';\nexport const value = double(2) + math.twice(3);\n").unwrap();
+    let build = command(root, &["build"]);
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    for column in ["22", "38"] {
+        let definition = success(
+            root,
+            &["navigate", "definition", "src/app.tsx", "3", column],
+        );
+        assert!(
+            definition[0]["path"]
+                .as_str()
+                .unwrap()
+                .ends_with("src/math.fl")
+        );
+    }
+    let references = success(root, &["navigate", "references", "src/math.fl", "1", "11"]);
+    assert!(
+        references
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["row"] == 3)
+            .count()
+            >= 2
+    );
+}
