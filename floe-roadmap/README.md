@@ -1,18 +1,18 @@
 # Floe roadmap
 
-[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility](COMPATIBILITY.md) · [Previous roadmap](https://github.com/cowgoesmeow/privfloe/tree/v0.27.0-privfloe.2/floe-roadmap)
+[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility](COMPATIBILITY.md) · [RC1 roadmap](https://github.com/cowgoesmeow/privfloe/tree/v1.0.0-privfloe.1/floe-roadmap)
 
 Prioritize readable application code, predictable inference, TypeScript adoption and fast feedback. There is no 1.0 deadline. Keep framework work with the framework and native packaging with napi-rs. Use problems found in real projects to choose changes.
 
-## 1.0 RC1 — Stabilization and compatibility
+## 1.0 RC2 — Correctness and everyday feedback
 
-Bring all ten workstreams into one candidate based on `dev`, including the publisher fix from [#430](https://github.com/cowgoesmeow/privfloe/pull/430). Compare against `0.27.0-privfloe.2`. No interim 0.28 or 0.29 release. The [napi-rs experiment](https://github.com/cowgoesmeow/privfloe/issues/408) remains separate.
+Compare `1.0.0-privfloe.2` with RC1 on the same host. Start from `dev`, including the napi-rs example. Keep the language surface fixed while checking the audit cases against executable regressions.
 
-Arrange native hosts and consumer approval early. Establish compiler correctness and real TypeScript boundaries before changing inference or generated code. Exercise the resulting behavior in both editors and the mixed playground, then measure the combined candidate before freezing contracts.
+Prioritize silent changes to runtime values, unsafe foreign types and edits that change record keys. Then exercise the editor and generated starters, and measure cold and repeated builds in configured projects as well as pure Floe projects.
 
 ### Release decision
 
-- Resolve the three known test failures and every reproducible wrong-code finding. Explain changes to accepted source, emitted behavior and public types. Rehearse the [1.x contract](COMPATIBILITY.md) with old and new consumers in both directions.
+- Resolve reproducible wrong-code findings. Explain changes to accepted source, emitted behavior and public types. Rehearse the [1.x contract](COMPATIBILITY.md) with old and new consumers in both directions.
 - Pass all mandatory gates on the reviewed tree, including nine performance budgets. Report regressions and missed stretch targets separately.
 - Require native Linux x64, Linux ARM64 and Windows x64 evidence for published controls and staged candidate archives. Record install, upgrade and rollback separately from Kiri guest runs. Verify candidate downloads again after publication.
 - Require an explicitly authorized production consumer upgrade and rollback. A local Wavelength rehearsal is useful but insufficient. Keep the candidate in draft if host access, deployment approval or evidence is missing.
