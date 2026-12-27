@@ -36,7 +36,7 @@
     },
     "editors/vscode": {
       "name": "floe",
-      "version": "1.0.2",
+      "version": "1.0.101",
       "dependencies": {
         "vscode-languageclient": "^9.0.1",
       },

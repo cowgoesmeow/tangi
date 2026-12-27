@@ -2,7 +2,7 @@
   "name": "floe",
   "displayName": "Floe (Private Fork)",
   "description": "Unofficial support for cowgoesmoo's private fork of Floe: verified compiler setup, diagnostics, completions and formatting. For official Floe, install floeorg.floe.",
-  "version": "1.0.2",
+  "version": "1.0.101",
   "floeRelease": "1.0.0-privfloe.2",
   "homepage": "https://floe.cowgoesmoo.org/projects/editor/",
   "capabilities": {
