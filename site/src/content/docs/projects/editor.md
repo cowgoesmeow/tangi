@@ -22,7 +22,7 @@ Download `floe-vscode-1.0.0-privfloe.2.vsix` and `SHA256SUMS` from the [RC2 rele
 code --install-extension ./floe-vscode-1.0.0-privfloe.2.vsix --force
 ```
 
-The RC2 VSIX (`cowgoesmoo.floe` version `1.0.2`) targets `1.0.0-privfloe.2`. Disable the old `cowgoesmeow.privfloe` extension if you installed the original 0.26 GitHub VSIX.
+The RC2 VSIX (`cowgoesmoo.floe` version `1.0.101`) targets `1.0.0-privfloe.2`. Disable the old `cowgoesmeow.privfloe` extension if you installed the original 0.26 GitHub VSIX.
 
 Install the matching CLI with the [project pin](/start/). Make it available on the editor's `PATH`, or set `floe.serverPath` to the absolute path of that executable. Run **Developer: Reload Window** or **Floe: Restart Language Server** after upgrades. To roll back to a release with a VSIX, install that verified VSIX with `--force`, restore its matching CLI and project artifact, and restart again.
 

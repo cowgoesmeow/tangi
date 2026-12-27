@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use notify::{RecursiveMode, Watcher};
@@ -101,7 +101,49 @@ struct SavedModule {
     selected_test: bool,
 }
 
+pub(super) struct Dependencies {
+    paths: BTreeSet<PathBuf>,
+    complete: bool,
+}
+
+impl Dependencies {
+    pub(super) fn discover(paths: impl IntoIterator<Item = PathBuf>) -> Self {
+        let mut paths = paths.into_iter().collect();
+        let complete = crate::emit::watch_dependencies(&mut paths).is_ok();
+        Self { paths, complete }
+    }
+
+    pub(super) fn merge(&mut self, other: Self) {
+        self.paths.extend(other.paths);
+        self.complete &= other.complete;
+    }
+}
+
 impl Revision {
+    fn affected(&self, paths: impl IntoIterator<Item = PathBuf>) -> BTreeSet<PathBuf> {
+        let mut affected: BTreeSet<_> = paths.into_iter().collect();
+        if affected.is_empty() {
+            return affected;
+        }
+        let mut importers: HashMap<&Path, Vec<&PathBuf>> = HashMap::new();
+        for (file, module) in &self.modules {
+            for dependency in &module.dependencies {
+                importers.entry(dependency.as_path()).or_default().push(file);
+            }
+        }
+        let mut pending: Vec<_> = affected.iter().cloned().collect();
+        while let Some(path) = pending.pop() {
+            if let Some(parents) = importers.get(path.as_path()) {
+                for parent in parents {
+                    if affected.insert((*parent).clone()) {
+                        pending.push((*parent).clone());
+                    }
+                }
+            }
+        }
+        affected
+    }
+
     fn invalidate_compilation(&mut self, paths: &BTreeSet<PathBuf>, rescan: bool) {
         // Only roots are independently checked. An external leaf's body may
         // contain errors, so its importers must still be checked.
@@ -138,24 +180,11 @@ impl Revision {
                         .any(|module| module.dependencies.contains(path))
             })
         {
-            self.invalidate(paths, rescan);
+            self.modules.clear();
+            self.emission = Default::default();
             return;
         }
-        let mut affected: BTreeSet<_> = paths.difference(&unchanged).cloned().collect();
-        loop {
-            let importers: Vec<_> = self
-                .modules
-                .iter()
-                .filter(|(file, module)| {
-                    !affected.contains(*file) && !module.dependencies.is_disjoint(&affected)
-                })
-                .map(|(file, _)| file.clone())
-                .collect();
-            if importers.is_empty() {
-                break;
-            }
-            affected.extend(importers);
-        }
+        let affected = self.affected(paths.difference(&unchanged).cloned());
         self.modules.retain(|file, module| {
             !paths.contains(file)
                 && module.dependencies.is_disjoint(&affected)
@@ -185,21 +214,7 @@ impl Revision {
             self.modules.clear();
             self.emission = Default::default();
         } else {
-            let mut affected = paths.clone();
-            loop {
-                let importers: Vec<_> = self
-                    .modules
-                    .iter()
-                    .filter(|(file, module)| {
-                        !affected.contains(*file) && !module.dependencies.is_disjoint(&affected)
-                    })
-                    .map(|(file, _)| file.clone())
-                    .collect();
-                if importers.is_empty() {
-                    break;
-                }
-                affected.extend(importers);
-            }
+            let affected = self.affected(paths.iter().cloned());
             self.modules
                 .retain(|_, module| module.dependencies.is_disjoint(&affected));
         }
@@ -217,15 +232,24 @@ impl Revision {
         output: Option<floe_core::build::CompiledFile>,
     ) {
         let file = file.canonicalize().unwrap_or_else(|_| file.to_owned());
-        let mut dependencies = dependencies
-            .into_iter()
-            .chain(std::iter::once(file.clone()))
-            .collect();
-        let complete = crate::emit::watch_dependencies(&mut dependencies).is_ok();
+        let dependencies = Dependencies::discover(
+            dependencies.into_iter().chain(std::iter::once(file.clone())),
+        );
+        self.save_dependencies(file, dependencies, output);
+    }
+
+    fn save_dependencies(
+        &mut self,
+        file: PathBuf,
+        dependencies: Dependencies,
+        output: Option<floe_core::build::CompiledFile>,
+    ) {
+        let Dependencies { mut paths, complete } = dependencies;
+        paths.insert(file.clone());
         self.modules.insert(
             file.clone(),
             SavedModule {
-                dependencies,
+                dependencies: paths,
                 signature: None,
                 // Filled from consumed compiler snapshots, never from disk.
                 dependency_signatures: HashMap::new(),
@@ -265,20 +289,24 @@ impl Inputs {
         let mut pending = Vec::new();
         let mut dirty = BTreeSet::new();
         for file in files {
-            if let Some(saved) = self.revision.fresh(file)
+            let canonical = file.canonicalize().unwrap_or_else(|_| file.to_owned());
+            if let Some(saved) = self.revision.modules.get(&canonical)
                 && let Some(output) = &saved.output
             {
                 if !saved.emitted {
                     dirty.insert(output.source_path.canonicalize()?);
                 }
-                pending.push(emission_input(output));
+                pending.push(output);
             }
         }
-        let artifacts = crate::emit::artifacts_incremental(
+        let artifacts = crate::emit::artifacts_borrowed(
             &project.root,
             pending,
             project.emit,
-            crate::emit::OutputLayout { prefix: &project.prefix, directory: &project.output },
+            crate::emit::OutputLayout {
+                prefix: &project.prefix,
+                directory: &project.output,
+            },
             Some(&mut self.revision.emission),
             &dirty,
         )?;
@@ -311,6 +339,16 @@ impl Inputs {
         self.revision.save(file, dependencies, output);
     }
 
+    pub(super) fn remember_observed(
+        &mut self,
+        file: &Path,
+        dependencies: Dependencies,
+        output: Option<floe_core::build::CompiledFile>,
+    ) {
+        let file = file.canonicalize().unwrap_or_else(|_| file.to_owned());
+        self.revision.save_dependencies(file, dependencies, output);
+    }
+
     pub(super) fn selected_test_suite(&self, file: &Path) -> bool {
         self.revision
             .fresh(file)
@@ -320,9 +358,9 @@ impl Inputs {
     pub(super) fn remember_test_suite(
         &mut self,
         file: &Path,
-        dependencies: impl IntoIterator<Item = PathBuf>,
+        dependencies: Dependencies,
     ) {
-        self.revision.save(file, dependencies, None);
+        self.remember_observed(file, dependencies, None);
         let file = file.canonicalize().unwrap_or_else(|_| file.to_owned());
         if let Some(saved) = self.revision.modules.get_mut(&file) {
             saved.selected_test = true;
@@ -343,11 +381,13 @@ impl Inputs {
         &mut self,
         paths: impl IntoIterator<Item = &'a PathBuf>,
     ) -> Result<()> {
-        let mut paths: BTreeSet<_> = paths.into_iter().cloned().collect();
+        self.observe_dependencies(&Dependencies::discover(paths.into_iter().cloned()))
+    }
+
+    pub(super) fn observe_dependencies(&mut self, dependencies: &Dependencies) -> Result<()> {
         // Partial discovery still observes resolved inputs; incomplete graphs
         // force conservative invalidation when the next event arrives.
-        let _ = crate::emit::watch_dependencies(&mut paths);
-        for path in &paths {
+        for path in &dependencies.paths {
             if !path.starts_with(&self.project) {
                 self.watch_parent(path)?;
             }
@@ -396,19 +436,8 @@ fn watch_source(settings: &Project, mode: &Mode) -> Result<PathBuf> {
             .with_context(|| settings.source.display().to_string())
     }
 }
-pub(super) fn run(settings: &Project, mode: &Mode) -> Result<()> {
-    let source = watch_source(settings, mode)?;
-    let project = if settings.implicit {
-        settings.root.clone()
-    } else if source.starts_with(&settings.root) {
-        find_project_dir(&settings.root)
-    } else {
-        find_project_dir(source.parent().unwrap_or(&source))
-    };
-    let build = match mode {
-        Mode::Check | Mode::Test { .. } => None,
-        Mode::Build => Some(source_relative_to_cwd(&source, &settings.root)?),
-    };
+
+fn subscribe(project: PathBuf) -> Result<(Inputs, mpsc::Receiver<notify::Result<notify::Event>>)> {
     let (tx, rx) = mpsc::channel();
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
         if !matches!(&event, Ok(event) if event.kind.is_access()) {
@@ -424,6 +453,23 @@ pub(super) fn run(settings: &Project, mode: &Mode) -> Result<()> {
         revision: Revision::default(),
     };
     inputs.observe(&floe_core::resolve::project_inputs(&inputs.project))?;
+    Ok((inputs, rx))
+}
+
+pub(super) fn run(settings: &Project, mode: &Mode) -> Result<()> {
+    let source = watch_source(settings, mode)?;
+    let project = if settings.implicit {
+        settings.root.clone()
+    } else if source.starts_with(&settings.root) {
+        find_project_dir(&settings.root)
+    } else {
+        find_project_dir(source.parent().unwrap_or(&source))
+    };
+    let build = match mode {
+        Mode::Check | Mode::Test { .. } => None,
+        Mode::Build => Some(source_relative_to_cwd(&source, &settings.root)?),
+    };
+    let (mut inputs, rx) = subscribe(project)?;
     let mut generated = BTreeSet::new();
     if build.is_some() {
         generated.extend(publish::generated_paths(&settings.output)?);
@@ -437,9 +483,11 @@ pub(super) fn run(settings: &Project, mode: &Mode) -> Result<()> {
         let mut rescan = false;
         // Coalesce a save's truncate/write/rename events, including both
         // sides of an atomic replacement. Never walk node_modules on a save.
-        for event in std::iter::once(first).chain(std::iter::from_fn(|| {
-            rx.recv_timeout(Duration::from_millis(25)).ok()
-        })) {
+        // Start the bound only after a meaningful event. Unrelated activity
+        // must neither consume a save's quiet window nor defer it forever.
+        let mut deadline = None;
+        let mut event = first;
+        loop {
             match event {
                 Ok(event) => {
                     dirty |= event.need_rescan();
@@ -459,6 +507,9 @@ pub(super) fn run(settings: &Project, mode: &Mode) -> Result<()> {
                             continue;
                         }
                         if relevant(&path) || path == source {
+                            if generated.contains(&path) && path.exists() {
+                                continue;
+                            }
                             paths.insert(path);
                         } else if matches!(
                             event.kind,
@@ -477,21 +528,31 @@ pub(super) fn run(settings: &Project, mode: &Mode) -> Result<()> {
                     rescan = true;
                 }
             }
+            if !dirty && paths.is_empty() {
+                break;
+            }
+            let now = Instant::now();
+            let end = deadline.get_or_insert_with(|| now + Duration::from_millis(100));
+            let Some(remaining) = end.checked_duration_since(now) else {
+                break;
+            };
+            let Ok(next) = rx.recv_timeout(remaining.min(Duration::from_millis(25))) else {
+                break;
+            };
+            event = next;
         }
         // Never deduplicate against a disk fingerprint taken after compilation:
         // queued edits may restore earlier bytes after analysis saw an interim
         // revision. Every source event invalidates its saved dependency users.
         paths.retain(|path| {
-            if generated.contains(path) {
-                // Ignore our own replacements, but restore missing owned files.
-                dirty |= !path.exists();
-                false
-            } else {
-                true
+            if !generated.contains(path) {
+                return true;
             }
+            // Restore an owned file only if still missing after debounce.
+            dirty |= !path.exists();
+            false
         });
-        dirty |= !paths.is_empty();
-        if dirty {
+        if dirty || !paths.is_empty() {
             if rescan || !paths.is_empty() {
                 if matches!(mode, Mode::Test { .. }) {
                     inputs.revision.invalidate(&paths, rescan);
@@ -553,6 +614,92 @@ fn rebuild(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn warm_cached_test_suite_is_retained_across_unrelated_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let suite = root.join("suite.fl");
+        let other = root.join("other.fl");
+        std::fs::write(root.join("package.json"), "{\"name\":\"watch-cache\"}").unwrap();
+        std::fs::write(&suite, "test \"passes\" { assert true }\n").unwrap();
+        std::fs::write(&other, "export const value = 1\n").unwrap();
+        let project = Project {
+            root: root.to_owned(),
+            source: root.to_owned(),
+            output: root.join("out"),
+            emit: crate::emit::Emit::Ts,
+            manifest: None,
+            tsconfig: None,
+            config: None,
+            implicit: false,
+            prefix: PathBuf::new(),
+        };
+        let options = crate::test_runner::Options::default();
+        // Populate the private artifact cache before constructing a new watch
+        // revision, so the first watched run takes the warm cache path.
+        crate::test_runner::run(&project, None, None, 1, &options).unwrap();
+        let mut inputs = Inputs {
+            watcher: notify::recommended_watcher(|_| {}).unwrap(),
+            project: root.to_owned(),
+            peers: BTreeSet::new(),
+            revision: Revision::default(),
+        };
+        crate::test_runner::run(&project, Some(&mut inputs), None, 1, &options).unwrap();
+        assert!(inputs.selected_test_suite(&suite));
+        std::fs::write(&other, "export const value = 2\n").unwrap();
+        inputs.revision.invalidate(&BTreeSet::from([other.clone()]), false);
+        assert!(inputs.selected_test_suite(&suite));
+        assert!(!inputs.checked(&other));
+        crate::test_runner::run(&project, Some(&mut inputs), None, 1, &options).unwrap();
+        assert!(inputs.selected_test_suite(&suite));
+        inputs.revision.invalidate(&BTreeSet::from([suite.clone()]), false);
+        assert!(!inputs.selected_test_suite(&suite));
+    }
+
+    #[test]
+    fn observed_graph_is_retained_without_rediscovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let file = root.join("main.fl");
+        let peer = root.join("peer.ts");
+        let leaf = root.join("leaf.ts");
+        std::fs::write(&file, "").unwrap();
+        std::fs::write(&peer, "export { value } from './leaf';").unwrap();
+        std::fs::write(&leaf, "export const value = 1;").unwrap();
+        let dependencies = Dependencies::discover([peer.clone()]);
+        assert!(dependencies.complete);
+        assert!(dependencies.paths.contains(&leaf));
+        // A queued edit must not cause retention to traverse a newer graph.
+        std::fs::write(&peer, "export const value = 2;").unwrap();
+        let mut revision = Revision::default();
+        revision.save_dependencies(file.clone(), dependencies, None);
+        assert!(revision.fresh(&file).unwrap().dependencies.contains(&leaf));
+        revision.invalidate(&BTreeSet::from([leaf]), false);
+        assert!(revision.fresh(&file).is_none());
+    }
+
+    #[test]
+    fn dependency_first_chain_invalidation_measurement() {
+        let mut revision = Revision::default();
+        for index in 0..128 {
+            let file = PathBuf::from(format!("module-{index}.fl"));
+            let mut paths = BTreeSet::from([file.clone()]);
+            if index > 0 {
+                paths.insert(PathBuf::from(format!("module-{}.fl", index - 1)));
+            }
+            revision.save_dependencies(file, Dependencies { paths, complete: true }, None);
+        }
+        let leaf = BTreeSet::from([PathBuf::from("module-0.fl")]);
+        let started = std::time::Instant::now();
+        for _ in 0..100 {
+            assert_eq!(revision.affected(leaf.iter().cloned()).len(), 128);
+        }
+        eprintln!("128-module chain, 100 invalidations: {:?}", started.elapsed());
+        revision.invalidate(&leaf, false);
+        assert!(revision.modules.is_empty());
+    }
+
     use super::*;
     use floe_core::build::PackageCompiler;
 
@@ -754,7 +901,11 @@ mod tests {
             let middle = root.join("middle.fl");
             let consumer = root.join("consumer.fl");
             std::fs::write(&leaf, "export fn value(): number { 1 }\n").unwrap();
-            std::fs::write(&middle, "import { value } from \"./leaf\"\nexport fn forwarded(): number { value() }\n").unwrap();
+            std::fs::write(
+                &middle,
+                "import { value } from \"./leaf\"\nexport fn forwarded(): number { value() }\n",
+            )
+            .unwrap();
             std::fs::write(
                 &consumer,
                 "import { forwarded } from \"./middle\"\nexport const result: number = forwarded()\n",
@@ -1098,11 +1249,7 @@ mod tests {
         assert!(revision.fresh(&left).is_some());
         // Atomic replacement, with no sleep or timestamp assumptions.
         let replacement = dir.path().join("save.tmp");
-        std::fs::write(
-            &replacement,
-            "export fn value(): string { \"changed\" }\n",
-        )
-        .unwrap();
+        std::fs::write(&replacement, "export fn value(): string { \"changed\" }\n").unwrap();
         std::fs::rename(replacement, &leaf).unwrap();
         revision.invalidate(&BTreeSet::from([leaf.clone()]), false);
         for file in [&leaf, &middle, &left, &right] {

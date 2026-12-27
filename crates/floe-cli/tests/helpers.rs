@@ -29,6 +29,56 @@ fn init(dir: tempfile::TempDir) -> tempfile::TempDir {
     fs::write(dir.path().join("src/index.fl"), "export fn twice(n: number): number { n * 2 }\nexport type State = | Ready { user: string } | Pair(number, boolean) | Empty\nexport fn state(): State { Ready(user: \"Ada\") }\nexport fn load(n: number): Result<number, string> { if n > 0 { Ok(n) } else { Err(\"bad\") } }\nexport fn nickname(): Option<string> { None }\n").unwrap();
     dir
 }
+
+#[test]
+fn starter_globs_include_helpers_and_exclusions_never_mutate_config() {
+    for files in [
+        serde_json::json!([
+            "generated/**/*.js",
+            "generated/**/*.js.map",
+            "generated/**/*.d.ts"
+        ]),
+        serde_json::json!(["generated/**/*.js"]),
+        serde_json::json!(["generated/**/*", "!generated/floe-helpers.js"]),
+        serde_json::json!(["generated/**/*", 42]),
+        serde_json::json!(["generated/{floe-helpers}.*"]),
+        serde_json::json!(["generated/@(floe-helpers).js", "generated/**/*.d.ts"]),
+    ] {
+        let dir = package();
+        let path = dir.path().join("package.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let valid = files.as_array().unwrap().len() == 3;
+        manifest["files"] = files;
+        let before = manifest.to_string();
+        fs::write(&path, &before).unwrap();
+        for args in [
+            vec!["config", "helpers", "--dry-run"],
+            vec!["config", "helpers"],
+        ] {
+            let output = floe(dir.path(), &args);
+            assert_eq!(output.status.success(), valid, "{output:?}");
+            if !valid || args.contains(&"--dry-run") {
+                assert_eq!(fs::read_to_string(&path).unwrap(), before);
+            }
+        }
+    }
+}
+
+#[test]
+fn generated_library_helpers_pass_packed_consumer_validation() {
+    let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    ok(floe(
+        dir.path(),
+        &["init", "library", "--template", "library"],
+    ));
+    let root = dir.path().join("library");
+    let config = fs::read(root.join("floe.jsonc")).unwrap();
+    ok(floe(&root, &["config", "helpers"]));
+    ok(floe(&root, &["build"]));
+    ok(floe(&root, &["doctor", "--package"]));
+    assert_eq!(fs::read(root.join("floe.jsonc")).unwrap(), config);
+}
 #[test]
 fn generated_helpers_are_owned_cached_and_opt_in() {
     let dir = package();
@@ -63,6 +113,15 @@ fn packed_package_resolves_from_isolated_strict_consumer() {
     // Let the producer find the workspace's locked TypeScript.
     let dir = init(tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap());
     let root = dir.path();
+    let path = root.join("package.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest["files"] = serde_json::json!([
+        "generated/**/*.js",
+        "generated/**/*.js.map",
+        "generated/**/*.d.ts"
+    ]);
+    fs::write(path, manifest.to_string()).unwrap();
     ok(floe(root, &["config", "helpers"]));
     ok(floe(root, &["build"]));
     ok(floe(root, &["doctor", "--package"]));
@@ -463,13 +522,17 @@ if (text !== 'Ada' || !label) throw Error('consumer');
 fn generated_helpers_preserve_public_unions_and_exact_optional_records() {
     let dir = init(tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap());
     let root = dir.path();
-    fs::write(root.join("src/index.fl"), r#"
+    fs::write(
+        root.join("src/index.fl"),
+        r#"
 export type Reply<T> = Ready(T) | Missing
 export typealias Patch = Partial<{ label: string }>
 export fn echo(reply: Reply<string>): Reply<string> { reply }
 export fn patch(value: Patch): Patch { value }
 export fn ready<T>(value: T): Reply<T> { Ready(value) }
-"#).unwrap();
+"#,
+    )
+    .unwrap();
     ok(floe(root, &["config", "helpers"]));
     ok(floe(root, &["build"]));
     fs::write(root.join("consumer.ts"), r#"
@@ -501,11 +564,31 @@ if (false) {
 }
 "#).unwrap();
     let tsc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules/typescript/bin/tsc");
-    ok(Command::new("node").current_dir(root).arg(tsc)
-        .args(["--strict", "--exactOptionalPropertyTypes", "--noUncheckedIndexedAccess", "--target", "es2022", "--module", "nodenext", "--rootDir", ".", "--outDir", "out", "consumer.ts"])
-        .output().unwrap());
+    ok(Command::new("node")
+        .current_dir(root)
+        .arg(tsc)
+        .args([
+            "--strict",
+            "--exactOptionalPropertyTypes",
+            "--noUncheckedIndexedAccess",
+            "--target",
+            "es2022",
+            "--module",
+            "nodenext",
+            "--rootDir",
+            ".",
+            "--outDir",
+            "out",
+            "consumer.ts",
+        ])
+        .output()
+        .unwrap());
     fs::remove_dir_all(root.join("src")).unwrap();
     for runtime in ["node", "bun"] {
-        ok(Command::new(runtime).current_dir(root).arg("out/consumer.js").output().unwrap());
+        ok(Command::new(runtime)
+            .current_dir(root)
+            .arg("out/consumer.js")
+            .output()
+            .unwrap());
     }
 }

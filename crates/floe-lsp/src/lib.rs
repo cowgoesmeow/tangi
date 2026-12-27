@@ -437,6 +437,9 @@ impl Input {
 struct Inputs {
     open: HashMap<Url, Input>,
     pending: HashMap<Url, Arc<tokio::sync::Notify>>,
+    // Keep ownership of installed barriers even if canonical paths change or
+    // an edit is superseded before its dependency cascade starts.
+    dependency_rechecks: HashMap<Url, HashSet<Url>>,
     // A first analysis has no reverse edges yet. Retain disk events only
     // until the analyses that could have missed them finish.
     next_analysis: u64,
@@ -970,17 +973,21 @@ impl FloeLsp {
         .await;
     }
 
-    // A request immediately following didOpen/didChange must not read an
-    // absent or older snapshot. Only wait for edits to the requested URI.
+    // Requests must wait for accepted edits to this URI or its dependencies.
     async fn await_document(&self, uri: &Url) {
-        let ready = self
-            .inputs
-            .lock()
-            .await
-            .pending
-            .get(uri)
-            .map(|notify| notify.clone().notified_owned());
-        if let Some(ready) = ready {
+        loop {
+            let ready = {
+                let inputs = self.inputs.lock().await;
+                let documents = self.documents.read().await;
+                let pending = inputs.pending.get(uri).or_else(|| {
+                    documents.get(uri)?.dep_paths.iter().find_map(|path| {
+                        let dependency = Url::from_file_path(path).ok()?;
+                        inputs.pending.get(&dependency)
+                    })
+                });
+                pending.map(|notify| notify.clone().notified_owned())
+            };
+            let Some(ready) = ready else { return };
             ready.await;
         }
     }
@@ -1286,6 +1293,18 @@ impl FloeLsp {
             let project = projects.roots.entry(root.clone()).or_default().clone();
             let overlapping = !opening && inputs.pending.contains_key(&uri);
             inputs.pending.entry(uri.clone()).or_default();
+            // Install dependent barriers under the same gate as the overlay.
+            // Requests must not observe an older importer while this edit is
+            // being analysed, before its cascade gets a compiler slot.
+            let dependents = self.dependents_of(&uri).await;
+            for dependent in &dependents {
+                inputs.pending.entry(dependent.clone()).or_default();
+            }
+            inputs
+                .dependency_rechecks
+                .entry(uri.clone())
+                .or_default()
+                .extend(dependents);
             if let Some(previous) = inputs.open.get(&uri) {
                 previous.cancelled.send_replace(true);
             }
@@ -1317,17 +1336,19 @@ impl FloeLsp {
             return;
         }
         self.update_document(uri.clone()).await;
-        if self
-            .inputs
-            .lock()
-            .await
-            .open
-            .get(&uri)
-            .is_none_or(|input| input.version != version)
-        {
-            return;
-        }
-        let dependents = self.dependents_of(&uri).await;
+        let dependents = {
+            let mut inputs = self.inputs.lock().await;
+            if inputs
+                .open
+                .get(&uri)
+                .is_none_or(|input| input.version != version)
+            {
+                return;
+            }
+            let mut dependents = inputs.dependency_rechecks.remove(&uri).unwrap_or_default();
+            dependents.extend(self.dependents_of(&uri).await);
+            dependents
+        };
         self.recheck(dependents).await;
     }
 
@@ -1335,6 +1356,8 @@ impl FloeLsp {
     /// index so closed files no longer receive cascade rechecks.
     pub(crate) async fn forget_document(&self, uri: &Url) {
         let mut inputs = self.inputs.lock().await;
+        let mut dependents = inputs.dependency_rechecks.remove(uri).unwrap_or_default();
+        dependents.extend(self.dependents_of(uri).await);
         if let Some(ready) = inputs.pending.remove(uri) {
             ready.notify_waiters();
         }
@@ -1375,7 +1398,6 @@ impl FloeLsp {
                 .roots
                 .retain(|root, _| inputs.open.values().any(|input| &input.root == root));
         }
-        let dependents = self.dependents_of(uri).await;
         self.recheck(dependents).await;
     }
 
@@ -1470,8 +1492,11 @@ impl FloeLsp {
                 if !prefix.is_empty() && !sym.name.starts_with(prefix) {
                     continue;
                 }
-                // Skip re-exports
-                if !is_current && sym.import_source.is_some() {
+                // Other modules expose only their top-level exported functions.
+                if !is_current
+                    && (sym.import_source.is_some()
+                        || !doc.index.is_exported_function(sym, doc.typed_program.as_ref()))
+                {
                     continue;
                 }
 
@@ -1492,11 +1517,11 @@ impl FloeLsp {
 
                 // Add auto-import for cross-file functions
                 if !is_current {
-                    let relative_path = doc_uri
-                        .path_segments()
-                        .and_then(|mut s| s.next_back())
-                        .unwrap_or("unknown")
-                        .trim_end_matches(".fl");
+                    let Some(relative_path) =
+                        completion::workspace::relative_import_specifier(current_uri, doc_uri)
+                    else {
+                        continue;
+                    };
 
                     item.detail = Some(format!(
                         "{} (auto-import from {})",
@@ -1508,7 +1533,7 @@ impl FloeLsp {
                             end: Position::new(0, 0),
                         },
                         new_text: format!(
-                            "import {{ {} }} from \"./{}\"\n",
+                            "import {{ {} }} from \"{}\"\n",
                             sym.name, relative_path
                         ),
                     }]);
@@ -1669,7 +1694,7 @@ impl FloeLsp {
             if exported
                 && matches!(
                     pair[0].kind,
-                    TokenKind::Let | TokenKind::Type | TokenKind::Trait | TokenKind::Fn
+                    TokenKind::Const | TokenKind::Let | TokenKind::Type | TokenKind::Trait | TokenKind::Fn
                 )
                 && matches!(&pair[1].kind, TokenKind::Identifier(name) if name == symbol_name)
             {

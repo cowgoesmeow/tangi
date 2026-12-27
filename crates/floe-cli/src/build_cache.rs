@@ -328,7 +328,6 @@ impl Standalone {
                 .ok()?
                 .strip_prefix(&project.prefix)
                 .ok()?;
-            let source = fs::read_to_string(file).ok()?;
             outputs.extend(extensions.iter().map(|ext| relative.with_extension(ext)));
             for directory in canonical
                 .parent()?
@@ -342,9 +341,9 @@ impl Standalone {
             }
             modules.push(Module {
                 path: canonical,
-                hash: hash(&source),
+                hash: 0,
                 signature: None,
-                source: Some(source),
+                source: None,
                 changed: true,
             });
         }
@@ -352,6 +351,15 @@ impl Standalone {
             outputs.extend(crate::helpers::NAMES.map(PathBuf::from));
         }
         let context = Self::context(project, slot, &modules, &directories)?;
+        // Context eligibility must be established before reading source text.
+        // Configured/ambient projects cannot use this cache and their compiler
+        // will read the inputs itself. Keep all resolution/context probes above
+        // the reads so rejecting reuse does not duplicate that cold-path work.
+        for module in &mut modules {
+            let source = fs::read_to_string(&module.path).ok()?;
+            module.hash = hash(&source);
+            module.source = Some(source);
+        }
         let mut cache = Self {
             path,
             context,

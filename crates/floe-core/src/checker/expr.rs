@@ -832,6 +832,7 @@ impl Checker {
                         "expected `number`",
                     );
                 }
+                self.check_erased_payload(type_layout::TYPE_OPTION, inner, span);
                 Type::option_of((**inner).clone())
             }
             Type::Tuple(elements) => {
@@ -1626,10 +1627,17 @@ impl Checker {
                     ExprKind::Identifier(name) => name.as_str(),
                     _ => "<anonymous>",
                 };
-                if self
-                    .env
-                    .lookup_def_span(callee_name)
-                    .is_some_and(|span| self.expr_types.resolution().variadic.contains(&span))
+                // Native signatures describe this invocation, not the import's
+                // first use (which may have supplied no rest arguments).
+                let call_variadic = self.foreign_calls.get(&callee.id).map(|raw| {
+                    matches!(raw, interop::TsType::Function { params, .. }
+                        if params.last().is_some_and(|p| matches!(p.ty, interop::TsType::Rest(_))))
+                });
+                if call_variadic.unwrap_or_else(|| {
+                    self.env
+                        .lookup_def_span(callee_name)
+                        .is_some_and(|span| self.expr_types.resolution().variadic.contains(&span))
+                })
                     && let Some(element) = params.pop()
                     && arg_types.len() > params.len()
                 {
@@ -1638,7 +1646,7 @@ impl Checker {
                 }
 
                 let declared_signature = self.has_declared_signature(callee_name);
-                let required_params = if declared_signature {
+                let required_params = if declared_signature && call_variadic.is_none() {
                     self.fn_required_params
                         .get(callee_name)
                         .copied()

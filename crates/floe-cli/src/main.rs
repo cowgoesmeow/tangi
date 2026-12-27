@@ -672,15 +672,19 @@ fn compile_project_inputs(
                     .unwrap_or_else(|| read_fl_file(file))?,
             ),
         };
-        if let Some(inputs) = &mut inputs {
-            inputs.observe(&output.dependencies)?;
-        }
+        let dependencies = if let Some(inputs) = &mut inputs {
+            let dependencies = watch::Dependencies::discover(output.dependencies.iter().cloned());
+            inputs.observe_dependencies(&dependencies)?;
+            Some(dependencies)
+        } else {
+            None
+        };
         match check_output(file, output) {
             Ok(output) => {
                 if let Some(inputs) = &mut inputs {
-                    inputs.remember(
+                    inputs.remember_observed(
                         file,
-                        output.dependencies.iter().cloned(),
+                        dependencies.unwrap(),
                         Some(watch::emission_input(&output)),
                     );
                     inputs.remember_source(file, &output.source);
@@ -850,16 +854,17 @@ fn cmd_check(project: &Project, mut inputs: Option<&mut watch::Inputs>, cache: b
         let diagnostics = if let Some(inputs) = &mut inputs {
             match compiler.analyse_path(file, &source) {
                 Ok(pass) => {
-                    inputs.observe(&pass.dep_paths)?;
+                    let dependencies = watch::Dependencies::discover(pass.dep_paths.iter().cloned());
+                    inputs.observe_dependencies(&dependencies)?;
                     if !pass
                         .analysed
                         .diagnostics
                         .iter()
                         .any(|d| d.severity == floe_core::diagnostic::Severity::Error)
                     {
-                        inputs.remember(
+                        inputs.remember_observed(
                             file,
-                            pass.dep_paths.iter().cloned(),
+                            dependencies,
                             Some(CompiledFile {
                                 source_path: file.to_owned(),
                                 dependencies: Default::default(),

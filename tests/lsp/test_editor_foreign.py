@@ -18,6 +18,19 @@ def _project(lsp, tmp_path, declaration, expression='identity<string>("a", "b")'
     return uri, source, target
 
 
+@pytest.mark.parametrize("calls", [
+    "export const zero: number = sum()\nexport const two: number = sum(1, 2)\n",
+    "export const two: number = sum(1, 2)\nexport const zero: number = sum()\n",
+])
+def test_rest_calls_are_independent_of_first_import_signature(lsp, tmp_path, calls):
+    (tmp_path / "foreign.ts").write_text(
+        "export function sum(...values: number[]): number { return values.length; }\n"
+    )
+    source = 'import trusted { sum } from "./foreign"\n' + calls
+    errors = open_doc(lsp, (tmp_path / "main.fl").as_uri(), source).errors
+    assert errors == [], errors
+
+
 def test_production_import_cannot_reach_a_suite_through_typescript(lsp, tmp_path):
     (tmp_path / "secret.test.fl").write_text("export const secret = 42\n")
     (tmp_path / "bridge.ts").write_text("import './secret.test'; export const value = 42;\n")

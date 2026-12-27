@@ -1,5 +1,5 @@
 ---
-source: tests/snapshot_codegen.rs
+source: crates/floe-core/tests/snapshot_codegen.rs
 expression: output
 ---
 function processPayment(amount: number): number {
@@ -7,7 +7,7 @@ function processPayment(amount: number): number {
 }
 
 function describe(n: number): string {
-  return n === 1 ? "one" : n === 2 ? "two" : (() => { throw new Error("unreachable"); })();
+  return (n === 1 ? "one" : (n === 2 ? "two" : (() => { throw new Error("unreachable"); })()));
 }
 
 const placeholder = (() => { throw new Error("not implemented"); })();

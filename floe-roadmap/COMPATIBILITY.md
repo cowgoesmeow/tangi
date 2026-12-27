@@ -1,6 +1,6 @@
 # What a 1.0 freeze would cover
 
-RC1 compares against `0.27.0-privfloe.2`. The freeze starts only after the [RC blockers](#rc-blockers) are cleared. Review changes against the last published compiler, even if current examples still build.
+RC2 compares against `1.0.0-privfloe.1`. The freeze starts only after the [RC blockers](#rc-blockers) are cleared. Review changes against the last published compiler, even if current examples still build.
 
 | Surface | Keep compatible | Outside the promise |
 |---|---|---|
@@ -213,7 +213,7 @@ On an authorized Windows x64 machine with Node and mise on `PATH`, copy only `sc
 ```powershell
 node --version
 mise --version
-node .\verify-native.mjs 0.26.0-privfloe.1 0.27.0-privfloe.2
+node .\verify-native.mjs 1.0.0-privfloe.1 1.0.0-privfloe.2
 if ($LASTEXITCODE -ne 0) { throw 'Floe qualification failed' }
 ```
 

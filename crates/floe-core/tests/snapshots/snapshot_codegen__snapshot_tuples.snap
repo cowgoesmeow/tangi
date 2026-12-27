@@ -1,5 +1,5 @@
 ---
-source: tests/snapshot_codegen.rs
+source: crates/floe-core/tests/snapshot_codegen.rs
 expression: output
 ---
 const point = ([10, 20] satisfies readonly [unknown, unknown]);
@@ -17,5 +17,5 @@ function divmod(a: number, b: number): readonly [number, number] {
 }
 
 function describe(pair: readonly [number, number]): string {
-  return pair[0] === 0 && pair[1] === 0 ? "origin" : pair[1] === 0 ? "on x-axis" : pair[0] === 0 ? "on y-axis" : true ? (() => { const a = pair[0]; const b = pair[1]; return `(${a}, ${b})`; })() : (() => { throw new Error("non-exhaustive match"); })();
+  return (pair[0] === 0 && pair[1] === 0 ? "origin" : (pair[1] === 0 ? "on x-axis" : (pair[0] === 0 ? "on y-axis" : (true ? (() => { const a = pair[0]; const b = pair[1]; return `(${a}, ${b})`; })() : (() => { throw new Error("non-exhaustive match"); })()))));
 }
