@@ -15,6 +15,7 @@
     "verify": "bash scripts/verify.sh",
     "verify:backends": "bun run scripts/verify-backends.ts",
     "verify:performance": "timeout 60s bun run scripts/verify-performance.ts",
+    "qualify:performance": "bun run scripts/qualify-performance.ts",
     "bench:local": "bun run scripts/performance-baseline.ts",
     "bench:generated": "node scripts/generated-performance.mjs",
     "bench:migration": "bun run scripts/migration-benchmark.ts",

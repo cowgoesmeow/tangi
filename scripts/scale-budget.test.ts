@@ -1,0 +1,31 @@
+import { describe, expect, test } from "bun:test";
+import { calibrate, decide, type Observations } from "./scale-budget";
+const observations = (value: number): Observations => Object.fromEntries([
+  "directory_first_ms", "directory_repeat_ms", "incremental_watch_ms", "open_documents_peak_kib",
+  "dependency_churn_rss_kib", "dependency_churn_ms", "generated_bundle_bytes",
+  ...["matching", "nested", "pipes", "partials", "collections", "records", "propagation", "strings"].map(name => `generated_${name}_ms`),
+].map(key => [key, Array(6).fill(value)]));
+describe("paired scale qualification", () => {
+  test("rejects missing workloads and missing, nonfinite or nonpositive samples", () => {
+    for (const bad of [[], [10], [10, 10, 10, 10, 10, NaN], [10, 10, 10, 10, 10, Infinity], [10, 10, 10, 10, 10, 0]]) {
+      expect(() => calibrate("released", observations(10), { ...observations(10), directory_repeat_ms: bad }, 6)).toThrow();
+    }
+    const missing = observations(10); delete missing.generated_strings_ms;
+    expect(() => calibrate("released", missing, missing, 6)).toThrow();
+    expect(() => calibrate("released", observations(10), observations(10), 5)).toThrow();
+  });
+  test("uses observed released-control variation, not fixed thresholds", () => {
+    const calibration = calibrate("released", observations(10), observations(12), 6);
+    expect(decide(calibration, observations(10), observations(12), 6).every(row => !row.regression)).toBe(true);
+    expect(decide(calibration, observations(10), observations(13), 6).every(row => row.regression)).toBe(true);
+    const noisier = calibrate("released", observations(10), observations(15), 6);
+    expect(decide(noisier, observations(10), observations(13), 6).every(row => !row.regression)).toBe(true);
+  });
+  test("uses paired median and rejects corrupt calibration", () => {
+    const calibration = calibrate("released", observations(10), observations(11), 6);
+    const current = observations(10); current.incremental_watch_ms[0] = 100;
+    expect(decide(calibration, observations(10), current, 6).some(row => row.regression)).toBe(false);
+    calibration.ratios.incremental_watch_ms = NaN;
+    expect(() => decide(calibration, observations(10), current, 6)).toThrow();
+  });
+});
