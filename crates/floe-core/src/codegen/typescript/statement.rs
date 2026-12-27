@@ -1419,17 +1419,8 @@ impl TypeScriptGenerator<'_> {
         docs: &mut Vec<Document>,
     ) {
         let result = format!("{name}$result");
-        let mut inner = value;
-        while let ExprKind::Grouped(grouped) = &inner.kind {
-            inner = grouped;
-        }
-        let collect_await = matches!(&inner.kind, ExprKind::Collect(items)
-                        if super::expression::collect_block_is_async(items));
         docs.push(pretty::concat([
-            pretty::str(format!(
-                "const {result} = {}",
-                if collect_await { "await " } else { "" }
-            )),
+            pretty::str(format!("const {result} = ")),
             self.emit_expr(value),
             pretty::str(";"),
             pretty::line(),

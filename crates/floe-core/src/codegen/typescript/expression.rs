@@ -1013,7 +1013,7 @@ impl<'a> TypeScriptGenerator<'a> {
         ]);
 
         let prefix = if has_await {
-            "(async () => {"
+            "(await (async () => {"
         } else {
             "(() => {"
         };
@@ -1022,7 +1022,7 @@ impl<'a> TypeScriptGenerator<'a> {
             pretty::str(prefix),
             pretty::nest(2, pretty::concat(inner)),
             pretty::line(),
-            pretty::str("})()"),
+            pretty::str(if has_await { "})())" } else { "})()" }),
         ])
     }
 
