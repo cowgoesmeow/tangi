@@ -406,3 +406,108 @@ fn navigation_accepts_nested_configs_with_only_floe_inputs() {
         r["path"].as_str().unwrap().ends_with("src/app.tsx") && r["row"] == 2
     }));
 }
+
+#[test]
+fn navigation_follows_scaffolded_package_imports() {
+    let temp = fixture();
+    let root = temp.path();
+    fs::write(
+        root.join("package.json"),
+        r##"{"type":"module","floe":{"emit":"js","source":"src","outDir":"dist"},"imports":{"#floe/*":{"types":"./dist/*.d.ts","default":"./dist/*.js"}}}"##,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/app.tsx"),
+        "import { twice } from '#floe/math';\nexport const value = twice(2);\n",
+    )
+    .unwrap();
+    let build = command(root, &["build"]);
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    let definition = success(root, &["navigate", "definition", "src/app.tsx", "2", "22"]);
+    assert!(definition[0]["path"].as_str().unwrap().ends_with("src/math.fl"));
+    let references = success(root, &["navigate", "references", "src/math.fl", "1", "11"]);
+    assert!(references.as_array().unwrap().iter().any(|r| {
+        r["path"].as_str().unwrap().ends_with("src/app.tsx") && r["row"] == 2
+    }));
+    let generated = success(root, &["navigate", "generated", "src/math.fl", "1", "11"]);
+    assert!(generated[0]["path"].as_str().unwrap().ends_with("dist/math.js"));
+}
+
+#[cfg(unix)]
+#[test]
+fn navigation_finds_tsconfig_only_project_builds() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    std::os::unix::fs::symlink(workspace.join("node_modules"), root.join("node_modules")).unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("tsconfig.json"), r#"{"include":["src"]}"#).unwrap();
+    fs::write(root.join("src/math.fl"), "export fn twice(n: number): number { n * 2 }\n").unwrap();
+    fs::write(
+        root.join("src/app.ts"),
+        "import { twice } from './math.fl';\nexport const value = twice(2);\n",
+    )
+    .unwrap();
+    let build = command(root, &["build"]);
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    let definition = success(root, &["navigate", "definition", "src/app.ts", "2", "22"]);
+    assert!(definition[0]["path"].as_str().unwrap().ends_with("src/math.fl"));
+}
+
+#[cfg(unix)]
+#[test]
+fn navigation_rejects_resolution_changes_between_bridge_calls() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let real_node = Command::new("node").args(["-p", "process.execPath"]).output().unwrap();
+    assert!(real_node.status.success());
+    let real_node = String::from_utf8(real_node.stdout).unwrap();
+    for (target, replacement) in [
+        ("src/math.ts", "export const twice = (n: number) => n * 3;\n"),
+        ("tsconfig.json", r#"{"compilerOptions":{"baseUrl":".","paths":{"@math":["src/other.fl"]}}}"#),
+        ("package.json", r##"{"type":"module","imports":{"#math":"./src/other.fl"}}"##),
+    ] {
+        let temp = fixture();
+        let root = temp.path();
+        fs::write(root.join("src/other.fl"), "export fn twice(n: number): number { n * 4 }\n").unwrap();
+        let (config, app) = if target == "tsconfig.json" {
+            (r#"{"compilerOptions":{"baseUrl":".","paths":{"@math":["src/math.fl"]}}}"#,
+                "import { twice } from '@math';\nexport const value = twice(2);\n")
+        } else {
+            (r#"{"compilerOptions":{"moduleResolution":"bundler","module":"esnext"}}"#,
+                "import { twice } from './math';\nexport const value = twice(2);\n")
+        };
+        fs::write(root.join("tsconfig.json"), config).unwrap();
+        fs::write(root.join("src/app.tsx"), app).unwrap();
+        let build = command(root, &["build"]);
+        assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+        let tools = tempfile::tempdir().unwrap();
+        let wrapper = tools.path().join("node");
+        fs::write(
+            &wrapper,
+            "#!/bin/sh\nif [ -f \"$NAV_MARKER\" ]; then\n  cp \"$NAV_REPLACEMENT\" \"$NAV_TARGET\"\nelse\n  touch \"$NAV_MARKER\"\nfi\nexec \"$NAV_NODE\" \"$@\"\n",
+        )
+        .unwrap();
+        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+        let replacement_path = tools.path().join("replacement");
+        fs::write(&replacement_path, replacement).unwrap();
+        let mut path = vec![tools.path().to_owned()];
+        path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+        let output = Command::new(env!("CARGO_BIN_EXE_floe"))
+            .current_dir(root)
+            .args(["navigate", "definition", "src/app.tsx", "2", "22"])
+            .env("PATH", std::env::join_paths(path).unwrap())
+            .env("NAV_NODE", real_node.trim())
+            .env("NAV_MARKER", tools.path().join("called"))
+            .env("NAV_TARGET", root.join(target))
+            .env("NAV_REPLACEMENT", replacement_path)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{target}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("Project changed during navigation"),
+            "{target}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}

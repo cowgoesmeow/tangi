@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, bail, ensure};
 use floe_core::build::PackageCompiler;
 use floe_core::parser::{Parser, ast::ItemKind};
-use floe_core::resolve::{TsconfigPaths, classify_source};
+use floe_core::resolve::{TsconfigPaths, classify_source, project_inputs};
 use serde_json::{Value, json};
 
 const TYPESCRIPT: &str = include_str!("navigate/typescript.cjs");
@@ -19,6 +19,12 @@ fn owner(source: &Path) -> PathBuf {
         .ancestors()
         .skip(1)
         .find(|p| p.join("package.json").is_file())
+        .or_else(|| {
+            source
+                .ancestors()
+                .skip(1)
+                .find(|p| p.join("tsconfig.json").is_file())
+        })
         .unwrap_or_else(|| source.parent().unwrap_or(source))
         .to_owned()
 }
@@ -263,26 +269,125 @@ fn compile_sources(paths: &[PathBuf]) -> Result<Sources> {
     })
 }
 
+#[derive(Default)]
+struct ResolutionInputs(BTreeMap<(PathBuf, String), Value>);
+
+impl ResolutionInputs {
+    fn record(&mut self, path: PathBuf, kind: &str, value: Value) -> Result<()> {
+        let key = (path, kind.to_owned());
+        if let Some(previous) = self.0.get(&key) {
+            ensure!(*previous == value, "Project changed during navigation; retry");
+        } else {
+            self.0.insert(key, value);
+        }
+        Ok(())
+    }
+
+    fn response(&mut self, response: &Value) -> Result<()> {
+        for entry in response["inputs"].as_array().context("missing resolution inputs")? {
+            self.record(
+                PathBuf::from(entry["path"].as_str().context("missing input path")?),
+                entry["kind"].as_str().context("missing input kind")?,
+                entry["value"].clone(),
+            )?;
+        }
+        Ok(())
+    }
+
+    fn validate(&self) -> Result<()> {
+        for ((path, kind), expected) in &self.0 {
+            let actual = match kind.as_str() {
+                "file" => json!(path.is_file()),
+                "directory" => json!(path.is_dir()),
+                "read" => json!(fs::read_to_string(path).ok()),
+                _ => bail!("invalid resolution input kind"),
+            };
+            ensure!(actual == *expected, "Project changed during navigation; retry");
+        }
+        Ok(())
+    }
+}
+
+fn resolution_inputs(paths: &[PathBuf]) -> Result<ResolutionInputs> {
+    let mut inputs = ResolutionInputs::default();
+    let mut configs = BTreeSet::new();
+    let parents = paths
+        .iter()
+        .map(|path| path.parent().context("source has no parent directory"))
+        .collect::<Result<BTreeSet<_>>>()?;
+    for parent in parents {
+        configs.extend(project_inputs(parent));
+        for ancestor in parent.ancestors() {
+            configs.insert(ancestor.join("tsconfig.json"));
+            configs.insert(ancestor.join("package.json"));
+        }
+    }
+    for path in configs {
+        let value = json!(fs::read_to_string(&path).ok());
+        inputs.record(path, "read", value)?;
+    }
+    Ok(inputs)
+}
+
+fn generated_targets(
+    artifacts: &[PathBuf],
+    built: &BTreeMap<PathBuf, Vec<PathBuf>>,
+    compiled: &BTreeMap<PathBuf, PathBuf>,
+) -> Result<BTreeMap<PathBuf, PathBuf>> {
+    let mut targets = BTreeMap::new();
+    for (source, implementations) in built {
+        let target = compiled.get(source).context("missing compiled build source")?;
+        for implementation in implementations {
+            ensure!(
+                targets.insert(implementation.clone(), target.clone()).is_none(),
+                "Ambiguous generated source"
+            );
+            // Declarations have no source map of their own; only pair them with a
+            // manifest-verified implementation whose source map was validated.
+            let declaration = implementation.with_extension("d.ts");
+            if artifacts.contains(&declaration) {
+                targets.insert(declaration, target.clone());
+            }
+        }
+    }
+    Ok(targets)
+}
+
 fn resolve_requests(
     input: &Value,
     virtuals: &BTreeMap<PathBuf, PathBuf>,
     compiled_paths: &BTreeMap<PathBuf, PathBuf>,
+    inputs: &mut ResolutionInputs,
 ) -> Result<Value> {
-    let requests = invoke(input)?;
+    let response = invoke(input)?;
+    inputs.response(&response)?;
     let mut resolutions = Vec::new();
-    for request in requests.as_array().context("invalid module requests")? {
+    for request in response["result"].as_array().context("invalid module requests")? {
         let file = PathBuf::from(request["file"].as_str().context("missing request file")?);
         let original = virtuals.get(&file).unwrap_or(&file);
         let name = request["name"].as_str().context("missing module request")?;
         if request["native"].as_bool() == Some(true) {
             continue;
         }
+        if let Some(target) = request["target"].as_str() {
+            ensure!(virtuals.contains_key(Path::new(target)), "invalid virtual target");
+            resolutions.push(json!({"file":file,"name":name,"target":target}));
+            continue;
+        }
         let parent = original
             .parent()
             .context("module has no parent directory")?;
         let paths = TsconfigPaths::from_project_dir(parent);
-        let resolved = classify_source(parent, name, &paths, Path::is_file)
+        let mut candidates = Vec::new();
+        let resolved = classify_source(parent, name, &paths, |path| {
+            let exists = path.is_file();
+            candidates.push((path.to_owned(), exists));
+            exists
+        })
             .map_err(|e| anyhow::anyhow!("Ambiguous module {name}: {e}"))?;
+        for (path, exists) in candidates {
+            inputs.record(path, "file", json!(exists))?;
+        }
         if let Some(target) = resolved {
             let target = target.canonicalize()?;
             let target = if target.extension().is_some_and(|e| e == "fl") {
@@ -302,7 +407,7 @@ fn resolve_requests(
 }
 
 fn validate_build(
-    artifacts: Vec<PathBuf>,
+    artifacts: &[PathBuf],
     disk: &BTreeMap<PathBuf, String>,
     generated_snapshot: &mut BTreeMap<PathBuf, String>,
 ) -> Result<BTreeMap<PathBuf, Vec<PathBuf>>> {
@@ -310,19 +415,21 @@ fn validate_build(
     // manifest independently detects edits to generated implementations.
     let mut built = BTreeMap::<PathBuf, Vec<PathBuf>>::new();
     for artifact in artifacts {
-        let code = fs::read_to_string(&artifact)?;
+        let code = fs::read_to_string(artifact)?;
         let map = if let Some(map) = crate::emit::inline_map(&code)? {
             Some(map)
         } else {
             let map_path = PathBuf::from(format!("{}.map", artifact.display()));
             if map_path.is_file() {
-                Some(oxc_sourcemap::SourceMap::from_json_string(
-                    &fs::read_to_string(map_path)?,
-                )?)
+                let text = fs::read_to_string(&map_path)?;
+                let map = oxc_sourcemap::SourceMap::from_json_string(&text)?;
+                generated_snapshot.insert(map_path, text);
+                Some(map)
             } else {
                 None
             }
         };
+        generated_snapshot.insert(artifact.clone(), code);
         let Some(map) = map else {
             continue;
         };
@@ -347,7 +454,6 @@ fn validate_build(
                 built.entry(original).or_default().push(artifact.clone());
             }
         }
-        generated_snapshot.insert(artifact, code);
     }
     Ok(built)
 }
@@ -403,6 +509,7 @@ fn navigate(kind: &str, source: &Path, row: usize, column: usize) -> Result<Valu
         paths.contains(&source),
         "source is outside the project source tree"
     );
+    let mut resolution_inputs = resolution_inputs(&paths)?;
     let Sources {
         disk,
         virtuals,
@@ -419,8 +526,11 @@ fn navigate(kind: &str, source: &Path, row: usize, column: usize) -> Result<Valu
     for output in &outputs {
         generated_files(output, &mut artifacts)?;
     }
-    let mut input = json!({"root":package,"source":source,"row":row,"column":column,"files":files,"generatedFiles":artifacts,"kind":"requests"});
-    input["resolutions"] = resolve_requests(&input, &virtuals, &compiled_paths)?;
+    let mut generated_snapshot = BTreeMap::new();
+    let built = validate_build(&artifacts, &disk, &mut generated_snapshot)?;
+    let targets = generated_targets(&artifacts, &built, &compiled_paths)?;
+    let mut input = json!({"root":package,"source":source,"row":row,"column":column,"files":files,"generatedFiles":artifacts,"generatedTargets":targets,"kind":"requests"});
+    input["resolutions"] = resolve_requests(&input, &virtuals, &compiled_paths, &mut resolution_inputs)?;
     input["kind"] = json!(kind);
     if kind != "definition" {
         let matches: Vec<_> = declarations(text)?
@@ -441,8 +551,6 @@ fn navigate(kind: &str, source: &Path, row: usize, column: usize) -> Result<Valu
                 .context("missing compiled Floe source")?
         );
     }
-    let mut generated_snapshot = BTreeMap::new();
-    let built = validate_build(artifacts, &disk, &mut generated_snapshot)?;
     if kind == "generated" {
         let targets = built
             .get(&source)
@@ -453,7 +561,9 @@ fn navigate(kind: &str, source: &Path, row: usize, column: usize) -> Result<Valu
         );
         input["generated"] = json!(targets[0]);
     }
-    let mut result = invoke(&input)?;
+    let response = invoke(&input)?;
+    resolution_inputs.response(&response)?;
+    let mut result = response["result"].clone();
     if kind == "definition" {
         locate_definitions(&mut result, &virtuals, &disk, &built)?;
     } else {
@@ -469,6 +579,7 @@ fn navigate(kind: &str, source: &Path, row: usize, column: usize) -> Result<Valu
             "Project changed during navigation; retry"
         );
     }
+    resolution_inputs.validate()?;
     if !result.is_array() {
         bail!("invalid navigation result");
     }

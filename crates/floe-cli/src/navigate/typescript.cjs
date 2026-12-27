@@ -11,15 +11,35 @@ const canonical = p => path.resolve(p);
 const files = new Map(input.files.map(f => [canonical(f.path), f.code]));
 const virtual = new Set(input.files.filter(f => f.floe).map(f => canonical(f.path)));
 const generated = new Set(input.generatedFiles.map(canonical));
+const generatedTargets = new Map(Object.entries(input.generatedTargets));
+const inputs = new Map();
+function observe(file, kind, value) {
+  const resolved = canonical(file), key = resolved + '\0' + kind;
+  const previous = inputs.get(key);
+  if (previous && previous.value !== value) throw new Error('Project changed during navigation; retry');
+  if (!previous) inputs.set(key, {path: resolved, kind, value});
+  return value;
+}
+const sys = {
+  ...ts.sys,
+  fileExists: file => observe(file, 'file', ts.sys.fileExists(file)),
+  directoryExists: dir => observe(dir, 'directory', ts.sys.directoryExists(dir)),
+  readFile: file => {
+    const text = ts.sys.readFile(file);
+    if (file.endsWith('.json')) observe(file, 'read', text ?? null);
+    return text;
+  },
+};
+const respond = result => process.stdout.write(JSON.stringify({result, inputs: [...inputs.values()]}));
 const defaults = { allowJs: true, jsx: ts.JsxEmit.Preserve, target: ts.ScriptTarget.Latest, module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext, noEmit: true };
 const configurations = new Map();
 function optionsFor(file) {
-  const config = ts.findConfigFile(path.dirname(file), ts.sys.fileExists);
+  const config = ts.findConfigFile(path.dirname(file), sys.fileExists);
   if (!config) return defaults;
   if (!configurations.has(config)) {
-    const read = ts.readConfigFile(config, ts.sys.readFile);
+    const read = ts.readConfigFile(config, sys.readFile);
     if (read.error) throw new Error('Cannot read tsconfig for navigation');
-    const parsed = ts.parseJsonConfigFileContent(read.config, ts.sys, path.dirname(config));
+    const parsed = ts.parseJsonConfigFileContent(read.config, sys, path.dirname(config));
     // Resolution options are useful even when disk globs cannot see virtual Floe inputs.
     if (parsed.errors.some(error => error.code !== 18003)) throw new Error('Invalid tsconfig for navigation');
     configurations.set(config, { ...defaults, ...parsed.options, noEmit: true });
@@ -28,12 +48,19 @@ function optionsFor(file) {
 }
 const options = optionsFor(input.source);
 const host = ts.createCompilerHost(options);
-const oldRead = host.readFile.bind(host), oldExists = host.fileExists.bind(host);
-host.readFile = p => files.get(canonical(p)) ?? oldRead(p);
-// Published Floe implementations must resolve through their virtual source modules,
-// not masquerade as native siblings via rootDirs or aliases.
-host.fileExists = p => !generated.has(canonical(p)) && (files.has(canonical(p)) || oldExists(p));
-const nativeResolution = (name, file) => ts.resolveModuleName(name, file, optionsFor(file), host).resolvedModule;
+host.readFile = p => files.get(canonical(p)) ?? sys.readFile(p);
+// Only verified generated targets may enter resolution, and they immediately
+// become virtual sources so package imports and rootDirs share symbol identity.
+host.fileExists = p => {
+  const exists = sys.fileExists(p);
+  return (!generated.has(canonical(p)) || generatedTargets.has(canonical(p))) && (files.has(canonical(p)) || exists);
+};
+host.directoryExists = sys.directoryExists;
+function nativeResolution(name, file) {
+  const target = ts.resolveModuleName(name, file, optionsFor(file), host).resolvedModule;
+  const mapped = target && generatedTargets.get(canonical(target.resolvedFileName));
+  return mapped ? { ...target, resolvedFileName: mapped, extension: mapped.endsWith('.tsx') ? ts.Extension.Tsx : ts.Extension.Ts } : target;
+}
 if (input.kind === 'requests') {
   const requests = [];
   for (const [file, code] of files) {
@@ -43,13 +70,14 @@ if (input.kind === 'requests') {
       if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
         const name = node.moduleSpecifier.text;
         const target = nativeResolution(name, file);
-        requests.push({file, name, native: !!target && !virtual.has(canonical(target.resolvedFileName))});
+        const virtualTarget = target && virtual.has(canonical(target.resolvedFileName));
+        requests.push({file, name, native: !!target && !virtualTarget, target: virtualTarget ? target.resolvedFileName : undefined});
       }
       ts.forEachChild(node, walk);
     }
     walk(ast);
   }
-  process.stdout.write(JSON.stringify(requests));
+  respond(requests);
 } else {
   const resolved = new Map(input.resolutions.map(r => [r.file + '\0' + r.name, r.target]));
   host.resolveModuleNames = (names, containing) => names.map(name => {
@@ -138,5 +166,5 @@ if (input.kind === 'requests') {
       walk(sf);
     }
   }
-  process.stdout.write(JSON.stringify(result));
+  respond(result);
 }
