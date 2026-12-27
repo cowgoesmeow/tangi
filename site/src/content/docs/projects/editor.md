@@ -21,6 +21,8 @@ The CLI bundles the plugin, native parser and queries for Linux x64/ARM64 and Wi
 | Jump from a TypeScript import to Floe                           | `:FloeDefinition`                                           |
 | Find TypeScript callers or view generated code at a Floe export | `:FloeReferences`, `:FloeGenerated`                         |
 
+Use `:copen` to inspect diagnostics from a check. Press Enter on a quickfix entry to jump to the reported source location.
+
 For cross-language navigation, use a trusted project with Node and a local `typescript` dependency. Save the workspace and run `floe build` first. The plugin leaves your key mappings and TypeScript language server alone.
 
 In `init.lua`, set `vim.g.floe_format_on_save = true` to opt in to formatting. Set `vim.g.floe_lsp = false` if you manage the server yourself, `vim.g.floe_navigation = false` to disable navigation or `vim.g.floe_executable` to an absolute CLI path.
@@ -36,6 +38,8 @@ Open a `.fl` file in a trusted folder. Starting with Open VSX **0.26.3**, choose
 Click **Floe** in the status bar to see the compiler version, path, source and language server status. Automatic discovery checks `floe.serverPath`, your project’s mise pin, a compatible `PATH` compiler, then the managed cache. Install missing project pins with `mise install` after reviewing the project configuration. For shell builds and CI, [pin the CLI separately](/start/).
 
 Use **Floe: Select Compiler** to choose an existing executable or return to automatic discovery. **Floe: Install Compiler** and **Floe: Update Compiler** target the verified release matched to the extension, without overriding other selections. `floe.compiler.autoInstall` accepts `prompt` (default), `always` or `never`. `floe.compiler.version` defaults to `bundled` or accepts an exact fork version. `floe.compiler.useMise` defaults to `true`. For debugging, set `floe.trace.server` to `messages` or `verbose`.
+
+Use **Floe: Check**, **Floe: Build**, **Floe: Test** or **Floe: Test Nearest** from the Command Palette after saving your work.
 
 Run **Floe: Create Project** to choose a starter and a new folder. **Floe: Open Playground** and **Floe: Open Documentation** open the browser.
 
@@ -55,7 +59,7 @@ Install the matching CLI with the [project pin](/start/). Make it available on t
 
 Run `floe --version` in the environment your editor inherits. If the editor can't find the project pin, start it from a mise-enabled shell or configure its language client to launch `mise exec -- floe lsp` from the package directory.
 
-Associate `*.fl` with the `floe` language ID and use standard input and output for the server. Open the [temperature example](/start/) and hover over `aboveZero` to inspect its signature. Go to definition follows a reference to its binding. The server also provides completion, diagnostics, rename and import organization.
+Associate `*.fl` with the `floe` language ID and use standard input and output for the server. Open the [temperature example](/start/) and hover over `aboveZero` to inspect its signature. Go to definition follows a reference to its binding. Signature help shows the active argument for Floe, standard library and imported TypeScript functions. Completions respect lexical scope and existing aliases. You can import an export without opening its file first, and Find References includes closed project files.
 
 After a dependency changes on disk, hover and completion can briefly wait for the refreshed analysis instead of showing the old types. If you edit the open file immediately after the dependency changes, the language server can check both changes together. Version 0.17 can reuse loaded TypeScript libraries when a dependency is edited; package discovery and configuration changes still invalidate the session.
 

@@ -418,6 +418,7 @@ Type-check files without generating output.
 ```bash
 floe check src/
 floe check src/main.fl
+floe check src/ --diagnostics-json
 floe check src/ --watch
 ```
 

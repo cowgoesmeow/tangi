@@ -210,7 +210,7 @@ match value {
 
 ## Guards
 
-Use `when` to add a condition to a match arm. The arm only matches if both the pattern matches and the guard expression is true.
+Use `when` to add a boolean condition to a match arm. Compare a count explicitly, for example `when count > 0`. Floe rejects `when count` for a number. The guard runs only after the pattern matches.
 
 ```floe
 match user {

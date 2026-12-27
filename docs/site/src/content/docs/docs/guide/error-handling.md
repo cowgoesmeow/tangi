@@ -86,7 +86,7 @@ Inside `collect {}`:
 - If any failed, the block returns `Err(Array<E>)` with all collected errors
 - If all succeeded, returns `Ok(last_expression)`
 
-The return type is always `Result<T, Array<E>>`.
+The return type is always `Result<T, Array<E>>`. Every check must use the same error type `E`. Use `Result.mapErr` to convert different errors to a shared type before applying `?`. An independent final check such as `validateAge(input.age)?` still runs after an earlier failure. In an async function, you can match the result of a block containing `Promise.await` directly.
 
 ### `collect` vs regular `?`
 

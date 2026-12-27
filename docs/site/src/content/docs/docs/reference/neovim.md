@@ -87,14 +87,16 @@ Set `vim.g.floe_format_on_save = true` before loading the plugin.
 
 ## Features
 
+Save project buffers before using `:FloeCheck`, `:FloeBuild`, `:FloeTest` or `:FloeTestNearest`. Source diagnostics populate quickfix. Use `:cnext` and `:cprev` to jump between locations.
+
 All LSP features work out of the box:
 
 - **Diagnostics** - inline errors and warnings
 - **Hover** (`K`) - type signatures and documentation
-- **Signature help** (`vim.lsp.buf.signature_help()`) - parameter hints for imported TypeScript functions
+- **Signature help** (`vim.lsp.buf.signature_help()`) - parameter hints for Floe, standard library and imported TypeScript functions
 - **Completions** (`<C-x><C-o>`) - symbols, keywords, pipe-aware autocomplete
 - **Go to Definition** (`gd`)
-- **Find References** (`gr`)
+- **Find References** (`gr`) - includes closed project files
 - **Document Symbols** - works with Telescope, fzf-lua, etc.
 - **Quick Fix** - auto-insert return types on exported functions
 - **Syntax highlighting** via tree-sitter

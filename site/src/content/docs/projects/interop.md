@@ -23,7 +23,7 @@ Run `floe build src/` before checking the TypeScript consumer. An explicit `./ic
 
 ## Trust at the boundary
 
-Install a dependency in the consuming package so Floe can read its TypeScript declarations. By default an npm function call is wrapped in a `Result` to represent exceptions. Handle it with [pattern matching](/language/errors/).
+Install a dependency in the consuming package so Floe can read its TypeScript declarations. At SDK call sites, Floe checks imported record shapes and defaulted arguments. A callback accepting `...values: number[]` gives each positional input the type `number`. By default an npm function call is wrapped in a `Result` to represent exceptions. Handle it with [pattern matching](/language/errors/).
 
 An explicit `import trusted { useState } from "react"` calls the hook directly. Exceptions then escape. Reserve this for APIs where the caller accepts that contract. A local TypeScript adapter can catch an exception and return a typed error instead.
 
