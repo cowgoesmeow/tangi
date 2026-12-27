@@ -159,6 +159,21 @@ fn branching_generic_expansion_reports_an_editor_diagnostic() {
 }
 
 #[test]
+fn array_index_erased_option_reports_editor_diagnostic_through_aliases() {
+    let source = "typealias Maybe = Option<number>\ntypealias Values = Array<Maybe>\nfn get(xs: Values) { xs[0] }";
+    let analysed = analyse::analyse_module(source, ModuleInputs::default());
+    let diagnostics = FloeLsp::convert_diagnostics(source, &analysed.diagnostics);
+    assert!(
+        diagnostics.iter().any(|d| d.message.contains("cannot distinguish")
+            && d.range.start.line == 2),
+        "{diagnostics:?}"
+    );
+    let valid = "export fn get(xs: Array<number>): Option<number> { xs[0] }\nexport fn tuple(xs: (Option<number>, number)): Option<number> { xs[0] }";
+    let analysed = analyse::analyse_module(valid, ModuleInputs::default());
+    assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+}
+
+#[test]
 fn generic_record_diagnostics_reject_bad_payload_without_unbound_parameter() {
     let source = "typealias Box<T> = { value: T }\nconst good: Box<string> = { value: \"ok\" }\nconst bad: Box<number> = { value: \"wrong\" }";
     let analysed = analyse::analyse_module(source, ModuleInputs::default());

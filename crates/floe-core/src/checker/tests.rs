@@ -442,6 +442,13 @@ fn erased_payloads_must_be_distinguishable_from_absence() {
         "const x = Value(Unchanged)",
         "const x = [Some(1)] |> Array.at(0)",
         "const x = Array.head([Some(1)])",
+        "const x = [Some(1)][0]",
+        "fn get(xs: Array<Option<number>>) { xs[0] }",
+        "typealias Maybe = Option<number>\nfn get(xs: Array<Maybe>) { xs[0] }",
+        "typealias Values = Array<Option<number>>\nfn get(xs: Values) { xs[0] }",
+        "fn get(xs: Array<Settable<number>>) { xs[0] }",
+        "fn get(xs: Array<unknown>) { xs[0] }",
+        "fn get<T>(xs: Array<T>) { xs[0] }",
         "typealias Maybe = Option<number>\nconst x: Option<Maybe> = None",
         "const x: Option<Settable<string>> = None",
         "const x: Settable<Option<number>> = Clear",
@@ -454,6 +461,17 @@ fn erased_payloads_must_be_distinguishable_from_absence() {
             "{source}: {diagnostics:?}"
         );
     }
+}
+
+#[test]
+fn indexing_representable_payloads_and_fixed_tuples_remains_valid() {
+    let diagnostics = check(
+        "typealias Count = number\n\
+         fn get(xs: Array<Count>): Option<number> { xs[0] }\n\
+         fn tuple(xs: (Option<number>, number)): Option<number> { xs[0] }\n\
+         fn nested(xs: Array<Array<Option<number>>>): Option<Array<Option<number>>> { xs[0] }",
+    );
+    assert!(error_messages(&diagnostics).is_empty(), "{diagnostics:?}");
 }
 
 fn check_imported_identity(source: &str) -> Vec<Diagnostic> {

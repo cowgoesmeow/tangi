@@ -832,6 +832,7 @@ impl Checker {
                         "expected `number`",
                     );
                 }
+                self.check_erased_payload(type_layout::TYPE_OPTION, inner, span);
                 Type::option_of((**inner).clone())
             }
             Type::Tuple(elements) => {
