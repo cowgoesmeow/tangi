@@ -1,7 +1,8 @@
 """Local renames preserve constructor and pattern field labels."""
 
 from .conftest import at, open_and_diagnose
-from .test_rename import apply_edits, edits_for
+# Refactors consider every open buffer. Use the same per-test server as rename.
+from .test_rename import apply_edits, edits_for, lsp
 
 
 def test_constructor_and_pattern_local_rename(lsp, tmp_path):
