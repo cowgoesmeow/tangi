@@ -6,7 +6,7 @@ type Route = { __tag: "Home" } | { __tag: "Profile"; id: string } | { __tag: "No
 
 const route = { __tag: "Home" as const };
 
-const _page = route.__tag === "Home" ? "home" : route.__tag === "Profile" ? (() => { const id = route.id; return id; })() : route.__tag === "NotFound" ? "404" : (() => { throw new Error("non-exhaustive match"); })();
+const _page = (route.__tag === "Home" ? "home" : (route.__tag === "Profile" ? (() => { const id = route.id; return id; })() : (route.__tag === "NotFound" ? "404" : (() => { throw new Error("non-exhaustive match"); })())));
 
 type User = { __tag: "Adult"; age: number } | { __tag: "Child"; age: number };
 
