@@ -21,6 +21,14 @@ For each change, record whether existing valid source still checks, emitted valu
 
 The [0.13 client](../tests/compatibility/0.13/consumer.mts) consumes the frozen 0.12 library through its package exports. Run `node scripts/verify-contracts.mjs /absolute/candidate/floe /absolute/previous/floe` on Linux. It keeps the same project and caches through install, upgrade and rollback, checks the public API in both directions and compiles the strict client each time. Each stage changes and restores an implementation without changing the source length or public API, checks successful and failed timing reports, compares every published file after a broken edit, runs the client with Bun, repairs the source and reruns it with Node. The single-binary form checks one stage during `bun run verify`. CLI helper tests also cover opt-out, collisions and variant exhaustiveness.
 
+## RC1 compatibility decisions
+
+The 0.27 source syntax, runtime tags, helper subpath and configuration defaults remain the target. No syntax migration is planned. Recheck callers after rebuilding producers: a tuple in an inferred array now keeps its arity instead of widening to a homogeneous array. A callback can omit trailing arguments, but a known `boolean` return can no longer satisfy a `number` result via a missing index parameter. A bare `Map` still has unknown entries; reading its size does not narrow them.
+
+The dependency matrix checks real declarations and extracted package consumers with TypeScript 5.9, 6 and 7. It uses `skipLibCheck` for dependency internals, not for the calling code. Floe models absence as `undefined`; convert explicitly at null-only boundaries. The [interop guide](../docs/site/src/content/docs/docs/guide/typescript-interop.md) describes the limits.
+
+The Linux Neovim configuration uses separate package roots and disables dynamic file watching. Without watchers, edit or reopen the importer after a dependency changes. VS Code watches saved dependency edits. Restore the matching compiler, extension and built application together on rollback.
+
 ## 0.27 support matrix
 
 | Project | Supported path | Boundary |
@@ -43,6 +51,22 @@ For the 0.22 syntax change, preview with `floe check src --fix --dry-run`, then 
 Keep the previous binary pin, package lock, API snapshot and deployable output together. Before changing the pin, run `floe api snapshot --output public-api.json` for each public package. Check the same sources with the candidate, rebuild into a fresh output directory and run `floe api check public-api.json`. Typecheck actual callers and exercise runtime behavior separately: declarations cannot tell whether a key was omitted or whether a function ran twice. If a contract fails, restore the previous application and toolchain together. Do not mix generated trees or reuse caches from another compiler version.
 
 ## Release evidence
+
+### RC1 rehearsal
+
+Control `0.27.0-privfloe.2` → `1.0.0-privfloe.1` (compiler `467dcf12195a`) → control. The Linux x64 CLI from a tracked-source rebuild matched the staged executable byte for byte. `bun run verify:compatibility` passed the package API checks in both directions, strict consumers, same-size edits, invalid builds and recovery, generated helpers and deployment without sources on Node and Bun.
+
+| Environment | Result |
+|---|---|
+| Linux x64, glibc 2.39, mise 2026.12.10 | Native install, upgrade and rollback passed. |
+| Linux ARM64, glibc 2.43, mise 2026.12.16 | Native checksummed installation, failed edit, recovery and rollback passed on a separate ARM host. QEMU also passed. |
+| Windows x64 | Wine exercised version-pinned mise installs, Node/Bun consumers and rollback. Wine warned about mise alias links. Native Windows remains unverified. |
+| VS Code, Linux x64 | Installed `cowgoesmoo.floe` 0.27.101 → 1.0.1 → 0.27.101 in one profile. Verified completions, diagnostics, formatting and restart, including mixed-package navigation, rename and auto-import on the candidate. |
+| Neovim, Linux x64 | Both package clients reattached after restart. Checked the visible completion menu, cross-package definition and rename edits, TypeScript import edits, and diagnostics after breaking and repairing an import. |
+
+`bash scripts/verify-wavelength.sh "$HOME/hobby/wavelength-floe" PREVIOUS_CLI CANDIDATE_CLI` exercised a disposable consumer copy. Each stage passed 291 unit tests, the core build and typecheck, Node/Bun checks and the testcore consumer. Declarations matched and rollback restored the prior output. No production traffic was exercised. The mixed playground separately passed 18 application tests and the Floe checkout test.
+
+Do not treat this as authorization for a freeze or publication. Native Windows, a separately authorized production upgrade with verified requests and rollback, and post-publication download checks remain outstanding.
 
 ### 0.27 candidate
 

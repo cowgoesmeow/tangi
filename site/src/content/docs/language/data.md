@@ -89,6 +89,20 @@ export fn totals(items: Array<CartItem>): (number, number) {
 }
 ```
 
+```ts title="cart.ts"
+type CartItem = { price: number; discountedPrice: number; quantity: number };
+
+export function totals(items: CartItem[]): readonly [number, number] {
+  return items.reduce<readonly [number, number]>(
+    ([regular, discounted], item) => [
+      regular + item.price * item.quantity,
+      discounted + item.discountedPrice * item.quantity,
+    ],
+    [0, 0],
+  );
+}
+```
+
 Previously the piped form required `(acc: (number, number), item: CartItem) => ...`
 to avoid “cannot infer a parameter type from bracket access”, while
 `Array.reduce(items, callback, (0, 0))` inferred those types. Both forms, the
