@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { asset, editorVersion, packVsix, verifyVsix, verifyCurrentVsix } from "./pack-vsix";
+import { asset, editorVersion, packVsix, repo, verifyVsix, verifyCurrentVsix } from "./pack-vsix";
 import { verifyInstallerPins, verifyReleaseAssets } from "./verify-release-assets";
 
 test("release version mapping preserves rebuild order and rejects collisions", () => {
@@ -43,6 +43,10 @@ test("release allowlist fails closed for missing, stale, leaked and duplicate as
     await expect(verifyInstallerPins(dir, { ...linux, "win32-x64": { ...windows, sha256: binarySha256 } })).rejects.toThrow("Installer archive mismatch");
     await expect(verifyInstallerPins(dir, { ...linux, "win32-x64": { ...windows, binarySha256: windows.sha256 } })).rejects.toThrow("Installer binary mismatch");
     await verifyCurrentVsix(join(dir, asset));
+    const bundle = execFileSync("unzip", ["-p", join(dir, asset), "extension/out/extension.js"], { encoding: "utf8" });
+    expect(bundle).not.toContain(repo);
+    const helper = execFileSync("unzip", ["-p", join(dir, asset), "extension/out/terminateProcess.sh"]);
+    expect(helper).toEqual(readFileSync(join(repo, "node_modules/vscode-languageclient/lib/node/terminateProcess.sh")));
     const original = readFileSync(join(dir, "SHA256SUMS"), "utf8");
     writeFileSync(join(dir, "SHA256SUMS"), original + original.split("\n")[0] + "\n");
     expect(() => verifyReleaseAssets(dir)).toThrow();
