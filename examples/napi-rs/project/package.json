@@ -1,0 +1,19 @@
+{
+  "name": "@floe-example/native",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "files": ["dist/native", "dist/src/*.js", "dist/src/*.d.ts"],
+  "exports": {".": {"types": "./dist/native/index.d.cts", "default": "./dist/native/index.cjs"}, "./adapter": {"types": "./dist/src/adapter.d.ts", "default": "./dist/src/adapter.js"}},
+  "napi": {"binaryName": "probe", "targets": ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]},
+  "scripts": {
+    "build:native": "napi build --platform --release --manifest-path rust/Cargo.toml --output-dir native --js index.cjs --dts index.d.cts",
+    "build": "bun run build:native && bun scripts/build.mjs",
+    "verify": "bun scripts/verify.mjs",
+    "verify:cross": "bash scripts/cross.sh",
+    "watch": "bun scripts/watch.mjs",
+    "measure": "bun scripts/measure.mjs",
+    "verify:declarations": "bun scripts/declarations.mjs"
+  },
+  "devDependencies": {"@napi-rs/cli": "3.5.1", "@types/node": "^25.9.5", "typescript": "^6.0.3"}
+}

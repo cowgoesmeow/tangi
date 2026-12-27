@@ -1,0 +1,13 @@
+import trusted { classify, increment, later } from "../native/index.cjs"
+
+export fn direct(input: string): string {
+    classify(input).value
+}
+
+export fn tick(value: number): number {
+    increment(value)
+}
+
+export fn pending(input: string): Promise<string> {
+    later(input)
+}
