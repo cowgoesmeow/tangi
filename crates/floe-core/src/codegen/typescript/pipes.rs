@@ -355,7 +355,15 @@ impl TypeScriptGenerator<'_> {
             });
             let generic_pair = array_predicate
                 && matches!(plan.slots.as_slice(), [Input::Hole(_), Input::Hole(_)]);
-            docs.push(pretty::str(if generic_pair {
+            let collect = dispatch.is_some_and(|d| d.receiver == "Result" && d.method == "collect");
+            let partition_map = dispatch.is_some_and(|d| d.receiver == "Array" && d.method == "partitionMap");
+            let mapper_hole = partition_map && matches!(plan.slots.get(1), Some(Input::Hole(_)));
+            let array_hole = matches!(plan.slots.first(), Some(Input::Hole(_)));
+            docs.push(pretty::str(if mapper_hole && array_hole {
+                "<$Item, $Value, $Error,>("
+            } else if collect || mapper_hole {
+                "<$Value, $Error,>("
+            } else if generic_pair {
                 "<$Item extends unknown>("
             } else {
                 "("
@@ -385,6 +393,19 @@ impl TypeScriptGenerator<'_> {
                                 };
                                 format!("Parameters<{callable}>[{slot}]")
                             })
+                    } else if collect {
+                        "Array<{ ok: true; value: $Value } | { ok: false; error: $Error }>".into()
+                    } else if mapper_hole {
+                        if *slot == 0 {
+                            "Array<$Item>".into()
+                        } else {
+                            let item = if array_hole {
+                                "$Item".into()
+                            } else {
+                                format!("(typeof {})[number]", name(plan.slots[0]))
+                            };
+                            format!("(item: {item}) => {{ ok: true; value: $Value }} | {{ ok: false; error: $Error }}")
+                        }
                     } else if generic_pair {
                         if *slot == 0 { "Array<$Item>".into() } else { "(item: $Item) => boolean".into() }
                     } else if array_predicate && *slot == 1 {

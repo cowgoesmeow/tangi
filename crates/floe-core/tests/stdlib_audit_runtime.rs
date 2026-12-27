@@ -1304,3 +1304,50 @@ fn fallible_collection_ergonomics_reject_incompatible_payloads() {
         );
     }
 }
+
+#[test]
+fn fallible_collection_ergonomics_partial_and_sparse_traversal() {
+    strict_run(
+        r#"
+export const gather = Result.collect(_)
+export const split = Array.partitionMap([1, 2], _)
+export const both = Array.partitionMap(_, _)
+export fn partition(xs: Array<number>, mapper: (number) -> Result<string, boolean>) { Array.partitionMap(xs, mapper) }
+export fn piped(xs: Array<number>, mapper: (number) -> Result<string, boolean>) { xs |> Array.partitionMap(mapper) }
+export fn select(source: () -> Array<number>) { Array.partitionMap(source(), _) }
+export const gatheredFloe: Result<Array<number>, Array<string>> = gather([Ok(0), Err("")])
+export const splitFloe: (Array<string>, Array<boolean>) = split((n) => if n > 1 { Ok("") } else { Err(false) })
+export const bothFloe: (Array<number>, Array<string>) = both([1, 2], (n) => if n > 1 { Ok(n) } else { Err("") })
+"#,
+        r#"
+type R<T, E> = {ok: true; value: T} | {ok: false; error: E};
+equal(gatheredFloe, {ok: false, error: [""]});
+equal(splitFloe, [[""], [false]]);
+equal(bothFloe, [[2], [""]]);
+const gathered: R<number[], string[]> = gather([{ok: true, value: 0}, {ok: false, error: ""}]);
+equal(gathered, {ok: false, error: [""]});
+const gatheredAgain: R<boolean[], number[]> = gather([{ok: true, value: false}]);
+equal(gatheredAgain, {ok: true, value: [false]});
+const values: readonly [string[], boolean[]] = split(n => n === 1 ? {ok: true, value: ""} : {ok: false, error: false});
+equal(values, [[""], [false]]);
+const others: readonly [number[], string[]] = split(n => ({ok: true, value: n}));
+equal(others, [[1, 2], []]);
+const strings: readonly [number[], boolean[]] = both(["", "a"], s => s ? {ok: true, value: s.length} : {ok: false, error: false});
+equal(strings, [[1], [false]]);
+let captures = 0;
+const selected = select(() => { captures++; return [1, 2]; });
+equal(selected(n => ({ok: true, value: n})), [[1, 2], []]);
+equal(selected(n => ({ok: false, error: n})), [[], [1, 2]]);
+assert(captures === 1);
+for (const run of [partition, piped, (xs: number[], mapper: (n: number) => R<string, boolean>) => both(xs, mapper)]) {
+    const xs = [1, 2, 3];
+    delete xs[1];
+    const visits: number[] = [];
+    equal(run(xs, n => { visits.push(n); xs.push(9); return {ok: true, value: n.toFixed()}; }), [["1", "3"], []]);
+    equal(visits, [1, 3]);
+    const deleted = [1, 2, 3];
+    equal(run(deleted, n => { delete deleted[2]; return {ok: true, value: n.toFixed()}; }), [["1", "2"], []]);
+}
+"#,
+    );
+}

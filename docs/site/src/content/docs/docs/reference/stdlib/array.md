@@ -124,6 +124,7 @@ const (numbers, errors) = ["0", "bad", "2"] |> Array.partitionMap((s) => Number.
 // Calls Number.parse once per item, left to right; preserves order within each array.
 // Empty input returns ([], []). Ok(0), Ok(false), Ok("") and falsey errors are retained.
 // Unlike mapResult, it does not stop at an error. Callback exceptions still propagate.
+// Like Array.map, partitionMap skips sparse holes and ignores elements appended during traversal.
 
 // intersperse — great for React
 const items = ["Home", "About", "Contact"]
