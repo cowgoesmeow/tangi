@@ -661,6 +661,59 @@ impl<'a> Plan<'a> {
         }
     }
 
+    fn observe_stage(
+        &mut self,
+        expr: &'a Expr,
+        imports: &Imports<'a>,
+        references: &mut HashSet<ExprId>,
+        names: &HashMap<ExprId, NamedBinding<'a>>,
+        module_scope: bool,
+        pipe_stages: &mut HashMap<ExprId, &'a Expr>,
+    ) -> Option<(&'a Expr, Option<&'a Expr>)> {
+        if let ExprKind::Identifier(name) = &expr.kind
+            && imports.contains_key(name.as_str())
+        {
+            references.insert(expr.id);
+        }
+        self.reads.observe(expr, names, module_scope);
+        // walk_item visits the left operand before the stage. Emit
+        // each stage once, even when the next stage repeats `_`.
+        if let ExprKind::Pipe { right, .. } = &expr.kind {
+            if matches!(right.kind, ExprKind::Call { .. }) {
+                pipe_stages.insert(right.id, expr);
+            }
+            return None;
+        }
+        match pipe_stages.remove(&expr.id) {
+            Some(pipe) => {
+                let ExprKind::Pipe { left, .. } = &pipe.kind else {
+                    unreachable!()
+                };
+                Some((pipe, Some(left)))
+            }
+            None => Some((expr, None)),
+        }
+    }
+
+    fn direct_import(
+        binding: &Expr,
+        root: &str,
+        import: Option<(&'a str, &'a str)>,
+        unused: &mut HashSet<&'a str>,
+        references: &mut HashSet<ExprId>,
+    ) -> Option<(&'a str, &'a str)> {
+        let import = import?;
+        if !matches!(
+            binding.kind,
+            ExprKind::Identifier(_) | ExprKind::Construct { .. }
+        ) {
+            return None;
+        }
+        unused.remove(root);
+        references.insert(binding.id);
+        Some(import)
+    }
+
     fn collect_calls(&mut self, program: &'a Program, imports: &Imports<'a>) -> Option<()> {
         let mut references = HashSet::new();
         let mut unused: HashSet<_> = imports.keys().copied().collect();
@@ -691,29 +744,16 @@ impl<'a> Plan<'a> {
                     valid &= Self::propagates_foreign_call(inner, &caught);
                     return;
                 }
-                if let ExprKind::Identifier(name) = &expr.kind
-                    && imports.contains_key(name.as_str())
-                {
-                    references.insert(expr.id);
-                }
-                self.reads.observe(expr, &names, module_scope);
-                // walk_item visits the left operand before the stage. Emit
-                // each stage once, even when the next stage repeats `_`.
-                if let ExprKind::Pipe { right, .. } = &expr.kind {
-                    if matches!(right.kind, ExprKind::Call { .. }) {
-                        pipe_stages.insert(right.id, expr);
-                    }
-                    return;
-                }
                 let stage = expr;
-                let (expr, input) = match pipe_stages.remove(&stage.id) {
-                    Some(pipe) => {
-                        let ExprKind::Pipe { left, .. } = &pipe.kind else {
-                            unreachable!()
-                        };
-                        (pipe, Some(left.as_ref()))
-                    }
-                    None => (stage, None),
+                let Some((expr, input)) = self.observe_stage(
+                    stage,
+                    imports,
+                    &mut references,
+                    &names,
+                    module_scope,
+                    &mut pipe_stages,
+                ) else {
+                    return;
                 };
                 let Some((binding, member, args)) = Self::call_parts(stage, imports) else {
                     return;
@@ -728,50 +768,37 @@ impl<'a> Plan<'a> {
                 {
                     return;
                 }
-                let direct = matches!(
-                    binding.kind,
-                    ExprKind::Identifier(_) | ExprKind::Construct { .. }
-                );
-                if direct && import.is_some() {
-                    unused.remove(root);
-                    references.insert(binding.id);
-                }
-                let Some(scope) = self.scope(&mut scope, &item.kind, index, imports, &bindings)
-                else {
-                    valid = false;
-                    return;
-                };
-                let Some(args) = super::render::Arguments::new(args, input) else {
-                    valid = false;
-                    return;
-                };
-                let name = names.get(&expr.id).copied();
-                let guarded = caught.contains(&root);
-                let Some(end) =
-                    self.attempt(|plan| plan.render_binding(expr, name, scope, generic, guarded))
-                else {
-                    valid = false;
-                    return;
-                };
-                if let Some(NamedBinding { name, .. }) = name {
-                    scope.push(name);
-                    bindings.push(name);
-                    if guarded {
-                        caught.push(name);
+                let direct =
+                    Self::direct_import(binding, root, import, &mut unused, &mut references);
+                valid &= (|| {
+                    let scope = self.scope(&mut scope, &item.kind, index, imports, &bindings)?;
+                    let args = super::render::Arguments::new(args, input)?;
+                    let name = names.get(&expr.id).copied();
+                    let guarded = caught.contains(&root);
+                    let end = self
+                        .attempt(|plan| plan.render_binding(expr, name, scope, generic, guarded))?;
+                    if let Some(NamedBinding { name, .. }) = name {
+                        scope.push(name);
+                        bindings.push(name);
+                        if guarded {
+                            caught.push(name);
+                        }
                     }
-                }
-                if input.is_some() && name.is_none() && !guarded {
-                    self.pipe_results.insert(expr.id);
-                }
-                self.calls.push(Call {
-                    id: expr.id,
-                    import: if direct { import } else { None },
-                    args,
-                    callee: binding.id,
-                    member,
-                    span: expr.span,
-                    end,
-                });
+                    if input.is_some() && name.is_none() && !guarded {
+                        self.pipe_results.insert(expr.id);
+                    }
+                    self.calls.push(Call {
+                        id: expr.id,
+                        import: direct,
+                        args,
+                        callee: binding.id,
+                        member,
+                        span: expr.span,
+                        end,
+                    });
+                    Some(())
+                })()
+                .is_some();
             });
             if module_scope {
                 continue;
@@ -989,15 +1016,24 @@ impl<'a> Plan<'a> {
     fn adapt_bound_arguments(
         &self,
         snapshot: &crate::interop::native::Snapshot<'_>,
+        problems: &[crate::interop::native::Problem],
     ) -> Option<String> {
-        // A structural consumer needs nullable adaptation even for a
-        // recursive producer. Nominal parameters must retain the original
-        // schema's private members and overloads. Keep source offsets stable.
+        // Prefer valid raw overloads. Only rejected arguments need structural
+        // nullable adaptation, including recursive producers. Nominal parameters
+        // retain private members and overloads. Keep source offsets stable.
         let mut adjusted = None;
         for group in self.bound_arguments.chunk_by(|a, b| a.0 == b.0) {
             let call = &self.calls[group[0].0];
             let signature = snapshot.call_signature(call.end, call.args.iter());
             for &(_, index, offset) in group {
+                if !self.regions.iter().any(|(range, _)| {
+                    range.start == offset
+                        && problems
+                            .iter()
+                            .any(|problem| range.contains(&problem.start))
+                }) {
+                    continue;
+                }
                 if let Ok((params, _)) = &signature
                     && params
                         .get(index)
@@ -1025,7 +1061,8 @@ impl<'a> Plan<'a> {
         let snapshot = project
             .snapshot_in_revision(&file, &self.source)
             .map_err(|e| (fallback, e))?;
-        let mut adjusted = self.adapt_bound_arguments(&snapshot);
+        let problems = snapshot.diagnostics().map_err(|e| (fallback, e))?;
+        let mut adjusted = self.adapt_bound_arguments(&snapshot, &problems);
         let snapshot = if let Some(source) = &adjusted {
             project.snapshot_in_revision(&file, source)
         } else {

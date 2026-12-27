@@ -158,20 +158,7 @@ pub(super) fn render_variants(
             out.push(']');
         }
         ExprKind::Object(fields) => {
-            out.push('{');
-            for (key, e) in fields {
-                let start = out.len();
-                write!(out, "{}:", serde_json::to_string(key).ok()?).ok()?;
-                render_variants(out, e, scope, nested, regions, unit_variants)?;
-                // Only None needs a second range for optional-key omission.
-                // Other key diagnostics belong to the object, not its value.
-                if matches!(&e.kind, ExprKind::Identifier(name) if name == crate::type_layout::VARIANT_NONE)
-                {
-                    regions.push((start..out.len(), e.span));
-                }
-                out.push(',');
-            }
-            out.push('}');
+            render_object(out, fields, scope, nested, regions, unit_variants)?;
         }
         ExprKind::Arrow {
             async_fn: false,
@@ -183,6 +170,31 @@ pub(super) fn render_variants(
         _ => return None,
     }
     regions.push((start..out.len(), expr.span));
+    Some(())
+}
+
+fn render_object(
+    out: &mut String,
+    fields: &[(String, Expr)],
+    scope: &[&str],
+    nested: &mut HashMap<ExprId, usize>,
+    regions: &mut Vec<(Range<usize>, Span)>,
+    unit_variants: &[&str],
+) -> Option<()> {
+    out.push('{');
+    for (key, e) in fields {
+        let start = out.len();
+        write!(out, "{}:", serde_json::to_string(key).ok()?).ok()?;
+        render_variants(out, e, scope, nested, regions, unit_variants)?;
+        // Only None needs a second range for optional-key omission.
+        // Other key diagnostics belong to the object, not its value.
+        if matches!(&e.kind, ExprKind::Identifier(name) if name == crate::type_layout::VARIANT_NONE)
+        {
+            regions.push((start..out.len(), e.span));
+        }
+        out.push(',');
+    }
+    out.push('}');
     Some(())
 }
 

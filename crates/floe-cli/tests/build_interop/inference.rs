@@ -1713,3 +1713,36 @@ console.log([toUndefined(-1), toUndefined(3), toNull(-1), toNull(3)].join(","));
     );
     assert_eq!(result.trim(), "10,4,20,5");
 }
+
+#[test]
+fn foreign_pipe_intermediates_preserve_applicable_nullable_overloads() {
+    let dir = fixture(&[
+        (
+            "sdk.ts",
+            r#"
+export function read(x:number):string|null { return x < 0 ? null : String(x) }
+export function pick(x:string):number;
+export function pick(x:string|null):boolean;
+export function pick(x:string|null):number|boolean { return x === null }
+"#,
+        ),
+        (
+            "main.fl",
+            r#"
+import trusted { read, pick } from "./sdk"
+export fn selected(x: number): boolean { x |> read() |> pick() }
+"#,
+        ),
+    ]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(
+        dir.path(),
+        r#"
+import { selected } from "./main";
+const absent: boolean = selected(-1);
+const present: boolean = selected(3);
+console.log([absent, present].join(","));
+"#,
+    );
+    assert_eq!(result.trim(), "true,false");
+}
