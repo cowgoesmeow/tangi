@@ -74,6 +74,7 @@ pub(super) struct SymbolIndex {
     /// All defined/imported symbols
     pub(super) symbols: Vec<Symbol>,
     completion_scopes: Vec<(usize, usize)>,
+    completion_starts: HashMap<(usize, usize), usize>,
 }
 
 impl SymbolIndex {
@@ -92,8 +93,14 @@ impl SymbolIndex {
             enrich_symbol(sym, name_types, name_type_map);
         }
         let mut completion_scopes = Vec::new();
-        let mut function_scopes = |items: &[TypedItem]| {
+        let mut completion_starts = HashMap::new();
+        let mut item_visibility = |items: &[TypedItem]| {
             for item in items {
+                if let ItemKind::Const(declaration) = &item.kind {
+                    completion_starts.insert(
+                        (item.span.start, item.span.end), declaration.value.span.end,
+                    );
+                }
                 let functions = match &item.kind {
                     ItemKind::Function(function) => std::slice::from_ref(function),
                     ItemKind::ForBlock(block) => block.functions.as_slice(),
@@ -106,10 +113,10 @@ impl SymbolIndex {
                 }
             }
         };
-        function_scopes(&program.items);
+        item_visibility(&program.items);
         floe_core::walk::walk_program(program, &mut |expr| match &expr.kind {
             ExprKind::Block(items) | ExprKind::Collect(items) => {
-                function_scopes(items);
+                item_visibility(items);
             }
             _ => {}
         });
@@ -132,6 +139,7 @@ impl SymbolIndex {
         Self {
             symbols,
             completion_scopes,
+            completion_starts,
         }
     }
 
@@ -184,7 +192,8 @@ impl SymbolIndex {
             }
             if matches!(symbol.kind, SymbolKind::VARIABLE | SymbolKind::CONSTANT)
                 && symbol.import_source.is_none()
-                && symbol.end > offset
+                && self.completion_starts.get(&(symbol.start, symbol.end))
+                    .copied().unwrap_or(symbol.end) > offset
             {
                 continue;
             }

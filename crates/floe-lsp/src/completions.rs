@@ -1020,6 +1020,14 @@ mod lexical_completion_tests {
     }
 
     #[tokio::test]
+    async fn normal_lookup_on_blank_line_after_local_keeps_local() {
+        let source = "fn outer(): number {\n    const local = 42\n    \n}";
+        let offset = source.rfind("\n    \n").unwrap() + "\n    ".len();
+        let items = lookup(source, offset).await;
+        assert!(items.iter().any(|item| item.label == "local"), "{items:?}");
+    }
+
+    #[tokio::test]
     async fn pipe_lookup_resolves_literals_calls_members_and_unwraps() {
         for (setup, expression, receiver) in [
             ("", "\"hello\"", "string"),
