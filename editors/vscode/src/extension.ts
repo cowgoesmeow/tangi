@@ -76,9 +76,7 @@ export async function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(status);
   function activeFolder() {
     const document = window.activeTextEditor?.document;
-    return (
-      (document && workspace.getWorkspaceFolder(document.uri)) ?? workspace.workspaceFolders?.[0]
-    );
+    return document ? workspace.getWorkspaceFolder(document.uri) : workspace.workspaceFolders?.[0];
   }
   function report(error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
@@ -303,18 +301,23 @@ export async function activate(context: vscode.ExtensionContext) {
   const taskDiagnostics = vscode.languages.createDiagnosticCollection("Floe tasks");
   const taskOutput = window.createOutputChannel("Floe tasks");
   context.subscriptions.push(taskDiagnostics, taskOutput);
-  let taskGeneration = 0;
   let taskChanges: Set<string> | undefined;
   context.subscriptions.push(
     workspace.onDidChangeTextDocument(event => { taskChanges?.add(event.document.uri.fsPath); }),
     workspace.onDidCloseTextDocument(document => { taskChanges?.add(document.uri.fsPath); }),
   );
   async function task(kind: "check" | "build" | "test", nearest = false) {
-    const generation = ++taskGeneration;
     const changes = taskChanges = new Set<string>();
+    try {
+      await runTask(kind, nearest, changes);
+    } finally {
+      if (changes === taskChanges) taskChanges = undefined;
+    }
+  }
+  async function runTask(kind: "check" | "build" | "test", nearest: boolean, changes: Set<string>) {
     const versions = new Map(workspace.textDocuments.map(document => [document.uri.toString(), document.version]));
     function current() {
-      if (generation !== taskGeneration || closing) return false;
+      if (changes !== taskChanges || closing) return false;
       for (const file of changes) if (contains(root, file)) return false;
       return workspace.textDocuments.every(document => !contains(root, document.uri.fsPath) ||
         (!document.isDirty && (!versions.has(document.uri.toString()) ||
