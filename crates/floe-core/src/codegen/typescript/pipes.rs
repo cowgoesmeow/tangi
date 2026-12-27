@@ -65,27 +65,6 @@ fn linear(template: &str, count: usize) -> bool {
 }
 
 impl TypeScriptGenerator<'_> {
-    /// Only local immutable bindings and primitive literals can be read again
-    /// or later without observing a different value. Imports are live bindings;
-    /// members and indexes may invoke getters.
-    fn stable_operand(&self, expr: &TypedExpr) -> bool {
-        match &expr.kind {
-            ExprKind::Number(_) | ExprKind::String(_) | ExprKind::Bool(_) => true,
-            ExprKind::Identifier(_) => self
-                .ctx
-                .resolution
-                .references
-                .get(&expr.id)
-                .map(|symbol| self.ctx.resolution.declaration(*symbol))
-                .is_some_and(|declaration| {
-                    declaration.module == crate::hir::Module::Local
-                        && declaration
-                            .span
-                            .is_some_and(|span| !self.ctx.resolution.imports.contains_key(&span))
-                }),
-            _ => false,
-        }
-    }
 
     /// TypeScript diagnoses syntactically always/never-nullish operands of ??,
     /// even when the Floe expression has an Option type (Some erases its tag).
@@ -274,8 +253,8 @@ impl TypeScriptGenerator<'_> {
         let mut template = intrinsic.map(|function| function.codegen);
         let partial = plan.slots.iter().any(|slot| matches!(slot, Input::Hole(_)));
         let stable = |input: Input| match input {
-            Input::Pipe => pipe.is_some_and(|expr| self.stable_operand(expr)),
-            Input::Argument(i) => self.stable_operand(value(&args[i])),
+            Input::Pipe => pipe.is_some_and(|expr| crate::lowering::stable_operand(&ctx.resolution, expr)),
+            Input::Argument(i) => crate::lowering::stable_operand(&ctx.resolution, value(&args[i])),
             _ => false,
         };
         let dispatch = intrinsic.map(|_| &ctx.resolution.dispatch[&callee.id]);
@@ -337,7 +316,18 @@ impl TypeScriptGenerator<'_> {
                     self.emit_inference_input(pipe.expect("lowered pipe input"))
                 }
                 Input::Pipe => self.emit_expr(pipe.expect("lowered pipe input")),
-                Input::Callee => self.emit_callable(Some(plan), callee, types, capture),
+                Input::Callee => self.emit_callable_inputs(Some(plan), callee, types, capture, None, &|i| {
+                    let ty = match plan.slots.get(i) {
+                        Some(Input::Pipe) => pipe.map(|expr| expr.ty.as_ref()),
+                        Some(Input::Argument(index)) => Some(value(&args[*index]).ty.as_ref()),
+                        Some(Input::Hole(index)) => match stage.ty.as_ref() {
+                            Type::Function { params, .. } => params.get(*index),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    ty.is_some_and(|ty| ty.resolved().is_option())
+                }),
                 Input::Argument(i) if inference => self.emit_inference_input(value(&args[i])),
                 Input::Argument(i) => self.emit_expr(value(&args[i])),
                 Input::Hole(_) | Input::Default => pretty::str(name(input)),
@@ -615,20 +605,22 @@ impl TypeScriptGenerator<'_> {
             && plan.bindings.contains(&Input::Callee)
     }
 
-    pub(super) fn emit_callable(
+    pub(super) fn emit_callable_inputs(
         &mut self,
         plan: Option<&Invocation>,
         callee: &TypedExpr,
         types: &[TypedTypeExpr],
         capture: bool,
+        supplied_arity: Option<usize>,
+        source_is_option: &impl Fn(usize) -> bool,
     ) -> Document {
         let target = plan.map_or(Target::Direct, |p| p.target);
-        let arity = plan.map(|p| p.slots.len());
+        let arity = plan.map(|p| p.slots.len()).or(supplied_arity);
         let inferred_capture = capture && plan.is_some_and(|p| Self::captures_receiver(p, callee));
         if let Target::Guarded { promise } = target {
-            return self.emit_boundary_ref(callee, types, promise, arity);
+            return self.emit_boundary_ref(callee, types, promise, arity, source_is_option);
         }
-        if let Some(adapted) = self.emit_abi_ref(callee, types, arity) {
+        if let Some(adapted) = self.emit_abi_ref(callee, types, arity, source_is_option) {
             return if inferred_capture {
                 Self::inference_ref(adapted, None)
             } else {

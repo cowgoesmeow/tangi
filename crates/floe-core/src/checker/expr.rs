@@ -1944,7 +1944,8 @@ impl Checker {
                     for (i, arg_ty, param_ty) in pairs.clone() {
                         let resolved_param = param_ty.deep_resolved();
                         if !self.types_compatible(&resolved_param, arg_ty)
-                            && !((self.foreign_calls.contains_key(&callee.id)
+                            && !((self.expr_types.resolution().foreign_types.contains_key(&callee.id)
+                                || self.foreign_calls.contains_key(&callee.id)
                                 || matches!(&callee.kind, ExprKind::Member { object, .. }
                                     if self.foreign_calls.contains_key(&object.id)))
                                 && self.native_tagged_argument(
@@ -4131,7 +4132,11 @@ impl Checker {
                         let left_ty = literal.as_ref().unwrap_or(left_ty);
                         let _ = unify::unify(first_param, left_ty);
                         let resolved_first = first_param.deep_resolved();
-                        if !self.types_compatible(&resolved_first, left_ty) {
+                        if !self.types_compatible(&resolved_first, left_ty)
+                            && !((self.expr_types.resolution().foreign_types.contains_key(&right.id)
+                                || self.foreign_calls.contains_key(&right.id))
+                                && self.native_tagged_argument(&resolved_first, left_ty, None))
+                        {
                             let (msg, label) = self.type_mismatch_detail(&resolved_first, left_ty);
                             self.emit_error(
                                 format!("argument 1 to `{name}`: {msg}"),

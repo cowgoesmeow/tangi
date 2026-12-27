@@ -1,24 +1,75 @@
-use crate::interop::{FunctionParam, ObjectField, TsType, wrap_boundary_type};
 use crate::checker::Type;
+use crate::interop::{FunctionParam, ObjectField, TsType, wrap_boundary_type};
 
 #[test]
 fn optional_nullable_parameters_use_settable_without_changing_required_nullable() {
-    let nullable = TsType::Union(vec![TsType::Primitive("boolean".into()), TsType::Null, TsType::Undefined]);
+    let nullable = TsType::Union(vec![
+        TsType::Primitive("boolean".into()),
+        TsType::Null,
+        TsType::Undefined,
+    ]);
     let signature = TsType::Function {
         params: vec![
-            FunctionParam { optional: false, ty: nullable.clone() },
-            FunctionParam { optional: true, ty: nullable.clone() },
-            FunctionParam { optional: true, ty: TsType::Primitive("number".into()) },
+            FunctionParam {
+                optional: false,
+                ty: nullable.clone(),
+            },
+            FunctionParam {
+                optional: true,
+                ty: nullable.clone(),
+            },
+            FunctionParam {
+                optional: true,
+                ty: TsType::Primitive("number".into()),
+            },
         ],
         return_type: Box::new(TsType::Primitive("void".into())),
     };
-    let Type::Function { params, required_params, .. } = wrap_boundary_type(&signature) else { panic!("function") };
+    let Type::Function {
+        params,
+        required_params,
+        ..
+    } = wrap_boundary_type(&signature)
+    else {
+        panic!("function")
+    };
     assert_eq!(required_params, 1);
     assert_eq!(params[0], Type::option_of(Type::Bool));
     assert_eq!(params[1], Type::Settable(std::sync::Arc::new(Type::Bool)));
     assert_eq!(params[2], Type::option_of(Type::Number));
     let Type::Record(fields) = wrap_boundary_type(&TsType::Object(vec![ObjectField {
-        name: "flag".into(), optional: true, ty: nullable,
-    }])) else { panic!("record") };
+        name: "flag".into(),
+        optional: true,
+        ty: nullable,
+    }])) else {
+        panic!("record")
+    };
     assert_eq!(fields[0].1, params[1]);
+}
+
+#[test]
+fn optional_nullable_literal_union_retains_its_payload_members() {
+    let mode = TsType::Union(vec![
+        TsType::StringLiteral("read".into()),
+        TsType::StringLiteral("write".into()),
+        TsType::Null,
+        TsType::Undefined,
+    ]);
+    let signature = TsType::Function {
+        params: vec![FunctionParam {
+            optional: true,
+            ty: mode,
+        }],
+        return_type: Box::new(TsType::Primitive("void".into())),
+    };
+    let Type::Function { params, .. } = wrap_boundary_type(&signature) else {
+        panic!("function")
+    };
+    assert_eq!(
+        params[0],
+        Type::Settable(std::sync::Arc::new(Type::TsUnion(vec![
+            Type::StringLiteral("read".into()),
+            Type::StringLiteral("write".into()),
+        ])))
+    );
 }

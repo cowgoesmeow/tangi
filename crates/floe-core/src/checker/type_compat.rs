@@ -303,9 +303,10 @@ impl Checker {
         // invalidating callers that already supply Option<T> or a bare T.
         // This is boundary-only: ordinary Settable values still require Value.
         if let Type::Settable(inner) = expected {
-            return match actual {
-                Type::Option(_) => self.types_compatible(&Type::option_of((**inner).clone()), actual),
-                _ => self.types_compatible(inner, actual),
+            return if actual.is_option() {
+                self.types_compatible(&Type::option_of((**inner).clone()), actual)
+            } else {
+                self.types_compatible(inner, actual)
             };
         }
         let Type::Record(fields) = expected else {

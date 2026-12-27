@@ -8,6 +8,17 @@ mod optional_parameter_tests;
 use super::{TsType, Type};
 use crate::type_layout;
 
+fn wrap_parameter(param: &TsType, optional: bool) -> Type {
+    let ty = wrap_boundary_type(param);
+    if optional && matches!(param, TsType::Union(parts) if parts.contains(&TsType::Null)) {
+        Type::Settable(Arc::new(ty.unwrap_option()))
+    } else if optional && !param.is_nullable() && !matches!(param, TsType::Rest(_)) {
+        Type::option_of(ty)
+    } else {
+        ty
+    }
+}
+
 /// Converts a TypeScript type to a Floe type, applying boundary wrapping:
 /// - `T | null` -> `Option<T>`
 /// - `T | undefined` -> `Option<T>`
@@ -79,18 +90,7 @@ pub fn wrap_boundary_type(ts_type: &TsType) -> Type {
             let required_params = params.iter().filter(|p| !p.optional).count();
             let wrapped_params: Vec<Type> = params
                 .iter()
-                .map(|p| {
-                    let ty = wrap_boundary_type(&p.ty);
-                    if p.optional
-                        && matches!(&p.ty, TsType::Union(parts) if parts.contains(&TsType::Null))
-                    {
-                        Type::Settable(Arc::new(wrap_non_null_inner(&p.ty)))
-                    } else if p.optional && !p.ty.is_nullable() && !matches!(p.ty, TsType::Rest(_)) {
-                        Type::option_of(ty)
-                    } else {
-                        ty
-                    }
-                })
+                .map(|p| wrap_parameter(&p.ty, p.optional))
                 .collect();
             let wrapped_return = wrap_boundary_type(return_type);
             Type::Function {

@@ -10,9 +10,10 @@ def test_optional_nullable_arguments_accept_three_states_and_legacy_options(lsp,
 export fn patch(flag: Settable<boolean>, count: Settable<number>): string { inspect(flag, count) }
 export fn legacy(flag: Option<boolean>, count: Option<number>): string { inspect(flag, count) }
 export fn literal(): string { inspect(false, 0) }
-export fn clear(): string { inspect(Clear, Value(0)) }
-export fn unchanged(): string { inspect(Unchanged, Value(0)) }
+export fn cleared(): string { inspect(Clear, Value(0)) }
+export fn unchangedValue(): string { inspect(Unchanged, Value(0)) }
 export fn omitted(): string { inspect() }
+export fn bareLegacy(flag: Option<boolean>): string { flag |> inspect }
 '''
     assert not open_and_diagnose(lsp, (tmp_path / "main.fl").as_uri(), source).errors
 

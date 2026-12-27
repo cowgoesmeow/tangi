@@ -52,6 +52,7 @@ impl TypeScriptGenerator<'_> {
         callee: &TypedExpr,
         type_args: &[TypedTypeExpr],
         arity: Option<usize>,
+        source_is_option: &impl Fn(usize) -> bool,
     ) -> Option<Document> {
         use super::abi::{convert, parameter_ty, ty};
         let signature = match &callee.kind {
@@ -122,6 +123,7 @@ impl TypeScriptGenerator<'_> {
                 if p.optional {
                     let nullable = matches!(&p.ty, TsType::Union(parts) if parts.contains(&TsType::Null))
                         || matches!(p.ty, TsType::Null);
+                    let nullable = nullable && !source_is_option(i);
                     let absent = if nullable { "=== undefined" } else { "== null" };
                     let converted = convert(&p.ty, &value, true);
                     let present = if nullable {
@@ -182,6 +184,7 @@ impl TypeScriptGenerator<'_> {
         type_args: &[TypedTypeExpr],
         promise: bool,
         arity: Option<usize>,
+        source_is_option: &impl Fn(usize) -> bool,
     ) -> Document {
         let mut docs = Vec::new();
         // Keep F itself until arguments are available. The inference witness
@@ -189,7 +192,7 @@ impl TypeScriptGenerator<'_> {
         // `this`, generic methods and overloads all retain their contracts.
         // Execute the captured function instead of the witness: its receiver
         // is already bound, and neither getters nor arguments may run again.
-        if let Some(adapted) = self.emit_abi_ref(callee, type_args, arity) {
+        if let Some(adapted) = self.emit_abi_ref(callee, type_args, arity, source_is_option) {
             docs.push(adapted);
         } else if let ExprKind::Member { object, field } = &callee.kind {
             docs.push(pretty::str("(<K extends PropertyKey, O extends Record<K, (...args: never[]) => unknown>>(receiver: O, key: K) => receiver[key].bind(receiver) as O[K])("));
