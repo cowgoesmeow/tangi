@@ -7,8 +7,8 @@ DECLARATION = '''export function select<T, U>(options: {
 '''
 
 SOURCE = '''import trusted { select } from "./foreign"
-export fn nameLength(): number {
-  select({ query: () => ({ id: 7, name: "Ada" }), select: (person) => person.name.length })
+export fn nextId(): number {
+  select({ query: () => ({ id: 7, name: "Ada" }), select: (person) => person.id + 1 })
 }
 '''
 
@@ -23,7 +23,7 @@ def test_grouped_generic_callback_producer_infers_editor_input_and_result(lsp, t
 def test_grouped_generic_callback_producer_rejects_bad_editor_field(lsp, tmp_path):
     (tmp_path / "package.json").write_text('{"name":"grouped-foreign-callbacks-invalid"}')
     (tmp_path / "foreign.ts").write_text(DECLARATION)
-    source = SOURCE.replace("person.name.length", "person.missing")
+    source = SOURCE.replace("person.id + 1", "person.missing")
     result = open_and_diagnose(lsp, (tmp_path / "main.fl").as_uri(), source)
     assert any("missing" in error["message"] for error in result.errors), result.errors
     assert "E051" not in result.codes

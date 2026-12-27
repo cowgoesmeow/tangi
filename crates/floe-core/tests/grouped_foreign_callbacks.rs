@@ -11,8 +11,8 @@ export function select<T, U>(options: { query: () => T; select: (value: T) => U 
 
 const SOURCE: &str = r#"
 import trusted { select } from "./foreign"
-export fn nameLength() {
-  select({ query: () => ({ id: 7, name: "Ada" }), select: (person) => person.name.length })
+export fn nextId() {
+  select({ query: () => ({ id: 7, name: "Ada" }), select: (person) => person.id + 1 })
 }
 export fn identity() {
   select({ query: () => ({ id: 7, name: "Ada" }), select: (person) => (person.id) })
@@ -31,13 +31,13 @@ fn grouped_generic_callback_producers_preserve_inference_and_strict_exports() {
     assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
     fs::write(root.join("main.ts"), compiled.code).unwrap();
     fs::write(root.join("consumer.ts"), r#"
-import { nameLength, identity } from './main';
+import { nextId, identity } from './main';
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;
-type Contracts = [Assert<Equal<typeof nameLength, () => number>>, Assert<Equal<typeof identity, () => number>>];
+type Contracts = [Assert<Equal<typeof nextId, () => number>>, Assert<Equal<typeof identity, () => number>>];
 // @ts-expect-error Generic callback result must not become any.
-const wrong: string = nameLength();
-if (nameLength() !== 3 || identity() !== 7) throw Error('incorrect generic result');
+const wrong: string = nextId();
+if (nextId() !== 8 || identity() !== 7) throw Error('incorrect generic result');
 "#).unwrap();
     let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../node_modules/typescript/bin/tsc");
@@ -80,7 +80,7 @@ fn grouped_generic_callback_producers_reject_unknown_fields() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     fs::write(root.join("foreign.ts"), DECLARATION).unwrap();
-    let source = SOURCE.replace("person.name.length", "person.missing");
+    let source = SOURCE.replace("person.id + 1", "person.missing");
     fs::write(root.join("main.fl"), &source).unwrap();
     let compiled = PackageCompiler::new(root.to_owned())
         .in_revision()

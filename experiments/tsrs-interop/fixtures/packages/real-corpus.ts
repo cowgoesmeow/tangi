@@ -61,7 +61,7 @@ export async fn hello(name: string): string { request(name) |> Promise.await }
 export async fn query(id: number): number { cached(id) |> Promise.await }
 export fn directOptions() {
   queryOptions({ queryKey: ["person"], queryFn: () => ({ id: 7, name: "Ada" }),
-    select: (person) => person.name.length }).select
+    select: (person) => person.id + 1 }).select
 }
 `;
 const compilerOptions = { strict: true, exactOptionalPropertyTypes: true, noUncheckedIndexedAccess: true,
@@ -147,7 +147,7 @@ const badDirect: string = api.directOptions()!({ id: 7, name: "Ada" });
   assert.deepEqual(JSON.parse(await api.hello("Ada & Grace")), { name: "Ada & Grace" });
   assert.equal(await api.query(0), 0);
   assert.equal(await api.query(42), 42);
-  assert.equal(api.directOptions()({ id: 7, name: "Ada" }), 3);
+  assert.equal(api.directOptions()({ id: 7, name: "Ada" }), 8);
   console.log("PASS: Zod, Drizzle, Hono, React and TanStack real declarations, strict consumers, negative controls and runtime behavior");
 } finally {
   rmSync(workspace, { recursive: true, force: true });
