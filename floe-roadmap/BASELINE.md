@@ -25,6 +25,35 @@ From 0.16 the Linux gate uses `taskset` on the first two permitted CPUs (one if 
 
 A median increase above 20% fails. Timings with at least 20 samples also fail when p95 rises by **both** more than 50% and more than 1 ms. Investigate failures using the reported baseline and candidate values; do not compare debug and optimized binaries.
 
+## RC2 qualification
+
+Published `1.0.0-privfloe.1` versus stripped `1.0.0-privfloe.2` from `37c10187c303`, Linux x64, Bun 1.4.5, Node 26.15.1. The initial six alternating pairs failed one budget: 25-file check p95 rose from 21.97 to 36.26 ms. With 36 pairs on the same CPUs (0,1), independent workspaces and unchanged thresholds, all nine passed. The larger sample had 144 checks per binary and p95 of 19.59 → 19.44 ms.
+
+| Paired median | RC1 | RC2 |
+|---|---:|---:|
+| Cold build (ms) | 17.04 | 17.32 |
+| 25-file check (ms) | 18.01 | 17.71 |
+| 250k runtime (ms) | 0.661 | 0.680 |
+| Warm edit (ms) | 0.119 | 0.125 |
+| Foreign edit (ms) | 0.368 | 0.368 |
+| Hover (ms) | 0.036 | 0.037 |
+| Server peak (KiB) | 48,754 | 48,656 |
+| 50 suites (ms) | 161.73 | 161.46 |
+| Test peak (KiB) | 30,392 | 30,448 |
+
+Separate sequential measurements below are directional, not paired release budgets. Five fresh 64-file builds per case excluded setup and removed outputs and disk caches, without flushing the OS cache. Pure median fell from 89.23 to 84.80 ms and configured from 71.17 to 64.95 ms. On the 40-file service fixture the repeat check went from 6.29 to 5.94 ms, but a body-edit build went from 30.30 to 30.96 ms. Generated output stayed at 2,797 bytes (549 bundled).
+
+| Scale or editor workload | RC1 | RC2 | Stretch target |
+|---|---:|---:|---:|
+| 50-file warm check (ms) | 4.64 | 5.12 | <4 |
+| 1,000-file first build (ms) | 273.05 | 269.27 | <250 |
+| 1,000-file repeat build (ms) | 22.87 | 26.51 | <30 |
+| 1,000-file shared body watch edit (ms) | 126.02 | 128.22 | — |
+| 80-edit peak (MiB) | 58.1 | 42.0 | <50 |
+| 1,920 edits with dependency changes, peak (MiB) | 102.8 | 104.0 | <90 |
+
+Each editor workload used one session per binary. Maximum burst tail fell from 29.22 to 27.64 ms over five bursts and from 62.62 to 47.93 ms over 120 bursts with ambient types and changing dependencies. Long-session peak memory still needs work. Avoiding duplicate reads and emitted-body copies did not produce a general watch speedup.
+
 ## RC1 qualification
 
 Published `0.27.0-privfloe.2` versus stripped `1.0.0-privfloe.1` from `467dcf12195a`, Linux x64, Bun 1.4.5, Node 26.15.1. All nine budgets passed six alternating pairs on CPUs 0,1. Median cold build 16.60 → 16.93 ms, 25-file check 17.56 → 17.44 ms, runtime 0.732 → 0.625 ms, warm edit 0.130 → 0.141 ms, foreign edit 0.385 → 0.364 ms, hover 0.041 → 0.044 ms, server peak 48,896 → 48,596 KiB, 50-suite run 149.79 → 151.02 ms and test peak 30,314 → 30,370 KiB.
