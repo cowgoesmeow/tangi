@@ -1,0 +1,78 @@
+// Focused CLI cold-path comparison. Setup/cache deletion are outside the timer.
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const size = Number(process.env.FLOE_COMPILER_SIZE ?? 64);
+const rounds = Number(process.env.FLOE_COMPILER_ROUNDS ?? 3);
+assert(Number.isInteger(size) && size >= 2 && size <= 100);
+assert(Number.isInteger(rounds) && rounds >= 2 && rounds <= 10);
+// Do not label an optimized installed RC1 versus an unoptimized candidate a speedup.
+const profile = process.env.FLOE_PROFILE;
+assert(profile && profile === process.env.FLOE_BASELINE_PROFILE,
+  "Set FLOE_PROFILE and FLOE_BASELINE_PROFILE to the same actual Cargo profile/settings");
+assert(process.env.FLOE_BASELINE && process.env.FLOE);
+const results = [];
+for (const binary of [process.env.FLOE_BASELINE!, process.env.FLOE!].map(binary => resolve(binary))) {
+  const version = Bun.spawnSync([binary, "--version"]).stdout.toString().trim();
+  for (const configured of [false, true]) {
+    const root = mkdtempSync(join(tmpdir(), "floe-configured-perf-"));
+    const samples = [];
+    try {
+      mkdirSync(join(root, "src"));
+      writeFileSync(join(root, "package.json"), '{"type":"module"}');
+      if (configured) {
+        writeFileSync(join(root, "floe.jsonc"), '{"runtime":"es","types":["./globals.d.ts"]}');
+        writeFileSync(join(root, "tsconfig.json"), '{"compilerOptions":{"strict":true,"target":"ES2022"}}');
+        writeFileSync(join(root, "globals.d.ts"), 'declare const buildNumber: number;\n');
+      }
+      // Nested modules with imports, exported records and multiple public functions,
+      // rather than a single huge literal or duplicated comment padding.
+      writeFileSync(join(root, "src/base.fl"), 'export fn base(x: number): number { x + 1 }\n');
+      let inputBytes = readFileSync(join(root, "src/base.fl")).length;
+      for (let n = 1; n < size; n++) {
+        mkdirSync(join(root, `src/group${n}`));
+        const source = 'import { base } from "../base"\n' +
+          'export type Row = { id: number, label: string }\n' +
+          Array.from({ length: 16 }, (_, i) =>
+            `export fn value${i}(row: Row): number { base(row.id) + ${configured ? "buildNumber" : n} + ${i} }\n`).join("");
+        inputBytes += Buffer.byteLength(source);
+        writeFileSync(join(root, `src/group${n}/index.fl`), source);
+      }
+      const invoke = (success = true) => {
+        const start = performance.now();
+        const result = Bun.spawnSync([binary, "build", "src", "--out-dir", "out"], {
+          cwd: root, env: { ...process.env, FLOE_SERVICE: "" }, stdout: "pipe", stderr: "pipe",
+        });
+        const ms = performance.now() - start;
+        assert.equal(result.exitCode === 0, success, result.stderr.toString());
+        return ms;
+      };
+      for (let n = 0; n < rounds; n++) {
+        rmSync(join(root, ".floe/cache"), { recursive: true, force: true });
+        samples.push(invoke());
+      }
+      const output = join(root, "out/src/base.ts");
+      assert.match(readFileSync(output, "utf8"), /x \+ 1/);
+      // Leave receipts in place: source edits and ambient edits must still win.
+      writeFileSync(join(root, "src/base.fl"), 'export fn base(x: number): number { x + 2 }\n');
+      invoke();
+      assert.match(readFileSync(output, "utf8"), /x \+ 2/);
+      if (configured) {
+        const before = readFileSync(output, "utf8");
+        writeFileSync(join(root, "globals.d.ts"), 'declare const buildNumber: string;\n');
+        invoke(false);
+        assert.equal(readFileSync(output, "utf8"), before, "failed ambient edit published output");
+        writeFileSync(join(root, "globals.d.ts"), 'declare const buildNumber: number;\n');
+        invoke();
+      }
+      results.push({ binary, version, configured, inputBytes, samples_ms: samples,
+        median_ms: [...samples].sort((a, b) => a - b)[Math.floor(samples.length / 2)] });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+}
+console.log(JSON.stringify({ size, rounds, profile,
+  methodology: "Same-host sequential fresh-process builds; disk build/check cache removed before each timed sample, setup excluded, OS caches not flushed; service disabled; identical compiler profile required. Source edit and configured ambient failure/recovery checked outside timing. No speed thresholds.", results }, null, 2));
