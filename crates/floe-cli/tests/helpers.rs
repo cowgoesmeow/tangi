@@ -373,7 +373,7 @@ fn write_consumer(cwd: &Path) {
     fs::write(cwd.join("consumer.ts"), r#"
 import { twice, state as getState, load, nickname, type State as GeneratedState } from '@acme/users';
 import * as root from '@acme/users';
-import { isOk, isErr, matchResult, isSome, isNone, matchOption, unwrapOr, isTag, matchTag, assertNever, type Variant } from '@acme/users/helpers';
+import { isOk, isErr, matchResult, isSome, isNone, matchOption, unwrapOr, toNullable, isTag, matchTag, assertNever, type Variant } from '@acme/users/helpers';
 const result: {ok:true,value:number}|{ok:false,error:string} = Math.random() ? {ok:true,value:twice(2)} : {ok:false,error:'bad'};
 const label: string = matchResult(result, {Ok: n => n.toFixed(), Err: e => e.toUpperCase()});
 if (isOk(result)) result.value.toFixed();
@@ -397,6 +397,17 @@ if (!isTag(state, 'Ready')) {
 }
 const generated: string = matchResult(load(2), {Ok: n => n.toFixed(), Err: e => e.toUpperCase()});
 const nick: string = unwrapOr(nickname(), 'fallback');
+const nullableNick: string | null = toNullable(nickname());
+if (nullableNick !== null) throw Error('generated None must become null');
+// @ts-expect-error a raw Option may still include undefined
+const rawNick: string | null = nickname();
+// @ts-expect-error converting absence must preserve the payload type
+const wrongNick: number | null = toNullable(nickname());
+const values = [false, 0, '', NaN, { name: 'Ada' }, null, undefined] as const;
+const normalized = values.map(toNullable);
+for (const [i, value] of values.entries()) {
+  if (!Object.is(normalized[i], value === undefined ? null : value)) throw Error('nullable payload');
+}
 const generatedTag: string = matchTag(getState(), {Ready: r => r.user, Pair: p => String(p._0), Empty: () => ''});
 if (generated !== '2' || nick !== 'fallback' || generatedTag !== 'Ada') throw Error('generated ABI');
 const ready: Variant<GeneratedState, 'Ready'> = { __tag: 'Ready', user: 'Ada' };
@@ -443,7 +454,7 @@ for (const value of [false, 0, '']) if (unwrapOr(value, 'fallback') !== value) t
 for (const value of [null, undefined]) if (!isNone(value) || isSome(value) || unwrapOr(value, 3) !== 3) throw Error('absence');
 if (matchOption(0, {Some: n => n + 1, None: () => { throw Error('unselected'); }}) !== 1) throw Error('option');
 if (matchResult({ok:true,value:2}, {Ok:n=>n, Err:()=>{throw Error('unselected');}}) !== 2) throw Error('result');
-if ('matchTag' in root || 'assertNever' in root || 'isTag' in root) throw Error('root polluted');
+if ('toNullable' in root || 'matchTag' in root || 'assertNever' in root || 'isTag' in root) throw Error('root polluted');
 if (text !== 'Ada' || !label) throw Error('consumer');
 "#).unwrap();
 }

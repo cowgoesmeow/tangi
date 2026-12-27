@@ -27,6 +27,63 @@ Install a dependency in the consuming package so Floe can read its TypeScript de
 
 An explicit `import trusted { useState } from "react"` calls the hook directly. Exceptions then escape. Reserve this for APIs where the caller accepts that contract. A local TypeScript adapter can catch an exception and return a typed error instead.
 
+## Read a TypeScript Map
+
+Keep the lookup table in TypeScript. For example, `src/boundary.ts` can export a standard `Map`:
+
+```ts title="boundary.ts"
+export const states = new Map<string, string>([["WA", "Washington"]]);
+```
+
+In `src/lookup.fl`, use the existing map without rebuilding it from entries. The TypeScript equivalent below lives at the project root.
+
+```floe title="lookup.fl"
+import { states } from "./boundary"
+
+export fn stateName(code: string): Option<string> {
+    Map.get(states, code)
+}
+
+export fn label(code: string): string {
+    Option.unwrapOr(Map.get(states, code), "unknown")
+}
+```
+
+```ts title="lookup.ts"
+import { states } from "./src/boundary";
+
+export function stateName(code: string): string | undefined {
+  return states.get(code);
+}
+
+export function label(code: string): string {
+  return states.get(code) ?? "unknown";
+}
+```
+
+```ts title="main.ts"
+import { label } from "#floe/lookup";
+console.log(label("WA"), label("XX"));
+```
+
+```text
+Washington unknown
+```
+
+A missing key returns `None`. An empty label stays empty. The compiler can use `??` for the literal fallback in `label`. A fallback function call still runs eagerly; use `Option.unwrapOrElse` if it should run only on a miss.
+
+Use a TypeScript adapter for `ReadonlyMap`, objects with similar methods, or maps where `null` and `undefined` are distinct keys. `Record.get` indexes a plain object, not a `Map`.
+
+## Ship a relative CommonJS loader
+
+Suppose `src/index.fl` imports `../native/index.cjs`, with `native/index.d.cts` beside it. Include both directories in the deployment root:
+
+```sh
+floe build src/ --root-dir . --emit js --out-dir dist
+```
+
+The generated ESM in `dist/src/` loads the CommonJS file in `dist/native/`. Floe copies the loader, its declaration and its explicit relative `.cjs` dependencies. Your native build still supplies `.node` binaries and dynamically selected assets. Stage them where the loader expects them, or install the add-on as a separate package.
+
 ## Validate external data
 
 Floe uses the TypeScript signatures of Zod, ArkType and Valibot to infer the data returned by a successful parse. Keep throwing operations such as Zod’s `parse` untrusted. Use `?` inside a function returning `Result` to propagate a validation failure, or match the result to show a form error. A TypeScript annotation alone does not validate JSON.
@@ -34,6 +91,18 @@ Floe uses the TypeScript signatures of Zod, ArkType and Valibot to infer the dat
 ## Consume tagged results
 
 For a library emitting JavaScript, run `floe config helpers` and rebuild. Import `Variant` as a type and `assertNever` as a value from the package’s `/helpers` entry, not its root. For example, `Variant<Reply, "Ready">` selects the ready case from a tagged union. In TypeScript, use `return assertNever(reply)` in the default branch of a switch on `reply.__tag`. Adding a new case to the union then points TypeScript at the missing branch.
+
+## Returning null to TypeScript
+
+Floe represents `None` as `undefined`, and an `Option<string>` can also carry `null` from TypeScript. If the next API accepts only `string | null`, convert at that boundary. With helpers enabled, you can pass `toNullable` directly to `map`:
+
+```ts
+import { toNullable } from "@acme/users/helpers";
+
+const names: (string | null)[] = nicknames.map(toNullable);
+```
+
+For a single value without helpers, `user.nickname ?? null` does the same job. Both forms preserve empty strings. Avoid this conversion for `Settable`: an omitted update and a request to clear a field mean different things.
 
 ## React projects
 

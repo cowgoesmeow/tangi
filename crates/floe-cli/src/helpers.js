@@ -5,6 +5,7 @@ export const isSome = value => value !== null && value !== undefined;
 export const isNone = value => value === null || value === undefined;
 export const matchOption = (value, handlers) => isSome(value) ? handlers.Some(value) : handlers.None();
 export const unwrapOr = (value, fallback) => isSome(value) ? value : fallback;
+export const toNullable = value => value ?? null;
 export const isTag = (value, tag) => value.__tag === tag;
 export const matchTag = (value, handlers) => handlers[value.__tag](value);
 export const assertNever = value => { throw new Error(`Unexpected Floe variant: ${String(value)}`); };

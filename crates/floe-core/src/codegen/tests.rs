@@ -1634,9 +1634,165 @@ fn stdlib_option_map() {
 
 #[test]
 fn stdlib_option_unwrap_or() {
-    let result = emit("Option.unwrapOr(None, 0)");
-    assert!(result.contains("!= null"));
-    assert!(result.contains(": 0"));
+    assert_eq!(
+        emit("Option.unwrapOr(None, 0)"),
+        "undefined != null ? undefined : 0;"
+    );
+}
+
+#[test]
+fn unwrap_or_imported_fallback_keeps_existing_eager_plan() {
+    let source = r#"
+import { fallback } from "./foreign"
+export fn read(load: () -> Option<string>): string {
+    Option.unwrapOr(load(), fallback)
+}
+"#;
+    let mut inputs = crate::analyse::ModuleInputs::default();
+    inputs.externs.dts_imports.insert(
+        "./foreign".into(),
+        vec![crate::interop::DtsExport {
+            name: "fallback".into(),
+            ts_type: crate::interop::TsType::Primitive("string".into()),
+        }],
+    );
+    let analysed = crate::analyse::analyse_module(source, inputs);
+    assert!(
+        !analysed
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == crate::diagnostic::Severity::Error),
+        "{:?}",
+        analysed.diagnostics
+    );
+    let output = Codegen::new().preview_lowering(&analysed.program).code;
+    assert!(!output.contains("??"), "{output}");
+    assert!(
+        output.contains("$arg0 != null ? $arg0 : fallback"),
+        "{output}"
+    );
+}
+
+#[test]
+fn unwrap_or_compact_lookup_snapshot() {
+    let output = emit_projection_checked(
+        r#"export fn lookup(map: Map<string, string>, key: string): string {
+    Option.unwrapOr(Map.get(map, key), "")
+}"#,
+    );
+    insta::assert_snapshot!(output, @r#"
+    export function lookup(map: Map<string, string>, key: string): string {
+      return ((map.has(key) ? map.get(key) : undefined) ?? (""));
+    }
+    "#);
+}
+
+#[test]
+fn unwrap_or_preserves_eager_order_once_mutation_and_throws() {
+    let source = r#"
+export fn compact(map: Map<string, string>, key: string): string {
+    Option.unwrapOr(Map.get(map, key), "")
+}
+export fn dynamic(load: () -> Map<string, string>, key: () -> string): string {
+    Option.unwrapOr(Map.get(load(), key()), "")
+}
+export fn eager(load: () -> Option<string>, fallback: () -> string): string {
+    Option.unwrapOr(load(), fallback())
+}
+export fn piped(load: () -> Option<string>, fallback: () -> string): string {
+    load() |> Option.unwrapOr(fallback())
+}
+type Fallback = { value: string }
+export fn member(load: () -> Option<string>, fallback: Fallback): string {
+    Option.unwrapOr(load(), fallback.value)
+}
+export fn stable(load: () -> Option<string>, fallback: string): string {
+    Option.unwrapOr(load(), fallback)
+}
+export fn partial(fallback: () -> string): (Option<string>) -> string {
+    Option.unwrapOr(_, fallback())
+}
+"#;
+    let driver = r#"
+const order = [];
+const map = new Map([["key", "before"]]);
+map.has = key => { order.push("has"); map.set(key, "after"); return true; };
+map.get = key => { order.push("get"); return "after"; };
+if (compact(map, "key") !== "after" || order.join() !== "has,get") throw Error("map order");
+order.length = 0;
+if (dynamic(() => { order.push("map"); return map; }, () => { order.push("key"); return "key"; }) !== "after"
+    || order.join() !== "map,key,has,get") throw Error("single evaluation");
+for (const invoke of [eager, piped]) {
+    order.length = 0;
+    const actual = invoke(
+        () => { order.push("load"); return "present"; },
+        () => { order.push("fallback"); return "absent"; },
+    );
+    if (actual !== "present" || order.join() !== "load,fallback") throw Error("eager");
+    order.length = 0;
+    try { invoke(() => { order.push("load"); throw Error("first"); },
+                 () => { order.push("fallback"); return ""; }); throw Error("missed"); }
+    catch (error) { if (error.message !== "first" || order.join() !== "load") throw error; }
+    try { invoke(() => "present", () => { throw Error("second"); }); throw Error("missed"); }
+    catch (error) { if (error.message !== "second") throw error; }
+}
+let fallback = "before";
+if (member(() => { fallback = "after"; return undefined; }, { get value() { return fallback; } }) !== "after")
+    throw Error("mutation");
+let reads = 0;
+member(() => "present", { get value() { reads++; return ""; } });
+if (reads !== 1) throw Error("getter must remain eager");
+for (const input of [null, undefined, "", "present"]) {
+    let calls = 0;
+    const actual = stable(() => { calls++; return input; }, "fallback");
+    if (calls !== 1 || actual !== (input ?? "fallback")) throw Error("stable");
+}
+let captures = 0;
+const saved = partial(() => { captures++; return "fallback"; });
+if (saved(undefined) !== "fallback" || saved("present") !== "present" || captures !== 1)
+    throw Error("partial capture");
+console.log("ok");
+"#;
+    assert_eq!(run_projection_checked(source, driver), "ok\n");
+}
+
+#[test]
+fn unwrap_or_compact_strict_inference_and_falsey_values() {
+    let source = r#"
+type Item = { name: string }
+export fn item(value: Option<Item>, fallback: Item): Item {
+    Option.unwrapOr(value, fallback)
+}
+export fn numbers(value: Option<Array<number>>, fallback: Array<number>): Array<number> {
+    value |> Option.unwrapOr(fallback)
+}
+export fn zero(load: () -> Option<number>): number { Option.unwrapOr(load(), 42) }
+export fn flag(load: () -> Option<boolean>): boolean { Option.unwrapOr(load(), true) }
+export const none = Option.unwrapOr(None, 0)
+export const some = Option.unwrapOr(Some(1), 0)
+export const someFalse = Option.unwrapOr(Some(false), true)
+export const someEmpty = Option.unwrapOr(Some(""), "fallback")
+export const pipedNone = None |> Option.unwrapOr(0)
+export const pipedSome = Some(1) |> Option.unwrapOr(0)
+export const conditionalSome = Option.unwrapOr(if true { Some(1) } else { Some(2) }, 0)
+export fn wrapped(load: () -> number): number { Option.unwrapOr(Some(load()), 0) }
+"#;
+    assert_eq!(
+        run_projection_checked(source, r#"
+const fallback = { name: "fallback" };
+if (item(undefined, fallback) !== fallback) throw Error("identity");
+const values = [1, 2];
+if (numbers(undefined, values) !== values) throw Error("array identity");
+if (zero(() => 0) !== 0 || flag(() => false) !== false) throw Error("falsey");
+if (none !== 0 || some !== 1 || pipedNone !== 0 || pipedSome !== 1 ||
+    someFalse !== false || someEmpty !== "") throw Error("constructor branches");
+let wrappedCalls = 0;
+if (conditionalSome !== 1 || wrapped(() => { wrappedCalls++; return 3; }) !== 3 ||
+    wrappedCalls !== 1) throw Error("non-coalesced expressions");
+console.log("ok");
+"#),
+        "ok\n"
+    );
 }
 
 #[test]

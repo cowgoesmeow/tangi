@@ -65,6 +65,64 @@ fn linear(template: &str, count: usize) -> bool {
 }
 
 impl TypeScriptGenerator<'_> {
+    /// Only local immutable bindings and primitive literals can be read again
+    /// or later without observing a different value. Imports are live bindings;
+    /// members and indexes may invoke getters.
+    fn stable_operand(&self, expr: &TypedExpr) -> bool {
+        match &expr.kind {
+            ExprKind::Number(_) | ExprKind::String(_) | ExprKind::Bool(_) => true,
+            ExprKind::Identifier(_) => self
+                .ctx
+                .resolution
+                .references
+                .get(&expr.id)
+                .map(|symbol| self.ctx.resolution.declaration(*symbol))
+                .is_some_and(|declaration| {
+                    declaration.module == crate::hir::Module::Local
+                        && declaration
+                            .span
+                            .is_some_and(|span| !self.ctx.resolution.imports.contains_key(&span))
+                }),
+            _ => false,
+        }
+    }
+
+    /// TypeScript diagnoses syntactically always/never-nullish operands of ??,
+    /// even when the Floe expression has an Option type (Some erases its tag).
+    /// Restrict this optimization to reads and calls that emit unknown-result
+    /// syntax, plus Map.get's explicitly nullable conditional.
+    fn coalescible_operand(&self, expr: &TypedExpr) -> bool {
+        if self.ctx.resolution.constructors.contains_key(&expr.id) {
+            return false;
+        }
+        match &expr.kind {
+            ExprKind::Identifier(_) => self.ctx.resolution.references.contains_key(&expr.id),
+            ExprKind::Member { .. } | ExprKind::Index { .. } => true,
+            ExprKind::Call { .. } => self.coalescible_invocation(expr),
+            ExprKind::Pipe { right, .. } => self.coalescible_invocation(right),
+            _ => false,
+        }
+    }
+
+    fn coalescible_invocation(&self, stage: &TypedExpr) -> bool {
+        let callee = match &stage.kind {
+            ExprKind::Call { callee, .. } => callee.as_ref(),
+            _ => stage,
+        };
+        if self.ctx.resolution.constructors.contains_key(&stage.id)
+            || self.ctx.resolution.constructors.contains_key(&callee.id)
+        {
+            return false;
+        }
+        self.ctx
+            .resolution
+            .dispatch
+            .get(&callee.id)
+            .is_none_or(|dispatch| {
+                !dispatch.stdlib || (dispatch.receiver == "Map" && dispatch.method == "get")
+            })
+    }
+
     pub(super) fn callback_input(&self, ty: &Type) -> Option<String> {
         match ty {
             Type::Var(_) => self
@@ -81,7 +139,11 @@ impl TypeScriptGenerator<'_> {
                     .iter()
                     .map(|arg| self.callback_input(arg))
                     .collect::<Option<Vec<_>>>()?;
-                Some(format!("{}<{}>", crate::record_resolution::display_name(name), params.join(", ")))
+                Some(format!(
+                    "{}<{}>",
+                    crate::record_resolution::display_name(name),
+                    params.join(", ")
+                ))
             }
             Type::String | Type::Number | Type::Bool => Some(intrinsic_parameter(ty)),
             Type::Union { .. } if ty.is_option() => Some(format!(
@@ -190,14 +252,34 @@ impl TypeScriptGenerator<'_> {
                 .lookup(&dispatch.receiver, &dispatch.method)
                 .expect("checked intrinsic")
         });
-        let template = intrinsic.map(|function| function.codegen);
+        let mut template = intrinsic.map(|function| function.codegen);
         let partial = plan.slots.iter().any(|slot| matches!(slot, Input::Hole(_)));
+        let stable = |input: Input| match input {
+            Input::Pipe => pipe.is_some_and(|expr| self.stable_operand(expr)),
+            Input::Argument(i) => self.stable_operand(value(&args[i])),
+            _ => false,
+        };
+        let dispatch = intrinsic.map(|_| &ctx.resolution.dispatch[&callee.id]);
+        // Coalescing evaluates the option once. Skip the eager fallback read
+        // only when it cannot call, throw, allocate, or observe a mutation.
+        let coalesce = !partial
+            && dispatch.is_some_and(|d| d.receiver == "Option" && d.method == "unwrapOr")
+            && plan.slots.get(1).copied().is_some_and(stable)
+            && plan.slots.first().is_some_and(|input| match input {
+                Input::Pipe => pipe.is_some_and(|expr| self.coalescible_operand(expr)),
+                Input::Argument(i) => self.coalescible_operand(value(&args[*i])),
+                _ => false,
+            });
+        if coalesce {
+            template = Some("(($0) ?? ($1))");
+        }
         let bindings = if !partial
             && !plan.bindings.is_empty()
-            && (pipe.is_none()
-                || (plan.slots.first() == Some(&Input::Pipe)
-                    && !plan.slots[1..].contains(&Input::Pipe)))
-            && template.is_some_and(|t| linear(t, plan.slots.len()))
+            && (coalesce
+                || ((pipe.is_none()
+                    || (plan.slots.first() == Some(&Input::Pipe)
+                        && !plan.slots[1..].contains(&Input::Pipe)))
+                    && template.is_some_and(|t| linear(t, plan.slots.len()))))
         {
             &[][..]
         } else {
@@ -218,6 +300,20 @@ impl TypeScriptGenerator<'_> {
             params
                 .iter()
                 .map(|ty| self.callback_input(ty))
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        let intrinsic_holes = if partial
+            && !bindings.contains(&Input::Callee)
+            && let Type::Function { params, .. } = stage.ty.as_ref()
+        {
+            params
+                .iter()
+                .map(|ty| {
+                    self.callback_input(ty)
+                        .unwrap_or_else(|| intrinsic_parameter(ty))
+                })
                 .collect::<Vec<_>>()
         } else {
             Vec::new()
@@ -294,10 +390,8 @@ impl TypeScriptGenerator<'_> {
                         format!("(item: (typeof {})[number]) => boolean", name(plan.slots[0]))
                     } else if array_predicate && bindings.contains(&plan.slots[1]) {
                         format!("Array<typeof {} extends (item: infer $Item) => boolean ? $Item : never>", name(plan.slots[1]))
-                    } else if let Type::Function { params, .. } = stage.ty.as_ref() {
-                        params
-                            .get(index)
-                            .map_or_else(|| "unknown".into(), intrinsic_parameter)
+                    } else if let Some(annotation) = intrinsic_holes.get(index) {
+                        annotation.clone()
                     } else {
                         "unknown".into()
                     };
@@ -486,7 +580,10 @@ impl TypeScriptGenerator<'_> {
 
     fn captures_receiver(plan: &Invocation, callee: &TypedExpr) -> bool {
         plan.target == Target::Direct
-            && matches!(callee.kind, ExprKind::Member { .. } | ExprKind::Index { .. })
+            && matches!(
+                callee.kind,
+                ExprKind::Member { .. } | ExprKind::Index { .. }
+            )
             && plan.bindings.contains(&Input::Callee)
     }
 
@@ -529,17 +626,13 @@ impl TypeScriptGenerator<'_> {
                 pretty::str(")"),
             ])
         } else if capture && let ExprKind::Member { object, field } = &callee.kind {
-            pretty::concat([
-                pretty::str(
-                    "(<K extends PropertyKey, O extends Record<K, (...args: never[]) => unknown>>(o: O, key: K) => o[key].bind(o) as O[K])(",
-                ),
-                self.emit_expr(object),
-                pretty::str(format!(", {field:?})")),
-            ])
+            self.emit_bound_member(object, field)
         } else if let ExprKind::Identifier(id) = &callee.kind
             && let Some(alias) = self.import_aliases.get(id)
         {
             pretty::str(alias)
+        } else if !capture && let Some(method) = self.emit_direct_map_method(callee) {
+            method
         } else {
             self.emit_expr(callee)
         };
@@ -558,6 +651,10 @@ fn intrinsic_parameter(ty: &Type) -> String {
         Type::Number => "number".into(),
         Type::Bool => "boolean".into(),
         Type::Array(inner) => format!("Array<{}>", intrinsic_parameter(inner)),
+        Type::Union { .. } if ty.is_option() => format!(
+            "({}) | null | undefined",
+            intrinsic_parameter(ty.option_inner().expect("option payload"))
+        ),
         Type::Named(name) => crate::record_resolution::display_name(name).to_owned(),
         _ => "unknown".into(),
     }

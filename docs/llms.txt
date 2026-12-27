@@ -546,6 +546,12 @@ match user.nickname {
 
 // Option helpers
 user.nickname |> Option.unwrapOr(user.name)
+// unwrapOr's fallback is eager; use unwrapOrElse for deferred computation.
+// Generated TypeScript can use ?? for unknown-result option reads/calls with a
+// primitive or local immutable fallback. Known Some/None expressions keep a
+// conditional to avoid TypeScript's always/never-nullish operand diagnostics.
+// Effectful or imported fallbacks keep the existing eager evaluation plan.
+// Option.unwrapOr(Map.get(map, key), "") needs no continuation wrapper.
 user.nickname |> Option.unwrapOrElse(() => computeName())  // None only
 user.nickname |> Option.toResultElse(() => "missing nickname")  // compute Err only for None
 count |> Result.unwrapOrElse((e) => recover(e))             // Err only
@@ -659,6 +665,21 @@ const updated = config |> Map.set("port", "3000")
 const port = Map.get(config, "port")     // Option<string>
 const keys = config |> Map.keys          // Array<string>
 const merged = Map.merge(defaults, config)
+
+// Standard TS Map exports retain K/V for Map.* (inferred, annotated or aliased).
+// states.ts: export const states: Map<string, string> = new Map([["ready", "yes"]]);
+// Floe: import { states } from "./states"
+// Map.get(states, key) -> Option<string>; Map.has(states, key) -> boolean.
+// Direct TS methods states.get(key)/states.has(key) remain available.
+// Wrong keys/values are rejected; ReadonlyMap and structural fakes are not Map.
+// Literal-union keys/values accept matching literals, not wider strings.
+// Local aliases keep typed native methods; native set/delete/clear mutate.
+// Singleton literal keys/values follow the same literal-evidence rule.
+// Mutable Map references are invariant in K and V; widening aliases is rejected.
+// Extracted native Map methods retain their receiver: const get = states.get.
+// Receiver expressions evaluate once; partial Map.* callbacks retain literal types.
+// Nullable key/value maps remain structural TS types, not Floe Map.* inputs:
+// Option conflates null/undefined, but JavaScript Map keys distinguish them.
 
 // Record<K, V> — plain-object maps (from TS Record<string, T> interop)
 // Use Record.* instead of Map.* for imported TS lookup tables and dictionaries
@@ -1272,6 +1293,10 @@ Replace one TS function with Floe, then keep the existing strict TS callers:
 `const name = matchResult(await loadUser(id), {Ok: u => unwrapOr(u.nickname, u.name), Err: e => describeError(e)});`
 Apps can import `./dist/floe-helpers.js` directly without package exports/setup.
 Result: isOk/isErr narrow; matchResult infers value/error handlers using ok.
+For strict TypeScript `T | null` consumers, import `toNullable` from the helpers
+subpath: `const city: string | null = toNullable(lookup(code));`. It maps both
+absences to null. Raw Option still admits undefined. Don't normalize Settable.
+
 Option: isSome/isNone/matchOption(value,{Some,None})/unwrapOr treat null and undefined
 as absent, preserving false, 0 and "". Settable stays distinct: check null and
 undefined explicitly instead of applying Option helpers.
@@ -1324,6 +1349,13 @@ floe build src/              # compilation errors exit nonzero without replacing
 floe build src/ --out-dir dist/  # specify output directory
 floe build src/ --emit js --out-dir dist/  # ESM .js, .js.map, .d.ts under dist/; include reachable local TS
 # build/watch --root-dir overrides the stripped directory (JS: input directory or file parent; TS: project root). Use --root-dir . for the old JS layout or sibling imports.
+# Relative .cjs imports preserve runtime paths; build/watch copy reachable loaders/paired .d.cts types. Static require/module.require requests accept quoted strings and substitution-free template literals.
+# .d.cts imports of ./options.cjs prefer options.d.cts and recursively copy declarations without requiring a runtime options.cjs.
+# Preserved relative module requests may not escape --root-dir even if they re-enter it; use root-contained paths or widen --root-dir.
+# For sibling src/ and native/ directories use: floe build src/ --root-dir . --emit js --out-dir dist (outputs dist/src/ and dist/native/).
+# Missing .cjs require fallbacks executed inside caught try blocks are optional; deferred functions/default parameters/instance field and accessor initializers need their own catch. Static class initializers and computed keys keep the enclosing catch. Watch tracks optional files appearing/disappearing.
+# Symlinked .cjs/.d.cts module aliases are unsupported; import actual module paths.
+# Loaders are not executed. Dynamic require and native .node assets are not discovered: package runtime assets yourself. Bare imports stay external.
 floe build src/ --backend oxc  # explicit spelling of the sole default TS/TSX target
 floe build --module-json src/main.fl  # checked TS/TSX + inline map and dependency paths, no writes
 floe build --module-json --platform ssr --environment server src/main.fl
