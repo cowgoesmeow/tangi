@@ -4,6 +4,27 @@ use crate::pretty::{self, Document};
 
 use super::generator::TypeScriptGenerator;
 
+fn parameter_tuple(params: &[crate::interop::FunctionParam], floe: bool) -> String {
+    use super::abi::parameter_ty;
+
+    format!(
+        "[{}]",
+        params
+            .iter()
+            .map(|p| if matches!(p.ty, TsType::Rest(_)) {
+                format!("...{}", parameter_ty(&p.ty, floe))
+            } else {
+                format!(
+                    "({}){}",
+                    parameter_ty(&p.ty, floe),
+                    if p.optional { "?" } else { "" }
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+
 fn abi_return(return_type: &TsType) -> String {
     use super::abi::convert;
     if let TsType::Generic { name, args } = return_type
@@ -47,14 +68,14 @@ impl TypeScriptGenerator<'_> {
         ])
     }
 
-    pub(super) fn emit_abi_ref(
+    pub(super) fn emit_abi_ref<'input>(
         &mut self,
         callee: &TypedExpr,
         type_args: &[TypedTypeExpr],
-        arity: Option<usize>,
-        source_is_option: &impl Fn(usize) -> bool,
+        arity: usize,
+        source_type: &impl Fn(usize) -> Option<&'input crate::checker::Type>,
     ) -> Option<Document> {
-        use super::abi::{convert, parameter_ty, ty};
+        use super::abi::{convert_with_source, ty};
         let signature = match &callee.kind {
             ExprKind::Member { object, field } => {
                 let TsType::Object(fields) = self.ctx.resolution.foreign_types.get(&object.id)?
@@ -75,7 +96,7 @@ impl TypeScriptGenerator<'_> {
         use super::abi::needs_conversion;
         // Do not materialize trailing, unsupplied formals. Their types may
         // include names private to the dependency, and omission needs no work.
-        let params = &params[..arity.unwrap_or(params.len()).min(params.len())];
+        let params = &params[..arity.min(params.len())];
         let changed = params
             .iter()
             .any(|p| (p.optional && !matches!(p.ty, TsType::Rest(_))) || needs_conversion(&p.ty))
@@ -84,48 +105,27 @@ impl TypeScriptGenerator<'_> {
         if !changed {
             return None;
         }
-        let tuple = |floe| {
-            format!(
-                "[{}]",
-                params
-                    .iter()
-                    .map(|p| if matches!(p.ty, TsType::Rest(_)) {
-                        format!("...{}", parameter_ty(&p.ty, floe))
-                    } else {
-                        format!(
-                            "({}){}",
-                            parameter_ty(&p.ty, floe),
-                            if p.optional { "?" } else { "" }
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        };
-        // Tuple slicing widens the suffix to include every prefix element.
-        // Destructuring preserves the declared rest element type instead.
-        let rest_binding = params
-            .iter()
-            .position(|p| matches!(p.ty, TsType::Rest(_)))
-            .filter(|&i| i > 0)
-            .map_or_else(String::new, |i| {
-                format!("const [{}...$rest] = args; ", ", ".repeat(i))
-            });
+        let tuple = |floe| parameter_tuple(params, floe);
         let wire = params
             .iter()
             .enumerate()
             .map(|(i, p)| {
-                if matches!(p.ty, TsType::Rest(_)) {
-                    let value = if i == 0 { "args" } else { "$rest" };
-                    return format!("...{}", convert(&p.ty, value, true));
+                let source = |slot| source_type(slot).map(|ty| (self.ctx, ty));
+                if let TsType::Rest(element) = &p.ty {
+                    // Each supplied argument has its own Option/Settable contract.
+                    return (i..arity).map(|slot| {
+                        convert_with_source(element, &format!("args[{slot}]"), true, source(slot))
+                    }).collect::<Vec<_>>().join(", ");
+
                 }
+                let source = source(i);
                 let value = format!("args[{i}]");
                 if p.optional {
                     let nullable = matches!(&p.ty, TsType::Union(parts) if parts.contains(&TsType::Null))
                         || matches!(p.ty, TsType::Null);
-                    let nullable = nullable && !source_is_option(i);
+                    let nullable = nullable && !source.is_some_and(|(_, ty)| ty.resolved().is_option());
                     let absent = if nullable { "=== undefined" } else { "== null" };
-                    let converted = convert(&p.ty, &value, true);
+                    let converted = convert_with_source(&p.ty, &value, true, source);
                     let present = if nullable {
                         format!("({value} === null ? null : {converted})")
                     } else {
@@ -133,7 +133,7 @@ impl TypeScriptGenerator<'_> {
                     };
                     format!("({value} {absent} ? undefined : {present})")
                 } else {
-                    convert(&p.ty, &value, true)
+                    convert_with_source(&p.ty, &value, true, source)
                 }
             })
             .collect::<Vec<_>>()
@@ -152,7 +152,7 @@ impl TypeScriptGenerator<'_> {
         };
         let wire_type = tuple(false);
         let prefix = format!(
-            "((fn: (...args: {wire_type}) => {}) => (...args: {}) => {{ {rest_binding}const wire: {wire_type} = [{wire}]; {trim} {body} }})(",
+            "((fn: (...args: {wire_type}) => {}) => (...args: {}) => {{ const wire: {wire_type} = [{wire}]; {trim} {body} }})(",
             ty(return_type, false),
             tuple(true),
         );
@@ -178,13 +178,13 @@ impl TypeScriptGenerator<'_> {
     /// Capture the reference before evaluating the arguments, then catch only
     /// invocation (and, for promise boundaries, settlement). All source
     /// expressions remain outside the generated catch and its lexical scope.
-    pub(super) fn emit_boundary_ref(
+    pub(super) fn emit_boundary_ref<'input>(
         &mut self,
         callee: &TypedExpr,
         type_args: &[TypedTypeExpr],
         promise: bool,
-        arity: Option<usize>,
-        source_is_option: &impl Fn(usize) -> bool,
+        arity: usize,
+        source_type: &impl Fn(usize) -> Option<&'input crate::checker::Type>,
     ) -> Document {
         let mut docs = Vec::new();
         // Keep F itself until arguments are available. The inference witness
@@ -192,7 +192,7 @@ impl TypeScriptGenerator<'_> {
         // `this`, generic methods and overloads all retain their contracts.
         // Execute the captured function instead of the witness: its receiver
         // is already bound, and neither getters nor arguments may run again.
-        if let Some(adapted) = self.emit_abi_ref(callee, type_args, arity, source_is_option) {
+        if let Some(adapted) = self.emit_abi_ref(callee, type_args, arity, source_type) {
             docs.push(adapted);
         } else if let ExprKind::Member { object, field } = &callee.kind {
             docs.push(pretty::str("(<K extends PropertyKey, O extends Record<K, (...args: never[]) => unknown>>(receiver: O, key: K) => receiver[key].bind(receiver) as O[K])("));

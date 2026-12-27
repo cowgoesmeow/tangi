@@ -581,7 +581,7 @@ fn collect_bindings_inner(
 
 /// Project the checked subject shape along the same path used by JS accessors.
 /// A nested pattern must not fall back to variant-name-based builtin layouts.
-fn project_pattern_type(
+pub(super) fn project_pattern_type(
     ctx: &TypeContext,
     subject: &Type,
     variant: Option<&str>,
