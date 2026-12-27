@@ -1168,13 +1168,7 @@ fn artifacts_with_selection<'cache>(
         };
         match mode {
             Emit::Ts => {
-                let mut body = relocate_inline_map(code, &location)?;
-                let mut declaration = declaration;
-                if !prefix.as_os_str().is_empty() {
-                    rebase_adapters(path, &location, prefix, &mut body, &mut declaration)?;
-                }
-                outputs.insert(path.with_extension("d.fl.ts"), declaration);
-                outputs.insert(path.to_owned(), body);
+                insert_typescript(&mut outputs, path, code, declaration, &location, prefix)?
             }
             Emit::Js => {
                 let js = path.with_extension("js");
@@ -1495,6 +1489,23 @@ fn js_request(base: &Path, source: &Path, stem: &str, suffix: &str) -> Result<St
     } else {
         Ok(format!("{stem}{suffix}.js"))
     }
+}
+
+fn insert_typescript(
+    outputs: &mut Files,
+    path: &Path,
+    code: &str,
+    mut declaration: String,
+    location: &SourceMapLocation<'_>,
+    prefix: &Path,
+) -> Result<()> {
+    let mut body = relocate_inline_map(code, location)?;
+    if !prefix.as_os_str().is_empty() {
+        rebase_adapters(path, location, prefix, &mut body, &mut declaration)?;
+    }
+    outputs.insert(path.with_extension("d.fl.ts"), declaration);
+    outputs.insert(path.to_owned(), body);
+    Ok(())
 }
 
 // Stripping the source prefix breaks the usual rootDirs overlay. Keep Floe
