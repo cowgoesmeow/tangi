@@ -41,7 +41,20 @@ async function checkWorkspace(root) {
   const rename = await vscode.commands.executeCommand('vscode.executeDocumentRenameProvider', uri, at, 'load');
   assert.equal(rename.get(library).length, 1);
   assert.equal(rename.get(uri).length, 2);
-  for (const [prefix, label] of [['[1, 2] |> ma', 'map'], ['ech', 'echo']]) {
+  const importError = () => vscode.languages.getDiagnostics(uri).some(d =>
+    d.severity === vscode.DiagnosticSeverity.Error && d.range.start.line === 2);
+  const dependency = await vscode.workspace.openTextDocument(library);
+  const updateDependency = async text => {
+    const change = new vscode.WorkspaceEdit();
+    change.replace(library, dependency.lineAt(0).range, text);
+    assert(await vscode.workspace.applyEdit(change));
+    assert(await dependency.save());
+  };
+  await updateDependency('export fn read(): string { "changed" }');
+  await until(importError, 'dependency mismatch in the open consumer');
+  await updateDependency('export fn read(): number { 42 }');
+  await until(() => !importError(), 'repaired dependency');
+  for (const [prefix, label] of [['[1, 2] |> ma', 'map'], ['Array.ma', 'map'], ['ech', 'echo']]) {
     const change = new vscode.WorkspaceEdit();
     change.replace(uri, new vscode.Range(new vscode.Position(0, 0), doc.positionAt(doc.getText().length)), `const example = ${prefix}`);
     assert(await vscode.workspace.applyEdit(change));
