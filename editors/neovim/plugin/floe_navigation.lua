@@ -50,9 +50,9 @@ local function navigate(kind)
   local ticks = snapshot(root)
   if not ticks then warn('save modified project buffers before navigating'); return end
   local cursor = api.nvim_win_get_cursor(0)
-  local config = require('floe').config
-  local executable = vim.g.floe_executable or (config.cmd and config.cmd[1]) or 'floe'
-  vim.system({executable, 'navigate', kind, source, tostring(cursor[1]), tostring(cursor[2])},
+  local argv = require('floe').command('navigate')
+  vim.list_extend(argv, {kind, source, tostring(cursor[1]), tostring(cursor[2])})
+  vim.system(argv,
     {cwd=root, text=true}, vim.schedule_wrap(function(result)
       if not unchanged(root, ticks) then warn('project buffers changed; request navigation again'); return end
       if result.code ~= 0 then warn(vim.trim(result.stderr or 'navigation failed')); return end

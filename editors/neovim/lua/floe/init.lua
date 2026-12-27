@@ -9,6 +9,18 @@ local defaults = {
 }
 
 M.config = vim.deepcopy(defaults)
+-- cmd is the LSP argv; retain wrapper arguments and replace only its final lsp.
+function M.command(command)
+  local argv
+  if vim.g.floe_executable then
+    argv = { vim.g.floe_executable }
+  else
+    argv = vim.list_extend({}, M.config.cmd or { 'floe', 'lsp' })
+    if argv[#argv] == 'lsp' then table.remove(argv) end
+  end
+  argv[#argv + 1] = command
+  return argv
+end
 
 function M.setup(opts)
   if vim.fn.has("nvim-0.11") == 0 then error("Floe requires Neovim 0.11 or newer") end

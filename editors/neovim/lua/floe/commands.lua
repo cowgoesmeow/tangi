@@ -69,11 +69,11 @@ local function run(buf, command, extra)
     if vim.bo[candidate].modified and require('floe.lsp').contains(path, root) then
       warn('save modified project buffers before running ' .. command); return
     end
-    if path ~= '' and require('floe.lsp').contains(path, root) then
+    if api.nvim_buf_is_loaded(candidate) and path ~= '' and require('floe.lsp').contains(path, root) then
       ticks[candidate] = { tick = api.nvim_buf_get_changedtick(candidate), path = path }
     end
   end
-  local argv = { vim.g.floe_executable or config.cmd[1], command }
+  local argv = require('floe').command(command)
   vim.list_extend(argv, extra or {})
   local options = { cwd = root, text = true }
   local structured = false
@@ -85,7 +85,8 @@ local function run(buf, command, extra)
     end
     for _, candidate in ipairs(api.nvim_list_bufs()) do
       local path = api.nvim_buf_get_name(candidate)
-      if path ~= '' and require('floe.lsp').contains(path, root) and not ticks[candidate] then return false end
+      if api.nvim_buf_is_loaded(candidate) and path ~= '' and require('floe.lsp').contains(path, root)
+        and not ticks[candidate] then return false end
     end
     return true
   end
@@ -111,7 +112,9 @@ local function run(buf, command, extra)
       result.code == 0 and vim.log.levels.INFO or vim.log.levels.ERROR)
   end
   -- A project pin can predate structured diagnostics. Probe without running the task twice.
-  vim.system({ argv[1], command, '--help' }, options, vim.schedule_wrap(function(help)
+  local probe = require('floe').command(command)
+  probe[#probe + 1] = '--help'
+  vim.system(probe, options, vim.schedule_wrap(function(help)
     if not current_run() then return end
     if (help.stdout or ''):find('--diagnostics-json', 1, true) then
       structured = true
