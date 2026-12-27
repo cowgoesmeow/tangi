@@ -19,7 +19,7 @@ fn owner(source: &Path) -> PathBuf {
         .ancestors()
         .skip(1)
         .find(|p| p.join("package.json").is_file())
-        .unwrap_or_else(|| source.parent().unwrap())
+        .unwrap_or_else(|| source.parent().unwrap_or(source))
         .to_owned()
 }
 
@@ -239,6 +239,7 @@ fn navigate(kind: &str, source: &Path, row: usize, column: usize) -> Result<Valu
     let mut disk = BTreeMap::new();
     let mut virtuals = BTreeMap::new();
     let mut files = Vec::new();
+    let mut compiled_paths = BTreeMap::new();
     for path in &paths {
         let text = fs::read_to_string(path)?;
         if path.extension().is_some_and(|e| e == "fl") {
@@ -248,13 +249,15 @@ fn navigate(kind: &str, source: &Path, row: usize, column: usize) -> Result<Valu
                 "Fix Floe diagnostics before navigating {}",
                 path.display()
             );
-            let virtual_path = PathBuf::from(format!("{}.ts", path.display()));
+            let extension = if compiled.has_jsx { "tsx" } else { "ts" };
+            let virtual_path = path.with_added_extension(extension);
             ensure!(
                 !virtual_path.exists(),
                 "ambiguous virtual Floe module: {}",
                 virtual_path.display()
             );
             virtuals.insert(virtual_path.clone(), path.clone());
+            compiled_paths.insert(path.clone(), virtual_path.clone());
             files.push(json!({"path":virtual_path,"code":compiled.code,"floe":true}));
         } else {
             files.push(json!({"path":path,"code":text,"floe":false}));
@@ -274,19 +277,20 @@ fn navigate(kind: &str, source: &Path, row: usize, column: usize) -> Result<Valu
         let file = PathBuf::from(request["file"].as_str().context("missing request file")?);
         let original = virtuals.get(&file).unwrap_or(&file);
         let name = request["name"].as_str().context("missing module request")?;
-        let paths = TsconfigPaths::from_project_dir(&owner(original));
-        let resolved = classify_source(original.parent().unwrap(), name, &paths, Path::is_file)
+        if request["native"].as_bool() == Some(true) {
+            continue;
+        }
+        let parent = original.parent().context("module has no parent directory")?;
+        let paths = TsconfigPaths::from_project_dir(parent);
+        let resolved = classify_source(parent, name, &paths, Path::is_file)
             .map_err(|e| anyhow::anyhow!("Ambiguous module {name}: {e}"))?;
         if let Some(target) = resolved {
             let target = target.canonicalize()?;
             let target = if target.extension().is_some_and(|e| e == "fl") {
-                let v = PathBuf::from(format!("{}.ts", target.display()));
-                ensure!(
-                    virtuals.contains_key(&v),
-                    "Floe target is outside the workspace: {}",
-                    target.display()
-                );
-                v
+                compiled_paths
+                    .get(&target)
+                    .with_context(|| format!("Floe target is outside the workspace: {}", target.display()))?
+                    .clone()
             } else {
                 target
             };
@@ -308,7 +312,7 @@ fn navigate(kind: &str, source: &Path, row: usize, column: usize) -> Result<Valu
             "Select the declaration header, not its body"
         );
         input["name"] = json!(name);
-        input["virtual"] = json!(format!("{}.ts", source.display()));
+        input["virtual"] = json!(compiled_paths.get(&source).context("missing compiled Floe source")?);
     }
     // Validate build identity from source maps, not timestamps. The publication
     // manifest independently detects edits to generated implementations.
@@ -336,7 +340,10 @@ fn navigate(kind: &str, source: &Path, row: usize, column: usize) -> Result<Valu
             continue;
         };
         for (index, name) in map.get_sources().enumerate() {
-            let original = artifact.parent().unwrap().join(name.as_ref());
+            let original = artifact
+                .parent()
+                .context("generated artifact has no parent directory")?
+                .join(name.as_ref());
             let Ok(original) = original.canonicalize() else {
                 continue;
             };

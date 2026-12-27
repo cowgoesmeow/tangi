@@ -281,3 +281,68 @@ fn navigation_default_export_and_namespace_imports() {
             >= 2
     );
 }
+
+#[test]
+fn navigation_preserves_jsx_virtual_modules() {
+    let temp = fixture();
+    let root = temp.path();
+    fs::write(
+        root.join("src/Counter.fl"),
+        "export fn Counter() { <button>Count</button> }\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/app.tsx"),
+        "import { Counter } from './Counter.fl';\nexport const view = <Counter />;\n",
+    )
+    .unwrap();
+    let build = command(root, &["build"]);
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    let definition = success(root, &["navigate", "definition", "src/app.tsx", "2", "22"]);
+    assert!(definition[0]["path"].as_str().unwrap().ends_with("src/Counter.fl"));
+    let references = success(root, &["navigate", "references", "src/Counter.fl", "1", "11"]);
+    assert!(references.as_array().unwrap().iter().any(|r| {
+        r["path"].as_str().unwrap().ends_with("src/app.tsx") && r["row"] == 2
+    }));
+    let generated = success(root, &["navigate", "generated", "src/Counter.fl", "1", "11"]);
+    assert!(generated[0]["text"].as_str().unwrap().contains("Counter"));
+}
+
+#[test]
+fn navigation_prefers_native_typescript_siblings() {
+    let temp = fixture();
+    let root = temp.path();
+    fs::write(root.join("src/math.ts"), "export const twice = (n: number) => n * 3;\n").unwrap();
+    fs::write(root.join("src/app.tsx"), "import { twice } from './math';\nexport const value = twice(2);\n").unwrap();
+    let output = command(root, &["navigate", "definition", "src/app.tsx", "2", "22"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("not an unambiguous Floe declaration"));
+    let references = success(root, &["navigate", "references", "src/math.fl", "1", "11"]);
+    assert!(!references.as_array().unwrap().iter().any(|r| {
+        r["path"].as_str().unwrap().ends_with("src/app.tsx")
+    }));
+}
+
+#[test]
+fn navigation_uses_each_importers_nearest_config() {
+    let temp = fixture();
+    let root = temp.path();
+    fs::write(root.join("tsconfig.json"), r#"{"compilerOptions":{"baseUrl":".","paths":{"@math":["src/math.fl"]}}}"#).unwrap();
+    fs::create_dir(root.join("src/nested")).unwrap();
+    fs::write(root.join("src/nested/tsconfig.json"), r#"{"compilerOptions":{"baseUrl":".","paths":{"@math":["other.fl"]}}}"#).unwrap();
+    fs::write(root.join("src/nested/other.fl"), "export fn twice(n: number): number { n * 4 }\n").unwrap();
+    fs::write(root.join("src/nested/bridge.ts"), "export { twice } from '@math';\n").unwrap();
+    fs::write(root.join("src/app.tsx"), "import { twice } from './nested/bridge.js';\nexport const value = twice(2);\n").unwrap();
+    let build = command(root, &["build"]);
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    let definition = success(root, &["navigate", "definition", "src/app.tsx", "2", "22"]);
+    assert!(definition[0]["path"].as_str().unwrap().ends_with("src/nested/other.fl"));
+    let references = success(root, &["navigate", "references", "src/nested/other.fl", "1", "11"]);
+    assert!(references.as_array().unwrap().iter().any(|r| {
+        r["path"].as_str().unwrap().ends_with("src/app.tsx") && r["row"] == 2
+    }));
+    let outer = success(root, &["navigate", "references", "src/math.fl", "1", "11"]);
+    assert!(!outer.as_array().unwrap().iter().any(|r| {
+        r["path"].as_str().unwrap().ends_with("src/app.tsx")
+    }));
+}

@@ -10,26 +10,37 @@ catch (_) { throw new Error('Navigation requires Node.js and the project-local t
 const canonical = p => path.resolve(p);
 const files = new Map(input.files.map(f => [canonical(f.path), f.code]));
 const virtual = new Set(input.files.filter(f => f.floe).map(f => canonical(f.path)));
-const options = { allowJs: true, jsx: ts.JsxEmit.Preserve, target: ts.ScriptTarget.Latest, module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext, noEmit: true };
-const config = ts.findConfigFile(path.dirname(input.source), ts.sys.fileExists);
-if (config) {
-  const read = ts.readConfigFile(config, ts.sys.readFile);
-  if (read.error) throw new Error('Cannot read tsconfig for navigation');
-  const parsed = ts.parseJsonConfigFileContent(read.config, ts.sys, path.dirname(config));
-  if (parsed.errors.length) throw new Error('Invalid tsconfig for navigation');
-  Object.assign(options, parsed.options, { noEmit: true });
+const defaults = { allowJs: true, jsx: ts.JsxEmit.Preserve, target: ts.ScriptTarget.Latest, module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext, noEmit: true };
+const configurations = new Map();
+function optionsFor(file) {
+  const config = ts.findConfigFile(path.dirname(file), ts.sys.fileExists);
+  if (!config) return defaults;
+  if (!configurations.has(config)) {
+    const read = ts.readConfigFile(config, ts.sys.readFile);
+    if (read.error) throw new Error('Cannot read tsconfig for navigation');
+    const parsed = ts.parseJsonConfigFileContent(read.config, ts.sys, path.dirname(config));
+    if (parsed.errors.length) throw new Error('Invalid tsconfig for navigation');
+    configurations.set(config, { ...defaults, ...parsed.options, noEmit: true });
+  }
+  return configurations.get(config);
 }
+const options = optionsFor(input.source);
 const host = ts.createCompilerHost(options);
 const oldRead = host.readFile.bind(host), oldExists = host.fileExists.bind(host);
 host.readFile = p => files.get(canonical(p)) ?? oldRead(p);
 host.fileExists = p => files.has(canonical(p)) || oldExists(p);
+const nativeResolution = (name, file) => ts.resolveModuleName(name, file, optionsFor(file), host).resolvedModule;
 if (input.kind === 'requests') {
   const requests = [];
   for (const [file, code] of files) {
     const ast = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
     if (ast.parseDiagnostics.length) throw new Error('Cannot navigate invalid TypeScript: ' + file);
     function walk(node) {
-      if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) requests.push({file, name: node.moduleSpecifier.text});
+      if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+        const name = node.moduleSpecifier.text;
+        const target = nativeResolution(name, file);
+        requests.push({file, name, native: !!target && !virtual.has(canonical(target.resolvedFileName))});
+      }
       ts.forEachChild(node, walk);
     }
     walk(ast);
@@ -40,7 +51,7 @@ if (input.kind === 'requests') {
   host.resolveModuleNames = (names, containing) => names.map(name => {
     const target = resolved.get(canonical(containing) + '\0' + name);
     if (target) return { resolvedFileName: target, extension: target.endsWith('.tsx') ? ts.Extension.Tsx : ts.Extension.Ts, isExternalLibraryImport: false };
-    return ts.resolveModuleName(name, containing, options, host).resolvedModule;
+    return nativeResolution(name, containing);
   });
   const program = ts.createProgram([...files.keys()], options, host);
   const checker = program.getTypeChecker();
