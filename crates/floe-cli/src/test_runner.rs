@@ -430,7 +430,7 @@ fn prepare_suite(
     let compiler = state.compiler(&root, environment);
     let compiled = compile(file, parsed.0, parsed.1, &compiler, inputs.as_deref_mut());
     state.compilers.insert(root.clone(), compiler);
-    let Some(compiled) = compiled? else {
+    let Some((compiled, dependencies)) = compiled? else {
         return Ok(None);
     };
     let cacheable = compiled.diagnostics.is_empty()
@@ -438,13 +438,6 @@ fn prepare_suite(
             .dependencies
             .iter()
             .all(|dependency| dependency == file);
-    let dependencies = if let Some(inputs) = inputs {
-        let dependencies = crate::watch::Dependencies::discover(compiled.dependencies.iter().cloned());
-        inputs.observe_dependencies(&dependencies)?;
-        Some(dependencies)
-    } else {
-        None
-    };
     let direct_typescript = host == "bun" && runtime == Runtime::Es && !options.emit_only;
     let directory = if options.emit_only {
         root.join(".floe/tests")
@@ -640,7 +633,7 @@ impl Suite {
             host: "bun".into(),
             conditions: vec!["import".into(), "default".into()],
             runner: relative.with_extension("test.mjs"),
-            dependencies: None,
+            dependencies: Some(crate::watch::Dependencies::discover([])),
             artifacts,
         }
     }
@@ -824,25 +817,26 @@ fn compile(
     program: Program,
     compiler: &PackageCompiler,
     inputs: Option<&mut crate::watch::Inputs>,
-) -> Result<Option<CompiledFile>> {
+) -> Result<Option<(CompiledFile, Option<crate::watch::Dependencies>)>> {
     let pass = compiler.analyse_parsed(file, &source, program, |_| None);
+    let dependencies = if let Some(inputs) = inputs {
+        let dependencies = crate::watch::Dependencies::discover(pass.dep_paths.iter().cloned());
+        inputs.observe_dependencies(&dependencies)?;
+        Some(dependencies)
+    } else {
+        None
+    };
     let analysed = pass.analysed;
     if report_diagnostics(&file.to_string_lossy(), &source, &analysed.diagnostics) {
-        if let Some(inputs) = inputs {
-            inputs.observe(&pass.dep_paths)?;
-        }
         return Ok(None);
     }
     let output = Codegen::with_imports(&analysed.resolved_imports)
         .with_test_mode()
         .generate_mapped(&analysed.program, file, &source);
     if report_diagnostics(&file.to_string_lossy(), &source, &output.diagnostics) {
-        if let Some(inputs) = inputs {
-            inputs.observe(&pass.dep_paths)?;
-        }
         return Ok(None);
     }
-    Ok(Some(CompiledFile {
+    Ok(Some((CompiledFile {
         source_path: file.to_owned(),
         dependencies: pass.dep_paths,
         code: output.code,
@@ -853,7 +847,7 @@ fn compile(
             .chain(output.diagnostics)
             .collect(),
         source,
-    }))
+    }, dependencies)))
 }
 
 fn execute(suite: &Suite, browser_harness: Option<&Path>) -> Execution {

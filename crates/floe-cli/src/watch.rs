@@ -121,13 +121,16 @@ impl Dependencies {
 
 impl Revision {
     fn affected(&self, paths: impl IntoIterator<Item = PathBuf>) -> BTreeSet<PathBuf> {
+        let mut affected: BTreeSet<_> = paths.into_iter().collect();
+        if affected.is_empty() {
+            return affected;
+        }
         let mut importers: HashMap<&Path, Vec<&PathBuf>> = HashMap::new();
         for (file, module) in &self.modules {
             for dependency in &module.dependencies {
                 importers.entry(dependency.as_path()).or_default().push(file);
             }
         }
-        let mut affected: BTreeSet<_> = paths.into_iter().collect();
         let mut pending: Vec<_> = affected.iter().cloned().collect();
         while let Some(path) = pending.pop() {
             if let Some(parents) = importers.get(path.as_path()) {
@@ -586,6 +589,49 @@ fn rebuild(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn warm_cached_test_suite_is_retained_across_unrelated_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let suite = root.join("suite.fl");
+        let other = root.join("other.fl");
+        std::fs::write(root.join("package.json"), "{\"name\":\"watch-cache\"}").unwrap();
+        std::fs::write(&suite, "test \"passes\" { assert true }\n").unwrap();
+        std::fs::write(&other, "export const value = 1\n").unwrap();
+        let project = Project {
+            root: root.to_owned(),
+            source: root.to_owned(),
+            output: root.join("out"),
+            emit: crate::emit::Emit::Ts,
+            manifest: None,
+            tsconfig: None,
+            config: None,
+            implicit: false,
+            prefix: PathBuf::new(),
+        };
+        let options = crate::test_runner::Options::default();
+        // Populate the private artifact cache before constructing a new watch
+        // revision, so the first watched run takes the warm cache path.
+        crate::test_runner::run(&project, None, None, 1, &options).unwrap();
+        let mut inputs = Inputs {
+            watcher: notify::recommended_watcher(|_| {}).unwrap(),
+            project: root.to_owned(),
+            peers: BTreeSet::new(),
+            revision: Revision::default(),
+        };
+        crate::test_runner::run(&project, Some(&mut inputs), None, 1, &options).unwrap();
+        assert!(inputs.selected_test_suite(&suite));
+        std::fs::write(&other, "export const value = 2\n").unwrap();
+        inputs.revision.invalidate(&BTreeSet::from([other.clone()]), false);
+        assert!(inputs.selected_test_suite(&suite));
+        assert!(!inputs.checked(&other));
+        crate::test_runner::run(&project, Some(&mut inputs), None, 1, &options).unwrap();
+        assert!(inputs.selected_test_suite(&suite));
+        inputs.revision.invalidate(&BTreeSet::from([suite.clone()]), false);
+        assert!(!inputs.selected_test_suite(&suite));
+    }
+
     #[test]
     fn observed_graph_is_retained_without_rediscovery() {
         let dir = tempfile::tempdir().unwrap();
