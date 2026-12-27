@@ -568,6 +568,8 @@ count |> Result.unwrapOrElse((e) => recover(e))             // Err only
 user.nickname |> Option.map((n) => toUpperCase(n))
 user.nickname |> Option.filter((n) => String.length(n) > 3)
 user.nickname |> Option.inspect((n) => Console.log(n))
+// Inside an async fn returning Result<..., string>, fail before the next effect:
+const id = lookup() |> Promise.await |> Option.toResult("missing account")?
 Option.zip(firstName, lastName)        // Option<(string, string)>
 Option.all([Some(1), Some(2), None])   // None
 Option.any([None, Some(1), None])      // Some(1)
@@ -1360,6 +1362,8 @@ floe doctor --editors        # clean Neovim compatibility probe
 # package.json: "floe": {"source":"lib","outDir":"generated","emit":"js"}; all optional.
 # Source: explicit path > floe.source > local tsconfig rootDir > src > package root. Skip nested packages by default.
 # --out-dir / --emit override package settings, then .floe / ts. tsc outDir is independent.
+# Mixed TS package: "floe":{"source":"src/floe","rootDir":"src/floe","outDir":"src/generated"}.
+# Build/watch strip --root-dir > floe.rootDir from output paths; source selection is independent.
 # Explicit paths use cwd; implicit inputs mirror paths from package root. Restart watch to change scope.
 floe build src/              # compilation errors exit nonzero without replacing previous output
 # Repeated builds recheck sources but can reuse verified output for self-contained Floe modules.

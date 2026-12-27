@@ -1,6 +1,6 @@
 # Floe roadmap
 
-[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility](COMPATIBILITY.md) · [0.30 roadmap](https://github.com/cowgoesmeow/privfloe/tree/v0.30.0-privfloe.1/floe-roadmap)
+[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility](COMPATIBILITY.md) · [0.31 roadmap](https://github.com/cowgoesmeow/privfloe/tree/v0.31.0-privfloe.1/floe-roadmap)
 
 Prioritize readable application code, predictable inference, TypeScript adoption and fast feedback. There is no 1.0 deadline. Keep framework work with the framework and native packaging with napi-rs. Use problems found in real projects to choose changes.
 
@@ -10,11 +10,11 @@ Use one temporary JJ workspace, one release bookmark and one draft PR to `dev` f
 
 Verify and independently review the integrated candidate locally. Wait for explicit approval before merging into `dev` and promoting `dev` to `main`. After publication and verification, remove the clean, inactive, fully merged release workspace. Keep `default` and `floe-docs`. See the [release checklist](../.claude/skills/floe-release/SKILL.md).
 
-## 0.31 — Correctness, TypeScript contracts and editor usability
+## 0.32 — Correctness and mixed-language application development
 
-Protect Result collection and pattern matching from accepted programs that violate their declared types. Make emitted TypeScript contracts and SDK checks agree, including nested types and default arguments.
+Reject incompatible range patterns, make TypeScript guards sound and check that packed libraries expose what their declarations promise. Exercise independent consumers without workspace links.
 
-Use lexical scope and project exports for suggestions, references and call signatures. Measure repeat builds, watch edits, workspace memory and generated JavaScript against 0.30 before optimizing. Preserve output ownership and cache invalidation.
+Use checkout and account confirmation flows to test optional and asynchronous code. Measure first builds, watch invalidation, diagnostics and editor memory against 0.31. Preserve unsaved edits and project-specific compiler settings.
 
 ### Future 1.0 release decision
 
@@ -29,7 +29,9 @@ Use lexical scope and project exports for suggestions, references and call signa
 | Median workload | Stretch target |
 |---|---:|
 | First 1,000-file build | < 250 ms |
-| Repeat 1,000-file build | < 22 ms |
+| Repeat 1,000-file build | < 20 ms |
+| 64 open buffers, peak RSS | < 400 MiB |
+| Worst dependency edit | < 60 ms |
 | Shared dependency watch edit | < 100 ms |
 | Warm 50-file check | < 4 ms |
 | Editor burst peak RSS | < 50 MiB |

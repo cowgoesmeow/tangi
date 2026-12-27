@@ -73,8 +73,8 @@ impl Checker {
         };
 
         match &pattern.kind {
-            PatternKind::Wildcard | PatternKind::Range { .. } => {}
-            PatternKind::Literal(lit) => {
+            PatternKind::Wildcard => {}
+            PatternKind::Literal(lit) | PatternKind::Range { start: lit, .. } => {
                 if !matches!(subject_ty, Type::Unknown | Type::Foreign { .. }) {
                     let compatible = match lit {
                         LiteralPattern::Bool(_) => matches!(subject_ty, Type::Bool),
@@ -90,8 +90,13 @@ impl Checker {
                             LiteralPattern::Number(_) => "number",
                             LiteralPattern::String(_) => "string",
                         };
+                        let kind = if matches!(pattern.kind, PatternKind::Range { .. }) {
+                            "range"
+                        } else {
+                            "literal"
+                        };
                         self.emit_error_with_help(
-                            format!("{lit_desc} literal pattern used on type `{subject_ty}`",),
+                            format!("{lit_desc} {kind} pattern used on type `{subject_ty}`"),
                             pattern.span,
                             ErrorCode::LiteralPatternMismatch,
                             format!("expected `{subject_ty}`, found {lit_desc}"),

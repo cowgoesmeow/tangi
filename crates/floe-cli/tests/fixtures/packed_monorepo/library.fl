@@ -1,0 +1,15 @@
+import trusted { decorate, increment } from "@qualification/sdk"
+
+export fn greeting(name: string) {
+    decorate(name)
+}
+
+export fn next(value: number) {
+    increment(value)
+}
+
+export type Status = Ready { value: string } | Missing
+
+export fn currentStatus(): Status {
+    Ready(value: "packed")
+}

@@ -37,4 +37,5 @@ report=$("$FLOE_EDITOR_BINARY" doctor --editors)
 echo 'clean doctor probe: OK'
 FLOE_PROOF_CLI=$(realpath "$FLOE_EDITOR_BINARY") nvim --headless -u NONE -i NONE -l scripts/verify-editor-commands.lua
 FLOE_PROOF_CLI=$(realpath "$FLOE_EDITOR_BINARY") nvim --headless -u NONE -i NONE -l scripts/verify-editor-tasks.lua
+nvim --headless -u NONE -i NONE -l editors/neovim/tests/tasks.lua
 FLOE_BIN="$FLOE_EDITOR_BINARY" bash scripts/verify-installed-neovim.sh

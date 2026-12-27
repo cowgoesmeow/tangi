@@ -1,0 +1,198 @@
+import { mock } from 'bun:test';
+import assert from 'node:assert/strict';
+import type { ExtensionContext, TextDocument, CancellationToken } from 'vscode';
+import type { Middleware } from 'vscode-languageclient/node';
+import { setImmediate } from 'node:timers/promises';
+class Uri {
+  scheme = 'file';
+  constructor(public fsPath: string) {}
+  toString() { return this.fsPath; }
+  static file(path: string) { return new Uri(path); }
+  static parse(path: string) { return new Uri(path); }
+}
+const uri = Uri.file;
+const folders = ['a', 'b'].map(name => ({ name, uri: uri(`/projects/${name}`) }));
+const documents = folders.map(folder => ({ uri: uri(`${folder.uri.fsPath}/main.fl`), languageId: 'floe', version: 1, isDirty: false, isUntitled: false }));
+const handlers = new Map<string, () => Promise<void>>();
+type Callback = (...args: unknown[]) => unknown;
+const listeners: Record<string, Callback> = {};
+const listen = (name: string) => (callback: Callback) => { listeners[name] = callback; return { dispose() {} }; };
+type Client = { id: string; disposed: boolean; server: { command: string }; options: { middleware: Middleware } };
+const clients: Client[] = [], watches: { disposed: boolean }[] = [], notices: string[] = [], outputs: string[] = [], published: unknown[][] = [];
+const pending: ((error: Error | null, stdout: string, stderr: string) => void)[] = [];
+let startGate: { root: string; promise: Promise<void> } | undefined;
+const discoveries: { cwd: string; version: string; useMise: boolean }[] = [];
+const status = { tooltip: '', show() {}, hide() {}, dispose() {} };
+const window = {
+  activeTextEditor: { document: documents[0] }, createStatusBarItem: () => status,
+  onDidChangeActiveTextEditor: listen('editor'),
+  createOutputChannel: () => ({ dispose() {}, clear() {}, appendLine() {}, append: (value: string) => outputs.push(value), show() {} }),
+  showInformationMessage: async (message: string) => { notices.push(message); },
+  showErrorMessage: async (message: string) => { throw new Error(message); },
+  showWarningMessage: async () => {},
+};
+const workspace = {
+  isTrusted: true, workspaceFolders: folders, textDocuments: documents,
+  getWorkspaceFolder: (value: { fsPath: string }) => workspace.workspaceFolders
+    .filter(folder => value.fsPath === folder.uri.fsPath || value.fsPath.startsWith(folder.uri.fsPath + '/'))
+    .sort((a, b) => b.uri.fsPath.length - a.uri.fsPath.length)[0],
+  getConfiguration: (_section: string, scope?: Uri) => ({
+    get: <T>(key: string, fallback: T) => {
+      if (scope?.fsPath === '/projects/b' && key === 'compiler.version') return '0.32.0-privfloe.2';
+      if (scope?.fsPath === '/projects/b' && key === 'compiler.useMise') return false;
+      return fallback;
+    },
+  }),
+  createFileSystemWatcher: () => { const watcher = { disposed: false, dispose() { this.disposed = true; } }; watches.push(watcher); return watcher; },
+  onDidGrantWorkspaceTrust: listen('trust'), onDidChangeWorkspaceFolders: listen('folders'),
+  onDidChangeConfiguration: listen('config'), onDidChangeTextDocument: listen('change'), onDidCloseTextDocument: listen('close'),
+};
+mock.module('vscode', () => ({
+  window, workspace, commands: { registerCommand: (id: string, callback: () => Promise<void>) => { handlers.set(id, callback); return { dispose() {} }; }, executeCommand: async () => {} },
+  StatusBarAlignment: { Left: 0 }, Uri,
+  RelativePattern: class { constructor(public folder: unknown, public pattern: string) {} },
+  languages: { createDiagnosticCollection: () => ({ dispose() {}, clear() {}, set: (...args: unknown[]) => published.push(args) }) },
+}));
+mock.module('vscode-languageclient/node', () => ({ State: { Running: 2, Starting: 1 }, LanguageClient: class {
+  disposed = false; callback = (_event: { newState: number }) => {};
+  constructor(public id: string, _name: string, public server: { command: string }, public options: { middleware: Middleware }) { clients.push(this); }
+  onDidChangeState(callback: (event: { newState: number }) => void) { this.callback = callback; }
+  getFeature(method: string) {
+    assert.equal(method, 'textDocument/formatting');
+    return { getProvider: () => ({ provideDocumentFormattingEdits: () => [this.server.command] }) };
+  }
+  async start() {
+    if (startGate && this.server.command === startGate.root + '/floe') await startGate.promise;
+    this.callback({ newState: 2 });
+  }
+  async dispose() { this.disposed = true; }
+} }));
+mock.module('../src/discovery', () => ({ discover: async (options: { cwd: string; version: string; useMise: boolean }) => {
+  discoveries.push(options);
+  return { path: `${options.cwd}/floe`, version: options.version, source: 'Project' };
+} }));
+mock.module('../src/install', () => ({
+  bundledVersion: '0.32.0', cachedCompiler: async () => undefined,
+  installCompiler: () => assert.fail('project compiler should not require installation'),
+}));
+mock.module('../src/tasks', () => ({
+  projectRoot: async (file: string) => file.slice(0, file.lastIndexOf('/')),
+  contains: (root: string, file: string) => file.startsWith(root + '/'),
+  diagnostics: () => [], nearestTest: () => undefined,
+  run: () => {
+    const { promise, resolve, reject } = Promise.withResolvers<{ stdout: string; stderr: string }>();
+    pending.push((error, stdout, stderr) => {
+      if (error) reject(error);
+      else resolve({ stdout, stderr });
+    });
+    return promise;
+  },
+}));
+// Load after installing editor/process mocks; a static import binds real APIs.
+const { activate, deactivate } = await import('../src/extension');
+// The extension context is intentionally limited to the APIs exercised here.
+const context = { globalStorageUri: uri('/storage'), subscriptions: [] } as unknown as ExtensionContext;
+await activate(context);
+assert.equal(clients.length, 1);
+window.activeTextEditor = { document: documents[1] };
+listeners.editor(window.activeTextEditor);
+await handlers.get('floe.compilerInfo')!();
+assert.equal(clients.length, 2);
+assert(discoveries.some(options => options.cwd === '/projects/b' &&
+  options.version === '0.32.0-privfloe.2' && !options.useMise));
+assert.equal(clients[0].disposed, false);
+assert.equal(clients[0].server.command, '/projects/a/floe');
+assert.equal(clients[1].server.command, '/projects/b/floe');
+assert.notEqual(clients[0].id, clients[1].id);
+window.activeTextEditor = { document: documents[0] };
+listeners.editor(window.activeTextEditor);
+assert.match(status.tooltip, /projects\/a\/floe/);
+await handlers.get('floe.restartServer')!();
+assert.equal(clients[0].disposed, true);
+assert.equal(clients[1].disposed, false);
+const first = handlers.get('floe.check')!();
+await setImmediate();
+const second = handlers.get('floe.build')!();
+await setImmediate();
+pending[1](null, 'new result', '');
+await second;
+pending[0](null, 'old result', '');
+await first;
+assert.deepEqual(outputs, ['new result']);
+assert.equal(notices.filter(message => message === 'Floe check passed.').length, 0);
+const edited = handlers.get('floe.test')!();
+await setImmediate();
+documents[0].version++;
+listeners.change({ document: documents[0] });
+pending[2](null, 'edited result', '');
+await edited;
+assert.deepEqual(outputs, ['new result']);
+const unrelated = handlers.get('floe.check')!();
+await setImmediate();
+documents[1].version++;
+listeners.change({ document: documents[1] });
+listeners.close(documents[1]);
+pending[3](null, 'unrelated changes preserved', '');
+await unrelated;
+assert.deepEqual(outputs, ['new result', 'unrelated changes preserved']);
+const closed = handlers.get('floe.check')!();
+await setImmediate();
+listeners.close(documents[0]);
+pending[4](null, 'closed input result', '');
+await closed;
+assert.deepEqual(outputs, ['new result', 'unrelated changes preserved']);
+
+const nested = { name: 'nested', uri: uri('/projects/a/nested') };
+const nestedDocument = { ...documents[0], uri: uri(nested.uri.fsPath + '/main.fl') };
+documents.push(nestedDocument);
+const ownerBefore = clients.at(-1)!;
+const token = {} as CancellationToken;
+const document = nestedDocument as unknown as TextDocument;
+let calls = 0;
+const opened = async () => { ++calls; };
+await ownerBefore.options.middleware.didOpen!(document, opened);
+assert.equal(calls, 1);
+const gate = Promise.withResolvers<void>();
+startGate = { root: nested.uri.fsPath, promise: gate.promise };
+workspace.workspaceFolders.push(nested);
+listeners.folders({ removed: [], added: [nested] });
+await setImmediate();
+const child = clients.find(client => client.server.command === nested.uri.fsPath + '/floe')!;
+assert(child, 'new nested owner did not start for an existing document');
+await ownerBefore.options.middleware.didOpen!(document, opened);
+assert.equal(calls, 1, 'parent synchronized a nested workspace document');
+await child.options.middleware.didOpen!(document, opened);
+assert.equal(calls, 2);
+await ownerBefore.options.middleware.provideHover!(document, {} as never, token, () => { ++calls; return undefined; });
+const formatted = await ownerBefore.options.middleware.provideDocumentFormattingEdits!(
+  document, {} as never, token, () => assert.fail('parent formatted the nested document'));
+assert.deepEqual(formatted, ['/projects/a/nested/floe']);
+ownerBefore.options.middleware.handleDiagnostics!(document.uri, [], () => { ++calls; });
+assert.equal(calls, 2, 'parent handled a nested language feature or diagnostics');
+await child.options.middleware.provideHover!(document, {} as never, token, () => { ++calls; return undefined; });
+const event = { uri: '/other/dependency.fl', type: 2 as const };
+const watch = child.options.middleware.workspace?.didChangeWatchedFile;
+if (watch) await watch(event, opened);
+else await opened();
+assert.equal(calls, 4);
+const external = { ...documents[0], uri: uri('/other/main.fl') };
+window.activeTextEditor = { document: external };
+listeners.editor(window.activeTextEditor);
+await handlers.get('floe.compilerInfo')!();
+const standalone = clients.find(client => client.id === 'floe:standalone');
+assert(standalone, 'external Floe document had no standalone client');
+await standalone.options.middleware.didOpen!(external as unknown as TextDocument, opened);
+await standalone.options.middleware.didOpen!(document, opened);
+assert.equal(calls, 5, 'standalone client should synchronize only the external document');
+workspace.workspaceFolders = workspace.workspaceFolders.filter(folder => folder !== nested);
+listeners.folders({ removed: [nested], added: [] });
+let stopped = false;
+const stopping = deactivate().then(() => { stopped = true; });
+await setImmediate();
+assert.equal(stopped, false, 'shutdown abandoned a removed client still starting');
+gate.resolve();
+await stopping;
+assert(child.disposed);
+assert(clients.every(client => client.disposed));
+assert(watches.every(watcher => watcher.disposed));
+assert.deepEqual(published, []);

@@ -80,7 +80,13 @@ local function verify()
   vim.cmd.FloeCheck()
   assert(#tasks == 0, 'CLI ignored unsaved project buffer')
   vim.cmd('silent write')
-  for _, command in ipairs({ 'Check', 'Build', 'Test' }) do vim.cmd('Floe' .. command) end
+  local function run_task(command)
+    api.nvim_set_current_buf(buf)
+    local count = #tasks
+    vim.cmd('Floe' .. command)
+    assert(vim.wait(1000, function() return #tasks == count + 1 end), command)
+  end
+  for _, command in ipairs({ 'Check', 'Build', 'Test' }) do run_task(command) end
   assert(#tasks == 3 and tasks[1][1][2] == 'check' and tasks[2][1][2] == 'build' and tasks[3][1][2] == 'test')
   assert(tasks[1][2].cwd == root and tasks[1][1][1] == '/custom/floe')
   vim.wait(100, function() return vim.fn.getqflist({ title = 0 }).title == 'Floe test' end)
@@ -117,12 +123,12 @@ local function verify()
     assert(#tasks == count, 'nearest launched a shortened NUL-containing name: ' .. escaped)
   end
   literal = '"selected \\u{1F680}"'
-  vim.cmd.FloeTestNearest()
+  run_task('TestNearest')
   assert(tasks[#tasks][1][4] == '--filter=selected 🚀' and tasks[#tasks][1][5] == '--exact',
     'nearest lost decoded Unicode or exact filtering')
   local unicode = tasks[#tasks][1]
   literal = '"--help"'
-  vim.cmd.FloeTestNearest()
+  run_task('TestNearest')
   local flag = tasks[#tasks][1]
   vim.treesitter.get_node, vim.treesitter.get_node_text = original_node, original_text
   vim.wait(100)

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.32.0-privfloe.1`
+
+- Numeric range patterns now reject nonnumeric subjects. The generated `isNone` guard also narrows `unknown` to `null | undefined`.
+- Set `floe.rootDir` alongside `source` and `outDir` to generate a sibling TypeScript tree with one build or watch command.
+- Check packed ESM values, nested wildcard conditions and independently packed linked dependencies with `floe doctor --package`.
+- VS Code isolates compilers by workspace folder. Neovim preserves compiler wrapper arguments. Both editors discard stale task results.
+- Reduce repeated import lookups, watch graph rebuilding and diagnostic position scans.
+
 ### Private fork release `0.31.0-privfloe.1`
 
 - Use an asynchronous `collect` result in a binding, match or return. Independent final checks contribute their errors in order. All checks must agree on one error type.

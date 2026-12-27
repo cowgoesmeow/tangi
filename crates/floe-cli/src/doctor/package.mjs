@@ -1,6 +1,7 @@
 // Executed inside a temporary consumer with the tarball extracted to package/.
 import * as fs from 'node:fs';
 import { createRequire, isBuiltin } from 'node:module';
+import { execFileSync } from 'node:child_process';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -22,17 +23,82 @@ function destination(name) {
 function install() {
   const library = destination(pkg.name);
   fs.renameSync('package', library);
-  const deps = { ...pkg.dependencies, ...pkg.peerDependencies, ...pkg.optionalDependencies };
-  for (const name of Object.keys(deps)) {
-    const target = destination(name);
-    const source = producer.resolve.paths(name)?.map(dir => join(dir, name))
-      .find(dir => fs.existsSync(join(dir, 'package.json')));
-    if (source) fs.symlinkSync(fs.realpathSync(source), target, 'junction');
-  }
+  installDependencies(pkg, root, library, new Set([fs.realpathSync(root)]));
   return library;
 }
 
-function publicEntries(library) {
+function installDependencies(manifest, sourceRoot, installedRoot, ancestors) {
+  const resolver = createRequire(join(sourceRoot, 'package.json'));
+  const deps = { ...manifest.dependencies, ...manifest.peerDependencies, ...manifest.optionalDependencies };
+  for (const [name, version] of Object.entries(deps)) {
+    // Validate names before using them as filesystem paths.
+    destination(name);
+    const source = resolver.resolve.paths(name)?.map(dir => join(dir, name))
+      .find(dir => fs.existsSync(join(dir, 'package.json')));
+    const local = /^(workspace:|file:|link:)/.test(version);
+    if (!source) {
+      if (local && !manifest.optionalDependencies?.[name]) {
+        throw new Error(`Missing linked workspace dependency ${name}`);
+      }
+      continue;
+    }
+    const real = fs.realpathSync(source);
+    const linked = local || !real.split(sep).includes('node_modules');
+    if (linked && ancestors.has(real)) continue; // Node resolves the installed ancestor.
+    const target = join(installedRoot, 'node_modules', name);
+    fs.mkdirSync(dirname(target), { recursive: true });
+    if (!linked) {
+      // Registry dependencies retain their installed dependency graph; never
+      // reinterpret a registry range as a same-named workspace package.
+      fs.symlinkSync(real, target, 'junction');
+      continue;
+    }
+    const staging = fs.mkdtempSync(resolve('dependency-pack-'));
+    try {
+      const archive = join(staging, 'dependency.tgz');
+      execFileSync('bun', ['pm', 'pack', '--ignore-scripts', '--quiet', '--filename', archive],
+        { cwd: real, stdio: 'pipe' });
+      execFileSync('tar', ['-xzf', archive, '-C', staging], { stdio: 'pipe' });
+      fs.renameSync(join(staging, 'package'), target);
+      const packed = JSON.parse(fs.readFileSync(join(target, 'package.json'), 'utf8'));
+      installDependencies(packed, real, target, new Set([...ancestors, real]));
+    } finally {
+      fs.rmSync(staging, { recursive: true, force: true });
+    }
+  }
+}
+
+function publicEntries(ts, library) {
+  // Unlike Node, TypeScript can try a later `types` condition when the
+  // selected runtime branch has no adjacent declarations.
+  function* typeFallbacks(value, inTypes = false) {
+    if (inTypes && typeof value === 'string') yield value;
+    if (!value || typeof value !== 'object') return;
+    for (const [condition, child] of Object.entries(value)) {
+      if (Array.isArray(value) || ['default', 'node', 'import', 'types'].includes(condition)) {
+        yield* typeFallbacks(child, inTypes || condition === 'types');
+      }
+    }
+  }
+  function targetFor(value, conditions) {
+    if (typeof value === 'string' || value === null) return value;
+    if (Array.isArray(value)) {
+      for (const candidate of value) {
+        const target = targetFor(candidate, conditions);
+        if (target !== undefined && target !== null) return target;
+      }
+      return null;
+    }
+    if (!value || typeof value !== 'object') return undefined;
+    // Export conditions are ordered. A selected branch shadows later defaults,
+    // independently for Node's runtime and TypeScript's declaration resolver.
+    for (const [condition, candidate] of Object.entries(value)) {
+      if (condition !== 'default' && !conditions.has(condition)) continue;
+      const target = targetFor(candidate, conditions);
+      if (target !== undefined) return target;
+    }
+    return undefined;
+  }
   const map = pkg.exports;
   const keys = map && typeof map === 'object' && Object.keys(map).some(k => k.startsWith('.'))
     ? Object.keys(map).filter(k => map[k] !== null) : ['.'];
@@ -46,15 +112,20 @@ function publicEntries(library) {
     }
     // Expand against the archive, not the workspace. Node resolves the final
     // condition and any more specific exclusions for each concrete specifier.
-    files ??= fs.readdirSync(library, { recursive: true }).map(f => './' + f.split(sep).join('/'));
-    const targets = typeof map[key] === 'string' ? [map[key]]
-      : [map[key].import ?? map[key].default, map[key].types].filter(Boolean);
-    if (!map[key].types && typeof targets[0] === 'string') {
-      // NodeNext also resolves adjacent declarations for bare JS targets.
-      const declaration = targets[0].replace(/\.([cm]?)js$/, '.d.$1ts');
-      if (declaration !== targets[0]) targets.push(declaration);
-    }
+    files ??= fs.readdirSync(library, { recursive: true })
+      .filter(f => !f.split(sep).includes('node_modules')
+        && fs.statSync(join(library, f)).isFile())
+      .map(f => './' + f.split(sep).join('/'));
     const candidates = new Set();
+    const targets = [
+      targetFor(map[key], new Set(['node', 'import'])),
+      targetFor(map[key], new Set(['node', 'import', 'types'])),
+    ].filter(target => typeof target === 'string');
+    // Include adjacent declarations even when no explicit types branch exists.
+    for (const target of [...targets]) {
+      const declaration = target.replace(/\.([cm]?)js$/, '.d.$1ts');
+      if (declaration !== target) targets.push(declaration);
+    }
     for (const target of targets) {
       if (typeof target !== 'string' || target.split('*').length !== 2) {
         throw new Error(`Cannot enumerate export pattern ${key}; use a single * per target`);
@@ -64,6 +135,20 @@ function publicEntries(library) {
         if (file.startsWith(prefix) && file.endsWith(suffix)) {
           candidates.add(file.slice(prefix.length, file.length - suffix.length));
         }
+      }
+    }
+    for (const target of typeFallbacks(map[key])) {
+      if (typeof target !== 'string' || target.split('*').length !== 2) continue;
+      const [prefix, suffix] = target.split('*');
+      for (const file of files) {
+        if (!file.startsWith(prefix) || !file.endsWith(suffix)) continue;
+        const part = file.slice(prefix.length, file.length - suffix.length);
+        if (candidates.has(part)) continue;
+        const name = pkg.name + key.slice(1).replace('*', () => part);
+        const { resolvedModule } = ts.resolveModuleName(name, resolve('consumer.mts'),
+          { moduleResolution: ts.ModuleResolutionKind.NodeNext }, ts.sys,
+          undefined, undefined, ts.ModuleKind.ESNext);
+        if (resolvedModule?.resolvedFileName === resolve(library, file)) candidates.add(part);
       }
     }
     let matched = false;
@@ -128,6 +213,107 @@ function checkTypes(ts, entries) {
   }));
 }
 
+// Inspect module symbols rather than importing application code. TypeScript's
+// checker follows aliases and star exports, including renamed/default exports.
+function checkValues(ts, entries) {
+  const options = { allowJs: true, noEmit: true, module: ts.ModuleKind.NodeNext,
+    moduleResolution: ts.ModuleResolutionKind.NodeNext, target: ts.ScriptTarget.ES2022,
+    types: [] };
+  const runtimeFiles = entries.map(entry => fileURLToPath(import.meta.resolve(entry)));
+  const host = ts.createCompilerHost(options);
+  // Give the checker real builtin export names so aliases survive through
+  // multiple barrels. Do not load any application or dependency module.
+  const builtins = new Map();
+  const readSource = host.getSourceFile;
+  host.getSourceFile = (file, ...args) => builtins.get(file) ?? readSource(file, ...args);
+  host.resolveModuleNames = (names, containingFile) => names.map(name => {
+    if (isBuiltin(name)) {
+      const file = resolve(`builtin-${encodeURIComponent(name)}.d.mts`);
+      if (!builtins.has(file)) {
+        const bindings = Object.keys(producer(name)).filter(key => key !== 'default')
+          .map(key => `export { binding as ${JSON.stringify(key)} };`).join('\n');
+        builtins.set(file, ts.createSourceFile(file,
+          `declare const binding: unknown; export default binding;\n${bindings}`, options.target, true));
+      }
+      return { resolvedFileName: file, extension: ts.Extension.Dmts };
+    }
+    try {
+      const file = fileURLToPath(import.meta.resolve(name, pathToFileURL(containingFile).href));
+      const extension = file.endsWith('.mjs') ? ts.Extension.Mjs
+        : file.endsWith('.cjs') ? ts.Extension.Cjs : ts.Extension.Js;
+      return { resolvedFileName: file, extension };
+    } catch {
+      return undefined; // checkRuntime reports missing modules before this check.
+    }
+  });
+  const runtime = ts.createProgram(runtimeFiles, options, host);
+  const declarations = ts.createProgram([resolve('consumer.mts')], options);
+  const runtimeChecker = runtime.getTypeChecker();
+  const typeChecker = declarations.getTypeChecker();
+  const consumer = declarations.getSourceFile(resolve('consumer.mts'));
+  function isEsm(file) {
+    if (file.endsWith('.mjs')) return true;
+    if (file.endsWith('.cjs')) return false;
+    for (let dir = dirname(file); ; dir = dirname(dir)) {
+      const manifest = join(dir, 'package.json');
+      if (fs.existsSync(manifest)) return JSON.parse(fs.readFileSync(manifest, 'utf8')).type === 'module';
+      if (dirname(dir) === dir) return false;
+    }
+  }
+  function values(checker, module, visiting = new Set()) {
+    if (visiting.has(module)) return [];
+    visiting = new Set([...visiting, module]);
+    const sources = new Set(module.declarations?.filter(ts.isSourceFile));
+    const explicit = new Set();
+    const stars = new Set();
+    for (const source of sources) {
+      for (const statement of source.statements) {
+        if (!ts.isExportDeclaration(statement) || statement.isTypeOnly) continue;
+        if (statement.exportClause) {
+          if (ts.isNamedExports(statement.exportClause)) {
+            for (const element of statement.exportClause.elements) {
+              if (!element.isTypeOnly) explicit.add(element.name.text);
+            }
+          } else {
+            explicit.add(statement.exportClause.name.text);
+          }
+        } else if (statement.moduleSpecifier) {
+          const target = checker.getSymbolAtLocation(statement.moduleSpecifier);
+          if (target) {
+            for (const name of values(checker, target, visiting)) {
+              if (name !== 'default') stars.add(name);
+            }
+          }
+        }
+      }
+    }
+    return checker.getExportsOfModule(module).filter(symbol => {
+      const name = symbol.name;
+      if (symbol.declarations?.some(declaration => declaration.isTypeOnly
+          || declaration.parent?.isTypeOnly || declaration.parent?.parent?.isTypeOnly)) return false;
+      const local = symbol.declarations?.some(declaration => sources.has(declaration.getSourceFile()));
+      if (!local && !explicit.has(name) && !stars.has(name)) return false;
+      if (symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+      // An unresolved re-export alias retains its public name, but has no
+      // value declaration. Counting that name would accept a broken ESM module.
+      return !!(symbol.flags & ts.SymbolFlags.Value) && !!symbol.declarations?.length;
+    }).map(symbol => symbol.name);
+  }
+  for (let i = 0; i < entries.length; i++) {
+    // CJS named exports depend on Node's heuristic lexer and dynamic assignments;
+    // absence of an inferred symbol is not evidence that a CJS value is missing.
+    if (!isEsm(runtimeFiles[i])) continue;
+    const source = runtime.getSourceFile(runtimeFiles[i]);
+    const actualSymbol = source && runtimeChecker.getSymbolAtLocation(source);
+    const declaredSymbol = typeChecker.getSymbolAtLocation(consumer.statements[i].moduleSpecifier);
+    if (!declaredSymbol) continue; // Resolution errors are reported by checkTypes.
+    const actual = new Set(actualSymbol ? values(runtimeChecker, actualSymbol) : []);
+    for (const name of values(typeChecker, declaredSymbol)) {
+      if (!actual.has(name)) throw new Error(`Missing runtime export ${name} in ${entries[i]}`);
+    }
+  }
+}
+
 try {
   const ts = producer('typescript');
   const library = install();
@@ -140,9 +326,10 @@ try {
   } else if (helpers && import.meta.resolve(`${pkg.name}/helpers`).endsWith('/floe-helpers.js')) {
     throw new Error('Stale ./helpers export: floe.emitHelpers is disabled');
   }
-  const entries = publicEntries(library);
+  const entries = publicEntries(ts, library);
   checkRuntime(ts, library, entries);
   checkTypes(ts, entries);
+  checkValues(ts, entries);
   console.log(`Doctor: Node and strict TypeScript resolved ${entries.join(', ')}`);
 } catch (error) {
   console.error(error.message);

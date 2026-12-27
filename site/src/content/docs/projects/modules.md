@@ -30,6 +30,19 @@ After [setting up package imports](/start/#package-imports), run `bun run build`
 
 `floe build src/ --emit ts --out-dir .floe` mirrors the source path under `.floe/`. Look for `.floe/src/ice.ts`, the `.d.fl.ts` declaration and a source map. JSX produces `.tsx`. Ignore `.floe/` in version control and rebuild after changing a source. This output supports source-based tools such as Vite. `.floe/` also holds compiler caches. Neither belongs in your deployment.
 
+### Generate a sibling tree for TypeScript
+
+If your package already builds TypeScript, you can replace a script that lists individual Floe files, captures stdout and rewrites paths. Put this in `package.json`:
+
+```json
+{
+  "floe": { "source": "src/floe", "rootDir": "src/floe", "outDir": "src/generated" },
+  "scripts": { "generate": "floe build" }
+}
+```
+
+Run `bun run generate` before your TypeScript build, or `floe watch` during development. From `src/index.ts`, import `./generated/orders` for `src/floe/orders.fl`. The compiler preserves subdirectories, writes declarations and source maps, and removes its obsolete outputs on rebuild. Keep the output manifest and ignore `src/generated/` in version control. Start with an empty directory when replacing an older generator. `--root-dir` overrides `floe.rootDir` without changing the input selection.
+
 ## Deployable ESM
 
 In the starter or after [setting up package imports](/start/#package-imports), build JavaScript, declarations and source maps. Run the module without a TypeScript loader:
