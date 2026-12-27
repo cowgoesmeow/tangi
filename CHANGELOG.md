@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `1.0.0-privfloe.1` (RC1)
+
+This is a release candidate, not the stable 1.0 release. Keep the 0.27 compiler, manifest, lockfile and previous application artifact together for rollback.
+
 ### Private fork release `0.27.0-privfloe.2`
 
 Qualified pipe completions now respect Floe modules in TypeScript projects. Rebuild 2 pins the final compiler archives in the VSIX; rebuild 1 did not ship public assets.
