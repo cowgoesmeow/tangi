@@ -136,3 +136,21 @@ fn declaration_values_must_exist_without_evaluating_esm() {
     fs::write(root.join("lib/index.js"), "export { n } from './n.js';").unwrap();
     verify(root, false, "Missing runtime export default");
 }
+
+#[test]
+fn nested_conditional_patterns_respect_private_exclusions() {
+    let tmp = library();
+    let root = tmp.path();
+    let path = root.join("package.json");
+    let mut pkg: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    pkg["exports"]["./parts/*"] = json!({
+        "node": {"import": {"types": "./lib/*.d.ts", "default": "./lib/*.js"}},
+        "default": "./lib/*.js"
+    });
+    pkg["exports"]["./parts/private"] = serde_json::Value::Null;
+    fs::write(path, pkg.to_string()).unwrap();
+    fs::write(root.join("lib/private.d.ts"), "export declare const secret: number;").unwrap();
+    verify(root, true, "@fixture/example/parts/n");
+    fs::write(root.join("lib/absent.d.ts"), "export {};").unwrap();
+    verify(root, false, "example/parts/absent");
+}

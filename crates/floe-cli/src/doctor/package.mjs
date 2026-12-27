@@ -33,6 +33,16 @@ function install() {
 }
 
 function publicEntries(library) {
+  function targetsFor(value) {
+    if (typeof value === 'string') return [value];
+    if (!value || typeof value !== 'object') return [];
+    if (Array.isArray(value)) return value.flatMap(targetsFor);
+    // Both Node and TypeScript may select nested conditions. Inactive browser
+    // and require-only branches must not introduce phantom consumer entries.
+    return Object.entries(value)
+      .filter(([condition]) => ['node', 'import', 'default', 'types'].includes(condition))
+      .flatMap(([, target]) => targetsFor(target));
+  }
   const map = pkg.exports;
   const keys = map && typeof map === 'object' && Object.keys(map).some(k => k.startsWith('.'))
     ? Object.keys(map).filter(k => map[k] !== null) : ['.'];
@@ -47,14 +57,13 @@ function publicEntries(library) {
     // Expand against the archive, not the workspace. Node resolves the final
     // condition and any more specific exclusions for each concrete specifier.
     files ??= fs.readdirSync(library, { recursive: true }).map(f => './' + f.split(sep).join('/'));
-    const targets = typeof map[key] === 'string' ? [map[key]]
-      : [map[key].import ?? map[key].default, map[key].types].filter(Boolean);
-    if (!map[key].types && typeof targets[0] === 'string') {
-      // NodeNext also resolves adjacent declarations for bare JS targets.
-      const declaration = targets[0].replace(/\.([cm]?)js$/, '.d.$1ts');
-      if (declaration !== targets[0]) targets.push(declaration);
-    }
     const candidates = new Set();
+    const targets = targetsFor(map[key]);
+    // Include adjacent declarations even when no explicit types branch exists.
+    for (const target of [...targets]) {
+      const declaration = target.replace(/\.([cm]?)js$/, '.d.$1ts');
+      if (declaration !== target) targets.push(declaration);
+    }
     for (const target of targets) {
       if (typeof target !== 'string' || target.split('*').length !== 2) {
         throw new Error(`Cannot enumerate export pattern ${key}; use a single * per target`);
