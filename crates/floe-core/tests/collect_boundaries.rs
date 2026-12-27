@@ -11,6 +11,14 @@ fn run(source: &str, driver: &str) {
     insta::assert_snapshot!(std::thread::current().name().expect("test name"), emitted.code);
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("collect.ts");
+    let strict = dir.path().join("strict.ts");
+    std::fs::write(&strict, &emitted.code).unwrap();
+    let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../node_modules/typescript/bin/tsc");
+    let checked = Command::new("bun").arg(tsc)
+        .args(["--strict", "--noEmit", "--skipLibCheck", "--target", "ES2022", "--module", "ESNext"])
+        .arg(strict).output().expect("TypeScript required");
+    assert!(checked.status.success(), "{}{}\n{}", String::from_utf8_lossy(&checked.stdout), String::from_utf8_lossy(&checked.stderr), emitted.code);
     std::fs::write(&path, format!("{}\n{driver}", emitted.code)).unwrap();
     let result = Command::new("bun").arg(path).output().expect("Bun required");
     assert!(result.status.success(), "{}\n{}", String::from_utf8_lossy(&result.stderr), emitted.code);
@@ -183,5 +191,127 @@ for (const fn of [synchronous, asynchronous, spread]) for (const ok of [true, fa
   if (!result.ok || calls !== 1 || result.value.value.ok !== ok ||
       (ok ? result.value.value.value !== 7 : result.value.value.error.join() !== 'bad')) throw Error('named constructor await');
 }
+"#);
+}
+
+#[test]
+fn collect_guards_selected_paths_and_intermediate_effects() {
+    run(r#"
+export fn synchronous(flag: boolean, next: () -> Result<string, string>, transform: (string) -> string, validate: (string) -> Result<number, string>, independent: () -> Result<number, string>) {
+    collect {
+        const x = next()?
+        const alias = transform(x)
+        const y = independent()?
+        if flag { validate(alias)? } else { independent()? }
+    }
+}
+export async fn asynchronous(flag: boolean, next: () -> Promise<Result<string, string>>, transform: (string) -> Promise<string>, validate: (string) -> Promise<Result<number, string>>, independent: () -> Promise<Result<number, string>>) {
+    collect {
+        const x = (next() |> Promise.await)?
+        const alias = transform(x) |> Promise.await
+        const y = (independent() |> Promise.await)?
+        if flag { (validate(alias) |> Promise.await)? } else { (independent() |> Promise.await)? }
+    }
+}
+export fn closure(next: () -> Result<string, string>, transform: (string) -> number) {
+    collect {
+        const x = next()?
+        const thunk = () => transform(x)
+        thunk
+    }
+}
+export async fn asyncClosure(next: () -> Promise<Result<string, string>>, transform: (string) -> number) {
+    collect {
+        const x = (next() |> Promise.await)?
+        const thunk = () => transform(x)
+        thunk
+    }
+}
+export fn namedClosure(next: () -> Result<string, string>, transform: (string) -> number) {
+    collect {
+        const x = next()?
+        fn thunk(): number { transform(x) }
+        thunk
+    }
+}
+export fn nested(next: () -> Result<string, string>, validate: (string) -> Result<number, string>, independent: () -> Result<number, string>) {
+    collect {
+        const x = next()?
+        const inner = collect { validate(x)? }
+        independent()?
+    }
+}
+"#, r#"
+for (const fn of [synchronous, asynchronous]) {
+  for (const flag of [true, false]) for (const ok of [true, false]) {
+    const calls = [];
+    const result = await fn(flag,
+      () => { calls.push('next'); return ok ? {ok:true,value:'valid'} : {ok:false,error:'next'}; },
+      x => { if (x !== 'valid') throw Error('transform invalid value'); calls.push('transform'); return x; },
+      x => { if (x !== 'valid') throw Error('validate invalid value'); calls.push('validate'); return {ok:false,error:'validate'}; },
+      () => { calls.push('independent'); return {ok:false,error:'independent'}; });
+    const expectedCalls = ['next', ...(ok ? ['transform'] : []), 'independent', ...(flag ? (ok ? ['validate'] : []) : ['independent'])];
+    const errors = [...(!ok ? ['next'] : []), 'independent', ...(flag ? (ok ? ['validate'] : []) : ['independent'])];
+    if (result.ok || result.error.join() !== errors.join() || calls.join() !== expectedCalls.join()) throw Error('path-sensitive effects');
+  }
+  const thrown = new Error('user exception');
+  let caught;
+  try { await fn(true, () => ({ok:true,value:'valid'}), () => { throw thrown; }, () => ({ok:true,value:1}), () => ({ok:true,value:1})); } catch (error) { caught = error; }
+  if (caught !== thrown) throw Error('user exception swallowed');
+}
+for (const fn of [closure, asyncClosure, namedClosure]) {
+  let effects = 0;
+  const failed = await fn(() => ({ok:false,error:'next'}), () => { effects++; throw Error('closure escaped'); });
+  const passed = await fn(() => ({ok:true,value:'valid'}), x => { effects++; return x.length; });
+  if (failed.ok || effects !== 0 || !passed.ok || passed.value() !== 5 || effects !== 1) throw Error('closure validity');
+}
+let calls = 0;
+const nestedResult = nested(() => ({ok:false,error:'next'}), () => { throw Error('nested invalid dependency'); }, () => { calls++; return {ok:false,error:'independent'}; });
+if (nestedResult.ok || nestedResult.error.join() !== 'next,independent' || calls !== 1) throw Error('nested sentinel scope');
+"#);
+}
+
+#[test]
+fn collect_capture_checks_follow_lexical_bindings() {
+    run(r#"
+export fn synchronous(next: () -> Result<string, string>, transform: (string) -> number, independent: () -> Result<number, string>) {
+    collect {
+        const x = next()?
+        fn thunk(): number { transform(x) }
+        const alias = thunk()
+        independent()?
+    }
+}
+export async fn asynchronous(next: () -> Promise<Result<string, string>>, transform: (string) -> number, independent: () -> Promise<Result<number, string>>) {
+    collect {
+        const x = (next() |> Promise.await)?
+        fn thunk(): number { transform(x) }
+        const alias = thunk()
+        (independent() |> Promise.await)?
+    }
+}
+export fn shadow(next: () -> Result<string, string>, validate: (string) -> Result<number, string>) {
+    collect {
+        const x = next()?
+        const apply = (x: string) => validate(x)
+        apply("independent")?
+    }
+}
+"#, r#"
+for (const fn of [synchronous, asynchronous]) for (const ok of [true, false]) {
+  const calls = [];
+  const result = await fn(
+    () => ok ? {ok:true,value:'valid'} : {ok:false,error:'next'},
+    x => { if (x !== 'valid') throw Error('named closure invalid read'); calls.push('transform'); return 1; },
+    () => { calls.push('independent'); return {ok:false,error:'independent'}; });
+  if (result.ok || result.error.join() !== (ok ? 'independent' : 'next,independent') ||
+      calls.join() !== (ok ? 'transform,independent' : 'independent')) throw Error('named closure capture');
+}
+let calls = 0;
+const result = shadow(() => ({ok:false,error:'next'}), x => {
+  if (x !== 'independent') throw Error('shadowed parameter');
+  calls++; return {ok:false,error:'independent'};
+});
+if (result.ok || result.error.join() !== 'next,independent' || calls !== 1) throw Error('lexical dependency');
 "#);
 }
