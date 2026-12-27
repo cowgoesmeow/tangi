@@ -375,8 +375,14 @@ impl Checker {
                 last_type
             }),
             ExprKind::Grouped(inner) | ExprKind::Spread(inner) => self.check_expr(inner),
-            ExprKind::Array(elements) => self.check_array(elements),
-            ExprKind::Tuple(elements) => {
+            ExprKind::Array(elements)
+                if !matches!(&self.ctx.expected_type, Some(Type::Tuple(types)) if types.len() == elements.len()) =>
+            {
+                self.check_array(elements)
+            }
+            // A literal at a fixed tuple boundary has checked positions and
+            // length. Ordinary arrays (including bindings) remain arrays.
+            ExprKind::Array(elements) | ExprKind::Tuple(elements) => {
                 let expected = self.ctx.expected_type.clone();
                 let types = elements
                     .iter()
@@ -1951,6 +1957,13 @@ impl Checker {
                                     previous + 1, location.line, location.column
                                 ))
                             });
+                            let help = if matches!(&resolved_param, Type::Tuple(_))
+                                && matches!(arg_ty.deep_resolved(), Type::Array(_))
+                            {
+                                "use a tuple literal such as `(first, second)` instead of an array; fixed tuple parameters require exactly their declared number of elements"
+                            } else {
+                                "pass a value of the parameter's expected type"
+                            };
                             self.emit_error_with_help(
                                 format!("argument {} to `{callee_name}`: {}", i + 1, msg),
                                 i.checked_sub(param_offset)
@@ -1960,9 +1973,7 @@ impl Checker {
                                     }),
                                 ErrorCode::TypeMismatch,
                                 label,
-                                origin
-                                    .as_deref()
-                                    .unwrap_or("pass a value of the parameter's expected type"),
+                                origin.as_deref().unwrap_or(help),
                             );
                         }
                     }
