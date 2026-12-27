@@ -26,13 +26,11 @@ try {
   mkdirSync(join(work, "profile/User"), { recursive: true });
   writeFileSync(join(work, "driver/package.json"), JSON.stringify({ name: "floe-smoke-driver", publisher: "local", version: "1.0.0", engines: { vscode: "^1.85.0" } }));
   copyFileSync(join(repo, "scripts/vsix-smoke.cjs"), join(work, "driver/smoke.cjs"));
-  const match = /^(\d+)\.(\d+)\.(\d+)-privfloe\.(\d+)$/.exec(release)!;
-  // Exercise an actual lower installed version before upgrading the same profile.
-  const old = `${match[1]}.${Number(match[2]) - 1}.${match[3]}-privfloe.${match[4]}`;
+  // The previous published minor cannot be inferred across a major boundary.
   const previous = process.env.PREVIOUS_VSIX ?? join(work, "previous.vsix");
-  const previousRelease = process.env.PREVIOUS_RELEASE ?? old;
+  const previousRelease = process.env.PREVIOUS_RELEASE ?? "0.27.0-privfloe.2";
   assertEditorUpgrade(previousRelease, release);
-  if (!process.env.PREVIOUS_VSIX) await packVsix(previous, old);
+  if (!process.env.PREVIOUS_VSIX) await packVsix(previous, previousRelease);
   verifyVsix(previous, previousRelease);
   for (const [file, version] of [[previous, previousRelease], [artifact, release]]) {
     writeFileSync(join(work, "profile/User/settings.json"), JSON.stringify({ ...(version === release ? { "floe.serverPath": floe } : {}), "extensions.autoUpdate": false, "extensions.autoCheckUpdates": false, "update.mode": "none", "telemetry.telemetryLevel": "off", "security.workspace.trust.enabled": false }));
