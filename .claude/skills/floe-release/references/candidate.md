@@ -1,9 +1,10 @@
 # Preparing a candidate
 
-1. Fetch `main` and `dev` with `jj git fetch --remote origin -b main -b dev`. Compare them with the latest private release. Check open issues against shipped changes before planning. Refresh `floe-roadmap/README.md` and `TASKS.md`; link the previous tag rather than carrying completed tasks forward. Preserve comparable measurements in `BASELINE.md`.
-2. Start `release/privfloe-X.Y.Z` from `dev` in an isolated JJ workspace. Open a draft PR to `dev` in `cowgoesmeow/privfloe`. Use `X.Y.Z-privfloe.N` consistently across Cargo, package manifests, locks and release notes.
-3. Give each task a workspace and bookmark from the current release head. Confirm `pwd`, `jj status` and the parent before editing. Target the release bookmark with the task PR. Have a separate reviewer inspect the exact diff, tests and user-visible behavior. Fix blockers and re-review changed work. Merge only the reviewed SHA; fetch the updated release bookmark before integrating dependent work.
-4. Review the integrated candidate independently. Report the draft PR, exact head, results, regressions, unresolved risks and website upgrade notes. **Stop for release approval.** Do not deploy the website while preparing a candidate. A changed candidate needs fresh verification and review.
+1. Fetch `main` and `dev` with `jj git fetch --remote origin -b main -b dev`. Compare them with the latest private release. Check open issues against shipped changes before planning.
+2. Check `jj workspace list` and existing draft PRs first. Start one temporary JJ workspace from `dev` for `release/privfloe-X.Y.Z`, or resume the same release there. Confirm ownership, `pwd`, `jj status` and the expected parent before editing. If the workspace is dirty, active elsewhere or ambiguous, stop and ask instead of creating another.
+3. In that workspace, refresh `floe-roadmap/README.md` and `TASKS.md`; link the previous tag rather than carrying completed tasks forward. Preserve comparable measurements in `BASELINE.md`. Open one draft PR to `dev` in `cowgoesmeow/privfloe` and update it throughout the release. Use `X.Y.Z-privfloe.N` consistently across Cargo, package manifests, locks and release notes.
+4. Make at least one separate commit per task on the release bookmark. No task workspaces, bookmarks or PRs. One owner coordinates edits, commits and pushes. Independent reviewers inspect each task's exact commit range, tests and user-visible behavior read-only, without extra workspaces. Fix blockers and re-review changes.
+5. Review the integrated candidate independently. Report the draft PR, exact head, results, regressions, unresolved risks and website upgrade notes. **Stop for release approval.** Keep the workspace for promotion. Do not deploy the website while preparing a candidate. A changed candidate needs fresh verification and review.
 
 ## Local evidence
 

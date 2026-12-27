@@ -8,7 +8,7 @@ paths:
 
 # Floe Quality Rules
 
-For roadmap tasks, reviews, releases or CLI upgrades, read [floe-release](../skills/floe-release/SKILL.md). This fork uses JJ, local checks and a draft release PR, not the generic Git/hosted-CI flow. Never clean another project's workspaces.
+For roadmap tasks, reviews, releases or CLI upgrades, read [floe-release](../skills/floe-release/SKILL.md). For this fork, one temporary JJ workspace and one draft PR cover the entire release, overriding generic per-issue worktree and PR rules. Use separate task commits and local checks. Never clean another project's workspaces.
 
 Fix compiler limitations in `crates/`; never rewrite valid examples to hide them. Use the candidate binary, not the installed release, for compiler checks.
 
