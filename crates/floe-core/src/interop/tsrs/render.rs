@@ -45,7 +45,7 @@ pub(super) fn render_variants(
         // selects the formal; the checker enforces optionality and codegen
         // chooses the formal's null or undefined representation.
         ExprKind::Identifier(name) if name == crate::type_layout::VARIANT_NONE => {
-            out.push_str("undefined")
+            out.push_str("$input(undefined)")
         }
         ExprKind::Construct { type_name, args, spread: None, .. }
             if args.is_empty() && unit_variants.contains(&type_name.as_str()) =>
@@ -60,6 +60,10 @@ pub(super) fn render_variants(
             syntax: crate::parser::ast::ConstructSyntax::Paren,
             ..
         } => {
+            // Nested foreign returns need the same present-value evidence as a
+            // bound argument. Keep the query endpoint on the raw call so its
+            // nullable contract still reaches the Floe checker.
+            out.push_str("$input(");
             match &expr.kind {
                 ExprKind::Call {
                     callee, type_args, ..
@@ -76,7 +80,9 @@ pub(super) fn render_variants(
                     let [Arg::Positional(value)] = args.as_slice() else {
                         return None;
                     };
-                    return render_variants(out, value, scope, nested, regions, unit_variants);
+                    render_variants(out, value, scope, nested, regions, unit_variants)?;
+                    out.push(')');
+                    return Some(());
                 }
                 _ => return None,
             }
@@ -91,6 +97,7 @@ pub(super) fn render_variants(
             }
             out.push(')');
             nested.insert(expr.id, out.len());
+            out.push(')');
         }
         ExprKind::Number(n) => out.push_str(n),
         ExprKind::String(s) => out.push_str(&serde_json::to_string(s).ok()?),

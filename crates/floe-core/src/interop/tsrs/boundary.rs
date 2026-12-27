@@ -393,6 +393,7 @@ impl<'a> Plan<'a> {
         // Only ordinary nullable reads use present-value probe adaptation.
         self.source.push_str("type $IsResult<T> = [T] extends [{ ok: true; value: unknown } | { ok: false; error: unknown }] ? [Extract<T, { ok: true; value: unknown }>] extends [never] ? false : [Extract<T, { ok: false; error: unknown }>] extends [never] ? false : true : false;\ntype $Present<T> = $IsResult<T> extends true ? T : T extends { __tag: string } ? T : T extends null | undefined ? never : T extends (...args: never[]) => unknown ? T : T extends object ? { [K in keyof T]: $Present<T[K]> } : T;\ndeclare function $out<T>(value: T): $Present<T>;\n");
         self.source.push_str("type $Result<T> = { ok: true; value: T } | { ok: false; error: Error };\ndeclare function $caught<T>(value: T): [T] extends [Promise<infer U>] ? Promise<$Result<U>> : $Result<T>;\n");
+        self.source.push_str("declare function $input<T>(value: T): NonNullable<T>;\n");
         let mut bindings: Vec<_> = imports.keys().copied().collect();
         self.declare_locals(program, &mut bindings)?;
         let bare_variants =
@@ -569,24 +570,22 @@ impl<'a> Plan<'a> {
         generic: bool,
         guarded: bool,
     ) -> Option<usize> {
-        // A guarded annotation describes the caught Result, but the query
+        // Every guarded binding describes the caught Result, while the query
         // must still return the raw call type. Propagation selects that raw type.
         if guarded
             && let Some(NamedBinding {
                 name,
-                annotation: Some(annotation),
+                annotation,
                 propagated: false,
             }) = binding
         {
             let end = self.render_call(expr, None, scope, generic)?;
             let start = self.source.len();
-            writeln!(
-                self.source,
-                "const {name}:{} = $caught($result{});",
-                type_expr_to_ts(annotation),
-                expr.id.0
-            )
-            .ok()?;
+            write!(self.source, "const {name}").ok()?;
+            if let Some(annotation) = annotation {
+                write!(self.source, ":{}", type_expr_to_ts(annotation)).ok()?;
+            }
+            writeln!(self.source, " = $caught($result{});", expr.id.0).ok()?;
             self.regions.push((start..self.source.len(), expr.span));
             return Some(end);
         }

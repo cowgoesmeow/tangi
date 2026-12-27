@@ -28,6 +28,54 @@ fn check(root: &std::path::Path, source: &str) -> floe_core::analyse::AnalysedMo
 }
 
 #[test]
+fn guarded_bindings_and_nested_nullable_calls_keep_boundary_contracts() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"exactOptionalPropertyTypes":true,"noUncheckedIndexedAccess":true,"types":[]}}"#,
+    ).unwrap();
+    let package = dir.path().join("node_modules/sdk");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(package.join("package.json"), r#"{"name":"sdk","types":"index.d.ts"}"#).unwrap();
+    fs::write(
+        package.join("index.d.ts"),
+        r#"export function read(): number;
+export function consume(value: { ok: true; value: number } | { ok: false; error: Error }): boolean;
+export function nullable(value: string | null): string | null;
+export function lengthOf(value: string | null): number;"#,
+    ).unwrap();
+    for annotation in ["", ": Result<number, Error>"] {
+        let source = format!(r#"import {{ read }} from "sdk"
+import trusted {{ consume }} from "sdk"
+export fn run(): boolean {{
+    const value{annotation} = read()
+    consume(value)
+}}"#);
+        let analysed = check(dir.path(), &source);
+        assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+        let bad = check(dir.path(), &source.replace("consume(value)", "consume(1)"));
+        assert!(!bad.diagnostics.is_empty(), "raw numbers cannot satisfy Result");
+    }
+    for body in [
+        "lengthOf(nullable(None))",
+        "const value = nullable(None)\n lengthOf(value)",
+    ] {
+        let source = format!(r#"import trusted {{ nullable, lengthOf }} from "sdk"
+export fn run(): number {{ {body} }}"#);
+        let analysed = check(dir.path(), &source);
+        assert!(analysed.diagnostics.is_empty(), "{body}: {:?}", analysed.diagnostics);
+        let bad = check(dir.path(), &source.replace("nullable(None)", "nullable(123)"));
+        assert!(!bad.diagnostics.is_empty(), "invalid nested input must fail");
+        fs::write(package.join("index.d.ts"), r#"export function nullable(value: string | null): string | null;
+export function lengthOf(value: string): number;"#).unwrap();
+        let strict = check(dir.path(), &source);
+        assert!(!strict.diagnostics.is_empty(), "nullable return cannot satisfy string");
+        fs::write(package.join("index.d.ts"), r#"export function nullable(value: string | null): string | null;
+export function lengthOf(value: string | null): number;"#).unwrap();
+    }
+}
+
+#[test]
 fn shared_unit_variants_keep_both_qualified_owners() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
