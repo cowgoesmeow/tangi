@@ -29,3 +29,21 @@ export fn explicit(): string { consume(initial(value: "given")) }
         diagnostic.code.as_deref() == Some("TS2345")
     ), "{:?}", rejected.diagnostics);
 }
+
+#[test]
+fn nontrailing_callback_defaults_preserve_return_types() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("sdk.ts"), "export function consume(value: string): string { return value; }\n").unwrap();
+    let source = r#"
+import trusted { consume } from "./sdk"
+fn select(callback: () -> string = () => "ready", suffix: string): string {
+    callback() + suffix
+}
+export fn run(): string { consume(select(callback: () => "chosen", suffix: "!")) }
+"#;
+    fs::write(root.join("main.fl"), source).unwrap();
+    let compiled = PackageCompiler::new(root.to_owned()).in_revision()
+        .compile_file(&root.join("main.fl"), source.into());
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+}

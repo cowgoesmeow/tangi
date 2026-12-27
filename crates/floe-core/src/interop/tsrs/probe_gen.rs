@@ -156,10 +156,39 @@ pub(super) fn parameter_to_ts(
         if trailing_default {
             format!("{}?: {ty}", param.name)
         } else {
-            format!("{}: {ty} | undefined", param.name)
+            format!("{}: ({ty}) | undefined", param.name)
         }
     } else {
         format!("{}: {ty}", param.name)
+    }
+}
+
+#[cfg(all(test, feature = "native"))]
+mod parameter_tests {
+    use super::*;
+
+    #[test]
+    fn nontrailing_function_default_accepts_undefined_not_undefined_returns() {
+        let program = crate::parser::Parser::new(
+            "fn select(callback: () -> string = () => \"ready\", suffix: string): string { callback() }",
+        ).parse_program().unwrap();
+        let ItemKind::Function(function) = &program.items[0].kind else { unreachable!() };
+        let parameter = parameter_to_ts(&function.params[0], false);
+        let source = format!(
+            "declare function select({parameter}, suffix: string): string;\n\
+             select(undefined, '!');\n\
+             select(() => 'ready', '!');\n\
+             select(() => undefined, '!');"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let mut native = None;
+        let project = crate::interop::native::Project::acquire(&mut native, dir.path()).unwrap();
+        let file = dir.path().join("probe.ts");
+        let snapshot = project.snapshot_in_revision(&file, &source).unwrap();
+        let diagnostics = snapshot.diagnostics().unwrap();
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert_eq!(diagnostics[0].code, 2345, "{diagnostics:?}");
+        assert!(diagnostics[0].start >= source.find("select(() => undefined").unwrap());
     }
 }
 
