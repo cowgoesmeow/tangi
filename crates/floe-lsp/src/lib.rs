@@ -1470,8 +1470,11 @@ impl FloeLsp {
                 if !prefix.is_empty() && !sym.name.starts_with(prefix) {
                     continue;
                 }
-                // Skip re-exports
-                if !is_current && sym.import_source.is_some() {
+                // Other modules expose only their top-level exported functions.
+                if !is_current
+                    && (sym.import_source.is_some()
+                        || !doc.index.is_exported_function(sym, doc.typed_program.as_ref()))
+                {
                     continue;
                 }
 
@@ -1492,11 +1495,15 @@ impl FloeLsp {
 
                 // Add auto-import for cross-file functions
                 if !is_current {
-                    let relative_path = doc_uri
-                        .path_segments()
-                        .and_then(|mut s| s.next_back())
-                        .unwrap_or("unknown")
-                        .trim_end_matches(".fl");
+                    let Some(relative_path) = current_uri.to_file_path().ok()
+                        .and_then(|path| path.parent().map(std::path::Path::to_path_buf))
+                        .and_then(|base| {
+                            let target = doc_uri.to_file_path().ok()?;
+                            floe_core::suggestions::relative_import_path(&base, &target)
+                        })
+                    else {
+                        continue;
+                    };
 
                     item.detail = Some(format!(
                         "{} (auto-import from {})",
@@ -1508,7 +1515,7 @@ impl FloeLsp {
                             end: Position::new(0, 0),
                         },
                         new_text: format!(
-                            "import {{ {} }} from \"./{}\"\n",
+                            "import {{ {} }} from \"{}\"\n",
                             sym.name, relative_path
                         ),
                     }]);
@@ -1669,7 +1676,7 @@ impl FloeLsp {
             if exported
                 && matches!(
                     pair[0].kind,
-                    TokenKind::Let | TokenKind::Type | TokenKind::Trait | TokenKind::Fn
+                    TokenKind::Const | TokenKind::Let | TokenKind::Type | TokenKind::Trait | TokenKind::Fn
                 )
                 && matches!(&pair[1].kind, TokenKind::Identifier(name) if name == symbol_name)
             {

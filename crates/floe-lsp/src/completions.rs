@@ -262,10 +262,9 @@ impl FloeLsp {
             let Some(directory) = &directory else {
                 continue;
             };
-            let Ok(relative) = path.strip_prefix(directory) else {
+            let Some(specifier) = floe_core::suggestions::relative_import_path(directory, &path) else {
                 continue;
             };
-            let specifier = format!("./{}", relative.with_extension("").to_string_lossy());
             let Some(program) = &other_doc.typed_program else {
                 continue;
             };
