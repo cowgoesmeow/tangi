@@ -1579,3 +1579,53 @@ fn generated_member_probes_preserve_open_tuple_diagnostics() {
         analysed.diagnostics
     );
 }
+
+#[test]
+fn plain_object_tuple_diagnostics_follow_demanded_members() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("sdk.ts"),
+        "export declare const sdk: { fixed: readonly [string, number]; rest: [string, ...number[]] };",
+    )
+    .unwrap();
+    let good = "import trusted { sdk } from \"./sdk\"\nexport const good = sdk.fixed\n";
+    let analysed = check(dir.path(), good);
+    assert!(
+        analysed.diagnostics.is_empty(),
+        "{:?}",
+        analysed.diagnostics
+    );
+    let path = dir.path().join("forward.fl");
+    fs::write(&path, good).unwrap();
+    let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&path, good.into());
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+    fs::write(dir.path().join("forward.ts"), compiled.code).unwrap();
+    fs::write(
+        dir.path().join("consumer.ts"),
+        "import { good } from './forward'; const pair: readonly [string, number] = good; void pair;",
+    )
+    .unwrap();
+    check_strict_result_consumer(dir.path());
+    for expression in ["sdk.rest", "sdk"] {
+        let source = format!(
+            "import trusted {{ sdk }} from \"./sdk\"\n\
+             const selected = sdk.fixed\n\
+             export const bad = {expression}\n"
+        );
+        let result = resolve(dir.path(), &source);
+        assert_eq!(
+            result.diagnostics.len(),
+            1,
+            "{expression}: {:?}",
+            result.diagnostics
+        );
+        assert_eq!(result.diagnostics[0].code.as_deref(), Some("E059"));
+        assert!(
+            result.diagnostics[0]
+                .message
+                .contains("typed TypeScript wrapper")
+        );
+    }
+}
