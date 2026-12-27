@@ -450,6 +450,7 @@ fn navigation_finds_tsconfig_only_project_builds() {
     .unwrap();
     let build = command(root, &["build"]);
     assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    fs::write(root.join("tsconfig.json"), "\u{feff}{\"include\":[\"src\"]}").unwrap();
     let definition = success(root, &["navigate", "definition", "src/app.ts", "2", "22"]);
     assert!(definition[0]["path"].as_str().unwrap().ends_with("src/math.fl"));
 }

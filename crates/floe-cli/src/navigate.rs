@@ -273,6 +273,17 @@ fn compile_sources(paths: &[PathBuf]) -> Result<Sources> {
 struct ResolutionInputs(BTreeMap<(PathBuf, String), Value>);
 
 impl ResolutionInputs {
+    fn config_text(path: &Path) -> Value {
+        let Ok(mut text) = fs::read_to_string(path) else {
+            return Value::Null;
+        };
+        // TypeScript's sys.readFile drops the UTF-8 byte order mark.
+        if text.starts_with('\u{feff}') {
+            text.remove(0);
+        }
+        Value::String(text)
+    }
+
     fn record(&mut self, path: PathBuf, kind: &str, value: Value) -> Result<()> {
         let key = (path, kind.to_owned());
         if let Some(previous) = self.0.get(&key) {
@@ -299,7 +310,7 @@ impl ResolutionInputs {
             let actual = match kind.as_str() {
                 "file" => json!(path.is_file()),
                 "directory" => json!(path.is_dir()),
-                "read" => json!(fs::read_to_string(path).ok()),
+                "read" => Self::config_text(path),
                 _ => bail!("invalid resolution input kind"),
             };
             ensure!(actual == *expected, "Project changed during navigation; retry");
@@ -323,7 +334,7 @@ fn resolution_inputs(paths: &[PathBuf]) -> Result<ResolutionInputs> {
         }
     }
     for path in configs {
-        let value = json!(fs::read_to_string(&path).ok());
+        let value = ResolutionInputs::config_text(&path);
         inputs.record(path, "read", value)?;
     }
     Ok(inputs)
