@@ -88,12 +88,22 @@ impl TypeScriptGenerator<'_> {
                     .join(", ")
             )
         };
+        // Tuple slicing widens the suffix to include every prefix element.
+        // Destructuring preserves the declared rest element type instead.
+        let rest_binding = params
+            .iter()
+            .position(|p| matches!(p.ty, TsType::Rest(_)))
+            .filter(|&i| i > 0)
+            .map_or_else(String::new, |i| {
+                format!("const [{}...$rest] = args; ", ", ".repeat(i))
+            });
         let wire = params
             .iter()
             .enumerate()
             .map(|(i, p)| {
                 if matches!(p.ty, TsType::Rest(_)) {
-                    return format!("...{}", convert(&p.ty, &format!("args.slice({i})"), true));
+                    let value = if i == 0 { "args" } else { "$rest" };
+                    return format!("...{}", convert(&p.ty, value, true));
                 }
                 let value = format!("args[{i}]");
                 if p.optional {
@@ -135,7 +145,7 @@ impl TypeScriptGenerator<'_> {
         };
         let wire_type = tuple(false);
         let prefix = format!(
-            "((fn: (...args: {wire_type}) => {}) => (...args: {}) => {{ const wire: {wire_type} = [{wire}]; {trim} {body} }})(",
+            "((fn: (...args: {wire_type}) => {}) => (...args: {}) => {{ {rest_binding}const wire: {wire_type} = [{wire}]; {trim} {body} }})(",
             ty(return_type, false),
             tuple(true),
         );
