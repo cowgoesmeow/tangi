@@ -25,6 +25,9 @@ use report::Reporting;
 pub(super) struct Options {
     #[command(flatten)]
     pub reporting: Reporting,
+    /// Match the whole test name instead of a substring
+    #[arg(long, requires = "filter")]
+    pub exact: bool,
     /// Select a configured environment name (does not change file eligibility)
     #[arg(long)]
     pub environment: Option<String>,
@@ -219,7 +222,7 @@ fn collect_suites(
             continue;
         }
         let source = read_fl_file(&file)?;
-        let Some((program, cases)) = parse_suite(&file, &source, filter) else {
+        let Some((program, cases)) = parse_suite(&file, &source, filter, options.exact) else {
             flush(state, options)?;
             state.errors += 1;
             state.report.error(&file, "cannot parse suite");
@@ -345,7 +348,12 @@ fn selected_targets<'a>(
     Ok(targets)
 }
 
-fn parse_suite(file: &Path, source: &str, filter: Option<&str>) -> Option<(Program, Vec<Value>)> {
+fn parse_suite(
+    file: &Path,
+    source: &str,
+    filter: Option<&str>,
+    exact: bool,
+) -> Option<(Program, Vec<Value>)> {
     let mut program = match Parser::new(source).parse_program() {
         Ok(program) => program,
         Err(errors) => {
@@ -358,7 +366,13 @@ fn parse_suite(file: &Path, source: &str, filter: Option<&str>) -> Option<(Progr
         }
     };
     program.items.retain(|item| match &item.kind {
-        ItemKind::TestBlock(test) => filter.is_none_or(|filter| test.name.contains(filter)),
+        ItemKind::TestBlock(test) => filter.is_none_or(|name| {
+            if exact {
+                test.name == name
+            } else {
+                test.name.contains(name)
+            }
+        }),
         _ => true,
     });
     let cases = program.items.iter().filter_map(|item| match &item.kind {
