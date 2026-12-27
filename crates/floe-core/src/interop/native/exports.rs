@@ -397,20 +397,35 @@ impl<'a> View<'a> {
         if selected_count > self.remaining {
             return name.map_or(TsType::Unknown, |n| TsType::Named(n.into()));
         }
-        TsType::Object(
-            properties
-                .iter()
-                .filter(|s| demanded_fields.is_none_or(|fields| fields.contains(s.name())))
-                .map(|&s| {
-                    let ty = self.checker.get_type_of_symbol_exported(s);
-                    ObjectField {
-                        name: s.name().into(),
-                        optional: s.flags().intersects(SymbolFlags::Optional),
-                        ty: self.project(ty, depth + 1),
-                    }
-                })
-                .collect(),
-        )
+        // Project referenced members first: a large sibling must not consume
+        // their budget or contribute a diagnostic to an unrelated access.
+        let mut fields: Vec<_> = properties
+            .iter()
+            .filter(|s| demanded_fields.is_none_or(|names| names.contains(s.name())))
+            .map(|&s| self.object_field(s, depth))
+            .collect();
+        if let Some(names) = demanded_fields
+            && properties.len() - fields.len() <= self.remaining
+        {
+            let unsupported = self.unsupported.take();
+            fields.extend(
+                properties
+                    .iter()
+                    .filter(|s| !names.contains(s.name()))
+                    .map(|&s| self.object_field(s, depth)),
+            );
+            self.unsupported = unsupported;
+        }
+        TsType::Object(fields)
+    }
+
+    fn object_field(&mut self, symbol: P<Symbol>, depth: usize) -> ObjectField {
+        let ty = self.checker.get_type_of_symbol_exported(symbol);
+        ObjectField {
+            name: symbol.name().into(),
+            optional: symbol.flags().intersects(SymbolFlags::Optional),
+            ty: self.project(ty, depth + 1),
+        }
     }
 }
 
