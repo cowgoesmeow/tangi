@@ -16,6 +16,63 @@ fn run(root: &Path, args: &[&str], success: bool) -> String {
 }
 
 #[test]
+fn cold_cache_rejection_preserves_new_context_and_ambient_invalidation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(
+        root.join("src/main.fl"),
+        "export fn value(x: number): number { x + 1 }\n",
+    )
+    .unwrap();
+    let args = ["build", "src", "--out-dir", "out"];
+    run(root, &args, true);
+    run(root, &args, true);
+    fs::write(
+        root.join("floe.jsonc"),
+        r#"{"runtime":"es","types":["./globals.d.ts"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("globals.d.ts"),
+        "declare const buildNumber: number;\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/main.fl"),
+        "export fn value(x: number): number { x + buildNumber }\n",
+    )
+    .unwrap();
+    run(root, &args, true);
+    let output = root.join("out/src/main.ts");
+    let before = fs::read_to_string(&output).unwrap();
+    assert!(before.contains("buildNumber"));
+    // Neither input discovery nor source contents change on this failure.
+    fs::write(
+        root.join("globals.d.ts"),
+        "declare const buildNumber: string;\n",
+    )
+    .unwrap();
+    run(root, &args, false);
+    assert_eq!(fs::read_to_string(&output).unwrap(), before);
+    fs::write(
+        root.join("globals.d.ts"),
+        "declare const buildNumber: number;\n",
+    )
+    .unwrap();
+    run(root, &args, true);
+    // Removing the environment must not keep accepting its ambient symbols.
+    fs::remove_file(root.join("floe.jsonc")).unwrap();
+    run(root, &args, false);
+    assert_eq!(fs::read_to_string(&output).unwrap(), before);
+}
+
+#[test]
 fn browser_build_accepts_literal_and_narrowed_boolean_conditions() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -216,7 +273,11 @@ fn native_config_wins_without_parsing_shadowed_jsonc() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     fs::write(root.join("floe.config.fl"), "import { defineConfig } from \"floe/config\"\nconst config = defineConfig({runtime: \"browser\"})\nexport default config\n").unwrap();
-    fs::write(root.join("main.fl"), "export const title = document.title\n").unwrap();
+    fs::write(
+        root.join("main.fl"),
+        "export const title = document.title\n",
+    )
+    .unwrap();
     fs::write(root.join("floe.jsonc"), "not valid jsonc").unwrap();
     for args in [
         &["env", "main.fl"],
