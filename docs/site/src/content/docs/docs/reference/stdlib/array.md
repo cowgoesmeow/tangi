@@ -60,6 +60,7 @@ Collection and value-transforming stdlib functions are **data-first**, so `Array
 | `Array.prepend` | `(Array<T>, T) -> Array<T>` | Prepend an element to the start |
 | `Array.from` | `(Array<T>, (T, number) -> U) -> Array<U>` | Map array elements with their zero-based index |
 | `Array.partition` | `(Array<T>, (T) -> boolean) -> (Array<T>, Array<T>)` | Split into (matching, non-matching) |
+| `Array.partitionMap` | `(Array<T>, (T) -> Result<U, E>) -> (Array<U>, Array<E>)` | Map once per item, keeping successes and errors separately |
 | `Array.intersperse` | `(Array<T>, T) -> Array<T>` | Insert element between every pair |
 | `Array.mapResult` | `(Array<T>, (T) -> Result<U, E>) -> Result<Array<U>, E>` | Map fallible function, short-circuit on first Err |
 
@@ -117,6 +118,12 @@ const directAge = Array.findMap(inputs, (s) => Number.parse(s) |> Result.toOptio
 
 // partition — split into two groups
 const (adults, minors) = users |> Array.partition(.age >= 18)
+
+// partitionMap — retain both parsed values and parse errors
+const (numbers, errors) = ["0", "bad", "2"] |> Array.partitionMap((s) => Number.parse(s))
+// Calls Number.parse once per item, left to right; preserves order within each array.
+// Empty input returns ([], []). Ok(0), Ok(false), Ok("") and falsey errors are retained.
+// Unlike mapResult, it does not stop at an error. Callback exceptions still propagate.
 
 // intersperse — great for React
 const items = ["Home", "About", "Contact"]

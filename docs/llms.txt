@@ -598,6 +598,8 @@ result |> Result.inspect((v) => Console.log(v))
 result |> Result.inspectErr((e) => Console.error(e))
 Result.zip(fetchUser(id), fetchProfile(id))   // Result<(User, Profile), Error>
 Result.all([Ok(1), Ok(2), Err("fail")])        // Err("fail")
+Result.collect([Ok(0), Err("a"), Err("b")])  // Err(["a", "b"]); collect([]) is Ok([])
+// collect visits every Result, preserves order and payloads, and accumulates every error.
 Result.any([Err("a"), Ok(1), Err("b")])        // Ok(1)
 users |> Array.mapResult(validateUser)          // Result<Array<ValidUser>, Error>
 result |> Result.orElse((e) => tryFallback(e))   // lazy fallback chain
@@ -609,6 +611,8 @@ products |> Array.sortWith((a, b) => compare(a, b))  // sort with a comparator: 
 items |> Array.count(.active)                    // count matches without allocating a filtered array
 items |> Array.filterMap((x) => if_valid(x))     // map + filter in one pass (callback returns Option)
 items |> Array.partition(.active)                 // (active, inactive) — split by predicate
+items |> Array.partitionMap(validateItem)          // (Array<ValidItem>, Array<Error>)
+// Calls the Result-returning mapper once per item, left to right, keeping both successes and errors.
 nested |> Array.flatten                           // Array<Array<T>> -> Array<T>
 users |> Array.uniqueBy(.email)                   // deduplicate by key function (keeps first)
 const idx = ["a", "b", "c"] |> Array.indexOf("b")  // Some(1) — Option<number>, None if not found

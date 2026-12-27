@@ -1,0 +1,14 @@
+// Keep successful parses and every parse error, in input order.
+export fn partitionNumbers(inputs: Array<string>): (Array<number>, Array<string>) {
+    inputs |> Array.partitionMap((s) => Number.parse(s) |> Result.mapErr((_error) => s))
+}
+
+// Require every parse to succeed, reporting all errors rather than just the first.
+export fn collectNumbers(inputs: Array<string>): Result<Array<number>, Array<string>> {
+    inputs |> Array.map((s) => Number.parse(s) |> Result.mapErr((_error) => s)) |> Result.collect
+}
+
+// Zero is a successful payload, not a missing value.
+export const split = partitionNumbers(["0", "bad", "2"])
+
+export const checked = collectNumbers(["0", "bad", "also bad"])

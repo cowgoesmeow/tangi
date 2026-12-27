@@ -333,4 +333,16 @@ mod tests {
             assert!(hover.contains(signature), "{module}.{method}: {hover}");
         }
     }
+
+    #[test]
+    fn fallible_collection_hover_preserves_both_payload_types() {
+        for (module, method, signature) in [
+            ("Result", "collect", "Result.collect(Array<Result<T, U>>) -> Result<Array<T>, Array<U>>"),
+            ("Array", "partitionMap", "Array.partitionMap(Array<T>, (T) -> Result<U, V>) -> [Array<U>, Array<V>]"),
+        ] {
+            let hover = hover_stdlib_method(module, method).unwrap();
+            assert!(hover.contains(signature), "{hover}");
+            assert!(hover_stdlib_module(module).unwrap().contains(method));
+        }
+    }
 }
