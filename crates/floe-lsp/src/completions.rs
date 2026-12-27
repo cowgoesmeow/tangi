@@ -182,7 +182,7 @@ impl FloeLsp {
 
         // ── Match arm variant completions (#143) ─────────────────
         if let Some(variants) = match_context(&doc.content, offset, |start, end| {
-            subject_variants(&docs, &uri, doc, start, end)
+            subject_variants(doc, start, end)
         }) {
             let items: Vec<CompletionItem> = variants
                 .into_iter()
@@ -452,8 +452,6 @@ fn find_variants_for_expr(
 }
 
 fn subject_variants(
-    docs: &std::collections::HashMap<tower_lsp::lsp_types::Url, super::Document>,
-    uri: &tower_lsp::lsp_types::Url,
     doc: &super::Document,
     start: usize,
     end: usize,
@@ -481,19 +479,66 @@ fn subject_variants(
     } else {
         return Vec::new();
     };
-    let resolved = super::code_actions::match_type(docs, uri, ty, &mut Default::default());
-    let Type::Union { name, variants } = resolved else {
+    let owner = match ty {
+        Type::Named(name) | Type::Applied { name, .. } | Type::Union { name, .. } => name,
+        _ => return Vec::new(),
+    };
+    if let Some(variants) = declared_variant_shapes(doc, owner) {
+        return variants;
+    }
+    let Type::Union { variants, .. } = ty else {
         return Vec::new();
     };
     variants.iter().map(|(variant, fields)| {
-        let shape = super::code_actions::named_variant_fields(
-            docs, uri, &name, variant, &mut Default::default(),
-        ).map(VariantShapeHint::Named).unwrap_or_else(|| {
-            if fields.is_empty() { VariantShapeHint::Unit }
-            else { VariantShapeHint::Positional(fields.len()) }
-        });
+        let shape = if fields.is_empty() { VariantShapeHint::Unit }
+            else { VariantShapeHint::Positional(fields.len()) };
         (variant.clone(), Some(shape))
     }).collect()
+}
+
+fn declared_variant_shapes(
+    doc: &super::Document,
+    owner: &str,
+) -> Option<Vec<(String, Option<VariantShapeHint>)>> {
+    use floe_core::parser::ast::{ItemKind, TypeDef};
+    fn shapes<T>(def: &TypeDef<T>) -> Result<Vec<(String, Option<VariantShapeHint>)>, String> {
+        match def {
+            TypeDef::Union(variants) => Ok(variants.iter().map(|variant| {
+                let shape = if variant.fields.is_empty() {
+                    VariantShapeHint::Unit
+                } else if let Some(names) = variant.fields.iter()
+                    .map(|field| field.name.clone()).collect::<Option<Vec<_>>>()
+                {
+                    VariantShapeHint::Named(names)
+                } else {
+                    VariantShapeHint::Positional(variant.fields.len())
+                };
+                (variant.name.clone(), Some(shape))
+            }).collect()),
+            TypeDef::Alias(alias) => match &alias.kind {
+                floe_core::parser::ast::TypeExprKind::Named { name, .. } => Err(name.clone()),
+                _ => Ok(Vec::new()),
+            },
+            _ => Ok(Vec::new()),
+        }
+    }
+    let mut name = owner.to_owned();
+    let mut seen = std::collections::HashSet::new();
+    while seen.insert(name.clone()) {
+        let local = doc.typed_program.as_ref().and_then(|program| {
+            program.items.iter().find_map(|item| match &item.kind {
+                ItemKind::TypeDecl(decl) if decl.name == name => Some(shapes(&decl.def)),
+                _ => None,
+            })
+        });
+        let result = local.or_else(|| doc.imported_match_decls.get(&name)
+            .map(|decl| shapes(&decl.def)))?;
+        match result {
+            Ok(variants) => return Some(variants),
+            Err(alias) => name = alias,
+        }
+    }
+    None
 }
 
 /// Detect if cursor is inside a JSX opening tag (e.g., `<button on|`).
@@ -773,6 +818,31 @@ pub(super) fn lambda_event_completions(
 
 #[cfg(test)]
 mod match_subject_tests {
+
+    #[test]
+    fn unopened_import_retains_named_variant_shapes_through_alias() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("quote.fl"), concat!(
+            "export type Quote<T> = | Empty | Packed { bags: T }\n",
+            "export type Shipment = Quote<number>\n",
+        )).unwrap();
+        let uri = tower_lsp::lsp_types::Url::from_file_path(dir.path().join("main.fl")).unwrap();
+        let source: std::sync::Arc<str> = concat!(
+            "import { Shipment, Empty } from \"./quote\"\n",
+            "const value: Shipment = Empty\n",
+            "const result = match value {\n    ",
+        ).into();
+        let (doc, _) = FloeLsp::analyse_document(
+            &mut None, &Default::default(), &uri, &source, 1, || false,
+        ).unwrap();
+        let start = source.rfind("value").unwrap();
+        let variants = subject_variants(&doc, start, start + "value".len());
+        assert_eq!(variants.into_iter().map(|(name, shape)| {
+            match_arm_snippet(&name, shape.as_ref())
+        }).collect::<Vec<_>>(), [
+            "Empty -> $0,", "Packed { bags: $1 } -> $0,",
+        ]);
+    }
     use super::*;
 
     #[test]

@@ -287,6 +287,8 @@ struct Document {
     /// its enclosing expression invalid for code generation.
     members: Arc<[analyse::MemberAccess]>,
     imported_fields: Arc<ImportedFields>,
+    /// Imported union/alias syntax needed by match snippets even for unopened modules.
+    imported_match_decls: Arc<HashMap<String, floe_core::parser::ast::TypeDecl>>,
     /// Per-module reference tracker built by `analyse`. Goto-definition
     /// consults it for precise definition spans so intra-module jumps
     /// don't rely on name-based index lookups.
@@ -817,9 +819,14 @@ impl FloeLsp {
         // Add imported for-block functions to the symbol index.
         index.add_imported_for_blocks(&analysed.resolved_imports);
         let imported_fields = Self::imported_fields(&analysed.resolved_imports);
-        // Imported declaration trees are only needed to build these summaries.
-        // Do not overlap them with protocol diagnostic allocation/publication.
-        drop(analysed.resolved_imports);
+        // Keep only union and alias contracts, not imported implementation trees.
+        let imported_match_decls = analysed.resolved_imports.into_iter()
+            .flat_map(|imports| imports.type_decls)
+            .filter(|decl| matches!(decl.def,
+                floe_core::parser::ast::TypeDef::Union(_)
+                | floe_core::parser::ast::TypeDef::Alias(_)))
+            .map(|decl| (decl.name.clone(), decl))
+            .collect();
 
         let combined = if !full_parse_ok {
             parse_diags
@@ -853,6 +860,7 @@ impl FloeLsp {
                 type_map,
                 typed_program,
                 imported_fields: Arc::new(imported_fields),
+                imported_match_decls: Arc::new(imported_match_decls),
                 members: analysed.members.into(),
                 references,
                 dep_paths,
@@ -1372,6 +1380,7 @@ impl FloeLsp {
         let mut inputs = self.inputs.lock().await;
         let mut dependents = inputs.dependency_rechecks.remove(uri).unwrap_or_default();
         dependents.extend(self.dependents_of(uri).await);
+        dependents.retain(|dependent| inputs.open.contains_key(dependent));
         // Closing an overlay changes importer inputs just like editing it.
         // Install barriers before releasing the input gate, not when the
         // asynchronous recheck eventually acquires a compiler slot.
