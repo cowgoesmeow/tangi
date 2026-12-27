@@ -7,11 +7,12 @@ const observations = (value: number): Observations => Object.fromEntries([
 ].map(key => [key, Array(6).fill(value)]));
 describe("paired scale qualification", () => {
   test("rejects falsy, malformed and stale calibration reports before measurement", () => {
-    for (const invalid of [null, false, 0, "", [], {}, { schema: 1, control: "released", pairs: 6, ratios: null }]) {
+    for (const invalid of [null, false, 0, "", [], {}, { schema: 2, control: "released", pairs: 6, ratios: null }]) {
       expect(() => parseCalibration(invalid)).toThrow();
     }
     const valid = calibrate("released", observations(10), observations(11), 6);
     expect(parseCalibration(JSON.parse(JSON.stringify(valid)))).toEqual(valid);
+    expect(() => parseCalibration({ ...valid, schema: 1 })).toThrow();
     const stale = { ...valid, ratios: { ...valid.ratios } };
     delete stale.ratios.open_documents_edit_ms;
     expect(() => parseCalibration(stale)).toThrow();
