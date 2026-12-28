@@ -15,6 +15,7 @@ use oxc_span::{SourceType, Span};
 use crate::codegen::{self, CodegenOutput};
 use crate::diagnostic::Diagnostic;
 use crate::lexer::span::Span as Origin;
+use crate::lexer::{Lexer, token::TokenKind};
 use crate::parser::ast::TypedProgram;
 use crate::pretty::Document;
 use crate::resolve::ResolvedImports;
@@ -261,15 +262,31 @@ pub(crate) fn emit(
     let module_span = Origin::new(0, source.len(), 1, 1);
     let mut origins = Origins { marks: vec![(0, module_span)], has_integers: false };
     let mut stack = Vec::new();
+    // Index real token endpoints once: CST expression spans can include comments,
+    // and Oxc maps closing tokens to span.end.
+    let mut lexer = Lexer::new(source);
+    let mut tokens = Vec::new();
+    loop {
+        let token = lexer.next_token();
+        if token.kind == TokenKind::Eof {
+            break;
+        }
+        tokens.push(token.span);
+    }
     let mut text = String::with_capacity(source.len());
     for (origin, fragment) in fragments {
         origins.marks.push((text.len(), origin));
         let mut current = origin;
         fragment.render_mapped(&mut text, |out, mark| {
             current = if let Some(mut inner) = mark {
-                // Oxc maps closing tokens to span.end. Trailing trivia must not
-                // move a call frame onto the next line or the closing brace.
-                if let Some(text) = source.get(inner.start..inner.end) {
+                // Preserve origins inside a single token (e.g. template
+                // interpolations); only strip whole trailing trivia here.
+                let next = tokens.partition_point(|token| token.end <= inner.end);
+                if tokens.get(next).is_none_or(|token| token.start >= inner.end) {
+                    if let Some(token) = tokens[..next].last().filter(|token| token.end > inner.start) {
+                        inner.end = token.end;
+                    }
+                } else if let Some(text) = source.get(inner.start..inner.end) {
                     inner.end = inner.start + text.trim_end().len();
                 }
                 stack.push(current);

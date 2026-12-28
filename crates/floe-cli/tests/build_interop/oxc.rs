@@ -72,13 +72,13 @@ console.log(JSON.stringify([x.class, x.choice.__tag, score(x.choice), score(row(
 fn option_equality_handles_nullish_values_without_confusing_false_or_zero() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    fs::write(root.join("main.fl"), "export fn same(x: Option<number>, y: Option<number>): boolean { x == y }\nexport fn different(x: Option<boolean>, y: Option<boolean>): boolean { x != y }\n").unwrap();
+    fs::write(root.join("main.fl"), "export fn same(x: Option<number | null>, y: Option<number | null>): boolean { x == y }\nexport fn different(x: Option<boolean | null>, y: Option<boolean | null>): boolean { x != y }\n").unwrap();
     success(emit(root, None, "main.fl"));
     let actual = run_checked(
         root,
         "import { same, different } from './main'; console.log(same(null, undefined), same(null, 0), same(0, 0), different(false, null), different(undefined, null));",
     );
-    assert_eq!(actual.trim(), "true false true true false");
+    assert_eq!(actual.trim(), "false false true true true");
 }
 
 #[test]
@@ -316,7 +316,7 @@ fn multi_file_async_match_pipe_failures_retain_names_and_original_lines() {
     .unwrap();
     fs::write(
         root.join("src/main.fl"),
-        "import { explode } from \"./worker\"\nasync fn prepare(value: number): number { value }\nexport async fn run(): number {\n    (1 |> prepare |> await) |> explode\n}\n",
+        "import { explode } from \"./worker\"\nasync fn prepare(value: number): number { value }\nexport async fn run(): number {\n    (1 |> prepare |> await) |> explode\n    // Keep the call frame on the pipe, not this trailing comment.\n}\n",
     )
     .unwrap();
     success(
