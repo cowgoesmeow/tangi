@@ -1,5 +1,5 @@
 #[path = "fixtures/packed_monorepo/harness.rs"]
-mod harness;
+pub mod harness;
 
 #[test]
 fn packed_declarations_have_named_public_contracts_without_implementation_exports() {
@@ -13,13 +13,14 @@ fn packed_declarations_have_named_public_contracts_without_implementation_export
             (
                 "domain.fl",
                 r#"
-struct InternalLabel { value: string }
-fn internalLabel(value: string): InternalLabel { InternalLabel { value } }
+internal struct InternalLabel { value: string }
+internal fn internalLabel(value: string): InternalLabel { InternalLabel { value } }
 export struct User { name: string }
 impl User {
     export fn new(name: string): User { User { name: internalLabel(name).value } }
     export fn greeting(self): string { self.name }
-    fn secret(self): string { self.name }
+    internal fn secret(self): string { self.name }
+    fn privateName(self): string { self.name }
 }
 export type PublicUser = User
 export fn identity(value: PublicUser): PublicUser { value }
@@ -39,9 +40,12 @@ type IdentityOutput = Assert<Equal<ReturnType<typeof identity>, PublicUser>>;
 const value: PublicUser = identity(User.new('Ada'));
 if (User.greeting(value) !== 'Ada') throw Error('named public declarations');
 if (Object.keys(domain).sort().join(',') !== 'User,identity') throw Error('implementation exports leaked');
+if (Object.keys(User).sort().join(',') !== 'greeting,new') throw Error('hidden companion method leaked');
 if (false) {
   // @ts-expect-error a private method must not appear on the public companion
   User.secret(value);
+  // @ts-expect-error a file-local method must also stay off the public companion
+  User.privateName(value);
 }
 // @ts-expect-error an internal dependency is not a public type export
 import type { InternalLabel } from '@app/domain';
