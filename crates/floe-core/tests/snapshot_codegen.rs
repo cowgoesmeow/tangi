@@ -451,7 +451,7 @@ import { Repo } from "./repo"
 export struct DrizzleRepo { db: string }
 
 impl Repo for DrizzleRepo {
-    export fn findById(self, id: number): string {
+    fn findById(self, id: number): string {
         "found"
     }
 }
@@ -571,11 +571,11 @@ struct DrizzleRepo {
 }
 
 impl Repo for DrizzleRepo {
-  export fn create(self, input: string): string {
+  fn create(self, input: string): string {
     input
   }
 
-  export fn findById(self, id: number): string {
+  fn findById(self, id: number): string {
     "found"
   }
 }

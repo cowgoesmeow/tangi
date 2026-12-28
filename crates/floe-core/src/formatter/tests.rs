@@ -1156,7 +1156,7 @@ fn format_trait_decl_with_default_impl() {
 
 #[test]
 fn idempotent_for_block() {
-    let formatted = "impl Display for User {\n    export fn display(self): string {\n        `${self.name}`\n    }\n}";
+    let formatted = "impl Display for User {\n    fn display(self): string {\n        `${self.name}`\n    }\n}";
     assert_fmt(formatted, formatted);
 }
 

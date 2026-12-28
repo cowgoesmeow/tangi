@@ -227,7 +227,7 @@ trait Eq {
 struct User { name: string }
 
 impl Eq for User {
-  export fn eq(self, other: string): boolean {
+  fn eq(self, other: string): boolean {
     self.name == other
   }
 }
