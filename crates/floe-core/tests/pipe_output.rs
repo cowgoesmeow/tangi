@@ -48,7 +48,7 @@ if (generic(identity)(identity) !== identity) throw Error('generic identity');
 #[test]
 fn effectful_leading_operands_mutable_reads_receivers_and_factories_stay_ordered() {
     run(r#"
-type Api = { call: (number, number) -> number }
+struct Api { call: (number, number) -> number }
 fn pair(first: number, second: number): number { first * 10 + second }
 export fn ordered(next: () -> number, leading: () -> number): number { next() |> pair(leading(), _) }
 export fn mutableLeading(): number {
@@ -111,7 +111,7 @@ fn plus(first: number, second: number): number { first + second }
 fn minus(first: number, second: number): number { first - second }
 fn pass(value: Settable<number>): Settable<number> { value }
 export fn nontrivial(): (Settable<number>) -> Settable<number> { pass(_) }
-type Box<T> = { value: T }
+struct Box<T> { value: T }
 fn passGeneric<T>(witness: T, value: Settable<Box<T>>): Settable<Box<T>> { value }
 export fn nontrivialGeneric<T>(value: T): (Settable<Box<T>>) -> Settable<Box<T>> { passGeneric(value, _) }
 export fn argumentCollision($hole0: number): (number) -> number { pair(_, $hole0) }

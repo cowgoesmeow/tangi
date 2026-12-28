@@ -32,9 +32,9 @@ There is no “paying and paid” combination, and no paid state without a recei
 Save the Floe implementation as `src/checkout.fl`. The TypeScript tab is a complete alternative. Save only the Floe version for now. Both export the same callable API: use the factories rather than constructing their differently represented variants in your UI.
 
 ```floe title="checkout.fl"
-export type Checkout = Cart | Paying(number) | Paid(number, string)
-export type Action = Submit(number) | Confirm(string) | Cancel
-export type Transition = { state: Checkout, message: string }
+export enum Checkout { Cart, Paying(number), Paid(number, string), }
+export enum Action { Submit(number), Confirm(string), Cancel, }
+export struct Transition { state: Checkout, message: string }
 
 export fn initial(): Checkout { Cart }
 export fn submit(total: number): Action { Submit(total) }
@@ -57,11 +57,7 @@ export fn transition(state: Checkout, action: Action): Transition {
             Confirm(receipt) -> Transition { state: Paid(total, receipt), message: "Payment confirmed" },
             Cancel -> Transition { state: Cart, message: "Payment cancelled" },
         },
-        Paid(_, _) -> match action {
-            Submit(_) -> Transition { state, message: "Rejected: checkout already paid" },
-            Confirm(_) -> Transition { state, message: "Rejected: checkout already paid" },
-            Cancel -> Transition { state, message: "Rejected: checkout already paid" },
-        },
+        Paid(_, _) -> Transition { state, message: "Rejected: checkout already paid" },
     }
 }
 
@@ -151,7 +147,7 @@ export function describe(state: Checkout): string {
 }
 ```
 
-The outer match selects a state; each inner match accounts for every action. Invalid actions return the original state with an explanation instead of throwing or silently succeeding. `describe` also handles every state, so a UI can render a label without inspecting generated tags.
+The outer match selects a state; each inner match accounts for every action that matters in that state. `Paid` is terminal, so its arm rejects all actions without inspecting them. Invalid actions return the original state with an explanation instead of throwing or silently succeeding. Record shorthand (`state`) preserves the original state; explicit fields construct the changed state. `describe` also handles every state, so a UI can render a label without inspecting generated tags.
 
 TypeScript can express the same guarantees with discriminated unions. Its `never` helper makes forgotten switch cases a type error under strict checking. Floe checks match coverage directly; the TypeScript version uses explicit checks to name the unhandled value. Neither version validates arbitrary JSON or proves that a receipt came from a payment provider.
 
@@ -216,7 +212,7 @@ To run the handwritten TypeScript alternative, save `checkout.ts` and change onl
 
 ## 4. See what happens when the model grows
 
-Try adding `Refunded(number)` to the Floe `Checkout` declaration, then run `bun run build` again. Both `transition` and `describe` have uncovered states: the build reports non-exhaustive matches. Decide which actions a refunded checkout accepts and how the UI displays it before implementing those arms. Adding an action variant similarly requires revisiting every inner action match. Avoid a wildcard arm here: it would hide precisely this feedback.
+Try adding `Refunded(number)` to the Floe `Checkout` declaration, then run `bun run build` again. Both `transition` and `describe` have uncovered states: the build reports non-exhaustive matches. Decide which actions a refunded checkout accepts and how the UI displays it before implementing those arms. Adding an action variant requires revisiting the inner action matches for `Cart` and `Paying`; the terminal `Paid` policy intentionally rejects new actions too. Avoid a wildcard _state_ arm: it would hide feedback when the state model grows.
 
 In the TypeScript alternative, adding a corresponding union member makes the remaining value incompatible with `never` at the exhaustiveness checks when you type-check. The guarantee comes from the union and checking discipline, not from `switch` alone.
 

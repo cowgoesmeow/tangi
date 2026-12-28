@@ -2,7 +2,7 @@
 #![cfg(unix)]
 
 #[path = "fixtures/packed_monorepo/harness.rs"]
-mod harness;
+pub mod harness;
 
 use std::{fs, os::unix::fs::symlink, path::Path, process::Command};
 

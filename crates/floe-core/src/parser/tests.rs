@@ -57,18 +57,18 @@ fn nullable_payload(ty: &TypeExpr) -> &TypeExpr {
 #[test]
 fn nullable_aliases_lower_to_oneof() {
     for payload in ["string", "User", "Array<string>", "{ value: string }", "(string, number)", "\"ok\""] {
-        let ty = alias_type(&format!("typealias Maybe = {payload} | null"));
+        let ty = alias_type(&format!("type Maybe = {payload} | null"));
         nullable_payload(&ty);
     }
-    let ty = alias_type("typealias Empty = null");
+    let ty = alias_type("type Empty = null");
     assert!(matches!(ty.kind, TypeExprKind::Named { name, .. } if name == "null"));
-    let ty = alias_type("typealias Nested = Array<string | null> | null");
+    let ty = alias_type("type Nested = Array<string | null> | null");
     let TypeExprKind::Named { name, type_args, .. } = &nullable_payload(&ty).kind else {
         panic!("expected array");
     };
     assert_eq!(name, "Array");
     nullable_payload(&type_args[0]);
-    let ty = alias_type("typealias Callback = ((string | null) -> number | null) | null");
+    let ty = alias_type("type Callback = ((string | null) -> number | null) | null");
     let TypeExprKind::Function { params, return_type } = &nullable_payload(&ty).kind else {
         panic!("expected function");
     };
@@ -79,12 +79,12 @@ fn nullable_aliases_lower_to_oneof() {
 #[test]
 fn nullable_grammar_rejects_nonnullable_unions_and_missing_operands() {
     for source in [
-        "typealias Bad = string | number",
-        "typealias Bad = string |",
-        "typealias Bad = string | null | null",
-        "typealias Bad = | null",
-        "typealias Bad = Array<string |>",
-        "typealias Bad = null<string>",
+        "type Bad = string | number",
+        "type Bad = string |",
+        "type Bad = string | null | null",
+        "type Bad = | null",
+        "type Bad = Array<string |>",
+        "type Bad = null<string>",
         "const null = 1",
         "match x { -null -> 1 }",
         "const value: string | undefined = 1",
@@ -98,14 +98,14 @@ fn record_spreads_reject_operands_that_cannot_be_preserved() {
     for operand in ["(A & B)", "A & B", "(A | null)", "A | null",
         "{ field: string }", "(A, B)", "(A) -> B", "\"value\"", "null", "()"] {
         for suffix in ["", " | null"] {
-            let source = format!("typealias Row = {{ ...{operand}, extra: string }}{suffix}");
+            let source = format!("type Row = {{ ...{operand}, extra: string }}{suffix}");
             let errors = parse(&source).expect_err(&source);
             assert!(errors.iter().any(|error| error.message.contains("record spreads require a named type")),
                 "missing spread diagnostic for {source}: {errors:?}");
         }
     }
     for operand in ["Base", "Base<string | null>", "typeof base", "(Base)", "((Base<string>))"] {
-        let ty = alias_type(&format!("typealias Row = {{ ...{operand} }} | null"));
+        let ty = alias_type(&format!("type Row = {{ ...{operand} }} | null"));
         assert!(matches!(&nullable_payload(&ty).kind,
             TypeExprKind::Named { .. } | TypeExprKind::TypeOf(_)));
     }
@@ -113,7 +113,7 @@ fn record_spreads_reject_operands_that_cannot_be_preserved() {
 
 #[test]
 fn nullable_inline_records_preserve_spreads_and_empty_shapes() {
-    let ty = alias_type("typealias Row = { ...Base<string>, extra: string } | null");
+    let ty = alias_type("type Row = { ...Base<string>, extra: string } | null");
     let TypeExprKind::Intersection(parts) = &nullable_payload(&ty).kind else {
         panic!("expected composed record");
     };
@@ -124,11 +124,11 @@ fn nullable_inline_records_preserve_spreads_and_empty_shapes() {
         panic!("expected own fields");
     };
     assert_eq!(fields[0].name, "extra");
-    let ty = alias_type("typealias Row = { ...Base } | null");
+    let ty = alias_type("type Row = { ...Base } | null");
     assert!(matches!(&nullable_payload(&ty).kind, TypeExprKind::Named { name, .. } if name == "Base"));
-    let ty = alias_type("typealias Empty = {} | null");
+    let ty = alias_type("type Empty = {} | null");
     assert!(matches!(&nullable_payload(&ty).kind, TypeExprKind::Record(fields) if fields.is_empty()));
-    let ty = alias_type("typealias Rows = Array<{ ...Base, ...Other } | null>");
+    let ty = alias_type("type Rows = Array<{ ...Base, ...Other } | null>");
     let TypeExprKind::Named { type_args, .. } = &ty.kind else { panic!("expected Array") };
     let TypeExprKind::Intersection(parts) = &nullable_payload(&type_args[0]).kind else {
         panic!("expected both spread types");
@@ -140,20 +140,20 @@ fn nullable_inline_records_preserve_spreads_and_empty_shapes() {
 
 #[test]
 fn intersections_keep_complete_grouped_operands() {
-    let ty = alias_type("typealias Both = (A | null) & B");
+    let ty = alias_type("type Both = (A | null) & B");
     let TypeExprKind::Intersection(parts) = &ty.kind else { panic!("expected intersection") };
     assert_eq!(parts.len(), 2);
     assert!(matches!(&nullable_payload(&parts[0]).kind,
         TypeExprKind::Named { name, .. } if name == "A"));
     assert!(matches!(&parts[1].kind, TypeExprKind::Named { name, .. } if name == "B"));
-    let ty = alias_type("typealias Both = A & (B | null)");
+    let ty = alias_type("type Both = A & (B | null)");
     let TypeExprKind::Intersection(parts) = &ty.kind else { panic!("expected intersection") };
     assert_eq!(parts.len(), 2);
     assert!(matches!(&nullable_payload(&parts[1]).kind,
         TypeExprKind::Named { name, .. } if name == "B"));
-    let ty = alias_type("typealias Both = (A & B) | null");
+    let ty = alias_type("type Both = (A & B) | null");
     assert!(matches!(&nullable_payload(&ty).kind, TypeExprKind::Intersection(parts) if parts.len() == 2));
-    let ty = alias_type("typealias Both = (A, B) & { key: string }");
+    let ty = alias_type("type Both = (A, B) & { key: string }");
     let TypeExprKind::Intersection(parts) = &ty.kind else { panic!("expected intersection") };
     assert!(matches!(&parts[0].kind, TypeExprKind::Tuple(types) if types.len() == 2));
     assert!(matches!(&parts[1].kind, TypeExprKind::Record(fields) if fields[0].name == "key"));
@@ -769,7 +769,7 @@ fn brace_construct_disabled_in_match_subject() {
     // not a brace-construct followed by garbage. Suppress in match subject.
     let parse = crate::parser::Parser::new(
         r#"
-        type T = | A | B
+        enum T { A, B }
         const _ = match T { _ -> 1 }
         "#,
     )
@@ -1323,7 +1323,7 @@ fn import_trusted_per_specifier() {
 
 #[test]
 fn type_alias() {
-    match first_item("typealias StringAlias = string") {
+    match first_item("type StringAlias = string") {
         ItemKind::TypeDecl(decl) => {
             assert_eq!(decl.name, "StringAlias");
             assert!(matches!(decl.def, TypeDef::Alias(_)));
@@ -1334,7 +1334,7 @@ fn type_alias() {
 
 #[test]
 fn fn_type_alias_with_labelled_params() {
-    match first_item("typealias Handler = (cmd: number, retries: number) -> number") {
+    match first_item("type Handler = (cmd: number, retries: number) -> number") {
         ItemKind::TypeDecl(decl) => match decl.def {
             TypeDef::Alias(ref te) => match &te.kind {
                 TypeExprKind::Function { params, .. } => {
@@ -1354,7 +1354,7 @@ fn fn_type_alias_with_labelled_params() {
 fn fn_type_alias_without_labels_still_parses() {
     // Parser still accepts unlabelled fn types — the missing-label diagnostic
     // is emitted later by the checker, not the parser.
-    match first_item("typealias Handler = (number) -> number") {
+    match first_item("type Handler = (number) -> number") {
         ItemKind::TypeDecl(decl) => match decl.def {
             TypeDef::Alias(ref te) => match &te.kind {
                 TypeExprKind::Function { params, .. } => {
@@ -1370,38 +1370,28 @@ fn fn_type_alias_without_labels_still_parses() {
 }
 
 #[test]
-fn type_on_structural_alias_is_error() {
-    let errs = parse("type Handler = (req: number) -> number").unwrap_err();
-    assert!(
-        errs.iter().any(|e| e.message.contains("Use `typealias`")),
-        "expected typealias suggestion, got: {:?}",
-        errs.iter().map(|e| &e.message).collect::<Vec<_>>()
-    );
+fn structural_type_accepts_function_signatures() {
+    parse_ok("type Handler = (req: number) -> number");
 }
 
 #[test]
-fn typealias_on_tagged_union_is_error() {
-    let errs = parse("typealias Shape = | Circle(number) | Square(number)").unwrap_err();
-    assert!(
-        errs.iter().any(|e| e.message.contains("Use `type`")),
-        "expected type suggestion, got: {:?}",
-        errs.iter().map(|e| &e.message).collect::<Vec<_>>()
-    );
+fn legacy_declarations_and_malformed_enums_are_rejected() {
+    for (source, hint) in [
+        ("typealias Shape = string", "type Name"),
+        ("type Shape = | Circle(number) | Square(number)", "enum"),
+        ("type SnippetId = SnippetId(number)", "enum"),
+        ("for User { fn id(self) { self.id } }", "impl"),
+        ("enum Empty {}", "variant"),
+        ("type Row = { count: number = 1 }", "struct"),
+    ] {
+        let errors = parse(source).unwrap_err();
+        assert!(errors.iter().any(|e| e.message.contains(hint)), "{source}: {errors:?}");
+    }
 }
 
 #[test]
-fn typealias_on_newtype_is_error() {
-    let errs = parse("typealias SnippetId = SnippetId(number)").unwrap_err();
-    assert!(
-        errs.iter().any(|e| e.message.contains("Use `type`")),
-        "expected type suggestion, got: {:?}",
-        errs.iter().map(|e| &e.message).collect::<Vec<_>>()
-    );
-}
-
-#[test]
-fn typealias_record_is_structural_alias() {
-    match first_item("typealias SnippetRow = { id: number, code: string }") {
+fn type_record_is_structural_alias() {
+    match first_item("type SnippetRow = { id: number, code: string }") {
         ItemKind::TypeDecl(decl) => match &decl.def {
             TypeDef::Alias(te) => match &te.kind {
                 TypeExprKind::Record(fields) => {
@@ -1418,13 +1408,13 @@ fn typealias_record_is_structural_alias() {
 }
 
 #[test]
-fn typealias_record_with_spread_becomes_intersection() {
+fn type_record_with_spread_becomes_intersection() {
     let program = parse_ok(
-        "type Base = { className: string }\n\
-         typealias Button = { ...Base, label: string }",
+        "struct Base { className: string }\n\
+         type Button = { ...Base, label: string }",
     );
     let ItemKind::TypeDecl(decl) = program.items.into_iter().nth(1).unwrap().kind else {
-        panic!("expected second item to be typealias")
+        panic!("expected second item to be type")
     };
     match &decl.def {
         TypeDef::Alias(te) => match &te.kind {
@@ -1442,8 +1432,8 @@ fn typealias_record_with_spread_becomes_intersection() {
 }
 
 #[test]
-fn type_record_is_still_nominal() {
-    match first_item("type User = { name: string, age: number }") {
+fn struct_is_nominal() {
+    match first_item("struct User { name: string, age: number }") {
         ItemKind::TypeDecl(decl) => {
             assert!(matches!(decl.def, TypeDef::Record(_)));
         }
@@ -1453,7 +1443,7 @@ fn type_record_is_still_nominal() {
 
 #[test]
 fn type_record() {
-    match first_item("type User = { id: UserId, name: string }") {
+    match first_item("struct User { id: UserId, name: string }") {
         ItemKind::TypeDecl(decl) => {
             assert_eq!(decl.name, "User");
             match decl.def {
@@ -1467,7 +1457,7 @@ fn type_record() {
 
 #[test]
 fn type_record_pascal_case_fields() {
-    match first_item("type HonoEnv = { Bindings: Env, Variables: Vars }") {
+    match first_item("struct HonoEnv { Bindings: Env, Variables: Vars }") {
         ItemKind::TypeDecl(decl) => {
             assert_eq!(decl.name, "HonoEnv");
             match decl.def {
@@ -1485,7 +1475,7 @@ fn type_record_pascal_case_fields() {
 
 #[test]
 fn type_record_mixed_case_fields() {
-    match first_item("type X = { DB: string, fooBar: number, BAZ: boolean }") {
+    match first_item("struct X { DB: string, fooBar: number, BAZ: boolean }") {
         ItemKind::TypeDecl(decl) => match decl.def {
             TypeDef::Record(ref entries) => {
                 assert_eq!(entries.len(), 3);
@@ -1501,7 +1491,7 @@ fn type_record_mixed_case_fields() {
 
 #[test]
 fn type_newtype_with_pascal_wrapper_parses_as_union() {
-    match first_item("type OrderId = OrderId(Number)") {
+    match first_item("enum OrderId { OrderId(Number) }") {
         ItemKind::TypeDecl(decl) => {
             assert_eq!(decl.name, "OrderId");
             assert!(
@@ -1516,7 +1506,7 @@ fn type_newtype_with_pascal_wrapper_parses_as_union() {
 
 #[test]
 fn type_record_with_spread() {
-    match first_item("type B = { ...A, extra: string }") {
+    match first_item("struct B { ...A, extra: string }") {
         ItemKind::TypeDecl(decl) => {
             assert_eq!(decl.name, "B");
             match decl.def {
@@ -1536,7 +1526,7 @@ fn type_record_with_spread() {
 
 #[test]
 fn type_record_with_multiple_spreads() {
-    match first_item("type C = { ...A, ...B, extra: string }") {
+    match first_item("struct C { ...A, ...B, extra: string }") {
         ItemKind::TypeDecl(decl) => {
             assert_eq!(decl.name, "C");
             match decl.def {
@@ -1555,7 +1545,7 @@ fn type_record_with_multiple_spreads() {
 
 #[test]
 fn type_union() {
-    let input = r#"type Route = | Home | Profile { id: string } | NotFound"#;
+    let input = r#"enum Route { Home, Profile { id: string }, NotFound }"#;
     match first_item(input) {
         ItemKind::TypeDecl(decl) => {
             assert_eq!(decl.name, "Route");
@@ -1577,7 +1567,7 @@ fn type_union() {
 
 #[test]
 fn type_union_positional_fields() {
-    let input = r#"type Route = | Home | Profile(string) | Error(number, string) | Settings { tab: string }"#;
+    let input = r#"enum Route { Home, Profile(string), Error(number, string), Settings { tab: string } }"#;
     match first_item(input) {
         ItemKind::TypeDecl(decl) => {
             assert_eq!(decl.name, "Route");
@@ -1625,7 +1615,7 @@ fn opaque_type() {
 
 #[test]
 fn variant_named_field_in_parens_is_error() {
-    let errs = parse("type Shape = | Circle(radius: number)").unwrap_err();
+    let errs = parse("enum Shape { Circle(radius: number) }").unwrap_err();
     assert!(
         errs.iter().any(|e| e
             .message
@@ -1636,7 +1626,7 @@ fn variant_named_field_in_parens_is_error() {
 
 #[test]
 fn variant_positional_field_in_braces_is_error() {
-    let errs = parse("type Shape = | Rectangle { number, number }").unwrap_err();
+    let errs = parse("enum Shape { Rectangle { number, number } }").unwrap_err();
     assert!(
         errs.iter()
             .any(|e| e.message.contains("`{...}` variants require named fields")),
@@ -1646,7 +1636,7 @@ fn variant_positional_field_in_braces_is_error() {
 
 #[test]
 fn newtype_paren_rejects_named_field() {
-    let errs = parse("type UserId = UserId(id: string)").unwrap_err();
+    let errs = parse("enum UserId { UserId(id: string) }").unwrap_err();
     assert!(
         errs.iter().any(|e| e
             .message
@@ -2053,7 +2043,7 @@ fn full_program() {
     let input = r#"
 import { useState } from "react"
 
-type Todo = { id: string, text: string, done: boolean }
+struct Todo { id: string, text: string, done: boolean }
 
 export fn TodoApp() {
     const (todos, setTodos) = useState([])
@@ -2069,8 +2059,8 @@ export fn TodoApp() {
 #[test]
 fn for_block_basic() {
     let input = r#"
-type User = { name: string }
-for User {
+struct User { name: string }
+impl User {
     fn display(self): string {
         self.name
     }
@@ -2093,8 +2083,8 @@ for User {
 #[test]
 fn for_block_multiple_functions() {
     let input = r#"
-type User = { name: string, age: number }
-for User {
+struct User { name: string, age: number }
+impl User {
     fn display(self): string { self.name }
     fn isAdult(self): bool { self.age >= 18 }
     fn greet(self, greeting: string): string { `${greeting}` }
@@ -2118,7 +2108,7 @@ for User {
 #[test]
 fn for_block_generic_type() {
     let input = r#"
-for Array<User> {
+impl Array<User> {
     fn adults(self): Array<User> { self }
 }
 "#;
@@ -2143,8 +2133,8 @@ for Array<User> {
 #[test]
 fn self_as_expression() {
     let input = r#"
-type User = { name: string }
-for User {
+struct User { name: string }
+impl User {
     fn getName(self): string { self.name }
 }
 "#;
@@ -2169,7 +2159,7 @@ for User {
 
 #[test]
 fn for_block_error_non_fn() {
-    let result = parse("for User { const x = 1 }");
+    let result = parse("impl User { const x = 1 }");
     assert!(result.is_err());
 }
 
@@ -2178,8 +2168,8 @@ fn for_block_error_non_fn() {
 #[test]
 fn export_for_block_marks_all_methods_exported() {
     let input = r#"
-type User = { name: string }
-export for User {
+struct User { name: string }
+export impl User {
     fn display(self): string { self.name }
     fn shout(self): string { self.name }
 }
@@ -2200,7 +2190,7 @@ export for User {
 #[test]
 fn export_for_trait_impl_marks_all_methods_exported() {
     let input = r#"
-type User = { name: string }
+struct User { name: string }
 trait Display { fn display(self): string }
 export impl Display for User {
     fn display(self): string { self.name }
@@ -2219,7 +2209,7 @@ export impl Display for User {
 #[test]
 fn for_block_trait_name_span_points_at_identifier() {
     let input = r#"
-type User = { name: string }
+struct User { name: string }
 trait Display { fn display(self): string }
 impl Display for User {
     fn display(self): string { self.name }
@@ -2239,8 +2229,8 @@ impl Display for User {
 #[test]
 fn per_method_export_still_works_on_for_block() {
     let input = r#"
-type User = { name: string }
-for User {
+struct User { name: string }
+impl User {
     export fn display(self): string { self.name }
     fn helper(self): string { self.name }
 }
@@ -3011,7 +3001,7 @@ fn collect_block_with_const() {
 
 #[test]
 fn newtype_parses_as_single_variant_union() {
-    let item = first_item("type ProductId = ProductId(number)");
+    let item = first_item("enum ProductId { ProductId(number) }");
     match item {
         ItemKind::TypeDecl(decl) => {
             assert_eq!(decl.name, "ProductId");
@@ -3035,7 +3025,7 @@ fn newtype_parses_as_single_variant_union() {
 
 #[test]
 fn newtype_paren_syntax() {
-    let item = first_item("type UserId = UserId(string)");
+    let item = first_item("enum UserId { UserId(string) }");
     match item {
         ItemKind::TypeDecl(decl) => {
             assert_eq!(decl.name, "UserId");
@@ -3060,7 +3050,7 @@ fn newtype_paren_syntax() {
 #[test]
 fn newtype_with_named_field_is_record() {
     // With new syntax, `{ value: number }` is a record, not a newtype
-    let item = first_item("type UserId = { value: number }");
+    let item = first_item("struct UserId { value: number }");
     match item {
         ItemKind::TypeDecl(decl) => {
             assert_eq!(decl.name, "UserId");
@@ -3076,7 +3066,7 @@ fn newtype_with_named_field_is_record() {
 
 #[test]
 fn type_alias_still_parses_as_alias() {
-    let item = first_item("typealias Name = string");
+    let item = first_item("type Name = string");
     match item {
         ItemKind::TypeDecl(decl) => {
             assert_eq!(decl.name, "Name");
@@ -3191,7 +3181,7 @@ fn fn_param_accepts_todo_keyword() {
 
 #[test]
 fn record_type_accepts_type_as_field_name() {
-    let prog = parse_ok("type Message = { type: string, body: string }");
+    let prog = parse_ok("struct Message { type: string, body: string }");
     let ItemKind::TypeDecl(decl) = &prog.items[0].kind else {
         panic!("expected TypeDecl");
     };
@@ -3234,7 +3224,7 @@ fn jsx_prop_accepts_type_keyword() {
 
 #[test]
 fn type_decl_still_parses_as_type_decl() {
-    let prog = parse_ok("type User = { name: string }");
+    let prog = parse_ok("struct User { name: string }");
     assert!(matches!(prog.items[0].kind, ItemKind::TypeDecl { .. }));
 }
 

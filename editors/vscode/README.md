@@ -4,7 +4,7 @@
 
 [Try the playground](https://floe.cowgoesmoo.org/playground/) · [Get started](https://floe.cowgoesmoo.org/start/) · [Editor guide](https://floe.cowgoesmoo.org/projects/editor/) · [Downloads](https://github.com/cowgoesmeow/floe-releases/releases)
 
-If you installed a 1.x preview, switch back to the release channel and install version 0.35.1 explicitly. Update your project pin to `0.35.0-privfloe.1` and restart the language server.
+If you installed a 1.x preview, switch back to the release channel and install version 0.36.1 explicitly. Update your project pin to `0.36.0-privfloe.1` and restart the language server.
 
 ## Start with one file
 
@@ -27,6 +27,8 @@ export fn greeting(name: Option<string>): string {
 
 Syntax highlighting and snippets work without the compiler. Diagnostics, completions, hover, navigation, rename and formatting use `floe lsp`. In Restricted Mode the extension does not start executables or download a compiler.
 
+Highlighting covers `export` and package-internal `internal` declarations, including implementations and methods, generic method calls and references, and qualified enum patterns. Use `ifn` for an internal function or method; `efn` remains the exported-function snippet.
+
 ![Floe compiler installation prompt in VS Code](https://floe.cowgoesmoo.org/editor/floe-install.png)
 
 ## Which compiler runs?
@@ -43,7 +45,7 @@ If none is available, the default is to **ask**. Managed installs support **Linu
 For terminal builds and CI, [install mise and Bun](https://floe.cowgoesmoo.org/start/) and pin the same release in your project:
 
 ```sh
-mise use github:cowgoesmeow/floe-releases@0.35.0-privfloe.1
+mise use github:cowgoesmeow/floe-releases@0.36.0-privfloe.1
 mise exec -- floe --version
 ```
 
@@ -70,7 +72,7 @@ Tasks rediscover the compiler from the project root, honoring the project mise p
 | --- | --- | --- |
 | `floe.serverPath` | Empty | Automatic discovery. Set an absolute executable path to override it. |
 | `floe.compiler.autoInstall` | `prompt` | Ask first, download automatically (`always`), or do neither (`never`). User setting only. |
-| `floe.compiler.version` | `bundled` | Target this extension’s release, or require an exact version such as `0.35.0-privfloe.1`. Only the matched release has download checksums; supply other versions yourself. |
+| `floe.compiler.version` | `bundled` | Target this extension’s release, or require an exact version such as `0.36.0-privfloe.1`. Only the matched release has download checksums; supply other versions yourself. |
 | `floe.compiler.useMise` | `true` | Consult project mise pins before PATH. |
 | `floe.trace.server` | `off` | Set to `messages` or `verbose` to trace language-server communication. |
 

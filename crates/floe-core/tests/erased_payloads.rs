@@ -69,7 +69,7 @@ fn generic_union_annotations_validate_specialized_erased_fields() {
     ] {
         assert_checked(
             &format!(
-                "type Patch<T> = Change({field}) | Skip\nexport fn pass(x: Patch<{argument}>): Patch<{argument}> {{ x }}"
+                "enum Patch<T> {{ Change({field}), Skip, }}\nexport fn pass(x: Patch<{argument}>): Patch<{argument}> {{ x }}"
             ),
             true,
         );
@@ -81,13 +81,13 @@ fn specialization_follows_nested_generic_aliases_and_unions() {
     for argument in ["null", "number | null"] {
         assert_checked(
             &format!(
-                "typealias Payload<T> = Settable<T>\ntype Inner<T> = Change(Payload<T>) | Skip\ntype Outer<T> = Wrap(Inner<T>) | Empty\nexport fn pass(x: Outer<{argument}>): Outer<{argument}> {{ x }}"
+                "type Payload<T> = Settable<T>\nenum Inner<T> {{ Change(Payload<T>), Skip, }}\nenum Outer<T> {{ Wrap(Inner<T>), Empty, }}\nexport fn pass(x: Outer<{argument}>): Outer<{argument}> {{ x }}"
             ),
             true,
         );
     }
     assert_checked(
-        "type Node<T> = Next(Node<T>) | Leaf(Settable<T>)\nexport fn pass(x: Node<null>): Node<null> { x }",
+        "enum Node<T> { Next(Node<T>), Leaf(Settable<T>), }\nexport fn pass(x: Node<null>): Node<null> { x }",
         true,
     );
 }
@@ -103,13 +103,13 @@ fn safe_generic_union_specializations_remain_valid() {
     ] {
         assert_checked(
             &format!(
-                "type Patch<T> = Change({field}) | Skip\nexport fn pass(x: Patch<{argument}>): Patch<{argument}> {{ x }}"
+                "enum Patch<T> {{ Change({field}), Skip, }}\nexport fn pass(x: Patch<{argument}>): Patch<{argument}> {{ x }}"
             ),
             false,
         );
     }
     assert_checked(
-        "type Node<T> = Next(Node<T>) | Leaf(Option<T>)\nexport fn pass(x: Node<null>): Node<null> { x }",
+        "enum Node<T> { Next(Node<T>), Leaf(Option<T>), }\nexport fn pass(x: Node<null>): Node<null> { x }",
         false,
     );
 }
@@ -147,7 +147,7 @@ fn opaque_alias_representations_cannot_hide_erased_collisions() {
         true,
     );
     assert_checked(
-        "opaque type Empty = null\nopaque type Hidden = Empty\ntype Patch<T> = Change(Settable<T>) | Skip\nexport fn pass(x: Patch<Hidden>): Patch<Hidden> { x }",
+        "opaque type Empty = null\nopaque type Hidden = Empty\nenum Patch<T> { Change(Settable<T>), Skip, }\nexport fn pass(x: Patch<Hidden>): Patch<Hidden> { x }",
         true,
     );
 }
@@ -173,7 +173,7 @@ fn opaque_aliases_preserve_safe_erased_payloads() {
         false,
     );
     assert_checked(
-        "opaque type Hidden<T> = { value: T }\nexport fn pass(x: Settable<Hidden<null>>): Settable<Hidden<null>> { x }",
+        "opaque struct Hidden<T> { value: T }\nexport fn pass(x: Settable<Hidden<null>>): Settable<Hidden<null>> { x }",
         false,
     );
     assert_checked(
@@ -187,13 +187,13 @@ fn generic_erasure_requires_a_proven_distinct_representation() {
     for wrapper in ["Option", "Settable"] {
         assert_checked(
             &format!(
-                "type Patch<T> = Change({wrapper}<T>) | Skip\nexport fn pass<T>(x: Patch<T>): Patch<T> {{ x }}"
+                "enum Patch<T> {{ Change({wrapper}<T>), Skip, }}\nexport fn pass<T>(x: Patch<T>): Patch<T> {{ x }}"
             ),
             true,
         );
         assert_checked(
             &format!(
-                "type Patch<T> = Change({wrapper}<Array<T>>) | Skip\nexport fn pass<T>(x: Patch<T>): Patch<T> {{ x }}"
+                "enum Patch<T> {{ Change({wrapper}<Array<T>>), Skip, }}\nexport fn pass<T>(x: Patch<T>): Patch<T> {{ x }}"
             ),
             false,
         );
@@ -233,13 +233,13 @@ fn repeated_alias_applications_are_not_recursive_back_edges() {
         );
         assert_checked(
             &format!(
-                "opaque type Hidden<T> = T\ntype Patch<T> = Change({wrapper}<T>) | Skip\nexport fn pass(x: Patch<Hidden<Hidden<{argument}>>>): Patch<Hidden<Hidden<{argument}>>> {{ x }}"
+                "opaque type Hidden<T> = T\nenum Patch<T> {{ Change({wrapper}<T>), Skip, }}\nexport fn pass(x: Patch<Hidden<Hidden<{argument}>>>): Patch<Hidden<Hidden<{argument}>>> {{ x }}"
             ),
             collision,
         );
     }
     assert_checked(
-        "type Node<T> = Leaf(Option<T>) | Next(Node<Option<T>>)\nexport fn pass(x: Node<number>): Node<number> { x }",
+        "enum Node<T> { Leaf(Option<T>), Next(Node<Option<T>>), }\nexport fn pass(x: Node<number>): Node<number> { x }",
         true,
     );
 }
@@ -255,13 +255,13 @@ fn inferred_union_constructors_validate_every_specialized_variant() {
     ] {
         assert_checked(
             &format!(
-                "type Patch<T> = Raw(T) | Change({wrapper}<T>)\nexport const inferred = Raw({value})"
+                "enum Patch<T> {{ Raw(T), Change({wrapper}<T>), }}\nexport const inferred = Raw({value})"
             ),
             collision,
         );
     }
     assert_checked(
-        "opaque type Empty = null\nconst empty: Empty = null\ntype Patch<T> = Raw(T) | Change(Settable<T>)\nexport const inferred = Raw(empty)",
+        "opaque type Empty = null\nconst empty: Empty = null\nenum Patch<T> { Raw(T), Change(Settable<T>), }\nexport const inferred = Raw(empty)",
         true,
     );
 }
@@ -269,11 +269,11 @@ fn inferred_union_constructors_validate_every_specialized_variant() {
 #[test]
 fn expanding_recursive_generics_without_erased_fields_remain_valid() {
     for source in [
-        "type Node<T> = Leaf(T) | Next(Node<Array<T>>)\nexport fn pass(x: Node<number>): Node<number> { x }",
-        "type Node<T> = Leaf(T) | Next(Node<(T, T)>)\nexport fn pass(x: Node<number>): Node<number> { x }",
-        "type Node<T> = Leaf(T) | Next(Node<Array<T>>)\nexport const inferred = Leaf(1)",
-        "type Left<T> = End(T) | ToRight(Right<Array<T>>)\ntype Right<T> = Back(Left<Array<T>>)\nexport fn pass(x: Left<number>): Left<number> { x }",
-        "type Node<T> = Leaf(T) | Next(Node<Array<T>>)\ntype Wrapped<T> = Tree(Node<T>) | Extra(Option<T>)\nexport fn pass(x: Wrapped<number>): Wrapped<number> { x }",
+        "enum Node<T> { Leaf(T), Next(Node<Array<T>>), }\nexport fn pass(x: Node<number>): Node<number> { x }",
+        "enum Node<T> { Leaf(T), Next(Node<(T, T)>), }\nexport fn pass(x: Node<number>): Node<number> { x }",
+        "enum Node<T> { Leaf(T), Next(Node<Array<T>>), }\nexport const inferred = Leaf(1)",
+        "enum Left<T> { End(T), ToRight(Right<Array<T>>), }\nenum Right<T> { Back(Left<Array<T>>), }\nexport fn pass(x: Left<number>): Left<number> { x }",
+        "enum Node<T> { Leaf(T), Next(Node<Array<T>>), }\nenum Wrapped<T> { Tree(Node<T>), Extra(Option<T>), }\nexport fn pass(x: Wrapped<number>): Wrapped<number> { x }",
     ] {
         assert_checked(source, false);
     }
@@ -282,19 +282,19 @@ fn expanding_recursive_generics_without_erased_fields_remain_valid() {
 #[test]
 fn recursive_erasure_validation_tracks_representation_not_argument_growth() {
     for source in [
-        "type Node<T> = Leaf(Option<number>) | Next(Node<Array<T>>)\nexport fn pass(x: Node<number>): Node<number> { x }",
-        "type Node<T> = Leaf(Option<number>) | Next(Node<(T, T)>)\nexport fn pass(x: Node<number>): Node<number> { x }",
-        "type Node<T> = Leaf(Option<number>) | Next(Node<Array<T>>)\nexport fn pass<T>(x: Node<T>): Node<T> { x }",
-        "type Node<T> = Leaf(Option<T>) | Next(Node<Array<T>>)\nexport fn pass(x: Node<null>): Node<null> { x }",
-        "type Node<A, B> = Leaf(Option<A>) | Next(Node<A, Array<B>>)\nexport fn pass(x: Node<number, null>): Node<number, null> { x }",
-        "opaque type Hidden<T> = { value: T }\ntype Node<T> = Leaf(Settable<Hidden<T>>) | Next(Node<Array<T>>)\nexport fn pass(x: Node<number>): Node<number> { x }",
+        "enum Node<T> { Leaf(Option<number>), Next(Node<Array<T>>), }\nexport fn pass(x: Node<number>): Node<number> { x }",
+        "enum Node<T> { Leaf(Option<number>), Next(Node<(T, T)>), }\nexport fn pass(x: Node<number>): Node<number> { x }",
+        "enum Node<T> { Leaf(Option<number>), Next(Node<Array<T>>), }\nexport fn pass<T>(x: Node<T>): Node<T> { x }",
+        "enum Node<T> { Leaf(Option<T>), Next(Node<Array<T>>), }\nexport fn pass(x: Node<null>): Node<null> { x }",
+        "enum Node<A, B> { Leaf(Option<A>), Next(Node<A, Array<B>>), }\nexport fn pass(x: Node<number, null>): Node<number, null> { x }",
+        "opaque struct Hidden<T> { value: T }\nenum Node<T> { Leaf(Settable<Hidden<T>>), Next(Node<Array<T>>), }\nexport fn pass(x: Node<number>): Node<number> { x }",
     ] {
         assert_checked(source, false);
     }
     for source in [
-        "type Node<T> = Constant(Option<number>) | Next(Node<Option<T>>) | Leaf(Option<T>)\nexport fn pass(x: Node<number>): Node<number> { x }",
-        "type Node<A, B> = Leaf(Settable<A>) | Next(Node<B, A>)\nexport fn pass(x: Node<number, null>): Node<number, null> { x }",
-        "type Node<T> = Leaf(Settable<T>) | Next(Node<number | null>)\nexport fn pass(x: Node<number>): Node<number> { x }",
+        "enum Node<T> { Constant(Option<number>), Next(Node<Option<T>>), Leaf(Option<T>), }\nexport fn pass(x: Node<number>): Node<number> { x }",
+        "enum Node<A, B> { Leaf(Settable<A>), Next(Node<B, A>), }\nexport fn pass(x: Node<number, null>): Node<number, null> { x }",
+        "enum Node<T> { Leaf(Settable<T>), Next(Node<number | null>), }\nexport fn pass(x: Node<number>): Node<number> { x }",
     ] {
         assert_checked(source, true);
     }

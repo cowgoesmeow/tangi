@@ -20,7 +20,7 @@ mod recursive_alias_tests {
                 nested = format!("Branch<{nested}>");
             }
             let ast = program(&format!(
-                "typealias Branch<T> = {{ {fields} }}\nfn identity(value: {nested}): {nested} {{ value }}\nconst bad: number = \"wrong\""
+                "type Branch<T> = {{ {fields} }}\nfn identity(value: {nested}): {nested} {{ value }}\nconst bad: number = \"wrong\""
             ));
             let diagnostics = Checker::new().check(&ast);
             assert!(
@@ -37,7 +37,7 @@ mod recursive_alias_tests {
             );
         }
         let ast = program(
-            "typealias Pair<T> = { left: T, right: T }\nfn identity(value: Pair<Pair<Pair<number>>>): Pair<Pair<Pair<number>>> { value }\nconst bad: Pair<number> = { left: \"wrong\", right: 1 }",
+            "type Pair<T> = { left: T, right: T }\nfn identity(value: Pair<Pair<Pair<number>>>): Pair<Pair<Pair<number>>> { value }\nconst bad: Pair<number> = { left: \"wrong\", right: 1 }",
         );
         let diagnostics = Checker::new().check(&ast);
         assert!(
@@ -57,7 +57,7 @@ mod recursive_alias_tests {
     #[test]
     fn generic_record_parameters_are_scoped_and_instantiated() {
         let ast = program(
-            "typealias Box<T> = { value: T }\nconst good: Box<string> = { value: \"ok\" }\nconst bad: Box<number> = { value: \"wrong\" }\nconst leaked: T = 1",
+            "type Box<T> = { value: T }\nconst good: Box<string> = { value: \"ok\" }\nconst bad: Box<number> = { value: \"wrong\" }\nconst leaked: T = 1",
         );
         let diagnostics = Checker::new().check(&ast);
         assert!(
@@ -81,7 +81,7 @@ mod recursive_alias_tests {
     #[test]
     fn recursive_generic_fields_preserve_the_outer_payload_type() {
         let ast = program(
-            "type Node<T> = { value: T, children: Array<Node<T>> }\n\
+            "struct Node<T> { value: T, children: Array<Node<T>> }\n\
              export fn read(node: Node<string>): string { node.value }\n\
              export fn wrong(node: Node<number>): string { node.value }",
         );
@@ -101,11 +101,11 @@ mod recursive_alias_tests {
     #[test]
     fn recursive_aliases_are_rejected_before_identity_inference() {
         for source in [
-            "typealias Tree = Array<Tree>\nfn identity(x: Tree): Tree { x }",
-            "typealias A = Array<B>\ntypealias B = A\nfn identity(x: A): A { x }",
-            "typealias Grow<T> = Array<Grow<Array<T>>>\nfn identity(x: Grow<number>): Grow<number> { x }",
-            "typealias Callback = (Callback) -> number",
-            "typealias Tree = { children: Array<Tree> }",
+            "type Tree = Array<Tree>\nfn identity(x: Tree): Tree { x }",
+            "type A = Array<B>\ntype B = A\nfn identity(x: A): A { x }",
+            "type Grow<T> = Array<Grow<Array<T>>>\nfn identity(x: Grow<number>): Grow<number> { x }",
+            "type Callback = (Callback) -> number",
+            "type Tree = { children: Array<Tree> }",
         ] {
             let ast = program(source);
             let diagnostics = Checker::new().check(&ast);
@@ -123,7 +123,7 @@ mod recursive_alias_tests {
 
     #[test]
     fn recursive_alias_diagnostic_anchors_the_rhs() {
-        let ast = program("typealias Tree = Array<Tree>");
+        let ast = program("type Tree = Array<Tree>");
         let super::super::ItemKind::TypeDecl(decl) = &ast.items[0].kind else {
             panic!("type declaration");
         };
@@ -136,7 +136,7 @@ mod recursive_alias_tests {
 
     #[test]
     fn imported_recursive_alias_anchors_the_import_not_foreign_offsets() {
-        let dependency = program("export typealias Tree = Array<Tree>");
+        let dependency = program("export type Tree = Array<Tree>");
         let super::super::ItemKind::TypeDecl(decl) = &dependency.items[0].kind else {
             panic!("type declaration");
         };
@@ -160,11 +160,11 @@ mod recursive_alias_tests {
     #[test]
     fn generic_nesting_and_nominal_recursion_are_not_alias_cycles() {
         for source in [
-            "typealias Identity<T> = T\ntypealias Nested = Identity<Identity<number>>",
-            "typealias List<T> = Array<T>\ntypealias Nested = List<List<number>>",
-            "type Node = { children: Array<Node> }\ntypealias Tree = Node",
-            "type Tree = | Leaf | Branch(Tree)",
-            "typealias T = number\ntypealias Box<T> = Array<T>",
+            "type Identity<T> = T\ntype Nested = Identity<Identity<number>>",
+            "type List<T> = Array<T>\ntype Nested = List<List<number>>",
+            "struct Node { children: Array<Node> }\ntype Tree = Node",
+            "enum Tree { Leaf, Branch(Tree) }",
+            "type T = number\ntype Box<T> = Array<T>",
         ] {
             let ast = program(source);
             let mut checker = Checker::new();

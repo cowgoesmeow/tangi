@@ -39,7 +39,7 @@ fn pattern_admissibility_editor_diagnostics_preserve_nested_ranges() {
         ("string", "1..3", "1..3", "number range pattern"),
     ] {
         let source = format!(
-            "type State = Ready(number) | Empty\ntypealias Row = {{ count: number }}\nfn inspect(value: {ty}) {{\nmatch value {{ {pattern} -> 0, _ -> 1 }}\n}}"
+            "enum State {{ Ready(number), Empty, }}\ntype Row = {{ count: number }}\nfn inspect(value: {ty}) {{\nmatch value {{ {pattern} -> 0, _ -> 1 }}\n}}"
         );
         let analysed = analyse::analyse_module(&source, ModuleInputs::default());
         let diagnostics = FloeLsp::convert_diagnostics(&source, &analysed.diagnostics);
@@ -141,7 +141,7 @@ fn shorthand_callback_editor_diagnostics() {
         ),
     ] {
         let source = format!(
-            "type User = {{ id: number, active: boolean }}\nconst users = [User {{ id: 1, active: true }}]\n{body}"
+            "struct User {{ id: number, active: boolean }}\nconst users = [User {{ id: 1, active: true }}]\n{body}"
         );
         let program = Parser::new(&source).parse_program().unwrap();
         let analysed = analyse::analyse_parsed(program, ModuleInputs::default());
@@ -166,13 +166,13 @@ fn imported_generic_private_fields_use_producer_scope_in_editor_diagnostics() {
 
     let path = std::env::temp_dir().join("floe-private-generic-editor/main.fl");
     let producer = path.parent().unwrap().join("producer.fl");
-    let dependency = "typealias Detail = { label: string }\ntypealias Meta = { detail: Detail }\ntypealias Box<T> = { value: T, meta: Meta }\nexport fn read(box: Box<string>): string { box.value }";
+    let dependency = "type Detail = { label: string }\ntype Meta = { detail: Detail }\ntype Box<T> = { value: T, meta: Meta }\nexport fn read(box: Box<string>): string { box.value }";
     for (payload, valid) in [
         ("{ detail: { label: \"producer\" } }", true),
         ("{ detail: 42 }", false),
     ] {
         let source = format!(
-            "import {{ read }} from \"./producer\"\ntypealias Meta = {{ detail: number }}\nconst _result = read({{ value: \"ok\", meta: {payload} }})"
+            "import {{ read }} from \"./producer\"\ntype Meta = {{ detail: number }}\nconst _result = read({{ value: \"ok\", meta: {payload} }})"
         );
         let program = Parser::new(&source).parse_program().unwrap();
         let (resolved_imports, _) = resolve_imports_cached(
@@ -211,8 +211,8 @@ fn imported_generic_signatures_isolate_producers_in_editor_diagnostics() {
     let b = path.parent().unwrap().join("b.fl");
     let barrel_path = path.parent().unwrap().join("barrel.fl");
     let chain_path = path.parent().unwrap().join("chain.fl");
-    let producer_a = "type Meta = { label: string }\ntype BoxA<T> = { value: T, meta: Meta }\nexport fn readA(box: BoxA<string>): string { box.value }";
-    let producer_b = "type Meta = { label: number }\ntype BoxB<T> = { value: T, meta: Meta }\nexport fn readB(box: BoxB<string>): string { box.value }";
+    let producer_a = "struct Meta { label: string }\ntype BoxA<T> = { value: T, meta: Meta }\nexport fn readA(box: BoxA<string>): string { box.value }";
+    let producer_b = "struct Meta { label: number }\ntype BoxB<T> = { value: T, meta: Meta }\nexport fn readB(box: BoxB<string>): string { box.value }";
     for imports in [
         "import { readA } from \"./a\"\nimport { readB } from \"./b\"",
         "import { readB } from \"./b\"\nimport { readA } from \"./a\"",
@@ -278,7 +278,7 @@ fn branching_generic_expansion_reports_an_editor_diagnostic() {
         nested = format!("Pair<{nested}>");
     }
     let source = format!(
-        "typealias Pair<T> = {{ left: T, right: T }}\nfn identity(value: {nested}): {nested} {{ value }}"
+        "type Pair<T> = {{ left: T, right: T }}\nfn identity(value: {nested}): {nested} {{ value }}"
     );
     let analysed = analyse::analyse_module(&source, ModuleInputs::default());
     let diagnostics = FloeLsp::convert_diagnostics(&source, &analysed.diagnostics);
@@ -292,7 +292,7 @@ fn branching_generic_expansion_reports_an_editor_diagnostic() {
 
 #[test]
 fn array_index_erased_option_reports_editor_diagnostic_through_aliases() {
-    let source = "typealias Maybe = Option<number>\ntypealias Values = Array<Maybe>\nfn get(xs: Values) { xs[0] }";
+    let source = "type Maybe = Option<number>\ntype Values = Array<Maybe>\nfn get(xs: Values) { xs[0] }";
     let analysed = analyse::analyse_module(source, ModuleInputs::default());
     let diagnostics = FloeLsp::convert_diagnostics(source, &analysed.diagnostics);
     assert!(
@@ -312,7 +312,7 @@ fn array_index_erased_option_reports_editor_diagnostic_through_aliases() {
 
 #[test]
 fn generic_record_diagnostics_reject_bad_payload_without_unbound_parameter() {
-    let source = "typealias Box<T> = { value: T }\nconst good: Box<string> = { value: \"ok\" }\nconst bad: Box<number> = { value: \"wrong\" }";
+    let source = "type Box<T> = { value: T }\nconst good: Box<string> = { value: \"ok\" }\nconst bad: Box<number> = { value: \"wrong\" }";
     let analysed = analyse::analyse_module(source, ModuleInputs::default());
     let diagnostics = FloeLsp::convert_diagnostics(source, &analysed.diagnostics);
     assert!(
@@ -682,7 +682,7 @@ fn symbol_index_const() {
 
 #[test]
 fn symbol_index_type() {
-    let source = "type User = { name: string, age: number }";
+    let source = "struct User { name: string, age: number }";
     let index = build_index(source);
     let syms = index.find_by_name("User");
     assert_eq!(syms.len(), 1);
@@ -700,7 +700,7 @@ fn symbol_index_import() {
 
 #[test]
 fn symbol_index_union_variants() {
-    let source = "type Color = | Red | Green | Blue";
+    let source = "enum Color { Red, Green, Blue, }";
     let index = build_index(source);
     assert_eq!(index.find_by_name("Color").len(), 1);
     assert_eq!(index.find_by_name("Red").len(), 1);
@@ -1168,11 +1168,11 @@ fn outer() {
 #[test]
 fn match_context_detects_variants() {
     // Build the index from valid source with the type declaration
-    let valid_source = "type Color = | Red | Green | Blue";
+    let valid_source = "enum Color { Red, Green, Blue, }";
     let (index, _) = build_index_and_types(valid_source);
 
     // Simulate incomplete source as it would appear in the editor
-    let editor_source = "type Color = | Red | Green | Blue\nmatch Color {\n    ";
+    let editor_source = "enum Color { Red, Green, Blue, }\nmatch Color {\n    ";
     let offset = editor_source.len();
     let variants = detect_match_context(editor_source, offset, &index);
     assert!(variants.is_some(), "should detect match context");
@@ -1184,10 +1184,10 @@ fn match_context_detects_variants() {
 
 #[test]
 fn match_context_not_detected_outside_match() {
-    let valid_source = "type Color = | Red | Green | Blue";
+    let valid_source = "enum Color { Red, Green, Blue, }";
     let (index, _) = build_index_and_types(valid_source);
 
-    let editor_source = "type Color = | Red | Green | Blue\nconst x = ";
+    let editor_source = "enum Color { Red, Green, Blue, }\nconst x = ";
     let offset = editor_source.len();
     let variants = detect_match_context(editor_source, offset, &index);
     assert!(
@@ -1199,10 +1199,10 @@ fn match_context_not_detected_outside_match() {
 #[test]
 fn match_context_emits_shape_aware_snippets() {
     let source = r#"
-type Shape = | Unit
-    | Circle(number)
-    | Rect(number, number)
-    | Rectangle { width: number, height: number }
+enum Shape { Unit,
+    Circle(number),
+    Rect(number, number),
+    Rectangle { width: number, height: number }, }
 "#;
     let (index, _) = build_index_and_types(source);
     let editor_source = format!("{source}match Shape {{\n    ");
@@ -1588,8 +1588,8 @@ fn import_path_at_offset_single_quotes() {
 #[test]
 fn symbol_index_for_block_function_detail() {
     let source = r#"
-type Todo = { text: string, done: boolean }
-for Array<Todo> {
+struct Todo { text: string, done: boolean }
+impl Array<Todo> {
     export fn remaining(self): number { 0 }
 }
 "#;
@@ -1667,7 +1667,7 @@ fn simulate_goto_def(source: &str, cursor_offset: usize) -> Option<(usize, usize
 
 #[test]
 fn goto_def_type_usage_in_annotation() {
-    let source = "type Color = | Red | Green | Blue\nfn pick(c: Color): string { \"ok\" }\n";
+    let source = "enum Color { Red, Green, Blue, }\nfn pick(c: Color): string { \"ok\" }\n";
     // Find "Color" in let pick(c: Color)
     let usage_offset = source.find("fn pick(c: Color)").unwrap() + "fn pick(c: ".len();
     eprintln!(
@@ -1699,7 +1699,7 @@ fn goto_def_const_variable_usage() {
 
 #[test]
 fn goto_def_union_variant_in_match() {
-    let source = "type Color = | Red | Green | Blue\nfn describe(c: Color): string {\n    match c {\n        Red -> \"red\",\n        Green -> \"green\",\n        Blue -> \"blue\",\n    }\n}\n";
+    let source = "enum Color { Red, Green, Blue, }\nfn describe(c: Color): string {\n    match c {\n        Red -> \"red\",\n        Green -> \"green\",\n        Blue -> \"blue\",\n    }\n}\n";
     // Find "Red" in match arm
     let usage_offset = source.find("Red -> \"red\"").unwrap();
     eprintln!(
@@ -1716,7 +1716,7 @@ fn goto_def_union_variant_in_match() {
 #[test]
 fn type_map_has_field_entries_for_records() {
     let source = r#"
-type User = { name: string, age: number }
+struct User { name: string, age: number }
 const u = User(name: "a", age: 1)
 "#;
     let (_, type_map) = build_index_and_types(source);
@@ -1740,7 +1740,7 @@ const u = User(name: "a", age: 1)
 #[test]
 fn dot_access_completions_for_record_type() {
     let source = r#"
-type User = { name: string, age: number }
+struct User { name: string, age: number }
 const u = User(name: "a", age: 1)
 "#;
     let (index, type_map) = build_index_and_types(source);
@@ -3959,14 +3959,15 @@ async fn pipe_projections_offer_typed_fields_hover_and_definition() {
     };
     let (server, _wire, transport) = scheduling_server().await;
     let uri = Url::parse("untitled:pipe-projections").unwrap();
-    for keyword in ["type", "typealias"] {
-        let value = if keyword == "type" {
+    for keyword in ["struct", "type"] {
+        let value = if keyword == "struct" {
             "User { profile: Profile { name: \"Ada\" }, email: \"a@b\" }"
         } else {
             "{ profile: { name: \"Ada\" }, email: \"a@b\" }"
         };
+        let equals = if keyword == "type" { " =" } else { "" };
         let prelude = format!(
-            "{keyword} Profile = {{ name: string }}\n{keyword} User = {{ profile: Profile, email: string }}\nconst user: User = {value}\nfn greet(name: string): string {{ name }}\ntype Other = {{ name: number, age: number }}\nconst profile = Other {{ name: 7, age: 8 }}\n"
+            "{keyword} Profile{equals} {{ name: string }}\n{keyword} User{equals} {{ profile: Profile, email: string }}\nconst user: User = {value}\nfn greet(name: string): string {{ name }}\nstruct Other {{ name: number, age: number }}\nconst profile = Other {{ name: 7, age: 8 }}\n"
         );
         for (stage, suffix, expected) in [
             ("user |> _.", "_.", "profile"),
@@ -4078,7 +4079,7 @@ async fn definition_at_receiver_end_still_targets_the_binding() {
     let (server, _wire, transport) = scheduling_server().await;
     let uri = Url::parse("untitled:receiver.fl").unwrap();
     let content: Arc<str> =
-        "type User = { name: string }\nconst user = User { name: \"Ada\" }\nconst _name = user.name"
+        "struct User { name: string }\nconst user = User { name: \"Ada\" }\nconst _name = user.name"
             .into();
     let offset = content.rfind(".name").unwrap();
     let (doc, _) =
@@ -4114,7 +4115,7 @@ async fn pipe_projections_resolve_fields_from_imported_return_types() {
     let (server, _wire, transport) = scheduling_server().await;
     let directory = tempfile::tempdir().unwrap();
     let producer_path = directory.path().join("producer.fl");
-    let producer = "type Profile = { name: string }\ntype User = { profile: Profile }\nexport fn getUser(): User { User { profile: Profile { name: \"Ada\" } } }\n";
+    let producer = "struct Profile { name: string }\ntype User = { profile: Profile }\nexport fn getUser(): User { User { profile: Profile { name: \"Ada\" } } }\n";
     std::fs::write(&producer_path, producer).unwrap();
     let uri = Url::from_file_path(directory.path().join("consumer.fl")).unwrap();
     let content: Arc<str> =
@@ -4545,10 +4546,10 @@ async fn record_literal_completion_offers_only_missing_keys() {
 
     let (server, mut wire, transport) = scheduling_server().await;
     let (_dir, uri) = scheduling_project();
-    let declarations = "type User = { name: string, age: number, active: boolean }\n\
-                        type Child = { label: string, count: number }\n\
-                        type Parent = { child: Child, other: number }\n\
-                        type Metadata = { type: string, count: number }\n";
+    let declarations = "struct User { name: string, age: number, active: boolean }\n\
+                        struct Child { label: string, count: number }\n\
+                        struct Parent { child: Child, other: number }\n\
+                        struct Metadata { type: string, count: number }\n";
     for (version, (literal, expected)) in [
         ("User { | }", vec!["active", "age", "name"]),
         (r#"User { name: "},", | age: 2 }"#, vec!["active"]),
@@ -4642,7 +4643,7 @@ async fn record_literal_completion_preserves_existing_colon_and_value_context() 
     .enumerate()
     {
         let marked = format!(
-            "type User = {{ name: string, age: number }}\nconst value = \"Ada\"\nconst _user = {literal}"
+            "struct User {{ name: string, age: number }}\nconst value = \"Ada\"\nconst _user = {literal}"
         );
         let offset = marked.find('|').unwrap();
         let source = marked.replacen('|', "", 1);

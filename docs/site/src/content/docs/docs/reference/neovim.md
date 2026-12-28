@@ -76,7 +76,7 @@ Instead of installing a managed copy, add `editors/neovim` from the matching che
 
 ## Health check
 
-Run `:checkhealth floe` in the actual editor session. It compares exact CLI, plugin and running LSP versions and exercises the loaded parser and highlight queries on `use`, `collect`, `typealias`, `opaque` and `assert`. A stale parser or query fails the keyword-capture check. Parser release version is reported as **unknown** (tree-sitter does not expose it); ABI and verified syntax compatibility are reported separately. Missing components are **absent**, missing version metadata is **unknown**, and mismatches are **stale**.
+Run `:checkhealth floe` in the actual editor session. It compares exact CLI, plugin and running LSP versions and exercises the loaded parser and highlight queries on `use`, `collect`, `type`, `opaque` and `assert`. A stale parser or query fails the keyword-capture check. Parser release version is reported as **unknown** (tree-sitter does not expose it); ABI and verified syntax compatibility are reported separately. Missing components are **absent**, missing version metadata is **unknown**, and mismatches are **stale**.
 
 `floe doctor --editors` probes a clean Neovim runtime without loading user configuration. Use the in-session health check for the active parser and server.
 

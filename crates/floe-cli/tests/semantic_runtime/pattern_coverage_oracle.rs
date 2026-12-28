@@ -177,7 +177,7 @@ fn bounded_product_first_arm_enumeration() {
 #[test]
 fn nested_tagged_product_first_arm_enumeration() {
     enumerate(
-        "type Flag = Off | On(boolean)\ntype Row = { flag: Flag, enabled: boolean }",
+        "enum Flag { Off, On(boolean), }\nstruct Row { flag: Flag, enabled: boolean }",
         "Row",
         &[
             "Row { flag: Off, enabled: false }",

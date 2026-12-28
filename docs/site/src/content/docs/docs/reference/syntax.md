@@ -78,7 +78,7 @@ collection elements and named arguments supplied in a different order. Callback
 results also inform later callbacks in source order:
 
 ```floe
-type User = { name: string }
+struct User { name: string }
 fn apply<T, U>(value: T, callback: (T) -> U): U { callback(value) }
 const users = [User { name: "Ada" }]
 const names = apply(users, (items) => Array.map(items, (user) => user.name))
@@ -92,33 +92,31 @@ callback results must satisfy the function's declared return requirements.
 
 ```floe
 // Record
-type User = {
+struct User {
   name: string,
   email: string,
 }
 
 // Union — positional ( ) or named { } fields
-type Shape = | Circle(number)
-  | Rectangle(number, number)
-  | Named { width: number, height: number }
+enum Shape { Circle(number), Rectangle(number, number), Named { width: number, height: number }, }
 
 // Newtype (single-value wrapper)
-type OrderId = OrderId(number)
+enum OrderId { OrderId(number), }
 
 // String literal union (for npm interop)
-type HttpMethod = "GET" | "POST" | "PUT" | "DELETE"
+type HttpMethod = OneOf<"GET", "POST", "PUT", "DELETE">
 
 // Structural alias
-typealias Name = string
+type Name = string
 
 // Newtype (nominal)
-type UserId = UserId(string)
+enum UserId { UserId(string), }
 
 // Opaque
-opaque type Email = Email(string)
+opaque enum Email { Email(string), }
 
 // Deriving traits
-type Point = {
+struct Point {
   x: number,
   y: number,
 } deriving (Display)
@@ -141,16 +139,16 @@ use b <- second(a)
 result(b)
 ```
 
-### For Block
+### Impl Block
 
 ```floe
-for Type {
+impl Type {
   fn method(self): ReturnType {
     body
   }
 }
 
-for Array<User> {
+impl Array<User> {
   fn adults(self): Array<User> {
     self |> Array.filter(.age >= 18)
   }
@@ -317,8 +315,8 @@ word may also name a **value**.
 | Role | Words | May name a value |
 |---|---|---|
 | Binding | `type`, `opaque`, `trusted`, `collect`, `parse`, `mock`, `todo`, `unreachable`, `clear`, `unchanged` | Yes |
-| Property only | `for`, `const`, `class`, `throw`, `null`, `undefined`, `any`, `as`, `enum`, `void`, `function`, `return` | No binding; `null` is a literal and singleton type |
-| Keyword | `const`, `let`, `fn`, `if`, `else`, `match`, `impl`, `when`, `self`, `import`, `export`, `trait`, and the rest | No: Floe reserves it |
+| Property only | `for`, `enum`, `class`, `throw`, `null`, `undefined`, `any`, `as`, `void`, `function`, `return` | No binding; `null` is a literal and singleton type |
+| Keyword | `const`, `let`, `fn`, `if`, `else`, `match`, `struct`, `impl`, `when`, `self`, `import`, `export`, `trait`, and the rest | No: Floe reserves it |
 
 `true` and `false` are the one exception. Floe reads them as literals, not as
 words, so `{ true: 1 }` is legal JavaScript and is not legal Floe.
@@ -341,7 +339,7 @@ etc.). Outside those positions they parse as ordinary identifiers.
 
 ```floe
 // `type` as a record field and a parameter name — both fine
-type Message = {
+struct Message {
     type: string,
     body: string,
 }
@@ -364,7 +362,7 @@ A record field, a member, a named argument, a dot shorthand and a JSX
 attribute all take any word.
 
 ```floe
-type Payload = {
+struct Payload {
     for: string,
     class: string,
     function: string,
@@ -402,9 +400,7 @@ is narrower than the rest. `{ for }` and `Form { for }` both read back as
 `{ self }` and `{ match ... }` stay blocks rather than object literals, for
 the same reason.
 
-`for` also stays a keyword in three positions:
-
-- `for Type { ... }` at item start
+`impl` starts inherent implementation blocks. `for` remains a keyword in these positions:
 - `import { for Type } from "..."`
 - `impl Trait for Type { ... }`
 
@@ -438,9 +434,9 @@ Dot shorthand for field access:
 ### Function Types
 
 ```floe
-typealias Callback = () -> ()
-typealias Measure = (string) -> number
-typealias Compare = (number, number) -> boolean
+type Callback = () -> ()
+type Measure = (string) -> number
+type Compare = (number, number) -> boolean
 ```
 
 ### JSX
@@ -477,7 +473,7 @@ import trusted { default as factory } from "some-lib"
 // Per-function trusted
 import { trusted capitalize, fetchData } from "some-lib"
 
-// Import for-block functions by type
+// Import impl-block functions by type
 import { for User } from "./helpers"
 import { for Array, for Map } from "./collections"
 
@@ -490,7 +486,7 @@ import { Todo, Filter, for Array } from "./todo"
 ```floe
 // Named exports — prefix any top-level declaration
 export fn greet(name: string): string { "hi ${name}" }
-export type User = { id: string, name: string }
+export struct User { id: string, name: string }
 export const PI = 3.14
 
 // Default export — only the bare-identifier form is allowed. Required by

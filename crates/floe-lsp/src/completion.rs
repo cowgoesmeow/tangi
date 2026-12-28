@@ -11,7 +11,7 @@ use floe_core::interop::{TsType, ts_type_to_string};
 
 use super::index::SymbolIndex;
 
-/// Resolve the pipe receiver from expression identity, never a name-keyed map.
+/// Prefer expression identity; recovery can discard an unfinished pipe.
 pub(super) fn pipe_receiver_type(doc: &crate::Document, offset: usize) -> Option<String> {
     let program = doc.typed_program.as_ref()?;
     if let Some(ty) = crate::find_pipe_input_type_at_offset(program, offset) {
@@ -21,7 +21,17 @@ pub(super) fn pipe_receiver_type(doc: &crate::Document, offset: usize) -> Option
     let pipe = doc.content.get(..offset)?.rfind("|>")?;
     let left = doc.content[..pipe].trim_end();
     let position = left.char_indices().next_back()?.0;
-    crate::find_expr_type_at_offset(program, position).map(|(_, ty)| ty.to_string())
+    if let Some((_, ty)) = crate::find_expr_type_at_offset(program, position)
+        && !ty.is_undetermined()
+    {
+        return Some(ty.to_string());
+    }
+    let name = crate::word_at_offset(left, position);
+    let definition = doc.references.definition_at_offset(position)?;
+    doc.index.symbols.iter().find(|symbol| symbol.name == name
+        && symbol.start <= definition.start && definition.end <= symbol.end)
+        .and_then(|symbol| symbol.detail.split_once(": "))
+        .map(|(_, ty)| ty.to_owned())
 }
 
 /// Detect if the cursor is inside a comment (// or /* */).
@@ -148,7 +158,7 @@ pub(super) fn type_field_completions<'a>(
     // Strategy 1: If the type matches a known type name, look up its fields in the symbol index
     for sym in &index.symbols {
         if sym.kind == SymbolKind::PROPERTY
-            && sym.owner_type.as_deref() == Some(obj_type)
+            && sym.owner_type.as_deref() == Some(base_type_name(obj_type))
             && (prefix.is_empty() || sym.name.starts_with(prefix))
         {
             items.push(CompletionItem {
@@ -246,10 +256,8 @@ pub(super) fn is_pipe_context(source: &str, offset: usize) -> bool {
 /// Extract the base type name from a full type string.
 /// e.g., "Array<User>" -> "Array", "Option<string>" -> "Option", "string" -> "string"
 pub(super) fn base_type_name(type_str: &str) -> &str {
-    match type_str.find('<') {
-        Some(pos) => &type_str[..pos],
-        None => type_str,
-    }
+    let base = type_str.split_once('<').map_or(type_str, |(base, _)| base);
+    base.rsplit("::").next().unwrap_or(base)
 }
 
 
@@ -299,7 +307,7 @@ fn is_base_name_compatible(fn_base: &str, piped_base: &str) -> bool {
 }
 
 /// Base name of a `Type` for pipe compat without allocating.
-fn type_base_name(ty: &Type) -> &str {
+pub(super) fn type_base_name(ty: &Type) -> &str {
     match ty {
         Type::Number => "number",
         Type::String | Type::StringLiteral(_) => "string",
@@ -323,7 +331,7 @@ fn type_base_name(ty: &Type) -> &str {
         | Type::Applied { name, .. }
         | Type::Foreign { name, .. }
         | Type::Opaque { name, .. }
-        | Type::Union { name, .. } => name,
+        | Type::Union { name, .. } => base_type_name(name),
         Type::Var(_) => "",
         Type::Error => "<error>",
     }
@@ -347,7 +355,7 @@ mod pipe_ranking_tests {
             );
             let maps: Vec<_> = items.iter().filter(|item| item.label == "map").collect();
             assert_eq!(maps.len(), 1, "{receiver}: {maps:?}");
-            assert!(maps[0].detail.as_ref().unwrap().starts_with(&format!("(for {module})")),
+            assert!(maps[0].detail.as_ref().unwrap().starts_with(&format!("(impl {module})")),
                 "{receiver}: {maps:?}");
             assert!(maps[0].sort_text.as_ref().unwrap().starts_with('0'));
         }

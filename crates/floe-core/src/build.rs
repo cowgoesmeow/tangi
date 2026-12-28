@@ -54,6 +54,7 @@ pub fn watch_program_signature(program: &crate::parser::ast::Program) -> Option<
                 // compile error here instead of silently omitting invalidation.
                 let crate::parser::ast::FunctionDecl {
                     exported,
+                    internal,
                     async_fn,
                     name,
                     type_params,
@@ -64,6 +65,7 @@ pub fn watch_program_signature(program: &crate::parser::ast::Program) -> Option<
                 serde_json::json!({
                     "kind": { "Function": {
                         "exported": exported,
+                        "internal": internal,
                         "async_fn": async_fn,
                         "name": name,
                         "type_params": type_params,

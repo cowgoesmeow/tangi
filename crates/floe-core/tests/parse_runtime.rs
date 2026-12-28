@@ -2,7 +2,7 @@
 //!
 //! These tests run the emitted TypeScript and read what it answers. A
 //! shape test cannot see the bug in #1521: the emitted text looked
-//! reasonable, and `parse<Id>` on `typealias Id = string` rejected every
+//! reasonable, and `parse<Id>` on `type Id = string` rejected every
 //! valid string at run time, because codegen validated the written name
 //! instead of the type the checker resolved.
 //!
@@ -78,7 +78,7 @@ fn compile_and_run(source: &str, driver: &str) -> String {
 #[test]
 fn parse_accepts_a_valid_value_through_a_type_alias() {
     let output = compile_and_run(
-        "typealias Id = string\n\
+        "type Id = string\n\
          \n\
          export fn parseId(raw: unknown): Result<Id, Error> { parse<Id>(raw) }\n",
         "const good = parseId(\"hello\");\n\
@@ -95,8 +95,8 @@ fn parse_accepts_a_valid_value_through_a_type_alias() {
 #[test]
 fn parse_accepts_a_valid_value_through_an_alias_chain() {
     let output = compile_and_run(
-        "typealias Name = string\n\
-         typealias Label = Name\n\
+        "type Name = string\n\
+         type Label = Name\n\
          \n\
          export fn parseLabel(raw: unknown): Result<Label, Error> { parse<Label>(raw) }\n",
         "console.log(parseLabel(\"hello\").ok);\n\
@@ -128,7 +128,7 @@ fn parse_accepts_a_valid_value_through_an_opaque_type() {
 #[test]
 fn parse_accepts_a_valid_array_of_an_aliased_element() {
     let output = compile_and_run(
-        "typealias Id = string\n\
+        "type Id = string\n\
          \n\
          export fn parseIds(raw: unknown): Result<Array<Id>, Error> { parse<Array<Id>>(raw) }\n",
         "console.log(parseIds([\"a\", \"b\"]).ok);\n\
@@ -144,7 +144,7 @@ fn parse_accepts_a_valid_array_of_an_aliased_element() {
 #[test]
 fn parse_refuses_a_value_that_is_not_a_tuple() {
     let output = compile_and_run(
-        "typealias Pair = (number, number)\n\
+        "type Pair = (number, number)\n\
          \n\
          export fn parsePair(raw: unknown): Result<Pair, Error> { parse<Pair>(raw) }\n",
         "console.log(parsePair([1, 2]).ok);\n\
@@ -166,8 +166,8 @@ mod finite_record_validation {
     fn own_nested_fields_and_shared_subtrees_are_checked_in_call_and_pipe() {
         let output = compile_and_run(
             r#"
-type Row = { id: number, label: Option<string> }
-type User = { left: Row, right: Row }
+struct Row { id: number, label: Option<string> }
+struct User { left: Row, right: Row }
 export fn direct(raw: unknown) { parse<User>(raw) }
 export fn piped(raw: unknown) { raw |> parse<User> }
 "#,
@@ -189,8 +189,8 @@ console.log(JSON.stringify(inputs.map(value => [direct(value).ok, piped(value).o
     fn literal_membership_and_tuple_positions_are_exact() {
         let output = compile_and_run(
             r#"
-typealias Method = OneOf<"GET", "POST">
-typealias Pair = (Method, Array<number>)
+type Method = OneOf<"GET", "POST">
+type Pair = (Method, Array<number>)
 export fn decode(raw: unknown) { parse<Pair>(raw) }
 "#,
             r#"

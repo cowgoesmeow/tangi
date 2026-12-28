@@ -31,7 +31,7 @@ pub fn for_block_fn_name<T>(type_expr: &TypeExpr<T>, fn_name: &str) -> String {
     format!("{type_prefix}__{fn_name}")
 }
 
-/// Base type name of a for-block (`for User: Display { ... }` -> `Some("User")`).
+/// Base type name of a for-block (`impl Display for User { ... }` -> `Some("User")`).
 /// Returns `None` for structural type expressions that can't be targeted
 /// by a nominal `T__make` factory (e.g. arrays, tuples).
 pub(crate) fn for_block_base_type_name<T>(type_expr: &TypeExpr<T>) -> Option<&str> {
@@ -440,7 +440,9 @@ fn collect_constructors_from_item(item: &TypedItem, names: &mut HashSet<String>)
                 collect_constructors_from_expr(&func.body, names);
             }
         }
-        ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => collect_constructors_from_expr(expr, names),
+        ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => {
+            collect_constructors_from_expr(expr, names)
+        }
         _ => {}
     }
 }
@@ -469,7 +471,7 @@ fn collect_value_names_from_if<T>(
     collect_value_names_from_expr(otherwise, names);
 }
 
-fn collect_value_names_from_expr<T>(
+pub(crate) fn collect_value_names_from_expr<T>(
     expr: &crate::parser::ast::Expr<T>,
     names: &mut HashSet<String>,
 ) {
@@ -483,7 +485,10 @@ fn collect_value_names_from_expr<T>(
             spread,
             ..
         } => {
-            names.insert(type_name.clone());
+            // Qualified calls inline their tags. Only references need the producer factory.
+            if args.is_empty() || !type_name.contains('.') {
+                names.insert(type_name.clone());
+            }
             if let Some(s) = spread {
                 collect_value_names_from_expr(s, names);
             }
@@ -624,6 +629,17 @@ fn collect_value_names_from_item<T>(
     names: &mut HashSet<String>,
 ) {
     match &item.kind {
+        ItemKind::TypeDecl(decl) if decl.exported => {
+            if let crate::parser::ast::TypeDef::Record(entries) = &decl.def {
+                for entry in entries {
+                    if let crate::parser::ast::RecordEntry::Field(field) = entry
+                        && let Some(value) = &field.default
+                    {
+                        collect_value_names_from_expr(value, names);
+                    }
+                }
+            }
+        }
         ItemKind::Const(decl) => collect_value_names_from_expr(&decl.value, names),
         ItemKind::Function(decl) => {
             collect_value_names_from_expr(&decl.body, names);
@@ -643,7 +659,9 @@ fn collect_value_names_from_item<T>(
                 }
             }
         }
-        ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => collect_value_names_from_expr(expr, names),
+        ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => {
+            collect_value_names_from_expr(expr, names)
+        }
         ItemKind::TestBlock(test) => {
             for statement in &test.body {
                 match statement {

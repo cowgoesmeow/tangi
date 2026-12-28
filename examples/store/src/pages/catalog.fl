@@ -8,12 +8,12 @@ import { fetchProducts, fetchCategories, CategoryResponse } from "../api"
 import { errorMessage } from "../errors"
 
 // ── Prop types ─────────────────────────────────────────
-type ProductCardProps = {
+struct ProductCardProps {
     product: Product,
     onAddToCart: (product: Product) -> (),
 }
 
-type FilterSidebarProps = {
+struct FilterSidebarProps {
     categories: Array<CategoryResponse>,
     selectedCategory: string,
     onCategoryChange: (category: string) -> (),
@@ -23,7 +23,7 @@ type FilterSidebarProps = {
     onSortChange: (order: SortOrder) -> (),
 }
 
-type CategoryListProps = {
+struct CategoryListProps {
     selectedCategory: string,
     onCategoryChange: (category: string) -> (),
     priceRange: PriceRange,
@@ -32,7 +32,7 @@ type CategoryListProps = {
     onSortChange: (order: SortOrder) -> (),
 }
 
-type ProductGridProps = {
+struct ProductGridProps {
     category: string,
     search: string,
     sortOrder: SortOrder,
@@ -40,7 +40,7 @@ type ProductGridProps = {
     onAddToCart: (product: Product) -> (),
 }
 
-type CatalogPageProps = {
+struct CatalogPageProps {
     onAddToCart: (product: Product) -> (),
 }
 
@@ -96,7 +96,7 @@ fn ProductCard(props: ProductCardProps): JSX.Element {
             }}
         </div>
         <div className="mb-3 flex items-center gap-2 text-sm">
-            <span className="text-amber-400">{product |> ratingStars}</span>
+            <span className="text-amber-400">{product.ratingStars()}</span>
             <span className="text-zinc-500">{`${product.rating}/5`}</span>
             <span
                 className={product.stock |> match {
@@ -105,12 +105,12 @@ fn ProductCard(props: ProductCardProps): JSX.Element {
                     _ -> "ml-auto text-zinc-500",
                 }}
             >
-                {product |> stockLabel}
+                {product.stockLabel()}
             </span>
         </div>
         <button
             onClick={() => props.onAddToCart(product)}
-            disabled={!(product |> inStock)}
+            disabled={!product.inStock()}
             className={product |> inStock |> match {
                 true -> "w-full rounded-lg bg-indigo-600 py-2 text-sm font-medium text-white transition-colors hover:bg-indigo-500",
                 false -> "w-full rounded-lg bg-zinc-800 py-2 text-sm font-medium text-zinc-600 cursor-not-allowed",

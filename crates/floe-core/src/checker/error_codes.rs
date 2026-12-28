@@ -123,7 +123,7 @@ pub enum ErrorCode {
     NotCallable,
     /// Trait name used in a type position.
     TraitUsedAsType,
-    /// For-block method called via dot syntax — must use pipe syntax.
+    /// An impl method value or non-struct extension requires pipe syntax.
     DotCallOnForBlockMethod,
     /// Trait imported without the `for` prefix — must be `import { for Trait }`.
     TraitImportWithoutFor,

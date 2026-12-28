@@ -45,10 +45,10 @@ export const nullableRecord: Record<string, number | boolean | string | null | u
 "#).unwrap();
     let source = r#"
 import trusted { inspect, nested, read, required, restStates, prefixed, flags, readFlags, boundaryRecord, nullableRecord } from "./foreign"
-typealias Input = { label: Option<string>, clear: Settable<string> }
-type Label = { label: Option<string> }
-type Required = { clear: Settable<string> }
-type Flags = { enabled: Option<boolean>, count: Option<number>, text: Option<string> }
+type Input = { label: Option<string>, clear: Settable<string> }
+struct Label { label: Option<string> }
+struct Required { clear: Settable<string> }
+struct Flags { enabled: Option<boolean>, count: Option<number>, text: Option<string> }
 export fn relayFlags(value: Flags): string { flags(value) }
 export fn flagsBack(mode: number): Flags {
   const value = readFlags(mode)
@@ -60,12 +60,12 @@ export fn recordLookup(key: string) { Record.get(boundaryRecord, key) }
 export fn recordKeys() { Record.keys(boundaryRecord) }
 export fn nullablePresent(key: string): boolean { Record.has(nullableRecord, key) }
 export fn roundTrip(value: Required): Option<string | null> { required(value).clear }
-type Legacy = { clear: Option<string | null> }
+struct Legacy { clear: Option<string | null> }
 export fn legacy(value: Legacy): Option<string | null> { required(value).clear }
 export fn mixed(left: Legacy, right: Required): string { restStates(left, right) }
 export fn prefix(value: Required): string { prefixed(Some("set"), value) }
 export fn empty(): string { prefixed() }
-typealias Output = { label: Option<string>, clear: Option<string | null> }
+type Output = { label: Option<string>, clear: Option<string | null> }
 export fn relay(value: Input): string { inspect(value) }
 export fn relayNested(values: Array<Label>): string { nested(values) }
 export fn readBack(): Output {
@@ -205,7 +205,7 @@ export const numbers: Record<string, number> = { zero: 0 };
 "#).unwrap();
     let source = r#"
 import trusted { read, numbers } from "./foreign"
-type Flags = { enabled: Option<boolean> }
+struct Flags { enabled: Option<boolean> }
 export fn readBack(): Flags {
   const value = read()
   Flags { enabled: value.enabled }

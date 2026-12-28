@@ -1,6 +1,6 @@
 import trusted { router, get, post, handle, Router } from "@floeorg/hono"
 
-type Env = {
+struct Env {
     greeting: string,
 }
 

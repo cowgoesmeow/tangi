@@ -27,8 +27,8 @@ fn emit(root: &Path, backend: Option<&str>, file: &str) -> Output {
 #[test]
 fn default_and_explicit_oxc_preserve_strict_runtime_and_tagged_abi() {
     let source = r#"import { identity } from "./util"
-export type Choice = | Count(number) | Empty
-export type Row = { class: string, choice: Choice }
+export enum Choice { Count(number), Empty, }
+export struct Row { class: string, choice: Choice }
 export fn row(n: number): Row { Row { class: "α", choice: Count(identity(n)) } }
 export fn score(c: Choice): number {
     match c {
@@ -115,7 +115,7 @@ fn isolated_and_tsrs_declarations_have_the_same_consumer_contract() {
     let root = dir.path();
     fs::write(
         root.join("main.fl"),
-        r#"export type Choice = | Count(number) | Empty
+        r#"export enum Choice { Count(number), Empty, }
 export fn identity<T>(arguments: T): T { arguments }
 export fn make(n: number): Choice { Count(n) }
 "#,

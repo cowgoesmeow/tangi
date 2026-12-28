@@ -1,0 +1,39 @@
+export fn parseBatch<T>(
+    inputs: Array<string>,
+    parse: (string) -> Result<T, string>,
+): Result<Array<T>, string> {
+    if inputs |> Array.isEmpty {
+        Err("provide at least one reading")
+    } else {
+        inputs |> Array.mapResult(parse)
+    }
+}
+
+fn parseReading(raw: string): Result<number, string> {
+    const value = match raw |> Number.parse {
+        Ok(number) -> Ok(number),
+        Err(_) -> Err(`invalid number: "${raw}"`),
+    }?
+
+    if value >= -50 && value <= 60 {
+        Ok(value)
+    } else {
+        Err(`outside -50..60 C: "${raw}"`)
+    }
+}
+
+export fn summarize(inputs: Array<string>): Result<string, string> {
+    const readings = parseBatch(inputs, parseReading)?
+    const count = readings |> Array.length
+    const average = ((readings |> Array.sum) / count) |> Number.toFixed(1)
+    const warm = readings |> Array.count((value) => value >= 25)
+
+    Ok(`Readings: ${count}; mean: ${average} C; at least 25 C: ${warm}`)
+}
+
+export fn report(inputs: Array<string>): string {
+    match summarize(inputs) {
+        Ok(summary) -> summary,
+        Err(reason) -> `Error: ${reason}`,
+    }
+}

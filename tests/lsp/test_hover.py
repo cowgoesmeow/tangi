@@ -9,7 +9,7 @@ class TestHoverBasic:
 
     def test_binding_of_a_record_with_reserved_field_names(self, lsp):
         source = (
-            "type Payload = { for: string, class: string }\n"
+            "struct Payload { for: string, class: string }\n"
             'const p = Payload { for: "a", class: "b" }\n'
         )
         open_doc(lsp, URI, source)
@@ -48,7 +48,7 @@ class TestHoverBasic:
 
     def test_type_user(self, lsp):
         open_doc(lsp, URI,F.TYPES)
-        h = hover_text(lsp.hover(URI, 2, 5))
+        h = hover_text(lsp.hover(URI, *at(F.TYPES, "User")))
         assert h is not None and "User" in h, f"Got: {h}"
 
     def test_union_variant(self, lsp):
@@ -112,7 +112,7 @@ class TestHoverAdvanced:
 
     def test_spread_type(self, lsp):
         open_doc(lsp, URI,F.SPREAD_FILE)
-        h = hover_text(lsp.hover(URI, 5, 5))
+        h = hover_text(lsp.hover(URI, *at(F.SPREAD_FILE, "Extended")))
         assert h is not None and "Extended" in h, f"Got: {h}"
 
     def test_closure_const(self, lsp):
@@ -237,7 +237,7 @@ class TestHoverImprovements403:
 
     def test_type_product_shows_fields(self, lsp):
         open_doc(lsp, URI,F.HOVER_TYPE_BODY)
-        h = hover_text(lsp.hover(URI, 0, 5))
+        h = hover_text(lsp.hover(URI, *at(F.HOVER_TYPE_BODY, "Product")))
         assert h is not None and "id: number" in h and "title: string" in h, f"Got: {h}"
 
     def test_type_status_shows_variants(self, lsp):
@@ -353,7 +353,7 @@ class TestHoverRecordSpread:
     def test_record_spread_shows_members(self, lsp):
         open_doc(lsp, URI, F.RECORD_SPREAD_HOVER)
         # Hover on ButtonProps (line 5)
-        h = hover_text(lsp.hover(URI, 5, 6))
+        h = hover_text(lsp.hover(URI, *at(F.RECORD_SPREAD_HOVER, "ButtonProps")))
         assert h is not None, f"Expected hover for ButtonProps, got None"
         assert "...BaseProps" in h, f"Expected spread member in hover, got: {h}"
         assert "onClick" in h, f"Expected onClick field in hover, got: {h}"
@@ -451,14 +451,14 @@ class TestHoverRecordSpread:
         open_doc(lsp, URI, F.UNION_SHORT)
         h = hover_text(lsp.hover(URI, *at(F.UNION_SHORT, "Filter")))
         assert h is not None, f"Expected hover, got: {h}"
-        assert "All | Active | Completed" in h, f"Expected inline union, got: {h}"
-        assert "\n    | " not in h, f"Expected no split form, got: {h}"
+        assert "enum Filter { All, Active, Completed, }" in h, f"Expected inline union, got: {h}"
+        assert "\n    All," not in h, f"Expected no split form, got: {h}"
 
     def test_long_union_hover_splits(self, lsp):
         open_doc(lsp, URI, F.UNION_LONG)
         h = hover_text(lsp.hover(URI, *at(F.UNION_LONG, "CheckoutError")))
         assert h is not None, f"Expected hover, got: {h}"
-        assert "\n    | EmptyCart" in h, f"Expected split form, got: {h}"
+        assert "\n    EmptyCart," in h, f"Expected split form, got: {h}"
 
 
 class TestHoverUseBind:
@@ -576,8 +576,8 @@ class TestHoverChainCallSignature:
     the actually-passed arguments."""
 
     CHAIN_SRC = (
-        'type Req = { param: (string) -> string }\n'
-        'type Ctx = { req: Req }\n'
+        'struct Req { param: (string) -> string }\n'
+        'struct Ctx { req: Req }\n'
         '\n'
         'export fn handler(c: Ctx): string {\n'
         '    c.req.param("code")\n'

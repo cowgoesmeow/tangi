@@ -2,8 +2,8 @@
   "name": "floe",
   "displayName": "Floe (Private Fork)",
   "description": "Unofficial support for cowgoesmoo's private fork of Floe: verified compiler setup, diagnostics, completions and formatting. For official Floe, install floeorg.floe.",
-  "version": "0.35.1",
-  "floeRelease": "0.35.0-privfloe.1",
+  "version": "0.36.1",
+  "floeRelease": "0.36.0-privfloe.1",
   "homepage": "https://floe.cowgoesmoo.org/projects/editor/",
   "capabilities": {
     "untrustedWorkspaces": {
@@ -99,7 +99,7 @@
           "scope": "resource",
           "default": "bundled",
           "pattern": "^(bundled|[0-9]+\\.[0-9]+\\.[0-9]+-privfloe\\.[1-9][0-9]*)$",
-          "description": "Use the extension-matched release (bundled) or require an exact fork version, e.g. 0.35.0-privfloe.1. Only releases with embedded checksums can be downloaded."
+          "description": "Use the extension-matched release (bundled) or require an exact fork version, e.g. 0.36.0-privfloe.1. Only releases with embedded checksums can be downloaded."
         },
         "floe.compiler.useMise": {
           "type": "boolean",

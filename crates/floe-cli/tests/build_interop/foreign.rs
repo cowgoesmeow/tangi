@@ -10,7 +10,7 @@ fn handler_calls_check_actual_arguments_including_local_bindings() {
         }
     "#;
     let source = r#"import trusted { router, get, Context } from "./sdk"
-type Bindings = { DB: string }
+struct Bindings { DB: string }
 fn handleCreate(c: Context<{ Bindings: Bindings }>): string {
     const status = 201
     c.json("hi", status)

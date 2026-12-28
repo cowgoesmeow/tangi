@@ -89,13 +89,15 @@ pub(crate) struct TypeContext {
     pub resolved_imports: HashMap<String, ResolvedImports>,
     pub test_mode: bool,
     pub value_used_names: HashSet<String>,
+    pub imported_factories: HashSet<String>,
     pub for_block_fns: HashMap<(String, String), ForBlockFn>,
+    pub public_methods: HashMap<String, Vec<(String, String)>>,
     pub for_block_type_names: HashSet<String>,
     pub constructor_used_names: HashSet<String>,
     pub trait_decls: HashMap<String, TypedTraitDecl>,
     pub type_trait_impls: HashMap<String, Vec<String>>,
     pub traits_needing_interface: HashSet<String>,
-    /// All local `for T: Trait { ... }` blocks grouped by the implementing
+    /// All local `impl Trait for T { ... }` blocks grouped by the implementing
     /// type name. Used to emit a single `T__make` factory per type that
     /// wires up every trait method, rather than one factory per for-block
     /// (which would collide when a type has multiple trait impls).
@@ -127,7 +129,9 @@ impl TypeContext {
             resolved_imports: resolved_imports.clone(),
             test_mode,
             value_used_names: collect_value_used_names(program),
+            imported_factories: HashSet::new(),
             for_block_fns: HashMap::new(),
+            public_methods: HashMap::new(),
             for_block_type_names: HashSet::new(),
             constructor_used_names: collect_constructor_names(program),
             trait_decls: HashMap::new(),
@@ -150,18 +154,45 @@ impl TypeContext {
         // checker reads the same set, so the two passes agree on which
         // function a bare name in a pipe calls.
         ctx.local_names = file_scope_names(&program.items);
+        ctx.register_program_items(program, resolved_imports);
 
+        ctx.register_record_default_helpers(program);
+        // Exported thunks can inherit a factory reference through a spread.
+        for item in &program.items {
+            if let ItemKind::Import(decl) = &item.kind
+                && let Some(resolved) = resolved_imports.get(&decl.source)
+            {
+                for spec in &decl.specifiers {
+                    if crate::resolve::runtime::uses_enum_factory(
+                        spec,
+                        resolved,
+                        &ctx.value_used_names,
+                    ) {
+                        ctx.imported_factories
+                            .insert(spec.alias.as_ref().unwrap_or(&spec.name).clone());
+                    }
+                }
+            }
+        }
+        ctx
+    }
+
+    fn register_program_items(
+        &mut self,
+        program: &TypedProgram,
+        resolved_imports: &HashMap<String, ResolvedImports>,
+    ) {
         // First pass: collect union variant info, traits, etc.
         for item in &program.items {
             match &item.kind {
                 ItemKind::TypeDecl(decl) => {
-                    ctx.register_union_variants(decl);
-                    ctx.type_defs.insert(decl.name.clone(), decl.def.clone());
+                    self.register_union_variants(decl);
+                    self.type_defs.insert(decl.name.clone(), decl.def.clone());
                 }
                 ItemKind::Function(decl) => {
                     for tp in &decl.type_params {
                         for bound in &tp.bounds {
-                            ctx.traits_needing_interface.insert(bound.clone());
+                            self.traits_needing_interface.insert(bound.clone());
                         }
                     }
                 }
@@ -183,41 +214,51 @@ impl TypeContext {
                                 );
                                 let typed = crate::checker::attach_type_decl_shallow(&declaration);
                                 let binding = spec.alias.as_ref().unwrap_or(&spec.name);
-                                ctx.register_decl_params(binding, &typed);
-                                ctx.type_defs.insert(binding.clone(), typed.def);
+                                self.register_decl_params(binding, &typed);
+                                self.type_defs.insert(binding.clone(), typed.def);
                             }
                         }
-                        ctx.register_imported_traits(resolved);
+                        self.register_imported_traits(resolved);
                     }
                 }
                 ItemKind::ForBlock(block) => {
-                    ctx.register_for_block_fns(block);
+                    self.register_for_block_fns(block);
                     for func in &block.functions {
-                        ctx.local_for_block_fn_names
+                        self.local_for_block_fn_names
                             .insert(for_block_fn_name(&block.type_name, &func.name));
+                        if func.exported
+                            && !func.internal
+                            && block.trait_name.is_none()
+                            && let Some(owner) = for_block_base_type_name(&block.type_name)
+                        {
+                            self.public_methods
+                                .entry(owner.to_owned())
+                                .or_default()
+                                .push((
+                                    func.name.clone(),
+                                    for_block_fn_name(&block.type_name, &func.name),
+                                ));
+                        }
                     }
                     if let Some(trait_name) = &block.trait_name
                         && let Some(name) = for_block_base_type_name(&block.type_name)
                     {
-                        ctx.type_trait_impls
+                        self.type_trait_impls
                             .entry(name.to_string())
                             .or_default()
                             .push(trait_name.clone());
-                        ctx.trait_impl_blocks
+                        self.trait_impl_blocks
                             .entry(name.to_string())
                             .or_default()
                             .push(block.clone());
                     }
                 }
                 ItemKind::TraitDecl(decl) => {
-                    ctx.trait_decls.insert(decl.name.clone(), decl.clone());
+                    self.trait_decls.insert(decl.name.clone(), decl.clone());
                 }
                 _ => {}
             }
         }
-
-        ctx.register_record_default_helpers(program);
-        ctx
     }
 
     fn register_record_default_helpers(&mut self, program: &TypedProgram) {
@@ -307,7 +348,8 @@ impl TypeContext {
 
     fn register_decl_params(&mut self, name: &str, decl: &TypedTypeDecl) {
         if !decl.type_params.is_empty() {
-            self.decl_params.insert(name.to_owned(), decl.type_params.clone());
+            self.decl_params
+                .insert(name.to_owned(), decl.type_params.clone());
         } else {
             self.decl_params.remove(name);
         }
@@ -327,6 +369,10 @@ impl TypeContext {
                         })
                     })
                     .collect();
+                self.variant_info.insert(
+                    format!("{}.{}", decl.name, variant.name),
+                    (decl.name.clone(), field_names.clone()),
+                );
                 self.variant_info
                     .insert(variant.name.clone(), (decl.name.clone(), field_names));
             }
@@ -412,7 +458,7 @@ impl TypeContext {
 
     /// The annotation a type name stands for, when the name is an alias.
     ///
-    /// `typealias Id = string` gives back `string`, and `opaque type Pw =
+    /// `type Id = string` gives back `string`, and `opaque type Pw =
     /// string` gives back `string` too, because both lower to
     /// `TypeDef::Alias`. A record, a tagged union or a string-literal union
     /// declares its own shape, so the answer is `None`. A chain of aliases
@@ -557,7 +603,11 @@ impl<'a> TypeScriptGenerator<'a> {
             .map(|item| self.emit_item(item))
             .collect();
         let mut prefix = Vec::new();
-        if (self.record_helper.is_some() || !self.validation_helpers.is_empty() || self.error_constructor.is_some() || self.filter_map_helper.is_some() || !self.projection_bindings.is_empty())
+        if (self.record_helper.is_some()
+            || !self.validation_helpers.is_empty()
+            || self.error_constructor.is_some()
+            || self.filter_map_helper.is_some()
+            || !self.projection_bindings.is_empty())
             && !program.items.iter().any(|item| match &item.kind {
                 ItemKind::Import(_) | ItemKind::ReExport(_) | ItemKind::DefaultExport(_) => true,
                 ItemKind::Const(decl) => decl.exported,
@@ -573,35 +623,7 @@ impl<'a> TypeScriptGenerator<'a> {
             // Hoisted helpers and captures must not enter TS's shared script scope.
             prefix.push(pretty::str("export {};\n\n"));
         }
-        if let Some(declarations) = self.take_projection_declarations() {
-            prefix.push(declarations);
-            prefix.push(pretty::str("\n\n"));
-        }
-        if let Some(name) = &self.record_helper {
-            prefix.push(pretty::str(super::abi::record_helper(name, self.ctx.local_names.contains("globalThis"))));
-        }
-        if let Some(name) = &self.error_constructor {
-            let constructor = if !self.ctx.local_names.contains("globalThis") {
-                "globalThis.Error"
-            } else if !self.ctx.local_names.contains("Error") {
-                "Error"
-            } else {
-                "TypeError"
-            };
-            prefix.push(pretty::str(format!("const {name} = {constructor};\n\n")));
-        }
-        for (checks, name) in std::mem::take(&mut self.validation_helpers) {
-            let active = if checks.contains("__active.") { "const __active = new WeakSet<object>(); " } else { "" };
-            prefix.push(pretty::str(format!(
-                "function {name}<T>(__v: unknown) {{ {active}{checks}return {{ ok: true as const, value: __v as T }}; }}\n\n"
-            )));
-        }
-        if self.needs_deep_equal {
-            prefix.push(deep_equal_doc());
-        }
-        if let Some(name) = &self.filter_map_helper {
-            prefix.push(pretty::str(FILTER_MAP_HELPER.replace("$floeFilterMap", name)));
-        }
+        self.append_runtime_helpers(&mut prefix);
         if has_interfaces {
             prefix.push(interface_doc);
             prefix.push(pretty::str("\n"));
@@ -637,12 +659,55 @@ impl<'a> TypeScriptGenerator<'a> {
         }
     }
 
+    fn append_runtime_helpers(&mut self, prefix: &mut Vec<Document>) {
+        if let Some(declarations) = self.take_projection_declarations() {
+            prefix.push(declarations);
+            prefix.push(pretty::str("\n\n"));
+        }
+        if let Some(name) = &self.record_helper {
+            prefix.push(pretty::str(super::abi::record_helper(
+                name,
+                self.ctx.local_names.contains("globalThis"),
+            )));
+        }
+        if let Some(name) = &self.error_constructor {
+            let constructor = if !self.ctx.local_names.contains("globalThis") {
+                "globalThis.Error"
+            } else if !self.ctx.local_names.contains("Error") {
+                "Error"
+            } else {
+                "TypeError"
+            };
+            prefix.push(pretty::str(format!("const {name} = {constructor};\n\n")));
+        }
+        for (checks, name) in std::mem::take(&mut self.validation_helpers) {
+            let active = if checks.contains("__active.") {
+                "const __active = new WeakSet<object>(); "
+            } else {
+                ""
+            };
+            prefix.push(pretty::str(format!(
+                "function {name}<T>(__v: unknown) {{ {active}{checks}return {{ ok: true as const, value: __v as T }}; }}\n\n"
+            )));
+        }
+        if self.needs_deep_equal {
+            prefix.push(deep_equal_doc());
+        }
+        if let Some(name) = &self.filter_map_helper {
+            prefix.push(pretty::str(
+                FILTER_MAP_HELPER.replace("$floeFilterMap", name),
+            ));
+        }
+    }
+
     pub(super) fn match_failure(&mut self, message: &str) -> Document {
         let constructor = if self.reserved_capture_names.contains("globalThis") {
             if self.error_constructor.is_none() {
                 self.error_constructor = Some(self.fresh_capture_name());
             }
-            self.error_constructor.as_deref().expect("allocated constructor alias")
+            self.error_constructor
+                .as_deref()
+                .expect("allocated constructor alias")
         } else {
             "globalThis.Error"
         };
@@ -840,11 +905,11 @@ mod tests {
     #[test]
     fn field_defaults_follow_aliases_and_terminate_on_cycles() {
         let program = crate::parser::Parser::new(
-            "type Base = { required: Settable<string>, optional: Settable<string> = Unchanged }\n\
-             typealias Alias = Base\n\
-             typealias CycleA = CycleB\n\
-             typealias CycleB = CycleA\n\
-             type Loop = { ...Loop, required: Settable<string>, optional: Settable<string> = Unchanged }\n",
+            "struct Base { required: Settable<string>, optional: Settable<string> = Unchanged }\n\
+             type Alias = Base\n\
+             type CycleA = CycleB\n\
+             type CycleB = CycleA\n\
+             struct Loop { ...Loop, required: Settable<string>, optional: Settable<string> = Unchanged }\n",
         )
         .parse_program()
         .expect("parse metadata fixture");

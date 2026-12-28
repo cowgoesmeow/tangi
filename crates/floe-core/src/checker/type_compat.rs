@@ -102,10 +102,10 @@ impl Checker {
         )
     }
 
-    /// Resolve a `Type::Named` to its concrete underlying type, if possible.
-    /// Returns `Some(concrete)` if the type was resolved, `None` if not a Named type.
+    /// Project a nominal type to its concrete definition for structural consumers.
+    /// Applied struct arguments are substituted while projecting their fields.
     pub(crate) fn resolve_named_to_concrete(&self, ty: &Type) -> Option<Type> {
-        if let Type::Named(name) = ty {
+        if let Type::Named(name) | Type::Applied { name, .. } = ty {
             let resolved = self
                 .env
                 .resolve_to_concrete(ty, &expr::simple_resolve_type_expr);
@@ -147,6 +147,10 @@ impl Checker {
             }
             (Type::Promise(a), Type::Promise(b)) | (Type::Array(a), Type::Array(b)) => {
                 self.types_unifiable(a, b)
+            }
+            (Type::Applied { name: a, args: xs }, Type::Applied { name: b, args: ys }) => {
+                a == b && xs.len() == ys.len()
+                    && xs.iter().zip(ys.iter()).all(|(x, y)| self.types_unifiable(x, y))
             }
             (Type::Tuple(a), Type::Tuple(b)) => {
                 a.len() == b.len()
@@ -252,6 +256,16 @@ impl Checker {
             }
             (Type::Array(a_inner), Type::Array(b_inner)) => {
                 Type::Array(Arc::new(Self::merge_evidence::<INFERENCE>(a_inner, b_inner)))
+            }
+            (Type::Applied { name: a, args: xs }, Type::Applied { name: b, args: ys })
+                if a == b && xs.len() == ys.len() =>
+            {
+                Type::Applied {
+                    name: a.clone(),
+                    args: xs.iter().zip(ys.iter())
+                        .map(|(x, y)| Self::merge_evidence::<INFERENCE>(x, y))
+                        .collect(),
+                }
             }
             (Type::Tuple(a_elems), Type::Tuple(b_elems)) if a_elems.len() == b_elems.len() => {
                 Type::Tuple(
@@ -488,7 +502,7 @@ impl Checker {
             return true;
         }
 
-        // Structural alias unfolding: `typealias F = () -> string` names a
+        // Structural alias unfolding: `type F = () -> string` names a
         // structural shape, so `Named("F")` must unfold to its RHS before
         // comparison. Nominal types (record defs, tagged unions, newtypes,
         // opaque) stay nominal — only `TypeDef::Alias` unfolds.

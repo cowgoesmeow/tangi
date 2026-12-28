@@ -1,7 +1,6 @@
 ===
 Import declaration
 ===
-
 import { useState } from "react"
 
 ---
@@ -16,7 +15,6 @@ import { useState } from "react"
 ===
 Import with alias
 ===
-
 import { foo as bar } from "baz"
 
 ---
@@ -32,7 +30,6 @@ import { foo as bar } from "baz"
 ===
 Multiple imports
 ===
-
 import { a, b, c } from "mod"
 
 ---
@@ -51,7 +48,6 @@ import { a, b, c } from "mod"
 ===
 Function declaration
 ===
-
 fn greet(name: string): string {
     name
 }
@@ -74,7 +70,6 @@ fn greet(name: string): string {
 ===
 Function with uppercase name
 ===
-
 fn HomePage(): JSX.Element {
     return ()
 }
@@ -97,7 +92,6 @@ fn HomePage(): JSX.Element {
 ===
 Generic function declaration
 ===
-
 fn identity<T>(x: T): T {
     x
 }
@@ -122,7 +116,6 @@ fn identity<T>(x: T): T {
 ===
 Generic function with multiple type parameters
 ===
-
 fn pair<A, B>(a: A, b: B): A {
     a
 }
@@ -151,7 +144,6 @@ fn pair<A, B>(a: A, b: B): A {
 ===
 Const declaration
 ===
-
 const x = 42
 
 ---
@@ -165,7 +157,6 @@ const x = 42
 ===
 Const with type annotation
 ===
-
 const name: string = "hello"
 
 ---
@@ -181,7 +172,6 @@ const name: string = "hello"
 ===
 Const with array pattern is an error
 ===
-
 const [a, b] = pair
 
 ---
@@ -197,7 +187,6 @@ const [a, b] = pair
 ===
 Const with tuple pattern
 ===
-
 const (a, b) = pair
 
 ---
@@ -213,7 +202,6 @@ const (a, b) = pair
 ===
 Const with destructuring object
 ===
-
 const { x, y } = point
 
 ---
@@ -229,8 +217,7 @@ const { x, y } = point
 ===
 Type declaration - record
 ===
-
-type Todo = {
+struct Todo {
     id: string,
     text: string,
     done: boolean,
@@ -239,7 +226,7 @@ type Todo = {
 ---
 
 (source_file
-  (type_declaration
+  (struct_declaration
     name: (type_identifier)
     definition: (record_type
       (record_field
@@ -255,40 +242,40 @@ type Todo = {
 ===
 Type declaration - union
 ===
-
-type Filter =
-    | All
-    | Active
-    | Completed
+enum Filter {
+     All,
+     Active,
+     Completed,
+}
 
 ---
 
 (source_file
-  (type_declaration
+  (enum_declaration
     name: (type_identifier)
-    definition: (union_type_definition
+    
       (variant
         name: (type_identifier))
       (variant
         name: (type_identifier))
       (variant
-        name: (type_identifier)))))
+        name: (type_identifier))))
 
 ===
 Type declaration - union with fields
 ===
-
-type Validation =
-    | Valid { text: string }
-    | TooShort
-    | Empty
+enum Validation {
+     Valid { text: string },
+     TooShort,
+     Empty,
+}
 
 ---
 
 (source_file
-  (type_declaration
+  (enum_declaration
     name: (type_identifier)
-    definition: (union_type_definition
+    
       (variant
         name: (type_identifier)
         (variant_field
@@ -297,12 +284,11 @@ type Validation =
       (variant
         name: (type_identifier))
       (variant
-        name: (type_identifier)))))
+        name: (type_identifier))))
 
 ===
 Export function
 ===
-
 export fn hello(): string {
     "world"
 }
@@ -324,7 +310,6 @@ export fn hello(): string {
 ===
 Export const
 ===
-
 export const pi = 3
 
 ---
@@ -339,15 +324,14 @@ export const pi = 3
 ===
 Generic type
 ===
-
-type Box<T> = {
+struct Box<T> {
     value: T,
 }
 
 ---
 
 (source_file
-  (type_declaration
+  (struct_declaration
     name: (type_identifier)
     (type_parameters
       (type_identifier))
@@ -359,7 +343,6 @@ type Box<T> = {
 ===
 Use bind with single binding
 ===
-
 fn _test(): string {
     use x <- doSomething(42)
     x
@@ -389,7 +372,6 @@ fn _test(): string {
 ===
 Use bind with object destructure
 ===
-
 fn _test(): number {
     use { a, b } <- provideValues()
     a + b
@@ -422,7 +404,6 @@ fn _test(): number {
 ===
 Use bind with zero binding
 ===
-
 fn _test(): () {
     use <- delay(1000)
     Console.log("done")
@@ -459,7 +440,6 @@ fn _test(): () {
 ===
 Default export
 ===
-
 const app = 1
 export default app
 
@@ -476,7 +456,6 @@ export default app
 ===
 Impl trait for type
 ===
-
 impl Display for User {
     fn display(self): string { self.name }
 }
@@ -503,7 +482,6 @@ impl Display for User {
 ===
 Empty impl for trait defaults
 ===
-
 impl Eq for User
 
 ---
@@ -516,8 +494,7 @@ impl Eq for User
 ===
 Record type with uppercase field names
 ===
-
-type Bindings = {
+struct Bindings {
     DB: Option<D1Database>,
     API: string,
 }
@@ -525,7 +502,7 @@ type Bindings = {
 ---
 
 (source_file
-  (type_declaration
+  (struct_declaration
     name: (type_identifier)
     definition: (record_type
       (record_field
@@ -541,8 +518,7 @@ type Bindings = {
 ===
 Record type with fields named after JavaScript reserved words
 ===
-
-type Payload = {
+struct Payload {
     for: string,
     class: string,
     function: string,
@@ -552,7 +528,7 @@ type Payload = {
 ---
 
 (source_file
-  (type_declaration
+  (struct_declaration
     name: (type_identifier)
     definition: (record_type
       (record_field
@@ -571,13 +547,12 @@ type Payload = {
 ===
 Record type with fields named after Floe keywords
 ===
-
-type T = { match: string, self: string }
+struct T { match: string, self: string }
 
 ---
 
 (source_file
-  (type_declaration
+  (struct_declaration
     name: (type_identifier)
     definition: (record_type
       (record_field
@@ -586,3 +561,72 @@ type T = { match: string, self: string }
       (record_field
         name: (keyword_property)
         type: (primitive_type)))))
+
+===
+Structural record alias and string literal union
+===
+
+type Shape = { x: number }
+type State = "ready" | "done"
+
+---
+
+(source_file
+  (type_declaration
+    (type_identifier)
+    (record_type (record_field (identifier) (primitive_type))))
+  (type_declaration
+    (type_identifier)
+    (string_union_type
+      (string (string_content))
+      (string (string_content)))))
+
+===
+Opaque nominal declarations and single variant wrapper
+===
+
+opaque struct Box<T> { value: T, }
+opaque enum Id { Id(string), }
+opaque type RawId = string
+
+---
+
+(source_file
+  (struct_declaration
+    (type_identifier)
+    (type_parameters (type_identifier))
+    (record_type (record_field (identifier) (type_identifier))))
+  (enum_declaration
+    (type_identifier)
+    (variant (type_identifier) (primitive_type)))
+  (type_declaration (type_identifier) (primitive_type)))
+
+===
+Generic and primitive inherent implementations
+===
+
+impl Box<T> { fn get(self): T { self.value } }
+impl string { fn identity(self): string { self } }
+import { for Box } from "box"
+
+---
+
+(source_file
+  (impl_block
+    (generic_type (type_identifier) (type_arguments (type_identifier)))
+    (function_declaration
+      (identifier)
+      (parameter_list (parameter (self)))
+      (type_identifier)
+      (block (expression_statement
+        (member_expression (primary_expression (self)) (identifier))))))
+  (impl_block
+    (primitive_type)
+    (function_declaration
+      (identifier)
+      (parameter_list (parameter (self)))
+      (primitive_type)
+      (block (expression_statement (primary_expression (self))))))
+  (import_declaration
+    (import_for_specifier (type_identifier))
+    (string (string_content))))

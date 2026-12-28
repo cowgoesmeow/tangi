@@ -7,7 +7,7 @@ use std::{collections::HashMap, process::Command};
 
 #[test]
 fn emitted_simplification_preserves_evaluation_failure_and_maps() {
-    let source = "type Patch = { name: Settable<string> = Unchanged }\n\
+    let source = "struct Patch { name: Settable<string> = Unchanged }\n\
 export fn patch(next: () -> Settable<string>) { Patch { name: next() } }\n\
 export fn twice(next: () -> Settable<string>) { [Patch { name: next() }, Patch { name: next() }] }\n\
 export fn broken() { Patch { name: todo } }\n\

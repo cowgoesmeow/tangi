@@ -234,6 +234,20 @@ pub(crate) fn imported_defaults(
 fn desugar_expr(expr: &mut Expr, resolution: &crate::hir::Resolution) {
     let span = expr.span;
     match &mut expr.kind {
+        ExprKind::Call { callee, args, .. }
+            if resolution.dispatch.get(&callee.id)
+                .is_some_and(|dispatch| dispatch.receiver_argument)
+                && matches!(callee.kind, ExprKind::Member { .. }) =>
+        {
+            // Preserve the selected callee's identity and move (not copy) its
+            // receiver into the ordinary call's first argument position.
+            if let ExprKind::Member { object, field } = std::mem::replace(
+                &mut callee.kind, ExprKind::Unit,
+            ) {
+                callee.kind = ExprKind::Identifier(field);
+                args.insert(0, Arg::Positional(*object));
+            }
+        }
         // Some(x) → x (Option is T | undefined at runtime)
         ExprKind::Construct {
             args, spread: None, ..
@@ -467,7 +481,7 @@ import { Cfg } from "./dep"
 export fn g(): Cfg { Cfg { a: 9 } }
 "#,
         );
-        let resolved = imports_from("export type Cfg = { a: number = 1, b: number = 2 + 3 }");
+        let resolved = imports_from("export struct Cfg { a: number = 1, b: number = 2 + 3 }");
         desugar_program(&mut program, &resolved);
 
         let mut spliced = Vec::new();
@@ -514,7 +528,7 @@ export fn g(): Cfg { Cfg { a: 9 } }
         // wrote, so `Clear` keeps its id.
         let out = emit_with_dep(
             "export fn f(): number { const clear = 7  Clear }",
-            "export type Unused = { a: number = 1 }",
+            "export struct Unused { a: number = 1 }",
         );
         assert!(
             out.contains("return clear;"),

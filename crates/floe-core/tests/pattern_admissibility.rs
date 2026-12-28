@@ -13,7 +13,7 @@ fn rejected_constructors_do_not_cascade_into_literal_errors() {
         "Option<boolean>",
     ] {
         let source = format!(
-            "type State = Ready(boolean) | Empty\nfn inspect(value: {ty}) {{ match value {{ Ready(true) -> 0, _ -> 1 }} }}"
+            "enum State {{ Ready(boolean), Empty, }}\nfn inspect(value: {ty}) {{ match value {{ Ready(true) -> 0, _ -> 1 }} }}"
         );
         let analysed = analyse_module(&source, ModuleInputs::default());
         let errors: Vec<_> = analysed
@@ -33,7 +33,7 @@ fn rejected_constructors_do_not_cascade_into_literal_errors() {
 fn nested_bindings_do_not_add_guard_errors_after_a_constructor_mismatch() {
     for payload in ["Some(flag)", "(flag, _)", "[flag]", "[..flag]"] {
         let source = format!(
-            "type State = Ready(boolean) | Empty\nfn inspect(value: number) {{ match value {{ Ready({payload}) when flag -> 0, _ -> 1 }} }}"
+            "enum State {{ Ready(boolean), Empty, }}\nfn inspect(value: number) {{ match value {{ Ready({payload}) when flag -> 0, _ -> 1 }} }}"
         );
         let analysed = analyse_module(&source, ModuleInputs::default());
         let errors: Vec<_> = analysed
@@ -67,28 +67,28 @@ fn admissibility_pairs_report_the_offending_pattern() {
             "boolean literal pattern",
         ),
         (
-            "typealias Row = { count: number }",
+            "type Row = { count: number }",
             "Row",
             "{ count: n }",
             "{ count: true }",
             "boolean literal pattern",
         ),
         (
-            "type State = Ready(number) | Empty",
+            "enum State { Ready(number), Empty, }",
             "State",
             "Ready(n)",
             "Other(n)",
             "does not belong to type",
         ),
         (
-            "type State = Ready(number) | Empty",
+            "enum State { Ready(number), Empty, }",
             "number",
             "1",
             "Ready(n)",
             "does not belong to type",
         ),
         (
-            "type Inner = Item(number) | Missing\ntype Outer = Wrap(Inner) | Absent",
+            "enum Inner { Item(number), Missing, }\nenum Outer { Wrap(Inner), Absent, }",
             "Outer",
             "Wrap(Item(n))",
             "Wrap(Item(true))",
@@ -132,7 +132,7 @@ fn admissibility_pairs_report_the_offending_pattern() {
 
 #[test]
 fn nested_alias_and_rest_bindings_keep_their_types_in_guards_and_bodies() {
-    let source = "typealias Label = string\ntype Entry = Data { label: Label, values: Array<(number, Label)> } | Empty\nfn inspect(value: Entry): number { match value { Data { label: title, values: [(count, text), ..remaining] } when count > 0 -> { const _title: Label = title const _text: Label = text const _remaining: Array<(number, Label)> = remaining count }, _ -> 0 } }";
+    let source = "type Label = string\nenum Entry { Data { label: Label, values: Array<(number, Label)> }, Empty, }\nfn inspect(value: Entry): number { match value { Data { label: title, values: [(count, text), ..remaining] } when count > 0 -> { const _title: Label = title const _text: Label = text const _remaining: Array<(number, Label)> = remaining count }, _ -> 0 } }";
     let analysed = analyse_module(source, ModuleInputs::default());
     assert!(
         !analysed

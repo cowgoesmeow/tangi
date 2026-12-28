@@ -30,12 +30,20 @@ fn check(root: &std::path::Path, source: &str) -> floe_core::analyse::AnalysedMo
 #[test]
 fn exact_optional_bound_writes_preserve_required_and_nullable_fields() {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("tsconfig.json"), r#"{"compilerOptions":{"strict":true,"exactOptionalPropertyTypes":true,"types":[]}}"#).unwrap();
+    fs::write(
+        dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"exactOptionalPropertyTypes":true,"types":[]}}"#,
+    )
+    .unwrap();
     fs::write(dir.path().join("sdk.ts"), r#"
 export function send(input: { label?: string; clear?: string | null; key: number | undefined }): boolean { return 'key' in input; }
 export function consume(value: boolean): boolean { return value; }
 "#).unwrap();
-    for (field, valid) in [("Option<string>", true), ("Option<number>", false), ("Option<string | null>", false)] {
+    for (field, valid) in [
+        ("Option<string>", true),
+        ("Option<number>", false),
+        ("Option<string | null>", false),
+    ] {
         for (parameters, expression) in [
             ("input: Input", "send(input)"),
             ("input: Input", "send((input))"),
@@ -44,14 +52,29 @@ export function consume(value: boolean): boolean { return value; }
             ("wrapper: Wrapper", "consume(send((wrapper.input)))"),
             ("input: Input", "consume(send(input) && send((input)))"),
         ] {
-            let imports = if expression.contains("consume") { "send, consume" } else { "send" };
-            let wrapper = if parameters.contains("Wrapper") { "type Wrapper = { input: Input }" } else { "" };
-            let source = format!(r#"import trusted {{ {imports} }} from "./sdk"
-type Input = {{ label: {field}, clear: Settable<string>, key: Option<number> }}
+            let imports = if expression.contains("consume") {
+                "send, consume"
+            } else {
+                "send"
+            };
+            let wrapper = if parameters.contains("Wrapper") {
+                "struct Wrapper { input: Input }"
+            } else {
+                ""
+            };
+            let source = format!(
+                r#"import trusted {{ {imports} }} from "./sdk"
+struct Input {{ label: {field}, clear: Settable<string>, key: Option<number> }}
 {wrapper}
-export fn pass({parameters}): boolean {{ {expression} }}"#);
+export fn pass({parameters}): boolean {{ {expression} }}"#
+            );
             let result = check(dir.path(), &source);
-            assert_eq!(result.diagnostics.is_empty(), valid, "{field}, {expression}: {:?}", result.diagnostics);
+            assert_eq!(
+                result.diagnostics.is_empty(),
+                valid,
+                "{field}, {expression}: {:?}",
+                result.diagnostics
+            );
         }
     }
 }
@@ -160,13 +183,17 @@ export function second(value: { __tag: "All" } | { __tag: "Two" }): boolean { re
     )
     .unwrap();
     let source = r#"import trusted { first, second } from "./sdk"
-type First = All | One
-type Second = All | Two
+enum First { All, One, }
+enum Second { All, Two, }
 export fn both(): boolean { first(First.All) && second(Second.All) }
 export fn unique(): boolean { first(One) && second(Two) }
 "#;
     let analysed = check(dir.path(), source);
-    assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+    assert!(
+        analysed.diagnostics.is_empty(),
+        "{:?}",
+        analysed.diagnostics
+    );
     let path = dir.path().join("forward.fl");
     fs::write(&path, source).unwrap();
     let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
@@ -185,7 +212,10 @@ export fn unique(): boolean { first(One) && second(Two) }
         source.replace("second(Second.All)", "second(One)"),
         source.replace("first(First.All)", "first(All)"),
     ] {
-        assert!(!check(dir.path(), &bad).diagnostics.is_empty(), "accepted {bad}");
+        assert!(
+            !check(dir.path(), &bad).diagnostics.is_empty(),
+            "accepted {bad}"
+        );
     }
 }
 
@@ -208,9 +238,9 @@ export const api = { accept, nullable, flag };"#,
     )
     .unwrap();
     let source = r#"import trusted { tick, accept, fields, flag, nullable, api } from "./counter"
-export type Reply<T> = Ready(T) | Missing
-type Details<T> = Pair(T, string) | Named { count: T }
-type Filter = All | None
+export enum Reply<T> { Ready(T), Missing, }
+enum Details<T> { Pair(T, string), Named { count: T }, }
+enum Filter { All, None, }
 export fn run(): Reply<number> { Ready(tick()) }
 export fn forward(value: Reply<number>): boolean { accept(value) }
 export fn detail(value: Details<number>): boolean { fields(value) }
@@ -225,12 +255,20 @@ export fn memberQualified(): boolean { api.flag(Filter.All) }
     let resolved = resolve(dir.path(), source);
     assert!(!resolved.calls.is_empty(), "{:?}", resolved.diagnostics);
     let original = r#"import { tick } from "./counter.ts"
-export type Reply<T> = Ready(T) | Missing
+export enum Reply<T> { Ready(T), Missing, }
 export fn run(): Reply<number> { Ready(tick()) }"#;
     let original = resolve(dir.path(), original);
-    assert!(original.diagnostics.is_empty(), "{:?}", original.diagnostics);
+    assert!(
+        original.diagnostics.is_empty(),
+        "{:?}",
+        original.diagnostics
+    );
     let analysed = check(dir.path(), source);
-    assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+    assert!(
+        analysed.diagnostics.is_empty(),
+        "{:?}",
+        analysed.diagnostics
+    );
     let path = dir.path().join("forward.fl");
     fs::write(&path, source).unwrap();
     let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
@@ -284,9 +322,15 @@ forward({ __tag: "Missing", value: 1 });"#,
         source.replace("api.nullable(value)", "api.accept(value)"),
     ] {
         let result = resolve(dir.path(), &bad);
-        assert!(!check(dir.path(), &bad).diagnostics.is_empty(), "accepted {bad}");
         assert!(
-            result.diagnostics.iter().any(|d| d.code.as_deref() == Some("TS2345")),
+            !check(dir.path(), &bad).diagnostics.is_empty(),
+            "accepted {bad}"
+        );
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.code.as_deref() == Some("TS2345")),
             "nullable tagged payload must fail native assignability: {:?}",
             result.diagnostics
         );
@@ -302,11 +346,14 @@ forward({ __tag: "Missing", value: 1 });"#,
         )
         .unwrap();
         let bad = r#"import trusted { accept } from "./counter"
-type Reply<T> = Ready(T) | Missing
+enum Reply<T> { Ready(T), Missing, }
 export fn forward(value: Reply<number>): boolean { accept(value) }"#;
         let result = resolve(dir.path(), bad);
         assert!(
-            result.diagnostics.iter().any(|d| d.code.as_deref() == Some("TS2345")),
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.code.as_deref() == Some("TS2345")),
             "accepted incompatible tagged contract {contract}: {:?}",
             result.diagnostics
         );
@@ -455,7 +502,10 @@ forward(nullable);"#,
     .unwrap();
     check_strict_result_consumer(dir.path());
     for payload in ["Settable<string>", "Option<string>"] {
-        let bad = source.replace("Result<number, string>", &format!("Result<number, {payload}>"));
+        let bad = source.replace(
+            "Result<number, string>",
+            &format!("Result<number, {payload}>"),
+        );
         let analysed = check(dir.path(), &bad);
         assert!(!analysed.diagnostics.is_empty(), "accepted {bad}");
         let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
@@ -574,7 +624,11 @@ export fn guarded(): Result {
     // Unknown defaults describe these bindings but must not weaken the
     // initializer evidence or turn into unresolved TypeScript identifiers.
     let analysed = check(dir.path(), source);
-    assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+    assert!(
+        analysed.diagnostics.is_empty(),
+        "{:?}",
+        analysed.diagnostics
+    );
     let settable = r#"import trusted { update } from "./sdk"
 export fn settable(): Settable {
     const value: Settable = update()
@@ -582,11 +636,12 @@ export fn settable(): Settable {
 }
 "#;
     let projected = resolve(dir.path(), settable);
-    assert!(projected.diagnostics.is_empty(), "{:?}", projected.diagnostics);
-    let bad = source.replace(
-        "const value: Result",
-        "const value: Result<string, string>",
+    assert!(
+        projected.diagnostics.is_empty(),
+        "{:?}",
+        projected.diagnostics
     );
+    let bad = source.replace("const value: Result", "const value: Result<string, string>");
     let analysed = check(dir.path(), &bad);
     assert!(
         analysed.diagnostics.iter().any(|diagnostic| {
@@ -623,8 +678,8 @@ export function accept(value: { kind: "quote\"slash\\line\n"; name: string }): b
     )
     .unwrap();
     let source = r#"import { fetchCount, trusted consume, trusted load, trusted status, trusted escaped, trusted accept } from "sdk"
-typealias Row = { name: string, count: number }
-typealias Escaped = { kind: "quote\"slash\\line\n", name: string }
+type Row = { name: string, count: number }
+type Escaped = { kind: "quote\"slash\\line\n", name: string }
 export fn count(): Result<number, Error> {
     const result: Result<number, Error> = fetchCount()
     result
@@ -651,11 +706,15 @@ export fn tagged(): boolean {
 }
 "#;
     let analysed = check(dir.path(), source);
-    assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+    assert!(
+        analysed.diagnostics.is_empty(),
+        "{:?}",
+        analysed.diagnostics
+    );
     // Compile the actual escaped alias and its boundary use, not merely the
     // probe. Keep unrelated automatic catch emission out of this fixture.
     let escaped_source = r#"import trusted { escaped, accept } from "sdk"
-typealias Escaped = { kind: "quote\"slash\\line\n", name: string }
+type Escaped = { kind: "quote\"slash\\line\n", name: string }
 export fn tagged(): boolean {
     const value: Escaped = escaped()
     accept(value)
@@ -730,7 +789,11 @@ export fn forwarded(): boolean {
 }
 "#;
     let analysed = resolve(dir.path(), default_libs);
-    assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+    assert!(
+        analysed.diagnostics.is_empty(),
+        "{:?}",
+        analysed.diagnostics
+    );
     fs::write(
         package.join("index.d.ts"),
         r#"export function fetchCount(): number;
@@ -773,7 +836,7 @@ export function accept(value: { kind: "ready"; value: string }): boolean;
     )
     .unwrap();
     let source = r#"import trusted { identity, fields, payload, select, accept } from "./sdk"
-typealias Ready = { kind: "ready", value: string }
+type Ready = { kind: "ready", value: string }
 export fn text(input: Ready): string {
     const row: Ready = identity(input)
     const mapped: Ready = fields(row)
@@ -792,7 +855,11 @@ export fn ready(input: Ready): boolean {
 }
 "#;
     let analysed = check(dir.path(), source);
-    assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+    assert!(
+        analysed.diagnostics.is_empty(),
+        "{:?}",
+        analysed.diagnostics
+    );
     let path = dir.path().join("main.fl");
     fs::write(&path, source).unwrap();
     let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
@@ -847,17 +914,33 @@ void [label, total, accepted];
     // mapped return and an explicitly annotated intermediate binding.
     let failed = source
         .replace("select, accept", "select")
-        .replace("kind: \"ready\", value: string", "kind: \"failed\", error: number")
-        .replace("export fn text(input: Ready): string", "export fn text(input: Ready): number")
-        .replace("const value: string = payload(mapped)", "const value: number = payload(mapped)")
+        .replace(
+            "kind: \"ready\", value: string",
+            "kind: \"failed\", error: number",
+        )
+        .replace(
+            "export fn text(input: Ready): string",
+            "export fn text(input: Ready): number",
+        )
+        .replace(
+            "const value: string = payload(mapped)",
+            "const value: number = payload(mapped)",
+        )
         .replace("selected.text", "selected.count")
         .replace("    accept(value)", "    true");
     let analysed = check(dir.path(), &failed);
-    assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+    assert!(
+        analysed.diagnostics.is_empty(),
+        "{:?}",
+        analysed.diagnostics
+    );
     for bad in [
         source.replace("const value: string", "const value: number"),
         source.replace("selected.text", "selected.count"),
-        source.replace("kind: \"ready\", value: string", "kind: \"failed\", value: string"),
+        source.replace(
+            "kind: \"ready\", value: string",
+            "kind: \"failed\", value: string",
+        ),
     ] {
         let analysed = check(dir.path(), &bad);
         assert!(
@@ -914,12 +997,21 @@ export fn count(): number { transform((value) => value.length) }
         "export fn count(value: string): number { value.length }",
     );
     assert!(
-        ordinary
+        ordinary.diagnostics.is_empty(),
+        "{:?}",
+        ordinary.diagnostics
+    );
+    let missing = check(
+        dir.path(),
+        "export fn count(value: string): number { value.missing }",
+    );
+    assert!(
+        missing
             .diagnostics
             .iter()
             .any(|d| d.code.as_deref() == Some("E021")),
         "{:?}",
-        ordinary.diagnostics
+        missing.diagnostics
     );
 }
 
@@ -1044,11 +1136,13 @@ export fn fourth() { mixed((first, second, third) => second * 2 + third) }
         matches!(input("optional"), TsType::Union(parts) if parts.contains(&TsType::Undefined))
     );
     assert_eq!(input("rest"), TsType::Primitive("number".into()));
-    assert!(
-        matches!(input("mixed"), TsType::Union(parts) if parts.contains(&TsType::Undefined))
-    );
+    assert!(matches!(input("mixed"), TsType::Union(parts) if parts.contains(&TsType::Undefined)));
     let analysed = check(dir.path(), source);
-    assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+    assert!(
+        analysed.diagnostics.is_empty(),
+        "{:?}",
+        analysed.diagnostics
+    );
     let bad = source.replace("(value) =>", "(value: string) =>");
     let result = resolve(dir.path(), &bad);
     assert!(
@@ -1126,8 +1220,14 @@ export fn run(): number {{ {body} }}"#
             !bad.diagnostics.is_empty(),
             "invalid nested input must fail"
         );
-        let absent = check(dir.path(), &source.replace("nullable(null)", "nullable(None)"));
-        assert!(!absent.diagnostics.is_empty(), "None must not be retried as null");
+        let absent = check(
+            dir.path(),
+            &source.replace("nullable(null)", "nullable(None)"),
+        );
+        assert!(
+            !absent.diagnostics.is_empty(),
+            "None must not be retried as null"
+        );
         fs::write(
             package.join("index.d.ts"),
             r#"export function nullable(value: string | null): string | null;
@@ -1247,16 +1347,16 @@ export fn run(): boolean {{ expectBoolean({call}) }}"#
         r#"import trusted { nullOnly, expectBoolean } from "./sdk"
 export fn run(): boolean { expectBoolean(nullOnly(None)) }"#,
     );
-    assert!(!absent.diagnostics.is_empty(), "None cannot select a null-only overload");
+    assert!(
+        !absent.diagnostics.is_empty(),
+        "None cannot select a null-only overload"
+    );
     let bad = check(
         dir.path(),
         r#"import trusted { textOnly } from "./sdk"
 export fn run(): boolean { textOnly(None) }"#,
     );
-    assert!(
-        !bad.diagnostics.is_empty(),
-        "None cannot satisfy string"
-    );
+    assert!(!bad.diagnostics.is_empty(), "None cannot satisfy string");
 }
 
 #[test]
@@ -1300,7 +1400,12 @@ export fn run(): boolean {{ {body} }}"#
         );
         assert!(!bad.diagnostics.is_empty(), "{body} must return boolean");
     }
-    for body in ["strict(null, None)", "strict(nullable(null, null), None)", "pair(None, null)", "pair(null, None)"] {
+    for body in [
+        "strict(null, None)",
+        "strict(nullable(null, null), None)",
+        "pair(None, null)",
+        "pair(null, None)",
+    ] {
         let imports = if body.contains("nullable") {
             "strict, nullable"
         } else if body.starts_with("pair") {
@@ -1314,7 +1419,10 @@ export fn run(): boolean {{ {body} }}"#
         );
         let analysed = check(dir.path(), &source);
         assert!(
-            analysed.diagnostics.iter().any(|d| matches!(d.code.as_deref(), Some("TS2345" | "E001"))),
+            analysed
+                .diagnostics
+                .iter()
+                .any(|d| matches!(d.code.as_deref(), Some("TS2345" | "E001"))),
             "{body}: {:?}",
             analysed.diagnostics
         );
@@ -1368,7 +1476,9 @@ export fn run(): boolean {
 }"#;
     let bad = check(dir.path(), source);
     assert!(
-        bad.diagnostics.iter().any(|d| matches!(d.code.as_deref(), Some("TS2345" | "E001"))),
+        bad.diagnostics
+            .iter()
+            .any(|d| matches!(d.code.as_deref(), Some("TS2345" | "E001"))),
         "{:?}",
         bad.diagnostics
     );
@@ -1438,7 +1548,10 @@ export fn run(): {result} {{ {name}({value}) }}"#
         r#"import trusted { nullable } from "./sdk"
 export fn run(): boolean { nullable({ label: None, required: None }) }"#,
     );
-    assert!(!absent.diagnostics.is_empty(), "required nullable field rejects None");
+    assert!(
+        !absent.diagnostics.is_empty(),
+        "required nullable field rejects None"
+    );
     for name in ["strict", "requiredOverload"] {
         let source = format!(
             r#"import trusted {{ {name} }} from "./sdk"
@@ -1619,7 +1732,9 @@ export fn count(): number { z.string().transform((value) => value.length).parse(
         analysed
             .diagnostics
             .iter()
-            .any(|d| d.message.contains("number") && d.message.contains("ready") && d.message.contains("failed")),
+            .any(|d| d.message.contains("number")
+                && d.message.contains("ready")
+                && d.message.contains("failed")),
         "{:?}",
         analysed.diagnostics
     );
@@ -1775,15 +1890,18 @@ fn private_record_intersections_preserve_every_parameter_field() {
                     export fn openLabels(): string { send({ label: \"ok\", extra: \"valid\" }) }\n\
                     combined({ label: \"packed\", count: 42 })\n";
     let analysed = check(dir.path(), accepted);
-    assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+    assert!(
+        analysed.diagnostics.is_empty(),
+        "{:?}",
+        analysed.diagnostics
+    );
     for argument in [
         "{ label: \"missing count\" }",
         "{ count: 42 }",
         "{ label: \"wrong count\", count: \"42\" }",
     ] {
-        let source = format!(
-            "import trusted {{ combined }} from \"./sdk\"\ncombined({argument})\n"
-        );
+        let source =
+            format!("import trusted {{ combined }} from \"./sdk\"\ncombined({argument})\n");
         let analysed = check(dir.path(), &source);
         let start = source.find(argument).unwrap();
         assert!(
@@ -1801,7 +1919,11 @@ fn private_record_intersections_preserve_every_parameter_field() {
 #[test]
 fn exact_optional_nested_writes_evaluate_arguments_once() {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("tsconfig.json"), r#"{"compilerOptions":{"strict":true,"exactOptionalPropertyTypes":true,"types":[]}}"#).unwrap();
+    fs::write(
+        dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"exactOptionalPropertyTypes":true,"types":[]}}"#,
+    )
+    .unwrap();
     fs::write(dir.path().join("sdk.ts"), r#"
 export const calls = { send: 0, consume: 0 };
 export function send(input: { label?: string; key: number | undefined }): boolean {
@@ -1813,8 +1935,8 @@ export function consume(value: boolean): boolean { calls.consume++; return value
 "#).unwrap();
     let source = r#"
 import trusted { send, consume } from "./sdk"
-type Input = { label: Option<string>, key: Option<number> }
-type Wrapper = { input: Input }
+struct Input { label: Option<string>, key: Option<number> }
+struct Wrapper { input: Input }
 export fn pass(wrapper: Wrapper): boolean { consume(send((wrapper.input))) }
 "#;
     let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
@@ -1832,14 +1954,26 @@ const result = pass({ get input() {
 } });
 if (!result || reads !== 1 || fields !== 2 || calls.send !== 1 || calls.consume !== 1) throw Error('repeated evaluation');
 "#).unwrap();
-    let run = std::process::Command::new("bun").arg(dir.path().join("consumer.ts")).output().unwrap();
-    assert!(run.status.success(), "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    let run = std::process::Command::new("bun")
+        .arg(dir.path().join("consumer.ts"))
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
 }
 
 #[test]
 fn exact_optional_literal_omission_preserves_contextual_callback_typing() {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("tsconfig.json"), r#"{"compilerOptions":{"strict":true,"exactOptionalPropertyTypes":true,"types":[]}}"#).unwrap();
+    fs::write(
+        dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"exactOptionalPropertyTypes":true,"types":[]}}"#,
+    )
+    .unwrap();
     fs::write(dir.path().join("sdk.ts"), "export function send(input: { label?: string; cb: (n: number) => number }): number { return input.cb(3); }").unwrap();
     let source = r#"
 import trusted { send } from "./sdk"
@@ -1851,62 +1985,104 @@ export fn grouped(): number { send(({ label: None, cb: (n) => n + 2 })) }
         .compile_file(&dir.path().join("main.fl"), source.into());
     assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
     fs::write(dir.path().join("main.ts"), compiled.code).unwrap();
-    fs::write(dir.path().join("consumer.ts"), r#"
+    fs::write(
+        dir.path().join("consumer.ts"),
+        r#"
 import { run, grouped } from './main';
 const first: number = run();
 const second: number = grouped();
 if (first !== 4 || second !== 5) throw Error('callback result');
-"#).unwrap();
+"#,
+    )
+    .unwrap();
     check_strict_result_consumer(dir.path());
-    let run = std::process::Command::new("bun").arg(dir.path().join("consumer.ts")).output().unwrap();
-    assert!(run.status.success(), "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    let run = std::process::Command::new("bun")
+        .arg(dir.path().join("consumer.ts"))
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
 }
 
 #[test]
 fn generic_state_returns_preserve_local_named_record_payloads() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("sdk.ts"), "export declare function useState<S>(initial: S | (() => S)): [S, (next: S | ((previous: S) => S)) => void];\ntype Todo = { value: number }; export declare function foreignTodo(): Array<Todo>;").unwrap();
-    fs::write(dir.path().join("types.fl"), "export type Todo = { id: string, text: string, done: boolean }").unwrap();
-    fs::write(dir.path().join("types.ts"), "export type Todo = { id: string; text: string; done: boolean };").unwrap();
+    fs::write(
+        dir.path().join("types.fl"),
+        "export struct Todo { id: string, text: string, done: boolean }",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("types.ts"),
+        "export type Todo = { id: string; text: string; done: boolean };",
+    )
+    .unwrap();
     for declaration in [
-        "type Todo = { id: string, text: string, done: boolean }",
+        "struct Todo { id: string, text: string, done: boolean }",
         "import { Todo } from \"./types\"",
     ] {
-    let source = format!(r#"
+        let source = format!(
+            r#"
 import trusted {{ useState }} from "./sdk"
 {declaration}
 export fn snapshot(): Array<Todo> {{
     const (todos, _setTodos) = useState<Array<Todo>>([])
     todos
 }}
-"#);
-    let invalid = source.replace(
-        "export fn snapshot(): Array<Todo>",
-        "type Other = { value: number }\nexport fn snapshot(): Array<Other>",
-    );
-    let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
-        .in_revision()
-        .compile_file(&dir.path().join("main.fl"), source);
-    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
-    let invalid = floe_core::build::PackageCompiler::new(dir.path().to_owned())
-        .in_revision()
-        .compile_file(&dir.path().join("invalid.fl"), invalid);
-    assert!(invalid.diagnostics.iter().any(|d| d.code.as_deref() == Some("E001")), "{:?}", invalid.diagnostics);
-    let foreign = format!("import trusted {{ foreignTodo }} from \"./sdk\"\n{declaration}\nexport fn foreign(): Array<Todo> {{ foreignTodo() }}");
-    let foreign = floe_core::build::PackageCompiler::new(dir.path().to_owned())
-        .in_revision()
-        .compile_file(&dir.path().join("foreign.fl"), foreign);
-    assert!(foreign.diagnostics.iter().any(|d| d.code.as_deref() == Some("E001")), "{:?}", foreign.diagnostics);
-    fs::write(dir.path().join("main.ts"), compiled.code).unwrap();
-    fs::write(dir.path().join("consumer.ts"), r#"
+"#
+        );
+        let invalid = source.replace(
+            "export fn snapshot(): Array<Todo>",
+            "struct Other { value: number }\nexport fn snapshot(): Array<Other>",
+        );
+        let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
+            .in_revision()
+            .compile_file(&dir.path().join("main.fl"), source);
+        assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+        let invalid = floe_core::build::PackageCompiler::new(dir.path().to_owned())
+            .in_revision()
+            .compile_file(&dir.path().join("invalid.fl"), invalid);
+        assert!(
+            invalid
+                .diagnostics
+                .iter()
+                .any(|d| d.code.as_deref() == Some("E001")),
+            "{:?}",
+            invalid.diagnostics
+        );
+        let foreign = format!(
+            "import trusted {{ foreignTodo }} from \"./sdk\"\n{declaration}\nexport fn foreign(): Array<Todo> {{ foreignTodo() }}"
+        );
+        let foreign = floe_core::build::PackageCompiler::new(dir.path().to_owned())
+            .in_revision()
+            .compile_file(&dir.path().join("foreign.fl"), foreign);
+        assert!(
+            foreign
+                .diagnostics
+                .iter()
+                .any(|d| d.code.as_deref() == Some("E001")),
+            "{:?}",
+            foreign.diagnostics
+        );
+        fs::write(dir.path().join("main.ts"), compiled.code).unwrap();
+        fs::write(
+            dir.path().join("consumer.ts"),
+            r#"
 import { snapshot } from './main';
 const todos: Array<{ id: string; text: string; done: boolean }> = snapshot();
 // @ts-expect-error a preserved Todo payload cannot become an unrelated record
 const unrelated: Array<{ value: number }> = snapshot();
 void unrelated;
 void todos;
-"#).unwrap();
-    check_strict_result_consumer(dir.path());
+"#,
+        )
+        .unwrap();
+        check_strict_result_consumer(dir.path());
     }
 }
 
@@ -1928,12 +2104,24 @@ export fn result(): number { field(node) }
         .compile_file(&dir.path().join("main.fl"), source.into());
     assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
     fs::write(dir.path().join("main.ts"), compiled.code).unwrap();
-    fs::write(dir.path().join("consumer.ts"), r#"
+    fs::write(
+        dir.path().join("consumer.ts"),
+        r#"
 import { result } from './main';
 const value: number = result();
 if (value !== 42) throw Error('required null changed');
-"#).unwrap();
+"#,
+    )
+    .unwrap();
     check_strict_result_consumer(dir.path());
-    let run = std::process::Command::new("bun").arg(dir.path().join("consumer.ts")).output().unwrap();
-    assert!(run.status.success(), "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    let run = std::process::Command::new("bun")
+        .arg(dir.path().join("consumer.ts"))
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
 }

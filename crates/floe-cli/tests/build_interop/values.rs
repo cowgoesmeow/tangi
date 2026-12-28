@@ -32,7 +32,7 @@ fn settable_distinguishes_omitted_clear_and_concrete_fields() {
     let dir = fixture(&[(
         "main.fl",
         r#"
-export type Patch = { name: Settable<string> = Unchanged }
+export struct Patch { name: Settable<string> = Unchanged }
 export fn omitted(): Patch { Patch {} }
 export fn untouched(): Patch { Patch { name: Unchanged } }
 export fn cleared(): Patch { Patch { name: Clear } }
@@ -83,8 +83,8 @@ fn exported_adt_and_newtype_layout_survives_nested_module_paths() {
         (
             "domain/types.fl",
             r#"
-export type Token = Token(string)
-export type Event = | Idle | Message(string) | Pair(number, boolean)
+export enum Token { Token(string), }
+export enum Event { Idle, Message(string), Pair(number, boolean), }
 export fn token(): Token {
     const id = Token("id")
     id
@@ -160,8 +160,8 @@ fn structural_alias_accepts_literals_but_nominal_values_require_identity() {
     let dir = fixture(&[(
         "main.fl",
         r#"
-typealias Coordinates = { x: number }
-type Point = { x: number }
+type Coordinates = { x: number }
+struct Point { x: number }
 fn structural(p: Coordinates): number { p.x }
 fn nominal(p: Point): number { p.x }
 export fn run(): number { structural({ x: 2 }) + nominal(Point { x: 3 }) }
@@ -178,11 +178,11 @@ export fn run(): number { structural({ x: 2 }) + nominal(Point { x: 3 }) }
     );
 
     for source in [
-        "type Point = { x: number }\ntype Vector = { x: number }\nexport fn wrong(): Point { Vector { x: 1 } }\n",
-        "type Point = { x: number }\nexport fn wrong(): Point { { x: 1 } }\n",
-        "type UserId = UserId(string)\ntype Email = Email(string)\nexport fn wrong(): UserId { Email(\"a\") }\n",
-        "type UserId = UserId(string)\nexport fn wrong(): UserId { \"a\" }\n",
-        "type Event = | Message(string) | Idle\nexport fn wrong(): Event { Message(1) }\n",
+        "struct Point { x: number }\nstruct Vector { x: number }\nexport fn wrong(): Point { Vector { x: 1 } }\n",
+        "struct Point { x: number }\nexport fn wrong(): Point { { x: 1 } }\n",
+        "enum UserId { UserId(string), }\nenum Email { Email(string), }\nexport fn wrong(): UserId { Email(\"a\") }\n",
+        "enum UserId { UserId(string), }\nexport fn wrong(): UserId { \"a\" }\n",
+        "enum Event { Message(string), Idle, }\nexport fn wrong(): Event { Message(1) }\n",
         "export fn wrong(): Option<number> { Some(\"a\") }\n",
         "export fn wrong(): Settable<string> { Value(1) }\n",
     ] {

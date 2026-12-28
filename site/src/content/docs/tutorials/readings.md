@@ -34,17 +34,24 @@ fn parseReading(raw: string): Result<number, string> {
     }
 }
 
-fn summarize(inputs: Array<string>): Result<string, string> {
+fn parseBatch<T>(
+    inputs: Array<string>,
+    parse: (string) -> Result<T, string>,
+): Result<Array<T>, string> {
     if inputs |> Array.isEmpty {
         Err("provide at least one reading")
     } else {
-        const readings = inputs |> Array.mapResult(parseReading)?
-        const count = readings |> Array.length
-        const total = readings |> Array.sum
-        const average = (total / count) |> Number.toFixed(1)
-        const warm = readings |> Array.count((value) => value >= 25)
-        Ok(`Readings: ${count}; mean: ${average} C; at least 25 C: ${warm}`)
+        inputs |> Array.mapResult(parse)
     }
+}
+
+fn summarize(inputs: Array<string>): Result<string, string> {
+    const readings = parseBatch(inputs, parseReading)?
+    const count = readings |> Array.length
+    const total = readings |> Array.sum
+    const average = (total / count) |> Number.toFixed(1)
+    const warm = readings |> Array.count((value) => value >= 25)
+    Ok(`Readings: ${count}; mean: ${average} C; at least 25 C: ${warm}`)
 }
 
 export fn report(inputs: Array<string>): string {
@@ -69,16 +76,23 @@ function parseReading(raw: string): Result<number> {
   return { ok: false, error: `outside -50..60 C: "${raw}"` };
 }
 
-function summarize(inputs: string[]): Result<string> {
+function parseBatch<T>(inputs: string[], parse: (raw: string) => Result<T>): Result<T[]> {
   if (inputs.length === 0) {
     return { ok: false, error: "provide at least one reading" };
   }
-  const readings: number[] = [];
+  const values: T[] = [];
   for (const input of inputs) {
-    const result = parseReading(input);
+    const result = parse(input);
     if (!result.ok) return result;
-    readings.push(result.value);
+    values.push(result.value);
   }
+  return { ok: true, value: values };
+}
+
+function summarize(inputs: string[]): Result<string> {
+  const parsed = parseBatch(inputs, parseReading);
+  if (!parsed.ok) return parsed;
+  const readings = parsed.value;
   const count = readings.length;
   const total = readings.reduce((sum, value) => sum + value, 0);
   const average = (total / count).toFixed(1);
@@ -98,6 +112,8 @@ export function report(inputs: string[]): string {
 `Number.parse` returns a `Result`; the first match replaces its parsing error with a message containing the original argument. `?` returns an `Err` early or unwraps an `Ok`. `Array.mapResult` stops at the first bad reading, so aggregation runs only after every reading passes validation.
 
 A pipe passes its left-hand value as the first argument of the next operation. `Array.count` counts readings of 25 or higher without storing a second array. `Number.toFixed(1)` gives a stable one-decimal display; it does not change the stored readings.
+
+`parseBatch<T>` is generic over the validated value, not tied to temperature or even numbers. Pass another parser to reuse its nonempty-input rule and first-error behavior for humidity readings or structured station records. The callback owns domain validation; the generic traversal neither invents a default nor drops failures. Type inference supplies `T = number` at the temperature call, so the CLI needs no explicit type arguments or new syntax.
 
 TypeScript can express the same guarantees with a discriminated union and narrowing. Floe supplies the `Result` vocabulary, propagation operator and fallible array traversal; the TypeScript version spells out the early-return loop. Both expose just `report(string[]): string`, keeping their internal error representation out of the public API.
 

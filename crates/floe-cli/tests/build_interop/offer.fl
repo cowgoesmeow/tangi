@@ -1,4 +1,4 @@
-export typealias Offer = { available: boolean, price: number | null }
+export type Offer = { available: boolean, price: number | null }
 
 export fn firstPrice(offers: Array<Offer>): Option<number> {
     offers |> Array.findMap((offer) => {

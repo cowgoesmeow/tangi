@@ -5,7 +5,7 @@ from . import fixtures as F
 
 KEYWORDS = ["fn", "const", "let", "type", "match", "if", "else", "import", "export"]
 
-DOT_ACCESS_SOURCE = 'type User = { name: string, age: number }\nconst u = User { name: "a", age: 1 }\nconst n = u.\n'
+DOT_ACCESS_SOURCE = 'struct User { name: string, age: number }\nconst u = User { name: "a", age: 1 }\nconst n = u.\n'
 
 
 class TestCompletionBasic:
@@ -60,7 +60,7 @@ class TestCompletionPipe:
 
 class TestCompletionMatch:
     def test_match_arms_show_variants(self, lsp):
-        source = "type Color = | Red | Green | Blue\nconst c: Color = Red\nconst r = match c {\n    \n}"
+        source = "enum Color { Red, Green, Blue, }\nconst c: Color = Red\nconst r = match c {\n    \n}"
         open_doc(lsp, URI, source)
         labels = completion_labels(lsp.completion(URI, 3, 4))
         assert any(v in labels for v in ["Red", "Green", "Blue"]), f"Labels: {labels[:10]}"
@@ -93,12 +93,12 @@ class TestCompletionAdvanced:
         assert "local" in labels, f"Labels: {labels[:15]}"
 
     def test_union_constructors(self, lsp):
-        open_doc(lsp, URI, "type Color = | Red | Green | Blue\nconst c = \n")
+        open_doc(lsp, URI, "enum Color { Red, Green, Blue, }\nconst c = \n")
         labels = completion_labels(lsp.completion(URI, 1, 10))
         assert any(v in labels for v in ["Red", "Green", "Blue"]), f"Labels: {labels[:15]}"
 
     def test_ok_err_builtins(self, lsp):
-        open_doc(lsp, URI, "type Color = | Red | Green | Blue\nconst c = \n")
+        open_doc(lsp, URI, "enum Color { Red, Green, Blue, }\nconst c = \n")
         labels = completion_labels(lsp.completion(URI, 1, 10))
         assert "Ok" in labels and "Err" in labels, f"Labels: {labels[:15]}"
 
@@ -117,7 +117,7 @@ class TestCompletionDotAccess:
 
     def test_record_fields_named_after_reserved_words(self, lsp):
         source = (
-            'type Payload = { for: string, class: string }\n'
+            'struct Payload { for: string, class: string }\n'
             'const p = Payload { for: "a", class: "b" }\n'
             'const n = p.\n'
         )
@@ -127,7 +127,7 @@ class TestCompletionDotAccess:
         assert "class" in labels, f"Labels: {labels[:15]}"
 
     def test_no_unrelated_fields(self, lsp):
-        source = 'type User = { name: string, age: number }\ntype Item = { title: string }\nconst u = User { name: "a", age: 1 }\nconst n = u.\n'
+        source = 'struct User { name: string, age: number }\nstruct Item { title: string }\nconst u = User { name: "a", age: 1 }\nconst n = u.\n'
         open_doc(lsp, URI, source)
         labels = completion_labels(lsp.completion(URI, 3, 13))
         assert "title" not in labels, f"Item field 'title' leaked into User dot-access: {labels[:15]}"
@@ -140,7 +140,7 @@ class TestCompletionDotAccess:
 
     def test_no_global_vars_in_dot_access(self, lsp):
         """Regression test for #701."""
-        source = 'const foo = 42\nconst setFoo = 99\ntype User = { name: string }\nconst u = User { name: "a" }\nconst n = u.\n'
+        source = 'const foo = 42\nconst setFoo = 99\nstruct User { name: string }\nconst u = User { name: "a" }\nconst n = u.\n'
         open_doc(lsp, URI, source)
         labels = completion_labels(lsp.completion(URI, 4, 13))
         assert "foo" not in labels, f"Global var 'foo' leaked into dot-access: {labels[:15]}"
@@ -155,7 +155,7 @@ class TestCompletionDotAccess:
             assert kw not in labels, f"Keyword '{kw}' leaked into unresolved dot-access: {labels[:15]}"
 
     def test_spread_record_fields(self, lsp):
-        source = 'type Base = { id: string }\ntype Extended = { ...Base, extra: number }\nconst e = Extended { id: "1", extra: 42 }\nconst n = e.\n'
+        source = 'struct Base { id: string }\nstruct Extended { ...Base, extra: number }\nconst e = Extended { id: "1", extra: 42 }\nconst n = e.\n'
         open_doc(lsp, URI, source)
         labels = completion_labels(lsp.completion(URI, 3, 13))
         assert "id" in labels, f"Spread field 'id' missing: {labels[:15]}"
@@ -216,7 +216,7 @@ class TestCompletionPipeFiltering:
 
     def test_pipe_for_block_functions(self, lsp):
         """User-defined for-block functions should appear in pipe completions."""
-        source = 'type Todo = { text: string, done: boolean }\n\nfor Array<Todo> {\n    export fn remaining(self): number {\n        self |> filter(.done == false) |> length\n    }\n}\n\nconst todos: Array<Todo> = []\nconst r = todos |> \n'
+        source = 'struct Todo { text: string, done: boolean }\n\nimpl Array<Todo> {\n    export fn remaining(self): number {\n        self |> filter(.done == false) |> length\n    }\n}\n\nconst todos: Array<Todo> = []\nconst r = todos |> \n'
         open_doc(lsp, URI, source)
         labels = completion_labels(lsp.completion(URI, 9, len("const r = todos |> ")))
         assert "remaining" in labels, f"For-block function 'remaining' should appear: {labels[:15]}"

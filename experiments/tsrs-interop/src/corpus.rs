@@ -66,12 +66,12 @@ export fn probe(): number { count(3) }"#,
     },
     Case {
         name: "generic_record",
-        valid: r#"type Box<T> = { value: T }
+        valid: r#"struct Box<T> { value: T }
 export fn probe(): number {
     const box: Box<number> = Box { value: 7 }
     box.value
 }"#,
-        invalid: r#"type Box<T> = { value: T }
+        invalid: r#"struct Box<T> { value: T }
 export fn probe(): number {
     const box: Box<number> = Box { value: "wrong" }
     box.value
@@ -116,22 +116,22 @@ export fn probe(): number {
     },
     Case {
         name: "adt_constructor",
-        valid: r#"type Shape = | Circle(number) | Empty
+        valid: r#"enum Shape { Circle(number), Empty, }
 export fn probe(): Shape { Circle(2) }"#,
-        invalid: r#"type Shape = | Circle(number) | Empty
+        invalid: r#"enum Shape { Circle(number), Empty, }
 export fn probe(): Shape { Circle("wrong") }"#,
         anchor: "Circle(\"wrong\")",
     },
     Case {
         name: "nonexhaustive_match",
-        valid: r#"type State = | Loading | Ready(number)
+        valid: r#"enum State { Loading, Ready(number), }
 export fn probe(s: State): number {
     match s {
         Loading -> 0
         Ready(n) -> n
     }
 }"#,
-        invalid: r#"type State = | Loading | Ready(number)
+        invalid: r#"enum State { Loading, Ready(number), }
 export fn probe(s: State): number {
     match s {
         Ready(n) -> n
@@ -193,11 +193,11 @@ export async fn probe(): number {
     // Competing trait methods must not silently select the last registration.
     Case {
         name: "trait_method_ambiguity",
-        valid: r#"type Item = { value: number }
+        valid: r#"struct Item { value: number }
 trait First { fn measure(self): number }
 impl First for Item { fn measure(self): number { self.value } }
 export fn probe(x: Item): number { x |> measure }"#,
-        invalid: r#"type Item = { value: number }
+        invalid: r#"struct Item { value: number }
 trait First { fn measure(self): number }
 trait Second { fn measure(self): number }
 impl First for Item { fn measure(self): number { self.value } }

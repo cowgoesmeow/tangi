@@ -168,9 +168,9 @@ trait Repo {
   fn create(self, input: number): string
 }
 
-type MyRepo = {}
+struct MyRepo {}
 
-for MyRepo: Repo {
+impl Repo for MyRepo {
   fn create(self, input: string): string {
     input
   }
@@ -189,9 +189,9 @@ trait Repo {
   fn create(self): number
 }
 
-type MyRepo = {}
+struct MyRepo {}
 
-for MyRepo: Repo {
+impl Repo for MyRepo {
   fn create(self): string {
     "oops"
   }
@@ -224,10 +224,10 @@ trait Eq {
   }
 }
 
-type User = { name: string }
+struct User { name: string }
 
 impl Eq for User {
-  export fn eq(self, other: string): boolean {
+  fn eq(self, other: string): boolean {
     self.name == other
   }
 }
@@ -289,7 +289,7 @@ fn snapshot_error_no_cascade_from_invalid_field_access() {
     // on the result (e.g. no "found <error>" type mismatch message).
     let output = get_diagnostics(
         "test.fl",
-        "type User = { name: string }\nfn check(u: User): number {\n  u.missing_field\n}",
+        "struct User { name: string }\nfn check(u: User): number {\n  u.missing_field\n}",
     );
     insta::assert_snapshot!(output);
 }
@@ -303,9 +303,9 @@ trait Repo {
   fn create(self): string
 }
 
-type MyRepo = {}
+struct MyRepo {}
 
-for MyRepo: Repo {
+impl Repo for MyRepo {
   fn create(self): string { "ok" }
 }
 

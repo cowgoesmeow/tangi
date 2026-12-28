@@ -554,6 +554,9 @@ pub(crate) struct ProbeTypeScope {
 /// Symbols exported from a resolved module.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ResolvedImports {
+    /// Unqualified bindings that may not be forwarded through a public barrel.
+    #[serde(default)]
+    pub internal_names: HashSet<String>,
     /// Stable source keys, not checker arena indices. Includes transitive declarations.
     pub origins: HashMap<String, (PathBuf, crate::lexer::span::Span)>,
     /// Exported type declarations: name -> TypeDecl
@@ -572,6 +575,10 @@ pub struct ResolvedImports {
     pub type_scopes: HashMap<PathBuf, ImportTypeScope>,
     /// Exported for-block declarations
     pub for_blocks: Vec<ForBlock>,
+    /// Receivers whose inherent methods are exported through a public namespace,
+    /// rather than as implementation helper bindings.
+    #[serde(default)]
+    pub method_namespaces: HashSet<String>,
     /// Trait coherence sees the entire graph, but a bare import can only
     /// emit methods actually exported by its immediate target.
     pub(crate) inherited_impls: Vec<ForBlock>,
@@ -594,6 +601,43 @@ pub struct ResolvedImports {
 }
 
 impl ResolvedImports {
+    fn restrict_to_package(&mut self, importer: &Path, producer: &Path, graph: &mut ImportGraph) {
+        if self.internal_names.is_empty()
+            && !self
+                .for_blocks
+                .iter()
+                .chain(&self.inherited_impls)
+                .any(|b| b.functions.iter().any(|f| f.internal))
+            && !self.type_decls.iter().any(|d| d.internal)
+            && !self.trait_decls.iter().any(|d| d.internal)
+        {
+            return;
+        }
+        let owner = workspace::package_boundary(producer);
+        let consumer = workspace::package_boundary(importer);
+        let allowed = owner == consumer;
+        graph
+            .dependencies
+            .extend([owner, consumer].into_iter().filter(|p| p.is_file()));
+        if allowed {
+            return;
+        }
+        let names = &self.internal_names;
+        self.type_decls.retain(|d| !d.internal);
+        self.trait_decls.retain(|d| !d.internal);
+        self.record_bindings.retain(|_, d| !d.internal);
+        self.record_factories.retain(|n, _| !names.contains(n));
+        self.function_decls.retain(|d| !names.contains(&d.name));
+        self.const_names.retain(|n| !names.contains(n));
+        self.const_annotations.retain(|n, _| !names.contains(n));
+        for blocks in [&mut self.for_blocks, &mut self.inherited_impls] {
+            blocks.retain_mut(|block| {
+                block.functions.retain(|f| !f.internal);
+                !block.functions.is_empty()
+            });
+        }
+    }
+
     /// Semantic receiver identity, while the written name remains the emitted prefix.
     pub(crate) fn receiver_identity<'a>(&'a self, written: &'a str) -> &'a str {
         self.type_decls
@@ -1120,14 +1164,16 @@ fn resolve_single_import<'a>(
             return Some(ResolvedImports::default());
         }
         let producer = graph.producer_paths(&path, importer);
-        Some(resolve_from_source(
+        let mut resolved = resolve_from_source(
             &path,
             &parsed,
             graph,
             producer.as_ref().unwrap_or(tsconfig_paths),
             cache,
             overlay,
-        ))
+        );
+        resolved.restrict_to_package(importer, &path, graph);
+        Some(resolved)
     })();
     if result.is_none()
         && let Some(cache) = cache.as_deref_mut()
@@ -1136,6 +1182,25 @@ fn resolve_single_import<'a>(
     }
     graph.active.remove(&path);
     result
+}
+
+// A literal's primitive contract needs neither a checker pass nor the producer's type scope.
+fn literal_contract(expr: &crate::parser::ast::Expr) -> Option<TypeExpr> {
+    use crate::parser::ast::ExprKind;
+    let name = match &expr.kind {
+        ExprKind::String(_) | ExprKind::TemplateLiteral(_) => "string",
+        ExprKind::Bool(_) => "boolean",
+        ExprKind::Number(_) => "number",
+        _ => return None,
+    };
+    Some(TypeExpr {
+        kind: TypeExprKind::Named {
+            name: name.into(),
+            type_args: vec![],
+            bounds: vec![],
+        },
+        span: expr.span,
+    })
 }
 
 // A conservative demand filter, not an inference rule. Numeric/boolean
@@ -1215,27 +1280,46 @@ fn resolve_from_source<'a>(
                     }
                     continue;
                 }
-                (&decl.source, decl.specifiers.iter().map(|spec|
-                    (&spec.name, spec.alias.as_ref().unwrap_or(&spec.name))
-                ).collect::<Vec<_>>())
+                (
+                    &decl.source,
+                    decl.specifiers
+                        .iter()
+                        .map(|spec| (&spec.name, spec.alias.as_ref().unwrap_or(&spec.name)))
+                        .collect::<Vec<_>>(),
+                )
             }
-            ItemKind::ReExport(decl) => (&decl.source, decl.specifiers.iter().map(|spec|
-                (&spec.name, spec.alias.as_ref().unwrap_or(&spec.name))
-            ).collect::<Vec<_>>()),
+            ItemKind::ReExport(decl) => (
+                &decl.source,
+                decl.specifiers
+                    .iter()
+                    .map(|spec| (&spec.name, spec.alias.as_ref().unwrap_or(&spec.name)))
+                    .collect::<Vec<_>>(),
+            ),
             _ => continue,
         };
-        let Some(module) = transitive.get(source) else { continue };
+        let Some(module) = transitive.get(source) else {
+            continue;
+        };
         for (exported, local) in specifiers {
-            if let Some(decl) = module.record_bindings.get(exported).or_else(||
-                module.type_decls.iter().rev().find(|decl| decl.exported && decl.name == *exported)
-            ) {
+            if let Some(decl) = module.record_bindings.get(exported).or_else(|| {
+                module
+                    .type_decls
+                    .iter()
+                    .rev()
+                    .find(|decl| decl.exported && decl.name == *exported)
+            }) {
                 probe_scope.type_bindings.push((
-                    local.clone(), module.probe_module.clone(), exported.clone(), decl.type_params.clone(),
+                    local.clone(),
+                    module.probe_module.clone(),
+                    exported.clone(),
+                    decl.type_params.clone(),
                 ));
             }
         }
     }
-    imports.probe_scopes.insert(resolved_path.to_owned(), probe_scope);
+    imports
+        .probe_scopes
+        .insert(resolved_path.to_owned(), probe_scope);
     let mut factories = HashMap::new();
     for item in &program.items {
         match &item.kind {
@@ -1268,6 +1352,9 @@ fn resolve_from_source<'a>(
             continue;
         };
         for spec in &decl.specifiers {
+            if module.internal_names.contains(&spec.name) {
+                continue;
+            }
             let name = spec.alias.as_ref().unwrap_or(&spec.name);
             if let Some(declaration) = module.record_bindings.get(&spec.name).or_else(|| {
                 module
@@ -1276,7 +1363,15 @@ fn resolve_from_source<'a>(
                     .rev()
                     .find(|ty| ty.exported && ty.name == spec.name)
             }) {
-                let exported = crate::record_resolution::binding(declaration, name, item.span);
+                // A re-export renames the nominal declaration itself. Turning a
+                // struct into a structural alias here discards its impl owner.
+                let exported = if matches!(declaration.def, TypeDef::Record(_)) {
+                    let mut exported = declaration.clone();
+                    exported.name.clone_from(name);
+                    exported
+                } else {
+                    crate::record_resolution::binding(declaration, name, item.span)
+                };
                 imports
                     .record_bindings
                     .insert(name.clone(), exported.clone());
@@ -1289,6 +1384,25 @@ fn resolve_from_source<'a>(
                     imports.origins.insert(name.clone(), origin.clone());
                 }
                 imports.type_decls.push(exported);
+                for block in &module.for_blocks {
+                    if block.trait_name.is_some()
+                        || block.type_name.base_name().as_deref() != Some(spec.name.as_str())
+                    {
+                        continue;
+                    }
+                    let mut forwarded = block.clone();
+                    forwarded.functions.retain(|function| !function.internal);
+                    if forwarded.functions.is_empty() {
+                        continue;
+                    }
+                    if let TypeExprKind::Named { name: receiver, .. } =
+                        &mut forwarded.type_name.kind
+                    {
+                        receiver.clone_from(name);
+                    }
+                    imports.method_namespaces.insert(name.clone());
+                    imports.for_blocks.push(forwarded);
+                }
             }
             if let Some(func) = module.function_decls.iter().find(|f| f.name == spec.name) {
                 let mut exported = func.clone();
@@ -1367,11 +1481,20 @@ fn resolve_from_source<'a>(
 
     // Capture producer evidence before merging consumes dependency bindings.
     // Cache within this graph only: editor overlays/config changes start a new graph.
-    let needs_literal_evidence = program.items.iter().any(|item| {
-        matches!(&item.kind, ItemKind::Function(decl)
-            if decl.exported && ((decl.return_type.is_none()
-                && (decl.async_fn || crate::checker::body_has_promise_await(&decl.body) || may_return_literal(&decl.body, false)))
-                || decl.params.iter().any(|param| param.type_ann.is_none())))
+    let needs_literal_evidence = program.items.iter().any(|item| match &item.kind {
+        ItemKind::Function(decl) => {
+            decl.exported
+                && ((decl.return_type.is_none()
+                    && (decl.async_fn
+                        || crate::checker::body_has_promise_await(&decl.body)
+                        || may_return_literal(&decl.body, false)))
+                    || decl.params.iter().any(|param| param.type_ann.is_none()))
+        }
+        ItemKind::ForBlock(block) => block
+            .functions
+            .iter()
+            .any(|decl| block.exports(decl) && decl.return_type.is_none()),
+        _ => false,
     });
     if needs_literal_evidence && !graph.literal_evidence.contains_key(resolved_path) {
         let types = crate::checker::Checker::with_imports(transitive.clone())
@@ -1380,10 +1503,12 @@ fn resolve_from_source<'a>(
         let signatures = program
             .items
             .iter()
-            .filter_map(|item| {
-                let ItemKind::Function(decl) = &item.kind else {
-                    return None;
-                };
+            .flat_map(|item| match &item.kind {
+                ItemKind::Function(decl) => std::slice::from_ref(decl),
+                ItemKind::ForBlock(block) => block.functions.as_slice(),
+                _ => &[],
+            })
+            .filter_map(|decl| {
                 let resolution = types.resolution();
                 if !decl.exported
                     || !(decl.params.iter().any(|param| param.type_ann.is_none())
@@ -1516,7 +1641,35 @@ fn resolve_from_source<'a>(
     for item in &program.items {
         if let ItemKind::ForBlock(block) = &item.kind {
             let mut exported_block = block.clone();
+            if let Some(name) = &block.trait_name {
+                // The contract, not the spelling on an implementation, controls access.
+                let contract = program
+                    .items
+                    .iter()
+                    .find_map(|item| match &item.kind {
+                        ItemKind::TraitDecl(t) if &t.name == name => Some(t),
+                        _ => None,
+                    })
+                    .or_else(|| imports.trait_decls.iter().find(|t| &t.name == name));
+                if let Some(contract) = contract {
+                    if !contract.exported {
+                        continue;
+                    }
+                    for method in &mut exported_block.functions {
+                        method.internal = contract.internal;
+                    }
+                }
+            }
             exported_block.functions.retain(|f| block.exports(f));
+            if let Some(signatures) = graph.inferred_signatures.get(resolved_path) {
+                for function in &mut exported_block.functions {
+                    if let Some(signature) = signatures.get(&function.body.id) {
+                        function.type_params = signature.type_params.clone();
+                        function.params = signature.params.clone();
+                        function.return_type = signature.return_type.clone();
+                    }
+                }
+            }
             if !exported_block.functions.is_empty() {
                 exported_block.origin = Some(resolved_path.to_owned());
                 exported_for_blocks.push(exported_block);
@@ -1558,11 +1711,41 @@ fn resolve_from_source<'a>(
             ItemKind::TraitDecl(t) => Some(&t.name),
             ItemKind::Const(c) => match &c.binding {
                 ConstBinding::Name(name) => Some(name),
-                _ => None,
+                binding => {
+                    if c.exported {
+                        let mut register = |name: &str| {
+                            imports.const_names.push(name.to_owned());
+                            imports
+                                .origins
+                                .insert(name.to_owned(), (resolved_path.to_owned(), item.span));
+                            if c.internal {
+                                imports.internal_names.insert(name.to_owned());
+                            }
+                        };
+                        match binding {
+                            ConstBinding::Object(fields) => {
+                                fields.iter().for_each(|f| register(f.bound_name()))
+                            }
+                            ConstBinding::Tuple(names) => names.iter().for_each(|n| register(n)),
+                            ConstBinding::Name(_) => unreachable!(),
+                        }
+                    }
+                    None
+                }
             },
             _ => None,
         };
         if let Some(name) = name {
+            let internal = match &item.kind {
+                ItemKind::Function(d) => d.internal,
+                ItemKind::TypeDecl(d) => d.internal,
+                ItemKind::TraitDecl(d) => d.internal,
+                ItemKind::Const(d) => d.internal,
+                _ => false,
+            };
+            if internal {
+                imports.internal_names.insert(name.clone());
+            }
             imports
                 .origins
                 .insert(name.clone(), (resolved_path.to_owned(), item.span));
@@ -1645,6 +1828,8 @@ fn resolve_from_source<'a>(
                         imports
                             .const_annotations
                             .insert(name.clone(), annotation.clone());
+                    } else if let Some(ty) = literal_contract(&decl.value) {
+                        imports.const_annotations.insert(name.clone(), ty);
                     }
                 }
             }
@@ -1993,7 +2178,7 @@ pub(crate) fn collect_type_decl_type_names(decl: &TypeDecl, names: &mut HashSet<
     }
 }
 
-fn collect_fn_type_names(func: &FunctionDecl, names: &mut HashSet<String>) {
+pub(crate) fn collect_fn_type_names(func: &FunctionDecl, names: &mut HashSet<String>) {
     for param in &func.params {
         if let Some(type_ann) = &param.type_ann {
             collect_type_names(type_ann, names);
@@ -2005,7 +2190,7 @@ fn collect_fn_type_names(func: &FunctionDecl, names: &mut HashSet<String>) {
 }
 
 /// Recursively collect named type references from a type expression.
-fn collect_type_names(type_expr: &TypeExpr, names: &mut HashSet<String>) {
+pub(crate) fn collect_type_names(type_expr: &TypeExpr, names: &mut HashSet<String>) {
     match &type_expr.kind {
         TypeExprKind::Named {
             name, type_args, ..
@@ -2178,13 +2363,13 @@ mod tests {
     fn symlink_probe_with_trailing_separator_does_not_hide_target_overlay() {
         let (_dir, base) = setup_files(&[
             ("main.fl", ""),
-            ("sub/real.fl", "export type Disk = { value: number }"),
+            ("sub/real.fl", "export struct Disk { value: number }"),
         ]);
         let base = base.canonicalize().unwrap();
         let link = base.join("link.fl");
         std::os::unix::fs::symlink("sub/real.fl", &link).unwrap();
         let target = base.join("sub/real.fl").canonicalize().unwrap();
-        let overlay = "export type Overlay = { value: string }";
+        let overlay = "export struct Overlay { value: string }";
         let program = parse_program(
             "import { Disk } from \"./link.fl/\"\nimport { Overlay } from \"./link.fl\"",
         );
@@ -2244,11 +2429,11 @@ mod tests {
         let (_dir, base) = setup_files(&[
             (
                 "a.fl",
-                "import { B } from \"./b\"\nexport type A = { x: number }",
+                "import { B } from \"./b\"\nexport struct A { x: number }",
             ),
             (
                 "b.fl",
-                "import { A } from \"./a\"\nexport type B = { x: number }",
+                "import { A } from \"./a\"\nexport struct B { x: number }",
             ),
         ]);
         let program = parse_program("import { A } from \"./a\"");
@@ -2270,7 +2455,7 @@ mod tests {
         let (_dir, base) = setup_files(&[
             (
                 "a.fl",
-                "import { B } from \"./b\"\nexport type A = { x: number }",
+                "import { B } from \"./b\"\nexport struct A { x: number }",
             ),
             ("b.fl", "export type"),
         ]);
@@ -2301,11 +2486,11 @@ mod tests {
             ),
             (
                 "producer/src/index.fl",
-                "import { Leaf } from \"#/leaf\"\nexport type Result = { ...Leaf }",
+                "import { Leaf } from \"#/leaf\"\nexport struct Result { ...Leaf }",
             ),
             (
                 "producer/src/leaf.fl",
-                "export type Leaf = { value: number }",
+                "export struct Leaf { value: number }",
             ),
         ]);
         let program = parse_program("import { Result } from \"../producer/src/index\"");
@@ -2340,11 +2525,11 @@ mod tests {
             ),
             (
                 "packages/lib/src/index.fl",
-                "export type Model = { x: number }",
+                "export struct Model { x: number }",
             ),
             (
                 "entry.fl",
-                "import { Model } from \"lib/missing\"\nexport type Entry = { x: number }",
+                "import { Model } from \"lib/missing\"\nexport struct Entry { x: number }",
             ),
         ]);
         fs::create_dir_all(base.join("node_modules")).unwrap();
@@ -2370,7 +2555,7 @@ mod tests {
 
     #[test]
     fn dependency_fingerprints_are_evicted_for_missing_or_invalid_sources() {
-        let (_dir, base) = setup_files(&[("leaf.fl", "export type Leaf = { x: number }")]);
+        let (_dir, base) = setup_files(&[("leaf.fl", "export struct Leaf { x: number }")]);
         let root = base.join("main.fl");
         let program = parse_program("import { Leaf } from \"./leaf\"");
         let paths = TsconfigPaths::default();
@@ -2378,12 +2563,12 @@ mod tests {
         let (_, deps) = resolve_imports_cached(&root, &program, &paths, &mut cache, |_| None);
         assert_eq!(
             dependency_hashes(&cache, &deps).unwrap()[&base.join("leaf.fl")],
-            crate::build::cache::ModuleInterface::fingerprint(b"export type Leaf = { x: number }"),
+            crate::build::cache::ModuleInterface::fingerprint(b"export struct Leaf { x: number }"),
         );
         fs::write(base.join("leaf.fl"), "export type").unwrap();
         let (_, deps) = resolve_imports_cached(&root, &program, &paths, &mut cache, |_| None);
         assert!(dependency_hashes(&cache, &deps).is_none());
-        fs::write(base.join("leaf.fl"), "export type Leaf = { x: number }").unwrap();
+        fs::write(base.join("leaf.fl"), "export struct Leaf { x: number }").unwrap();
         resolve_imports_cached(&root, &program, &paths, &mut cache, |_| None);
         fs::remove_file(base.join("leaf.fl")).unwrap();
         let (_, deps) = resolve_imports_cached(&root, &program, &paths, &mut cache, |_| None);
@@ -2396,13 +2581,13 @@ mod tests {
         let (_dir, base) = setup_files(&[
             (
                 "left.fl",
-                "import { Leaf } from \"./leaf\"\nexport type Left = { ...Leaf }",
+                "import { Leaf } from \"./leaf\"\nexport struct Left { ...Leaf }",
             ),
             (
                 "right.fl",
-                "import { Leaf } from \"./leaf\"\nexport type Right = { ...Leaf }",
+                "import { Leaf } from \"./leaf\"\nexport struct Right { ...Leaf }",
             ),
-            ("leaf.fl", "export type Leaf = { value: number }"),
+            ("leaf.fl", "export struct Leaf { value: number }"),
         ]);
         let root = base.join("main.fl");
         let program =
@@ -2449,9 +2634,9 @@ mod tests {
         let (_dir, base) = setup_files(&[
             (
                 "entry.fl",
-                "import { Leaf } from \"./leaf\"\nexport type Entry = { ...Leaf }",
+                "import { Leaf } from \"./leaf\"\nexport struct Entry { ...Leaf }",
             ),
-            ("leaf/index.fl", "export type Leaf = { before: number }"),
+            ("leaf/index.fl", "export struct Leaf { before: number }"),
         ]);
         let root = base.join("main.fl");
         let program = parse_program("import { Entry } from \"./entry\"");
@@ -2463,13 +2648,13 @@ mod tests {
         assert!(deps.contains(&base.join("leaf/index.fl").canonicalize().unwrap()));
         fs::write(
             base.join("leaf/index.fl"),
-            "export type Leaf = { changed: string }",
+            "export struct Leaf { changed: string }",
         )
         .unwrap();
         assert_warm_matches_clean(&root, &program, &paths, &mut cache);
         fs::write(
             base.join("leaf.fl"),
-            "export type Leaf = { shadow: boolean }",
+            "export struct Leaf { shadow: boolean }",
         )
         .unwrap();
         let (_, deps) = assert_warm_matches_clean(&root, &program, &paths, &mut cache);
@@ -2482,7 +2667,7 @@ mod tests {
         assert!(deps.contains(&base.join("leaf/index.fl")));
         fs::write(
             base.join("leaf.fl"),
-            "export type Leaf = { created: number }",
+            "export struct Leaf { created: number }",
         )
         .unwrap();
         assert_warm_matches_clean(&root, &program, &paths, &mut cache);
@@ -2493,10 +2678,10 @@ mod tests {
         let (_dir, base) = setup_files(&[
             (
                 "entry.fl",
-                "import { Leaf } from \"leaf\"\nexport type Entry = { ...Leaf }",
+                "import { Leaf } from \"leaf\"\nexport struct Entry { ...Leaf }",
             ),
-            ("one/leaf.fl", "export type Leaf = { one: number }"),
-            ("two/leaf.fl", "export type Leaf = { two: string }"),
+            ("one/leaf.fl", "export struct Leaf { one: number }"),
+            ("two/leaf.fl", "export struct Leaf { two: string }"),
         ]);
         let root = base.join("main.fl");
         let program = parse_program("import { Entry } from \"./entry\"");
@@ -2515,19 +2700,19 @@ mod tests {
     fn warm_resolution_tracks_nested_unsaved_modules_and_overlay_edits() {
         let (_dir, base) = setup_files(&[(
             "entry.fl",
-            "import { Leaf } from \"./unsaved/../nested/leaf\"\nexport type Entry = { ...Leaf }",
+            "import { Leaf } from \"./unsaved/../nested/leaf\"\nexport struct Entry { ...Leaf }",
         )]);
         let root = base.join("main.fl");
         let program = parse_program("import { Entry } from \"./entry\"");
         let paths = TsconfigPaths::default();
         let mut cache = ResolveCache::default();
         for text in [
-            "import { Deep } from \"./deeper/value\"\nexport type Leaf = { ...Deep }",
-            "import { Deep } from \"./deeper/value\"\nexport type Leaf = { extra: string, ...Deep }",
+            "import { Deep } from \"./deeper/value\"\nexport struct Leaf { ...Deep }",
+            "import { Deep } from \"./deeper/value\"\nexport struct Leaf { extra: string, ...Deep }",
         ] {
             for deep in [
-                "export type Deep = { first: number }",
-                "export type Deep = { second: string }",
+                "export struct Deep { first: number }",
+                "export struct Deep { second: string }",
             ] {
                 let overlay = |path: &Path| {
                     if path == base.join("nested/leaf.fl") {
@@ -2736,7 +2921,7 @@ mod tests {
                 r#"{"compilerOptions":{"paths":{"@/*":["../lib/*"]}}}"#,
             ),
             ("app/tsconfig.json", r#"{"extends":"../config/base"}"#),
-            ("lib/value.fl", "export type Model = { x: number }"),
+            ("lib/value.fl", "export struct Model { x: number }"),
         ]);
         let paths = TsconfigPaths::from_project_dir(&base.join("app"));
         let ImportSource::Floe(path) = classify_import(&base.join("app"), "@/value", &paths) else {
@@ -2759,10 +2944,10 @@ mod tests {
                 r#"{"compilerOptions":{"baseUrl":"../lib"}}"#,
             ),
             ("app/tsconfig.json", r#"{"extends":"../config/base.json"}"#),
-            ("lib/value.fl", "export type Model = { x: number }"),
+            ("lib/value.fl", "export struct Model { x: number }"),
             (
                 "lib/entry.fl",
-                "import { Model } from \"value\"\nexport type Entry = { ...Model }",
+                "import { Model } from \"value\"\nexport struct Entry { ...Model }",
             ),
         ]);
         let paths = TsconfigPaths::from_project_dir(&base.join("app"));
@@ -2918,7 +3103,7 @@ mod tests {
     fn exported_type_extracted() {
         let (_dir, base) = setup_files(&[
             ("main.fl", ""),
-            ("types.fl", "export type User = { name: string }"),
+            ("types.fl", "export struct User { name: string }"),
         ]);
         let main_path = base.join("main.fl");
         let program = parse_program("import { User } from \"./types\"");
@@ -2983,7 +3168,7 @@ export fn local() { helper() }"#,
             ("main.fl", ""),
             (
                 "internal.fl",
-                "type Secret = { key: string }\nfn helper() { 1 }\nconst private = 42",
+                "struct Secret { key: string }\nfn helper() { 1 }\nconst private = 42",
             ),
         ]);
         let main_path = base.join("main.fl");
@@ -3003,7 +3188,7 @@ export fn local() { helper() }"#,
             ("main.fl", ""),
             (
                 "lib.fl",
-                "export type A = { x: number }\nexport fn b() { 1 }",
+                "export struct A { x: number }\nexport fn b() { 1 }",
             ),
         ]);
         let main_path = base.join("main.fl");
@@ -3024,7 +3209,7 @@ export fn local() { helper() }"#,
             ("main.fl", ""),
             (
                 "ext.fl",
-                "for User { export fn greet(self): string { self.name } }",
+                "impl User { export fn greet(self): string { self.name } }",
             ),
         ]);
         let main_path = base.join("main.fl");
@@ -3038,13 +3223,13 @@ export fn local() { helper() }"#,
 
     #[test]
     fn block_level_export_for_exports_all_methods() {
-        // `export for X { ... }` should export every method in the block,
+        // `export impl X { ... }` should export every method in the block,
         // matching per-method `export fn` behavior.
         let (_dir, base) = setup_files(&[
             ("main.fl", ""),
             (
                 "ext.fl",
-                "export for User {\n    fn greet(self): string { self.name }\n    fn shout(self): string { self.name }\n}",
+                "export impl User {\n    fn greet(self): string { self.name }\n    fn shout(self): string { self.name }\n}",
             ),
         ]);
         let main_path = base.join("main.fl");
@@ -3119,7 +3304,7 @@ export fn local() { helper() }"#,
             ("main.fl", ""),
             (
                 "types.fl",
-                "type WithRating = { rating: number }\nexport type Product = { ...WithRating, title: string }",
+                "struct WithRating { rating: number }\nexport struct Product { ...WithRating, title: string }",
             ),
         ]);
         let main_path = base.join("main.fl");
@@ -3167,7 +3352,7 @@ export fn local() { helper() }"#,
             ("main.fl", ""),
             (
                 "types.fl",
-                "type A = { x: number }\ntype B = { ...A, y: string }\nexport type C = { ...B, z: boolean }",
+                "struct A { x: number }\nstruct B { ...A, y: string }\nexport struct C { ...B, z: boolean }",
             ),
         ]);
         let main_path = base.join("main.fl");
@@ -3247,8 +3432,8 @@ export fn local() { helper() }"#,
         // and resolve_ts_path should find .ts — but the resolver
         // only calls resolve_ts_path when .fl resolution fails.
         let (_dir, base) = setup_files(&[
-            ("types.fl", "export type X = { y: number }"),
-            ("types.ts", "export type X = { y: number }"),
+            ("types.fl", "export struct X { y: number }"),
+            ("types.ts", "export struct X { y: number }"),
         ]);
         let fl_result = resolve_path(&base, "./types");
         let ts_result = resolve_ts_path(&base, "./types");

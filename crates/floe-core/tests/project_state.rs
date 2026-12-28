@@ -344,12 +344,12 @@ fn profile_revision() {
 fn diamond_imports_deduplicate_the_definition_not_the_import_route() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    let definitions = "export type Todo = { text: string }\nexport trait Display { fn display(self): string }\nimpl Display for Todo { fn display(self): string { self.text } }\n";
+    let definitions = "export struct Todo { text: string }\nexport trait Display { fn display(self): string }\nimpl Display for Todo { fn display(self): string { self.text } }\n";
     fs::write(root.join("types.fl"), definitions).unwrap();
     let other = root.join("other.fl");
     fs::write(
         &other,
-        "import { Todo } from \"./types\"\nexport type Another = { item: Todo }\n",
+        "import { Todo } from \"./types\"\nexport struct Another { item: Todo }\n",
     )
     .unwrap();
     let compiler = PackageCompiler::new(root.into());
@@ -367,7 +367,7 @@ fn diamond_imports_deduplicate_the_definition_not_the_import_route() {
     assert!(!bare.code.contains("Todo__display"), "{}", bare.code);
     fs::write(
         &other,
-        format!("{definitions}export type Another = {{ item: Todo }}\n"),
+        format!("{definitions}export struct Another {{ item: Todo }}\n"),
     )
     .unwrap();
     let diagnostics = compiler.check_file(&main, source);

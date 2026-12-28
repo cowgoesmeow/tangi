@@ -155,6 +155,38 @@ impl FloeLsp {
             })
         };
         if let Some(mut items) = members {
+            let receiver_type = member.map(|member| super::completion::type_base_name(&member.receiver_type).to_owned())
+                .or_else(|| receiver.and_then(|name| doc.type_map.get(name)
+                    .map(|ty| super::completion::base_type_name(ty).to_owned())
+                    .or_else(|| doc.index.symbols.iter().any(|symbol|
+                        symbol.kind == SymbolKind::TYPE_PARAMETER && symbol.name == name).then(|| name.to_owned()))));
+            if let Some(receiver_type) = receiver_type {
+                if receiver_type == "number" && "toString".starts_with(prefix.as_str()) {
+                    items.push(CompletionItem {
+                        label: "toString".into(),
+                        kind: Some(CompletionItemKind::METHOD),
+                        detail: Some("toString(radix?: number): string".into()),
+                        ..Default::default()
+                    });
+                }
+                for symbol in &doc.index.symbols {
+                    if symbol.kind != SymbolKind::FUNCTION
+                        || symbol.owner_type.as_deref() != Some(receiver_type.as_str())
+                        || !symbol.name.starts_with(prefix.as_str())
+                        || (receiver != symbol.owner_type.as_deref()
+                            && !symbol.has_receiver)
+                        || items.iter().any(|item| item.label == symbol.name)
+                    {
+                        continue;
+                    }
+                    items.push(CompletionItem {
+                        label: symbol.name.clone(),
+                        kind: Some(CompletionItemKind::METHOD),
+                        detail: Some(symbol.detail.clone()),
+                        ..Default::default()
+                    });
+                }
+            }
             if items.is_empty() {
                 items = lambda_event_completions(&doc.content, offset, &prefix).unwrap_or_default();
             }
@@ -168,6 +200,10 @@ impl FloeLsp {
             let piped_type = super::completion::pipe_receiver_type(doc, offset);
             let mut items =
                 Self::pipe_completions(&registry, &docs, &uri, &prefix, piped_type.as_deref());
+            let bindings = doc.index.completions_at(offset);
+            items.retain(|item| !bindings.iter().any(|binding| binding.name == item.label
+                && doc.index.symbols.iter().any(|method| method.owner_type.is_some()
+                    && method.name == item.label && item.detail.as_deref() == Some(method.detail.as_str()))));
             let imports = workspace::local_imports(&uri, &prefix, &docs, Some(piped_type.as_deref()));
             let visible: std::collections::HashSet<_> = doc.index.completions_at(offset)
                 .into_iter().map(|symbol| symbol.name.clone())
@@ -655,7 +691,7 @@ fn typed_jsx_attributes(
         floe_core::checker::Type::Named(owner) => index
             .symbols
             .iter()
-            .filter(|symbol| symbol.owner_type.as_deref() == Some(owner.as_str()))
+            .filter(|symbol| symbol.kind == SymbolKind::PROPERTY && symbol.owner_type.as_deref() == Some(owner.as_str()))
             .map(|symbol| (symbol.name.clone(), symbol.detail.clone()))
             .collect(),
         _ => return None,
@@ -819,8 +855,8 @@ mod match_subject_tests {
     fn unopened_import_retains_named_variant_shapes_through_alias() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("quote.fl"), concat!(
-            "export type Quote<T> = | Empty | Packed { bags: T }\n",
-            "export typealias Shipment = Quote<number>\n",
+            "export enum Quote<T> { Empty, Packed { bags: T }, }\n",
+            "export type Shipment = Quote<number>\n",
         )).unwrap();
         let uri = tower_lsp::lsp_types::Url::from_file_path(dir.path().join("main.fl")).unwrap();
         let source: std::sync::Arc<str> = concat!(
@@ -843,7 +879,7 @@ mod match_subject_tests {
 
     #[test]
     fn unknown_subject_never_suggests_unrelated_variants() {
-        let source = "type Color = | Red | Blue";
+        let source = "enum Color { Red, Blue, }";
         let program = floe_core::parser::Parser::new(source).parse_program().unwrap();
         let analysed = floe_core::analyse::analyse_parsed(
             program, floe_core::analyse::ModuleInputs::default(),
@@ -951,7 +987,7 @@ mod lexical_completion_tests {
 
     #[tokio::test]
     async fn normal_lookup_hides_for_method_parameters_outside_method() {
-        let source = "type Counter = { count: number }\nfor Counter {\nfn add(self, qty: number): number { self.count + qty }\n}\nfn compareBy(value: number): number {\nvalue\n}\n";
+        let source = "struct Counter { count: number }\nimpl Counter {\nfn add(self, qty: number): number { self.count + qty }\n}\nfn compareBy(value: number): number {\nvalue\n}\n";
         let items = lookup(source, source.rfind("\nvalue\n").unwrap() + 1).await;
         assert!(items.iter().any(|item| item.label == "value"));
         assert!(!items.iter().any(|item| item.label == "qty" || item.label == "self"));
@@ -967,7 +1003,7 @@ mod lexical_completion_tests {
             let cursor = start + source[start..].find("|> ma").unwrap() + "|> ma".len();
             let items = lookup(source, cursor).await;
             let map = items.iter().find(|item| item.label == "map").unwrap();
-            assert!(map.detail.as_ref().unwrap().starts_with(&format!("(for {module})")),
+            assert!(map.detail.as_ref().unwrap().starts_with(&format!("(impl {module})")),
                 "{module}: {map:?}");
             assert!(map.sort_text.as_ref().unwrap().starts_with('0'));
         }
@@ -985,7 +1021,7 @@ mod lexical_completion_tests {
         let items = lookup_uri(source, cursor, uri).await;
         let maps: Vec<_> = items.iter().filter(|item| item.label == "map").collect();
         let stdlib = maps.iter().find(|item| item.additional_text_edits.is_none()).unwrap();
-        assert!(stdlib.detail.as_ref().unwrap().starts_with("(for Array)"), "{maps:?}");
+        assert!(stdlib.detail.as_ref().unwrap().starts_with("(impl Array)"), "{maps:?}");
         assert!(stdlib.sort_text.as_ref().unwrap().starts_with('0'));
         let imported = maps.iter().find(|item| item.additional_text_edits.is_some()).unwrap();
         assert!(imported.sort_text.as_ref().unwrap().starts_with('1'));

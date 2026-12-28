@@ -8,7 +8,7 @@ from .conftest import LspClient, at, def_locations, completion_labels, result_li
 URI_A = "file:///tmp/types.fl"
 URI_B = "file:///tmp/main.fl"
 
-TYPES_SRC = 'export type Color = | Red | Green | Blue\nexport fn makeRed(): Color { Red }\n'
+TYPES_SRC = 'export enum Color { Red, Green, Blue, }\nexport fn makeRed(): Color { Red }\n'
 MAIN_SRC = 'import { Color, makeRed } from "./types"\nconst c = makeRed()\n'
 
 
@@ -60,7 +60,7 @@ class TestCrossFile:
             lsp,
             URI_B,
             'import { identity as id } from "./types"\n'
-            "type Count = Count(number)\n"
+            "enum Count { Count(number), }\n"
             "export fn inferred(n: number): Count { Count(id(n)) }\n"
             "export fn explicit(n: number): Count { Count(id<number>(n)) }\n"
             'export fn text(): string { id("hello") }\n',

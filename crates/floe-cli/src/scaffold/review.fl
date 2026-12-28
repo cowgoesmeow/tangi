@@ -1,8 +1,16 @@
-export type ReviewState = Draft | InReview | Published
+export enum ReviewState {
+    Draft,
+    InReview,
+    Published,
+}
 
-export type ReviewAction = Submit | Approve | Reset
+export enum ReviewAction {
+    Submit,
+    Approve,
+    Reset,
+}
 
-export type ChecklistItem = {
+export struct ChecklistItem {
     title: string,
     complete: boolean,
 }

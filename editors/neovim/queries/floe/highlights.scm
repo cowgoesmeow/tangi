@@ -4,13 +4,15 @@
 "fn" @keyword
 "async" @keyword
 "type" @keyword
-"typealias" @keyword
+"struct" @keyword
+"enum" @keyword
 "match" @keyword
 "if" @keyword
 "else" @keyword
 "import" @keyword
 "from" @keyword
 "export" @keyword
+"internal" @keyword
 "default" @keyword
 "trusted" @keyword
 "for" @keyword
@@ -49,6 +51,8 @@
 ; ── Types ────────────────────────────────────────────────
 (primitive_type) @type.builtin
 (type_identifier) @type
+(struct_declaration name: (type_identifier) @type.definition)
+(enum_declaration name: (type_identifier) @type.definition)
 (type_parameters "<" @punctuation.bracket ">" @punctuation.bracket)
 (type_arguments "<" @punctuation.bracket ">" @punctuation.bracket)
 
@@ -69,6 +73,9 @@
     (identifier) @function.call))
 
 (generic_function (identifier) @function.call)
+
+(member_expression
+  property: (generic_function (identifier) @function.method))
 
 (call_expression
   function: (member_expression
@@ -106,6 +113,7 @@
 "->" @operator
 "?" @operator
 (nullable_type "|" @operator)
+(string_union_type "|" @operator)
 (intersection_type "&" @operator)
 ".." @operator
 "..." @operator
@@ -121,6 +129,9 @@
 
 (variant_pattern
   name: (type_identifier) @constructor)
+
+(variant_pattern
+  qualifier: (type_identifier) @type)
 
 (variant_field_pattern
   name: [(identifier) (type_identifier) (keyword_property)] @property)

@@ -8,7 +8,7 @@ Floe compiles `.fl` modules to TypeScript. These pairs implement the same behavi
 
 Named functions use `fn name(params): Return { body }`; return annotations are optional. A binding stays private to its module until marked `export`. The last expression in a block supplies its value. Use `const` for immutable values and `let` only for mutable locals inside a function. Closures use `=>`; match arms and function types keep `->`.
 
-For example, `typealias Transform = (number) -> number` describes a function type, while `(value) => value + 1` creates a closure. See [the upgrade guide](/start/#upgrade-from-021-and-earlier) when moving older source.
+For example, `type Transform = (number) -> number` describes a function type, while `(value) => value + 1` creates a closure. See [the upgrade guide](/start/#upgrade-from-021-and-earlier) when moving older source.
 
 ```floe title="state.fl"
 const freezeAt = 0

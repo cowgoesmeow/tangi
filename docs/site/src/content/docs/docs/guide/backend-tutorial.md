@@ -10,9 +10,9 @@ Keep HTTP transport in TypeScript and put a small request decision in Floe. This
 Follow the [pinned installation](https://floe.cowgoesmoo.org/start/), then run `floe init backend-demo`, `cd backend-demo` and `bun install`. Save only the Floe implementation as `src/backend.fl`; the TypeScript version is the equivalent alternative.
 
 ```floe title="backend.fl"
-export type Reply = { status: number, body: string }
+export struct Reply { status: number, body: string }
 
-type Route = Health | Missing
+enum Route { Health, Missing, }
 
 fn route(path: string): Route {
     if path == "/health" { Health } else { Missing }

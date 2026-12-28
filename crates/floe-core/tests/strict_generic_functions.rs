@@ -35,18 +35,18 @@ fn tsc(root: &std::path::Path, args: &[&str], entry: &str) {
 fn inferred_generics_preserve_strict_source_and_declaration_consumers() {
     let root = tempfile::tempdir().unwrap();
     let source = r#"
-export type Reply<T> = Ready(T) | Missing
+export enum Reply<T> { Ready(T), Missing, }
 export fn identity(value) { value }
 export fn wrap(value) { Ready(value) }
 export fn pair<T>(left: T, right) { (left, right) }
-export type Box<T> = { value: T }
+export struct Box<T> { value: T }
 export fn boxed(value) { Box { value: value } }
 export fn usePair(x: number | null) { pair<string>("hello", x) }
 export fn numeric(value) { value + 1 }
 export fn defaulted(value = 1) { value }
 export fn annotated(value): number { value + 1 }
 export async fn asynchronous(value) { value }
-export typealias Awaited = string
+export type Awaited = string
 export async fn explicitlyGeneric<T>(value: T) { value }
 export async fn leadingDefault(flag = true, value) { value }
 export async fn forwardPromise(value: Promise<string>, flag = true) { value }
@@ -56,7 +56,7 @@ export fn negative(value) { 0 > value }
 export fn atLeast(value) { value >= 0 }
 export fn atMost(value) { value <= 0 }
 export fn before(value) { value < "z" }
-type Person = { name: string }
+struct Person { name: string }
 export fn field({ name }: Person): string { name }
 export fn defaultField({ name } = { name: "Ada" }) { name }
 export fn defaultGreeting({ name } = { name: "Ada" }, greeting = name) { greeting }
@@ -148,7 +148,7 @@ fn inferred_generics_preserve_cross_module_floe_relationships() {
     std::fs::write(
         root.path().join("producer.fl"),
         r#"
-export type Reply<T> = Ready(T) | Missing
+export enum Reply<T> { Ready(T), Missing, }
 export fn identity(value) { value }
 export fn wrap(value) { Ready(value) }
 "#,
@@ -275,7 +275,7 @@ fn unsupported_inferred_index_and_unknown_element_types_are_diagnosed() {
 fn async_inferred_generics_preserve_imported_promise_payloads() {
     let root = tempfile::tempdir().unwrap();
     let producer = r#"
-export type Reply<T> = Ready(T) | Missing
+export enum Reply<T> { Ready(T), Missing, }
 export async fn asynchronous(value) { value }
 export async fn wrap(value) { Ready(value) }
 export async fn explicitNoAwait(value: number): number { value }
@@ -373,7 +373,7 @@ fn deferred_members_are_revalidated_against_final_parameter_types() {
     );
 
     let valid_source = r#"
-type Person = { name: string }
+struct Person { name: string }
 fn requirePerson(value: Person): Person { value }
 export fn resolvedField(value) {
     const name = value.name
@@ -436,7 +436,7 @@ export fn defaultName(): string { field() }
 fn generic_async_adoption_flows_through_local_and_imported_calls() {
     let root = tempfile::tempdir().unwrap();
     let producer = r#"
-export typealias Awaited = string
+export type Awaited = string
 export async fn asynchronous(value) { value }
 export async fn explicitlyGeneric<T>(value: T) { value }
 "#;
@@ -500,7 +500,7 @@ fn deferred_members_reject_conflicting_inferred_uses() {
     let root = tempfile::tempdir().unwrap();
     let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
     let source = r#"
-type Person = { name: string }
+struct Person { name: string }
 fn requirePerson(value: Person): Person { value }
 export fn broken(value) {
     const numeric = value.name * 2
@@ -525,7 +525,7 @@ export fn broken(value) {
     let valid = compiler.compile_file(
         &root.path().join("numeric.fl"),
         r#"
-type Counter = { count: number }
+struct Counter { count: number }
 fn requireCounter(value: Counter): Counter { value }
 export fn numeric(value) {
     const doubled = value.count * 2
@@ -554,7 +554,7 @@ numeric({ count: "two" });
 fn annotated_async_returns_constrain_inferred_inputs_and_imports() {
     let root = tempfile::tempdir().unwrap();
     let producer = r#"
-export type Reply<T> = Ready(T) | Missing
+export enum Reply<T> { Ready(T), Missing, }
 export async fn asNumber(value): number { value }
 export async fn asText(value): string { value }
 export async fn fromPromise(value: Promise<number>): number { value }

@@ -122,7 +122,7 @@ def test_rename_rejects_discard(lsp):
 
 
 def test_generate_constructor_match_branches(lsp):
-    source = """type Choice = A | B(number) | C { name: string }
+    source = """enum Choice { A, B(number), C { name: string }, }
 fn choose(value: Choice): number {
     match value { A -> 1 }
 }
@@ -140,13 +140,13 @@ fn choose(value: Choice): number {
 @pytest.mark.parametrize("declaration,subject,arms,generated,covered", [
     ("", "Option<boolean>", "Some(true) -> 1, None -> 0", "Some(_) -> todo", "None -> todo"),
     ("", "Option<boolean>", "Some(true) -> 1, Some(false) -> 2", "None -> todo", "Some(_) -> todo"),
-    ("type Reply<T> = Ready(T) | Missing\n", "Reply<boolean>", "Ready(true) -> 1, Ready(false) -> 2", "Missing -> todo", "Ready(_) -> todo"),
-    ("type Choice = Ready(boolean) | Done\n", "Choice", "Ready(true) -> 1, Done -> 0", "Ready(_) -> todo", "Done -> todo"),
-    ("type Choice = Ready { active: boolean } | Done\n", "Choice", "Ready { active: true } -> 1, Done -> 0", "Ready { active: _ } -> todo", "Done -> todo"),
-    ("type Choice = Ready(boolean) | Done\n", "Choice", "Ready(true) -> 1, Ready(false) -> 2", "Done -> todo", "Ready(_) -> todo"),
-    ("type Choice = Ready(Option<boolean>) | Done\n", "Choice", "Ready(Some(true)) -> 1, Done -> 0", "Ready(_) -> todo", "Done -> todo"),
+    ("enum Reply<T> { Ready(T), Missing, }\n", "Reply<boolean>", "Ready(true) -> 1, Ready(false) -> 2", "Missing -> todo", "Ready(_) -> todo"),
+    ("enum Choice { Ready(boolean), Done, }\n", "Choice", "Ready(true) -> 1, Done -> 0", "Ready(_) -> todo", "Done -> todo"),
+    ("enum Choice { Ready { active: boolean }, Done, }\n", "Choice", "Ready { active: true } -> 1, Done -> 0", "Ready { active: _ } -> todo", "Done -> todo"),
+    ("enum Choice { Ready(boolean), Done, }\n", "Choice", "Ready(true) -> 1, Ready(false) -> 2", "Done -> todo", "Ready(_) -> todo"),
+    ("enum Choice { Ready(Option<boolean>), Done, }\n", "Choice", "Ready(Some(true)) -> 1, Done -> 0", "Ready(_) -> todo", "Done -> todo"),
     ("", "boolean", "true when false -> 1, false -> 0", "true -> todo", "false -> todo"),
-    ('typealias Choice = OneOf<"yes", "no">\n', "Choice", '"yes" when false -> 1, "no" -> 0', '"yes" -> todo', '"no" -> todo'),
+    ('type Choice = OneOf<"yes", "no">\n', "Choice", '"yes" when false -> 1, "no" -> 0', '"yes" -> todo', '"no" -> todo'),
 ])
 def test_missing_match_branches_cover_restrictive_payloads(lsp, declaration, subject, arms, generated, covered):
     source = f"{declaration}fn choose(value: {subject}): number {{ match value {{ {arms} }} }}\n"
@@ -247,7 +247,7 @@ def test_match_fix_escapes_string_union_values(lsp, literal):
 
 
 def test_stale_mismatch_does_not_replace_valid_alias(lsp):
-    source = "typealias Amount = number\nconst value: string = 1\n"
+    source = "type Amount = number\nconst value: string = 1\n"
     diagnostic = next(d for d in open_doc(lsp, URI, source).all if "binding annotation" in d["message"])
     assert actions_for(lsp, URI, diagnostic)
     fixed = source.replace("value: string", "value: Amount")
@@ -256,7 +256,7 @@ def test_stale_mismatch_does_not_replace_valid_alias(lsp):
 
 
 def test_stale_return_mismatch_does_not_replace_valid_alias(lsp):
-    source = "typealias Amount = number\nfn value(): string { 1 }\n"
+    source = "type Amount = number\nfn value(): string { 1 }\n"
     diagnostic = next(d for d in open_doc(lsp, URI, source).all if "expected return type" in d["message"])
     assert actions_for(lsp, URI, diagnostic)
     fixed = source.replace(": string", ": Amount")
@@ -293,7 +293,7 @@ def test_invalid_spelling_correction_is_withheld(lsp, typo):
 
 @pytest.mark.parametrize("typo", ["coun", "coutn"])
 def test_record_field_correction_applies_and_rechecks(lsp, typo):
-    source = f'// λ😀 keep\ntype Stats = {{ count: number }}\nconst stats = Stats {{ count: 1 }}\nconst answer = stats.{typo} + 1\n'
+    source = f'// λ😀 keep\nstruct Stats {{ count: number }}\nconst stats = Stats {{ count: 1 }}\nconst answer = stats.{typo} + 1\n'
     diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "has no field" in d["message"])
     assert "did you mean field `count`?" in diagnostic["message"]
     action = next(a for a in actions_for(lsp, URI, diagnostic) if a["title"] == "Replace field with `count`")
@@ -304,9 +304,9 @@ def test_record_field_correction_applies_and_rechecks(lsp, typo):
 
 
 @pytest.mark.parametrize("source", [
-    "type Stats = { count: number, couth: number }\nconst stats = Stats { count: 1, couth: 2 }\nconst answer = stats.coutn\n",
-    "type Stats = { total: number }\ntype Other = { count: number }\nconst stats = Stats { total: 1 }\nconst answer = stats.coutn\n",
-    "type Stats = { count: number }\nconst stats = Stats { count: 1 }\nconst answer = stats.coutn(1)\n",
+    "struct Stats { count: number, couth: number }\nconst stats = Stats { count: 1, couth: 2 }\nconst answer = stats.coutn\n",
+    "struct Stats { total: number }\nstruct Other { count: number }\nconst stats = Stats { total: 1 }\nconst answer = stats.coutn\n",
+    "struct Stats { count: number }\nconst stats = Stats { count: 1 }\nconst answer = stats.coutn(1)\n",
 ])
 def test_record_field_correction_refuses_ambiguous_wrong_receiver_or_invalid_use(lsp, source):
     diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "has no field" in d["message"])
@@ -315,11 +315,11 @@ def test_record_field_correction_refuses_ambiguous_wrong_receiver_or_invalid_use
 
 def test_stale_record_field_correction_rechecks_receiver(lsp, tmp_path):
     dependency = tmp_path / "stats.fl"
-    dependency.write_text("export type Stats = { count: number }\n")
+    dependency.write_text("export struct Stats { count: number }\n")
     uri = (tmp_path / "main.fl").as_uri()
     source = 'import { Stats } from "./stats.fl"\nfn read(stats: Stats): number { stats.coutn }\n'
     diagnostic = next(d for d in open_doc(lsp, uri, source).errors if "has no field" in d["message"])
-    dependency.write_text("export type Stats = { couth: number }\n")
+    dependency.write_text("export struct Stats { couth: number }\n")
     assert actions_for(lsp, uri, diagnostic) == []
 
 
@@ -571,7 +571,7 @@ def test_call_guidance_has_cli_editor_parity_without_guessing_values(lsp, reques
 
 @pytest.mark.parametrize("source,title,needle", [
     ("// keep λ😀\nconst answer = useful()\n", "Import `useful` from `./helpers.fl`", "is not defined"),
-    ("// keep λ😀\ntype Stats = { count: number }\nconst stats = Stats { count: 1 }\nconst answer = stats.coutn + 1\n",
+    ("// keep λ😀\nstruct Stats { count: number }\nconst stats = Stats { count: 1 }\nconst answer = stats.coutn + 1\n",
      "Replace field with `count`", "did you mean field `count`?"),
 ])
 def test_safe_import_and_field_fixes_have_cli_editor_parity(lsp, request, tmp_path, source, title, needle):
@@ -679,8 +679,8 @@ def test_missing_import_rechecks_changed_export(lsp, tmp_path):
 def test_imported_nested_generic_coverage_keeps_completed_constructor(lsp, tmp_path):
     module = tmp_path / "choices.fl"
     module.write_text(
-        "export type Inner<T> = Present(T) | Absent\n"
-        "export type Outer<T> = Wrapped(Inner<T>) | Finished\n"
+        "export enum Inner<T> { Present(T), Absent, }\n"
+        "export enum Outer<T> { Wrapped(Inner<T>), Finished, }\n"
     )
     open_doc(lsp, module.as_uri(), module.read_text())
     uri = (tmp_path / "main.fl").as_uri()
@@ -728,7 +728,7 @@ def test_generic_callback_conflict_identifies_later_inference_evidence(lsp, requ
 
 def test_imported_generic_named_variant_uses_declared_field_names(lsp, tmp_path):
     module = tmp_path / "events.fl"
-    module.write_text("export type Event<T> = Data { payload: T } | End\n")
+    module.write_text("export enum Event<T> { Data { payload: T }, End, }\n")
     open_doc(lsp, module.as_uri(), module.read_text())
     uri = (tmp_path / "main.fl").as_uri()
     source = (
@@ -746,7 +746,7 @@ def test_generic_conflict_does_not_blame_contextual_shorthand(lsp, request, tmp_
     import subprocess
 
     source = (
-        "type Box = { count: number }\n"
+        "struct Box { count: number }\n"
         "fn combine<T>(map: (number) -> T, project: (T) -> number, value: T): T { value }\n"
         'const answer = combine((n) => "wrong", .count, Box { count: 1 })\n'
     )

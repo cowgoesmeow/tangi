@@ -39,13 +39,17 @@ impl Checker {
     #[allow(clippy::too_many_lines)]
     #[allow(clippy::cognitive_complexity)]
     pub(super) fn check_pattern(&mut self, pattern: &Pattern, subject_ty: &Type) {
-        if matches!(pattern.kind, PatternKind::Variant { .. } | PatternKind::Record { .. })
-            && let Type::Applied { name, .. } | Type::Named(name) = subject_ty
+        if matches!(
+            pattern.kind,
+            PatternKind::Variant { .. } | PatternKind::Record { .. }
+        ) && let Type::Applied { name, .. } | Type::Named(name) = subject_ty
             && !self.local_type_names.contains(name)
             && self.env.lookup_type(name).is_some_and(|info| info.opaque)
         {
             self.emit_error(
-                format!("cannot destructure opaque type `{subject_ty}` outside its defining module"),
+                format!(
+                    "cannot destructure opaque type `{subject_ty}` outside its defining module"
+                ),
                 pattern.span,
                 ErrorCode::TypeMismatch,
                 "opaque representation is private",
@@ -82,11 +86,17 @@ impl Checker {
         match &pattern.kind {
             PatternKind::Wildcard => {}
             PatternKind::Literal(lit) | PatternKind::Range { start: lit, .. } => {
-                if !matches!(subject_ty, Type::Unknown | Type::Error | Type::Foreign { .. }) {
+                if !matches!(
+                    subject_ty,
+                    Type::Unknown | Type::Error | Type::Foreign { .. }
+                ) {
                     if matches!(lit, LiteralPattern::Null) && matches!(subject_ty, Type::Var(_)) {
-                        self.emit_error("null pattern cannot exhaust an unconstrained type",
-                            pattern.span, ErrorCode::LiteralPatternMismatch,
-                            "use a nullable type annotation and a catch-all for other values");
+                        self.emit_error(
+                            "null pattern cannot exhaust an unconstrained type",
+                            pattern.span,
+                            ErrorCode::LiteralPatternMismatch,
+                            "use a nullable type annotation and a catch-all for other values",
+                        );
                         return;
                     }
                     let literal_ty = match lit {
@@ -119,6 +129,26 @@ impl Checker {
                 }
             }
             PatternKind::Variant { name, fields } => {
+                if let Some((owner, variant)) = name.split_once('.') {
+                    self.unused.used_names.insert(owner.to_owned());
+                    let qualified = self.resolve_type_to_concrete(&Type::Named(owner.to_owned()));
+                    let valid = matches!(&qualified, Type::Union { name: qualified_owner, variants }
+                        if variants.iter().any(|(name, _)| name == variant)
+                        && !matches!(subject_ty, Type::Union { name: subject_owner, .. } if subject_owner != qualified_owner));
+                    if !valid {
+                        self.emit_error(
+                            format!("variant `{name}` does not belong to type `{subject_ty}`"),
+                            pattern.span,
+                            ErrorCode::TypeMismatch,
+                            "qualified variant does not match the subject type",
+                        );
+                        for pat in fields.patterns() {
+                            self.check_pattern(pat, &Type::Error);
+                        }
+                        return;
+                    }
+                }
+                let name = name.rsplit('.').next().unwrap_or(name);
                 let mut handled = false;
                 if let Type::Union {
                     name: union_name,
@@ -162,13 +192,25 @@ impl Checker {
                 if !handled
                     && (matches!(
                         subject_ty,
-                        Type::Record(_) | Type::Union { .. } | Type::Bool | Type::Number
-                            | Type::String | Type::StringLiteral(_) | Type::Tuple(_) | Type::Array(_)
-                            | Type::Map { .. } | Type::RecordMap { .. } | Type::Set { .. }
-                            | Type::Promise(_) | Type::Function { .. } | Type::Unit | Type::Undefined
-                            | Type::Null | Type::TsUnion(_)
+                        Type::Record(_)
+                            | Type::Union { .. }
+                            | Type::Bool
+                            | Type::Number
+                            | Type::String
+                            | Type::StringLiteral(_)
+                            | Type::Tuple(_)
+                            | Type::Array(_)
+                            | Type::Map { .. }
+                            | Type::RecordMap { .. }
+                            | Type::Set { .. }
+                            | Type::Promise(_)
+                            | Type::Function { .. }
+                            | Type::Unit
+                            | Type::Undefined
+                            | Type::Null
+                            | Type::TsUnion(_)
                     ) || matches!(
-                        name.as_str(),
+                        name,
                         crate::type_layout::VARIANT_OK | crate::type_layout::VARIANT_ERR
                     ))
                     && !matches!(subject_ty, Type::Error | Type::Var(_))
@@ -181,7 +223,7 @@ impl Checker {
                         if matches!(subject_ty, Type::Record(_)) {
                             "match the fields of the record directly"
                         } else if matches!(
-                            name.as_str(),
+                            name,
                             crate::type_layout::VARIANT_OK | crate::type_layout::VARIANT_ERR
                         ) {
                             "match Ok/Err on a Result; relative TypeScript calls return values directly. Use `parse<T>(value)` to validate data first"
@@ -202,7 +244,9 @@ impl Checker {
                 }
             }
             PatternKind::Record { fields } => {
-                let ty = self.env.resolve_to_concrete(subject_ty, &expr::simple_resolve_type_expr);
+                let ty = self
+                    .env
+                    .resolve_to_concrete(subject_ty, &expr::simple_resolve_type_expr);
                 for (field, pat) in fields {
                     let field_ty = self.resolve_member_type(&ty, field, pat.span);
                     self.check_pattern(pat, &field_ty);
@@ -299,7 +343,14 @@ impl Checker {
                 }
             }
             PatternKind::Array { elements, rest } => {
-                if !matches!(subject_ty, Type::Array(_) | Type::Unknown | Type::Foreign { .. } | Type::Error | Type::Var(_)) {
+                if !matches!(
+                    subject_ty,
+                    Type::Array(_)
+                        | Type::Unknown
+                        | Type::Foreign { .. }
+                        | Type::Error
+                        | Type::Var(_)
+                ) {
                     self.emit_error_with_help(
                         format!("array pattern used on non-array type `{subject_ty}`"),
                         pattern.span,
@@ -418,18 +469,27 @@ impl Checker {
                     }
                     if let Some(names) = declared_names
                         && names.iter().all(Option::is_some)
-                        && !names.iter().any(|label| label.as_deref() == Some(name.as_str()))
+                        && !names
+                            .iter()
+                            .any(|label| label.as_deref() == Some(name.as_str()))
                     {
-                        let available = || names.iter().filter_map(Option::as_deref)
-                            .filter(|label| !named.iter().any(|(supplied, _)| supplied == label));
+                        let available = || {
+                            names.iter().filter_map(Option::as_deref).filter(|label| {
+                                !named.iter().any(|(supplied, _)| supplied == label)
+                            })
+                        };
                         let help = match crate::suggestions::spelling(name, available()) {
                             crate::suggestions::Spelling::Unique(label) => {
-                                format!("did you mean field `{label}`? Rename the label, keeping its pattern")
+                                format!(
+                                    "did you mean field `{label}`? Rename the label, keeping its pattern"
+                                )
                             }
                             crate::suggestions::Spelling::Ambiguous
                             | crate::suggestions::Spelling::Absent => {
-                                let labels = available().map(|label| format!("`{label}`"))
-                                    .collect::<Vec<_>>().join(", ");
+                                let labels = available()
+                                    .map(|label| format!("`{label}`"))
+                                    .collect::<Vec<_>>()
+                                    .join(", ");
                                 if labels.is_empty() {
                                     "all declared fields are already matched; remove the extra label".into()
                                 } else {

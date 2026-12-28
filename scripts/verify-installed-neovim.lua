@@ -81,7 +81,7 @@ local function verify()
   api.nvim_buf_set_lines(buf, 4, -1, false, {})
   -- An incomplete edit must not suggest cases from an unrelated visible union.
   api.nvim_buf_set_lines(buf, 4, -1, false, {
-    'type Paint = | Red | Blue',
+    'enum Paint { Red, Blue, }',
     'const current: Option<number> = Some(2)',
     'const choice = match current {',
     '    ',

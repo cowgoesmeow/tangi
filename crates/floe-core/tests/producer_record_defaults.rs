@@ -15,8 +15,8 @@ fn private_defaults_keep_producer_scope_and_consumer_evaluation_order() {
 import { record, limit as importedLimit } from "./effects.ts"
 const timeout = 30
 fn next(): number { record(timeout) }
-type Inner = { n: number = 7 }
-type Config = {
+struct Inner { n: number = 7 }
+struct Config {
     input: number,
     delay: number = next(),
     retries: number = record(3),
@@ -24,14 +24,14 @@ type Config = {
     limit: number = importedLimit,
     optional: Settable<string> = Unchanged,
 }
-export typealias Settings = Config
+export type Settings = Config
 "#,
         ),
         (
             "middle",
             r#"
 import { Settings as Private } from "./producer"
-export typealias Forward = Private
+export type Forward = Private
 "#,
         ),
         ("barrel", "export { Forward as Public } from \"./middle\""),
@@ -45,9 +45,9 @@ import { Settings as OtherName } from "./producer"
 const timeout = 900
 const importedLimit = 999
 fn next(): number { timeout }
-type Config = { unrelated: string }
-typealias Local = RenamedAgain
-typealias Combined = Renamed & OtherName
+struct Config { unrelated: string }
+type Local = RenamedAgain
+type Combined = Renamed & OtherName
 export fn combined() { Combined { input: record(14) } }
 export fn omitted() { Renamed { input: record(8) } }
 export fn forwarded() { Local { input: record(9) } }

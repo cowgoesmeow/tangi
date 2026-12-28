@@ -171,10 +171,8 @@ impl Lowerer<'_> {
                     SyntaxKind::IDENT => {
                         let name = token.text().to_string();
                         if name.starts_with(char::is_uppercase) {
-                            // Check for qualified variant: Type.Variant
-                            // If there's a DOT token, use the last IDENT as the variant name
+                            // Keep the owner for nominal validation in the checker.
                             let variant_name = if self.has_token(node, SyntaxKind::DOT) {
-                                // Find all ident tokens; the last one after the dot is the variant name
                                 let mut last_ident = name.clone();
                                 let mut past_dot = false;
                                 for child_or_token in node.children_with_tokens() {
@@ -189,7 +187,7 @@ impl Lowerer<'_> {
                                         }
                                     }
                                 }
-                                last_ident
+                                format!("{name}.{last_ident}")
                             } else {
                                 name
                             };
@@ -226,7 +224,8 @@ impl Lowerer<'_> {
                     }
                     SyntaxKind::L_BRACE => {
                         // Record pattern
-                        let fields = node.children()
+                        let fields = node
+                            .children()
                             .filter(|c| c.kind() == SyntaxKind::VARIANT_FIELD_PATTERN)
                             .filter_map(|c| self.lower_variant_field_pattern(&c))
                             .collect();

@@ -14,9 +14,9 @@ fn imported_record_utilities_compile_for_strict_typescript_consumers() {
     .unwrap();
     let source = r#"
 import { Customer } from "./crm"
-typealias Editable<T> = Partial<Omit<T, "id">>
-typealias Public = Pick<Customer, OneOf<"id", "name">>
-export typealias Selected<K> = Pick<Customer, Extract<K, "name">>
+type Editable<T> = Partial<Omit<T, "id">>
+type Public = Pick<Customer, OneOf<"id", "name">>
+export type Selected<K> = Pick<Customer, Extract<K, "name">>
 export fn display(customer: Public): string { customer.name }
 export fn update(customer: Editable<Customer>): Option<string> { customer.name }
 export fn nickname(customer: Required<Customer>): string | null { customer.nickname }
@@ -106,7 +106,7 @@ fn configured_typescript_libs_do_not_hide_record_utility_checks_or_user_shadows(
     .unwrap();
     let source = r#"
 import { Customer } from "./crm"
-typealias Public = Pick<Customer, "name">
+type Public = Pick<Customer, "name">
 export fn display(customer: Public): string { customer.name }
 "#;
     let path = root.join("main.fl");
@@ -157,7 +157,7 @@ void name;
     );
 
     let shadow = r#"
-typealias Pick<T> = { payload: T }
+type Pick<T> = { payload: T }
 export fn payload(value: Pick<number>): number { value.payload }
 "#;
     fs::write(&path, shadow).unwrap();

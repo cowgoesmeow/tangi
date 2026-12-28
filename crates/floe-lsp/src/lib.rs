@@ -221,7 +221,7 @@ fn word_range_at_offset(source: &str, offset: usize) -> Option<(usize, usize)> {
     }
 }
 
-/// Get the word prefix before the cursor (for completion filtering).
+/// Get the word prefix before the cursor (impl completion filtering).
 fn word_prefix_at_offset(source: &str, offset: usize) -> String {
     let bytes = source.as_bytes();
     let mut start = offset;
@@ -308,6 +308,53 @@ impl Document {
             .filter(|member| member.receiver_span.end < offset && offset <= member.span.end)
             .min_by_key(|member| member.span.len())
     }
+
+    fn method_at_offset(&self, offset: usize) -> Option<&index::Symbol> {
+        let word = word_at_offset(&self.content, offset);
+        let pipe = completion::is_pipe_context(&self.content, offset);
+        let receiver;
+        let owner = if let Some(member) = self.member_at_offset(offset) {
+            completion::type_base_name(&member.receiver_type)
+        } else if pipe {
+            receiver = completion::pipe_receiver_type(self, offset)?;
+            completion::base_type_name(&receiver)
+        } else {
+            let name = completion::identifier_before_dot(&self.content, offset)?;
+            receiver = self
+                .type_map
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| name.to_owned());
+            completion::base_type_name(&receiver)
+        };
+        if pipe
+            && self
+                .index
+                .completions_at(offset)
+                .iter()
+                .any(|symbol| symbol.name == word)
+        {
+            return None;
+        }
+        let qualified =
+            !pipe && completion::identifier_before_dot(&self.content, offset) == Some(owner);
+        if !pipe
+            && !qualified
+            && self.index.symbols.iter().any(|symbol| {
+                symbol.kind == SymbolKind::PROPERTY
+                    && symbol.name == word
+                    && symbol.owner_type.as_deref() == Some(owner)
+            })
+        {
+            return None;
+        }
+        self.index.symbols.iter().find(|symbol| {
+            symbol.kind == SymbolKind::FUNCTION
+                && symbol.name == word
+                && symbol.owner_type.as_deref() == Some(owner)
+                && (qualified || symbol.has_receiver)
+        })
+    }
 }
 
 /// Primitive expression types carry no module identity or inference state.
@@ -354,13 +401,13 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("fn", "fn ${1:name}(${2:params}) {\n\t$0\n}"),
     ("const", "const ${1:name} = ${0:value}"),
     ("let", "let ${1:name} = ${0:value}"),
-    ("for", "for ${1:Type} {\n\t$0\n}"),
+    ("for", "for "),
     ("async", "async "),
     ("trusted", "trusted "),
     ("from", "from "),
-    ("typealias", "typealias ${1:Name} = ${0:Type}"),
+    ("type", "type ${1:Name} = ${0:Type}"),
     ("trait", "trait ${1:Name} {\n\t$0\n}"),
-    ("impl", "impl ${1:Trait} for ${2:Type} {\n\t$0\n}"),
+    ("impl", "impl ${1:Type} {\n\t$0\n}"),
     ("assert", "assert ${0:condition}"),
     ("when", "when "),
     ("collect", "collect "),
@@ -376,7 +423,8 @@ const KEYWORDS: &[(&str, &str)] = &[
         "if ${1:condition} {\n\t${2:then}\n} else {\n\t${0:otherwise}\n}",
     ),
     ("else", "else {\n\t$0\n}"),
-    ("type", "type ${1:Name} = {\n\t${0:field}: ${2:Type},\n}"),
+    ("struct", "struct ${1:Name} {\n\t${2:field}: ${0:Type},\n}"),
+    ("enum", "enum ${1:Name} {\n\t${0:Variant},\n}"),
     ("todo", "todo"),
     ("unreachable", "unreachable"),
     ("opaque", "opaque type ${1:Name} = ${0:BaseType}"),
@@ -798,7 +846,8 @@ impl FloeLsp {
         imports: HashMap<String, floe_core::resolve::ResolvedImports>,
     ) -> HashMap<String, floe_core::parser::ast::TypeDecl> {
         use floe_core::parser::ast::TypeDef;
-        imports.into_values()
+        imports
+            .into_values()
             .flat_map(|imports| imports.type_decls)
             .filter(|decl| matches!(decl.def, TypeDef::Union(_) | TypeDef::Alias(_)))
             .map(|decl| (decl.name.clone(), decl))
@@ -887,8 +936,7 @@ impl FloeLsp {
 
         enrich_from_imports(&mut index, &foreign);
 
-        // Add imported for-block functions to the symbol index.
-        index.add_imported_for_blocks(&analysed.resolved_imports);
+        index.add_imported_for_blocks(&typed_program, &analysed.resolved_imports);
         let imported_fields = Self::imported_fields(&analysed.resolved_imports);
         let imported_match_decls = Self::imported_match_decls(analysed.resolved_imports);
 
@@ -901,11 +949,7 @@ impl FloeLsp {
         };
         let diagnostics = Self::convert_diagnostics(source, &combined);
         drop(combined);
-        let action_diagnostics = if full_parse_ok {
-            code_actions::diagnostic_keys(&diagnostics)
-        } else {
-            Box::default()
-        };
+        let action_diagnostics = code_actions::diagnostic_keys(&diagnostics);
         let type_map = analysed.name_types;
         let references = analysed.references;
         let typed_program = Some(typed_program);
@@ -1141,7 +1185,8 @@ impl FloeLsp {
             );
             // Only imported overlays can affect publication validation.
             // Release unrelated buffers before waiting for the input gate.
-            let retained = result.as_ref()
+            let retained = result
+                .as_ref()
                 .map(|(document, _)| Self::dependency_overlays(&overlays, &document.dep_paths))
                 .unwrap_or_default();
             (cache, result, retained)
@@ -1593,8 +1638,16 @@ impl FloeLsp {
                 if !prefix.is_empty() && !sym.name.starts_with(prefix) {
                     continue;
                 }
-                let compatible =
-                    piped_type.is_some_and(|pt| is_pipe_compatible_typed(first_param, pt));
+                let compatible = if let Some(owner) = sym.owner_type.as_deref() {
+                    if !sym.has_receiver
+                        || piped_type.map(completion::base_type_name) != Some(owner)
+                    {
+                        continue;
+                    }
+                    true
+                } else {
+                    piped_type.is_some_and(|pt| is_pipe_compatible_typed(first_param, pt))
+                };
 
                 let sort_prefix = if compatible { "0" } else { "1" };
 
@@ -1608,7 +1661,6 @@ impl FloeLsp {
                     ..Default::default()
                 };
 
-
                 if compatible {
                     matched.push(item);
                 } else {
@@ -1616,7 +1668,6 @@ impl FloeLsp {
                 }
             }
         }
-
 
         // Add stdlib functions to pipe completions using bare names
         // (pipes use type-directed resolution: `|> map(...)` not `|> Array.map(...)`)
@@ -1627,9 +1678,11 @@ impl FloeLsp {
                 completion::is_pipe_compatible(&stdlib_hover::format_type(first), pt)
             })
         };
-        for f in functions.iter().filter(compatible_receiver).chain(
-            functions.iter().filter(|f| !compatible_receiver(f)),
-        ) {
+        for f in functions
+            .iter()
+            .filter(compatible_receiver)
+            .chain(functions.iter().filter(|f| !compatible_receiver(f)))
+        {
             if !prefix.is_empty() && !f.name.starts_with(prefix) {
                 continue;
             }
@@ -1649,7 +1702,7 @@ impl FloeLsp {
             let sort_prefix = if compatible { "0" } else { "1" };
             let ret = stdlib_hover::format_type(&f.return_type);
             let detail = format!(
-                "(for {}) ({}) -> {}",
+                "(impl {}) ({}) -> {}",
                 f.module,
                 stdlib_hover::format_params(f),
                 ret
@@ -1775,6 +1828,8 @@ impl FloeLsp {
                     TokenKind::Const
                         | TokenKind::Let
                         | TokenKind::Type
+                        | TokenKind::Struct
+                        | TokenKind::Enum
                         | TokenKind::Trait
                         | TokenKind::Fn
                 )

@@ -164,7 +164,7 @@ def test_awaited_local_generic_rejects_result_pipe_on_plain_payload(lsp, tmp_pat
         "export declare function readNext<T>(feed: Feed<T>): Promise<T>;\n"
     )
     source = '''import { Feed, readNext } from "./sdk"
-type Delta = { text: string }
+struct Delta { text: string }
 fn message(error: Error): string { error.message }
 export async fn advance(feed: Feed<Delta>): Result<string, string> {
     const _delta = readNext(feed) |> await |> Result.mapErr(message)?

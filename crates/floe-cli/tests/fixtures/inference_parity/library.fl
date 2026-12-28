@@ -38,7 +38,7 @@ export fn piped(values: Array<string>) {
     values |> transform((word) => word.length) |> transform((n) => describe(n))
 }
 
-type Named = {
+struct Named {
     name: string,
     count: number,
 }

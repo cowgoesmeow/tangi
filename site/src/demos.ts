@@ -49,7 +49,7 @@ export const demos = [
     label: "Pattern matching",
     name: "label",
     file: "delivery",
-    source: `type Delivery = Queued | Sent(string) | Failed(string)
+    source: `enum Delivery { Queued, Sent(string), Failed(string), }
 
 fn describe(state: Delivery): string {
     match state {

@@ -87,7 +87,7 @@ fn greet(): string {
 // any word. Real JSON and DOM payloads carry these keys. Only a value name
 // is restricted.
 
-type FieldMeta = {
+struct FieldMeta {
     for: string,
     class: string,
     function: string,
@@ -104,7 +104,7 @@ const _class = fieldMeta.class
 
 // ✓ hover: string
 
-type WidgetMeta = {
+struct WidgetMeta {
     match: string,
     self: string,
 }
@@ -117,3 +117,23 @@ const _match = widgetMeta.match
 // const for = 1                          // ✗ uncomment → `for` is a reserved word in JavaScript
 // fn label(for: string) { "x" }     // ✗ uncomment → same error, on the parameter
 // const match = 1                        // ✗ uncomment → `match` is a keyword in Floe
+
+struct Box<T> {
+    value: T,
+}
+
+impl Box<T> {
+    fn new(value: T): Box<T> {
+        Box { value }
+    }
+
+    fn get(self): T {
+        self.value
+    }
+
+    fn map<U>(self, f: (T) -> U): Box<U> {
+        Box { value: f(self.value) }
+    }
+}
+
+const _boxedCount: number = Box.new(21).map((count) => count * 2).get()

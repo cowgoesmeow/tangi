@@ -25,7 +25,7 @@ fn strict_run(source: &str, driver: &str) {
 fn count_preserves_reduce_traversal_and_unary_callback() {
     strict_run(r#"
 export fn count(xs: Array<number>, predicate: (number) -> boolean): number { Array.count(xs, predicate) }
-typealias Predicate = (number) -> boolean
+type Predicate = (number) -> boolean
 export fn made(xs: () -> Array<number>, predicate: () -> Predicate): number { xs() |> Array.count(predicate()) }
 export fn countIgnored(xs: Array<number>): number { Array.count(xs, () => true) }
 export fn countNullable(xs: Array<number | null>): number { Array.count(xs, () => true) }
@@ -58,12 +58,12 @@ assert(caught === failure);
 #[test]
 fn inspection_preserves_identity_absence_and_exceptions() {
     strict_run(r#"
-type Payload = { value: number }
+struct Payload { value: number }
 export fn optional(value: Option<Payload>, inspect: (Payload) -> ()): Option<Payload> { Option.inspect(value, inspect) }
 export fn success(value: Result<Payload, string>, inspect: (Payload) -> ()): Result<Payload, string> { Result.inspect(value, inspect) }
 export fn failure(value: Result<Payload, string>, inspect: (string) -> ()): Result<Payload, string> { Result.inspectErr(value, inspect) }
 export fn fallback(value: Result<number, string>, fallback: (string) -> number): number { Result.unwrapOrElse(value, fallback) }
-typealias Inspector = (Payload) -> ()
+type Inspector = (Payload) -> ()
 export fn produced(value: () -> Option<Payload>, inspect: () -> Inspector): Option<Payload> { Option.inspect(value(), inspect()) }
 "#, r#"
 const payload = { value: 3 };

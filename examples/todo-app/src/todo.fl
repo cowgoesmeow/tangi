@@ -1,6 +1,6 @@
 import { Todo, Filter, Validation } from "./types"
 
-export for string {
+export impl string {
     fn validate(self): Validation {
         const trimmed = self |> trim
         const len = trimmed |> String.length
@@ -14,7 +14,7 @@ export for string {
     }
 }
 
-export for Array<Todo> {
+export impl Array<Todo> {
     fn filterBy(self, f: Filter): Array<Todo> {
         match f {
             All -> self,

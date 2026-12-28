@@ -1,6 +1,6 @@
-==================
+===
 Null expressions and patterns
-==================
+===
 const empty = null
 const wrapped = Some(null)
 const checked = match empty { null -> true, _ -> false }
@@ -36,12 +36,12 @@ const checked = match empty { null -> true, _ -> false }
         (primary_expression
           (boolean))))))
 
-==================
+===
 Nullable annotations and nested generics
-==================
+===
 const empty: string | null = null
-typealias Values = Array<string | null>
-typealias Optional = Option<number | null>
+type Values = Array<string | null>
+type Optional = Option<number | null>
 fn read(value: string | null): string | null { value }
 
 ---
@@ -79,9 +79,9 @@ fn read(value: string | null): string | null { value }
         (primary_expression
           (identifier))))))
 
-==================
+===
 Null remains a property name
-==================
+===
 const record = { null: null }
 const value = record.null
 const called = inspect(null: null)

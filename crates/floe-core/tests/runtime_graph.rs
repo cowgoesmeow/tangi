@@ -161,10 +161,10 @@ fn opaque_packages_warn_but_uninstalled_dependencies_fail() {
 
 #[test]
 fn erased_type_import_does_not_make_an_incompatible_runtime_edge() {
-    let dir = fixture(&[("only.node.fl", "export type Shape = { value: number }\n")]);
+    let dir = fixture(&[("only.node.fl", "export struct Shape { value: number }\n")]);
     let errors = check(
         dir.path(),
-        "import { Shape } from \"./only.node\"\ntypealias Local = Shape\n",
+        "import { Shape } from \"./only.node\"\ntype Local = Shape\n",
     );
     assert!(errors.is_empty(), "{errors:?}");
 }

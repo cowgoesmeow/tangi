@@ -26,6 +26,7 @@ pub(crate) fn imported_default_uses(
         {
             for field in fields {
                 if let Some(value) = field.default {
+                    crate::codegen::collect_value_names_from_expr(&value, &mut analysis.used);
                     analysis.visit(&value);
                 }
             }

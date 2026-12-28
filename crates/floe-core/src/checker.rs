@@ -10,6 +10,7 @@ mod imports;
 mod inferred_signature;
 mod items;
 mod match_check;
+mod methods;
 pub mod prelude;
 mod printer;
 pub mod problems;
@@ -22,6 +23,7 @@ mod type_resolve;
 mod type_var;
 mod types;
 mod unify;
+mod visibility;
 
 pub use attach::{
     attach_trait_decl_shallow, attach_type_decl_shallow, attach_types, lower_to_typed,
@@ -318,6 +320,9 @@ pub struct Checker {
     /// Used to resolve the correct overload when multiple for-blocks define the same function name,
     /// and to detect redefinition conflicts (same name on same type).
     for_block_overloads: HashMap<String, Vec<(String, Type)>>,
+    /// Inherent struct functions by method name and nominal receiver, never lexical bindings.
+    struct_methods: HashMap<String, HashMap<String, Arc<methods::StructMethod>>>,
+    method_owners: HashMap<String, String>,
     /// Maps component_name -> prop_name -> resolved callback parameter type.
     /// Populated from tsrs probe results for JSX props with arrow function values.
     jsx_callback_hints: HashMap<String, HashMap<String, Type>>,
@@ -606,6 +611,8 @@ impl Checker {
             imported_const_types: HashMap::new(),
             fn_param_names: HashMap::new(),
             for_block_overloads: HashMap::new(),
+            struct_methods: HashMap::new(),
+            method_owners: HashMap::new(),
             jsx_callback_hints: HashMap::new(),
             jsx_children_hints: HashMap::new(),
             ambient_types: HashMap::new(),
@@ -684,6 +691,8 @@ impl Checker {
         checker.dts_imports = dts_imports;
         if let Some(ambient) = ambient {
             checker.register_ambient_types(ambient);
+            // Module declarations can shadow globals such as window.open.
+            checker.env.begin_module();
         }
         checker
     }
@@ -1206,6 +1215,16 @@ impl Checker {
             }
         }
 
+        // Make inherent methods available to preceding functions and other impls.
+        for item in &program.items {
+            if let ItemKind::ForBlock(block) = &item.kind
+                && !self.register_struct_impl(block, false)
+            {
+                self.local_names
+                    .extend(block.functions.iter().map(|func| func.name.clone()));
+            }
+        }
+
         // Second pass: check all items
         for item in &program.items {
             self.check_item(item);
@@ -1247,7 +1266,7 @@ impl Checker {
 
         // Merge remaining scope entries so top-level names land in both
         // the display map and the typed map.
-        for scope in &self.env.scopes {
+        for scope in self.env.scopes.iter().rev() {
             for (name, ty) in scope {
                 self.name_types
                     .entry(name.clone())
@@ -1258,6 +1277,7 @@ impl Checker {
             }
         }
 
+        self.check_visibility(program);
         self.problems.sort();
         (
             self.problems.take(),

@@ -62,7 +62,7 @@ def test_existing_import_is_not_duplicated(lsp, tmp_path):
 
 def test_typed_component_attributes_are_not_dom_attributes(lsp, tmp_path):
     uri = (tmp_path / "component.fl").as_uri()
-    source = 'type Props = { caption: string, count: number }\nfn Card(props: Props): number { 1 }\nconst view = <Card ca\n'
+    source = 'struct Props { caption: string, count: number }\nfn Card(props: Props): number { 1 }\nconst view = <Card ca\n'
     open_doc(lsp, uri, source)
     result = items(lsp.completion(uri, 2, len("const view = <Card ca")))
     assert [item["label"] for item in result] == ["caption"]
@@ -71,7 +71,7 @@ def test_typed_component_attributes_are_not_dom_attributes(lsp, tmp_path):
 
 def test_member_context_filters_fields_and_globals(lsp, tmp_path):
     uri = (tmp_path / "member.fl").as_uri()
-    source = 'type Profile = { caption: string, count: number }\nconst profile = Profile { caption: "x", count: 1 }\nconst globalCaption = 1\nconst result = profile.ca\n'
+    source = 'struct Profile { caption: string, count: number }\nconst profile = Profile { caption: "x", count: 1 }\nconst globalCaption = 1\nconst result = profile.ca\n'
     open_doc(lsp, uri, source)
     labels = completion_labels(lsp.completion(uri, 3, len("const result = profile.ca")))
     assert "caption" in labels
@@ -96,7 +96,7 @@ def test_linked_typescript_public_exports(lsp, tmp_path):
 
 def test_component_attribute_already_present_is_not_suggested(lsp, tmp_path):
     uri = (tmp_path / "existing_prop.fl").as_uri()
-    source = 'type Props = { caption: string, count: number }\nfn Card(props: Props): number { 1 }\nconst view = <Card caption={"x"} c\n'
+    source = 'struct Props { caption: string, count: number }\nfn Card(props: Props): number { 1 }\nconst view = <Card caption={"x"} c\n'
     open_doc(lsp, uri, source)
     labels = completion_labels(lsp.completion(uri, 2, len('const view = <Card caption={"x"} c')))
     assert "count" in labels
@@ -162,7 +162,7 @@ def test_pipe_modules_take_precedence_over_ambient_globals(lsp, tmp_path):
 def test_bound_module_name_keeps_its_own_fields(lsp, tmp_path):
     uri = (tmp_path / "bound.fl").as_uri()
     line = "    Array.ca"
-    open_doc(lsp, uri, f"type Profile = {{ caption: string }}\nfn read(Array: Profile) {{\n{line}\n}}\n")
+    open_doc(lsp, uri, f"struct Profile {{ caption: string }}\nfn read(Array: Profile) {{\n{line}\n}}\n")
     assert completion_labels(lsp.completion(uri, 2, len(line))) == ["caption"]
 
 

@@ -838,7 +838,7 @@ export fn inverse(kind: string): string {
         _ -> kind,
     }
 }
-export type Edit = { label: Settable<string> = Unchanged }
+export struct Edit { label: Settable<string> = Unchanged }
 export fn edit(next: Settable<string>): Edit { Edit { label: next } }
 export fn revise(old: Edit, next: Settable<string>): Edit { Edit { label: next, ..old } }
 "#,

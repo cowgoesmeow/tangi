@@ -134,7 +134,7 @@ function fail(n, message, parseDiagnostic) {
   throw error;
 }
 function id(n) {
-  if (!n || !ts.isIdentifier(n) || ['undefined','None','Some','Ok','Err','await','match','typealias','use'].includes(n.text)) fail(n || source, 'Unsupported or reserved identifier');
+  if (!n || !ts.isIdentifier(n) || ['undefined','None','Some','Ok','Err','await','match','type','struct','enum','impl','use'].includes(n.text)) fail(n || source, 'Unsupported or reserved identifier');
   if (builtinNames.has(n.text) && checker.getSymbolAtLocation(n)?.declarations?.some(d => !d.getSourceFile().isDeclarationFile)) fail(n, 'Binding collides with a Floe builtin');
   return n.text;
 }
@@ -222,7 +222,7 @@ function recordAlias(fields) {
     for (const parameter of parent.typeParameters || []) parameters.push(id(parameter.name));
   }
   const args = parameters.length ? `<${parameters.join(', ')}>` : '';
-  generatedTypes.push(`typealias ${name}${args} = { ${fields.map(member).join(', ')} }`);
+  generatedTypes.push(`type ${name}${args} = { ${fields.map(member).join(', ')} }`);
   return name + args;
 }
 function members(properties) {
@@ -392,11 +392,11 @@ function statement(n) {
   if (ts.isVariableStatement(n)) return variables(n);
   const prefix = modifiers(n, [ts.SyntaxKind.ExportKeyword, ts.SyntaxKind.AsyncKeyword]);
   if (ts.isTypeAliasDeclaration(n)) {
-    return `${prefix}typealias ${id(n.name)}${generics(n)} = ${typ(n.type)}`;
+    return `${prefix}type ${id(n.name)}${generics(n)} = ${typ(n.type)}`;
   }
   if (ts.isInterfaceDeclaration(n)) {
     if (n.heritageClauses) fail(n, 'Interface inheritance requires manual migration');
-    return `${prefix}typealias ${id(n.name)}${generics(n)} = ${members(n.members)}`;
+    return `${prefix}type ${id(n.name)}${generics(n)} = ${members(n.members)}`;
   }
   if (ts.isFunctionDeclaration(n) && n.body && !n.asteriskToken) {
     const params = n.parameters.map(p => {
