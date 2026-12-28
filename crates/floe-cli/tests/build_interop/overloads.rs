@@ -26,8 +26,8 @@ impl Right {
         r#"
 import { Left } from "./left"
 import { Right } from "./right"
-export fn directLeft(): number { describe(Ready(1)) }
-export fn directRight(): string { describe(Text("x")) }
+export fn directLeft(): number { Left.describe(Ready(1)) }
+export fn directRight(): string { Right.describe(Text("x")) }
 export fn pipeLeft(): number { Ready(2) |> describe }
 export fn pipeRight(): string { Text("y") |> describe }
 export fn stageLeft(): number { Ready(3) |> describe() }
@@ -43,7 +43,7 @@ export fn qualifiedRight(): string { Text("q") |> Right.describe() }
 import { Left, for Left } from "./left"
 import { Right, for Right } from "./right"
 export fn overlapLeft(): number { Ready(5) |> Left.describe }
-export fn overlapRight(): string { describe(Text("overlap")) }
+export fn overlapRight(): string { Right.describe(Text("overlap")) }
 "#,
     )
     .unwrap();
