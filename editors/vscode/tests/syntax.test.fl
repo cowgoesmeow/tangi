@@ -69,7 +69,7 @@ const mask = 0xff
 const enabled = true || false
 //                   ^^ keyword.operator.logical.floe
 
-type Combined = { ...Base }
+struct Combined { ...Base }
 //                ^^^ keyword.operator.spread.floe
 
 const button = <button data-state="ready" />
@@ -84,7 +84,7 @@ const increment = (value: number) => value + 1
 // <-- storage.type.floe
 //                                ^^ keyword.operator.arrow.floe
 
-typealias Callback = (number) -> number
+type Callback = (number) -> number
 //                            ^^ keyword.operator.arrow.floe
 
 fn counter() {
@@ -101,3 +101,30 @@ const empty = null
 
 const nullable: string | null = null
 //                      ^^^^ constant.language.null.floe
+
+internal fn identity<T>(value: T): T { value }
+// <-- keyword.control.import.floe
+//       ^^ storage.type.function.floe
+//          ^^^^^^^^ entity.name.function.floe
+
+internal struct Box<T> { value: T }
+// <-- keyword.control.import.floe
+//       ^^^^^^ storage.type.floe
+
+internal enum Reply<T> { Ready(T), Empty, }
+//       ^^^^ storage.type.floe
+
+internal impl Box<T> {
+    internal fn map<U>(self, f: (T) -> U): Box<U> { Box { value: f(self.value) } }
+//  ^^^^^^^^ keyword.control.import.floe
+//              ^^^ entity.name.function.floe
+}
+
+const mapped = box.map<string>(format)
+//                 ^^^ entity.name.function.floe
+
+const hidden = box.internal
+//                 ^^^^^^^^ variable.other.property.floe
+
+struct Keywords { internal: string }
+//                ^^^^^^^^ variable.other.property.floe

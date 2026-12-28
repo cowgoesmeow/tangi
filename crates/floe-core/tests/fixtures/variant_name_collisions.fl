@@ -5,11 +5,7 @@
 // `._0` and `._1` for two positional fields, `.value` for one, and a
 // `__tag` test for the unit variant.
 
-type Bag = | Ok(number, number)
-    | Err(number)
-    | Some(number)
-    | None
-    | Missing
+enum Bag { Ok(number, number), Err(number), Some(number), None, Missing, }
 
 fn readBag(b: Bag): number {
     match b {

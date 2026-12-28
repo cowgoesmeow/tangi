@@ -118,7 +118,7 @@ fn transposed_spelling_is_actionable_but_ties_and_invalid_calls_are_not() {
 fn record_field_corrections_are_receiver_scoped_and_checked() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("main.fl");
-    let source = "// λ😀 keep\ntype Stats = { count: number }\nconst stats = Stats { count: 1 }\nconst answer = stats.coutn + 1\n";
+    let source = "// λ😀 keep\nstruct Stats { count: number }\nconst stats = Stats { count: 1 }\nconst answer = stats.coutn + 1\n";
     std::fs::write(&path, source).unwrap();
     let diagnostic = check(root.path(), &["main.fl"]);
     assert!(String::from_utf8_lossy(&diagnostic.stderr).contains("did you mean field `count`?"));
@@ -140,9 +140,9 @@ fn record_field_corrections_are_receiver_scoped_and_checked() {
         source.replace(".coutn", ".count")
     );
     for source in [
-        "type Stats = { count: number, couth: number }\nconst stats = Stats { count: 1, couth: 2 }\nconst answer = stats.coutn\n",
-        "type Stats = { total: number }\ntype Other = { count: number }\nconst stats = Stats { total: 1 }\nconst answer = stats.coutn\n",
-        "type Stats = { count: number }\nconst stats = Stats { count: 1 }\nconst answer = stats.coutn(1)\n",
+        "struct Stats { count: number, couth: number }\nconst stats = Stats { count: 1, couth: 2 }\nconst answer = stats.coutn\n",
+        "struct Stats { total: number }\nstruct Other { count: number }\nconst stats = Stats { total: 1 }\nconst answer = stats.coutn\n",
+        "struct Stats { count: number }\nconst stats = Stats { count: 1 }\nconst answer = stats.coutn(1)\n",
     ] {
         std::fs::write(&path, source).unwrap();
         assert!(!check(root.path(), &["main.fl", "--fix"]).status.success());

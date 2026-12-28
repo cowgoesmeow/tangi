@@ -99,7 +99,7 @@ export fn enabled(state: number): boolean {
     }
 }
 export fn nullableEnabled(state: number): boolean {
-    match nullable(state) {
+    match Option.fromNullable(nullable(state)) {
         Some(value) -> !value,
         None -> false,
     }

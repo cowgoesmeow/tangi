@@ -225,7 +225,10 @@ impl Checker {
                 );
             } else {
                 self.unused.mutable.insert(span, false);
-                self.expr_types.resolution_mut().unstable_bindings.insert(span);
+                self.expr_types
+                    .resolution_mut()
+                    .unstable_bindings
+                    .insert(span);
             }
         }
         // Resolve the type annotation first so we can use it for bidirectional inference
@@ -1002,6 +1005,9 @@ impl Checker {
 
     #[allow(clippy::too_many_lines)]
     pub(crate) fn check_for_block(&mut self, block: &ForBlock, _span: Span) {
+        if self.check_struct_impl(block) {
+            return;
+        }
         let for_type = self.resolve_type(&block.type_name);
         let type_name = block.type_name.base_name();
 
@@ -1011,6 +1017,25 @@ impl Checker {
         // duplicate impls.
         if let Some(ref trait_name) = block.trait_name {
             self.unused.used_names.insert(trait_name.clone());
+            if let Some(owner) = &type_name {
+                for func in &block.functions {
+                    if self
+                        .struct_methods
+                        .get(&func.name)
+                        .is_some_and(|methods| methods.contains_key(owner))
+                    {
+                        self.emit_error(
+                            format!(
+                                "trait method conflicts with inherent method `{owner}.{}`",
+                                func.name
+                            ),
+                            block.span,
+                            ErrorCode::DuplicateDefinition,
+                            "rename the inherent method",
+                        );
+                    }
+                }
+            }
 
             // Structural types (tuples, inline records, function types,
             // intersections) have no nominal anchor for coherence. Reject
@@ -1076,7 +1101,7 @@ impl Checker {
         for func in &block.functions {
             // For-block methods carry the same public-contract rules as
             // trait methods: `self` receiver + typed non-`self` params.
-            self.validate_non_self_params_have_types(&func.params, "for-block method", &func.name);
+            self.validate_non_self_params_have_types(&func.params, "impl method", &func.name);
 
             // Check each function, injecting `self` type for self params
             let return_type = func
@@ -1121,7 +1146,7 @@ impl Checker {
                 .define_with_span(&func.name, fn_type.clone(), block.span);
             self.unused
                 .defined_sources
-                .insert(func.name.clone(), "for-block function".to_string());
+                .insert(func.name.clone(), "impl function".to_string());
             self.for_block_overloads
                 .entry(func.name.clone())
                 .or_default()
@@ -1147,91 +1172,123 @@ impl Checker {
                 .defined_names
                 .push((func.name.clone(), block.span));
 
-            // Check the function body
-            let prev_return_type = self.ctx.current_return_type.take();
-            let outer_callback = self.ctx.callback.take();
-            let prev_expected = self.ctx.expected_type.take();
-            // For Promise<T> return types, unwrap so ? sees the inner type
-            let effective_return = match &return_type {
-                Type::Promise(inner) => inner.as_ref().clone(),
-                _ => return_type.clone(),
-            };
-            self.ctx.current_return_type = Some(effective_return.clone());
-            self.ctx.expected_type = Some(effective_return);
+            self.check_method_body(func, &param_types, &return_type);
+        }
+    }
 
-            self.env.push_scope();
-
-            for (param, ty) in func.params.iter().zip(param_types.iter()) {
-                self.env
-                    .define_with_span(&param.name, ty.clone(), param.span);
-                self.name_types.insert(param.name.clone(), ty.to_string());
+    pub(super) fn check_method_body(
+        &mut self,
+        func: &FunctionDecl,
+        param_types: &[Type],
+        return_type: &Type,
+    ) {
+        // Check the function body
+        let prev_return_type = self.ctx.current_return_type.take();
+        let outer_callback = self.ctx.callback.take();
+        let prev_expected = self.ctx.expected_type.take();
+        let is_async = func.async_fn || super::body_has_promise_await(&func.body);
+        // For Promise<T> return types, unwrap so ? sees the inner type
+        let effective_return = match return_type {
+            Type::Promise(inner) => inner.as_ref().clone(),
+            _ => return_type.clone(),
+        };
+        // The callable adopts promises, but inference must bind the raw return
+        // variable before Awaited is reduced at each specialized call site.
+        let effective_return = match &effective_return {
+            Type::Applied { name, args }
+                if is_async && name == crate::type_layout::TYPE_AWAITED =>
+            {
+                args[0].clone()
             }
+            _ => effective_return,
+        };
+        self.ctx.current_return_type = Some(effective_return.clone());
+        self.ctx.expected_type = Some(effective_return.clone());
 
-            // Type-check default parameter values
-            for (param, ty) in func.params.iter().zip(param_types.iter()) {
-                if let Some(default_expr) = &param.default {
-                    let default_ty = self.check_expr_with_expected(default_expr, Some(ty.clone()));
-                    if !self.types_compatible(ty, &default_ty) {
-                        self.emit_error(
-                            format!(
-                                "default value for `{}`: expected `{}`, found `{}`",
-                                param.name, ty, default_ty
-                            ),
-                            default_expr.span,
-                            ErrorCode::TypeMismatch,
-                            format!("expected `{ty}`"),
-                        );
-                    }
-                }
-            }
+        self.env.push_scope();
 
-            let body_type = self.check_expr(&func.body);
+        for (param, ty) in func.params.iter().zip(param_types.iter()) {
+            self.env
+                .define_with_span(&param.name, ty.clone(), param.span);
+            self.name_types.insert(param.name.clone(), ty.to_string());
+        }
 
-            if let Some(ref declared_return) = func.return_type {
-                let resolved = self.resolve_type(declared_return);
-                // For Promise<T> return types, unwrap Promise since the body
-                // type is the inner value (async wrapping is automatic)
-                let effective_declared = match &resolved {
-                    Type::Promise(inner) => inner.as_ref().clone(),
-                    _ => resolved.clone(),
-                };
-                if !self.types_compatible(&effective_declared, &body_type)
-                    && !matches!(body_type, Type::Var(_))
-                {
-                    let (msg, label) = if let Some((annotation, lbl)) =
-                        self.extra_mismatch_detail(&effective_declared, &body_type)
-                    {
-                        (
-                            format!(
-                                "function `{}`: expected return type `{}`, {}",
-                                func.name, resolved, annotation
-                            ),
-                            lbl,
-                        )
-                    } else {
-                        (
-                            format!(
-                                "function `{}`: expected return type `{}`, found `{}`",
-                                func.name, resolved, body_type
-                            ),
-                            format!("expected `{resolved}`"),
-                        )
-                    };
-                    self.emit_error_with_help(
-                        msg,
-                        last_expr_span(&func.body),
+        // Type-check default parameter values
+        for (param, ty) in func.params.iter().zip(param_types.iter()) {
+            if let Some(default_expr) = &param.default {
+                let default_ty = self.check_expr_with_expected(default_expr, Some(ty.clone()));
+                if !self.types_compatible(ty, &default_ty) {
+                    self.emit_error(
+                        format!(
+                            "default value for `{}`: expected `{}`, found `{}`",
+                            param.name, ty, default_ty
+                        ),
+                        default_expr.span,
                         ErrorCode::TypeMismatch,
-                        label,
-                        "return a value matching the declared return type, or change the return annotation",
+                        format!("expected `{ty}`"),
                     );
                 }
             }
-
-            self.env.pop_scope();
-            self.ctx.current_return_type = prev_return_type;
-            self.ctx.callback = outer_callback;
-            self.ctx.expected_type = prev_expected;
         }
+
+        let body_type = self.check_expr(&func.body);
+        if func.return_type.is_none() {
+            let _ = super::unify::unify(&effective_return, &body_type);
+        }
+        let body_type = if is_async {
+            body_type.awaited_type()
+        } else {
+            body_type
+        };
+
+        if let Some(ref declared_return) = func.return_type {
+            let resolved = self.resolve_type(declared_return);
+            // For Promise<T> return types, unwrap Promise since the body
+            // type is the inner value (async wrapping is automatic)
+            let effective_declared = if is_async {
+                resolved.awaited_type()
+            } else {
+                match &resolved {
+                    Type::Promise(inner) => inner.as_ref().clone(),
+                    _ => resolved.clone(),
+                }
+            };
+            if !self.types_compatible(&effective_declared, &body_type)
+                && !matches!(body_type, Type::Var(_))
+            {
+                let (msg, label) = if let Some((annotation, lbl)) =
+                    self.extra_mismatch_detail(&effective_declared, &body_type)
+                {
+                    (
+                        format!(
+                            "function `{}`: expected return type `{}`, {}",
+                            func.name, resolved, annotation
+                        ),
+                        lbl,
+                    )
+                } else {
+                    (
+                        format!(
+                            "function `{}`: expected return type `{}`, found `{}`",
+                            func.name, resolved, body_type
+                        ),
+                        format!("expected `{resolved}`"),
+                    )
+                };
+                self.emit_error_with_help(
+                    msg,
+                    last_expr_span(&func.body),
+                    ErrorCode::TypeMismatch,
+                    label,
+                    "return a value matching the declared return type, or change the return annotation",
+                );
+            }
+        }
+
+        self.env.pop_scope();
+        self.ctx.current_return_type = prev_return_type;
+        self.ctx.callback = outer_callback;
+        self.ctx.expected_type = prev_expected;
     }
 
     pub(crate) fn check_test_block(&mut self, block: &TestBlock) {

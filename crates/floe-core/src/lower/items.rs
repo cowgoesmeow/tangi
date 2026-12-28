@@ -65,17 +65,10 @@ impl Lowerer<'_> {
                         span,
                     });
                 }
-                SyntaxKind::FOR_BLOCK => {
-                    let exported = self.has_keyword(node, SyntaxKind::KW_EXPORT);
-                    let block = self.lower_for_block(&child, exported)?;
-                    return Some(Item {
-                        kind: ItemKind::ForBlock(block),
-                        span,
-                    });
-                }
                 SyntaxKind::IMPL_BLOCK => {
                     let exported = self.has_keyword(node, SyntaxKind::KW_EXPORT);
-                    let block = self.lower_impl_block(&child, exported)?;
+                    let internal = self.has_keyword(node, SyntaxKind::KW_INTERNAL);
+                    let block = self.lower_impl_block(&child, exported || internal, internal)?;
                     return Some(Item {
                         kind: ItemKind::ForBlock(block),
                         span,
@@ -279,7 +272,8 @@ impl Lowerer<'_> {
         let value = self.lower_expr_after_eq(node);
 
         Some(ConstDecl {
-            exported,
+            internal: self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
+            exported: exported || self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
             mutable: self.has_keyword(node, SyntaxKind::KW_LET),
             binding: binding?,
             type_ann,
@@ -324,7 +318,8 @@ impl Lowerer<'_> {
         }
 
         Some(FunctionDecl {
-            exported,
+            internal: self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
+            exported: exported || self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
             async_fn: self.has_keyword(node, SyntaxKind::KW_ASYNC),
             name,
             type_params,
@@ -385,7 +380,7 @@ impl Lowerer<'_> {
     fn lower_type_decl(&mut self, node: &SyntaxNode, item_node: &SyntaxNode) -> Option<TypeDecl> {
         let exported = self.has_keyword(item_node, SyntaxKind::KW_EXPORT);
         let opaque = self.has_keyword(node, SyntaxKind::KW_OPAQUE);
-        let is_typealias = self.has_keyword(node, SyntaxKind::KW_TYPEALIAS);
+        let structural = self.has_keyword(node, SyntaxKind::KW_TYPE);
 
         // Collect idents: first is name, rest are type params
         let idents = self.collect_idents_direct(node);
@@ -397,12 +392,7 @@ impl Lowerer<'_> {
             match child.kind() {
                 SyntaxKind::TYPE_DEF_RECORD => {
                     let record_def = self.lower_type_def_record(&child);
-                    // `typealias X = { ... }` is a structural alias over the
-                    // record shape — wrap in TypeDef::Alias so the checker
-                    // treats it as equivalent to the inline type and codegen
-                    // emits a plain `type X = { ... };` without the nominal
-                    // `__type` tag.
-                    def = Some(if is_typealias {
+                    def = Some(if structural {
                         self.record_def_to_structural_alias(record_def, &child)
                     } else {
                         record_def
@@ -422,7 +412,8 @@ impl Lowerer<'_> {
         }
 
         Some(TypeDecl {
-            exported,
+            internal: self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
+            exported: exported || self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
             opaque,
             name,
             type_params,
@@ -430,9 +421,7 @@ impl Lowerer<'_> {
         })
     }
 
-    /// Records are the only RHS shape where both `type` and `typealias` are
-    /// legal; under `typealias`, spreads fold into an intersection so that
-    /// `typealias X = { ...Other, foo: T }` matches `Other & { foo: T }`.
+    /// Fold spreads in a structural record into an intersection.
     fn record_def_to_structural_alias(
         &mut self,
         def: TypeDef,
@@ -443,6 +432,17 @@ impl Lowerer<'_> {
             other => return other,
         };
         let span = self.node_span(record_node);
+        for entry in &entries {
+            if let RecordEntry::Field(field) = entry
+                && let Some(default) = &field.default
+            {
+                self.errors.push(crate::parser::ParseError {
+                    message: "field defaults require a struct declaration".into(),
+                    span: default.span,
+                    kind: crate::parser::ParseErrorKind::General,
+                });
+            }
+        }
         let has_spread = entries.iter().any(|e| matches!(e, RecordEntry::Spread(_)));
 
         if !has_spread {
@@ -490,24 +490,29 @@ impl Lowerer<'_> {
         })
     }
 
-    /// Lower an `impl Trait for Type { ... }` CST node into a ForBlock
-    /// with `trait_name = Some(trait)`. Reusing the ForBlock shape keeps
-    /// codegen/checker uniform — a trait impl is still "register
-    /// pipe-functions on Type that satisfy Trait's contract."
-    fn lower_impl_block(&mut self, node: &SyntaxNode, item_exported: bool) -> Option<ForBlock> {
+    /// Only trait implementations carry a direct trait identifier.
+    fn lower_impl_block(
+        &mut self,
+        node: &SyntaxNode,
+        item_exported: bool,
+        item_internal: bool,
+    ) -> Option<ForBlock> {
         let span = self.node_span(node);
 
         let mut trait_name = None;
         let mut trait_name_span = None;
         let mut type_name = None;
         let mut functions = Vec::new();
-        let mut next_exported = false;
+        let mut modifier = None;
 
         for child_or_token in node.children_with_tokens() {
             match child_or_token {
                 rowan::NodeOrToken::Token(token) => {
-                    if token.kind() == SyntaxKind::KW_EXPORT {
-                        next_exported = true;
+                    if matches!(
+                        token.kind(),
+                        SyntaxKind::KW_EXPORT | SyntaxKind::KW_INTERNAL
+                    ) {
+                        modifier = Some(token.kind() == SyntaxKind::KW_INTERNAL);
                     } else if trait_name.is_none() && token.kind() == SyntaxKind::IDENT {
                         trait_name = Some(token.text().to_string());
                         trait_name_span = Some(self.token_span(&token));
@@ -519,61 +524,11 @@ impl Lowerer<'_> {
                     }
                     SyntaxKind::FUNCTION_DECL => {
                         if let Some(mut decl) = self.lower_for_block_function(&child) {
-                            decl.exported = next_exported || item_exported;
+                            decl.exported = modifier.is_some() || item_exported;
+                            decl.internal = modifier.unwrap_or(item_internal);
                             functions.push(decl);
                         }
-                        next_exported = false;
-                    }
-                    _ => {}
-                },
-            }
-        }
-
-        Some(ForBlock {
-            origin: None,
-            type_name: type_name?,
-            trait_name,
-            trait_name_span,
-            functions,
-            span,
-        })
-    }
-
-    fn lower_for_block(&mut self, node: &SyntaxNode, item_exported: bool) -> Option<ForBlock> {
-        let span = self.node_span(node);
-
-        // Find the type expression (first TYPE_EXPR child)
-        let mut type_name = None;
-        let mut trait_name = None;
-        let mut trait_name_span = None;
-        let mut functions = Vec::new();
-
-        // Collect idents that appear after a colon (trait name)
-        let mut saw_colon = false;
-        let mut next_exported = false;
-        for child_or_token in node.children_with_tokens() {
-            match child_or_token {
-                rowan::NodeOrToken::Token(token) => {
-                    if token.kind() == SyntaxKind::KW_EXPORT {
-                        next_exported = true;
-                    } else if token.kind() == SyntaxKind::COLON {
-                        saw_colon = true;
-                    } else if saw_colon && token.kind() == SyntaxKind::IDENT {
-                        trait_name = Some(token.text().to_string());
-                        trait_name_span = Some(self.token_span(&token));
-                        saw_colon = false;
-                    }
-                }
-                rowan::NodeOrToken::Node(child) => match child.kind() {
-                    SyntaxKind::TYPE_EXPR if type_name.is_none() => {
-                        type_name = self.lower_type_expr(&child);
-                    }
-                    SyntaxKind::FUNCTION_DECL => {
-                        if let Some(mut decl) = self.lower_for_block_function(&child) {
-                            decl.exported = next_exported || item_exported;
-                            functions.push(decl);
-                        }
-                        next_exported = false;
+                        modifier = None;
                     }
                     _ => {}
                 },
@@ -607,7 +562,8 @@ impl Lowerer<'_> {
         }
 
         Some(TraitDecl {
-            exported,
+            internal: self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
+            exported: exported || self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
             name,
             methods,
             span,
@@ -681,6 +637,7 @@ impl Lowerer<'_> {
 
         Some(FunctionDecl {
             exported: false,
+            internal: false,
             async_fn: self.has_keyword(node, SyntaxKind::KW_ASYNC),
             name,
             type_params: self.collect_type_params(node),

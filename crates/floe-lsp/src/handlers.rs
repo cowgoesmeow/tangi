@@ -275,11 +275,17 @@ impl LanguageServer for FloeLsp {
         let Some(def_span) = resolve_def_span(doc, offset, word) else {
             return Ok(None);
         };
+        let method = super::rename::resolve_method(doc, offset, word).cloned();
 
-        let local = !doc.index.symbols.iter().any(|symbol| {
-            symbol.start == def_span.start && symbol.end == def_span.end
-                && (symbol.detail.starts_with("export ") || symbol.import_source.is_some())
-        });
+        let local = method.is_none()
+            && !doc.index.symbols.iter().any(|symbol| {
+                symbol.start == def_span.start
+                    && symbol.end == def_span.end
+                    && (symbol.owner_type.is_some()
+                        || symbol.detail.starts_with("export ")
+                        || symbol.detail.starts_with("internal ")
+                        || symbol.import_source.is_some())
+            });
         let open_docs = if local { Some(open_docs) } else { None };
         let snapshot;
         let docs = if local {
@@ -293,6 +299,7 @@ impl LanguageServer for FloeLsp {
             docs,
             &uri,
             def_span,
+            method.as_ref(),
             include_decl,
             false,
             |site_uri, source, start, end| {
@@ -488,7 +495,11 @@ mod navigation_tests {
         let importer = directory.path().join("consumer.fl");
         let source = "export fn identity(value: number): number { value }\n";
         std::fs::write(&definition, source).unwrap();
-        std::fs::write(&importer, "import { identity as local } from \"./definition\"\nconst result = local(1)\n").unwrap();
+        std::fs::write(
+            &importer,
+            "import { identity as local } from \"./definition\"\nconst result = local(1)\n",
+        )
+        .unwrap();
         std::fs::write(directory.path().join("broken.fl"), "const broken = (1 +)").unwrap();
         let uri = Url::from_file_path(&definition).unwrap();
         let mut client = None;
@@ -497,17 +508,37 @@ mod navigation_tests {
             FloeLsp::new(value)
         });
         let server = FloeLsp::new(client.unwrap());
-        server.refactor_roots.set(vec![directory.path().to_path_buf()]).unwrap();
-        let sources = std::collections::HashMap::from([(uri.clone(), std::sync::Arc::<str>::from(source))]);
-        let (document, _) = FloeLsp::analyse_document(&mut None, &sources, &uri, &sources[&uri], 1, || false).unwrap();
+        server
+            .refactor_roots
+            .set(vec![directory.path().to_path_buf()])
+            .unwrap();
+        let sources =
+            std::collections::HashMap::from([(uri.clone(), std::sync::Arc::<str>::from(source))]);
+        let (document, _) =
+            FloeLsp::analyse_document(&mut None, &sources, &uri, &sources[&uri], 1, || false)
+                .unwrap();
         server.documents.write().await.insert(uri.clone(), document);
-        let references = server.references(serde_json::from_value(serde_json::json!({
-            "textDocument": {"uri": uri}, "position": {"line": 0, "character": 12},
-            "context": {"includeDeclaration": false}
-        })).unwrap()).await.unwrap().unwrap();
+        let references = server
+            .references(
+                serde_json::from_value(serde_json::json!({
+                    "textDocument": {"uri": uri}, "position": {"line": 0, "character": 12},
+                    "context": {"includeDeclaration": false}
+                }))
+                .unwrap(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
         let consumer = Url::from_file_path(importer).unwrap();
-        assert!(references.iter().any(|site| site.uri == consumer && site.range.start.line == 1));
+        assert!(
+            references
+                .iter()
+                .any(|site| site.uri == consumer && site.range.start.line == 1)
+        );
         assert!(!references.iter().any(|site| site.uri == uri));
-        assert!(server.refactor_snapshot().await.is_err(), "write refactors must still reject broken syntax");
+        assert!(
+            server.refactor_snapshot().await.is_err(),
+            "write refactors must still reject broken syntax"
+        );
     }
 }

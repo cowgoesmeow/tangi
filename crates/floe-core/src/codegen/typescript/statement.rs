@@ -56,35 +56,67 @@ impl<'a> TypeScriptGenerator<'a> {
     // ── Import ───────────────────────────────────────────────────
 
     fn emit_import(&mut self, decl: &ImportDecl) -> Document {
+        let mut helpers = Vec::new();
+        if let Some(module) = self.ctx.resolved_imports.get(&decl.source) {
+            let bare = decl.specifiers.is_empty()
+                && decl.for_specifiers.is_empty()
+                && decl.default_import.is_none();
+            for block in &module.for_blocks {
+                let Some(receiver) = for_block_base_type_name(&block.type_name) else {
+                    continue;
+                };
+                if block.trait_name.is_some() || !module.method_namespaces.contains(receiver) {
+                    continue;
+                }
+                if !bare
+                    && !decl.specifiers.iter().any(|spec| spec.name == receiver)
+                    && !decl
+                        .for_specifiers
+                        .iter()
+                        .any(|spec| spec.type_name == receiver)
+                {
+                    continue;
+                }
+                // A parameter may have the same spelling as the imported type.
+                // Like default thunks, generated dispatch uses a non-Floe binding.
+                let local = format!("__floe_methods${receiver}");
+                let alias = format!("{receiver} as {local}");
+                if !helpers.contains(&alias) {
+                    helpers.push(alias);
+                }
+                for function in &block.functions {
+                    self.import_aliases.insert(
+                        for_block_fn_name(&block.type_name, &function.name),
+                        format!("{local}.{}", function.name),
+                    );
+                }
+            }
+        }
         let source = self.emit_source_import(decl);
         let Some(module) = self.ctx.resolved_imports.get(&decl.source) else {
             return source;
         };
-        let helpers: Vec<_> = decl
-            .specifiers
-            .iter()
-            .filter_map(|spec| {
-                let local = spec.alias.as_ref().unwrap_or(&spec.name);
-                let helper = crate::desugar::defaults_name(local);
-                let used = self.ctx.value_used_names.contains(&helper);
-                let binding = module.record_bindings.get(&spec.name).or_else(|| {
-                    module
-                        .type_decls
-                        .iter()
-                        .rev()
-                        .find(|decl| decl.exported && decl.name == spec.name)
-                })?;
-                if !used || !crate::desugar::has_runtime_defaults(binding, module) {
-                    return None;
-                }
-                let exported = crate::desugar::defaults_name(&spec.name);
-                Some(if exported == helper {
-                    helper
-                } else {
-                    format!("{exported} as {helper}")
-                })
+        helpers.extend(decl.specifiers.iter().filter_map(|spec| {
+            let local = spec.alias.as_ref().unwrap_or(&spec.name);
+            let helper = crate::desugar::defaults_name(local);
+            let used = self.ctx.value_used_names.contains(&helper);
+            let binding = module.record_bindings.get(&spec.name).or_else(|| {
+                module
+                    .type_decls
+                    .iter()
+                    .rev()
+                    .find(|decl| decl.exported && decl.name == spec.name)
+            })?;
+            if !used || !crate::desugar::has_runtime_defaults(binding, module) {
+                return None;
+            }
+            let exported = crate::desugar::defaults_name(&spec.name);
+            Some(if exported == helper {
+                helper
+            } else {
+                format!("{exported} as {helper}")
             })
-            .collect();
+        }));
         if helpers.is_empty() {
             return source;
         }
@@ -98,47 +130,61 @@ impl<'a> TypeScriptGenerator<'a> {
         ])
     }
 
+    fn emit_bare_import(&mut self, decl: &ImportDecl) -> Document {
+        if let Some(resolved) = self.ctx.resolved_imports.get(&decl.source) {
+            let mut names: Vec<String> = Vec::new();
+            for func in &resolved.function_decls {
+                if func.exported {
+                    names.push(func.name.clone());
+                }
+            }
+            for block in &resolved.for_blocks {
+                if block
+                    .type_name
+                    .base_name()
+                    .is_some_and(|name| resolved.method_namespaces.contains(&name))
+                {
+                    continue;
+                }
+                for func in &block.functions {
+                    if block.exports(func) {
+                        names.push(for_block_fn_name(&block.type_name, &func.name));
+                    }
+                }
+            }
+            let mut namespaces: Vec<_> = resolved.method_namespaces.iter().cloned().collect();
+            namespaces.sort();
+            names.extend(namespaces);
+            for name in &resolved.const_names {
+                names.push(name.clone());
+            }
+            if names.is_empty() {
+                return pretty::str(format!("import \"{}\";", decl.source));
+            }
+            let specifiers: Vec<String> = names
+                .iter()
+                .map(|name| {
+                    let alias = format!("__{name}");
+                    self.import_aliases.insert(name.clone(), alias.clone());
+                    format!("{name} as {alias}")
+                })
+                .collect();
+            return pretty::str(format!(
+                "import {{ {} }} from \"{}\";",
+                specifiers.join(", "),
+                decl.source
+            ));
+        }
+        pretty::str(format!("import \"{}\";", decl.source))
+    }
+
     #[allow(clippy::too_many_lines)]
     fn emit_source_import(&mut self, decl: &ImportDecl) -> Document {
         if decl.specifiers.is_empty()
             && decl.for_specifiers.is_empty()
             && decl.default_import.is_none()
         {
-            if let Some(resolved) = self.ctx.resolved_imports.get(&decl.source) {
-                let mut names: Vec<String> = Vec::new();
-                for func in &resolved.function_decls {
-                    if func.exported {
-                        names.push(func.name.clone());
-                    }
-                }
-                for block in &resolved.for_blocks {
-                    for func in &block.functions {
-                        if block.exports(func) {
-                            names.push(for_block_fn_name(&block.type_name, &func.name));
-                        }
-                    }
-                }
-                for name in &resolved.const_names {
-                    names.push(name.clone());
-                }
-                if names.is_empty() {
-                    return pretty::str(format!("import \"{}\";", decl.source));
-                }
-                let specifiers: Vec<String> = names
-                    .iter()
-                    .map(|name| {
-                        let alias = format!("__{name}");
-                        self.import_aliases.insert(name.clone(), alias.clone());
-                        format!("{name} as {alias}")
-                    })
-                    .collect();
-                return pretty::str(format!(
-                    "import {{ {} }} from \"{}\";",
-                    specifiers.join(", "),
-                    decl.source
-                ));
-            }
-            return pretty::str(format!("import \"{}\";", decl.source));
+            return self.emit_bare_import(decl);
         }
         if crate::resolve::runtime::import_erased(
             decl,
@@ -170,6 +216,11 @@ impl<'a> TypeScriptGenerator<'a> {
                     .iter()
                     .filter(|spec| {
                         resolved.type_decls.iter().any(|t| t.name == spec.name)
+                            && !resolved.method_namespaces.contains(&spec.name)
+                            && !self
+                                .ctx
+                                .imported_factories
+                                .contains(spec.alias.as_ref().unwrap_or(&spec.name))
                             && !resolved.function_decls.iter().any(|f| f.name == spec.name)
                             && !resolved.const_names.contains(&spec.name)
                     })
@@ -236,12 +287,28 @@ impl<'a> TypeScriptGenerator<'a> {
             }
             names.push(name);
         }
-        names.extend(self.resolve_for_import_names(decl));
+        if let Some(module) = self.ctx.resolved_imports.get(&decl.source) {
+            for spec in &decl.for_specifiers {
+                if module.method_namespaces.contains(&spec.type_name)
+                    && !names.contains(&spec.type_name)
+                {
+                    names.push(spec.type_name.clone());
+                }
+            }
+        }
         for name in self
-            .resolve_type_method_import_names(decl)
+            .resolve_for_import_names(decl)
             .into_iter()
+            .chain(self.resolve_type_method_import_names(decl))
             .chain(self.resolve_factory_import_names(decl))
         {
+            if self
+                .import_aliases
+                .get(&name)
+                .is_some_and(|target| target.contains('.'))
+            {
+                continue;
+            }
             if !names.contains(&name) {
                 names.push(name);
             }
@@ -283,6 +350,16 @@ impl<'a> TypeScriptGenerator<'a> {
                             .iter()
                             .any(|declaration| declaration.name == spec.name)
                         && !module.const_names.contains(&spec.name)
+                        && crate::resolve::runtime::enum_variants(module, &spec.name).is_none()
+                        && !module.for_blocks.iter().any(|block| {
+                            block.trait_name.is_none()
+                                && for_block_base_type_name(&block.type_name)
+                                    == Some(spec.name.as_str())
+                                && block
+                                    .functions
+                                    .iter()
+                                    .any(|function| function.exported && !function.internal)
+                        })
                 })
             {
                 s.push_str("type ");
@@ -844,42 +921,84 @@ impl<'a> TypeScriptGenerator<'a> {
     ) -> Document {
         let for_type = &block.type_name;
         let mut docs = Vec::new();
-        if block.exports(func) {
-            docs.push(pretty::str("export "));
-        }
-        if func.async_fn {
-            docs.push(pretty::str("async "));
-        }
-        docs.push(pretty::str("function "));
-        docs.push(pretty::str(for_block_fn_name(for_type, &func.name)));
-        docs.push(pretty::str("("));
+        let owner_params = for_type.base_name().and_then(|owner| {
+            matches!(
+                self.ctx.type_defs.get(&owner),
+                Some(TypeDef::Record(_) | TypeDef::Union(_))
+            )
+            .then(|| self.ctx.decl_params.get(&owner))
+            .flatten()
+        });
+        let params = func
+            .type_params
+            .iter()
+            .map(|p| p.name.as_str())
+            .chain(owner_params.into_iter().flatten().map(String::as_str))
+            .collect::<Vec<_>>();
+        // The signature exposes JavaScript adoption. TypeScript must infer the
+        // implementation body since a bare T is not assignable to Awaited<T>.
+        let adoption = func.async_fn && func.return_type.as_ref().is_some_and(|ret| matches!(&ret.kind, TypeExprKind::Named { name, .. } if params.contains(&name.as_str())));
+        for overload in [true, false] {
+            if overload && !adoption {
+                continue;
+            }
+            if block.exports(func) {
+                docs.push(pretty::str("export "));
+            }
+            if func.async_fn && !overload {
+                docs.push(pretty::str("async "));
+            }
+            docs.push(pretty::str("function "));
+            docs.push(pretty::str(for_block_fn_name(for_type, &func.name)));
+            if !params.is_empty() {
+                docs.push(pretty::str(format!("<{}>", params.join(", "))));
+            }
+            docs.push(pretty::str("("));
 
-        let mut param_docs = Vec::new();
-        for (i, param) in func.params.iter().enumerate() {
-            if i > 0 {
-                param_docs.push(pretty::str(", "));
+            let mut param_docs = Vec::new();
+            for (i, param) in func.params.iter().enumerate() {
+                if i > 0 {
+                    param_docs.push(pretty::str(", "));
+                }
+                param_docs.push(pretty::str(&param.name));
+                let defaulted = overload && param.default.is_some();
+                let positional =
+                    defaulted && func.params[i + 1..].iter().any(|p| p.default.is_none());
+                if defaulted && !positional {
+                    param_docs.push(pretty::str("?"));
+                }
+                if param.name == "self" {
+                    param_docs.push(pretty::str(": "));
+                    param_docs.push(self.emit_type_expr(for_type));
+                } else if let Some(type_ann) = &param.type_ann {
+                    param_docs.push(pretty::str(": "));
+                    if positional {
+                        param_docs.push(pretty::str("("));
+                    }
+                    param_docs.push(self.emit_type_expr(type_ann));
+                    if positional {
+                        param_docs.push(pretty::str(") | undefined"));
+                    }
+                }
+                if !overload && let Some(default) = &param.default {
+                    param_docs.push(pretty::str(" = "));
+                    param_docs.push(self.emit_parameter_default(default));
+                }
             }
-            param_docs.push(pretty::str(&param.name));
-            if param.name == "self" {
-                param_docs.push(pretty::str(": "));
-                param_docs.push(self.emit_type_expr(for_type));
-            } else if let Some(type_ann) = &param.type_ann {
-                param_docs.push(pretty::str(": "));
-                param_docs.push(self.emit_type_expr(type_ann));
-            }
-            if let Some(default) = &param.default {
-                param_docs.push(pretty::str(" = "));
-                param_docs.push(self.emit_parameter_default(default));
+            docs.push(pretty::concat(param_docs));
+            docs.push(pretty::str(")"));
+            if overload && let Some(ret) = &func.return_type {
+                docs.push(pretty::str(": Promise<Awaited<"));
+                docs.push(self.emit_type_expr(ret));
+                docs.push(pretty::str(">>;\n"));
             }
         }
-        docs.push(pretty::concat(param_docs));
-        docs.push(pretty::str(")"));
 
         let is_unit_return = func.return_type.as_ref().is_some_and(
             |rt| matches!(&rt.kind, TypeExprKind::Named { name, .. } if name == type_layout::TYPE_UNIT),
         );
 
-        if let Some(ret) = &func.return_type {
+        if !adoption && let Some(ret) = &func.return_type {
             docs.push(pretty::str(": "));
             let needs_promise_wrap = func.async_fn
                 && !matches!(&ret.kind, TypeExprKind::Named { name, type_args, .. } if name == "Promise" && !type_args.is_empty());
@@ -987,6 +1106,52 @@ impl<'a> TypeScriptGenerator<'a> {
 
     // ── Type Declarations ────────────────────────────────────────
 
+    pub(super) fn emit_variant_factory(
+        &mut self,
+        owner: &str,
+        params: &[String],
+        variant: &TypedVariant,
+    ) -> Document {
+        let mut docs = Vec::new();
+        if !params.is_empty() {
+            // TypeScript printers can strip a trailing comma, making <T> ambiguous in TSX.
+            let trailing = if params.len() == 1 {
+                " extends unknown"
+            } else {
+                ""
+            };
+            docs.push(pretty::str(format!("<{}{trailing}>", params.join(", "))));
+        }
+        docs.push(pretty::str("("));
+        for (index, field) in variant.fields.iter().enumerate() {
+            if index > 0 {
+                docs.push(pretty::str(", "));
+            }
+            docs.push(pretty::str(format!("arg{index}: ")));
+            docs.push(self.emit_type_expr(&field.type_ann));
+        }
+        docs.push(pretty::str(format!("): {owner}")));
+        if !params.is_empty() {
+            docs.push(pretty::str(format!("<{}>", params.join(", "))));
+        }
+        docs.push(pretty::str(format!(
+            " => ({{ {TAG_FIELD}: \"{}\"",
+            variant.name
+        )));
+        for (index, field) in variant.fields.iter().enumerate() {
+            let name = field
+                .name
+                .clone()
+                .unwrap_or_else(|| type_layout::positional_field_name(index, variant.fields.len()));
+            docs.push(pretty::str(format!(
+                ", {}: arg{index}",
+                super::expression::property_key(&name)
+            )));
+        }
+        docs.push(pretty::str(" })"));
+        pretty::concat(docs)
+    }
+
     fn emit_type_decl(&mut self, decl: &TypedTypeDecl) -> Document {
         let mut docs = Vec::new();
         if decl.exported {
@@ -1013,6 +1178,46 @@ impl<'a> TypeScriptGenerator<'a> {
 
         docs.push(pretty::str(";"));
         let ctx = self.ctx;
+        if decl.exported
+            && (matches!(decl.def, TypeDef::Record(_)) || decl.opaque)
+            && let Some(methods) = ctx.public_methods.get(&decl.name)
+        {
+            docs.push(pretty::str(format!("\nexport const {}: {{", decl.name)));
+            for (method, implementation) in methods {
+                docs.push(pretty::str(format!(
+                    " readonly {method}: typeof {implementation};"
+                )));
+            }
+            docs.push(pretty::str(" } = {"));
+            for (method, implementation) in methods {
+                docs.push(pretty::str(format!(" {method}: {implementation},")));
+            }
+            docs.push(pretty::str(" };"));
+        }
+        if decl.exported
+            && !decl.opaque
+            && let TypeDef::Union(variants) = &decl.def
+        {
+            docs.push(pretty::str(format!("\nexport const {} = {{", decl.name)));
+            for variant in variants {
+                docs.push(pretty::str(format!("\n  {}: ", variant.name)));
+                if variant.fields.is_empty() {
+                    docs.push(pretty::str(format!(
+                        "{{ {TAG_FIELD}: \"{}\" }} as const,",
+                        variant.name
+                    )));
+                    continue;
+                }
+                docs.push(self.emit_variant_factory(&decl.name, &decl.type_params, variant));
+                docs.push(pretty::str(","));
+            }
+            if let Some(methods) = ctx.public_methods.get(&decl.name) {
+                for (method, implementation) in methods {
+                    docs.push(pretty::str(format!("\n  {method}: {implementation},")));
+                }
+            }
+            docs.push(pretty::str("\n};"));
+        }
         if let Some(fields) = ctx.record_default_helpers.get(&decl.name) {
             docs.push(pretty::str(format!(
                 "\nexport const {} = {{",
@@ -1024,7 +1229,10 @@ impl<'a> TypeScriptGenerator<'a> {
                 };
                 let (declarations, body) =
                     self.in_projection_scope(|generator| generator.emit_expr(value));
-                docs.push(pretty::str(format!("\n  {}: () => {{ ", super::expression::property_key(&field.name))));
+                docs.push(pretty::str(format!(
+                    "\n  {}: () => {{ ",
+                    super::expression::property_key(&field.name)
+                )));
                 if let Some(declarations) = declarations {
                     docs.push(declarations);
                 }
@@ -1338,7 +1546,9 @@ impl TypeScriptGenerator<'_> {
         let outer_context =
             std::mem::replace(&mut self.capture_context, CaptureContext::ControlFlow);
         let tail = plan.steps.last().filter(|step| {
-            let (Step::If { name, .. } | Step::Match { name, .. } | Step::Scope { name, .. }) = step else {
+            let (Step::If { name, .. } | Step::Match { name, .. } | Step::Scope { name, .. }) =
+                step
+            else {
                 return false;
             };
             plan.value.id == crate::parser::ast::ExprId::SYNTHETIC
@@ -1348,25 +1558,12 @@ impl TypeScriptGenerator<'_> {
         let mut docs = Vec::new();
         docs.push(self.emit_return_steps(&plan.steps[..prefix_len]));
         match tail {
-            Some(Step::If { branches, otherwise, .. }) => {
-                for (condition, body) in branches {
-                    docs.extend([
-                        self.emit_return_plan(condition),
-                        pretty::str("if ("),
-                        self.emit_if_body(&condition.value),
-                        pretty::str(") {"),
-                        pretty::nest(2, pretty::concat([
-                            pretty::line(),
-                            self.emit_return_tail_plan(body),
-                        ])),
-                        pretty::line(),
-                        pretty::str("}"),
-                        pretty::line(),
-                    ]);
-                }
-                docs.push(Self::function_block(None, pretty::concat([
-                    pretty::line(), self.emit_return_tail_plan(otherwise),
-                ])));
+            Some(Step::If {
+                branches,
+                otherwise,
+                ..
+            }) => {
+                self.append_return_tail_branches(branches, otherwise, &mut docs);
             }
             Some(Step::Match { subject, arms, .. }) => {
                 for arm in arms {
@@ -1384,17 +1581,24 @@ impl TypeScriptGenerator<'_> {
                             pretty::str("if ("),
                             self.emit_expr(&guard.value),
                             pretty::str(") {"),
-                            pretty::nest(2, pretty::concat([
-                                pretty::line(),
-                                self.emit_return_tail_plan(&arm.body),
-                            ])),
+                            pretty::nest(
+                                2,
+                                pretty::concat([
+                                    pretty::line(),
+                                    self.emit_return_tail_plan(&arm.body),
+                                ]),
+                            ),
                             pretty::line(),
                             pretty::str("}"),
                         ]);
                     } else {
                         body.push(self.emit_return_tail_plan(&arm.body));
                     }
-                    if matches!(arm.original.pattern.kind, crate::parser::ast::PatternKind::Wildcard | crate::parser::ast::PatternKind::Binding(_)) {
+                    if matches!(
+                        arm.original.pattern.kind,
+                        crate::parser::ast::PatternKind::Wildcard
+                            | crate::parser::ast::PatternKind::Binding(_)
+                    ) {
                         docs.push(pretty::str("{"));
                     } else {
                         docs.extend([pretty::str("if ("), condition, pretty::str(") {")]);
@@ -1406,28 +1610,60 @@ impl TypeScriptGenerator<'_> {
                         pretty::line(),
                     ]);
                 }
-                if !arms.last().is_some_and(|arm| arm.guard.is_none()
-                    && matches!(arm.original.pattern.kind, crate::parser::ast::PatternKind::Wildcard | crate::parser::ast::PatternKind::Binding(_)))
-                {
+                if !arms.last().is_some_and(|arm| {
+                    arm.guard.is_none()
+                        && matches!(
+                            arm.original.pattern.kind,
+                            crate::parser::ast::PatternKind::Wildcard
+                                | crate::parser::ast::PatternKind::Binding(_)
+                        )
+                }) {
                     docs.push(self.match_failure("Non-exhaustive match"));
                 }
             }
             Some(Step::Scope { body, .. }) => docs.extend([
                 pretty::str("{"),
-                pretty::nest(2, pretty::concat([
-                    pretty::line(),
-                    self.emit_return_tail_plan(body),
-                ])),
+                pretty::nest(
+                    2,
+                    pretty::concat([pretty::line(), self.emit_return_tail_plan(body)]),
+                ),
                 pretty::line(),
                 pretty::str("}"),
             ]),
-            _ => docs.push(self.emit_to(
-                &plan.value,
-                super::control_flow::Destination::Return,
-            )),
+            _ => docs.push(self.emit_to(&plan.value, super::control_flow::Destination::Return)),
         }
         self.capture_context = outer_context;
         pretty::concat(docs)
+    }
+
+    fn append_return_tail_branches(
+        &mut self,
+        branches: &[(
+            crate::lowering::returns::Plan,
+            crate::lowering::returns::Plan,
+        )],
+        otherwise: &crate::lowering::returns::Plan,
+        docs: &mut Vec<Document>,
+    ) {
+        for (condition, body) in branches {
+            docs.extend([
+                self.emit_return_plan(condition),
+                pretty::str("if ("),
+                self.emit_if_body(&condition.value),
+                pretty::str(") {"),
+                pretty::nest(
+                    2,
+                    pretty::concat([pretty::line(), self.emit_return_tail_plan(body)]),
+                ),
+                pretty::line(),
+                pretty::str("}"),
+                pretty::line(),
+            ]);
+        }
+        docs.push(Self::function_block(
+            None,
+            pretty::concat([pretty::line(), self.emit_return_tail_plan(otherwise)]),
+        ));
     }
 
     pub(super) fn emit_return_plan(&mut self, plan: &crate::lowering::returns::Plan) -> Document {
@@ -1444,38 +1680,29 @@ impl TypeScriptGenerator<'_> {
                 Step::Bind { name, value } => {
                     docs.push(self.emit_control_flow_capture(name, value));
                 }
-                Step::Callable { name, value, inputs } => {
+                Step::Callable {
+                    name,
+                    value,
+                    inputs,
+                } => {
                     docs.push(pretty::concat([
                         pretty::str(format!("const {name} = ")),
-                        self.emit_callable_inputs(None, value, &[], true, inputs.len(), &|slot| inputs[slot].as_deref()),
+                        self.emit_callable_inputs(None, value, &[], true, inputs.len(), &|slot| {
+                            inputs[slot].as_deref()
+                        }),
                         pretty::str(";"),
                     ]));
                 }
-                Step::Unwrap { name, value, binding } => {
+                Step::Unwrap {
+                    name,
+                    value,
+                    binding,
+                } => {
                     self.emit_unwrap(name, binding.as_deref().unwrap_or(name), value, &mut docs);
                 }
                 Step::Item(item) => docs.push(self.emit_item(item)),
                 Step::Scope { name, body } => {
-                    let statements = self.emit_return_plan(body);
-                    let value = self.emit_expr(&body.value);
-                    docs.push(pretty::concat([
-                        self.emit_control_flow_binding(name, &body.value.ty),
-                        pretty::line(),
-                        pretty::str("{"),
-                        pretty::nest(
-                            2,
-                            pretty::concat([
-                                pretty::line(),
-                                statements,
-                                pretty::line(),
-                                pretty::str(format!("{name} = ")),
-                                value,
-                                pretty::str(";"),
-                            ]),
-                        ),
-                        pretty::line(),
-                        pretty::str("}"),
-                    ]));
+                    docs.push(self.emit_return_scope(name, body));
                 }
                 Step::ShortCircuit {
                     name,
@@ -1534,6 +1761,29 @@ impl TypeScriptGenerator<'_> {
         }
         self.capture_context = outer_context;
         pretty::concat(docs)
+    }
+
+    fn emit_return_scope(&mut self, name: &str, body: &crate::lowering::returns::Plan) -> Document {
+        let statements = self.emit_return_plan(body);
+        let value = self.emit_expr(&body.value);
+        pretty::concat([
+            self.emit_control_flow_binding(name, &body.value.ty),
+            pretty::line(),
+            pretty::str("{"),
+            pretty::nest(
+                2,
+                pretty::concat([
+                    pretty::line(),
+                    statements,
+                    pretty::line(),
+                    pretty::str(format!("{name} = ")),
+                    value,
+                    pretty::str(";"),
+                ]),
+            ),
+            pretty::line(),
+            pretty::str("}"),
+        ])
     }
 
     fn emit_unwrap(
@@ -1618,7 +1868,11 @@ impl TypeScriptGenerator<'_> {
                 body.push(pretty::str("}"));
             }
             arm_docs.push(pretty::line());
-            if matches!(arm.original.pattern.kind, crate::parser::ast::PatternKind::Wildcard | crate::parser::ast::PatternKind::Binding(_)) {
+            if matches!(
+                arm.original.pattern.kind,
+                crate::parser::ast::PatternKind::Wildcard
+                    | crate::parser::ast::PatternKind::Binding(_)
+            ) {
                 arm_docs.push(pretty::str("{"));
             } else {
                 arm_docs.extend([pretty::str("if ("), condition, pretty::str(") {")]);
@@ -1630,9 +1884,14 @@ impl TypeScriptGenerator<'_> {
             arm_docs.push(pretty::line());
             arm_docs.push(pretty::str("}"));
         }
-        if !arms.last().is_some_and(|arm| arm.guard.is_none()
-            && matches!(arm.original.pattern.kind, crate::parser::ast::PatternKind::Wildcard | crate::parser::ast::PatternKind::Binding(_)))
-        {
+        if !arms.last().is_some_and(|arm| {
+            arm.guard.is_none()
+                && matches!(
+                    arm.original.pattern.kind,
+                    crate::parser::ast::PatternKind::Wildcard
+                        | crate::parser::ast::PatternKind::Binding(_)
+                )
+        }) {
             arm_docs.push(pretty::line());
             arm_docs.push(self.match_failure("Non-exhaustive match"));
         }

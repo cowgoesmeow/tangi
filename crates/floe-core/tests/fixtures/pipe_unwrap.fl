@@ -34,7 +34,7 @@ fn _testPipeUnwrapOpOption(): Option<number> {
     [1, 2, 3] |>? Array.head
 }
 
-type Post = {
+struct Post {
     id: number,
     title: string,
 }

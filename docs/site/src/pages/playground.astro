@@ -409,7 +409,7 @@
 
         if (stream.match(/^[a-zA-Z_]\w*/)) {
           let w = stream.current();
-          if (['fn','const','let','if','else','match','type','typealias','import','export','from','use','for','trait','impl','opaque','trusted','test','assert','when','async','await','self','todo','unreachable'].includes(w)) return 'keyword';
+          if (['fn','const','let','if','else','match','type','struct','enum','import','export','from','use','for','trait','impl','opaque','trusted','test','assert','when','async','await','self','todo','unreachable'].includes(w)) return 'keyword';
           if (['true','false'].includes(w)) return 'atom';
           if (w === '_') return 'placeholder';
           if (['Ok','Err','Some','None'].includes(w)) return 'variant';
@@ -455,9 +455,16 @@
 export const message = "world"
   |> greet
 
-type Color = | Red
-  | Green
-  | Blue
+type Greeting = string
+struct User { name: Greeting }
+impl User {
+  fn display(self): string { self.name }
+}
+export const user = User { name: "Ada" }
+export const dotted = user.display()
+export const piped = user |> display
+
+enum Color { Red, Green, Blue, }
 
 export fn describe(color: Color): string {
   match color {

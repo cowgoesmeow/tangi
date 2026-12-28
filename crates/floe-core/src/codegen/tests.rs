@@ -180,7 +180,7 @@ fn conditional(enabled: boolean, source: () -> number): number {
 fn twice(left: () -> number, right: () -> number): number {
     choose(left) + choose(right)
 }
-type Defaults = { value: number = match 1 + 1 { 2 -> 7, _ -> 0 } }
+struct Defaults { value: number = match 1 + 1 { 2 -> 7, _ -> 0 } }
 fn defaults(): number {
     const first = Defaults {}
     const second = Defaults {}
@@ -778,7 +778,7 @@ fn pipe_local_fn_named_get_shadows_record_get() {
     // imports (Record.get / Map.get / Http.get). A local definition must
     // still win.
     let src = r#"
-type Router = { path: string }
+struct Router { path: string }
 fn get(r: Router, path: string): Router { Router(path: path) }
 const _r = Router(path: "/") |> get("/hello")
 "#;
@@ -890,7 +890,7 @@ fn constructor_with_spread() {
 fn constructor_with_defaults_omitted() {
     let result = emit(
         r#"
-        type Config = { baseUrl: string, timeout: number = 5000, retries: number = 3 }
+        struct Config { baseUrl: string, timeout: number = 5000, retries: number = 3 }
         const c = Config(baseUrl: "https://api.com")
         "#,
     );
@@ -901,7 +901,7 @@ fn constructor_with_defaults_omitted() {
 fn constructor_with_defaults_overridden() {
     let result = emit(
         r#"
-        type Config = { baseUrl: string, timeout: number = 5000, retries: number = 3 }
+        struct Config { baseUrl: string, timeout: number = 5000, retries: number = 3 }
         const c = Config(baseUrl: "https://api.com", timeout: 10000)
         "#,
     );
@@ -912,7 +912,7 @@ fn constructor_with_defaults_overridden() {
 fn constructor_all_defaults() {
     let result = emit(
         r#"
-        type Options = { timeout: number = 5000, retries: number = 3 }
+        struct Options { timeout: number = 5000, retries: number = 3 }
         const o = Options()
         "#,
     );
@@ -925,7 +925,7 @@ fn constructor_all_defaults() {
 fn record_type_default_fields_are_optional() {
     let result = emit(
         r#"
-        type Config = { baseUrl: string, timeout: number = 5000, retries: number = 3 }
+        struct Config { baseUrl: string, timeout: number = 5000, retries: number = 3 }
         const c = Config(baseUrl: "https://api.com")
         "#,
     );
@@ -947,7 +947,7 @@ fn record_type_default_fields_are_optional() {
 fn settable_value_emits_value() {
     let result = emit(
         r#"
-        type Dto = { name: Settable<string> = Unchanged }
+        struct Dto { name: Settable<string> = Unchanged }
         const d = Dto(name: Value("Ryan"))
         "#,
     );
@@ -958,7 +958,7 @@ fn settable_value_emits_value() {
 fn settable_clear_emits_null() {
     let result = emit(
         r#"
-        type Dto = { name: Settable<string> = Unchanged }
+        struct Dto { name: Settable<string> = Unchanged }
         const d = Dto(name: Clear)
         "#,
     );
@@ -969,7 +969,7 @@ fn settable_clear_emits_null() {
 fn settable_unchanged_omits_field() {
     let result = emit(
         r#"
-        type Dto = { name: Settable<string> = Unchanged, age: Settable<number> = Unchanged }
+        struct Dto { name: Settable<string> = Unchanged, age: Settable<number> = Unchanged }
         const d = Dto(name: Value("Ryan"))
         "#,
     );
@@ -983,7 +983,7 @@ fn settable_unchanged_omits_field() {
 fn settable_all_unchanged_empty_object() {
     let result = emit(
         r#"
-        type Dto = { name: Settable<string> = Unchanged }
+        struct Dto { name: Settable<string> = Unchanged }
         const d = Dto()
         "#,
     );
@@ -994,7 +994,7 @@ fn settable_all_unchanged_empty_object() {
 fn settable_type_emits_nullable() {
     let result = emit(
         r#"
-        type Dto = { name: Settable<string> = Unchanged }
+        struct Dto { name: Settable<string> = Unchanged }
         "#,
     );
     assert!(result.contains("string | null | undefined"));
@@ -1062,13 +1062,13 @@ fn match_guard_with_binding() {
 
 #[test]
 fn type_record() {
-    let result = emit("type User = { id: string, name: string }");
+    let result = emit("struct User { id: string, name: string }");
     assert_eq!(result, "type User = { id: string; name: string };");
 }
 
 #[test]
 fn type_union() {
-    let result = emit("type Route = | Home | Profile { id: string } | NotFound");
+    let result = emit("enum Route { Home, Profile { id: string }, NotFound }");
     assert!(result.contains("tag: \"Home\""));
     assert!(result.contains("tag: \"Profile\""));
     assert!(result.contains("tag: \"NotFound\""));
@@ -1076,7 +1076,7 @@ fn type_union() {
 
 #[test]
 fn type_alias() {
-    assert_eq!(emit("typealias Name = string"), "type Name = string;");
+    assert_eq!(emit("type Name = string"), "type Name = string;");
 }
 
 #[test]
@@ -1090,7 +1090,7 @@ fn opaque_type_erased() {
 #[test]
 fn newtype_erased() {
     // type UserId { string } -> erased at runtime
-    let result = emit("type UserId = UserId(string)");
+    let result = emit("enum UserId { UserId(string) }");
     assert!(result.contains("UserId"));
 }
 
@@ -1102,7 +1102,7 @@ fn option_type() {
 
 #[test]
 fn result_type() {
-    let result = emit("typealias Res = Result<User, ApiError>");
+    let result = emit("type Res = Result<User, ApiError>");
     assert!(result.contains("ok: true"));
     assert!(result.contains("ok: false"));
 }
@@ -1182,9 +1182,8 @@ fn jsx_element_return_type_imports_the_namespace() {
 /// import would be a duplicate identifier, so the written one wins.
 #[test]
 fn written_jsx_import_wins_over_the_emitted_one() {
-    let code = emit_typed(
-        "import trusted { JSX } from \"react\"\n\nfn Badge(): JSX.Element { <span /> }",
-    );
+    let code =
+        emit_typed("import trusted { JSX } from \"react\"\n\nfn Badge(): JSX.Element { <span /> }");
     assert_eq!(
         code.matches("from \"react\"").count(),
         1,
@@ -1212,7 +1211,7 @@ fn a_value_named_jsx_still_gets_the_import() {
 #[test]
 fn a_type_named_jsx_still_gets_the_import() {
     let code = emit_typed(
-        "type JSX = { Element: unknown }\n\nexport fn take(a: JSX.Element): number { 1 }",
+        "struct JSX { Element: unknown }\n\nexport fn take(a: JSX.Element): number { 1 }",
     );
     assert!(
         code.starts_with(crate::type_layout::JSX_TYPE_IMPORT),
@@ -1279,8 +1278,7 @@ fn call_in_expression_position_keeps_the_type_argument() {
 
 #[test]
 fn call_inside_a_pipe_keeps_the_type_argument() {
-    let result =
-        emit_typed("fn identity<T>(x: T): T { x }\nconst c = \"x\" |> identity<string>()");
+    let result = emit_typed("fn identity<T>(x: T): T { x }\nconst c = \"x\" |> identity<string>()");
     assert!(
         result.contains("const c = identity<string>(\"x\");"),
         "a piped call must carry the type argument, got: {result}"
@@ -1311,7 +1309,7 @@ fn a_piped_placeholder_call_keeps_the_type_arguments() {
 #[test]
 fn an_array_type_argument_emits_its_typescript_form() {
     let result = emit_typed(
-        "type Todo = { id: string }\nfn identity<T>(x: T): T { x }\nconst e = identity<Array<Todo>>([])",
+        "struct Todo { id: string }\nfn identity<T>(x: T): T { x }\nconst e = identity<Array<Todo>>([])",
     );
     assert!(
         result.contains("const e = identity<Array<Todo>>([]);"),
@@ -1463,7 +1461,7 @@ fn nested_fn_with_bare_await_emits_async() {
 #[test]
 fn await_before_member_access_is_parenthesized() {
     let result = emit_with_types(
-        "type R = Ok(number) | Err(string)\n\
+        "enum R { Ok(number), Err(string) }\n\
          fn f(): Promise<number> { match getResult() |> await { Ok(v) -> v, Err(_) -> 0 } }",
     );
     assert!(
@@ -1507,7 +1505,7 @@ fn match_arm_block_iife_returns_last_expr() {
 #[test]
 fn match_with_awaited_subject_keeps_await_in_enclosing_function() {
     let result = emit_with_types(
-        "type R = Ok(number) | Err(string)\n\
+        "enum R { Ok(number), Err(string) }\n\
          fn f(): Promise<number> { match fetchResult() |> await { Ok(value) -> value, Err(message) -> 0 } }",
     );
     assert!(
@@ -1519,7 +1517,7 @@ fn match_with_awaited_subject_keeps_await_in_enclosing_function() {
 #[test]
 fn synchronous_tail_match_needs_no_function_frame() {
     let result = emit_with_types(
-        "type R = Ok(number) | Err(string)\n\
+        "enum R { Ok(number), Err(string) }\n\
          fn f(): number { match getResult() { Ok(value) -> value, Err(message) -> 0 } }",
     );
     assert!(
@@ -1761,7 +1759,7 @@ export fn eager(load: () -> Option<string>, fallback: () -> string): string {
 export fn piped(load: () -> Option<string>, fallback: () -> string): string {
     load() |> Option.unwrapOr(fallback())
 }
-type Fallback = { value: string }
+struct Fallback { value: string }
 export fn member(load: () -> Option<string>, fallback: Fallback): string {
     Option.unwrapOr(load(), fallback.value)
 }
@@ -1818,7 +1816,7 @@ console.log("ok");
 #[test]
 fn unwrap_or_compact_strict_inference_and_falsey_values() {
     let source = r#"
-type Item = { name: string }
+struct Item { name: string }
 export fn item(value: Option<Item>, fallback: Item): Item {
     Option.unwrapOr(value, fallback)
 }
@@ -1837,7 +1835,9 @@ export const conditionalSome = Option.unwrapOr(if true { Some(1) } else { Some(2
 export fn wrapped(load: () -> number): number { Option.unwrapOr(Some(load()), 0) }
 "#;
     assert_eq!(
-        run_projection_checked(source, r#"
+        run_projection_checked(
+            source,
+            r#"
 const fallback = { name: "fallback" };
 if (item(undefined, fallback) !== fallback) throw Error("identity");
 const values = [1, 2];
@@ -1849,7 +1849,8 @@ let wrappedCalls = 0;
 if (conditionalSome !== 1 || wrapped(() => { wrappedCalls++; return 3; }) !== 3 ||
     wrappedCalls !== 1) throw Error("non-coalesced expressions");
 console.log("ok");
-"#),
+"#
+        ),
         "ok\n"
     );
 }
@@ -2062,7 +2063,7 @@ fn type_directed_array_filter() {
 fn union_variant_dot_access() {
     let result = emit(
         r#"
-type Filter = | All | Active | Completed
+enum Filter { All, Active, Completed }
 const _f = Filter.All
 "#,
     );
@@ -2082,8 +2083,8 @@ fn union_variant_dot_access_non_union_passthrough() {
 fn non_unit_variant_as_function() {
     let result = emit(
         r#"
-type SaveError = | Validation { errors: Array<string> }
-    | Api { message: string }
+enum SaveError { Validation { errors: Array<string> },
+    Api { message: string } }
 
 const _f = Validation
 "#,
@@ -2098,7 +2099,7 @@ const _f = Validation
 fn unit_variant_unchanged_as_value() {
     let result = emit(
         r#"
-type Filter = | All | Active | Completed
+enum Filter { All, Active, Completed }
 const _f = All
 "#,
     );
@@ -2116,14 +2117,16 @@ const _f = All
 fn qualified_non_unit_variant_as_function() {
     let result = emit(
         r#"
-type SaveError = | Validation { errors: Array<string> }
-    | Api { message: string }
+enum SaveError { Validation { errors: Array<string> },
+    Api { message: string } }
 
 const _f = SaveError.Validation
 "#,
     );
     assert!(
-        result.contains(r#"(errors) => ({ __tag: "Validation" as const, errors })"#),
+        result.contains(
+            r#"(arg0: Array<string>): SaveError => ({ __tag: "Validation", errors: arg0 })"#
+        ),
         "got: {result}"
     );
 }
@@ -2132,8 +2135,8 @@ const _f = SaveError.Validation
 fn variant_construct_with_args_unchanged() {
     let result = emit(
         r#"
-type MyError = | Validation { message: string }
-    | NotFound
+enum MyError { Validation { message: string },
+    NotFound }
 
 const _e = Validation(message: "bad")
 "#,
@@ -2148,8 +2151,8 @@ const _e = Validation(message: "bad")
 fn multi_field_variant_as_function() {
     let result = emit(
         r#"
-type Shape = | Circle { radius: number }
-    | Rect { width: number, height: number }
+enum Shape { Circle { radius: number },
+    Rect { width: number, height: number } }
 
 const _f = Rect
 "#,
@@ -2180,7 +2183,6 @@ fn tuple_return_type() {
     let result = emit("fn f(a: number): (number, string) { (a, \"x\") }");
     assert!(result.contains("readonly [number, string]"));
 }
-
 
 // ── Pipe: tap ───────────────────────────────────────────────
 
@@ -2453,7 +2455,10 @@ fn handle(s: Status): number {
         result.contains(r#"case "ok""#),
         "expected string check, got: {result}"
     );
-    assert!(result.contains("default: return 0;"), "expected fallback, got: {result}");
+    assert!(
+        result.contains("default: return 0;"),
+        "expected fallback, got: {result}"
+    );
 }
 
 #[test]
@@ -2592,7 +2597,10 @@ fn f(): Result<number, Array<string>> {
         result.contains("$errors"),
         "expected error accumulator, got: {result}"
     );
-    assert!(!result.contains("return (() => {"), "unexpected collect frame: {result}");
+    assert!(
+        !result.contains("return (() => {"),
+        "unexpected collect frame: {result}"
+    );
     assert!(
         result.contains("ok: true as const"),
         "expected ok result, got: {result}"
@@ -2764,7 +2772,7 @@ fn parse_without_await_keeps_sync_iife() {
 #[test]
 fn parse_validates_the_type_an_alias_resolves_to() {
     let result = emit_with_types(
-        "typealias Id = string\nfn f(raw: unknown): Result<Id, Error> { parse<Id>(raw) }",
+        "type Id = string\nfn f(raw: unknown): Result<Id, Error> { parse<Id>(raw) }",
     );
     assert!(
         result.contains("typeof __v !== \"string\""),
@@ -2779,7 +2787,7 @@ fn parse_validates_the_type_an_alias_resolves_to() {
 #[test]
 fn parse_in_a_pipe_validates_the_type_an_alias_resolves_to() {
     let result = emit_with_types(
-        "typealias Id = string\nfn f(raw: unknown): Result<Id, Error> { raw |> parse<Id> }",
+        "type Id = string\nfn f(raw: unknown): Result<Id, Error> { raw |> parse<Id> }",
     );
     assert!(
         result.contains("typeof __v !== \"string\""),
@@ -2790,7 +2798,7 @@ fn parse_in_a_pipe_validates_the_type_an_alias_resolves_to() {
 #[test]
 fn parse_validates_a_tuple_as_an_array_of_a_fixed_length() {
     let result = emit_with_types(
-        "typealias Pair = (number, number)\n\
+        "type Pair = (number, number)\n\
          fn f(raw: unknown): Result<Pair, Error> { parse<Pair>(raw) }",
     );
     assert!(
@@ -2813,7 +2821,7 @@ fn parse_validates_a_tuple_as_an_array_of_a_fixed_length() {
 
 #[test]
 fn parse_and_mock_agree_on_an_alias() {
-    let source = "typealias Id = string\n\
+    let source = "type Id = string\n\
                   fn f(raw: unknown): Result<Id, Error> { parse<Id>(raw) }\n\
                   fn g(): Id { mock<Id>() }";
     let result = emit_with_types(source);
@@ -3087,7 +3095,7 @@ fn mock_record_type() {
 #[test]
 fn mock_named_record() {
     let result = emit(
-        "type User = { name: string, age: number }
+        "struct User { name: string, age: number }
 const u = mock<User>",
     );
     assert!(
@@ -3103,7 +3111,7 @@ const u = mock<User>",
 #[test]
 fn mock_with_override() {
     let result = emit(
-        "type User = { name: string, age: number }
+        "struct User { name: string, age: number }
 const u = mock<User>(name: \"Alice\")",
     );
     assert!(
@@ -3128,7 +3136,7 @@ fn mock_array_type() {
 #[test]
 fn mock_union_type() {
     let result = emit(
-        "type Status = | Active | Inactive
+        "enum Status { Active, Inactive }
 const s = mock<Status>",
     );
     assert!(
@@ -3143,7 +3151,7 @@ const s = mock<Status>",
 fn typeof_function_alias() {
     let result = emit(
         "fn greet(name: string): string { `Hello, ${name}!` }
-typealias Greeter = typeof greet",
+type Greeter = typeof greet",
     );
     assert!(
         result.contains("type Greeter = typeof greet;"),
@@ -3154,9 +3162,9 @@ typealias Greeter = typeof greet",
 #[test]
 fn typeof_const_alias() {
     let result = emit(
-        "type Config = { baseUrl: string }
+        "struct Config { baseUrl: string }
 const config = Config(baseUrl: \"https://api.com\")
-typealias MyConfig = typeof config",
+type MyConfig = typeof config",
     );
     assert!(
         result.contains("type MyConfig = typeof config;"),
@@ -3169,9 +3177,9 @@ typealias MyConfig = typeof config",
 #[test]
 fn intersection_two_types() {
     let result = emit(
-        "type A = { x: number }
-type B = { y: string }
-typealias C = A & B",
+        "struct A { x: number }
+struct B { y: string }
+type C = A & B",
     );
     assert!(
         result.contains("type C = A & B;"),
@@ -3182,9 +3190,9 @@ typealias C = A & B",
 #[test]
 fn intersection_three_types() {
     let result = emit(
-        "type A = { x: number }
-type B = { y: string }
-typealias D = A & B & { z: boolean }",
+        "struct A { x: number }
+struct B { y: string }
+type D = A & B & { z: boolean }",
     );
     assert!(
         result.contains("A & B & { z: boolean }"),
@@ -3195,9 +3203,9 @@ typealias D = A & B & { z: boolean }",
 #[test]
 fn intersection_after_generic_type() {
     let result = emit(
-        "type A = { x: number }
-type B = { y: string }
-typealias C = Array<A> & B",
+        "struct A { x: number }
+struct B { y: string }
+type C = Array<A> & B",
     );
     assert!(
         result.contains("type C = Array<A> & B;"),
@@ -3208,8 +3216,8 @@ typealias C = Array<A> & B",
 #[test]
 fn record_spread_emits_intersection() {
     let result = emit(
-        "type A = { x: number }
-type B = {
+        "struct A { x: number }
+struct B {
     ...A,
     y: string,
 }",
@@ -3222,7 +3230,7 @@ type B = {
 
 #[test]
 fn string_literal_type_arg() {
-    let result = emit("typealias A = Array<\"div\">");
+    let result = emit("type A = Array<\"div\">");
     assert!(
         result.contains("type A = Array<\"div\">;"),
         "should emit string literal type arg, got: {result}"
@@ -3232,7 +3240,7 @@ fn string_literal_type_arg() {
 #[test]
 fn jsx_spread_prop() {
     let result = emit(
-        "type Props = { x: number }
+        "struct Props { x: number }
 fn _test(props: Props): JSX.Element {
     <div {...props} />
 }",
@@ -3249,9 +3257,9 @@ fn _test(props: Props): JSX.Element {
 fn for_block_bare_pipe_uses_mangled_name() {
     let result = emit(
         r#"
-type Icon = | Grid | Columns
+enum Icon { Grid, Columns }
 
-for Icon {
+impl Icon {
     fn toChar(self): string {
         match self { Grid -> "G", Columns -> "C" }
     }
@@ -3274,9 +3282,9 @@ const _x = Grid |> toChar
 fn for_block_bare_identifier_uses_mangled_name() {
     let result = emit(
         r#"
-type Icon = | Grid | Columns
+enum Icon { Grid, Columns }
 
-for Icon {
+impl Icon {
     fn toChar(self): string {
         match self { Grid -> "G", Columns -> "C" }
     }
@@ -3300,7 +3308,7 @@ fn user_union_named_ok_does_not_inherit_result_dispatch() {
     // — because the subject's type is not `Result`.
     let result = emit_typed(
         r#"
-type Bag = | Ok(number) | Missing
+enum Bag { Ok(number), Missing }
 
 export fn describe(b: Bag): string {
     match b {
@@ -3345,8 +3353,8 @@ fn user_record_tag_field_does_not_collide_with_union_discriminator() {
     // the compiler's emitted union shape.
     let result = emit_typed(
         r#"
-type Button = { tag: string, label: string }
-type Route = | Home | Profile { id: string }
+struct Button { tag: string, label: string }
+enum Route { Home, Profile { id: string } }
 
 const btn = Button(tag: "nav-button", label: "Home")
 const r = Home
@@ -3425,7 +3433,7 @@ export fn wrap(): Result<number, Error> {
 fn brace_construct_emits_object_literal() {
     let output = emit_typed(
         r#"
-type User = { id: string, name: string }
+struct User { id: string, name: string }
 const u = User { id: "1", name: "Ryan" }
 "#,
     );
@@ -3440,7 +3448,7 @@ const u = User { id: "1", name: "Ryan" }
 fn brace_construct_with_spread_emits_object_spread() {
     let output = emit_typed(
         r#"
-type User = { id: string, name: string }
+struct User { id: string, name: string }
 const base = User { id: "1", name: "Ryan" }
 const updated = User { name: "Sky", ..base }
 "#,
@@ -3455,14 +3463,14 @@ const updated = User { name: "Sky", ..base }
 fn brace_construct_with_punning_emits_inferred_field() {
     let output = emit_typed(
         r#"
-type User = { id: string, name: string }
+struct User { id: string, name: string }
 const id = "1"
 const name = "Ryan"
 const u = User { id, name }
 "#,
     );
     assert!(
-        output.contains("const u = { id, name }") ,
+        output.contains("const u = { id, name }"),
         "expected shorthand record fields, got:\n{output}"
     );
 }
@@ -3623,7 +3631,7 @@ const captures = match RegExp.compile("(\\d+)", "") {
 fn a_parameter_shadows_a_unit_variant() {
     let result = emit_typed(
         r#"
-type Color = Red | Green
+enum Color { Red, Green }
 export fn f(Red: number): number { Red + 1 }
 "#,
     );
@@ -3641,7 +3649,7 @@ export fn f(Red: number): number { Red + 1 }
 fn a_unit_variant_the_checker_resolved_still_emits_its_tag() {
     let result = emit_typed(
         r#"
-type Color = Red | Green
+enum Color { Red, Green }
 export fn f(): Color { Red }
 "#,
     );
@@ -3655,7 +3663,7 @@ export fn f(): Color { Red }
 fn a_parameter_shadows_a_variant_constructor() {
     let result = emit_typed(
         r#"
-type Route = | Home | Profile(string)
+enum Route { Home, Profile(string) }
 export fn f(Profile: number): number { Profile + 1 }
 "#,
     );
@@ -3673,7 +3681,7 @@ export fn f(Profile: number): number { Profile + 1 }
 fn a_variant_constructor_the_checker_resolved_still_emits_its_function() {
     let result = emit_typed(
         r#"
-type Route = | Home | Profile(string)
+enum Route { Home, Profile(string) }
 export fn f(): (a: string) -> Route { Profile }
 "#,
     );
@@ -3687,8 +3695,8 @@ export fn f(): (a: string) -> Route { Profile }
 fn a_parameter_shadows_a_for_block_function() {
     let result = emit_typed(
         r#"
-type Entry = { n: number }
-for Entry { export fn double(self): number { self.n * 2 } }
+struct Entry { n: number }
+impl Entry { export fn double(self): number { self.n * 2 } }
 export fn g(double: (a: number) -> number): number { double(4) }
 "#,
     );
@@ -3706,8 +3714,8 @@ export fn g(double: (a: number) -> number): number { double(4) }
 fn a_parameter_shadows_a_for_block_function_in_a_pipe() {
     let result = emit_typed(
         r#"
-type Entry = { n: number }
-for Entry { export fn double(self): number { self.n * 2 } }
+struct Entry { n: number }
+impl Entry { export fn double(self): number { self.n * 2 } }
 export fn g(double: (a: number) -> number): number { 4 |> double() }
 "#,
     );
@@ -3725,8 +3733,8 @@ export fn g(double: (a: number) -> number): number { 4 |> double() }
 fn a_for_block_function_the_checker_resolved_still_uses_its_mangled_name() {
     let result = emit_typed(
         r#"
-type Entry = { n: number }
-for Entry { export fn double(self): number { self.n * 2 } }
+struct Entry { n: number }
+impl Entry { export fn double(self): number { self.n * 2 } }
 export fn g(e: Entry): number { e |> double() }
 "#,
     );
@@ -3752,7 +3760,7 @@ fn a_for_block_on_a_stdlib_type_does_not_answer_for_a_stdlib_member() {
     // #1525, and this test does not fix the emission.
     let result = emit_typed(
         r#"
-for Array<number> { export fn sum(self): number { 1 } }
+impl Array<number> { export fn sum(self): number { 1 } }
 export fn f(): number { Array.sum }
 "#,
     );
@@ -3769,12 +3777,12 @@ fn two_for_blocks_sharing_a_method_name_each_get_their_own() {
     // registration under the bare name, so every call emitted `A__show`.
     let result = emit_typed(
         r#"
-type A = { n: number }
-type B = { s: string }
-for A { export fn show(self): string { "a" } }
-for B { export fn show(self): string { "b" } }
-export fn ga(x: A): string { show(x) }
-export fn gb(x: B): string { show(x) }
+struct A { n: number }
+struct B { s: string }
+impl A { export fn show(self): string { "a" } }
+impl B { export fn show(self): string { "b" } }
+export fn ga(x: A): string { A.show(x) }
+export fn gb(x: B): string { B.show(x) }
 export fn pa(x: A): string { x |> show() }
 export fn pb(x: B): string { x |> show() }
 "#,
@@ -3796,8 +3804,8 @@ export fn pb(x: B): string { x |> show() }
 fn a_parameter_shadows_a_for_block_function_that_takes_no_self() {
     let result = emit_typed(
         r#"
-type Entry = { n: number }
-for Entry { export fn make(n: number): Entry { Entry { n: n } } }
+struct Entry { n: number }
+impl Entry { export fn make(n: number): Entry { Entry { n: n } } }
 export fn g(make: (a: number) -> number): number { make(4) }
 "#,
     );
@@ -3815,9 +3823,9 @@ export fn g(make: (a: number) -> number): number { make(4) }
 fn a_for_block_function_that_takes_no_self_still_uses_its_mangled_name() {
     let result = emit_typed(
         r#"
-type Entry = { n: number }
-for Entry { export fn make(n: number): Entry { Entry { n: n } } }
-export fn g(): Entry { make(4) }
+struct Entry { n: number }
+impl Entry { export fn make(n: number): Entry { Entry { n: n } } }
+export fn g(): Entry { Entry.make(4) }
 "#,
     );
     assert!(
@@ -3834,7 +3842,7 @@ fn a_template_interpolation_does_not_retype_an_earlier_variant() {
     // guard, reading that type, refused to emit the variant. See #1530.
     let result = emit_typed(
         r#"
-type Color = Red | Green
+enum Color { Red, Green }
 export fn f(): Color { Red }
 export fn name(s: string): string { `hi ${s}` }
 "#,
@@ -3893,7 +3901,7 @@ fn a_for_block_on_a_foreign_npm_type_keeps_its_mangled_name() {
         r#"
 import trusted { Router } from "router"
 
-for Router {
+impl Router {
     export fn describe(self): string { "a router" }
 }
 
@@ -3914,7 +3922,7 @@ fn a_parameter_shadows_a_for_block_function_on_a_foreign_npm_type() {
         r#"
 import trusted { Router } from "router"
 
-for Router {
+impl Router {
     export fn describe(self): string { "a router" }
 }
 
@@ -3940,7 +3948,7 @@ fn receiver_style_emits_the_field_the_checker_resolved() {
     // the receiver's type name and emit `(x.getMonth() + 1)` against a record
     // with no such method.
     let result = emit_typed(
-        "type Date = { month: () -> number }\n\
+        "struct Date { month: () -> number }\n\
          export fn f(x: Date): number { x.month() }",
     );
     assert!(
@@ -4044,7 +4052,7 @@ fn unwrap_chain_awaits_a_parenthesised_async_collect_block() {
 fn piped_await_unwrap_returns_each_error_from_the_async_function() {
     let result = emit_typed(
         r#"
-type Post = { id: number, title: string }
+struct Post { id: number, title: string }
 
 export async fn fetchPost(url: string): Result<Post, Error> {
     Http.get(url) |> Promise.await? |> Http.json |> Promise.await? |> parse<Post>
@@ -4158,9 +4166,14 @@ export async fn wrap(input: Promise<number>): Result<number, Error> {
     let dir = tempfile::tempdir().unwrap();
     let package = dir.path().join("node_modules/untrusted-pkg");
     std::fs::create_dir_all(&package).unwrap();
-    std::fs::write(package.join("package.json"),
-        r#"{"type":"module","exports":"./index.ts"}"#).unwrap();
-    std::fs::write(package.join("index.ts"), r#"
+    std::fs::write(
+        package.join("package.json"),
+        r#"{"type":"module","exports":"./index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        package.join("index.ts"),
+        r#"
 export let calls = 0;
 export function someFn(value: number): number {
     calls += 1;
@@ -4168,9 +4181,13 @@ export function someFn(value: number): number {
     if (value < 0) throw Error('target failure');
     return value + 1;
 }
-"#).unwrap();
+"#,
+    )
+    .unwrap();
     std::fs::write(dir.path().join("generated.ts"), result).unwrap();
-    std::fs::write(dir.path().join("driver.ts"), r#"
+    std::fs::write(
+        dir.path().join("driver.ts"),
+        r#"
 import assert from 'node:assert/strict';
 import { wrap } from './generated.ts';
 import { calls } from 'untrusted-pkg';
@@ -4181,9 +4198,18 @@ assert.equal(failed.error.message, 'target failure');
 const reason = Error('input failure');
 await assert.rejects(wrap(Promise.reject(reason)), error => error === reason);
 assert.equal(calls, 2);
-"#).unwrap();
-    let run = std::process::Command::new("bun").arg(dir.path().join("driver.ts")).output().unwrap();
-    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+"#,
+    )
+    .unwrap();
+    let run = std::process::Command::new("bun")
+        .arg(dir.path().join("driver.ts"))
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
 }
 
 // ── Codegen reports what it cannot emit (#1493) ────────────────
@@ -4271,7 +4297,7 @@ fn three_expressions_codegen_cannot_emit_report_three_diagnostics() {
 #[test]
 fn a_scrutinee_codegen_emits_twice_reports_one_diagnostic() {
     let output = emit_with_diagnostics(
-        "type Color = Red | Green\n\
+        "enum Color { Red, Green }\n\
          export fn pick(): string {\n\
            match bogusScrutinee(1) {\n\
              Red -> \"r\",\n\
@@ -4335,8 +4361,8 @@ fn emit_projection_checked(input: &str) -> String {
 #[test]
 fn pipe_projections_evaluate_input_once_before_ordered_arguments() {
     let source = r#"
-type Profile = { name: string }
-type User = { profile: Profile, email: string }
+struct Profile { name: string }
+struct User { profile: Profile, email: string }
 fn input(): User {
     Console.log("input")
     User { profile: Profile { name: "Ada" }, email: "a@b" }
@@ -4372,7 +4398,7 @@ Console.log(direct)
 #[test]
 fn pipe_projections_preserve_stage_and_closure_scopes() {
     let source = r#"
-type User = { name: string, email: string }
+struct User { name: string, email: string }
 const user = User { name: "Ada", email: "a@b" }
 const other = User { name: "Other", email: "other@b" }
 fn join(a: string, b: string): string { a + b }
@@ -4413,7 +4439,7 @@ Console.log(match user { _ -> "wildcard" })
 #[test]
 fn pipe_projections_keep_async_and_fallible_arguments_in_scope() {
     let source = r#"
-type User = { name: string }
+struct User { name: string }
 fn input(): User {
     Console.log("input")
     User { name: "Ada" }
@@ -4484,7 +4510,7 @@ fn run_projection_checked(source: &str, driver: &str) -> String {
 #[test]
 fn pipe_projections_preserve_promise_identity_after_await() {
     let source = r#"
-type User = { name: string }
+struct User { name: string }
 export async fn fromInput(load: () -> Promise<User>, operation: (string) -> Promise<string>, inspect: (Promise<string>) -> boolean): boolean {
     const pending: Promise<string> = (load() |> await) |> operation(_.name)
     inspect(pending)
@@ -4522,8 +4548,8 @@ console.log(input, argument);
 #[test]
 fn pipe_projections_keep_nested_awaits_and_concurrent_calls_in_scope() {
     let source = r#"
-type User = { name: string }
-type Options = { suffix: string }
+struct User { name: string }
+struct Options { suffix: string }
 fn send(options: Options, name: string): string { `${name}${options.suffix}` }
 fn sendThree(prefix: string, options: Options, name: string): string { `${prefix}${name}${options.suffix}` }
 export async fn render(user: User, suffix: () -> Promise<string>): string {
@@ -4548,7 +4574,7 @@ console.log(JSON.stringify(await Promise.all(users.map(renderer))));
 #[test]
 fn pipe_projections_resolve_whole_input_in_grouped_calls() {
     let source = r#"
-type User = { name: string }
+struct User { name: string }
 const user = User { name: "Ada" }
 fn whole(value: User, name: string): string { `${value.name}:${name}` }
 const result: string = user |> (((whole(_, _.name))))
@@ -4560,7 +4586,7 @@ Console.log(result)
 #[test]
 fn pipe_projection_defaults_keep_reentrant_bindings_local() {
     let source = r#"
-type User = { name: string }
+struct User { name: string }
 fn describe(value: User, middle: string, name: string): string { `${value.name}${middle}${name}` }
 export fn reentrant(value: User, tick: () -> string, result: string = value |> describe(_, tick(), _.name)): string {
     result

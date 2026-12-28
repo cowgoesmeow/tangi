@@ -20,9 +20,9 @@ fn assert_record_rejected(source: &str, expected: &str) {
 #[test]
 fn nested_record_updates_contextualize_destructured_fields() {
     let source = r#"
-type Row = { name: string, points: number }
-type Rule = { label: string, score: (Row) -> number }
-type Board = { rule: Rule, enabled: boolean }
+struct Row { name: string, points: number }
+struct Rule { label: string, score: (Row) -> number }
+struct Board { rule: Rule, enabled: boolean }
 export fn run(): number {
     const rule = Rule { label: "score", score: ({ points }) => points }
     const board = Board { rule, enabled: true }
@@ -39,7 +39,7 @@ export fn run(): number {
     );
     assert_eq!(result.trim(), "8");
     let structural = source
-        .replace("type Row =", "typealias Row =")
+        .replace("struct Row {", "type Row = {")
         .replace("Row { name:", "{ name:");
     let dir = fixture(&[("main.fl", &structural)]);
     compile(dir.path(), "main.fl");
@@ -53,7 +53,7 @@ export fn run(): number {
         "field `missing` does not exist",
     );
     assert_record_rejected(
-        "type Row = { name: string, points: number }\nexport fn bad() { Row { ..{ name: \"Ada\" } } }",
+        "struct Row { name: string, points: number }\nexport fn bad() { Row { ..{ name: \"Ada\" } } }",
         "missing required field `points`",
     );
 }
@@ -77,18 +77,18 @@ fn correctness_settable_inherited_defaults_and_required_keys() {
         (
             "dep.fl",
             r#"
-export type ImportedBase = { required: Settable<string>, optional: Settable<string> = Unchanged }
-export type ImportedUpdate = { ...ImportedBase, id: number }
+export struct ImportedBase { required: Settable<string>, optional: Settable<string> = Unchanged }
+export struct ImportedUpdate { ...ImportedBase, id: number }
 "#,
         ),
         (
             "main.fl",
             r#"
 import { ImportedUpdate } from "./dep"
-type Base = { required: Settable<string>, optional: Settable<string> = Unchanged }
-type Middle = { ...Base, middle: number }
-export type Update = { ...Middle, id: number }
-typealias Alias = Update
+struct Base { required: Settable<string>, optional: Settable<string> = Unchanged }
+struct Middle { ...Base, middle: number }
+export struct Update { ...Middle, id: number }
+type Alias = Update
 export fn local(): Update {
     Update { optional: Unchanged, required: Unchanged, middle: 2, id: 1 }
 }
@@ -128,12 +128,12 @@ console.log('ok');
 #[test]
 fn correctness_settable_required_keys_survive_nested_generic_inference() {
     let mut source = String::from(
-        "export type Slot<T> = { seed: T, value: Settable<T>, optional: Settable<T> = Unchanged }\n\
-         export type Envelope<T> = { slot: Slot<T>, history: Array<Slot<T>> }\n\
+        "export struct Slot<T> { seed: T, value: Settable<T>, optional: Settable<T> = Unchanged }\n\
+         export struct Envelope<T> { slot: Slot<T>, history: Array<Slot<T>> }\n\
          fn identity<T>(value: T): T { value }\n",
     );
     source.push_str(
-        "export type RequiredUpdate = { name: Settable<string> }\n\
+        "export struct RequiredUpdate { name: Settable<string> }\n\
          export fn required(): RequiredUpdate { RequiredUpdate { name: Unchanged } }\n\
          export fn cleared(): RequiredUpdate { RequiredUpdate { name: Clear } }\n\
          export fn valued(): RequiredUpdate { RequiredUpdate { name: Value(\"set\") } }\n",
@@ -212,8 +212,8 @@ fn correctness_settable_required_keys_survive_nested_generic_inference() {
 #[test]
 fn correctness_generic_records_infer_nested_fields_and_preserve_defaults() {
     let source = r#"
-export type Box<T> = { value: T, extra: number = 3 }
-type Pair<T> = { first: T, second: T }
+export struct Box<T> { value: T, extra: number = 3 }
+struct Pair<T> { first: T, second: T }
 export fn box(): Box<number> { Box { value: 42 } }
 export fn nested(): Box<Array<number>> { Box { value: [1, 2, 3] } }
 export fn spread(): Box<number> {
@@ -295,7 +295,7 @@ fn correctness_record_constraints_ignore_missing_evidence_in_every_field_order()
     for order in FIELD_ORDERS {
         let fields = ordered_fields(["items: []", "first: 1", "second: 2"], order);
         let source = format!(
-            "type Group<T> = {{ items: Array<T>, first: T, second: T }}\n\
+            "struct Group<T> {{ items: Array<T>, first: T, second: T }}\n\
              export fn run(): number {{ const p = Group {{ {fields} }}\np.first + p.second }}"
         );
         let dir = fixture(&[("main.fl", &source)]);
@@ -310,7 +310,7 @@ fn correctness_record_constraints_ignore_missing_evidence_in_every_field_order()
         );
         let fields = ordered_fields(["first: [[]]", "second: [[1]]", "third: [[2]]"], order);
         let source = format!(
-            "type Triple<T> = {{ first: T, second: T, third: T }}\n\
+            "struct Triple<T> {{ first: T, second: T, third: T }}\n\
              export fn run(): Array<Array<number>> {{ const p = Triple {{ {fields} }}\np.second }}"
         );
         let dir = fixture(&[("main.fl", &source)]);
@@ -331,7 +331,7 @@ fn correctness_record_constraints_ignore_missing_evidence_in_every_field_order()
             let fields = ordered_fields(fields, order);
             assert_record_rejected(
                 &format!(
-                    "type Group<T> = {{ items: Array<T>, first: T, second: T }}\n\
+                    "struct Group<T> {{ items: Array<T>, first: T, second: T }}\n\
                  export fn run(): number {{ const p = Group {{ {fields} }}\n0 }}"
                 ),
                 "field `",
@@ -345,7 +345,7 @@ fn correctness_record_constraints_ignore_missing_evidence_in_every_field_order()
         );
         assert_record_rejected(
             &format!(
-                "type Triple<T> = {{ first: T, second: T, third: T }}\n\
+                "struct Triple<T> {{ first: T, second: T, third: T }}\n\
              export fn run(): number {{ const p = Triple {{ {fields} }}\n0 }}"
             ),
             "field `",
@@ -364,7 +364,7 @@ fn correctness_record_constraints_preserve_rigid_caller_generics_and_spreads() {
             let fields = ordered_fields(fields, order);
             assert_record_rejected(
                 &format!(
-                    "type Group<T> = {{ items: Array<T>, first: T, second: T }}\n\
+                    "struct Group<T> {{ items: Array<T>, first: T, second: T }}\n\
                  export fn bad<U, V>(x: U, y: V): number {{ const p = Group {{ {fields} }}\n0 }}"
                 ),
                 "field `",
@@ -375,7 +375,7 @@ fn correctness_record_constraints_preserve_rigid_caller_generics_and_spreads() {
         assert_record_rejected(
             &format!(
                 r#"
-type Pair<T> = {{ first: T, second: T }}
+struct Pair<T> {{ first: T, second: T }}
 export fn bad<U>(x: U): number {{
     const original = Pair {{ first: x, second: x }}
     const p = Pair {{ {replacement}, ..original }}
@@ -390,7 +390,7 @@ export fn bad<U>(x: U): number {{
         assert_record_rejected(
             &format!(
                 r#"
-type Group<T> = {{ items: Array<T>, first: T, second: T }}
+struct Group<T> {{ items: Array<T>, first: T, second: T }}
 export fn bad(): number {{
     const missing = {{ items: [] }}
     const p = Group {{ {explicit}, ..missing }}
@@ -402,7 +402,7 @@ export fn bad(): number {{
         );
     }
     let source = r#"
-export type Group<T> = { items: Array<T>, first: T, second: T }
+export struct Group<T> { items: Array<T>, first: T, second: T }
 export fn copy<U>(x: U): Group<U> {
     const original = Group { items: [], first: x, second: x }
     Group { second: x, ..original }
@@ -430,10 +430,12 @@ console.log(JSON.stringify([a.first, a.second, b.first, b.second]));
 fn correctness_inferred_record_expansion_has_a_structural_budget() {
     fn program(levels: usize, branching: bool) -> String {
         let mut source = if branching {
-            "type Nest<T> = { first: T, second: T }\nexport fn run(): number {\nconst n0 = 1\n"
+            // Applied structs store one argument per parameter, regardless of
+            // how many fields reference it. Two arguments really branch.
+            "struct Nest<T, U> { first: T, second: U }\nexport fn run(): number {\nconst n0 = 1\n"
                 .to_owned()
         } else {
-            "type Nest<T> = { first: T }\nexport fn run(): number {\nconst n0 = 1\n".to_owned()
+            "struct Nest<T> { first: T }\nexport fn run(): number {\nconst n0 = 1\n".to_owned()
         };
         for level in 1..=levels {
             let previous = level - 1;
@@ -452,6 +454,9 @@ fn correctness_inferred_record_expansion_has_a_structural_budget() {
     let small = program(5, true);
     let dir = fixture(&[("main.fl", &small)]);
     compile(dir.path(), "main.fl");
+    let compact = program(14, true).replace("Nest<T, U> { first: T, second: U }", "Nest<T> { first: T, second: T }");
+    let dir = fixture(&[("main.fl", &compact)]);
+    compile(dir.path(), "main.fl");
     for (levels, branching) in [(14, true), (70, false)] {
         assert_record_rejected(&program(levels, branching), "structural complexity budget");
     }
@@ -461,17 +466,17 @@ fn correctness_inferred_record_expansion_has_a_structural_budget() {
 fn correctness_named_record_spreads_constrain_generic_and_concrete_fields() {
     for (definition, source, explicit) in [
         (
-            "type Head = { first: number }",
+            "struct Head { first: number }",
             "Head { first: 1 }",
             "second: \"wrong\"",
         ),
         (
-            "type Head = { second: number }",
+            "struct Head { second: number }",
             "Head { second: 1 }",
             "first: \"wrong\"",
         ),
         (
-            "type Head = { first: number }\ntypealias Alias = Head",
+            "struct Head { first: number }\ntype Alias = Head",
             "makeHead()",
             "second: \"wrong\"",
         ),
@@ -485,7 +490,7 @@ fn correctness_named_record_spreads_constrain_generic_and_concrete_fields() {
             &format!(
                 r#"
 {definition}
-type Pair<T> = {{ first: T, second: T }}
+struct Pair<T> {{ first: T, second: T }}
 {helper}
 export fn bad(): number {{
     const head = {source}
@@ -507,8 +512,8 @@ export fn bad(): number {{
         assert_record_rejected(
             &format!(
                 r#"
-type Head = {{ first: {field_type} }}
-type Pair = {{ first: {expected}, second: number }}
+struct Head {{ first: {field_type} }}
+struct Pair {{ first: {expected}, second: number }}
 export fn bad(x: {field_type}): number {{
     const head = Head {{ first: x }}
     const pair = Pair {{ second: 1, ..head }}
@@ -523,8 +528,8 @@ export fn bad(x: {field_type}): number {{
         assert_record_rejected(
             &format!(
                 r#"
-type Head = {{ first: {field_type} }}
-type Pair<T> = {{ first: T, second: T }}
+struct Head {{ first: {field_type} }}
+struct Pair<T> {{ first: T, second: T }}
 export fn bad(x: {field_type}): number {{
     const head = Head {{ first: x }}
     const pair = Pair {{ second: {value}, ..head }}
@@ -536,9 +541,9 @@ export fn bad(x: {field_type}): number {{
         );
     }
     let source = r#"
-type Head = { first: number }
-typealias Alias = Head
-type Pair<T> = { first: T, second: T }
+struct Head { first: number }
+type Alias = Head
+struct Pair<T> { first: T, second: T }
 fn head(): Alias { Head { first: 20 } }
 export fn run(): number {
     const original = head()
@@ -590,7 +595,7 @@ fn correctness_genuine_unknown_record_inputs_cannot_be_narrowed_by_other_fields(
         ] {
             assert_record_rejected(
                 &format!(
-                    "type Pair<T> = {{ first: T, second: T }}\n\
+                    "struct Pair<T> {{ first: T, second: T }}\n\
                  export fn bad(x: {parameter}): number {{ const pair = Pair {{ {fields} }}\n0 }}"
                 ),
                 "field `",
@@ -605,7 +610,7 @@ fn correctness_genuine_unknown_record_inputs_cannot_be_narrowed_by_other_fields(
         for fields in ["first: x, second: y", "second: y, first: x"] {
             assert_record_rejected(
                 &format!(
-                    "type Pair<T> = {{ first: T, second: T }}\n\
+                    "struct Pair<T> {{ first: T, second: T }}\n\
                  export fn bad<U>({parameters}): number {{ const pair = Pair {{ {fields} }}\n0 }}"
                 ),
                 "field `",
@@ -621,8 +626,8 @@ fn correctness_genuine_unknown_record_inputs_cannot_be_narrowed_by_other_fields(
     ] {
         assert_record_rejected(
             &format!(
-                "typealias Row = {{ values: Array<number> }}\n\
-             type Target = {{ value: {field} }}\n\
+                "type Row = {{ values: Array<number> }}\n\
+             struct Target {{ value: {field} }}\n\
              export fn bad(x: {parameter}): number {{ const target = Target {{ value: {value} }}\n0 }}"
             ),
             "field `",
@@ -633,8 +638,8 @@ fn correctness_genuine_unknown_record_inputs_cannot_be_narrowed_by_other_fields(
 #[test]
 fn correctness_literal_absence_is_safe_without_narrowing_unknown_contracts() {
     let source = r#"
-typealias Row = { values: Array<number> }
-export type Data = {
+type Row = { values: Array<number> }
+export struct Data {
     values: Array<Array<number>>,
     maybe: Option<number>,
     status: Result<number, string>,
@@ -642,7 +647,7 @@ export type Data = {
     row: Row,
     update: Settable<string> = Unchanged,
 }
-export type Pair<T> = { first: T, second: T }
+export struct Pair<T> { first: T, second: T }
 export fn run(): Data {
     Data {
         values: [[], [1]],
@@ -689,13 +694,13 @@ console.log(JSON.stringify([
 #[test]
 fn correctness_named_spreads_preserve_promise_arguments_and_runtime_identity() {
     let source = r#"
-export type Row = {
+export struct Row {
     value: Promise<number>,
     values: Array<Promise<string>>,
     nested: Promise<Array<number>>,
     callback: (number) -> Promise<number>,
 }
-typealias Alias = Row
+type Alias = Row
 export fn copy(row: Row): Row { Row { ..row } }
 export fn copyAlias(row: Alias): Row { Row { ..row } }
 "#;
@@ -724,8 +729,8 @@ Promise.all([direct.value, direct.values[0], direct.nested, direct.callback(5), 
 
     assert_record_rejected(
         r#"
-type Row = { value: Promise<number> }
-type Other = { value: Promise<string> }
+struct Row { value: Promise<number> }
+struct Other { value: Promise<string> }
 export fn bad(row: Other): number {
     const copy = Row { ..row }
     0
@@ -755,7 +760,7 @@ fn correctness_record_literal_validation_preserves_rigid_generic_identities() {
         ] {
             assert_record_rejected(
                 &format!(
-                    "type Pair<T> = {{ first: T, second: T }}\n\
+                    "struct Pair<T> {{ first: T, second: T }}\n\
                      export fn bad<U, V>({parameters}): number {{ const pair = Pair {{ {fields} }}\n0 }}"
                 ),
                 "field `",
@@ -763,7 +768,7 @@ fn correctness_record_literal_validation_preserves_rigid_generic_identities() {
         }
     }
     let source = r#"
-export type Pair<T> = { first: T, second: T }
+export struct Pair<T> { first: T, second: T }
 export fn arrays<U>(x: U): Pair<Array<U>> {
     Pair { first: [x, x], second: [x] }
 }
@@ -803,15 +808,15 @@ console.log(JSON.stringify([a.first, b.first, c.first, d.second, e.first]));
 #[test]
 fn correctness_outer_spread_aliases_preserve_nested_nominal_types() {
     let source = r#"
-export type Child = { value: number }
-export type Row = {
+export struct Child { value: number }
+export struct Row {
     child: Child,
     children: Array<Child>,
     pending: Promise<Child>,
 }
-typealias Alias = Row
-typealias Chain = Alias
-typealias Shape = {
+type Alias = Row
+type Chain = Alias
+type Shape = {
     child: Child,
     children: Array<Child>,
     pending: Promise<Child>,
@@ -841,11 +846,11 @@ Promise.all(copies.map(copy => copy.pending)).then(values => console.log(JSON.st
 
     assert_record_rejected(
         r#"
-type Child = { value: number }
-type OtherChild = { value: number }
-type Row = { child: Child }
-type OtherRow = { child: OtherChild }
-typealias Alias = OtherRow
+struct Child { value: number }
+struct OtherChild { value: number }
+struct Row { child: Child }
+struct OtherRow { child: OtherChild }
+type Alias = OtherRow
 export fn bad(row: Alias): number {
     const copy = Row { ..row }
     0
@@ -858,11 +863,11 @@ export fn bad(row: Alias): number {
 #[test]
 fn correctness_failed_array_inference_keeps_its_diagnostic_without_panicking() {
     for source in [
-        "type Row = { values: Array<number> }\n\
+        "struct Row { values: Array<number> }\n\
          const broken = (x) => Row { values: [x, [x], 0] }",
-        "type Row = { values: Array<Array<number>> }\n\
+        "struct Row { values: Array<Array<number>> }\n\
          const broken = (x) => Row { values: [[x, [x], 0], []] }",
-        "type Box<T> = { value: T }\n\
+        "struct Box<T> { value: T }\n\
          const broken = (x) => Box { value: ([x, [x], 0]) }",
     ] {
         assert_record_rejected(source, "infinite type");
@@ -947,7 +952,7 @@ fn correctness_absent_result_arms_do_not_constrain_generic_record_fields() {
         ] {
             assert_record_rejected(
                 &format!(
-                    "type Pair<T> = {{ first: {field}, second: T }}\n\
+                    "struct Pair<T> {{ first: {field}, second: T }}\n\
                  export fn bad(): Result<number, number> {{\n\
                  const pair = Pair {{ {fields} }}\nOk(0)\n}}"
                 ),
@@ -958,12 +963,12 @@ fn correctness_absent_result_arms_do_not_constrain_generic_record_fields() {
 }
 
 const NATIVE_VALIDATION_TYPES: &str = r#"
-export type Todo = { text: string }
-export type Validation = Valid { text: string } | Empty
+export struct Todo { text: string }
+export enum Validation { Valid { text: string }, Empty, }
 "#;
 const NATIVE_VALIDATOR: &str = r#"
 import { Validation } from "./types"
-export for string {
+export impl string {
     fn validate(self): Validation {
         match self { "" -> Empty, _ -> Valid(self) }
     }
@@ -1036,7 +1041,7 @@ console.log(JSON.stringify(todos));
 #[test]
 fn correctness_imported_native_alias_is_available_in_producer_signatures() {
     let dir = fixture(&[
-        ("types.fl", "export type Person = { name: string }\n"),
+        ("types.fl", "export struct Person { name: string }\n"),
         (
             "producer.fl",
             "import { Person as Contact } from \"./types\"\nexport fn identity(value: Contact): Contact { value }\n",
@@ -1065,7 +1070,7 @@ fn correctness_foreign_signature_wins_over_unrelated_transitive_type() {
         ),
         (
             "native.fl",
-            "export type Person<A, B> = { first: A, last: B }\nexport fn one(): number { 1 }\n",
+            "export struct Person<A, B> { first: A, last: B }\nexport fn one(): number { 1 }\n",
         ),
         (
             "producer.fl",
@@ -1128,7 +1133,7 @@ console.log(JSON.stringify([value.text, value === person]));
     let sdk = sdk.replace("text: string", "text: unknown");
     let consumer = r#"
 import { loadPerson } from "./producer"
-type Row = { text: string }
+struct Row { text: string }
 export fn make(): Row { Row { text: loadPerson().text } }
 "#;
     let dir = fixture(&[
@@ -1158,8 +1163,8 @@ export fn select(note: string, value: Result<number, string>, other: Result<numb
 "#;
     let main = r#"
 import { later, select } from "./worker"
-export type Reply<T> = Ready(T) | Missing
-export type Batch = { rows: Array<(Reply<number>, Reply<string>)> }
+export enum Reply<T> { Ready(T), Missing, }
+export struct Batch { rows: Array<(Reply<number>, Reply<string>)> }
 fn transform(make: () -> Reply<string>): Reply<string> { make() }
 export async fn load(): Batch {
     const n = 7 |> later |> await
@@ -1277,8 +1282,8 @@ export fn reversed<T, U, V>(value: T, second: (U) -> V, first: (T) -> U): V {
             "main.fl",
             r#"
 import { compose, reversed } from "./compose"
-type Profile = { name: string }
-type User = { profile: Profile }
+struct Profile { name: string }
+struct User { profile: Profile }
 export const direct = compose(second: (user) => user.profile.name, value: "Ada", first: (name) => User { profile: Profile { name } })
 export const piped = "Lin" |> compose(second: (user) => user.profile.name, first: (name) => User { profile: Profile { name } })
 export const reverse = "Sam" |> reversed(first: (name) => User { profile: Profile { name } }, second: (user) => user.profile.name)
@@ -1557,7 +1562,7 @@ fn async_match_temporaries_preserve_literal_results_and_callback_context() {
     let dir = fixture(&[(
         "main.fl",
         r#"
-export type Row = { points: number }
+export struct Row { points: number }
 export async fn choose(p: Promise<boolean>, a: Partial<Row>, b: Partial<Row>) {
     match (p |> await) { true -> a, false -> b }
 }

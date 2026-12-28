@@ -4,7 +4,7 @@
 // See #1498.
 import trusted { useState } from "react"
 
-type CardProps = {
+struct CardProps {
     title: string,
 }
 

@@ -13,8 +13,8 @@ use super::super::{
 };
 use super::control_flow::Destination;
 use super::generator::{
-    CaptureContext, CollectReadRestore, CollectScope, THROW_NOT_IMPLEMENTED,
-    THROW_UNREACHABLE, TypeScriptGenerator,
+    CaptureContext, CollectReadRestore, CollectScope, THROW_NOT_IMPLEMENTED, THROW_UNREACHABLE,
+    TypeScriptGenerator,
 };
 
 impl<'a> TypeScriptGenerator<'a> {
@@ -31,10 +31,14 @@ impl<'a> TypeScriptGenerator<'a> {
         match op {
             BinOp::Eq | BinOp::NotEq => {
                 use crate::checker::Type;
-                if matches!(left.ty.as_ref(), Type::Null) || matches!(right.ty.as_ref(), Type::Null) {
+                if matches!(left.ty.as_ref(), Type::Null) || matches!(right.ty.as_ref(), Type::Null)
+                {
                     return pretty::concat([
-                        pretty::str("(("), a, pretty::str(format!(") {} (", binop_str(op))),
-                        b, pretty::str("))"),
+                        pretty::str("(("),
+                        a,
+                        pretty::str(format!(") {} (", binop_str(op))),
+                        b,
+                        pretty::str("))"),
                     ]);
                 }
                 let primitive = match (left.ty.as_ref(), right.ty.as_ref()) {
@@ -46,9 +50,11 @@ impl<'a> TypeScriptGenerator<'a> {
                 if let Some(ty) = primitive {
                     // Widen one operand so strict TS accepts disjoint literals.
                     return pretty::concat([
-                        pretty::str("((("), a,
+                        pretty::str("((("),
+                        a,
                         pretty::str(format!(") as {ty}) {} (", binop_str(op))),
-                        b, pretty::str("))"),
+                        b,
+                        pretty::str("))"),
                     ]);
                 }
                 self.equality(op, a, b)
@@ -142,7 +148,9 @@ impl<'a> TypeScriptGenerator<'a> {
                 ..
             } => self.emit_construct(type_name, spread.as_deref(), args, expr.id),
 
-            ExprKind::Member { object, field } => self.emit_member(object, field, &expr.ty),
+            ExprKind::Member { object, field } => self
+                .emit_resolved_method(expr.id)
+                .unwrap_or_else(|| self.emit_member(object, field, &expr.ty)),
 
             ExprKind::Index { object, index } => {
                 let mut receiver = object.as_ref();
@@ -197,7 +205,11 @@ impl<'a> TypeScriptGenerator<'a> {
                 // before a dependent callback gets a chance to constrain it.
                 if !async_fn
                     && (self.ctx.resolution.callback_hints.contains(&expr.id)
-                        || self.ctx.resolution.tuple_callback_returns.contains(&expr.id))
+                        || self
+                            .ctx
+                            .resolution
+                            .tuple_callback_returns
+                            .contains(&expr.id))
                     && matches!(body.ty.as_ref(), crate::checker::Type::Tuple(_))
                     && let Some(result) = self.callback_input(&body.ty)
                 {
@@ -407,6 +419,22 @@ impl<'a> TypeScriptGenerator<'a> {
         id: crate::parser::ast::ExprId,
     ) -> Document {
         let ctx = self.ctx;
+        if args.is_empty()
+            && spread.is_none()
+            && let Some((owner, name)) = type_name.split_once('.')
+        {
+            if ctx.imported_factories.contains(owner) {
+                return pretty::str(type_name);
+            }
+            if let Some(crate::parser::ast::TypeDef::Union(variants)) = ctx.type_defs.get(owner)
+                && let Some(variant) = variants
+                    .iter()
+                    .find(|v| v.name == name && !v.fields.is_empty())
+            {
+                let params = ctx.decl_params.get(owner).map_or(&[][..], Vec::as_slice);
+                return self.emit_variant_factory(owner, params, variant);
+            }
+        }
         if let Some(constructor) = ctx.resolution.constructors.get(&id) {
             use crate::hir::Constructor;
             match constructor {
@@ -489,6 +517,9 @@ impl<'a> TypeScriptGenerator<'a> {
         spread: Option<&TypedExpr>,
         args: &[TypedArg],
     ) -> Document {
+        // Qualified metadata keys identify the owner; runtime discriminants
+        // contain only the variant name, including for copied defaults.
+        let tag = type_name.rsplit('.').next().unwrap_or(type_name);
         // Ok(value)
         if type_name == "Ok" && args.len() == 1 && spread.is_none() {
             let val = match &args[0] {
@@ -521,7 +552,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 .filter(|(_, f)| !f.is_empty())
                 .map(|(_, f)| f.clone())
         {
-            return self.emit_variant_constructor_fn(type_name, &field_names);
+            return self.emit_variant_constructor_fn(tag, &field_names);
         }
 
         let variant_field_names = self
@@ -569,9 +600,7 @@ impl<'a> TypeScriptGenerator<'a> {
 
         let mut docs = vec![pretty::str("{ ")];
         if is_variant {
-            docs.push(pretty::str(format!(
-                "{TAG_FIELD}: \"{type_name}\" as const"
-            )));
+            docs.push(pretty::str(format!("{TAG_FIELD}: \"{tag}\" as const")));
             if !args.is_empty() || spread.is_some() {
                 docs.push(pretty::str(", "));
             }
@@ -607,6 +636,10 @@ impl<'a> TypeScriptGenerator<'a> {
         if self.ctx.resolution.constructors.contains_key(&id) {
             return self.emit_construct(name, None, &[], id);
         }
+        self.emit_resolved_method(id)
+            .unwrap_or_else(|| pretty::str(name))
+    }
+    fn emit_resolved_method(&self, id: crate::parser::ast::ExprId) -> Option<Document> {
         let ctx = self.ctx;
         if let Some(dispatch) = ctx.resolution.dispatch.get(&id)
             && !dispatch.stdlib
@@ -615,10 +648,10 @@ impl<'a> TypeScriptGenerator<'a> {
                 .for_block_fns
                 .get(&(dispatch.receiver.clone(), dispatch.method.clone()))
         {
-            return pretty::str(entry.emitted_name(&self.import_aliases));
+            return Some(pretty::str(entry.emitted_name(&self.import_aliases)));
         }
 
-        pretty::str(name)
+        None
     }
 
     // ── Member Access ───────────────────────────────────────────
@@ -807,7 +840,9 @@ impl<'a> TypeScriptGenerator<'a> {
             return self.emit_expr(value);
         }
         pretty::concat([
-            pretty::str(property_key(key)), pretty::str(": "), self.emit_expr(value),
+            pretty::str(property_key(key)),
+            pretty::str(": "),
+            self.emit_expr(value),
         ])
     }
 
@@ -861,7 +896,8 @@ impl<'a> TypeScriptGenerator<'a> {
                     docs.push(pretty::str(format!("...({name} = ")));
                     docs.push(self.emit_expr(value));
                     docs.push(pretty::str(format!(
-                        ", {name} === undefined ? undefined : {{ {}: {name} }})", property_key(label)
+                        ", {name} === undefined ? undefined : {{ {}: {name} }})",
+                        property_key(label)
                     )));
                 }
                 Arg::Named { label, value } => {
@@ -906,7 +942,11 @@ impl<'a> TypeScriptGenerator<'a> {
             if returns && let Some(plan) = this.ctx.lowering.returns.plan(expr) {
                 return pretty::concat([pretty::line(), this.emit_return_tail_plan(&plan)]);
             }
-            let dest = if returns { Destination::Return } else { Destination::Discard };
+            let dest = if returns {
+                Destination::Return
+            } else {
+                Destination::Discard
+            };
             match &expr.kind {
                 ExprKind::Block(items) => this.emit_items_to(items, dest),
                 _ => pretty::concat([pretty::line(), this.emit_to(expr, dest)]),
@@ -960,7 +1000,8 @@ impl<'a> TypeScriptGenerator<'a> {
     ) -> impl Iterator<Item = &'b (String, String)> {
         self.collect_definition(expr)
             .and_then(|span| self.collect_reads.get(&span))
-            .into_iter().flatten()
+            .into_iter()
+            .flatten()
     }
 
     fn collect_read_dependencies(&self, expr: &TypedExpr) -> Vec<(String, String)> {
@@ -977,18 +1018,21 @@ impl<'a> TypeScriptGenerator<'a> {
         reads
     }
 
-    pub(super) fn emit_collect_block(&mut self, items: &[TypedItem], tail_return: bool) -> Document {
+    pub(super) fn emit_collect_block(
+        &mut self,
+        items: &[TypedItem],
+        tail_return: bool,
+    ) -> Document {
         let has_await = !tail_return && collect_block_is_async(items);
-        let errors = if self.reserved_capture_names.contains("$errors") { self.fresh_capture_name() } else { "$errors".to_owned() };
+        let errors = if self.reserved_capture_names.contains("$errors") {
+            self.fresh_capture_name()
+        } else {
+            "$errors".to_owned()
+        };
         let skip = self.fresh_capture_name();
         let reader = self.fresh_capture_name();
         let mut uses_reader = false;
-        self.collect_scopes.push(CollectScope {
-            reader: reader.clone(),
-            skip: skip.clone(),
-            used: false,
-            restored: Vec::new(),
-        });
+        self.push_collect_scope(&reader, &skip);
         let mut local_bindings = std::collections::HashMap::new();
         let mut readiness = HashMap::new();
         let mut inner = vec![
@@ -1019,9 +1063,9 @@ impl<'a> TypeScriptGenerator<'a> {
                 && crate::lowering::returns::needs_plan(expr)
                 && !crate::lowering::returns::has_unwrap(expr)
             {
-                inner.push(pretty::str(
-                    format!("if ({errors}.length) return {{ ok: false as const, error: {errors} }};"),
-                ));
+                inner.push(pretty::str(format!(
+                    "if ({errors}.length) return {{ ok: false as const, error: {errors} }};"
+                )));
                 inner.push(pretty::line());
             }
             let reads = self.collect_read_dependencies(expr);
@@ -1046,18 +1090,18 @@ impl<'a> TypeScriptGenerator<'a> {
                 ";".to_owned()
             }));
             if let Some(decl) = binding {
-                let (binding, ready) = self.emit_collect_binding(
-                    decl, item.span, ready, &temp, &mut readiness,
-                );
+                let (binding, ready) =
+                    self.emit_collect_binding(decl, item.span, ready, &temp, &mut readiness);
                 inner.push(binding);
                 let read = vec![(ready, reader.clone())];
                 self.set_collect_reads(item.span, read);
             } else if let ItemKind::Assign { name, .. } = &item.kind {
-                inner.push(pretty::str(format!(" if ({ready}) {{ {name} = {temp}.value; }}")));
+                inner.push(pretty::str(format!(
+                    " if ({ready}) {{ {name} = {temp}.value; }}"
+                )));
                 if let Some(span) = local_bindings.get(name.as_str()) {
-                    let ready = self.store_collect_readiness(
-                        *span, &ready, &mut readiness, &mut inner,
-                    );
+                    let ready =
+                        self.store_collect_readiness(*span, &ready, &mut readiness, &mut inner);
                     self.set_collect_reads(*span, vec![(ready, reader.clone())]);
                 }
             } else if tail {
@@ -1077,6 +1121,15 @@ impl<'a> TypeScriptGenerator<'a> {
         )
     }
 
+    fn push_collect_scope(&mut self, reader: &str, skip: &str) {
+        self.collect_scopes.push(CollectScope {
+            reader: reader.to_owned(),
+            skip: skip.to_owned(),
+            used: false,
+            restored: Vec::new(),
+        });
+    }
+
     pub(super) fn emit_collect_function(
         &mut self,
         item: &TypedItem,
@@ -1084,7 +1137,11 @@ impl<'a> TypeScriptGenerator<'a> {
     ) -> Document {
         let mut reads = self.collect_read_dependencies(&declaration.body);
         let mut guarded_defaults = false;
-        for default in declaration.params.iter().filter_map(|param| param.default.as_ref()) {
+        for default in declaration
+            .params
+            .iter()
+            .filter_map(|param| param.default.as_ref())
+        {
             for (_, reader) in self.collect_read_dependencies(default) {
                 guarded_defaults = true;
                 // The default checks the selected path at invocation, not at capture.
@@ -1126,8 +1183,11 @@ impl<'a> TypeScriptGenerator<'a> {
     // Observe the producer once. Attaching a catch chain to each alias
     // would change promise identity and manufacture unhandled rejections.
     fn observe_collect_producer(call: &str, skips: &[&str]) -> String {
-        let unavailable = skips.iter().map(|skip| format!("$error === {skip}"))
-            .collect::<Vec<_>>().join(" || ");
+        let unavailable = skips
+            .iter()
+            .map(|skip| format!("$error === {skip}"))
+            .collect::<Vec<_>>()
+            .join(" || ");
         format!(
             "const $observed = {call}.catch($error => {{ if ({unavailable}) void $observed.catch(() => {{}}); throw $error; }}); return $observed;"
         )
@@ -1142,8 +1202,15 @@ impl<'a> TypeScriptGenerator<'a> {
         let types = if declaration.type_params.is_empty() {
             String::new()
         } else {
-            format!("<{}>", declaration.type_params.iter().map(|param| param.name.as_str())
-                .collect::<Vec<_>>().join(", "))
+            format!(
+                "<{}>",
+                declaration
+                    .type_params
+                    .iter()
+                    .map(|param| param.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
         };
         let instantiated = format!("{implementation}{types}");
         let mut docs = vec![pretty::str(format!("function {}", declaration.name))];
@@ -1153,13 +1220,20 @@ impl<'a> TypeScriptGenerator<'a> {
         docs.push(pretty::str(format!(
             "(...args: Parameters<typeof {instantiated}>): ReturnType<typeof {instantiated}> {{"
         )));
-let skips = self.collect_recovery_scopes(reads);
+        let skips = self.collect_recovery_scopes(reads);
         if declaration.async_fn {
-            let observe = Self::observe_collect_producer(&format!("{instantiated}(...args)"), &skips);
-            let unavailable = skips.iter().map(|skip| format!("$error === {skip}"))
-                .collect::<Vec<_>>().join(" || ");
-            let active = skips.iter().map(|skip| format!("($error === {skip} && {skip}.active)"))
-                .collect::<Vec<_>>().join(" || ");
+            let observe =
+                Self::observe_collect_producer(&format!("{instantiated}(...args)"), &skips);
+            let unavailable = skips
+                .iter()
+                .map(|skip| format!("$error === {skip}"))
+                .collect::<Vec<_>>()
+                .join(" || ");
+            let active = skips
+                .iter()
+                .map(|skip| format!("($error === {skip} && {skip}.active)"))
+                .collect::<Vec<_>>()
+                .join(" || ");
             docs.push(pretty::str(format!(
                 " try {{ {observe} }} catch ($error) {{ if ({active}) throw $error; const $rejected = Promise.reject($error); if ({unavailable}) void $rejected.catch(() => {{}}); return $rejected; }} }}"
             )));
@@ -1171,8 +1245,11 @@ let skips = self.collect_recovery_scopes(reads);
 
     fn set_collect_reads(&mut self, span: Span, reads: Vec<(String, String)>) {
         let previous = self.collect_reads.insert(span, reads);
-        self.collect_scopes.last_mut().expect("active collect scope")
-            .restored.push((span, previous));
+        self.collect_scopes
+            .last_mut()
+            .expect("active collect scope")
+            .restored
+            .push((span, previous));
     }
 
     fn restore_collect_reads(&mut self, restored: Vec<CollectReadRestore>) {
@@ -1372,7 +1449,9 @@ fn reset_collect_assignment(
     readiness: &HashMap<Span, String>,
 ) -> Document {
     if let ItemKind::Assign { name, .. } = &item.kind
-        && let Some(flag) = bindings.get(name.as_str()).and_then(|span| readiness.get(span))
+        && let Some(flag) = bindings
+            .get(name.as_str())
+            .and_then(|span| readiness.get(span))
     {
         return pretty::str(format!(" {flag} = true;"));
     }
@@ -1403,7 +1482,11 @@ fn record_collect_binding<'a>(
 
 // A colon-form __proto__ would set the prototype, not an own data field.
 pub(super) fn property_key(name: &str) -> &str {
-    if name == "__proto__" { r#"["__proto__"]"# } else { name }
+    if name == "__proto__" {
+        r#"["__proto__"]"#
+    } else {
+        name
+    }
 }
 
 fn finish_collect_block(
@@ -1416,7 +1499,9 @@ fn finish_collect_block(
 ) -> Document {
     inner.extend([
         pretty::line(),
-        pretty::str(format!("if ({errors}.length) return {{ ok: false as const, error: {errors} }};")),
+        pretty::str(format!(
+            "if ({errors}.length) return {{ ok: false as const, error: {errors} }};"
+        )),
         pretty::line(),
         pretty::str("return { ok: true as const, value: "),
         result,
@@ -1439,10 +1524,22 @@ fn finish_collect_block(
         inner
     };
     pretty::concat([
-        pretty::str(if tail_return { "{" } else if has_await { "(await (async () => {" } else { "(() => {" }),
+        pretty::str(if tail_return {
+            "{"
+        } else if has_await {
+            "(await (async () => {"
+        } else {
+            "(() => {"
+        }),
         pretty::nest(2, inner),
         pretty::line(),
-        pretty::str(if tail_return { "}" } else if has_await { "})())" } else { "})()" }),
+        pretty::str(if tail_return {
+            "}"
+        } else if has_await {
+            "})())"
+        } else {
+            "})()"
+        }),
     ])
 }
 

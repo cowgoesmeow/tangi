@@ -12,7 +12,7 @@ trait Eq {
 }
 
 // Type definition
-type User = {
+struct User {
   name: string,
   age: number
 }
@@ -32,7 +32,7 @@ impl Eq for User {
 }
 
 // Regular for block (no trait) still works
-for User {
+impl User {
   fn greet(self, greeting: string): string {
     `${greeting}, ${self.name}!`
   }

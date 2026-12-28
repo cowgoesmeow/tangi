@@ -107,7 +107,7 @@ run();"#,
 fn nullable_async_workflow_stops_at_the_first_failed_effect() {
     let dir = fixture(&[(
         "main.fl",
-        r#"type Job = { id: number, ready: boolean | null }
+        r#"struct Job { id: number, ready: boolean | null }
 export async fn processJob(
     lookup: () -> Promise<Option<Job>>,
     save: (number) -> Promise<Option<string>>,

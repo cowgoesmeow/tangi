@@ -47,7 +47,7 @@ Functions remain first-class values. This example stores a named function, then
 replaces it with a closure of the same function type:
 
 ```floe
-typealias Transform = (number) -> number
+type Transform = (number) -> number
 
 fn increment(value: number): number { value + 1 }
 
@@ -140,7 +140,7 @@ is preserved in strict TypeScript and generated declarations:
 ```floe
 export fn identity(value) { value }
 
-type Reply<T> = Ready(T) | Missing
+enum Reply<T> { Ready(T), Missing, }
 export fn wrap(value) { Ready(value) }
 ```
 
@@ -196,7 +196,7 @@ fn add(a: number, b: number): number { a + b }
 const handleClick = () => setCount(count + 1)
 
 // A named function type supplies the callback parameter and result types
-typealias Handler = (Request) -> Promise<Response>
+type Handler = (Request) -> Promise<Response>
 const placeOrder: Handler = (req) => req |> validate? |> price |> Ok
 ```
 
@@ -212,9 +212,9 @@ In either form, the body must satisfy the declared type. See [inference and gene
 Use `->` to describe function types:
 
 ```floe
-typealias Transform = (string) -> number
-typealias Predicate = (Todo) -> boolean
-typealias Callback = () -> ()
+type Transform = (string) -> number
+type Predicate = (Todo) -> boolean
+type Callback = () -> ()
 ```
 
 ### Async Functions

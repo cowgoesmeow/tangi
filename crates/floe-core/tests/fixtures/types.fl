@@ -1,12 +1,9 @@
-type User = {
+struct User {
     id: string,
     name: string,
     email: string,
 }
 
-type Status = | Active
-    | Inactive { reason: string }
-    | Suspended(string)
-    | Error(number, string)
+enum Status { Active, Inactive { reason: string }, Suspended(string), Error(number, string), }
 
-type UserId = UserId(string)
+enum UserId { UserId(string), }

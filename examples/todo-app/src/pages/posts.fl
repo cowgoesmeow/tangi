@@ -12,14 +12,14 @@ fn errorMessage(value: unknown): string {
     }
 }
 
-type Post = {
+struct Post {
     id: number,
     title: string,
     body: string,
     userId: number,
 }
 
-type User = {
+struct User {
     id: number,
     name: string,
     email: string,
@@ -40,7 +40,7 @@ async fn fetchPosts(url: string): Result<Array<Post>, Error> {
     Http.get(url) |> Promise.await? |> Http.json |> Promise.await? |> parse<Array<Post>>
 }
 
-type PostAuthorProps = {
+struct PostAuthorProps {
     userId: number,
 }
 

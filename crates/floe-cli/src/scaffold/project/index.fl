@@ -1,4 +1,4 @@
-export type Greeting = {
+export struct Greeting {
     message: string,
 }
 

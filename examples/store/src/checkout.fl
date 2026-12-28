@@ -1,31 +1,40 @@
-import { CartItem, ShippingInfo, ShippingUpdate, CheckoutError, OrderId, OrderStatus } from "./types"
+import {
+    CartItem,
+    Product,
+    ProductId,
+    ShippingInfo,
+    ShippingUpdate,
+    CheckoutError,
+    OrderId,
+    OrderStatus,
+} from "./types"
 import from "./product"
 
 // ── Validation helpers ─────────────────────────────────
 fn validateEmail(email: string): Result<string, CheckoutError> {
     const trimmed = email |> trim
 
-    match trimmed |> contains("@") {
-        true -> Ok(trimmed),
-        false -> Err(InvalidEmail(trimmed)),
+    if trimmed |> contains("@") {
+        Ok(trimmed)
+    } else {
+        Err(InvalidEmail(trimmed))
     }
 }
 
 fn validatePhone(phone: string): Result<string, CheckoutError> {
     const trimmed = phone |> trim
 
-    match trimmed |> length {
-        n when n >= 7 -> Ok(trimmed),
-        _ -> Err(InvalidPhone(trimmed)),
+    if (trimmed |> length) >= 7 {
+        Ok(trimmed)
+    } else {
+        Err(InvalidPhone(trimmed))
     }
 }
 
 fn validateStock(cart: Array<CartItem>): Result<Array<CartItem>, CheckoutError> {
-    const outOfStock = cart |> Array.filter((item) => item.quantity > item.product.stock)
-
-    match outOfStock {
-        [] -> Ok(cart),
-        [first, .._] -> Err(OutOfStock(first.product.id)),
+    match cart |> Array.find((item) => item.quantity > item.product.stock) {
+        None -> Ok(cart),
+        Some(first) -> Err(OutOfStock(first.product.id)),
     }
 }
 
@@ -69,9 +78,33 @@ export fn updateShippingExample(): ShippingUpdate {
 }
 
 test "empty cart fails validation" {
-    assert true
+    const shipping = ShippingInfo {
+        name: "Ada",
+        email: "ada@example.com",
+        phone: "1234567",
+        address: "Bay",
+    }
+    assert validateCheckout([], shipping) == Err([EmptyCart])
 }
 
-test "collect reports all validation errors" {
-    assert true
+test "collect reports contact and stock errors in validation order" {
+    const product = Product {
+        id: ProductId(1),
+        title: "Sensor",
+        description: "",
+        category: "sensors",
+        price: 10,
+        discountPercentage: 0,
+        rating: 5,
+        stock: 0,
+        tags: [],
+        brand: "Bay",
+        thumbnail: "",
+        images: [],
+    }
+    const cart = [CartItem { product, quantity: 1 }]
+    const shipping = ShippingInfo { name: "Ada", email: " bad ", phone: " 12 ", address: "Bay" }
+    assert validateCheckout(cart, shipping) == Err(
+        [InvalidEmail("bad"), InvalidPhone("12"), OutOfStock(ProductId(1))],
+    )
 }

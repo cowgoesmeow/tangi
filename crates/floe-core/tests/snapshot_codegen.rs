@@ -72,14 +72,14 @@ fn declarations_are_consumable_across_typescript_versions() {
     let dir = tempfile::tempdir().unwrap();
     let code = compile(
         r#"
-export typealias Person = { name: string, age: number }
-export typealias OptionalPerson = Partial<Person>
-export typealias People = Array<Person>
-export typealias PersonIndex = Record<string, Person>
+export type Person = { name: string, age: number }
+export type OptionalPerson = Partial<Person>
+export type People = Array<Person>
+export type PersonIndex = Record<string, Person>
 export fn identity<T>(value: T): T { value }
 export fn greet(person: Person): string { person.name }
 export fn optional(value: Option<string>): Option<string> { value }
-export type Outcome = Found { person: Person } | Missing
+export enum Outcome { Found { person: Person }, Missing, }
 "#,
     );
     std::fs::write(dir.path().join("generated.d.ts"), declarations(code)).unwrap();
@@ -347,7 +347,7 @@ fn snapshot_structural_equality() {
 #[test]
 fn snapshot_optional_record_contract() {
     let output = compile(
-        r#"type Row = { id: Option<number>, name: string }
+        r#"struct Row { id: Option<number>, name: string }
 export fn same(x: Row, y: Row): boolean { x == y }
 export fn decode(raw: unknown): Result<Row, Error> { parse<Row>(raw) }"#,
     );
@@ -448,10 +448,10 @@ export trait Repo {
                 "impl",
                 r#"
 import { Repo } from "./repo"
-export type DrizzleRepo = { db: string }
+export struct DrizzleRepo { db: string }
 
 impl Repo for DrizzleRepo {
-    export fn findById(self, id: number): string {
+    fn findById(self, id: number): string {
         "found"
     }
 }
@@ -474,7 +474,7 @@ impl Repo for DrizzleRepo {
 #[test]
 fn snapshot_trait_impl_across_modules() {
     const TYPES: &str = r#"
-export type Product = { price: number, off: number }
+export struct Product { price: number, off: number }
 
 export trait Discountable {
     fn effectivePrice(self): number
@@ -543,7 +543,7 @@ export trait Label {
                 r#"
 import { Label } from "./label"
 
-export type Tag = { name: string }
+export struct Tag { name: string }
 
 impl Label for Tag {
     fn label(self): string {
@@ -566,16 +566,16 @@ trait Repo {
   fn findById(self, id: number): string
 }
 
-type DrizzleRepo = {
+struct DrizzleRepo {
   db: string,
 }
 
 impl Repo for DrizzleRepo {
-  export fn create(self, input: string): string {
+  fn create(self, input: string): string {
     input
   }
 
-  export fn findById(self, id: number): string {
+  fn findById(self, id: number): string {
     "found"
   }
 }
@@ -639,11 +639,11 @@ fn snapshot_unicode_escapes() {
 #[test]
 fn snapshot_exported_type_precedence() {
     let output = compile(r#"
-export typealias OptionalCallback = Option<() -> string>
-export typealias CallbackUnion = OneOf<() -> string, number>
-export typealias Combined = Intersect<OneOf<{ left: string }, { right: number }>, { tag: boolean }>
-export typealias NullableArray = Array<Option<string>>
-export typealias CallbackArray = Array<() -> string>
+export type OptionalCallback = Option<() -> string>
+export type CallbackUnion = OneOf<() -> string, number>
+export type Combined = Intersect<OneOf<{ left: string }, { right: number }>, { tag: boolean }>
+export type NullableArray = Array<Option<string>>
+export type CallbackArray = Array<() -> string>
 "#);
     insta::assert_snapshot!(output);
 }

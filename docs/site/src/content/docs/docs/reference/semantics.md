@@ -34,9 +34,9 @@ without moving a read across a guard, callback, suspension, default, getter or
 exception boundary.
 
 ```floe
-export type Reading = Missing | Measured(number)
+export enum Reading { Missing, Measured(number), }
 
-type Box<T> = { value: T }
+struct Box<T> { value: T }
 
 fn unpack<T>(box: Box<T>): T { box.value }
 
@@ -57,7 +57,7 @@ export fn positive(reading: Reading): Result<number, string> {
 
 A type parameter stands for one type throughout its declaration. The body of `unpack` must work for every permitted `T`; returning `0` instead of `box.value` would fail. Each call chooses its own substitution. Here the supplied field fixes `Box`'s `T` to `number`, so `unpack` returns a number. For a record with multiple occurrences of `T`, explicit fields and fields supplied by a spread must agree. An explicit field takes precedence over the same field in the spread.
 
-A transparent alias of a record accepts the same brace constructor as the record itself. For example, `typealias Count = Box<number>` lets you write `Count { value: 3 }`. A renamed import or re-export preserves the original field types and defaults. An alias cannot make an opaque record constructible outside its defining module.
+A transparent alias of a record accepts the same brace constructor as the record itself. For example, `type Count = Box<number>` lets you write `Count { value: 3 }`. A renamed import or re-export preserves the original field types and defaults. An alias cannot make an opaque record constructible outside its defining module.
 
 ## Selection and coverage
 
@@ -72,7 +72,7 @@ The subject determines which constructors you can match. For example, if `Ready(
 ```floe
 import { absent, measure, positive } from "./reading"
 
-type Sample = { value: number, offset: number }
+struct Sample { value: number, offset: number }
 
 fn adjust(value: number, offset: number): number { value + offset }
 

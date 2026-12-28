@@ -120,7 +120,7 @@ try {
   manifest(app, { name: "app", devDependencies, dependencies: { "@local/domain": "workspace:*", "@example/scale": "workspace:*" } });
   const api = readFileSync(join(domain, "src/index.fl"), "utf8");
   write(domain, "src/index.fl", api + `
-export type Status = | Ready(number) | Waiting
+export enum Status { Ready(number), Waiting, }
 export fn currentStatus(): Status { Ready(42) }
 `);
   run(repo, "bun", "install");

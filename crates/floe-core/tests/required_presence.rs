@@ -76,10 +76,10 @@ fn member_calls_and_nested_named_records_preserve_required_keys() {
         ("api", "export fn run(): boolean { api.acceptNullable({ id: 1 }) }", false),
         ("api", "export fn run(): boolean { api.accept({ id: 1, value: None }) }", true),
         ("api", "export fn run(): boolean { api.acceptNullable({ id: 1, value: Some(null) }) }", true),
-        ("nested", "type Child = { id: number }\nexport fn run(child: Child): boolean { nested({ child: child }) }", false),
-        ("array", "type Child = { id: number }\nexport fn run(child: Child): boolean { array([child]) }", false),
-        ("nested", "type Child = { id: number, value: Option<number | null> }\nexport fn run(child: Child): boolean { nested({ child: child }) }", true),
-        ("array", "type Child = { id: number, value: Option<number | null> }\nexport fn run(child: Child): boolean { array([child]) }", true),
+        ("nested", "struct Child { id: number }\nexport fn run(child: Child): boolean { nested({ child: child }) }", false),
+        ("array", "struct Child { id: number }\nexport fn run(child: Child): boolean { array([child]) }", false),
+        ("nested", "struct Child { id: number, value: Option<number | null> }\nexport fn run(child: Child): boolean { nested({ child: child }) }", true),
+        ("array", "struct Child { id: number, value: Option<number | null> }\nexport fn run(child: Child): boolean { array([child]) }", true),
     ] {
         let source = format!("import trusted {{ {imports} }} from \"./sdk\"\n{source}");
         let compiled = PackageCompiler::new(dir.path().to_owned())

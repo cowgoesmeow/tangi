@@ -1,7 +1,7 @@
 import { Product, ProductId, CartItem, SortOrder, PriceRange, Discountable } from "./types"
 
 // ── Product helpers ─────────────────────────────────────
-export for Product {
+export impl Product {
     fn savings(self): number {
         self.price - (self |> effectivePrice)
     }
@@ -31,7 +31,7 @@ export for Product {
 
 // ── Cart operations ─────────────────────────────────────
 
-export for Array<CartItem> {
+export impl Array<CartItem> {
     fn addItem(self, product: Product, qty: number = 1): Array<CartItem> {
         const existing = self |> Array.findIndex((item) => item.product.id == product.id)
 

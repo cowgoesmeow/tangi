@@ -8,15 +8,15 @@ import { fetchProduct } from "../api"
 import { errorMessage } from "../errors"
 
 // ── Prop types ─────────────────────────────────────────
-type StarsProps = {
+struct StarsProps {
     rating: number,
 }
 
-type ReviewCardProps = {
+struct ReviewCardProps {
     review: Review,
 }
 
-type ProductDetailProps = {
+struct ProductDetailProps {
     productId: ProductId,
     onAddToCart: (product: Product) -> (),
 }

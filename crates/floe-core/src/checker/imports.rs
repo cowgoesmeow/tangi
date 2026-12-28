@@ -307,7 +307,14 @@ impl Checker {
                     };
                     if base_type_name == for_spec.type_name {
                         matched = true;
-                        self.check_for_block_imported_with_source(block, &decl.source);
+                        // A named type import already activated these methods.
+                        if !decl
+                            .specifiers
+                            .iter()
+                            .any(|spec| spec.name == base_type_name)
+                        {
+                            self.check_for_block_imported_with_source(block, &decl.source);
+                        }
                         for func in &block.functions {
                             self.unused.used_names.insert(func.name.clone());
                         }
@@ -316,14 +323,14 @@ impl Checker {
                 if !matched {
                     self.emit_error_with_help(
                         format!(
-                            "module \"{}\" has no `for {}` extension block",
+                            "module \"{}\" has no `impl {}` extension block",
                             decl.source, for_spec.type_name
                         ),
                         for_spec.span,
                         ErrorCode::ExportNotFound,
                         "no inherent methods defined for this type here",
                         format!(
-                            "check that `./{}` defines a `for {} {{ ... }}` block, or drop the `for {}` specifier",
+                            "check that `./{}` defines an `impl {} {{ ... }}` block, or drop the `for {}` specifier",
                             decl.source.trim_start_matches("./"), for_spec.type_name, for_spec.type_name
                         ),
                     );
@@ -463,6 +470,9 @@ impl Checker {
 
     /// Register for-block functions from an imported module without checking bodies.
     pub(crate) fn check_for_block_imported_with_source(&mut self, block: &ForBlock, source: &str) {
+        if self.register_struct_impl(block, true) {
+            return;
+        }
         let type_name = match &block.type_name.kind {
             TypeExprKind::Named { name, .. } => name.clone(),
             _ => String::new(),
@@ -508,7 +518,7 @@ impl Checker {
             self.env.define(&func.name, fn_type.clone());
             self.unused.defined_sources.insert(
                 func.name.clone(),
-                format!("for-block function from \"{source}\""),
+                format!("impl function from \"{source}\""),
             );
             self.for_block_overloads
                 .entry(func.name.clone())

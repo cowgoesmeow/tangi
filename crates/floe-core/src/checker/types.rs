@@ -207,10 +207,21 @@ impl Type {
         }
     }
 
-    /// Native Map methods remain typed when an imported value is locally aliased
-    /// and no import-name probe is available. These are JavaScript methods, not
-    /// the immutable Floe Map module operations.
-    pub(super) fn map_member_type(&self, field: &str) -> Option<Type> {
+    /// JavaScript members available without an import-name probe. These are
+    /// distinct from the immutable Floe Map and Number module operations.
+    pub(super) fn native_member_type(&self, field: &str) -> Option<Type> {
+        if field == "length"
+            && matches!(self, Type::String | Type::StringLiteral(_) | Type::Array(_))
+        {
+            return Some(Type::Number);
+        }
+        if matches!(self.resolved(), Type::Number) && field == "toString" {
+            return Some(Type::Function {
+                params: vec![Type::Number],
+                required_params: 0,
+                return_type: Arc::new(Type::String),
+            });
+        }
         let Type::Map { key, value } = self else {
             return None;
         };

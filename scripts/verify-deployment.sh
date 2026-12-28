@@ -23,11 +23,13 @@ cat > src/greet.test.fl <<'FLOE'
 import { greet } from "./index"
 test "greeting" { assert greet("Ada").message == "Hello, Ada!" }
 FLOE
+cp -R src ../original-src
 for stage in install upgrade; do
   if [[ $stage == install ]]; then
     select_cli "$previous"
   else
     select_cli "$candidate"
+    "$cli" migrate --from-035 src
     printf '%s\n' 'import { greet } from "#floe/index"; console.log(greet("Ada").message);' > main.mjs
   fi
   "$cli" test src --filter greeting
@@ -60,7 +62,8 @@ done
 select_cli "$previous"
 cp install/{package.json,main.mjs} app/
 cd app
-rm src/rejected.fl
+rm -rf src
+cp -R ../original-src src
 rm -rf dist .floe node_modules
 bun install --frozen-lockfile --ignore-scripts
 "$cli" build

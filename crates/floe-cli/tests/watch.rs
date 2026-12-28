@@ -4,8 +4,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
-const SOURCE: &str = "export type Todo = {\n    id: string,\n}\n";
-const EDITED: &str = "export type Todo = {\n    done: boolean,\n}\n";
+const SOURCE: &str = "export struct Todo {\n    id: string,\n}\n";
+const EDITED: &str = "export struct Todo {\n    done: boolean,\n}\n";
 
 struct Watch {
     child: Child,

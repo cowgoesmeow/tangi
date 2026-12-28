@@ -1,19 +1,19 @@
-export type Todo = {
+export struct Todo {
     id: string,
     text: string,
     done: boolean,
 }
 
-export type Filter = All | Active | Completed
+export enum Filter { All, Active, Completed }
 
-export type Validation = Valid { text: string } | TooShort | TooLong | Empty
+export enum Validation { Valid { text: string }, TooShort, TooLong, Empty }
 
-export type Timestamped = {
+export struct Timestamped {
     createdAt: number,
     updatedAt: number,
 }
 
-export type TodoWithTimestamp = {
+export struct TodoWithTimestamp {
     ...Todo,
     ...Timestamped,
 }

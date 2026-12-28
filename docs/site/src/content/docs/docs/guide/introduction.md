@@ -25,7 +25,7 @@ handling of absence, nullable data and failure:
 ```floe
 import { useState } from "react"
 
-type Todo = {
+struct Todo {
   id: string,
   text: string,
   done: boolean,

@@ -2,7 +2,7 @@ trait Display {
   fn display(self): string
 }
 
-type User = {
+struct User {
   name: string,
   age: number
 }

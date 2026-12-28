@@ -9,12 +9,135 @@ For example, `string | null` accepts text or null; `Option<string | null>` also
 accepts `None`. `Some(null)` is present. Use [explicit conversions](/language/errors/)
 when an external API intentionally treats null as missing.
 
+Floe separates structural aliases from nominal data:
+
+- `type Name = RHS` names an existing **structural** type: record shapes, function types, generic applications, intersections, `typeof`, nullable types and `OneOf<"a", "b">` string unions.
+- `struct Name<T> { field: T }` declares a **nominal record**, constructed with `Name { field: value }`. There is no `=`.
+- `enum Name<T> { A, B(T), C { value: T }, }` declares **nominal variants**, separated by commas. A single-variant wrapper is `enum Id { Id(string), }`.
+- `opaque type Name = string` brands a structural representation; `opaque struct` and `opaque enum` hide nominal fields and constructors outside the defining module.
+
+**Upgrading from 0.35:** old `type` records and tagged sums must become `struct` and `enum`, not structural aliases. Rename old `typealias` to `type`, and inherent `for Foo` blocks to `impl Foo`. Keep `impl Trait for Foo` and extension imports (`import { for Foo }`). Remove per-method `export` in trait implementations: visibility comes from the trait. The migrator handles redundant modifiers and unambiguous calls to local nominal methods; review imported calls separately. There are no legacy syntax aliases.
+
+Preview the explicit one-time source migration with `floe migrate --from-035 --dry-run <path>`, then run `floe migrate --from-035 <path>`. Review the changes before formatting. Run this once, only on original 0.35 `.fl` files: `type A = { ... }` is valid in both versions and the migration treats it as an old nominal record.
+
+After migration, run `floe check`. The syntax migration does not guess which struct owns a bare call. Rewrite `display(user)` as `user.display()` or `User.display(user)` if it was a struct method. If an ordinary function shares the name, `user |> display` uses that function; qualify the method to disambiguate.
+
+Aliases must expand to a finite type. For recursive records, use a nominal definition such as `struct Tree { children: Array<Tree> }`.
+
+## Inherent methods: dot and pipe
+
+Group methods with `impl`, including generic and primitive receivers. `self` is explicit and first; its type comes from the receiver:
+
+```floe title="methods.fl"
+struct User { name: string }
+impl User {
+    fn display(self): string { self.name }
+}
+const user = User { name: "Ada" }
+const dotted = user.display()
+const piped = user |> display
+
+impl Array<User> {
+    fn names(self): Array<string> { self |> map(.name) }
+}
+impl string {
+    fn excited(self): string { `${self}!` }
+}
+```
+
+```ts title="methods.ts"
+type User = { name: string };
+function display(user: User): string {
+  return user.name;
+}
+const user: User = { name: "Ada" };
+const dotted = display(user);
+const piped = display(user);
+
+function names(users: User[]): string[] {
+  return users.map((user) => user.name);
+}
+function excited(value: string): string {
+  return `${value}!`;
+}
+```
+
+On a struct, `user.display()`, `User.display(user)` and `user |> display` select the same method. The receiver is evaluated once. A method doesn't define a free function: `display(user)` needs its own declaration. A callable field wins on dot calls. Use pipes for trait methods and extensions on primitives and collections.
+
+## Generic structs and associated functions
+
+An `impl` repeats the struct's type parameters. A method can add its own, like `U` below. Without `self`, a function belongs to the type: call `Box.new(21)`, not `box.new(21)`.
+
+```floe title="box.fl"
+export struct Box<T> { value: T }
+export impl Box<T> {
+    fn new(value: T): Box<T> { Box { value } }
+    fn get(self): T { self.value }
+    fn map<U>(self, f: (T) -> U): Box<U> { Box { value: f(self.value) } }
+}
+
+const box = Box.new(21)
+const doubled = box.map((n) => n * 2)
+const answer = doubled.get()
+```
+
+```ts title="box.ts"
+export type Box<T> = { value: T };
+export const Box = {
+  new<T>(value: T): Box<T> {
+    return { value };
+  },
+  get<T>(self: Box<T>): T {
+    return self.value;
+  },
+  map<T, U>(self: Box<T>, f: (value: T) => U): Box<U> {
+    return { value: f(self.value) };
+  },
+};
+
+const box = Box.new(21);
+const doubled = Box.map(box, (n) => n * 2);
+const answer = Box.get(doubled);
+```
+
+Floe calls standalone functions; instances are plain objects with no prototype changes. Export the struct and its methods to give TypeScript callers a value like `Box.get(box)` alongside the `Box<T>` type. Use `export fn` for individual methods or `export impl` for the whole block. Import the struct to use its exported methods; `import { for User }` imports extensions separately.
+
+## Package visibility
+
+An unmarked declaration stays in its file. Use `internal` for another file in the same package and `export` for public API. The nearest package.json owns the file. Without one, use the Floe project root. Import internal bindings normally. A public signature or re-export cannot expose an internal declaration.
+
+```floe title="account.fl"
+export struct Account { name: string }
+internal struct AccountRow { fullName: string }
+
+export impl Account {
+    fn display(self): string { self.name }
+    internal fn fromRow(row: AccountRow): Account {
+        Account { name: row.fullName }
+    }
+}
+```
+
+```ts title="account.ts"
+export type Account = { name: string };
+type AccountRow = { fullName: string };
+export const Account = { display: (self: Account) => self.name };
+// Export from this module, but omit from the package's public barrel.
+export function fromRow(row: AccountRow): Account {
+  return { name: row.fullName };
+}
+```
+
+An inherent method defaults to its block's visibility. A method marked `export` or `internal` overrides that default but cannot exceed the owner's visibility. Put file-only methods in an unmarked block. Trait methods follow the trait contract.
+
+Publish a public entry module such as `export { Account } from "./account"` and point the package.json exports map at its emitted JavaScript and declarations. Do not expose implementation modules via wildcard subpaths: generated modules use ordinary JavaScript exports for internal calls. This is API encapsulation, not runtime secrecy.
+
 ## Project a field
 
 Inside a collection callback, `.active` reads the current element's field without naming the element.
 
 ```floe title="stations.fl"
-export type Station = {
+export struct Station {
     name: string,
     active: boolean,
 }
@@ -35,7 +158,7 @@ export function names(stations: Array<Station>): Array<string> {
 }
 ```
 
-Both return `["Bay"]` for `[{ name: "Bay", active: true }]` at the TypeScript boundary. Floe saves repeated callback parameters; TypeScript spells them out. A numeric `active` is rejected by both signatures. Within Floe, `type Station` creates a nominal record, constructed with `Station { name: "Bay", active: true }`; the TypeScript alias is structural. Use Floe's `typealias` when you deliberately want structural assignment.
+Both return `["Bay"]` for `[{ name: "Bay", active: true }]` at the TypeScript boundary. Floe saves repeated callback parameters; TypeScript spells them out. A numeric `active` is rejected by both signatures. Within Floe, `struct Station` creates a nominal record, constructed with `Station { name: "Bay", active: true }`; the TypeScript alias is structural. Use Floe's `type` when you deliberately want structural assignment.
 
 For a single field and an outer value, `filter(.active && enabled)` checks both conditions. To compare two fields of the same element, name it explicitly: `filter((s) => s.active && s.name != "")`.
 
@@ -111,7 +234,7 @@ The store example computes regular and discounted cart totals in one pass. A
 tuple seed supplies both accumulator types, even though it follows the callback:
 
 ```floe title="cart.fl"
-type CartItem = { price: number, discountedPrice: number, quantity: number }
+struct CartItem { price: number, discountedPrice: number, quantity: number }
 
 export fn totals(items: Array<CartItem>): (number, number) {
     items |> Array.reduce((acc, item) => (
@@ -154,7 +277,7 @@ collection or seed shape can still need annotations.
 `.name` in `map(.name)` means each item. `_.name` means the pipe input itself.
 
 ```floe title="reading-label.fl"
-export type Reading = { station: { name: string }, value: number }
+export struct Reading { station: { name: string }, value: number }
 
 fn label(name: string, value: number): string {
     `${name}: ${value}°C`
@@ -196,7 +319,7 @@ In a named variant pattern, use each declared label at most once. In `Packed { b
 Instead of a boolean flag plus a potentially stale measurement, make only the online state carry a reading.
 
 ```floe title="sensor.fl"
-export type Sensor = Offline | Online(number)
+export enum Sensor { Offline, Online(number), }
 
 export fn freezing(sensor: Sensor): boolean {
     match sensor {

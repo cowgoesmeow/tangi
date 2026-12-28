@@ -20,7 +20,7 @@ for (let i = 2; i < process.argv.length; i++) {
 if (compiler.includes('/')) compiler = resolve(compiler);
 const root = mkdtempSync(join(tmpdir(), 'floe-output-effects-'));
 const source = `
-type Receiver = { value: number, invoke: (number) -> number }
+${baseline ? 'type Receiver =' : 'struct Receiver'} { value: number, invoke: (number) -> number }
 export fn lifted(mark: (string) -> number): number {
   mark("left") + match mark("subject") { 1 -> mark("arm"), _ -> mark("other") }
 }

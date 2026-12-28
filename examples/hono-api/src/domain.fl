@@ -1,8 +1,8 @@
-type CreateTask = {
+struct CreateTask {
     title: string,
 }
 
-export type TaskError = InvalidBody | EmptyTitle | TitleTooLong
+export enum TaskError { InvalidBody, EmptyTitle, TitleTooLong }
 
 fn invalidBody(_error: Error): TaskError {
     InvalidBody

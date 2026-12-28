@@ -82,12 +82,14 @@ try {
       ),
     ];
     assert.equal(pairs.length, text.match(/^```floe\b/gm)?.length ?? 0, page);
-    for (const [, file, source, ts] of pairs) {
-      const main = text.match(/^```ts title="main.ts"\n([\s\S]*?)^```/m)?.[1];
+    for (const [index, pair] of pairs.entries()) {
+      const [, file, source, ts] = pair;
+      const section = text.slice(pair.index, pairs[index + 1]?.index);
+      const main = section.match(/^```ts title="main.ts"\n([\s\S]*?)^```/m)?.[1];
       const expected = page.endsWith("/start.md")
         ? "2"
-        : text.match(/^```text\n([\s\S]*?)^```/m)?.[1].trim();
-      const inputs = [...text.matchAll(/^bun main\.ts(.*)$/gm)].map(([, args]) =>
+        : section.match(/^```text\n([\s\S]*?)^```/m)?.[1].trim();
+      const inputs = [...section.matchAll(/^bun main\.ts(.*)$/gm)].map(([, args]) =>
         args.trim() ? args.trim().split(/\s+/) : [],
       );
       if (page.includes("/tutorials/") || page.endsWith("/start.md"))

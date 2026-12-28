@@ -1,8 +1,6 @@
 // Positional variant fields — parens syntax
 
-type Shape = | Circle(number)
-    | Rect(number, number)
-    | Point
+enum Shape { Circle(number), Rect(number, number), Point, }
 
 // Construction
 
@@ -26,8 +24,7 @@ const _d = describe(c)
 
 // Mixed: positional and named in same union
 
-type Result2 = | Ok2(string)
-    | Err2 { code: number, message: string }
+enum Result2 { Ok2(string), Err2 { code: number, message: string }, }
 
 const _ok = Ok2("hello")
 

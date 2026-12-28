@@ -18,6 +18,7 @@ use super::types::Type;
 pub(crate) struct TypeEnv {
     /// Stack of scopes (innermost last). Each scope maps names to types.
     pub(crate) scopes: Vec<HashMap<String, Type>>,
+    module_scope: usize,
     /// Parallel stack of definition spans — one span per name in the
     /// matching `scopes` entry. Populated when a name is defined with a
     /// known span so the reference tracker can wire references back to
@@ -44,10 +45,22 @@ impl TypeEnv {
     pub(crate) fn new() -> Self {
         Self {
             scopes: vec![HashMap::new()],
+            module_scope: 0,
             def_spans: vec![HashMap::new()],
             type_defs: HashMap::new(),
             type_param_bounds: HashMap::new(),
         }
+    }
+
+    pub(crate) fn begin_module(&mut self) {
+        self.module_scope = self.scopes.len();
+        self.push_scope();
+    }
+
+    pub(crate) fn has_local_binding(&self, name: &str) -> bool {
+        self.scopes[self.module_scope + 1..]
+            .iter()
+            .any(|scope| scope.contains_key(name))
     }
 
     pub(crate) fn push_scope(&mut self) {
@@ -147,9 +160,15 @@ impl TypeEnv {
     ) -> Type {
         match ty {
             Type::Applied { name, args } => {
-                let Some(info) = self.lookup_type(name) else { return ty.clone() };
+                let Some(info) = self.lookup_type(name) else {
+                    return ty.clone();
+                };
                 self.resolve_type_def(name, info, &|expression| {
-                    super::type_var::substitute_params(&resolve_type_fn(expression), &info.type_params, args)
+                    super::type_var::substitute_params(
+                        &resolve_type_fn(expression),
+                        &info.type_params,
+                        args,
+                    )
                 })
             }
             Type::Named(name) | Type::Foreign { name, .. } => {

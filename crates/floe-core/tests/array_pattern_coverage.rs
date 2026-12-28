@@ -44,7 +44,7 @@ fn array_coverage_checks_lengths_elements_and_guards() {
 
 #[test]
 fn nested_array_patterns_do_not_match_scalar_elements() {
-    let source = "type State = Ready(Array<number>) | Empty\nfn f(x: State) { match x { Ready([]) -> 0, Ready([[.._], .._]) -> 1, Empty -> 2 } }";
+    let source = "enum State { Ready(Array<number>), Empty, }\nfn f(x: State) { match x { Ready([]) -> 0, Ready([[.._], .._]) -> 1, Empty -> 2 } }";
     let program = Parser::new(source).parse_program().expect("valid syntax");
     let diagnostics = Checker::new().check(&program);
     assert!(

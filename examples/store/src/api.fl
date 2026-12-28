@@ -6,7 +6,7 @@
 import { Product, ProductId, Review, ApiError, NetworkError, productIdValue } from "./types"
 
 // ── Response types for parsing ─────────────────────────
-type ProductResponse = {
+struct ProductResponse {
     id: number,
     title: string,
     description: string,
@@ -21,16 +21,16 @@ type ProductResponse = {
     images: Array<string>,
 }
 
-type ProductReviews = {
+struct ProductReviews {
     reviews: Array<Review>,
 }
 
-type ProductListResponse = {
+struct ProductListResponse {
     products: Array<ProductResponse>,
     total: number,
 }
 
-export type CategoryResponse = {
+export struct CategoryResponse {
     slug: string,
     name: string,
 }

@@ -7,8 +7,8 @@ from .test_rename import apply_edits, edits_for, lsp
 
 def test_constructor_and_pattern_local_rename(lsp, tmp_path):
     uri = (tmp_path / "main.fl").as_uri()
-    source = ("type Quote = { bags: number }\n"
-              "type Shipment = Packed { bags: number } | Empty\n"
+    source = ("struct Quote { bags: number }\n"
+              "enum Shipment { Packed { bags: number }, Empty, }\n"
               "const bags = 2\n"
               "const quote = Quote { bags }\n"
               "export fn count(x: Shipment) { match x { Packed { bags } -> bags, Empty -> 0 } }\n")
@@ -30,7 +30,7 @@ def test_constructor_import_alias_rename(lsp, tmp_path):
     dependency.write_text("export const bags: number = 2\n")
     uri = (tmp_path / "main.fl").as_uri()
     source = ('import { bags as local } from "./bags"\n'
-              'type Quote = { local: number }\n'
+              'struct Quote { local: number }\n'
               'const quote = Quote { local }\n')
     assert not open_and_diagnose(lsp, uri, source).errors
     line, col = at(source, "local")
@@ -56,21 +56,21 @@ def test_named_call_pun_keeps_the_parameter_label(lsp, tmp_path):
 
 def test_constructor_colon_shorthand_rename(lsp, tmp_path):
     uri = (tmp_path / "colon.fl").as_uri()
-    source = ("type Quote = { bags: number }\n"
+    source = ("struct Quote { bags: number }\n"
               "const bags = 2\n"
               "const quote = Quote { bags: }\n")
     assert not open_and_diagnose(lsp, uri, source).errors
     line, col = at(source, "bags =")
     response = lsp.rename(uri, line, col, "bagCount")
     assert apply_edits(source, edits_for(response, uri)) == (
-        "type Quote = { bags: number }\n"
+        "struct Quote { bags: number }\n"
         "const bagCount = 2\n"
         "const quote = Quote { bags: bagCount }\n"
     )
     line, col = at(source, "bags: }")
     response = lsp.rename(uri, line, col, "bagCount")
     assert apply_edits(source, edits_for(response, uri)) == (
-        "type Quote = { bags: number }\n"
+        "struct Quote { bags: number }\n"
         "const bagCount = 2\n"
         "const quote = Quote { bags: bagCount }\n"
     )

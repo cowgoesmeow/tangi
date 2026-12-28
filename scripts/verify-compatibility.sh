@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(bun -p 'require("./integrations/core/package.json").version')
-previous=0.34.0-privfloe.1
+previous=0.35.0-privfloe.1
 if [[ $previous == "$version" ]]; then
   echo 'The control and candidate need distinct mise versions' >&2
   exit 1
@@ -34,9 +34,9 @@ SUMS
     curl -fsSL "https://github.com/cowgoesmeow/floe-releases/releases/download/v$previous/$archive" -o "$archive"
   done
   cat >SHA256SUMS <<'SUMS'
-9f2129ab4b37b3fecf484f92e3de83616e56b4d101df042ddf0dc6378d1bf454  floe-linux-arm64.tar.gz
-f09ecdef44718c3a2e631bd8fabfd2e9f198ea9b39b9a05496ac22f870987362  floe-linux-x64.tar.gz
-68ae8c6709cf352500a92ae83d2cdb10536a466aec994f41606527869603fe04  floe-windows-x64.zip
+b0835e6cf03e43c9f90e7d8f561565cf4dd90bdbdbfdee7209338bc98db4d9a8  floe-linux-arm64.tar.gz
+f623c67ff300b55338e77600bbf20b7428d384721c3245a2ecd714ffb3f8d3c4  floe-linux-x64.tar.gz
+830afa45994a03d859cf35b253e6c062da49557b9b8b681a4d1b867bf8805bb3  floe-windows-x64.zip
 SUMS
   sha256sum -c SHA256SUMS
 )

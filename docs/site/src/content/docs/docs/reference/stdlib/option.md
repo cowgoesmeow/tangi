@@ -114,7 +114,7 @@ const display = nickname |> Option.unwrapOrElse(() => computeDisplayName())
 Choose a domain error when absence becomes a failure:
 
 ```floe
-type InputError = Missing(string)
+enum InputError { Missing(string), }
 
 fn requireName(value: Option<string>): Result<string, InputError> {
   value |> Option.toResultElse(() => Missing("name"))

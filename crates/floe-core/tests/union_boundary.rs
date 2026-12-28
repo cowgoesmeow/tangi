@@ -114,8 +114,8 @@ fn direct_mapped_arms_preserve_discriminants_and_payloads() {
         root.path(),
         r#"
 import trusted { fields, ready, failed } from "./sdk"
-typealias Ready = { kind: "ready", value: string }
-typealias Failed = { kind: "failed", error: number }
+type Ready = { kind: "ready", value: string }
+type Failed = { kind: "failed", error: number }
 export fn text(input: Ready): string {
     const mapped: Ready = fields(input)
     ready(mapped)
@@ -287,7 +287,7 @@ fn native_discriminated_patterns_narrow_both_payload_arms() {
     floe(
         root.path(),
         r#"
-export type Reply = Ready(string) | Failed(number)
+export enum Reply { Ready(string), Failed(number), }
 export fn read(value: Reply): string {
     match value {
         Ready(text) -> text,
@@ -326,7 +326,7 @@ read({ __tag: 'Failed', value: 'wrong' });
         floe(
             root.path(),
             &format!(
-                "type Reply = Ready(string) | Failed(number)\nfn read(value: Reply): string {{ match value {{ Ready(text) -> text, Failed(code) -> \"failed\" }} }}\nexport fn bad() {{ read({fl}) }}"
+                "enum Reply {{ Ready(string), Failed(number), }}\nfn read(value: Reply): string {{ match value {{ Ready(text) -> text, Failed(code) -> \"failed\" }} }}\nexport fn bad() {{ read({fl}) }}"
             ),
             false,
         );

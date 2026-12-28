@@ -1,8 +1,8 @@
-type Profile = {
+struct Profile {
     name: string,
 }
 
-type User = {
+struct User {
     profile: Profile,
     email: string,
 }

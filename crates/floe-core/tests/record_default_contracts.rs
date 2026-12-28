@@ -8,14 +8,14 @@ fn cyclic_default_initializers_are_diagnostic_without_construction() {
     let root = tempfile::tempdir().unwrap();
     let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
     for (name, source) in [
-        ("self", "export type Node = { child: Node = Node {} }"),
+        ("self", "export struct Node { child: Node = Node {} }"),
         (
             "mutual",
-            "type Left = { right: Right = Right {} }\nexport type Right = { left: Left = Left {} }",
+            "struct Left { right: Right = Right {} }\nexport struct Right { left: Left = Left {} }",
         ),
         (
             "alias",
-            "export type Node = { child: Option<Node> = Some(Alias {}) }\ntypealias Alias = Node",
+            "export struct Node { child: Option<Node> = Some(Alias {}) }\ntype Alias = Node",
         ),
     ] {
         let output = compiler.compile_file(&root.path().join(format!("{name}.fl")), source.into());
@@ -35,15 +35,15 @@ fn identically_spelled_private_defaults_from_different_producers_conflict() {
     let root = tempfile::tempdir().unwrap();
     fs::write(
         root.path().join("left.fl"),
-        "const seed = 7\nexport type Left = { count: number = seed }",
+        "const seed = 7\nexport struct Left { count: number = seed }",
     )
     .unwrap();
     fs::write(
         root.path().join("right.fl"),
-        "const seed = 8\nexport type Right = { count: number = seed }",
+        "const seed = 8\nexport struct Right { count: number = seed }",
     )
     .unwrap();
-    let source = "import { Left } from \"./left\"\nimport { Right } from \"./right\"\ntypealias Both = Left & Right\nconst value = Both {}";
+    let source = "import { Left } from \"./left\"\nimport { Right } from \"./right\"\ntype Both = Left & Right\nconst value = Both {}";
     let output = PackageCompiler::new(root.path().to_owned())
         .in_revision()
         .compile_file(&root.path().join("main.fl"), source.into());
@@ -63,15 +63,15 @@ fn recursive_records_keep_scoped_defaults_and_explicit_termination() {
     let files = [
         (
             "left",
-            "export type Left = { note: Settable<string> = Unchanged }",
+            "export struct Left { note: Settable<string> = Unchanged }",
         ),
         (
             "right",
-            "export type Right = { note: Settable<string> = Unchanged }",
+            "export struct Right { note: Settable<string> = Unchanged }",
         ),
         (
             "producer",
-            "const seed = 7\nexport type Tree = { children: Array<Tree>, count: number = seed }",
+            "const seed = 7\nexport struct Tree { children: Array<Tree>, count: number = seed }",
         ),
         ("barrel", "export { Tree as Forwarded } from \"./producer\""),
         (
@@ -81,14 +81,14 @@ import { Tree as Renamed } from "./producer"
 import { Forwarded as Again } from "./barrel"
 import { Left } from "./left"
 import { Right } from "./right"
-typealias Combined = Left & Right
+type Combined = Left & Right
 export const omitted = Combined {}
 const seed = 900
-typealias Both = Renamed & Again
+type Both = Renamed & Again
 export const direct = Renamed { children: [] }
 export const forwarded = Again { children: [] }
 export const intersected = Both { children: [] }
-type Node = { child: Option<Node> = Some(Node { child: None }) }
+struct Node { child: Option<Node> = Some(Node { child: None }) }
 export const terminated = Node {}
 "#,
         ),

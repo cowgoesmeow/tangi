@@ -35,7 +35,7 @@ fn relative_typescript_values_are_direct_and_validate_explicitly() {
         (
             "main.fl",
             r#"import { person } from "./person"
-type Person = { name: string, age: number }
+struct Person { name: string, age: number }
 export fn direct(): string {
     const p = person()
     p.name
@@ -126,7 +126,7 @@ fn partial_application_contextualizes_captured_callbacks() {
 fn adjust(value: number, factor: number, transform: (number) -> number): number {
     transform(value) * factor
 }
-type Person = { name: string }
+struct Person { name: string }
 fn apply<T>(seed: T, value: T, f: (T) -> T): T { f(value) }
 fn optional(n: Option<number>, f: (Option<number>) -> number): number { f(n) }
 fn read(person: Person, f: (Person) -> string): string { f(person) }
@@ -258,7 +258,7 @@ fn trait_factories_keep_the_data_and_bound_methods() {
     let dir = fixture(&[(
         "main.fl",
         r#"
-export type Item = { price: number }
+export struct Item { price: number }
 trait Discount {
     fn after(self, amount: number): number
 }
@@ -282,7 +282,7 @@ console.log(item.price, after(4));"#,
 fn option_equality_compares_absence_not_foreign_sentinels() {
     let dir = fixture(&[(
         "main.fl",
-        r#"type Row = { id: Option<number | null>, patch: Settable<string> }
+        r#"struct Row { id: Option<number | null>, patch: Settable<string> }
 export fn same(x: Option<number | null>, y: Option<number | null>): boolean { x == y }
 export fn different(x: Option<boolean | null>, y: Option<boolean | null>): boolean { x != y }
 export fn rows(x: Array<Row>, y: Array<Row>): boolean { x == y }
@@ -388,7 +388,7 @@ fn evaluation_audit_keeps_inference_separate_from_runtime_order() {
     let dir = fixture(&[
         ("counter.ts", RECORDER),
         ("main.fl", r#"import trusted { record } from "./counter"
-type Event = Received(number) | Empty
+enum Event { Received(number), Empty, }
 fn compose<A, B>(consume: (B) -> number, produce: (A) -> B, input: A): number {
     consume(produce(input))
 }
@@ -437,7 +437,7 @@ fn structural_validation_checks_every_element_and_optional_field() {
     let dir = fixture(&[(
         "main.fl",
         r#"
-typealias Row = { id: number, name: Option<string> }
+type Row = { id: number, name: Option<string> }
 export fn rows(raw: unknown): Result<Array<Row>, Error> { parse<Array<Row>>(raw) }
 "#,
     )]);
@@ -458,8 +458,8 @@ fn nominal_validation_checks_nested_fields_and_cycles() {
     let dir = fixture(&[(
         "main.fl",
         r#"
-type Row = { id: number }
-type User = { name: string, rows: Array<Row> }
+struct Row { id: number }
+struct User { name: string, rows: Array<Row> }
 export fn user(raw: unknown): Result<User, Error> { parse<User>(raw) }
 "#,
     )]);
@@ -485,7 +485,7 @@ console.log(JSON.stringify(users.map(x => user(x).ok)));
 fn literal_validation_requires_exact_membership() {
     let dir = fixture(&[(
         "main.fl",
-        r#"typealias Method = OneOf<"GET", "POST">
+        r#"type Method = OneOf<"GET", "POST">
 export fn method(raw: unknown): Result<Method, Error> { parse<Method>(raw) }
 "#,
     )]);
@@ -502,7 +502,7 @@ console.log(JSON.stringify(['GET','POST','PATCH',{}].map(x => method(x).ok)));"#
 fn validation_cannot_prove_a_function_signature() {
     let dir = fixture(&[(
         "main.fl",
-        "typealias Handler = (number) -> number\nexport fn decode(raw: unknown): Result<Handler, Error> { parse<Handler>(raw) }\n",
+        "type Handler = (number) -> number\nexport fn decode(raw: unknown): Result<Handler, Error> { parse<Handler>(raw) }\n",
     )]);
     rejected(dir.path(), "main.fl", &["E058"]);
 }
@@ -536,7 +536,7 @@ fn invalid_native_operations_are_located_and_publish_nothing() {
             "xs.push",
         ),
         (
-            "type State = | A | B\nexport fn bad(s: State): number { match s { A -> 1 } }",
+            "enum State { A, B, }\nexport fn bad(s: State): number { match s { A -> 1 } }",
             "E004",
             "match s",
         ),
@@ -571,17 +571,17 @@ fn integrated_semantics(browser: bool) {
 
     let dir = fixture(&[
         ("counter.ts", RECORDER),
-        ("model.fl", r#"export opaque type Token = Token(number)
+        ("model.fl", r#"export opaque enum Token { Token(number), }
 export fn token(value: number): Token { Token(value) }
 export fn read(value: Token): number { match value { Token(n) -> n } }
-export type Chain<T> = End | Link(T, Chain<T>)
+export enum Chain<T> { End, Link(T, Chain<T>), }
 export fn first<T>(value: Chain<T>, fallback: T): T {
     match value { Link(item, _) -> item, End -> fallback }
 }
 "#),
         ("main.fl", r#"import trusted { record } from "./counter"
 import { token, read, first, Chain } from "./model"
-type Row = { value: number, label: string }
+struct Row { value: number, label: string }
 fn positive(value: number): Result<number, string> {
     match value {
         n when n > 0 -> Ok(record(n)),
@@ -712,7 +712,7 @@ fn opaque_construction_stays_private_across_modules() {
     for (name, import) in [("Token", "Token"), ("Secret", "Token as Secret")] {
         let source = format!("import {{ {import} }} from \"./model\"\nexport fn forge(): {name} {{ {name}(1) }}\n");
         let dir = fixture(&[
-            ("model.fl", "export opaque type Token = Token(number)\nexport fn token(n: number): Token { Token(n) }\n"),
+            ("model.fl", "export opaque enum Token { Token(number), }\nexport fn token(n: number): Token { Token(n) }\n"),
             ("main.fl", &source),
         ]);
         compile(dir.path(), "model.fl");

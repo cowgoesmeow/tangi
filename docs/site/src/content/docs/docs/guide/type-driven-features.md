@@ -40,14 +40,14 @@ A callback field named `error` can hold any thrown value. If its type is unknown
 
 ### What it checks
 
-For `type User = { name: string, age: number }`, `parse<User>(json)` evaluates `json` once. It requires a record with its own string `name` and numeric `age`. Extra fields are allowed. A missing field, an inherited required field, or a string such as `"30"` in place of a number returns `Err`.
+For `struct User { name: string, age: number }`, `parse<User>(json)` evaluates `json` once. It requires a record with its own string `name` and numeric `age`. Extra fields are allowed. A missing field, an inherited required field, or a string such as `"30"` in place of a number returns `Err`.
 
 Checks are generated from the type. They reject cycles along validated paths but allow two fields to share the same object. Successful validation does not copy or freeze the input.
 
 ### Supported types
 
 The compiler validates the type it resolved, not the name you wrote. A
-`typealias Id = string` validates as a string.
+`type Id = string` validates as a string.
 
 | Type | Validation |
 |------|-----------|
@@ -57,7 +57,7 @@ The compiler validates the type it resolved, not the name you wrote. A
 | Tuple types | `Array.isArray` + length check + element validation |
 | `OneOf<"GET", "POST">` | Exact literal membership |
 | `Option<T>` | Accept undefined as None; otherwise validate `T`, including null only when `T` permits it |
-| `typealias X = ...` | Resolve the alias first, then validate the target |
+| `type X = ...` | Resolve the alias first, then validate the target |
 | `opaque type X = ...` | Validate the type the opaque type wraps |
 | `unknown` | No check. Nothing is known about the shape |
 
@@ -101,7 +101,7 @@ fn validateForm(data: unknown): Result<ContactForm, Error> {
 `mock<T>` generates test data from a type definition. The compiler emits object literals directly -- no faker.js, no test factories, no runtime cost.
 
 ```floe
-type User = {
+struct User {
   id: string,
   name: string,
   age: number,
@@ -141,7 +141,7 @@ Non-overridden fields are still auto-generated. This is useful when your test ca
 `mock<T>` pairs naturally with Floe's inline test blocks:
 
 ```floe
-type Task = {
+struct Task {
   id: string,
   text: string,
   done: boolean,
@@ -170,20 +170,18 @@ test "toggle preserves other fields" {
 `mock<T>` handles nested and complex types recursively:
 
 ```floe
-type Order = {
+struct Order {
   id: string,
   items: Array<OrderItem>,
   status: OrderStatus,
 }
 
-type OrderItem = {
+struct OrderItem {
   productId: string,
   quantity: number,
 }
 
-type OrderStatus = | Pending
-  | Shipped { trackingId: string }
-  | Delivered
+enum OrderStatus { Pending, Shipped { trackingId: string }, Delivered, }
 
 const testOrder = mock<Order>
 // {
@@ -231,10 +229,7 @@ test "addition" {
 Tests live in the same file as the code they test:
 
 ```floe
-type Validation = | Valid(string)
-  | Empty
-  | TooShort
-  | TooLong
+enum Validation { Valid(string), Empty, TooShort, TooLong, }
 
 fn validate(input: string): Validation {
   const len = input |> String.length

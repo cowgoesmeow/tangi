@@ -1,5 +1,5 @@
 #[path = "fixtures/packed_monorepo/harness.rs"]
-mod harness;
+pub mod harness;
 use harness::*;
 use std::fs;
 use std::process::Command;

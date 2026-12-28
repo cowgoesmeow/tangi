@@ -11,7 +11,7 @@ expression: output
  [38;5;240m   │[0m [31m│[0m       
  [38;5;240m   │[0m [31m╰[0m[31m─[0m[31m─[0m[31m─[0m[31m─[0m[31m─[0m[31m─[0m[31m─[0m missing method `display`
  [38;5;240m   │[0m     
- [38;5;240m   │[0m     [38;5;115mHelp[0m: add `fn display(self, ...) { ... }` to the for block
+ [38;5;240m   │[0m     [38;5;115mHelp[0m: add `fn display(self, ...) { ... }` to the impl block
 [38;5;246m────╯[0m
 [33m[W001] Warning:[0m unused variable `toString`
     [38;5;246m╭[0m[38;5;246m─[0m[38;5;246m[[0m trait_missing_method.fl:11:1 [38;5;246m][0m

@@ -92,7 +92,7 @@ fn grouped_expressions_ignore_commas_inside_braces_and_brackets() {
     for source in [
         "export fn array(): Array<number> { ([1, 2]) }",
         "export fn choice(): number { (match true { true -> 1, false -> 2 }) }",
-        "type Point = { x: number, y: number }\nexport fn point(): Point { (Point { x: 1, y: 2 }) }",
+        "struct Point { x: number, y: number }\nexport fn point(): Point { (Point { x: 1, y: 2 }) }",
         "export fn tuple(): (Array<number>, number) { ([1, 2], 3) }",
         "export const pair = (<span>[</span>, <span>]</span>)",
         "export const grouped = (<span>a,b</span>)",
@@ -145,10 +145,10 @@ fn mutate_syntax_and_types_at_character_boundaries() {
     // Include valid replacements so mutations reach type checking and semantic lowering.
     let seeds = [
         "export fn inc(n: number): number { n + 1 }",
-        "type Tree = | Leaf | Branch(Tree)\nconst _t = Branch(Leaf)",
+        "enum Tree { Leaf, Branch(Tree), }\nconst _t = Branch(Leaf)",
         "const _v = [1, 2] |> Array.map((x) => x + 1)",
         "const _v = match Some(1) { Some(x) -> x, None -> 0 }",
-        "typealias Box<T> = Array<T>\nconst _v: Box<number> = [1]",
+        "type Box<T> = Array<T>\nconst _v: Box<number> = [1]",
         "const _label = `café ${1 + 2}`",
         "const _view = <p title=\"a\">{42}</p>",
         "const _bad = match [1] { [x, ..tail] ->",
@@ -182,7 +182,7 @@ fn cyclic_aliases_are_rejected_but_recursive_data_and_nested_types_work() {
     for n in [1, 2, 16, 64] {
         let mut source = String::new();
         for i in 0..n {
-            source.push_str(&format!("typealias T{i} = Array<T{}>\n", (i + 1) % n));
+            source.push_str(&format!("type T{i} = Array<T{}>\n", (i + 1) % n));
         }
         let module = analyse_module(&source, ModuleInputs::default());
         assert!(
@@ -193,7 +193,7 @@ fn cyclic_aliases_are_rejected_but_recursive_data_and_nested_types_work() {
         );
     }
     assert!(exercise(
-        "type Tree = | Leaf | Branch(Tree)\nconst _t = Branch(Leaf)"
+        "enum Tree { Leaf, Branch(Tree), }\nconst _t = Branch(Leaf)"
     ));
     let inner = format!("{}number{}", "Array<".repeat(16), ">".repeat(16));
     assert!(exercise(&format!(
@@ -212,7 +212,7 @@ fn depth_is_bounded_even_for_iteratively_parsed_chains() {
         ("const x = ", "<p>", "</p>"),
         ("const x = ", "`${", "}`"),
         ("const x = match t { ", "Some(", ")"),
-        ("typealias T = ", "Array<", ">"),
+        ("type T = ", "Array<", ">"),
     ] {
         let source = format!("{prefix}{}1{}", open.repeat(1024), close.repeat(1024));
         let errors = Parser::parse(&source).expect_err("must reject excessive nesting");

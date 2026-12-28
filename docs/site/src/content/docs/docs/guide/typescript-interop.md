@@ -26,7 +26,7 @@ To validate local data, declare the shape and parse the returned value explicitl
 
 ```floe
 import { getPerson } from "./person"
-type Person = { name: string, age: number }
+struct Person { name: string, age: number }
 
 fn checkedName(): Result<string, Error> {
   const person = parse<Person>(getPerson())?
@@ -56,6 +56,31 @@ selection and generic inference. Unused trailing callback context parameters do
 not need to be representable in Floe; parameters you declare still do. Argument
 and callback mismatches point at the offending expression and retain TypeScript's
 expected-type details.
+
+Context also flows into callbacks nested in object arguments. For example, a
+TypeScript SDK can declare:
+
+```typescript
+export function transform<T, U>(
+  values: T[],
+  options: { map: (value: T) => U },
+): U[] {
+  return values.map(options.map);
+}
+```
+
+The Floe caller does not need to annotate the callback parameter or its result:
+
+```floe
+import trusted { transform } from "@app/sdk"
+
+export fn lengths(values: Array<string>) {
+  transform(values, { map: (value) => value.length })
+}
+```
+
+Here `value` is a string and `lengths` returns `Array<number>`. Accessing an
+unknown callback field is a checking error, not an unchecked JavaScript access.
 
 Explicitly annotated intermediate bindings participate in the same native
 checks as direct calls. Generic results, conditional return types and mapped
@@ -116,7 +141,7 @@ and validation then return `Result`; `?` propagates a failure without throwing:
 ```floe
 import { z } from "zod"
 
-typealias User = { name: string, age: number }
+type User = { name: string, age: number }
 
 export fn validateUser(name: string, age: number): Result<User, Error> {
     const schema = z.object({ name: z.string()?, age: z.number()?.min(0)? })?
@@ -263,7 +288,7 @@ const data = fetchData()        // Result<T, Error> — auto-wrapped (untrusted)
 
 ## Bridging TypeScript types
 
-Use `typealias` to name an existing structural type. Two utilities bridge TypeScript operators:
+Use `type` to name an existing structural type. Two utilities bridge TypeScript operators:
 
 - `OneOf<A, B, ...>` compiles to `A | B | ...`
 - `Intersect<A, B, ...>` compiles to `A & B & ...`
@@ -298,7 +323,7 @@ type Method = "GET" | "POST" | "PUT" | "DELETE";
 In Floe, wrap them in `OneOf<>`:
 
 ```floe
-typealias HttpMethod = OneOf<"GET", "POST", "PUT", "DELETE">
+type HttpMethod = OneOf<"GET", "POST", "PUT", "DELETE">
 
 fn describe(method: HttpMethod): string {
     match method {
@@ -312,7 +337,7 @@ fn describe(method: HttpMethod): string {
 
 The match is exhaustive -- if you miss a variant, the compiler tells you. The type compiles directly to a TypeScript string union (no tags, no wrapping).
 
-Writing a bare string-literal union (`type M = "a" | "b"`) is a compile error (**E201**). Top-level `|` always declares nominal variants in Floe; `OneOf<>` is how you ask for the structural form.
+Use `type M = OneOf<"a", "b">` for string values and `enum` for tagged constructors.
 
 ### Type aliases
 
@@ -321,17 +346,17 @@ Alias TypeScript types with plain `=`:
 ```floe
 import { ComponentProps } from "react"
 
-typealias DivProps = ComponentProps<"div">
-typealias PartialUser = Partial<User>
-typealias UserKeys = Pick<User, OneOf<"name", "email">>
+type DivProps = ComponentProps<"div">
+type PartialUser = Partial<User>
+type UserKeys = Pick<User, OneOf<"name", "email">>
 ```
 
 Record utilities retain known imported field types through generic aliases:
 
 ```floe
 import { Customer } from "./crm"
-typealias Public = Pick<Customer, "name">
-typealias Patch<T> = Partial<Omit<T, "id">>
+type Public = Pick<Customer, "name">
+type Patch<T> = Partial<Omit<T, "id">>
 export fn display(customer: Public): string { customer.name }
 export fn update(customer: Patch<Customer>): Option<string> { customer.name }
 ```
@@ -357,13 +382,13 @@ Combine TypeScript types with `Intersect<>`:
 import { tv, VariantProps } from "tailwind-variants"
 
 const cardVariants = tv({ base: "rounded-xl", variants: { size: { sm: "p-2" } } })
-typealias CardProps = Intersect<VariantProps<typeof cardVariants>, { className: string }>
+type CardProps = Intersect<VariantProps<typeof cardVariants>, { className: string }>
 ```
 
 For Floe-native record composition, prefer `...Spread` in a `{ }` record body:
 
 ```floe
-type CardProps = {
+struct CardProps {
   ...VariantProps<typeof cardVariants>,
   className: string,
 }
@@ -376,7 +401,7 @@ Use `->` for function types. Parameter labels are optional documentation:
 ```floe
 import { Request, Response } from "express"
 
-typealias Handler = (req: Request, res: Response) -> Promise<()>
+type Handler = (req: Request, res: Response) -> Promise<()>
 ```
 
 ## Nullable and optional type conversion

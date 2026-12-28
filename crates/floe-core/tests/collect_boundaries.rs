@@ -165,7 +165,7 @@ for (const fn of [synchronous, asynchronous]) {
 #[test]
 fn nested_awaits_in_named_constructors_use_the_shared_walker() {
     run(r#"
-type Row = { value: Result<number, Array<string>> }
+struct Row { value: Result<number, Array<string>> }
 export fn synchronous(next: () -> Result<number, string>) {
     collect {
         const row = Row { value: collect { next()? } }

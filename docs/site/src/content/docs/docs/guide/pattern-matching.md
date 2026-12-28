@@ -61,9 +61,7 @@ A variant's field shape — `(...)` for positional, `{ ... }` for named — is p
 ### Named-field variants
 
 ```floe
-type Shape = | Circle { radius: number }
-  | Rectangle { width: number, height: number }
-  | Triangle { base: number, height: number }
+enum Shape { Circle { radius: number }, Rectangle { width: number, height: number }, Triangle { base: number, height: number }, }
 
 fn area(shape: Shape): number {
   match shape {
@@ -79,9 +77,7 @@ Inside a named pattern, `{ width }` is shorthand for `{ width: width }`. Use `{ 
 ### Positional-field variants
 
 ```floe
-type Shape = | Circle(number)
-  | Rectangle(number, number)
-  | Triangle(number, number)
+enum Shape { Circle(number), Rectangle(number, number), Triangle(number, number), }
 
 fn area(shape: Shape): number {
   match shape {

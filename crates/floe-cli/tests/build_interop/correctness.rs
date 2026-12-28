@@ -11,7 +11,7 @@ mod generated_programs;
 #[test]
 fn nested_record_pattern_checks_the_payload_and_binds_the_renamed_field() {
     let dir = fixture(&[("main.fl", r#"
-export type Row = { data: (boolean, number) }
+export struct Row { data: (boolean, number) }
 export fn classify(x: Option<Row>): number {
     match x {
         Some({ data: (true, n) }) -> n + 1,
@@ -31,8 +31,8 @@ console.log(classify({ data: [true, 4] }), classify({ data: [false, 4] }), class
 #[test]
 fn nested_record_pattern_preserves_custom_some_and_option_layouts() {
     let dir = fixture(&[("main.fl", r#"
-export type Bag = Some(number) | Missing
-export type Row = { bag: Bag }
+export enum Bag { Some(number), Missing, }
+export struct Row { bag: Bag }
 export fn direct(x: Row): number {
     match x {
         { bag: Some(n) } -> n + 1,
@@ -129,7 +129,7 @@ fn correctness_seeded_inference_matches_strict_typescript_and_runtime() {
         let mut rng = Rng(seed);
         let mut floe = String::from(
             r#"
-type Box<T> = { value: T, extra: number = 3 }
+struct Box<T> { value: T, extra: number = 3 }
 fn identity<T>(x: T): T { x }
 fn pair<A, B>(a: A, b: B): (A, B) { (a, b) }
 fn apply<T, U>(x: T, f: (T) -> U): U { f(x) }
@@ -218,7 +218,7 @@ fn correctness_invalid_inference_is_rejected_before_publication() {
             "function bad(x:number|undefined):number{return x===undefined?'wrong':x;}",
         ),
         (
-            "type Box<T> = { value: T }\nexport fn bad(): Box<number> { Box { value: \"wrong\" } }",
+            "struct Box<T> { value: T }\nexport fn bad(): Box<number> { Box { value: \"wrong\" } }",
             "type Box<T>={value:T}; const bad:Box<number>={value:'wrong'};",
         ),
         (
@@ -230,7 +230,7 @@ fn correctness_invalid_inference_is_rejected_before_publication() {
             "type R={ok:true,value:number}|{ok:false,error:string}; function bad(x:R):number{return x.ok?x.value:x.error;}",
         ),
         (
-            "type Pair<T> = { first: T, second: T }\nexport fn bad(): number { const p = Pair { first: 1, second: \"wrong\" }\np.first }",
+            "struct Pair<T> { first: T, second: T }\nexport fn bad(): number { const p = Pair { first: 1, second: \"wrong\" }\np.first }",
             "type Pair<T>={first:T,second:T}; const bad:Pair<number>={first:1,second:'wrong'};",
         ),
     ];

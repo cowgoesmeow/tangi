@@ -143,6 +143,54 @@ fn run_checked(root: &Path, driver: &str) -> String {
 }
 
 #[test]
+fn imported_factory_uses_the_producers_payload_type() {
+    let dir = mixed_project();
+    let root = dir.path();
+    fs::write(
+        root.join("events.fl"),
+        "export struct Payload { value: number }\nexport enum Event { Received(Payload) }\nexport impl Event { fn label(self): string { \"received\" } }",
+    )
+    .unwrap();
+    fs::write(root.join("index.fl"), r#"export { Event } from "./events""#).unwrap();
+    fs::write(
+        root.join("config.fl"),
+        r#"import { Event } from "./events"
+fn describe<T>(value: T): string { "event" }
+struct Base { label: string = describe(Event.Received) }
+export struct Config { ...Base }"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.fl"),
+        r#"import { Event } from "./index"
+import { Config } from "./config"
+export fn label(): string { Config {}.label }
+export fn eventLabel(event: Event): string { event.label() }
+export fn makeEvent() {
+    const make = Event.Received
+    make
+}"#,
+    )
+    .unwrap();
+    compile(root, "events.fl");
+    compile(root, "index.fl");
+    compile(root, "config.fl");
+    compile(root, "main.fl");
+    let output = run_checked(
+        root,
+        r#"import { makeEvent, eventLabel } from './main';
+if (eventLabel(makeEvent()({ value: 42 })) !== 'received') throw Error('lost enum method');
+import { label } from './main';
+if (label() !== 'event') throw Error('exported default lost its factory');
+console.log(makeEvent()({ value: 42 }).value.value);
+if (false) {
+// @ts-expect-error a factory cannot lose its payload contract
+makeEvent()({value: 'wrong'});
+}"#,
+    );
+    assert_eq!(output.trim(), "42");
+}
+#[test]
 fn checker_distinguishes_local_number_from_package_boolean() {
     let dir = mixed_project();
     let root = dir.path();
@@ -189,10 +237,7 @@ fn portable_library_retains_es_checks_on_each_bundler_host() {
     let project = fixture(&[
         ("floe.jsonc", r#"{"runtime":"es"}"#),
         ("index.fl", "export const x = 1\n"),
-        (
-            "host.fl",
-            "export fn title(): string { document.title }\n",
-        ),
+        ("host.fl", "export fn title(): string { document.title }\n"),
     ]);
     for platform in ["client", "ssr", "bun"] {
         let flags = ["--platform", platform];
@@ -432,7 +477,7 @@ fn guarded_match_evaluates_its_subject_once() {
         (
             "main.fl",
             r#"import trusted { record } from "./counter"
-type Choice = | Hit(number) | Miss(number)
+enum Choice { Hit(number), Miss(number), }
 fn subject(): Choice { Hit(record(4)) }
 export fn pick(): number {
     match subject() {
@@ -461,7 +506,7 @@ fn match_guards_keep_bindings_scoped_and_subject_effects_once() {
         (
             "main.fl",
             r#"import trusted { record } from "./counter"
-type Choice = | Hit(number) | Miss(number)
+enum Choice { Hit(number), Miss(number), }
 export fn scoped(): number {
     const n = 20
     match Hit(record(4)) {
@@ -528,12 +573,12 @@ fn same_named_variants_keep_their_payloads_across_modules() {
     let dir = fixture(&[
         (
             "left.fl",
-            "export type Left = | Item(number, number) | Missing\n\
+            "export enum Left { Item(number, number), Missing, }\n\
                      export fn left(): Left { Item(3, 5) }\n",
         ),
         (
             "right.fl",
-            "export type Right = | Item(string) | Other\n\
+            "export enum Right { Item(string), Other, }\n\
                       export fn right(): Right { Item(\"hi\") }\n",
         ),
         (
@@ -564,7 +609,7 @@ fn same_named_variants_keep_their_payloads_across_modules() {
 fn user_ok_constructor_keeps_its_union_layout() {
     let dir = fixture(&[(
         "main.fl",
-        "export type Left = | Ok(number, number) | Missing\n\
+        "export enum Left { Ok(number, number), Missing, }\n\
                                     export fn left(): Left { Ok(3, 5) }\n",
     )]);
     compile(dir.path(), "main.fl");
@@ -580,8 +625,8 @@ fn user_option_and_result_names_keep_unit_and_payload_layouts() {
     let dir = fixture(&[(
         "main.fl",
         r#"
-export type Choice = | Some(number) | None | Ok | Err(string)
-export typealias ChoiceAlias = Choice
+export enum Choice { Some(number), None, Ok, Err(string), }
+export type ChoiceAlias = Choice
 export fn some(): ChoiceAlias { Some(7) }
 export fn none(): Choice { None }
 export fn ok(): Choice { Ok }
@@ -736,7 +781,7 @@ fn array_take_rejects_a_string_count_at_the_argument() {
 fn recursive_alias_is_a_bounded_build_error() {
     let dir = fixture(&[(
         "main.fl",
-        "typealias Tree = Array<Tree>\n\
+        "type Tree = Array<Tree>\n\
                                     export fn identity(x: Tree): Tree { x }\n",
     )]);
     // Bound the child so a regression cannot hang the test runner.
@@ -765,4 +810,60 @@ fn recursive_alias_is_a_bounded_build_error() {
         "{result}"
     );
     assert!(!dir.path().join(".floe").exists());
+}
+
+#[test]
+fn floe_barrel_consumers_keep_public_inherent_methods() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("package.json"), r#"{"type":"commonjs"}"#).unwrap();
+    fs::write(
+        root.join("owner.fl"),
+        r#"export opaque enum Secret<T> { SecretValue(T), NoSecret }
+export struct User { name: string }
+impl User {
+    export fn label(self): string { self.name }
+    fn implementation(self): string { self.name }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("barrel.fl"),
+        r#"export { User, Secret } from "./owner""#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("index.fl"),
+        r#"export { User, Secret } from "./barrel""#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.fl"),
+        r#"import { User } from "./index"
+export fn label(): string {
+    const user = User { name: "Ada" }
+    user.label()
+}
+export fn qualified(): string { User.label(User { name: "Grace" }) }
+export fn shadow(User: string, user: User): string { user.label() }
+"#,
+    )
+    .unwrap();
+    for file in ["owner.fl", "barrel.fl", "index.fl", "main.fl"] {
+        compile(root, file);
+    }
+    let stdout = run_checked(
+        root,
+        r#"import { label, qualified, shadow } from './main';
+         import * as barrel from './index';
+         import * as owner from './owner';
+         if ('Secret' in barrel || 'Secret' in owner) throw Error('opaque constructor leaked');
+         if (false) {
+           // @ts-expect-error opaque enums expose no factory
+           barrel.Secret.SecretValue('forged');
+         }
+         console.log(JSON.stringify([label(), qualified(), shadow('local', {name:'Lin'}), Object.keys(barrel.User)]));"#,
+    );
+    assert_eq!(stdout.trim(), r#"["Ada","Grace","Lin",["label"]]"#);
 }

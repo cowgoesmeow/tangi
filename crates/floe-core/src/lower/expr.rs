@@ -287,10 +287,10 @@ impl Lowerer<'_> {
             }
 
             SyntaxKind::CONSTRUCT_EXPR => {
-                // For qualified variants like Route.Profile(...), there are multiple
-                // idents before '('. We want the last one (the variant name).
+                // Retain the qualifier so same-named variants cannot select
+                // another enum's constructor during checking.
                 let idents = self.collect_idents_before_lparen(node);
-                let type_name = idents.last()?.clone();
+                let type_name = idents.join(".");
 
                 let mut spread = None;
                 let mut args = Vec::new();

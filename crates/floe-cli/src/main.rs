@@ -6,6 +6,7 @@ mod env;
 mod fixes;
 mod helpers;
 mod migrate;
+mod migrate_035;
 mod navigate;
 mod neovim;
 mod project;
@@ -200,9 +201,12 @@ enum Command {
     /// Capture and compare public package declarations (explicit opt-in)
     #[command(subcommand)]
     Api(api::ApiCommand),
-    /// Convert a conservative TypeScript subset to a validated sibling .fl module
+    /// Convert TypeScript to Floe, or upgrade Floe 0.35 declarations in place
     Migrate {
         path: PathBuf,
+        /// Treat all .fl inputs as 0.35 sources (old record declarations become structs)
+        #[arg(long = "from-035", conflicts_with_all = ["analyze", "interactive", "json"])]
+        from_035: bool,
         /// Preview the validated conversion without writing files
         #[arg(long)]
         dry_run: bool,
@@ -349,12 +353,15 @@ fn run(command: Command) -> Result<()> {
         Command::Api(command) => command.run(),
         Command::Migrate {
             path,
+            from_035,
             dry_run,
             analyze,
             interactive,
             json,
         } => {
-            if json {
+            if from_035 {
+                migrate_035::run(&path, dry_run)
+            } else if json {
                 migrate::report_json(&path, &mut std::io::stdout().lock())
             } else {
                 migrate::run(&path, dry_run, analyze, interactive)

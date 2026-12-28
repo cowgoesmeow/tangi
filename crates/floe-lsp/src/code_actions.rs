@@ -87,6 +87,36 @@ pub(super) fn diagnostic_keys(diagnostics: &[Diagnostic]) -> Box<[u64]> {
     keys
 }
 
+fn visible_export_path(uri: &Url, target: &Url, other: &Document, name: &str) -> Option<String> {
+    if target == uri || !other.value_exports.iter().any(|export| export == name) {
+        return None;
+    }
+    let from = uri.to_file_path().ok()?;
+    let to = target.to_file_path().ok()?;
+    let same_package = floe_core::resolve::workspace::same_package(&from, &to);
+    let program = other.typed_program.as_ref()?;
+    if !super::completion::workspace::exported_names(program, same_package)
+        .iter()
+        .any(|(export, _)| export == name)
+    {
+        return None;
+    }
+    relative_import_path(from.parent()?, &to)
+}
+
+fn applicable_diagnostic(
+    doc: &Document,
+    params: &CodeActionParams,
+    diagnostic: &Diagnostic,
+) -> bool {
+    diagnostic.range.end >= params.range.start
+        && diagnostic.range.start <= params.range.end
+        && doc
+            .action_diagnostics
+            .binary_search(&diagnostic_key(diagnostic))
+            .is_ok()
+}
+
 impl FloeLsp {
     #[allow(clippy::too_many_lines)]
     pub(super) async fn handle_code_action(
@@ -95,7 +125,9 @@ impl FloeLsp {
     ) -> Result<Option<CodeActionResponse>> {
         let requested = |kind: &CodeActionKind| {
             params.context.only.as_ref().is_none_or(|kinds| {
-                kinds.iter().any(|parent| kind.as_str().starts_with(parent.as_str()))
+                kinds
+                    .iter()
+                    .any(|parent| kind.as_str().starts_with(parent.as_str()))
             })
         };
         let quickfix = requested(&CodeActionKind::QUICKFIX);
@@ -108,34 +140,31 @@ impl FloeLsp {
         let Some(doc) = docs.get(uri) else {
             return Ok(None);
         };
-        let Some(program) = &doc.typed_program else {
-            return Ok(None);
-        };
         // A request carrying old diagnostics must not produce unrelated edits
         // against a newer buffer, even if a refactor would otherwise be available.
-        if params.context.diagnostics.iter().filter(|diagnostic| {
-            diagnostic.source.as_deref() == Some("floe")
-        }).any(|diagnostic| {
-            doc.action_diagnostics.binary_search(&diagnostic_key(diagnostic)).is_err()
-        }) {
+        if params
+            .context
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.source.as_deref() == Some("floe"))
+            .any(|diagnostic| {
+                doc.action_diagnostics
+                    .binary_search(&diagnostic_key(diagnostic))
+                    .is_err()
+            })
+        {
             return Ok(None);
         }
         let mut actions = Vec::new();
         let mut relevant = std::collections::HashSet::from([uri.clone()]);
-        if annotation {
+        if annotation && let Some(program) = &doc.typed_program {
             annotation_actions(uri, doc, program, params.range, &mut actions);
         }
         for diagnostic in &params.context.diagnostics {
             if !quickfix {
                 break;
             }
-            if diagnostic.range.end < params.range.start
-                || diagnostic.range.start > params.range.end
-                || doc
-                    .action_diagnostics
-                    .binary_search(&diagnostic_key(diagnostic))
-                    .is_err()
-            {
+            if !applicable_diagnostic(doc, &params, diagnostic) {
                 continue;
             }
             let start = position_to_offset(&doc.content, diagnostic.range.start);
@@ -145,6 +174,10 @@ impl FloeLsp {
             if let Some(action) = shared_action(uri, doc, diagnostic, span) {
                 actions.push(action);
             }
+            declaration_action(uri, doc, diagnostic, start, end, &mut actions);
+            let Some(program) = &doc.typed_program else {
+                continue;
+            };
             if message.starts_with("unused import `") {
                 for item in &program.items {
                     let ItemKind::Import(import) = &item.kind else {
@@ -207,20 +240,9 @@ impl FloeLsp {
                 {
                     continue;
                 }
+                method_call_actions(uri, doc, program, diagnostic, start, name, &mut actions);
                 for (target, other) in &*docs {
-                    if target == uri {
-                        continue;
-                    }
-                    if !other.value_exports.iter().any(|export| export == name) {
-                        continue;
-                    }
-                    let (Ok(from), Ok(to)) = (uri.to_file_path(), target.to_file_path()) else {
-                        continue;
-                    };
-                    let Some(path) = from
-                        .parent()
-                        .and_then(|base| relative_import_path(base, &to))
-                    else {
+                    let Some(path) = visible_export_path(uri, target, other, name) else {
                         continue;
                     };
                     if let Some(suggestion) = suggestions::suggest(
@@ -298,7 +320,10 @@ impl FloeLsp {
             .copied()
             .unwrap_or_default()
             .adapt(&mut actions);
-        if !self.action_inputs_current(&relevant, &dependency_snapshots).await {
+        if !self
+            .action_inputs_current(&relevant, &dependency_snapshots)
+            .await
+        {
             return Ok(None);
         }
         Ok((!actions.is_empty()).then_some(actions))
@@ -321,24 +346,26 @@ impl FloeLsp {
                     (None, None) => false,
                     _ => true,
                 }
-        })
-        {
+        }) {
             return false;
         }
         let current = self.documents.read().await;
-        !relevant.iter().any(|uri| {
-            match (dependency_snapshots.get(uri), current.get(uri)) {
+        !relevant.iter().any(
+            |uri| match (dependency_snapshots.get(uri), current.get(uri)) {
                 (Some((version, content)), Some(doc)) => {
                     doc.version != *version || !std::sync::Arc::ptr_eq(&doc.content, content)
                 }
                 (None, None) => false,
                 _ => true,
-            }
-        })
+            },
+        )
     }
 }
 
-fn include_action_dependencies(docs: &HashMap<Url, Document>, relevant: &mut std::collections::HashSet<Url>) {
+fn include_action_dependencies(
+    docs: &HashMap<Url, Document>,
+    relevant: &mut std::collections::HashSet<Url>,
+) {
     // Imports introduced by an action are dependencies too. Include their
     // closure, but do not let an unrelated project's analysis block edits.
     let mut queue: Vec<_> = relevant.iter().cloned().collect();
@@ -355,6 +382,156 @@ fn include_action_dependencies(docs: &HashMap<Url, Document>, relevant: &mut std
     }
 }
 
+fn declaration_action(
+    uri: &Url,
+    doc: &Document,
+    diagnostic: &Diagnostic,
+    start: usize,
+    end: usize,
+    actions: &mut Vec<CodeActionOrCommand>,
+) {
+    use floe_core::lexer::{Lexer, token::TokenKind};
+    let tokens = Lexer::new(&doc.content).tokenize();
+    for (index, token) in tokens.iter().enumerate() {
+        let is_impl = token.kind == TokenKind::For;
+        let is_type = token.kind == TokenKind::Type;
+        if !is_impl && !is_type {
+            continue;
+        }
+        let Some(brace) = tokens[index + 1..].iter().find(|next| {
+            matches!(
+                next.kind,
+                TokenKind::LeftBrace | TokenKind::Eof | TokenKind::Semicolon
+            )
+        }) else {
+            continue;
+        };
+        let declaration_end = tokens[index + 1..]
+            .iter()
+            .find(|next| next.kind == TokenKind::RightBrace)
+            .map_or(brace.span.end, |next| next.span.end);
+        if brace.kind != TokenKind::LeftBrace || start > declaration_end || end < token.span.start {
+            continue;
+        }
+        let header = &doc.content[token.span.start..brace.span.start];
+        if contains_comment(header) {
+            continue;
+        }
+        if is_impl && !header.contains(':') && diagnostic.message.contains("impl") {
+            actions.push(action(
+                uri,
+                doc,
+                diagnostic,
+                "Replace inherent `for` with `impl`",
+                token.span.start,
+                token.span.end,
+                "impl".into(),
+            ));
+        } else if is_type
+            && diagnostic.message.contains("struct")
+            && let Some(equal) = header.rfind('=')
+        {
+            let name = header["type".len()..equal].trim();
+            actions.push(action(
+                uri,
+                doc,
+                diagnostic,
+                "Replace nominal declaration with `struct`",
+                token.span.start,
+                brace.span.start,
+                format!("struct {name} "),
+            ));
+        }
+    }
+}
+
+fn method_call_actions(
+    uri: &Url,
+    doc: &Document,
+    program: &floe_core::parser::ast::TypedProgram,
+    diagnostic: &Diagnostic,
+    start: usize,
+    name: &str,
+    actions: &mut Vec<CodeActionOrCommand>,
+) {
+    use floe_core::parser::ast::Arg;
+    let syntax = floe_core::parser::Parser::parse_lossy(&doc.content).0;
+    floe_core::walk::walk_program(&syntax, &mut |expr| {
+        let ExprKind::Call { callee, args, .. } = &expr.kind else {
+            return;
+        };
+        if callee.span.start != start
+            || !matches!(&callee.kind, ExprKind::Identifier(ident) if ident == name)
+        {
+            return;
+        }
+        let Some(Arg::Positional(receiver)) = args.first() else {
+            return;
+        };
+        let mut receiver_type = None;
+        floe_core::walk::walk_program(program, &mut |typed| {
+            if typed.span == receiver.span
+                && !matches!(typed.ty.as_ref(), Type::Unknown | Type::Error)
+            {
+                receiver_type = Some(super::completion::type_base_name(&typed.ty).to_owned());
+            }
+        });
+        let owner = receiver_type.as_deref().or_else(|| match &receiver.kind {
+            ExprKind::Identifier(name) => doc
+                .type_map
+                .get(name)
+                .map(|ty| super::completion::base_type_name(ty)),
+            _ => None,
+        });
+        let Some(owner) = owner else { return };
+        let mut candidates = doc.index.symbols.iter().filter(|symbol| {
+            symbol.name == name
+                && symbol.has_receiver
+                && symbol.owner_type.as_deref() == Some(owner)
+        });
+        if candidates.next().is_none() || candidates.next().is_some() {
+            return;
+        }
+        let Some(receiver_text) = doc.content.get(receiver.span.start..receiver.span.end) else {
+            return;
+        };
+        let Some(call_text) = doc.content.get(callee.span.end..expr.span.end) else {
+            return;
+        };
+        if contains_comment(call_text) {
+            return;
+        }
+        let tail = if let Some(next) = args.get(1) {
+            let next = match next {
+                Arg::Positional(value) => value.span.start,
+                Arg::Named { .. } => return,
+            };
+            doc.content
+                .get(next..expr.span.end.saturating_sub(1))
+                .unwrap_or("")
+        } else {
+            ""
+        };
+        let receiver_text = if matches!(
+            receiver.kind,
+            ExprKind::Identifier(_) | ExprKind::Member { .. } | ExprKind::Call { .. }
+        ) {
+            receiver_text.to_owned()
+        } else {
+            format!("({receiver_text})")
+        };
+        actions.push(action(
+            uri,
+            doc,
+            diagnostic,
+            &format!("Use `{receiver_text}.{name}(…)`"),
+            expr.span.start,
+            expr.span.end,
+            format!("{receiver_text}.{name}({tail})"),
+        ));
+    });
+}
+
 // Only emit surface types whose spelling and inference semantics are known.
 // In particular, do not freeze polymorphic variables or expose foreign/internal names.
 fn annotation_type(ty: &Type, depth: usize) -> Option<String> {
@@ -369,12 +546,19 @@ fn annotation_type(ty: &Type, depth: usize) -> Option<String> {
         Type::Array(inner) => format!("Array<{}>", annotation_type(inner, depth + 1)?),
         Type::Promise(inner) => format!("Promise<{}>", annotation_type(inner, depth + 1)?),
         Type::Map { key, value } => format!(
-            "Map<{}, {}>", annotation_type(key, depth + 1)?, annotation_type(value, depth + 1)?
+            "Map<{}, {}>",
+            annotation_type(key, depth + 1)?,
+            annotation_type(value, depth + 1)?
         ),
         Type::Set { element } => format!("Set<{}>", annotation_type(element, depth + 1)?),
-        Type::Tuple(items) => format!("({})", items.iter()
-            .map(|ty| annotation_type(ty, depth + 1))
-            .collect::<Option<Vec<_>>>()?.join(", ")),
+        Type::Tuple(items) => format!(
+            "({})",
+            items
+                .iter()
+                .map(|ty| annotation_type(ty, depth + 1))
+                .collect::<Option<Vec<_>>>()?
+                .join(", ")
+        ),
         _ => return None,
     })
 }
@@ -391,9 +575,14 @@ fn annotation_actions(
     let start = position_to_offset(&doc.content, range.start);
     let end = position_to_offset(&doc.content, range.end);
     for item in &program.items {
-        let ItemKind::Const(decl) = &item.kind else { continue };
-        let ConstBinding::Name(name) = &decl.binding else { continue };
-        let item_end = item.span.start + doc.content[item.span.start..item.span.end].trim_end().len();
+        let ItemKind::Const(decl) = &item.kind else {
+            continue;
+        };
+        let ConstBinding::Name(name) = &decl.binding else {
+            continue;
+        };
+        let item_end =
+            item.span.start + doc.content[item.span.start..item.span.end].trim_end().len();
         let outside = if start == end {
             start < item.span.start || start >= item_end
         } else {
@@ -402,13 +591,19 @@ fn annotation_actions(
         if decl.type_ann.is_some() || outside {
             continue;
         }
-        let Some(ty) = annotation_type(&decl.value.ty, 0) else { continue };
-        let Some(prefix) = doc.content.get(item.span.start..decl.value.span.start) else { continue };
+        let Some(ty) = annotation_type(&decl.value.ty, 0) else {
+            continue;
+        };
+        let Some(prefix) = doc.content.get(item.span.start..decl.value.span.start) else {
+            continue;
+        };
         let mut lexer = Lexer::new(prefix);
         let mut binding_end = None;
         loop {
             let token = lexer.next_token();
-            if token.kind == TokenKind::Eof { break; }
+            if token.kind == TokenKind::Eof {
+                break;
+            }
             if prefix.get(token.span.start..token.span.end) == Some(name.as_str()) {
                 binding_end = Some(item.span.start + token.span.end);
                 break;
@@ -416,9 +611,16 @@ fn annotation_actions(
         }
         let Some(offset) = binding_end else { continue };
         let CodeActionOrCommand::CodeAction(mut candidate) = action(
-            uri, doc, &Diagnostic::default(), "Add inferred type annotation",
-            offset, offset, format!(": {ty}"),
-        ) else { continue };
+            uri,
+            doc,
+            &Diagnostic::default(),
+            "Add inferred type annotation",
+            offset,
+            offset,
+            format!(": {ty}"),
+        ) else {
+            continue;
+        };
         candidate.kind = Some(CodeActionKind::REFACTOR_REWRITE);
         candidate.diagnostics = None;
         actions.push(CodeActionOrCommand::CodeAction(candidate));
@@ -498,17 +700,19 @@ fn validated_actions(
         };
         let annotation = candidate.kind == Some(CodeActionKind::REFACTOR_REWRITE)
             && candidate.diagnostics.is_none();
-        if !annotation && !candidate.diagnostics.as_ref().is_some_and(|targets| {
-            !targets.is_empty()
-                && targets.iter().all(|target| {
-                    baseline.iter().any(|current| {
-                        current.range == target.range
-                            && current.code == target.code
-                            && current.message == target.message
-                            && current.severity == target.severity
+        if !annotation
+            && !candidate.diagnostics.as_ref().is_some_and(|targets| {
+                !targets.is_empty()
+                    && targets.iter().all(|target| {
+                        baseline.iter().any(|current| {
+                            current.range == target.range
+                                && current.code == target.code
+                                && current.message == target.message
+                                && current.severity == target.severity
+                        })
                     })
-                })
-        }) {
+            })
+        {
             return false;
         }
         if candidate.disabled.is_some() {
@@ -517,16 +721,23 @@ fn validated_actions(
         let Some(edits) = action_edits(candidate, source) else {
             return false;
         };
-        if annotation && checked_doc.typed_program.as_ref().is_none_or(|program| {
-            !program.items.iter().any(|item| {
-                edits.iter().all(|edit| item.span.start <= edit.start && edit.end <= item.span.end)
-                    && !baseline.iter().any(|diagnostic| {
-                        diagnostic.severity == Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR)
-                            && position_to_offset(source, diagnostic.range.start) < item.span.end
-                            && position_to_offset(source, diagnostic.range.end) > item.span.start
-                    })
+        if annotation
+            && checked_doc.typed_program.as_ref().is_none_or(|program| {
+                !program.items.iter().any(|item| {
+                    edits
+                        .iter()
+                        .all(|edit| item.span.start <= edit.start && edit.end <= item.span.end)
+                        && !baseline.iter().any(|diagnostic| {
+                            diagnostic.severity
+                                == Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR)
+                                && position_to_offset(source, diagnostic.range.start)
+                                    < item.span.end
+                                && position_to_offset(source, diagnostic.range.end)
+                                    > item.span.start
+                        })
+                })
             })
-        }) {
+        {
             return false;
         }
         let Some(proposed) = suggestions::apply(source, &edits) else {
@@ -685,7 +896,10 @@ fn qualify_match_type(ty: &Type, module: &str, names: &std::collections::HashSet
         }
         Type::Applied { name, args } if names.contains(name.as_str()) => Some(Type::Applied {
             name: format!("{module}::{name}"),
-            args: args.iter().map(|arg| qualify_match_type(arg, module, names)).collect(),
+            args: args
+                .iter()
+                .map(|arg| qualify_match_type(arg, module, names))
+                .collect(),
         }),
         _ => None,
     })
@@ -730,18 +944,28 @@ pub(super) fn match_type(
             if let ItemKind::TypeDecl(decl) = &item.kind
                 && decl.name == *name
             {
-                let names = program.items.iter().filter_map(|item| match &item.kind {
-                    ItemKind::TypeDecl(decl) => Some(decl.name.as_str()),
-                    _ => None,
-                }).chain(doc.index.symbols.iter()
-                    .filter(|symbol| symbol.import_source.is_some())
-                    .map(|symbol| symbol.name.as_str()))
+                let names = program
+                    .items
+                    .iter()
+                    .filter_map(|item| match &item.kind {
+                        ItemKind::TypeDecl(decl) => Some(decl.name.as_str()),
+                        _ => None,
+                    })
+                    .chain(
+                        doc.index
+                            .symbols
+                            .iter()
+                            .filter(|symbol| symbol.import_source.is_some())
+                            .map(|symbol| symbol.name.as_str()),
+                    )
                     .filter(|name| !decl.type_params.iter().any(|param| param.as_str() == *name))
                     .collect();
                 let resolve = |expr: &floe_core::parser::ast::TypedTypeExpr| {
                     let ty = floe_core::checker::simple_resolve_type_expr(expr);
-                    let ty = module.as_ref().and_then(|path| path.to_str())
-                        .map_or_else(|| ty.clone(), |module| qualify_match_type(&ty, module, &names));
+                    let ty = module.as_ref().and_then(|path| path.to_str()).map_or_else(
+                        || ty.clone(),
+                        |module| qualify_match_type(&ty, module, &names),
+                    );
                     if args.is_empty() {
                         ty
                     } else {
@@ -771,12 +995,7 @@ pub(super) fn match_type(
                             .map(|value| Type::StringLiteral(value.clone()))
                             .collect(),
                     ),
-                    TypeDef::Alias(alias) => match_type(
-                        docs,
-                        uri,
-                        &resolve(alias),
-                        seen,
-                    ),
+                    TypeDef::Alias(alias) => match_type(docs, uri, &resolve(alias), seen),
                     TypeDef::Record(_) => ty.clone(),
                 };
             }
@@ -808,7 +1027,10 @@ fn imported_match_type(
         };
         let name = super::goto_def::imported_name(symbol, &doc.content).to_owned();
         let imported = match ty {
-            Type::Applied { args, .. } => Type::Applied { name, args: args.clone() },
+            Type::Applied { args, .. } => Type::Applied {
+                name,
+                args: args.clone(),
+            },
             _ => Type::Named(name),
         };
         return match_type(docs, &target, &imported, seen);
@@ -1074,19 +1296,25 @@ mod tests {
         let uri = Url::from_file_path(std::env::temp_dir().join("floe-annotation.fl")).unwrap();
         for (text, expected) in [
             ("const answer = 42\n", Some("const answer: number = 42\n")),
-            ("const flags = [true, false]\n", Some("const flags: Array<boolean> = [true, false]\n")),
+            (
+                "const flags = [true, false]\n",
+                Some("const flags: Array<boolean> = [true, false]\n"),
+            ),
             ("const identity = (x) => x\n", None),
             ("const broken = absent()\n", None),
         ] {
             let source: std::sync::Arc<str> = text.into();
             let overlays = HashMap::from([(uri.clone(), source.clone())]);
-            let (doc, diagnostics) = FloeLsp::analyse_document(
-                &mut None, &overlays, &uri, &source, 7, || false,
-            ).unwrap();
+            let (doc, diagnostics) =
+                FloeLsp::analyse_document(&mut None, &overlays, &uri, &source, 7, || false)
+                    .unwrap();
             if !text.contains("absent") {
-                assert!(diagnostics.iter().all(|d| d.severity != Some(
-                    tower_lsp::lsp_types::DiagnosticSeverity::ERROR
-                )), "{diagnostics:?}");
+                assert!(
+                    diagnostics.iter().all(
+                        |d| d.severity != Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR)
+                    ),
+                    "{diagnostics:?}"
+                );
             }
             let mut candidates = Vec::new();
             if let Some(program) = &doc.typed_program {
@@ -1098,7 +1326,10 @@ mod tests {
                     panic!("expected one checked annotation for {text}");
                 };
                 let edits = action_edits(action, &source).unwrap();
-                assert_eq!(suggestions::apply(&source, &edits).as_deref(), Some(expected));
+                assert_eq!(
+                    suggestions::apply(&source, &edits).as_deref(),
+                    Some(expected)
+                );
             } else {
                 assert!(checked.is_empty(), "unsafe annotation for {text}");
             }
@@ -1110,23 +1341,37 @@ mod tests {
         let uri = Url::from_file_path(std::env::temp_dir().join("floe-array-fix.fl")).unwrap();
         let source: std::sync::Arc<str> = "const flags: number = [true, false]\n".into();
         let overlays = HashMap::from([(uri.clone(), source.clone())]);
-        let (doc, diagnostics) = FloeLsp::analyse_document(
-            &mut None, &overlays, &uri, &source, 2, || false,
-        ).unwrap();
-        let diagnostic = diagnostics.iter().find(|d| d.message.contains("binding annotation")).unwrap();
+        let (doc, diagnostics) =
+            FloeLsp::analyse_document(&mut None, &overlays, &uri, &source, 2, || false).unwrap();
+        let diagnostic = diagnostics
+            .iter()
+            .find(|d| d.message.contains("binding annotation"))
+            .unwrap();
         let start = position_to_offset(&source, diagnostic.range.start);
         let end = position_to_offset(&source, diagnostic.range.end);
         let program = doc.typed_program.as_ref().unwrap();
         let (span, ty) = correction_target(
-            &program.items[0], start, end, suggestions::diagnostic_message(&diagnostic.message),
-        ).unwrap();
+            &program.items[0],
+            start,
+            end,
+            suggestions::diagnostic_message(&diagnostic.message),
+        )
+        .unwrap();
         let replacement = annotation_type(ty, 0).unwrap();
         assert_eq!(replacement, "Array<boolean>");
         let candidate = action(
-            &uri, &doc, diagnostic, "Change type to `Array<boolean>`",
-            span.start, span.start + source[span.start..span.end].trim_end().len(), replacement,
+            &uri,
+            &doc,
+            diagnostic,
+            "Change type to `Array<boolean>`",
+            span.start,
+            span.start + source[span.start..span.end].trim_end().len(),
+            replacement,
         );
-        assert_eq!(validated_actions(vec![candidate], &source, 2, &overlays, &uri).len(), 1);
+        assert_eq!(
+            validated_actions(vec![candidate], &source, 2, &overlays, &uri).len(),
+            1
+        );
     }
     use super::*;
     use std::path::Path;
@@ -1190,16 +1435,19 @@ mod tests {
         for level in 0..8 {
             let next = level + 1;
             source.push_str(&format!(
-                "type Level{level}<T> = Branch{level}(Level{next}<T>, Level{next}<T>) | Empty{level}\n"
+                "enum Level{level}<T> {{ Branch{level}(Level{next}<T>, Level{next}<T>), Empty{level}, }}\n"
             ));
         }
-        source.push_str("type Level8<T> = Leaf(T) | Empty8\n");
+        source.push_str("enum Level8<T> { Leaf(T), Empty8, }\n");
         let source = std::sync::Arc::from(source);
-        let (doc, _) = FloeLsp::analyse_document(
-            &mut None, &HashMap::new(), &uri, &source, 1, || false,
-        ).unwrap();
+        let (doc, _) =
+            FloeLsp::analyse_document(&mut None, &HashMap::new(), &uri, &source, 1, || false)
+                .unwrap();
         let docs = HashMap::from([(uri.clone(), doc)]);
-        let ty = Type::Applied { name: "Level0".into(), args: vec![Type::Bool].into() };
+        let ty = Type::Applied {
+            name: "Level0".into(),
+            args: vec![Type::Bool].into(),
+        };
         let resolved = match_type(&docs, &uri, &ty, &mut std::collections::HashSet::new());
         let Type::Union { variants, .. } = resolved else {
             panic!("expected the outer union");
@@ -1211,7 +1459,12 @@ mod tests {
         assert_eq!(variants[0].1, vec![expected.clone(), expected.clone()]);
         // The coverage callback can request the next level without eagerly
         // materializing both copies of the rest of the declaration graph.
-        let nested = match_type(&docs, &uri, &expected, &mut std::collections::HashSet::new());
+        let nested = match_type(
+            &docs,
+            &uri,
+            &expected,
+            &mut std::collections::HashSet::new(),
+        );
         assert!(matches!(nested, Type::Union { variants, .. }
             if matches!(&variants[0].1[0], Type::Applied { name, .. } if name.ends_with("::Level2"))));
     }

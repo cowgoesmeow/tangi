@@ -3,7 +3,7 @@
 // (e.g. Cloudflare Workers) where the runtime loads `default` from the
 // compiled module.
 
-type AppConfig = {
+struct AppConfig {
     name: string,
     version: string,
 }

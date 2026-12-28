@@ -453,10 +453,10 @@ impl<'src> Lexer<'src> {
         token::lookup_keyword(word).unwrap_or_else(|| TokenKind::Identifier(word.to_string()))
     }
 
-    /// Consume a run of non-ASCII (UTF-8 multi-byte) characters as an identifier.
+    /// An identifier starting with a Unicode character can have an ASCII suffix.
     /// This handles emoji, unicode symbols, and non-Latin text in JSX content.
     fn scan_unicode_text(&mut self, start: usize) -> TokenKind {
-        while !self.is_at_end() && self.bytes[self.pos] >= UTF8_MULTIBYTE_FLAG {
+        while !self.is_at_end() && (self.bytes[self.pos] >= UTF8_MULTIBYTE_FLAG || self.peek_is_ident_char()) {
             self.advance();
         }
         let text = &self.source[start..self.pos];
@@ -735,7 +735,7 @@ mod tests {
     #[test]
     fn keywords() {
         assert_eq!(
-            lex("const let fn export import match type typealias opaque"),
+            lex("const let fn export import match type struct enum opaque"),
             vec![
                 TokenKind::Const,
                 TokenKind::Let,
@@ -744,7 +744,8 @@ mod tests {
                 TokenKind::Import,
                 TokenKind::Match,
                 TokenKind::Type,
-                TokenKind::Typealias,
+                TokenKind::Struct,
+                TokenKind::Enum,
                 TokenKind::Opaque,
                 TokenKind::Eof,
             ]
@@ -778,7 +779,7 @@ mod tests {
 
     #[test]
     fn banned_keywords() {
-        let tokens = lex("class throw undefined any as enum function return");
+        let tokens = lex("class throw undefined any as function return");
         assert_eq!(
             tokens,
             vec![
@@ -787,7 +788,6 @@ mod tests {
                 TokenKind::Banned(BannedKeyword::Undefined),
                 TokenKind::Banned(BannedKeyword::Any),
                 TokenKind::Banned(BannedKeyword::As),
-                TokenKind::Banned(BannedKeyword::Enum),
                 TokenKind::Banned(BannedKeyword::Function),
                 TokenKind::Banned(BannedKeyword::Return),
                 TokenKind::Eof,

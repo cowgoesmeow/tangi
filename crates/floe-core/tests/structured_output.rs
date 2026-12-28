@@ -31,7 +31,7 @@ if (calls.join() !== 'before,5,before,0,before') throw Error(calls.join());
 #[test]
 fn records_keep_computed_proto_keys_and_read_fields_in_order() {
     let code = execute(r#"
-type Info = { first: number, second: number }
+struct Info { first: number, second: number }
 export fn record(first: number, source: Info) {
     { first: first, __proto__: source.first, second: source.second }
 }
@@ -47,7 +47,7 @@ if (Object.keys(obj).join() !== 'first,__proto__,second' || reads.join() !== '1,
 #[test]
 fn discarded_record_access_and_writable_literal_unions_remain_valid_typescript() {
     let code = execute(r#"
-type User = { name: string }
+struct User { name: string }
 export fn choose(flag: boolean) {
     let value = if flag { const n = 1
  "a" } else { "b" }
@@ -85,7 +85,7 @@ try { collectBoth(() => { throw sentinel }); throw Error('did not throw'); } cat
 #[test]
 fn repeated_structural_validators_share_code_but_not_visited_sets() {
     let code = execute(r#"
-type User = { values: Array<number> }
+struct User { values: Array<number> }
 export fn direct(__v: unknown) { parse<User>(__v) }
 export fn piped(input: unknown) { input |> parse<User> }
 "#, r#"
@@ -102,7 +102,7 @@ if (direct(obj).ok || piped(obj).ok) throw Error('reused validation state');
 #[test]
 fn large_literal_union_checks_are_shared_without_allocating_cycle_state() {
     let code = execute(r#"
-typealias Status = OneOf<"pending", "approved", "rejected", "under_review", "withdrawn", "suspended", "completed", "archived", "deleted", "reopened", "submitted", "processing", "confirmed", "failed">
+type Status = OneOf<"pending", "approved", "rejected", "under_review", "withdrawn", "suspended", "completed", "archived", "deleted", "reopened", "submitted", "processing", "confirmed", "failed">
 export fn direct(input: unknown) { parse<Status>(input) }
 export fn piped(input: unknown) { input |> parse<Status> }
 "#, r#"

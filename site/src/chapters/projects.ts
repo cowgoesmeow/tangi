@@ -36,7 +36,7 @@ export const projects: Record<string, Exercise[]> = {
       task: "List which data belongs to Cart, Paying and Paid before creating the module.",
       checkpoint:
         "The project is ready and you can explain why a receipt is owned by Paid rather than an optional field on every state.",
-      hint: "This is a domain model, not verification of a payment provider response.",
+      hint: "Use enum Checkout { Cart, Paying(number), Paid(number, string), } for states and struct Transition { state: Checkout, message: string } for the result. This models the domain, not verification of a provider response.",
     },
     {
       task: "Trace Confirm from Cart, Submit(42) from Cart, and Cancel from Paying.",

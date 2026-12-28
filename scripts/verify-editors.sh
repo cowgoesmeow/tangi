@@ -16,8 +16,8 @@ cp -a editors/tree-sitter-floe/src "$fixture/editors/tree-sitter-floe/"
 nvim --headless -u NONE -i NONE -n -l scripts/verify-editors.lua first
 source="$fixture/editors/tree-sitter-floe/src/parser.c"
 cp "$source" "$fixture/current.c"
-# An older grammar that does not recognize collect, with the current ABI.
-sed 's/"collect"/"collecz"/g' "$source" > "$fixture/stale.c"
+# An older grammar that does not recognize struct, with the current ABI.
+sed 's/"struct"/"strucz"/g' "$source" > "$fixture/stale.c"
 cc -shared -fPIC -I editors/tree-sitter-floe/src -o "$parser" "$fixture/stale.c"
 # A successful compilation with an unsupported ABI must preserve the old file.
 sed 's/#define LANGUAGE_VERSION 15/#define LANGUAGE_VERSION 999/' "$fixture/current.c" > "$source"

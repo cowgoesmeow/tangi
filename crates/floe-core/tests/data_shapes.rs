@@ -130,7 +130,7 @@ export fn price(value: number | null): number {
 export fn fallback(value: Option<number | null>): number | null {
     Option.unwrapOr(value, 42)
 }
-typealias Nil = null
+type Nil = null
 export fn nil(raw: unknown): Result<Nil | null, Error> { parse<Nil | null>(raw) }
 export fn empty(x: Option<number>): boolean { Option.toNullable(x) == null }
 export fn mapped(x: Option<number | null>): ((number | null) -> number) -> Option<number> { Option.map(x, _) }

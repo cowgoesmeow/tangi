@@ -108,3 +108,43 @@ pub fn run(root: &Path) {
         .output()
         .unwrap());
 }
+
+/// Compile and consume actual npm archives, with neither producer sources nor
+/// workspace symlinks available to TypeScript or Node.
+pub fn verify_packed_domain(sdk_source: &str, domain_source: &str, consumer_source: &str) {
+    verify_packed_domain_files(sdk_source, &[("index.fl", domain_source)], consumer_source);
+}
+
+pub fn verify_packed_domain_files(
+    sdk_source: &str,
+    domain_sources: &[(&str, &str)],
+    consumer_source: &str,
+) {
+    let workspace = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let sdk = workspace.path().join("sdk");
+    let domain = workspace.path().join("domain");
+    package(&sdk, "@qualification/sdk", false);
+    package(&domain, "@app/domain", true);
+    fs::write(sdk.join("src/index.ts"), sdk_source).unwrap();
+    tsc(&sdk, "src/index.ts", true);
+    let sdk_archive = pack(&sdk);
+    install(&sdk_archive, &domain, "@qualification/sdk");
+    for (name, source) in domain_sources {
+        fs::write(domain.join("src").join(name), source).unwrap();
+    }
+    ok(floe(&domain, &["build"]));
+    ok(floe(&domain, &["doctor", "--package"]));
+    let domain_archive = pack(&domain);
+    let consumer = tempfile::tempdir().unwrap();
+    install(&sdk_archive, consumer.path(), "@qualification/sdk");
+    install(&domain_archive, consumer.path(), "@app/domain");
+    fs::write(
+        consumer.path().join("package.json"),
+        r#"{"name":"packed-domain-consumer","type":"module","dependencies":{"@qualification/sdk":"1.0.0","@app/domain":"1.0.0"}}"#,
+    )
+    .unwrap();
+    fs::write(consumer.path().join("consumer.ts"), consumer_source).unwrap();
+    workspace.close().unwrap();
+    tsc(consumer.path(), "consumer.ts", false);
+    run(consumer.path());
+}

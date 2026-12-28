@@ -1,7 +1,6 @@
 ===
 Async exported function with inferred result
 ===
-
 export async fn load() { fetch() }
 
 ---
@@ -21,7 +20,6 @@ export async fn load() { fetch() }
 ===
 Mutable local and reassignment statement
 ===
-
 fn counter() {
   let count: number = 0
   count = count + 1
@@ -55,8 +53,7 @@ fn counter() {
 ===
 First class functions and function type arrows
 ===
-
-typealias Callback = (number) -> number
+type Callback = (number) -> number
 fn increment(value: number): number { value + 1 }
 const callback: Callback = increment
 const closure = (value: number) => value + 1
@@ -106,8 +103,7 @@ const closure = (value: number) => value + 1
 ===
 For and trait methods use named function syntax
 ===
-
-for User {
+impl User {
   export fn display(self): string { self.name }
 }
 trait Display {
@@ -118,7 +114,7 @@ trait Display {
 ---
 
 (source_file
-  (for_block
+  (impl_block
     type: (type_identifier)
     (function_declaration
       name: (identifier)
