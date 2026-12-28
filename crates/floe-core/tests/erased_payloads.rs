@@ -161,3 +161,69 @@ fn generic_erasure_requires_a_proven_distinct_representation() {
         );
     }
 }
+
+#[test]
+fn opaque_generic_alias_applications_validate_their_erased_fields() {
+    for (wrapper, argument, collision) in [
+        ("Settable", "null", true),
+        ("Settable", "number", false),
+        ("Option", "()", true),
+        ("Option", "null", false),
+    ] {
+        assert_checked(
+            &format!(
+                "opaque type Hidden<T> = {wrapper}<T>\nexport fn pass(x: Hidden<{argument}>): Hidden<{argument}> {{ x }}"
+            ),
+            collision,
+        );
+    }
+}
+
+#[test]
+fn repeated_alias_applications_are_not_recursive_back_edges() {
+    for (wrapper, argument, collision) in [
+        ("Settable", "null", true),
+        ("Settable", "number", false),
+        ("Option", "()", true),
+        ("Option", "null", false),
+    ] {
+        assert_checked(
+            &format!(
+                "opaque type Hidden<T> = T\nexport fn pass(x: {wrapper}<Hidden<Hidden<{argument}>>>): {wrapper}<Hidden<Hidden<{argument}>>> {{ x }}"
+            ),
+            collision,
+        );
+        assert_checked(
+            &format!(
+                "opaque type Hidden<T> = T\ntype Patch<T> = Change({wrapper}<T>) | Skip\nexport fn pass(x: Patch<Hidden<Hidden<{argument}>>>): Patch<Hidden<Hidden<{argument}>>> {{ x }}"
+            ),
+            collision,
+        );
+    }
+    assert_checked(
+        "type Node<T> = Leaf(Option<T>) | Next(Node<Option<T>>)\nexport fn pass(x: Node<number>): Node<number> { x }",
+        true,
+    );
+}
+
+#[test]
+fn inferred_union_constructors_validate_every_specialized_variant() {
+    for (wrapper, value, collision) in [
+        ("Settable", "null", true),
+        ("Settable", "1", false),
+        ("Option", "()", true),
+        ("Option", "null", false),
+        ("Settable", "{ value: null }", false),
+    ] {
+        assert_checked(
+            &format!(
+                "type Patch<T> = Raw(T) | Change({wrapper}<T>)\nexport const inferred = Raw({value})"
+            ),
+            collision,
+        );
+    }
+    assert_checked(
+        "opaque type Empty = null\nconst empty: Empty = null\ntype Patch<T> = Raw(T) | Change(Settable<T>)\nexport const inferred = Raw(empty)",
+        true,
+    );
+}

@@ -380,6 +380,14 @@ pub fn check_match_exhaustiveness<T>(
     }
 
     let mut diagnostics = Vec::new();
+    if matches!(subject_ty, Type::Unknown) {
+        diagnostics.push(
+            Diagnostic::error("non-exhaustive match on `unknown`: a fallback is required", span)
+                .with_label("the subject may contain values not covered by these patterns")
+                .with_help("add an unguarded `_ ->` catch-all")
+                .with_error_code(ErrorCode::NonExhaustiveMatch),
+        );
+    }
     let budget = CoverageBudget(Cell::new(16_384));
     let coverage = Coverage { resolve_named, field_names, budget: &budget };
     if matches!(subject_ty, Type::Null | Type::TsUnion(_))

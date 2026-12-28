@@ -3,6 +3,109 @@ use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
 #[test]
+fn nullable_generic_null_evidence_does_not_hide_conflicting_arguments() {
+    let diagnostics = check(
+        "fn choose<T>(x: T | null, y: T, z: T): T { y }
+        const valid = choose(null, 1, 2)",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    let diagnostics = check(
+        "fn choose<T>(x: T | null, y: T, z: T): T { y }
+        const invalid = choose(null, 1, \"wrong\")",
+    );
+    assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
+fn nullable_conversion_flattens_alias_payloads_in_both_call_forms() {
+    let diagnostics = check(
+        "typealias Maybe = number | null
+        fn direct(value: Maybe | null): Option<number> { Option.fromNullable(value) }
+        fn piped(value: Maybe | null): Option<number> { value |> Option.fromNullable }
+        fn empty(): Option<number> { Option.fromNullable(null) }
+        fn emptyPipe(): Option<number> { null |> Option.fromNullable }",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
+fn nullable_array_inference_keeps_genuine_unknown_elements() {
+    for elements in ["x, 1", "1, x"] {
+        let diagnostics = check(&format!(
+            "fn invalid(x: unknown): Option<number> {{ const values = [{elements}] values[0] }}"
+        ));
+        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{elements}: {diagnostics:?}");
+    }
+}
+
+#[test]
+fn nullable_narrowing_preserves_nominal_members() {
+    let diagnostics = check(
+        "type User = { id: number }
+        fn byCondition(x: User | null): number {
+            if x == null { 0 } else { const y: User = x y.id }
+        }
+        fn byMatch(x: User | null): number {
+            match x { null -> 0 value -> { const y: User = value y.id } }
+        }",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
+fn nullable_unknown_subject_requires_an_unguarded_fallback() {
+    let diagnostics = check("fn f(x: unknown): number { match x { null -> 1 } }");
+    assert!(has_error_containing(&diagnostics, "non-exhaustive match"), "{diagnostics:?}");
+    let diagnostics = check("fn f(x: unknown): number { match x { null -> 1 _ -> 0 } }");
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
+fn nullable_patterns_detect_broader_payload_subsumption() {
+    for source in [
+        "fn f(x: Option<number | null>): number { match x { Some(_) -> 1 Some(null) -> 2 None -> 0 } }",
+        "type State = Ready { value: number | null } | Empty\nfn f(x: State): number { match x { Ready { value: _ } -> 1 Ready { value: null } -> 2 Empty -> 0 } }",
+    ] {
+        let diagnostics = check(source);
+        assert!(has_error_containing(&diagnostics, "unreachable null pattern"), "{diagnostics:?}");
+    }
+}
+
+#[test]
+fn nullable_intersections_reject_constraints_that_would_be_discarded() {
+    for annotation in [
+        "(A | null) & B",
+        "A & (B | null)",
+        "(A | null) & (B | null)",
+        "Maybe & B",
+        "A & Maybe",
+        "({ a: number } | null) & { b: number }",
+    ] {
+        let source = format!(
+            "type A = {{ a: number }}
+            type B = {{ b: number }}
+            typealias Maybe = A | null
+            fn identity(value: {annotation}) {{ value }}"
+        );
+        let diagnostics = check(&source);
+        assert!(has_error_containing(&diagnostics, "nullable intersections are not supported"),
+            "{annotation}: {diagnostics:?}");
+    }
+}
+
+#[test]
+fn intersecting_records_before_nullable_suffix_preserves_fields() {
+    let diagnostics = check(
+        "type A = { a: number }
+        type B = { b: number }
+        fn sum(value: (A & B) | null): number {
+            if value == null { 0 } else { value.a + value.b }
+        }",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
 fn nullable_narrowing_preserves_shadowing_and_mutable_declarations() {
     let diagnostics = check(
         "fn shadow(x: Option<number>): number {
