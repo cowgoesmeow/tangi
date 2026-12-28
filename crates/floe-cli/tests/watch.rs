@@ -1052,3 +1052,53 @@ fn explicit_watch_keeps_startup_source_destination_and_mode_until_restart() {
     assert_eq!(run_javascript(root, "./dist/src/main.js"), "9");
     drop(restarted);
 }
+
+#[test]
+fn publication_collision_preserves_foreign_file_manifest_and_last_graph_then_recovers() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::create_dir(root.join("dist")).unwrap();
+    fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
+    let original = root.join("src/original.fl");
+    let renamed = root.join("src/renamed.fl");
+    let obsolete = root.join("src/obsolete.fl");
+    let foreign = root.join("dist/src/renamed.js");
+    fs::create_dir(root.join("dist/src")).unwrap();
+    fs::write(&foreign, b"foreign bytes: never compiler-owned\n").unwrap();
+    fs::write(&original, "export fn run(): number { 1 }\n").unwrap();
+    fs::write(&obsolete, "export fn run(): number { 99 }\n").unwrap();
+    let watch = Watch::with_args(root, &["watch", "src", "--root-dir", ".", "--emit", "js", "--out-dir", "dist"]);
+    let snapshot = || {
+        let mut files = javascript_tree(&root.join("dist"));
+        files.insert(".floe-manifest.json".into(), fs::read(root.join("dist/.floe-manifest.json")).unwrap());
+        files.into_iter().map(|(name, bytes)| {
+            let modified = fs::metadata(root.join("dist").join(&name)).unwrap().modified().unwrap();
+            (name, bytes, modified)
+        }).collect::<Vec<_>>()
+    };
+    let last_good = snapshot();
+    fs::rename(&original, &renamed).unwrap();
+    fs::remove_file(&obsolete).unwrap();
+    watch.until("watch build failed");
+    assert!(fs::read_to_string(watch.stderr.path()).unwrap().contains("non-owned file"));
+    assert_eq!(snapshot(), last_good);
+    assert_eq!(fs::read(&foreign).unwrap(), b"foreign bytes: never compiler-owned\n");
+    assert_eq!(run_javascript(root, "./dist/src/original.js"), "1");
+    assert_eq!(run_javascript(root, "./dist/src/obsolete.js"), "99");
+    // Both changes are real filesystem events; recovery must not need a restart.
+    fs::remove_file(&foreign).unwrap();
+    fs::write(&renamed, "\nexport fn run(): string { \"recovered\" }\n").unwrap();
+    watch.rebuilt();
+    for stem in ["original", "obsolete"] {
+        for extension in ["js", "d.ts", "js.map"] {
+            assert!(!root.join("dist/src").join(format!("{stem}.{extension}")).exists());
+        }
+    }
+    assert_javascript_clean(root, "src", "dist");
+    assert_eq!(run_javascript(root, "./dist/src/renamed.js"), "recovered");
+    assert!(fs::read_to_string(root.join("dist/src/renamed.d.ts")).unwrap().contains("string"));
+    let map: serde_json::Value = serde_json::from_slice(&fs::read(root.join("dist/src/renamed.js.map")).unwrap()).unwrap();
+    assert!(map["sources"].as_array().unwrap().iter().any(|source| source.as_str().unwrap().ends_with("src/renamed.fl")));
+}
