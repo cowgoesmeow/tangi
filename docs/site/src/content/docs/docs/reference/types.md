@@ -300,7 +300,7 @@ Inline record types (`{ a: T }`) are allowed inside generics and value positions
 | TypeScript | Floe equivalent |
 |------------|----------------|
 | `any` | `unknown` + pattern matching |
-| `null`, `undefined` | `Option<T>` with `None` |
+| `T \| null`, `T \| undefined` | `T \| null`, `Option<T>` respectively; only undefined is None |
 | `enum` | Tagged sums |
 | `interface` | `type` |
 | `void` | Unit type `()` |

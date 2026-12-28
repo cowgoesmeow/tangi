@@ -99,6 +99,42 @@ export function sendOptional(): boolean {
 
 This wrapper can also be imported from Floe when moving the calling code later. Do not paper over a missing required field with a cast. Keep separate cases for omitted, undefined and null; preserve `false`, `0` and `""` rather than using a truthiness fallback. `None`/`Option` conversion is not a lossless representation of every JavaScript property-presence contract. A nullable API needs its own explicit conversion, as described in [TypeScript interop](/projects/interop/#returning-null-to-typescript).
 
+### Preserve or collapse null deliberately
+
+Add these exports to `src/pricing.fl` when migrating a nullable label:
+
+```floe
+export fn preserveLabel(value: string | null): Option<string | null> {
+    Some(value)
+}
+
+export fn optionalLabel(value: string | null): Option<string> {
+    Option.fromNullable(value)
+}
+
+export fn nullableLabel(value: Option<string>): string | null {
+    Option.toNullable(value)
+}
+```
+
+In the existing `main.ts`, exercise the new exports after rebuilding:
+
+```ts
+import { preserveLabel, optionalLabel, nullableLabel } from "#floe/pricing";
+
+if (preserveLabel(null) !== null || optionalLabel(null) !== undefined ||
+    optionalLabel("") !== "" || nullableLabel(undefined) !== null) {
+  throw new Error("Nullable boundary changed");
+}
+```
+
+The first function preserves present null, the second deliberately loses that
+distinction, and the third adapts absence to a null-only destination. Neither
+conversion recovers lost information. `Some(None)` remains invalid because its
+payload erases to undefined. For patch operations use explicit `Settable`:
+`Clear` writes null and `Unchanged` means no change. Do not turn every nullable
+read into a patch or use truthiness to decide presence.
+
 ### Fixed tuples are not records
 
 The 0.29 fix for [#496](https://github.com/cowgoesmeow/privfloe/issues/496) preserves fixed tuples during structural optional-field conversion. Keep tuple positions and length in the boundary type—for example `[number, string]`, not an object with `"0"` and `"1"` fields and not `(number | string)[]`. When importing React hooks, destructure their tuple result with `const (count, setCount) = useState(0)` in Floe. Test both strict TypeScript assignment and runtime `Array.isArray`, length and element values for your actual tuple-containing API. Do not use assertions to hide a tuple-to-object mismatch. This fix requires the matching 0.29 compiler; an installed 0.28 CLI does not acquire it by updating documentation or editor files.

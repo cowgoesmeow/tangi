@@ -48,7 +48,7 @@ Floe compiles to TypeScript. Key differences from TypeScript:
 - Use `|>` pipes for data transformation
 - Use `if` / `else` expressions for boolean choices (braces and final `else` required)
 - Use `match` for patterns and exhaustive multi-way choices instead of `switch`
-- Use `Result<T, E>` and `Option<T>` instead of null/exceptions
+- Use `Result<T, E>` for failure, `Option<T>` for undefined-only absence, and `T | null` for nullable data; `Some(null)` is present
 - No semicolons, no `const`/`var`, no classes
 ```
 

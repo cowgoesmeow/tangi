@@ -68,6 +68,25 @@ Next: [build a readings CLI](/tutorials/readings/), take the [language tour](/la
 
 ## Upgrade
 
+### Upgrade from 0.34
+
+0.35 changes absence: only undefined denotes `None`. Null is a present singleton,
+written `T | null`; `Some(null)` remains present. Audit explicit null inputs,
+old null-as-absence tests, Option callbacks and clear operations. Required nullable
+TypeScript values stay nullable, while optional nullable reads become
+`Option<T | null>`, not implicit `Settable<T>`.
+
+Use `Option.fromNullable` where null should deliberately mean absence and
+`Option.toNullable` at null-only destinations. Do not normalize patch values:
+`Clear` and `Unchanged` have different meanings. See the [migration example](/tutorials/migration/#preserve-or-collapse-null-deliberately).
+
+Upgrade the compiler, package, generated helpers, declarations and callers together.
+Check strict TypeScript callers with `exactOptionalPropertyTypes` and
+`noUncheckedIndexedAccess`, including omitted keys and argument positions.
+Review API changes before refreshing snapshots. To roll back, restore the 0.34
+compiler, editor, package, helpers, application, lockfile and previous snapshot
+together; do not combine new declarations with old output.
+
 ### Upgrade from 0.33
 
 Save the current compiler pin, lockfile, extension and built application. Install the version above and restart the language server. Run `floe check`, rebuild and check your TypeScript callers against the new declarations. No source migration is required for valid calls.

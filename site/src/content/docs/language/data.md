@@ -4,6 +4,11 @@ title: Records and variants
 
 Use records for fields that belong together, tuples for small positional groups, and variants for mutually exclusive states.
 
+Nullable data uses `T | null`, where null is a singleton value, not absence.
+For example, `string | null` accepts text or null; `Option<string | null>` also
+accepts `None`. `Some(null)` is present. Use [explicit conversions](/language/errors/)
+when an external API intentionally treats null as missing.
+
 ## Project a field
 
 Inside a collection callback, `.active` reads the current element's field without naming the element.

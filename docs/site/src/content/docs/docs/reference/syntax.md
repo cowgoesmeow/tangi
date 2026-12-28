@@ -317,7 +317,7 @@ word may also name a **value**.
 | Role | Words | May name a value |
 |---|---|---|
 | Binding | `type`, `opaque`, `trusted`, `collect`, `parse`, `mock`, `todo`, `unreachable`, `clear`, `unchanged` | Yes |
-| Property only | `for`, `const`, `class`, `throw`, `null`, `undefined`, `any`, `as`, `enum`, `void`, `function`, `return` | No: JavaScript reserves it |
+| Property only | `for`, `const`, `class`, `throw`, `null`, `undefined`, `any`, `as`, `enum`, `void`, `function`, `return` | No binding; `null` is a literal and singleton type |
 | Keyword | `const`, `let`, `fn`, `if`, `else`, `match`, `impl`, `when`, `self`, `import`, `export`, `trait`, and the rest | No: Floe reserves it |
 
 `true` and `false` are the one exception. Floe reads them as literals, not as

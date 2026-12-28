@@ -9,7 +9,7 @@
 | [Configuration](../docs/site/src/content/docs/docs/reference/configuration.md) | Package discovery, CLI overrides, project-relative paths, runtime selection, precedence of `floe.config.fl` over `floe.jsonc` | Cache contents, service wire protocol and editor scheduling |
 | JavaScript | ESM paths and exports, relative imports, record keys, tagged layouts, `None` as `undefined`, side effects and evaluation order | Formatting, declaration order and source map bytes |
 | TypeScript | Usable declaration entry points, assignability of inputs and outputs, generics, optionality and narrowing | Textually identical declarations or private helpers |
-| [Generated helpers](../docs/site/src/content/docs/docs/reference/configuration.md#generated-interop-helpers) | Opt-in `./helpers` ESM and types, no root re-export, Result and variant narrowing, exhaustive handlers, nullish Option semantics preserving `false`, `0` and `\"\"` | Validation of arbitrary JSON or treating `Settable` as `Option` |
+| [Generated helpers](../docs/site/src/content/docs/docs/reference/configuration.md#generated-interop-helpers) | Opt-in `./helpers` ESM and types, no root re-export, Result and variant narrowing, exhaustive handlers, undefined-only absence preserving null, `false`, `0` and `\"\"` | Validation of arbitrary JSON or treating `Settable` as `Option` |
 
 ### Compatibility decisions
 

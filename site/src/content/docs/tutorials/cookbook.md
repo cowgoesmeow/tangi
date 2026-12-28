@@ -107,6 +107,35 @@ The consumer tests both success and rejection with an isolated temporary directo
 
 Compare the exhaustive route match and TypeScript switch in the [backend tutorial](/tutorials/backend/). For payload-bearing states, use the [checkout state machine](/tutorials/checkout/). Keep a TypeScript `never` exhaustiveness check when a switch consumes an extensible union. Floe checks match coverage directly. Neither check proves runtime input is valid: validate incoming data before constructing a domain value.
 
+## Nullable data is not a patch
+
+A nullable display name may mean “anonymous”, while a missing value means “not
+loaded”. Preserve both states rather than applying a nullish fallback:
+
+```floe
+export fn displayName(value: Option<string | null>): string {
+    match value {
+        None -> "not loaded",
+        Some(null) -> "anonymous",
+        Some(name) -> name,
+    }
+}
+```
+
+```ts
+export function displayName(value: string | null | undefined): string {
+  if (value === undefined) return "not loaded";
+  return value === null ? "anonymous" : value;
+}
+```
+
+Both preserve `""` and distinguish null from undefined. If your application
+instead treats null as missing, call `Option.fromNullable` explicitly before
+using Option helpers. Use `Option.toNullable` only at a null-only destination.
+For PATCH input, choose explicit `Settable<string>`: `Clear` writes null and
+`Unchanged` leaves the field alone. Do not feed patch values into Option helpers.
+
+
 ## Preview a migration
 
 With Node and the consuming project's pinned TypeScript installed, run:
