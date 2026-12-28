@@ -27,6 +27,40 @@ fn run(sdk: &str, source: &str, driver: &str) -> String {
 }
 
 #[test]
+fn nested_outbound_getters_finish_before_siblings_and_extra_keys() {
+    run(r#"
+export function inspect(value: { child: { label?: string }; next: number }): string {
+  return value.child.label ?? 'omitted';
+}
+"#, r#"
+import trusted { inspect } from "./sdk"
+typealias Input = { child: { label: Option<string> }, next: number }
+export fn forward(input: Input): string {
+    const bound = input
+    inspect(bound)
+}
+"#, r#"
+import { forward } from './forward';
+const trace: string[] = [];
+const failure = Error('label');
+let state = 'before';
+const input = {
+  get child() {
+    trace.push('child');
+    return { get label() { trace.push('label'); if (state === 'fail') throw failure; return state; } };
+  },
+  get next() { trace.push('next'); state = 'after'; return 5; },
+  get extra() { trace.push('extra'); return 0; },
+};
+if (forward(input) !== 'before' || trace.join() !== 'child,label,next,extra') throw Error(trace.join());
+trace.length = 0;
+state = 'fail';
+try { forward(input); throw Error('missing exception'); }
+catch (error) { if (error !== failure || trace.join() !== 'child,label') throw error; }
+"#);
+}
+
+#[test]
 fn nullable_containers_callbacks_and_generics_keep_identity() {
     let code = run(r#"
 export function array(value: Array<number | null>): Array<number | null> { return value; }

@@ -191,18 +191,14 @@ pub(super) fn convert(
             // the expression producing the tuple may both have effects.
             // `satisfies` retains a mutable tuple without asserting payloads.
             format!(
-                "((([{}]: {}) => ([{}] satisfies [{}]))({value}))",
-                (0..parts.len())
-                    .map(|i| format!("$tuple{i}"))
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                "(($tuple: {}) => ([{}] satisfies [{}]))({value})",
                 ty(t, true),
                 parts
                     .iter()
                     .enumerate()
                     .map(|(i, t)| {
                         let item = source.map(|(ctx, ty)| (ctx, project_pattern_type(ctx, ty, None, None, i)));
-                        convert(t, &format!("$tuple{i}"), item.as_ref().map(|(ctx, ty)| (*ctx, ty)))
+                        convert(t, &format!("$tuple[{i}]"), item.as_ref().map(|(ctx, ty)| (*ctx, ty)))
                     })
                     .collect::<Vec<_>>()
                     .join(", "),
@@ -217,21 +213,24 @@ pub(super) fn convert(
             if !needs_conversion(t) {
                 return value.into();
             }
-            // Exclude declared keys from the rest copy before converting them:
-            // spreading the original object would read their accessors twice.
-            let bindings = fields.iter().enumerate().map(|(i, f)| {
+            // Finish converting each declared property before reading the next.
+            // Copy only additional enumerable own keys after every conversion succeeds.
+            let declared = fields.iter().map(|f| {
                 let key = serde_json::Value::from(f.name.as_str());
-                format!("[{key}]: $value{i}")
-            }).collect::<Vec<_>>().join(", ");
+                format!("$key === {key}")
+            }).collect::<Vec<_>>().join(" || ");
             format!(
-                "(($object: {}) => {{ const {{ {bindings}, ...$rest }} = $object; return {{ ...$rest, {} }}; }})({value})",
+                "(($object: {}) => {{ const $result = {{ {} }}; \
+                 for (const $key of globalThis.Reflect.ownKeys($object)) {{ \
+                 if ({declared} || !globalThis.Object.prototype.propertyIsEnumerable.call($object, $key)) continue; \
+                 globalThis.Object.defineProperty($result, $key, {{ value: globalThis.Reflect.get($object, $key), enumerable: true, writable: true, configurable: true }}); \
+                 }} return $result; }})({value})",
                 ty(t, true),
                 fields
                     .iter()
-                    .enumerate()
-                    .map(|(i, f)| {
+                    .map(|f| {
                         let key = serde_json::Value::from(f.name.as_str());
-                        let field = format!("$value{i}");
+                        let field = format!("$object[{key}]");
                         let projected = source.filter(|_| needs_conversion(&f.ty))
                             .map(|(ctx, ty)| (ctx, project_pattern_type(ctx, ty, None, Some(&f.name), 0)));
                         let source = projected.as_ref().map(|(ctx, ty)| (*ctx, ty));

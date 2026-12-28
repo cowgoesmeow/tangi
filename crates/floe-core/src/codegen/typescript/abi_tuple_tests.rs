@@ -35,7 +35,7 @@ const accessorTuple: typeof tuple = [
   undefined as never, undefined as never,
 ];
 Object.defineProperty(accessorTuple, '0', { get() { positions[0]++; return tuple[0]; } });
-Object.defineProperty(accessorTuple, '1', { get() { positions[1]++; return tuple[1]; } });
+Object.defineProperty(accessorTuple, '1', { get() { if (fields[0] !== 1 || fields[1] !== 1) throw Error('tuple getter ran before nested conversion'); positions[1]++; return tuple[1]; } });
 const wire: [{ label?: string; count?: number }, { enabled?: boolean; note?: string }] = outbound(accessorTuple);
 if (positions.some(n => n !== 1) || fields.some(n => n !== 1)) throw Error('repeated tuple or field read');
 if (wire.length !== 2 || Object.hasOwn(wire[0], 'label') || wire[0].count !== 0 || wire[1].enabled !== false || wire[1].note !== '') throw Error('tuple payload');
