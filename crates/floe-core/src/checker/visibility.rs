@@ -114,15 +114,12 @@ impl Checker {
         for item in &program.items {
             match &item.kind {
                 ItemKind::ForBlock(b) if b.trait_name.is_none() => {
-                    let Some(owner) = b.type_name.base_name() else {
-                        continue;
-                    };
-                    let access = owners
-                        .get(owner.as_str())
-                        .copied()
-                        .unwrap_or(Access::Public);
+                    let owner = b.type_name.base_name();
                     for f in &b.functions {
-                        if Access::of(f.exported, f.internal) > access {
+                        if let Some(owner) = owner.as_deref()
+                            && let Some(&access) = owners.get(owner)
+                            && Access::of(f.exported, f.internal) > access
+                        {
                             self.emit_error_with_help(
                                 format!("method `{}` is more visible than `{owner}`", f.name),
                                 item.span,

@@ -78,6 +78,7 @@ fn public_signatures_and_reexports_cannot_leak_package_contracts() {
     for source in [
         "internal struct Row { label: string }\nexport fn leak(rows: Array<Row>): number { 1 }",
         "internal struct Row { label: string }\nimpl Array<Row> { export fn size(self): number { 1 } }",
+        "internal struct Row { label: string }\nimpl (Row, number) { export fn size(self): number { 1 } }",
         "internal struct Row { label: string }\nimpl Array<Row> { export fn leak(self, row: Row): Row { row } }",
         "internal struct Row { label: string }\nexport type Payload = { row: Row }",
         "internal struct Row { label: string }\nexport impl Row { fn labelOf(self): string { self.label } }",
