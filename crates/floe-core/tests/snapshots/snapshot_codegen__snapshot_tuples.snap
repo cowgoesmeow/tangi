@@ -17,5 +17,5 @@ function divmod(a: number, b: number): readonly [number, number] {
 }
 
 function describe(pair: readonly [number, number]): string {
-  return (pair[0] === 0 && pair[1] === 0 ? "origin" : (pair[1] === 0 ? "on x-axis" : (pair[0] === 0 ? "on y-axis" : (true ? (() => { const a = pair[0]; const b = pair[1]; return `(${a}, ${b})`; })() : (() => { throw new Error("non-exhaustive match"); })()))));
+  if (pair[0] === 0 && pair[1] === 0) { return "origin";} if (pair[1] === 0) { return "on x-axis";} if (pair[0] === 0) { return "on y-axis";} if (true) { const a = pair[0]; const b = pair[1]; return `(${a}, ${b})`;} throw new globalThis.Error("non-exhaustive match");
 }

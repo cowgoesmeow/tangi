@@ -5,17 +5,17 @@ expression: output
 type Bag = { __tag: "Ok"; _0: number; _1: number } | { __tag: "Err"; value: number } | { __tag: "Some"; value: number } | { __tag: "None" } | { __tag: "Missing" };
 
 function readBag(b: Bag): number {
-  return (b.__tag === "Ok" ? (() => { const a = b._0; const c = b._1; return a + c; })() : (b.__tag === "Err" ? (() => { const code = b.value; return code; })() : (b.__tag === "Some" ? (() => { const v = b.value; return v; })() : (b.__tag === "None" ? 1 : (b.__tag === "Missing" ? 0 : (() => { throw new Error("non-exhaustive match"); })())))));
+  if (b.__tag === "Ok") { const a = b._0; const c = b._1; return a + c;} if (b.__tag === "Err") { const code = b.value; return code;} if (b.__tag === "Some") { const v = b.value; return v;} if (b.__tag === "None") { return 1;} if (b.__tag === "Missing") { return 0;} throw new globalThis.Error("non-exhaustive match");
 }
 
 function readGuarded(b: Bag): number {
-  return (() => { if (b.__tag === "Ok") { const a = b._0; const c = b._1; if (a > 0) { return a + c;} } if (b.__tag === "Err") { const code = b.value; if (code > 0) { return code;} } if (b.__tag === "Some") { const v = b.value; if (v > 0) { return v;} } if (true) { return 0;} return (() => { throw new Error("non-exhaustive match"); })(); })();
+  if (b.__tag === "Ok") { const a = b._0; const c = b._1; if (a > 0) { return a + c; }} if (b.__tag === "Err") { const code = b.value; if (code > 0) { return code; }} if (b.__tag === "Some") { const v = b.value; if (v > 0) { return v; }} { return 0;} 
 }
 
 function readResult(r: { ok: true; value: number } | { ok: false; error: string }): number {
-  return (r.ok === true ? (() => { const v = r.value; return v; })() : (r.ok === false ? 0 : (() => { throw new Error("non-exhaustive match"); })()));
+  if (r.ok === true) { const v = r.value; return v;} if (r.ok === false) { return 0;} throw new globalThis.Error("non-exhaustive match");
 }
 
 function readOption(o: number | undefined): number {
-  return (o !== undefined ? (() => { const v = o; return v; })() : (o === undefined ? 0 : (() => { throw new Error("non-exhaustive match"); })()));
+  if (o !== undefined) { const v = o; return v;} if (o === undefined) { return 0;} throw new globalThis.Error("non-exhaustive match");
 }

@@ -3,20 +3,4 @@ source: crates/floe-core/tests/optional_import_boundary.rs
 expression: "mixed.split(\"\\n}\").next().unwrap()"
 ---
 (left: Legacy, right: Required): string {
-	return ((fn: (...args: [...Array<{
-		"clear": undefined | null | string;
-	}>]) => string) => (...args: [{
-		"clear": undefined | null | string;
-	}, {
-		"clear": undefined | null | string;
-	}]) => {
-		const wire: [...Array<{
-			"clear": undefined | null | string;
-		}>] = [(($object: {
-			"clear": undefined | null | string;
-		}) => ({ ["clear"]: $object["clear"] }))(args[0]), (($object: {
-			"clear": undefined | null | string;
-		}) => ({ ["clear"]: $object["clear"] }))(args[1])];
-		const result = fn(...wire);
-		return result;
-	})(restStates)(left, right);
+	return restStates(left, right);
