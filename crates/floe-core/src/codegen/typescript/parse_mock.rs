@@ -47,7 +47,8 @@ impl<'a> TypeScriptGenerator<'a> {
         // Share validation code, never validation state. A generic result lets
         // aliases use the same runtime shape without referring to local types
         // in a module-level declaration.
-        if repeated && (active || self.reserved_capture_names.contains("__v")) {
+        // A shared declaration costs more than a short primitive check.
+        if repeated && (active || checks.len() >= 256 || self.reserved_capture_names.contains("__v")) {
             let name = match self.validation_helpers.get(&checks) {
                 Some(name) => name.clone(),
                 None => {

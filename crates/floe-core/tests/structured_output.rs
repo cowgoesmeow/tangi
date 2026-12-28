@@ -100,6 +100,19 @@ if (direct(obj).ok || piped(obj).ok) throw Error('reused validation state');
 }
 
 #[test]
+fn large_literal_union_checks_are_shared_without_allocating_cycle_state() {
+    let code = execute(r#"
+typealias Status = OneOf<"pending", "approved", "rejected", "under_review", "withdrawn", "suspended", "completed", "archived", "deleted", "reopened", "submitted", "processing", "confirmed", "failed">
+export fn direct(input: unknown) { parse<Status>(input) }
+export fn piped(input: unknown) { input |> parse<Status> }
+"#, r#"
+if (!direct('submitted').ok || piped('not-valid').ok) throw Error('status');
+"#);
+    assert_eq!(code.matches("<T>(__v: unknown)").count(), 1, "{code}");
+    assert!(!code.contains("new WeakSet"), "{code}");
+}
+
+#[test]
 fn collected_arguments_do_not_adopt_selected_promises() {
     execute(r#"
 export async fn inspect(flag: boolean, gate: Promise<number>, work: (number) -> Promise<number>, accept: (Promise<number>) -> Result<number, string>): Result<number, Array<string>> {
