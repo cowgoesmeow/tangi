@@ -23,7 +23,7 @@ The [0.13 client](../tests/compatibility/0.13/consumer.mts) consumes the frozen 
 
 ## 0.34 upgrade and rollback
 
-Recheck consumers of record intersections: passing only one side was invalid TypeScript even when the previous compiler accepted it. Pure anonymous string indexes now support checked `Record.get`. Rest arguments retain their supplied positions during conversion. No package layout or configuration change is needed.
+Recheck consumers of closed record intersections: passing only one side was invalid TypeScript even when the previous compiler accepted it. Pure string indexes now support checked `Record.get`. Rest arguments retain their supplied positions during conversion. No package layout or configuration change is needed.
 
 Use the [boundary matrix](../site/src/content/docs/projects/interop.md#what-crosses-directly) to choose between direct forwarding and an adapter. Test the packed replacement with the same strict TypeScript caller and runtime inputs. Restore the original package, compiler, extension, lockfile and deployment artifact together. Run `FLOE=/absolute/candidate bun run experiments/terminal-width/qualify.ts` for an implementation swap and reversal, and the frozen consumer above for compiler rollback.
 

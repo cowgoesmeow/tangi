@@ -270,7 +270,7 @@ Use `typealias` to name an existing structural type. Two utilities bridge TypeSc
 
 Plain aliases and TS utility types (`Partial`, `Pick`, `ReturnType`, ...) work directly on the RHS.
 
-An anonymous `{ [key: string]: number }` with no other members supports
+A `{ [key: string]: number }` with no other members supports
 `Record.get(scores, key)`, including when the index is readonly. Handle a
 missing key even for a numeric value. For numeric or mixed indexes, export a typed lookup.
 Read readonly arrays and tuples directly; copy with `Array.from` in TypeScript

@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Private fork release `0.34.0-privfloe.1`
 
-- Look up keys on imported anonymous string dictionaries with `Record.get`. A missing key stays distinct from a stored zero.
-- Calls accepting an intersection of records now check the required fields on both sides, including records private to the dependency.
+- Look up keys on imported string dictionaries with `Record.get`. A missing key stays distinct from a stored zero.
+- Calls accepting an intersection of closed records now check the required fields on both sides, including records private to the dependency.
 - Generated TypeScript preserves supplied rest arguments under `noUncheckedIndexedAccess`, including calls that distinguish omitted updates from explicit clears.
 - [TypeScript support and adapters](site/src/content/docs/projects/interop.md#what-crosses-directly) · [Upgrade and rollback](site/src/content/docs/start.md#upgrade-from-033) · [Measurements](floe-roadmap/BASELINE.md)
 

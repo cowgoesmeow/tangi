@@ -1717,10 +1717,14 @@ fn private_record_intersections_preserve_every_parameter_field() {
         "type Label = { label: string };\n\
          type Count = { count: number };\n\
          export type Combined = Label & Count;\n\
+         type Labels = Label & { [key: string]: string };\n\
+         export declare function submit(value: Labels): string;\n\
          export declare function combined(value: Combined): Combined;\n",
     )
     .unwrap();
-    let accepted = "import trusted { combined } from \"./sdk\"\n\
+    let accepted = "import trusted { combined, submit } from \"./sdk\"\n\
+                    const send = submit\n\
+                    export fn openLabels(): string { send({ label: \"ok\", extra: \"valid\" }) }\n\
                     combined({ label: \"packed\", count: 42 })\n";
     let analysed = check(dir.path(), accepted);
     assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);

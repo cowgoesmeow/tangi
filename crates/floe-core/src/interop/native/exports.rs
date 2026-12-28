@@ -383,30 +383,29 @@ impl<'a> View<'a> {
         }
         // Record operations only read. Project both mutable and readonly
         // string indexes so a mutable dictionary can flow to a readonly reader.
-        if name.is_none() {
-            let indexes = self.checker.get_index_infos_of_type_exported(t);
-            if indexes.len() == 1
-                && indexes[0].key_type().flags() == F::String
-                && self.checker.get_properties_of_type_exported(t).is_empty()
-                && self
-                    .checker
-                    .get_signatures_of_type_exported(t, SignatureKind::Construct)
-                    .is_empty()
-            {
-                return TsType::Generic {
-                    name: "Record".into(),
-                    args: vec![
-                        TsType::Primitive("string".into()),
-                        self.project(indexes[0].value_type(), depth + 1),
-                    ],
-                };
-            }
+        let indexes = self.checker.get_index_infos_of_type_exported(t);
+        if indexes.len() == 1
+            && indexes[0].key_type().flags() == F::String
+            && self.checker.get_properties_of_type_exported(t).is_empty()
+            && self
+                .checker
+                .get_signatures_of_type_exported(t, SignatureKind::Construct)
+                .is_empty()
+        {
+            return TsType::Generic {
+                name: "Record".into(),
+                args: vec![
+                    TsType::Primitive("string".into()),
+                    self.project(indexes[0].value_type(), depth + 1),
+                ],
+            };
         }
         // A structural intersection can name private records that the caller
         // never imported. Preserve its complete parameter shape instead of an
         // unbound alias. Primitive intersections (notably string brands) must
         // retain their nominal identity.
-        if t.flags().intersects(F::Intersection)
+        if indexes.is_empty()
+            && t.flags().intersects(F::Intersection)
             && t.types()
                 .iter()
                 .all(|part| part.flags().intersects(F::Object))

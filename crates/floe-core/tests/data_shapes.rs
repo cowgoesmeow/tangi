@@ -17,6 +17,10 @@ export function first(values: readonly [string, number]): string { return values
 export const dictionary: { [key: string]: number } = { zero: 0 };
 export const mixed: { [key: string]: number; named: number } = { named: 1 };
 export const readonlyDictionary: { readonly [key: string]: number } = { zero: 0 };
+export type Counts = { [key: string]: number };
+export interface Scores { readonly [key: string]: number }
+export const counts: Counts = { zero: 0 };
+export const scores: Scores = { zero: 0 };
 export function read(input: { readonly [key: string]: number }): number { return input.zero ?? -1; }
 export function readText(input: { readonly [key: string]: string }): string { return input.zero ?? ''; }
 export const numeric: { [key: number]: number } = { 0: 0 };
@@ -155,6 +159,7 @@ fn unsafe_missing_property_and_shape_assumptions_are_rejected() {
         "import trusted { dictionary } from \"./foreign\"\nexport fn bad(key: string): number { Record.get(dictionary, key) }",
         "import trusted { mixed } from \"./foreign\"\nexport fn bad(key: string) { Record.get(mixed, key) }",
         "import trusted { dictionary, readText } from \"./foreign\"\nexport fn bad() { readText(dictionary) }",
+        "import trusted { counts, readText } from \"./foreign\"\nexport fn bad() { readText(counts) }",
         "import trusted { numeric } from \"./foreign\"\nexport fn bad(key: string) { Record.get(numeric, key) }",
     ] {
         let compiled = compile(root, source);
@@ -170,7 +175,8 @@ fn pure_string_index_signatures_support_checked_record_lookup_directly() {
     let compiled = compile(
         root,
         r#"
-import trusted { dictionary, readonlyDictionary, read } from "./foreign"
+import trusted { dictionary, readonlyDictionary, read, counts, scores } from "./foreign"
+export fn named(): number { read(counts) + read(scores) }
 export fn forwarded(): number { read(dictionary) }
 export fn readonlyLookup(key: string) { Record.get(readonlyDictionary, key) }
 export fn lookup(key: string) { Record.get(dictionary, key) }
@@ -182,7 +188,8 @@ export fn present(key: string): boolean { Record.has(dictionary, key) }
     strict_and_runtime(
         root,
         r#"
-import { lookup, present, forwarded, readonlyLookup } from './main.ts';
+import { lookup, present, forwarded, readonlyLookup, named } from './main.ts';
+if (named() !== 0) throw Error('named dictionaries lost a value');
 import { read, readText, dictionary } from './foreign.ts';
 if (forwarded() !== read(dictionary) || forwarded() !== 0) throw Error('readonly reader lost a value');
 if (readonlyLookup('zero') !== 0 || readonlyLookup('missing') !== undefined) throw Error('readonly lookup');
