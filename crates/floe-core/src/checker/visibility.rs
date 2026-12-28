@@ -2,7 +2,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{Checker, ErrorCode, Type, type_any_nested};
-use crate::parser::ast::{ConstBinding, FunctionDecl, ItemKind, Program};
+use crate::parser::ast::{ConstBinding, FunctionDecl, ItemKind, Program, TypeExpr};
 use crate::resolve::{collect_fn_type_names, collect_type_decl_type_names, collect_type_names};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -24,8 +24,14 @@ impl Access {
     }
 }
 
+struct ApiVisibility<'a> {
+    owners: HashMap<&'a str, Access>,
+    hidden: HashSet<&'a str>,
+    default: Option<&'a str>,
+}
+
 impl Checker {
-    pub(super) fn check_visibility(&mut self, program: &Program) {
+    fn visibility_bindings<'a>(&self, program: &'a Program) -> ApiVisibility<'a> {
         let mut owners = HashMap::new();
         let mut hidden = HashSet::new();
         let mut default = None;
@@ -92,6 +98,19 @@ impl Checker {
                 }
             }
         }
+        ApiVisibility {
+            owners,
+            hidden,
+            default,
+        }
+    }
+
+    pub(super) fn check_visibility(&mut self, program: &Program) {
+        let ApiVisibility {
+            owners,
+            hidden,
+            default,
+        } = self.visibility_bindings(program);
         for item in &program.items {
             match &item.kind {
                 ItemKind::ForBlock(b) if b.trait_name.is_none() => {
@@ -112,7 +131,7 @@ impl Checker {
                                 "reduce method visibility or expose the owner",
                             );
                         } else if !hidden.is_empty() && f.exported && !f.internal {
-                            self.check_function_surface(f, Some(&owner), &hidden, item.span);
+                            self.check_function_surface(f, Some(&b.type_name), &hidden, item.span);
                         }
                     }
                 }
@@ -177,14 +196,20 @@ impl Checker {
     fn check_function_surface(
         &mut self,
         f: &FunctionDecl,
-        owner: Option<&str>,
+        owner: Option<&TypeExpr>,
         hidden: &HashSet<&str>,
         span: super::Span,
     ) {
         let mut refs = HashSet::new();
         collect_fn_type_names(f, &mut refs);
+        if f.params.first().is_some_and(|param| param.name == "self")
+            && let Some(receiver) = owner
+        {
+            collect_type_names(receiver, &mut refs);
+        }
         let owner_params = owner
-            .and_then(|name| self.env.lookup_type(name))
+            .and_then(TypeExpr::base_name)
+            .and_then(|name| self.env.lookup_type(&name))
             .filter(|info| {
                 matches!(
                     info.def,

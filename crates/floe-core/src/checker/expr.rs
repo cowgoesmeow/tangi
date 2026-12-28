@@ -823,10 +823,10 @@ impl Checker {
         }
 
         let obj_ty = self.check_expr_with_expected(object, None);
-        self.checked_member(object, field, span, obj_ty)
+        self.checked_member(object, field, span, &obj_ty)
     }
 
-    fn checked_member(&mut self, object: &Expr, field: &str, span: Span, obj_ty: Type) -> Type {
+    fn checked_member(&mut self, object: &Expr, field: &str, span: Span, obj_ty: &Type) -> Type {
         // A selected foreign member belongs to this receiver occurrence only.
         if matches!(
             object.kind,
@@ -876,7 +876,7 @@ impl Checker {
             return stdlib_fn.return_type.clone();
         }
 
-        self.resolve_member_type(&obj_ty, field, span)
+        self.resolve_member_type(obj_ty, field, span)
     }
 
     fn check_index(&mut self, object: &Expr, index: &Expr, span: Span) -> Type {
@@ -1766,7 +1766,7 @@ impl Checker {
                             start: callee.span.end - field.len(),
                             ..callee.span
                         },
-                        obj_ty,
+                        &obj_ty,
                     );
                     self.expr_types.insert(callee.id, Arc::new(member.clone()));
                     self.ctx.checked_pipe_callee = Some((callee.id, member));
@@ -2273,8 +2273,7 @@ impl Checker {
                     || (declared_signature && self.fn_param_names.contains_key(callee_name));
                 if slot_check_ran {
                     self.validate_arg_slots(
-                        callee.id,
-                        callee_name,
+                        (callee.id, callee_name),
                         method.map(|m| m.names.as_slice()),
                         required_params,
                         args,
@@ -2717,8 +2716,7 @@ impl Checker {
     /// `fn_param_names`.
     fn validate_arg_slots(
         &mut self,
-        callee_id: ExprId,
-        callee_name: &str,
+        (callee_id, callee_name): (ExprId, &str),
         scoped_names: Option<&[String]>,
         required_params: usize,
         args: &[Arg],
@@ -4386,15 +4384,33 @@ impl Checker {
             .into_iter()
             .map(|(name, ty)| (name, ty.deep_resolved()))
             .collect();
+        self.validate_variant_inputs(inputs, &substitutions, &inferred_params);
+        let applied = Type::Applied {
+            name: owner.clone(),
+            args: params
+                .iter()
+                .map(|name| substitutions[name].clone())
+                .collect(),
+        };
+        self.check_applied_erased_payloads(&applied, span);
+        applied
+    }
+
+    fn validate_variant_inputs(
+        &mut self,
+        inputs: Vec<(&Type, Type, &Expr, bool)>,
+        substitutions: &HashMap<String, Type>,
+        inferred_params: &[String],
+    ) {
         for (template, actual, expression, conflict) in inputs {
-            let expected = Self::substitute_generics(template, &substitutions);
+            let expected = Self::substitute_generics(template, substitutions);
             let actual =
                 self.record_input_type(Some(expression), &actual, RecordInputPurpose::Validation);
             let mut consistent_evidence = true;
             Self::visit_generic_evidence(
                 template,
                 &actual,
-                &inferred_params,
+                inferred_params,
                 &mut |name, evidence| {
                     // The solution may still be a caller parameter awaiting generalization.
                     // Keep its identity instead of finalizing it to unknown.
@@ -4408,15 +4424,6 @@ impl Checker {
                 self.emit_error(message, expression.span, ErrorCode::TypeMismatch, label);
             }
         }
-        let applied = Type::Applied {
-            name: owner.clone(),
-            args: params
-                .iter()
-                .map(|name| substitutions[name].clone())
-                .collect(),
-        };
-        self.check_applied_erased_payloads(&applied, span);
-        applied
     }
 
     fn constrain_variant_from_context(
@@ -4466,34 +4473,7 @@ impl Checker {
                 return;
             };
             if let Some(variant) = self.expr_types.resolution().variant(owner, tag) {
-                let fields = self
-                    .env
-                    .lookup_type(owner)
-                    .and_then(|info| {
-                        if let TypeDef::Union(variants) = &info.def {
-                            variants.iter().find(|v| v.name == tag).map(|v| {
-                                v.fields
-                                    .iter()
-                                    .enumerate()
-                                    .map(|(i, f)| {
-                                        f.name.clone().unwrap_or_else(|| {
-                                            crate::type_layout::positional_field_name(
-                                                i,
-                                                v.fields.len(),
-                                            )
-                                        })
-                                    })
-                                    .collect()
-                            })
-                        } else {
-                            None
-                        }
-                    })
-                    .unwrap_or_else(|| {
-                        (0..types.len())
-                            .map(|i| crate::type_layout::positional_field_name(i, types.len()))
-                            .collect()
-                    });
+                let fields = self.constructor_variant_fields(owner, tag, types.len());
                 Constructor::Variant {
                     owner: variant.owner,
                     variant,
@@ -4544,6 +4524,33 @@ impl Checker {
             .resolution_mut()
             .constructors
             .insert(expr.id, constructor);
+    }
+
+    fn constructor_variant_fields(&self, owner: &str, tag: &str, count: usize) -> Vec<String> {
+        self.env
+            .lookup_type(owner)
+            .and_then(|info| {
+                if let TypeDef::Union(variants) = &info.def {
+                    variants.iter().find(|v| v.name == tag).map(|v| {
+                        v.fields
+                            .iter()
+                            .enumerate()
+                            .map(|(i, f)| {
+                                f.name.clone().unwrap_or_else(|| {
+                                    crate::type_layout::positional_field_name(i, v.fields.len())
+                                })
+                            })
+                            .collect()
+                    })
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_else(|| {
+                (0..count)
+                    .map(|i| crate::type_layout::positional_field_name(i, count))
+                    .collect()
+            })
     }
 
     fn call_target(mut expr: &Expr) -> &Expr {

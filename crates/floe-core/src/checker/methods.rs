@@ -96,53 +96,12 @@ impl Checker {
                     generics.push(self.method_param(&param.name));
                 }
             }
-            let params = func
-                .params
-                .iter()
-                .map(|p| {
-                    if p.name == "self" {
-                        receiver.clone()
-                    } else {
-                        p.type_ann
-                            .as_ref()
-                            .map(|t| self.resolve_type(t))
-                            .unwrap_or(Type::Unknown)
-                    }
-                })
-                .collect();
-            let ret = func
-                .return_type
-                .as_ref()
-                .map(|t| self.resolve_type(t))
-                .unwrap_or_else(|| {
-                    if imported {
-                        Type::Unknown
-                    } else {
-                        self.fresh_type_var()
-                    }
-                });
-            let ret = if func.async_fn || super::body_has_promise_await(&func.body) {
-                if matches!(ret, Type::Promise(_)) && func.async_fn && !imported {
-                    self.emit_error(
-                        format!("async method `{}` already implies Promise<T>", func.name),
-                        block.span,
-                        ErrorCode::TypeMismatch,
-                        "remove the redundant Promise wrapper",
-                    );
-                }
-                ret.async_return_type()
-            } else {
-                ret
-            };
+            let signature = self.struct_method_signature(func, &receiver, imported, block.span);
             // Explicit call arguments specialize the method first (map<U>);
             // trailing owner parameters are inferred from self or factory inputs.
             generics.rotate_left(owner_params.len());
             let method = Arc::new(StructMethod {
-                signature: Type::Function {
-                    params,
-                    return_type: Arc::new(ret),
-                    required_params: func.params.iter().filter(|p| p.default.is_none()).count(),
-                },
+                signature,
                 names: func.params.iter().map(|p| p.name.clone()).collect(),
                 generics,
                 owner_params: owner_params.len(),
@@ -167,6 +126,58 @@ impl Checker {
         }
         self.active_type_params = outer;
         true
+    }
+
+    fn struct_method_signature(
+        &mut self,
+        func: &crate::parser::ast::FunctionDecl,
+        receiver: &Type,
+        imported: bool,
+        span: super::Span,
+    ) -> Type {
+        let params = func
+            .params
+            .iter()
+            .map(|p| {
+                if p.name == "self" {
+                    receiver.clone()
+                } else {
+                    p.type_ann
+                        .as_ref()
+                        .map(|t| self.resolve_type(t))
+                        .unwrap_or(Type::Unknown)
+                }
+            })
+            .collect();
+        let ret = func
+            .return_type
+            .as_ref()
+            .map(|t| self.resolve_type(t))
+            .unwrap_or_else(|| {
+                if imported {
+                    Type::Unknown
+                } else {
+                    self.fresh_type_var()
+                }
+            });
+        let ret = if func.async_fn || super::body_has_promise_await(&func.body) {
+            if matches!(ret, Type::Promise(_)) && func.async_fn && !imported {
+                self.emit_error(
+                    format!("async method `{}` already implies Promise<T>", func.name),
+                    span,
+                    ErrorCode::TypeMismatch,
+                    "remove the redundant Promise wrapper",
+                );
+            }
+            ret.async_return_type()
+        } else {
+            ret
+        };
+        Type::Function {
+            params,
+            return_type: Arc::new(ret),
+            required_params: func.params.iter().filter(|p| p.default.is_none()).count(),
+        }
     }
 
     pub(super) fn check_struct_impl(&mut self, block: &ForBlock) -> bool {

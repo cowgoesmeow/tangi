@@ -1215,11 +1215,11 @@ impl Checker {
 
         // Make inherent methods available to preceding functions and other impls.
         for item in &program.items {
-            if let ItemKind::ForBlock(block) = &item.kind {
-                if !self.register_struct_impl(block, false) {
-                    self.local_names
-                        .extend(block.functions.iter().map(|func| func.name.clone()));
-                }
+            if let ItemKind::ForBlock(block) = &item.kind
+                && !self.register_struct_impl(block, false)
+            {
+                self.local_names
+                    .extend(block.functions.iter().map(|func| func.name.clone()));
             }
         }
 

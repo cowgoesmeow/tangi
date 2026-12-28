@@ -236,7 +236,8 @@ impl Checker {
                 let mut all_records = true;
                 for member in types {
                     let ty = self.resolve_type(member);
-                    let concrete = self.env
+                    let concrete = self
+                        .env
                         .resolve_to_concrete(&ty, &expr::simple_resolve_type_expr);
                     if types.len() > 1 && has_explicit_null(&concrete) {
                         self.emit_error(
@@ -331,12 +332,7 @@ impl Checker {
                         .cloned()
                         .zip(args.iter().cloned())
                         .collect();
-                    if !charge_substituted_type_structure(
-                        &resolved,
-                        remaining,
-                        &substitutions,
-                        0,
-                    ) {
+                    if !charge_substituted_type_structure(&resolved, remaining, &substitutions, 0) {
                         return true;
                     }
                     type_var::substitute_params(&resolved, &info.type_params, args)
@@ -441,17 +437,23 @@ impl Checker {
         };
         *remaining = next;
         match &expression.kind {
-            TypeExprKind::Named { name, type_args, .. } => {
-                matches!(name.as_str(), type_layout::TYPE_OPTION | type_layout::TYPE_SETTABLE)
-                    || type_args.iter().any(|argument| {
-                        self.type_expr_reaches_erased_payload(argument, active, remaining)
-                    })
-                    || self.type_def_reaches_erased_payload(name, active, remaining)
+            TypeExprKind::Named {
+                name, type_args, ..
+            } => {
+                matches!(
+                    name.as_str(),
+                    type_layout::TYPE_OPTION | type_layout::TYPE_SETTABLE
+                ) || type_args.iter().any(|argument| {
+                    self.type_expr_reaches_erased_payload(argument, active, remaining)
+                }) || self.type_def_reaches_erased_payload(name, active, remaining)
             }
             TypeExprKind::Record(fields) => fields.iter().any(|field| {
                 self.type_expr_reaches_erased_payload(&field.type_ann, active, remaining)
             }),
-            TypeExprKind::Function { params, return_type } => {
+            TypeExprKind::Function {
+                params,
+                return_type,
+            } => {
                 params.iter().any(|parameter| {
                     self.type_expr_reaches_erased_payload(&parameter.type_ann, active, remaining)
                 }) || self.type_expr_reaches_erased_payload(return_type, active, remaining)
@@ -459,9 +461,9 @@ impl Checker {
             TypeExprKind::Array(inner) => {
                 self.type_expr_reaches_erased_payload(inner, active, remaining)
             }
-            TypeExprKind::Tuple(items) | TypeExprKind::Intersection(items) => items.iter().any(|item| {
-                self.type_expr_reaches_erased_payload(item, active, remaining)
-            }),
+            TypeExprKind::Tuple(items) | TypeExprKind::Intersection(items) => items
+                .iter()
+                .any(|item| self.type_expr_reaches_erased_payload(item, active, remaining)),
             TypeExprKind::TypeOf(_) => true,
             TypeExprKind::StringLiteral(_) => false,
         }
@@ -484,11 +486,7 @@ impl Checker {
             return;
         };
         let mut reachability_budget = TYPE_STRUCTURE_BUDGET;
-        if !self.type_def_reaches_erased_payload(
-            name,
-            &mut Vec::new(),
-            &mut reachability_budget,
-        ) {
+        if !self.type_def_reaches_erased_payload(name, &mut Vec::new(), &mut reachability_budget) {
             return;
         }
         let application = ErasedApplication {
@@ -514,12 +512,7 @@ impl Checker {
                     .cloned()
                     .zip(args.iter().cloned())
                     .collect();
-                if !charge_substituted_type_structure(
-                    &resolved,
-                    remaining,
-                    &substitutions,
-                    0,
-                ) {
+                if !charge_substituted_type_structure(&resolved, remaining, &substitutions, 0) {
                     self.type_expansion_error(span);
                     return;
                 }
@@ -949,30 +942,7 @@ impl Checker {
                             || crate::record_resolution::is_scoped_alias(&info.def)
                     })
                 {
-                    let mut resolved_args: Vec<Type> =
-                        type_args.iter().map(|t| self.resolve_type(t)).collect();
-                    // Pad with .d.ts-declared defaults when the user supplied
-                    // fewer args than the generic has params. Stops at the
-                    // first param with no default, matching TypeScript's own
-                    // behavior (defaults must form a contiguous tail).
-                    self.pad_with_dts_defaults(name, &mut resolved_args);
-                    if resolved_args.is_empty() {
-                        Type::foreign(name.to_string())
-                    } else {
-                        let any_generic = resolved_args
-                            .iter()
-                            .any(|t| self.type_contains_active_param(t));
-                        if any_generic {
-                            Type::foreign_application(name.to_string(), resolved_args)
-                        } else {
-                            let args_str: Vec<String> =
-                                resolved_args.iter().map(|t| t.to_string()).collect();
-                            Type::foreign_application(
-                                format!("{}<{}>", name, args_str.join(", ")),
-                                resolved_args,
-                            )
-                        }
-                    }
+                    self.resolve_foreign_type_application(name, type_args)
                 } else if let Some(info) = self.env.lookup_type(name)
                     // Capture nested structural fields while specializing in the
                     // declaration's scope, before a consumer can shadow their names.
@@ -1063,6 +1033,23 @@ impl Checker {
                     Type::Error
                 }
             }
+        }
+    }
+
+    fn resolve_foreign_type_application(&mut self, name: &str, type_args: &[TypeExpr]) -> Type {
+        let mut resolved_args: Vec<Type> = type_args.iter().map(|t| self.resolve_type(t)).collect();
+        // Defaults form a contiguous tail, as in TypeScript.
+        self.pad_with_dts_defaults(name, &mut resolved_args);
+        if resolved_args.is_empty() {
+            Type::foreign(name.to_string())
+        } else if resolved_args
+            .iter()
+            .any(|t| self.type_contains_active_param(t))
+        {
+            Type::foreign_application(name.to_string(), resolved_args)
+        } else {
+            let args_str: Vec<String> = resolved_args.iter().map(|t| t.to_string()).collect();
+            Type::foreign_application(format!("{}<{}>", name, args_str.join(", ")), resolved_args)
         }
     }
 

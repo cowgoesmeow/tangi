@@ -609,10 +609,10 @@ impl Formatter<'_> {
             self.emit_gap(&mut inner, prev, func.text_range().start().into(), false);
             prev = Self::content_end(func);
             inner.push(pretty::line());
-            let mut method_parts = Vec::new();
-            method_parts.push(pretty::str(*modifier));
-            method_parts.push(self.fmt_function(func));
-            inner.push(pretty::concat(method_parts));
+            inner.push(pretty::concat([
+                pretty::str(*modifier),
+                self.fmt_function(func),
+            ]));
         }
         self.emit_gap(&mut inner, prev, Self::content_end(node), false);
         if inner.is_empty() {
