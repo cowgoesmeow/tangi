@@ -269,6 +269,7 @@ fn split_top_level(s: &str, delim: char) -> Vec<&str> {
     for (i, c) in s.char_indices() {
         match c {
             '<' | '(' | '{' | '[' => depth += 1,
+            '>' if s[..i].ends_with('-') => {}
             '>' | ')' | '}' | ']' => depth -= 1,
             c if c == delim && depth == 0 => {
                 parts.push(&s[start..i]);
@@ -281,8 +282,21 @@ fn split_top_level(s: &str, delim: char) -> Vec<&str> {
     parts
 }
 
-/// Base-name compatibility: `Array<User>` matches `Array<T>`, single-letter
-/// type vars match anything.
+/// Constructors consume the same container but can require different element shapes.
+/// The receiver is rendered by Type::Display, including parentheses for tuples.
+pub(super) fn accepts_array_elements(expected: &Type, receiver: &str) -> bool {
+    let Type::Array(inner) = expected else { return true };
+    let Type::Tuple(fields) = inner.as_ref() else { return true };
+    let Some(tuple) = receiver.strip_prefix("Array<(").and_then(|r| r.strip_suffix(")>")) else {
+        return false;
+    };
+    let items = split_top_level(tuple, ',');
+    fields.len() == items.len() && fields.iter().zip(items).all(|(field, item)| {
+        matches!(field, Type::Var(_)) || is_pipe_compatible_typed(field, item.trim())
+    })
+}
+
+/// Base names match across type arguments; type variables match anything.
 pub(super) fn is_pipe_compatible(fn_first_param: &str, piped_type: &str) -> bool {
     is_base_name_compatible(base_type_name(fn_first_param), base_type_name(piped_type))
 }

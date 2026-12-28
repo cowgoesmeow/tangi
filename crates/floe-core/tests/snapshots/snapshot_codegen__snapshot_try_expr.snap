@@ -4,4 +4,4 @@ expression: output
 ---
 const result = fetchData("hello");
 
-const parsed = (() => { try { return { ok: true as const, value: JSON.parse(input) }; } catch (e) { return { ok: false as const, error: { message: String(e) } }; } })();
+const parsed = (() => { try { return { ok: true as const, value: (JSON.parse(input) as unknown) }; } catch (e) { return { ok: false as const, error: { message: String(e) } }; } })();

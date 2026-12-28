@@ -33,8 +33,8 @@ pub fn register(fns: &mut Vec<StdlibFn>) {
         stdlib_fn!(
             "RegExp", "exec",
             [re(), Type::String],
-            option_of(array_of(Type::String)),
-            "($0.exec($1) ?? undefined)"
+            option_of(array_of(option_of(Type::String))),
+            "(($0.exec($1) as (string | undefined)[] | null) ?? undefined)"
         ),
 
         // Field accessors.

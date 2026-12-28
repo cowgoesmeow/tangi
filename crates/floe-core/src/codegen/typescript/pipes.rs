@@ -120,18 +120,16 @@ impl TypeScriptGenerator<'_> {
                     self.callback_input(&resolved)
                 }
             }
-            Type::Named(name) if self.ctx.type_defs.contains_key(name) => {
+            Type::Named(name) if name == "ParseError" => Some("{ message: string }".into()),
+            Type::Named(_) => {
                 Some(intrinsic_parameter(ty))
             }
             Type::Applied { name, args } if self.ctx.type_defs.contains_key(name) => {
-                let params = args
-                    .iter()
-                    .map(|arg| self.callback_input(arg))
-                    .collect::<Option<Vec<_>>>()?;
+                let params = self.callback_type_list(args)?;
                 Some(format!(
                     "{}<{}>",
                     crate::record_resolution::display_name(name),
-                    params.join(", ")
+                    params
                 ))
             }
             Type::String | Type::Number | Type::Bool | Type::Null => Some(intrinsic_parameter(ty)),
@@ -183,7 +181,14 @@ impl TypeScriptGenerator<'_> {
                 self.callback_input(key)?,
                 self.callback_input(value)?
             )),
+            Type::RecordMap { key, value } => Some(format!(
+                "Record<{}, {}>",
+                self.callback_input(key)?,
+                self.callback_input(value)?
+            )),
             Type::Set { element } => Some(format!("Set<{}>", self.callback_input(element)?)),
+            Type::Unknown => Some("unknown".into()),
+            Type::Never => Some("never".into()),
             Type::Unit => Some("void".into()),
             Type::Promise(inner) => Some(format!("Promise<{}>", self.callback_input(inner)?)),
             Type::Array(inner) => Some(format!("Array<{}>", self.callback_input(inner)?)),
@@ -197,15 +202,17 @@ impl TypeScriptGenerator<'_> {
                     .collect::<Option<Vec<_>>>()?;
                 Some(format!("{{ {} }}", parts.join("; ")))
             }
-            Type::Tuple(items) => {
-                let parts = items
-                    .iter()
-                    .map(|item| self.callback_input(item))
-                    .collect::<Option<Vec<_>>>()?;
-                Some(format!("readonly [{}]", parts.join(", ")))
-            }
+            Type::Tuple(items) => Some(format!("readonly [{}]", self.callback_type_list(items)?)),
             _ => None,
         }
+    }
+
+    fn callback_type_list(&self, types: &[Type]) -> Option<String> {
+        let parts = types
+            .iter()
+            .map(|ty| self.callback_input(ty))
+            .collect::<Option<Vec<_>>>()?;
+        Some(parts.join(", "))
     }
 
     pub(super) fn emit_pipe(&mut self, left: &TypedExpr, right: &TypedExpr) -> Document {
@@ -265,8 +272,24 @@ impl TypeScriptGenerator<'_> {
                 .lookup(&dispatch.receiver, &dispatch.method)
                 .expect("checked intrinsic")
         });
-        let mut template = intrinsic.map(|function| function.codegen);
         let partial = plan.slots.iter().any(|slot| matches!(slot, Input::Hole(_)));
+        let json_parse_template = intrinsic
+            .filter(|function| function.module == "JSON" && function.name == "parse")
+            .map(|function| {
+                // Utility types may have a lossy checked representation. Preserve
+                // the complete explicit argument, including nested parameters.
+                let selected = types.first().map_or_else(
+                    || "unknown".to_owned(),
+                    |ty| Self::doc_to_string(&self.emit_type_expr(ty)),
+                );
+                function.codegen.replacen(
+                    "JSON.parse($0)",
+                    &format!("(JSON.parse($0) as {selected})"),
+                    1,
+                )
+            });
+        let mut template = json_parse_template.as_deref()
+            .or_else(|| intrinsic.map(|function| function.codegen));
         let stable = |input: Input| match input {
             Input::Pipe => pipe.is_some_and(|expr| crate::lowering::stable_operand(&ctx.resolution, expr)),
             Input::Argument(i) => crate::lowering::stable_operand(&ctx.resolution, value(&args[i])),
@@ -724,7 +747,7 @@ fn partial_prefix(result: bool, item: bool, predicate: bool) -> &'static str {
     }
 }
 
-fn intrinsic_parameter(ty: &Type) -> String {
+pub(super) fn intrinsic_parameter(ty: &Type) -> String {
     match ty {
         Type::String => "string".into(),
         Type::Number => "number".into(),
@@ -735,6 +758,12 @@ fn intrinsic_parameter(ty: &Type) -> String {
             "({}) | undefined",
             intrinsic_parameter(ty.option_inner().expect("option payload"))
         ),
+        Type::Union { .. } if ty.is_result() => format!(
+            "{{ ok: true; value: {} }} | {{ ok: false; error: {} }}",
+            intrinsic_parameter(ty.result_ok().expect("result success")),
+            intrinsic_parameter(ty.result_err().expect("result error")),
+        ),
+        Type::Named(name) if name == "ParseError" => "{ message: string }".into(),
         Type::Named(name) => crate::record_resolution::display_name(name).to_owned(),
         _ => "unknown".into(),
     }

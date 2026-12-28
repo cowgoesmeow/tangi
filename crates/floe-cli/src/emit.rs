@@ -168,14 +168,18 @@ struct SourceGraph<'a> {
 
 impl SourceGraph<'_> {
     fn selected(&self, cwd: &Path, cache: &Cache, dirty: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
+        let _selection = floe_core::timings::SELECTION.start();
         let original = |path: &Path| {
             self.originals
                 .get(path)
-                .cloned()
-                .unwrap_or_else(|| cwd.join(path))
+                .map(|path| Cow::Borrowed(path.as_path()))
+                .unwrap_or_else(|| Cow::Owned(cwd.join(path)))
         };
-        let mut affected = dirty.clone();
-        let mut pending: Vec<_> = dirty.iter().cloned().collect();
+        // All graph identities and dirty paths outlive traversal. Borrow them
+        // through the frontier as well as the final membership checks.
+        let mut affected: BTreeSet<Cow<'_, Path>> = dirty.iter()
+            .map(|path| Cow::Borrowed(path.as_path())).collect();
+        let mut pending: Vec<_> = affected.iter().cloned().collect();
         for (path, code) in &self.sources {
             if cache.sources.get(path).map(String::as_str) != Some(code.as_ref()) {
                 let path = original(path);
@@ -196,7 +200,7 @@ impl SourceGraph<'_> {
             }
         }
         while let Some(path) = pending.pop() {
-            if let Some(parents) = importers.get(path.as_path()) {
+            if let Some(parents) = importers.get(path.as_ref()) {
                 for parent in parents {
                     let parent = original(parent);
                     if affected.insert(parent.clone()) {
@@ -207,7 +211,7 @@ impl SourceGraph<'_> {
         }
         self.sources
             .keys()
-            .filter(|path| affected.contains(&original(path)))
+            .filter(|path| affected.contains(original(path).as_ref()))
             .cloned()
             .collect()
     }
@@ -472,6 +476,7 @@ fn source_graph<'a>(
     prefix: &Path,
     environment: Option<&Environment>,
 ) -> Result<SourceGraph<'a>> {
+    let _graph = floe_core::timings::GRAPH.start();
     let mut sources = Sources::new();
     let mut originals = BTreeMap::new();
     let mut pending = BTreeSet::new();
@@ -529,6 +534,7 @@ fn source_graph<'a>(
             } else {
                 originals.insert(rel.to_owned(), file.clone());
                 sources.insert(rel.to_owned(), Cow::Owned(std::fs::read_to_string(&file)?));
+                floe_core::timings::record_path("read", &file);
                 rel.to_owned()
             };
             let code = sources.get_mut(&path).context("missing module body")?;
@@ -1101,6 +1107,12 @@ fn emit_typescript_sources(
         .map_err(anyhow::Error::msg)
 }
 
+fn helper_outputs(helpers: bool) -> Result<Files> {
+    let mut outputs = Files::new();
+    crate::helpers::emit(helpers, &mut outputs)?;
+    Ok(outputs)
+}
+
 fn artifacts_with_selection<'cache>(
     cwd: &Path,
     inputs: Vec<SourceInput<'_>>,
@@ -1116,9 +1128,7 @@ fn artifacts_with_selection<'cache>(
     }
     let helpers = mode == Emit::Js && crate::helpers::enabled_at(cwd)?;
     if inputs.is_empty() {
-        let mut outputs = Files::new();
-        crate::helpers::emit(helpers, &mut outputs)?;
-        return Ok(Cow::Owned(outputs));
+        return helper_outputs(helpers).map(Cow::Owned);
     }
     // JS deployment also produces declarations, which need type-only dependencies.
     let traverse = (mode == Emit::Js).then_some(Requests::All);
@@ -1144,6 +1154,9 @@ fn artifacts_with_selection<'cache>(
             .is_some_and(|selected| !selected.contains(path))
         {
             continue;
+        }
+        if let Some(original) = originals.get(path) {
+            floe_core::timings::record_path("emitted", original);
         }
         if copied_module(path) {
             outputs.insert(output_path(path, prefix)?.to_owned(), code.to_string());
@@ -1704,6 +1717,7 @@ fn compose(
     outer: String,
     location: Option<&SourceMapLocation<'_>>,
 ) -> Result<String> {
+    let _maps = floe_core::timings::MAPS.start();
     let Some(mut inner) = inline_map(code)? else {
         if let Some(location) = location {
             let mut map = SourceMap::from_json_string(&outer)?;

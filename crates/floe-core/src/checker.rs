@@ -1230,6 +1230,7 @@ impl Checker {
             self.check_item(item);
         }
         self.complete_type_arguments();
+        self.check_stdlib_callback_returns();
 
         self.check_default_exports(program);
 

@@ -57,3 +57,14 @@ Checkout uses one TypeScript-only exhaustiveness helper (`unreachable`); neither
 | Record shorthand and updates | Unchanged state shorthand; normalized shipping update preserves untouched fields. | Station record payloads survive generic traversal without reconstruction. | Use existing syntax; no new form proposed. |
 | Async Result propagation | Checkout validation is synchronous; introducing async would add no domain value. | Await then `?` preserves dependency order, absence and rejection separately. | Existing syntax sufficient; do not combine rejected promises with domain errors implicitly. |
 | Pattern bindings | Nested named error fields and product wrapper payloads are already bound directly. | `Ok(number)`/`Err(_)` and report result patterns bind only the values needed. | Existing syntax sufficient; no additional binding notation proposed. |
+
+## 0.37 library admission decisions
+
+| Idiom | Application evidence | Decision |
+|---|---|---|
+| Rust: lazy fallback, short-circuiting traversal | Readings stops at the first invalid station. Store checkout reports independent invalid fields together. | Keep `unwrapOrElse`, `mapResult` and `collect` distinct. Do not copy nested boxed Option semantics into an erased representation. |
+| Lisette: adapters at foreign boundaries | Wavelength confirmation normalizes a nullable ID, email and active flag after an asynchronous lookup. The simpler Hono confirmation uses undefined alone. | Keep explicit `fromNullable` at the adapter. A global null conversion would lose present values. |
+| Gleam: data-first named transformations | The playground checkout uses find for the first bad count and reduce for bag and price totals. Store checkout also stops at the first missing product. | The shared operation is already `Array.find`. Keep the two pricing policies in their applications. |
+| TypeScript: structural callers and native collections | The playground passes typed catalog data across the package boundary; the confirmation consumer injects asynchronous host callbacks. | Test strict callers and actual runtime values independently. Inference cannot validate input JSON or turn a rejected promise into a typed failure. |
+
+No new general-purpose operation met the two-application threshold. Signature corrections and invalid code generation qualify independently of usage counts.

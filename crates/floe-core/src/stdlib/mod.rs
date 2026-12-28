@@ -1000,7 +1000,7 @@ mod tests {
     fn lookup_json_stringify() {
         let reg = StdlibRegistry::new();
         let f = reg.lookup("JSON", "stringify").unwrap();
-        assert_eq!(f.codegen, "JSON.stringify($0)");
+        assert_eq!(f.codegen, "(JSON.stringify($0) as string | undefined)");
     }
 
     // ── Option new functions ──────────────────────────────────
@@ -1033,13 +1033,6 @@ mod tests {
         let f = reg.lookup("Option", "mapOr").unwrap();
         assert!(f.codegen.contains("($2)($0)"));
         assert!(f.codegen.contains("$1"));
-    }
-
-    #[test]
-    fn lookup_option_flatten() {
-        let reg = StdlibRegistry::new();
-        let f = reg.lookup("Option", "flatten").unwrap();
-        assert_eq!(f.codegen, "$0");
     }
 
     #[test]

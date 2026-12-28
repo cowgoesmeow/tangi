@@ -110,6 +110,7 @@ fn inspect_component(path: &Path) -> Result<bool> {
 }
 
 fn fingerprint(bytes: &[u8]) -> String {
+    floe_core::timings::PUBLICATION_BYTES.add(bytes.len());
     // Fixed FNV-1a, independent of process hash seeds and map iteration order.
     let hash = bytes.iter().fold(0xcbf29ce484222325u64, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
@@ -202,13 +203,16 @@ fn parse_manifest(bytes: &[u8]) -> Result<BTreeMap<PathBuf, Entry>> {
 // Read-only checks can overlap while the publisher holds the directory lock.
 // Mutation still rechecks the full path and current bytes at each destination.
 fn validate_owned_outputs(root: &Path, entries: &BTreeMap<PathBuf, Entry>) -> Result<()> {
+    let _ownership = floe_core::timings::OWNERSHIP.start();
     fn validate<'a>(
         root: &Path,
         batch: impl Iterator<Item = (&'a PathBuf, &'a Entry)>,
     ) -> Result<()> {
+        let _ownership = floe_core::timings::OWNERSHIP.start();
         let mut inspection = Inspection::default();
         for (path, entry) in batch {
             let target = root.join(path);
+            floe_core::timings::record_path("ownership_checked", &target);
             inspection.inspect(&target)?;
             match fs::read(&target) {
                 Ok(bytes) if entry.fingerprint != fingerprint(&bytes) => {
@@ -295,17 +299,22 @@ fn emits_helpers(artifacts: &BTreeMap<PathBuf, String>) -> bool {
 }
 
 fn matches_scope(
+    root: &Path,
     old: &BTreeMap<PathBuf, Entry>,
     artifacts: &BTreeMap<PathBuf, String>,
     scope: &Path,
     prefix: &Path,
 ) -> bool {
+    let _ownership = floe_core::timings::OWNERSHIP.start();
     let helpers = emits_helpers(artifacts);
     old.len() == artifacts.len()
         && old
             .iter()
             .zip(artifacts.iter())
             .all(|((owned, entry), (path, code))| {
+                if floe_core::timings::enabled() {
+                    floe_core::timings::record_path("ownership_checked", &root.join(path));
+                }
                 owned.as_os_str() == path.as_os_str()
                     && entry.scope == scope
                     && entry.prefix == prefix
@@ -331,6 +340,7 @@ pub(super) fn cached_scope(
     prefix: &Path,
     load_verified: impl FnOnce() -> Option<BTreeMap<PathBuf, String>>,
 ) -> Result<Option<CachedScope>> {
+    let _publication = floe_core::timings::PUBLICATION.start();
     relative(scope, true)?;
     relative(prefix, true)?;
     validate_output_root(root)?;
@@ -338,7 +348,7 @@ pub(super) fn cached_scope(
     recover(root)?;
     let old = load_manifest(root)?;
     Ok(load_verified().map(|files| {
-        if matches_scope(&old, &files, scope, prefix) {
+        if matches_scope(root, &old, &files, scope, prefix) {
             CachedScope::Current
         } else {
             CachedScope::Republish(files)
@@ -354,8 +364,9 @@ fn prepare_manifest<'a>(
     skipped: &[PathBuf],
     prefix: &Path,
 ) -> Result<std::borrow::Cow<'a, BTreeMap<PathBuf, Entry>>> {
+    let _ownership = floe_core::timings::OWNERSHIP.start();
     // Even matching manifest entries can be missing on disk.
-    if matches_scope(old, artifacts, scope, prefix)
+    if matches_scope(root, old, artifacts, scope, prefix)
         && artifacts.keys().all(|path| root.join(path).exists())
     {
         return Ok(std::borrow::Cow::Borrowed(old));
@@ -387,6 +398,7 @@ fn prepare_manifest<'a>(
         if !old.contains_key(path) {
             let target = root.join(path);
             inspect(&target)?;
+            floe_core::timings::record_path("ownership_checked", &target);
             if target.try_exists()? {
                 bail!(
                     "output would overwrite a non-owned file: {}",
@@ -815,6 +827,7 @@ fn publish_excluding_with<T>(
     prefix: &Path,
     committed: impl FnOnce(&BTreeMap<PathBuf, Entry>) -> T,
 ) -> Result<T> {
+    let _publication = floe_core::timings::PUBLICATION.start();
     relative(scope, true)?;
     relative(prefix, true)?;
     validate_output_root(root)?;
@@ -833,15 +846,22 @@ fn publish_excluding_with<T>(
 // Check the current destination through fresh ancestors and current bytes.
 fn validate_destination(target: &Path, owned: Option<&Entry>) -> Result<()> {
     inspect(target)?;
+    validate_contents(target, owned)
+}
+
+fn validate_contents(target: &Path, owned: Option<&Entry>) -> Result<()> {
+    let _ownership = floe_core::timings::OWNERSHIP.start();
+    floe_core::timings::record_path("ownership_checked", target);
+    // Never open a foreign destination: it might be a large file or a FIFO.
+    let Some(entry) = owned else {
+        if target.try_exists()? {
+            bail!("output would overwrite a non-owned file: {}", target.display());
+        }
+        return Ok(());
+    };
     match fs::read(target) {
-        Ok(bytes) => match owned {
-            Some(entry) if entry.fingerprint == fingerprint(&bytes) => Ok(()),
-            Some(_) => bail!("owned output was modified: {}", target.display()),
-            None => bail!(
-                "output would overwrite a non-owned file: {}",
-                target.display()
-            ),
-        },
+        Ok(bytes) if entry.fingerprint == fingerprint(&bytes) => Ok(()),
+        Ok(_) => bail!("owned output was modified: {}", target.display()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error.into()),
     }
@@ -858,6 +878,23 @@ fn create_output_parents(target: &Path, directories: &mut Vec<PathBuf>) -> Resul
         inspect(&directory)?;
         fs::create_dir(&directory)?;
         directories.push(directory);
+    }
+    Ok(())
+}
+
+fn validate_affected(
+    root: &Path,
+    old: &BTreeMap<PathBuf, Entry>,
+    affected: &[PathBuf],
+) -> Result<()> {
+    // Validate the entire affected set before taking backups: a stale manifest
+    // must not cause rollback to restore files that were never ours to mutate.
+    // Stale and newly emitted names are disjoint by construction.
+    let mut inspection = Inspection::default();
+    for path in affected {
+        let target = root.join(path);
+        inspection.inspect(&target)?;
+        validate_contents(&target, old.get(path))?;
     }
     Ok(())
 }
@@ -885,24 +922,23 @@ fn publish_prepared(
     let fresh = staging.path().join("fresh");
     let backup = staging.path().join("backup");
     fs::create_dir(&fresh)?;
+    let writes = floe_core::timings::WRITES.start();
     fs::create_dir(&backup)?;
     for (index, (_, content)) in changed.iter().enumerate() {
         fs::write(fresh.join(index.to_string()), content)?;
+        floe_core::timings::WRITTEN_FILES.add(1);
+        floe_core::timings::WRITTEN_BYTES.add(content.len());
     }
     let manifest = String::from_utf8(encode_manifest(next)?)?;
     fs::write(fresh.join("manifest"), &manifest)?;
+    drop(writes);
     let affected: Vec<_> = old
         .keys()
         .filter(|path| !next.contains_key(*path))
         .chain(changed.iter().map(|(path, _)| *path))
         .cloned()
         .collect();
-    // Validate the entire affected set before taking backups: a stale manifest
-    // must not cause rollback to restore files that were never ours to mutate.
-    // Stale and newly emitted names are disjoint by construction.
-    for path in &affected {
-        validate_destination(&root.join(path), old.get(path))?;
-    }
+    validate_affected(root, old, &affected)?;
     let recovery = Recovery::prepare(root, old, manifest, &affected, next)?;
     recovery.stage(staging.path())?;
     // Disable automatic deletion only once the recovery record is complete.
@@ -931,8 +967,9 @@ fn publish_prepared(
             create_output_parents(&target, &mut directories)?;
 
             validate_destination(&target, old.get(path))?;
-            inspect(&fresh.join(index.to_string()))?;
-            fs::rename(fresh.join(index.to_string()), &target)?;
+            let staged = fresh.join(index.to_string());
+            inspect(&staged)?;
+            fs::rename(staged, &target)?;
             installed.push(target);
         }
         for path in old.keys().filter(|path| !next.contains_key(*path)) {

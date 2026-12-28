@@ -1,0 +1,7 @@
+export fn get(xs: Record<string, number>, key: string) { Record.get(xs, key) }
+export fn has(xs: Record<string, Option<number>>, key: string) { Record.has(xs, key) }
+export fn keys(xs: Record<string, number>) { Record.keys(xs) }
+export fn entries(xs: Record<string, number>) { Record.entries(xs) }
+export fn values(xs: Record<string, number>) { Record.values(xs) }
+export fn size(xs: Record<string, number>) { Record.size(xs) }
+export fn empty(xs: Record<string, number>) { Record.isEmpty(xs) }

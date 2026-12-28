@@ -1,6 +1,6 @@
 # Floe roadmap
 
-[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility and rollback](COMPATIBILITY.md) · [Last shipped plan: 0.35](https://github.com/cowgoesmeow/privfloe/tree/v0.35.0-privfloe.1/floe-roadmap)
+[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility and rollback](COMPATIBILITY.md) · [Last shipped plan: 0.36](https://github.com/cowgoesmeow/privfloe/tree/v0.36.0-privfloe.2/floe-roadmap)
 
 **Goal:** A TypeScript team can move a domain module to Floe, use it from an unchanged application, debug it in its normal editor, and ship or roll it back without maintaining a second implementation. Floe should earn its place through precise types, readable data transformations, exhaustive matching and explicit failure handling. Keep JavaScript's ecosystem, framework tooling and deployment model.
 
@@ -18,18 +18,18 @@ These are related failures, not proof of a single implementation defect. Plan th
 
 ## Sequence and status
 
-One primary outcome at a time. Version numbers are planning slots. If a milestone needs two releases, split its deliverables and move the later numbers; do not skip its exit criteria. Fix a confirmed regression immediately regardless of the current milestone.
+**0.37 is one release.** The four milestones previously scheduled for 0.37–0.40 are internal checkpoints in [one task list](TASKS.md). Start measurements and external access requests early, then work through S → P → L → A. Keep every exit criterion and compare the integrated candidate against 0.36.0-privfloe.2. No intermediate releases or task cap. Fix confirmed regressions immediately.
 
 | ID | Proposed slot | Outcome | Depends on | Status |
 |---|---|---|---|---|
 | C | 0.33 | [Trust the semantics](#c--trust-the-semantics) | Shipped 0.32 fixtures | Maintained at [42fb5e77](https://github.com/cowgoesmeow/privfloe/blob/42fb5e77/floe-roadmap/TASKS.md#candidate-evidence); reopen on a broken rule |
 | T | 0.34 | [Move a module across the TypeScript boundary](#t--move-a-module-across-the-typescript-boundary) | C: values, effects, failure paths | [Shipped 0.34](https://github.com/cowgoesmeow/privfloe/tree/v0.34.0-privfloe.1/floe-roadmap) |
-| J | 0.35 | [Idiomatic output and precise absence](https://github.com/cowgoesmeow/privfloe/tree/v0.35.0-privfloe.1/floe-roadmap) | C and T: evaluation and public boundaries | [Release PR #522](https://github.com/cowgoesmeow/privfloe/pull/522) |
-| E | 0.36 | [Simplify application code](#e--simplify-application-code) | T: distinguish inference problems from missing syntax | [Candidate #526](TASKS.md) |
+| J | 0.35 | [Idiomatic output and precise absence](https://github.com/cowgoesmeow/privfloe/tree/v0.35.0-privfloe.1/floe-roadmap) | C and T: evaluation and public boundaries | Shipped 0.35 |
+| E | 0.36 | [Simplify application code](#e--simplify-application-code) | T: distinguish inference problems from missing syntax | [Shipped 0.36](https://github.com/cowgoesmeow/privfloe/blob/v0.36.0-privfloe.2/floe-roadmap/TASKS.md) |
 | S | 0.37 | [Finish the core library](#s--finish-the-core-library) | E: repeated application needs; C: semantics | Planned |
-| P | 0.38 | [Meet build and watch budgets](#p--meet-build-and-watch-budgets) | C: clean-build equivalence; T: real projects | Planned |
-| L | 0.39 | [Bound editor cost and stale state](#l--bound-editor-cost-and-stale-state) | P: dependency evidence; T: mixed workspaces | Planned |
-| A | 0.40 | [Prove adoption and recovery](#a--prove-adoption-and-recovery) | C–L: supported workflows and budgets | Planned |
+| P | 0.37 | [Meet build and watch budgets](#p--meet-build-and-watch-budgets) | C: clean-build equivalence; T: real projects | Planned |
+| L | 0.37 | [Bound editor cost and stale state](#l--bound-editor-cost-and-stale-state) | P: dependency evidence; T: mixed workspaces | Planned |
+| A | 0.37 | [Prove adoption and recovery](#a--prove-adoption-and-recovery) | C–L: supported workflows and budgets | Planned |
 
 Test the same workflows throughout. Start recording costs and friction in C, not six releases later. Run existing regression gates every release. Reserve deep optimization for P and L unless a gate fails. Start arranging native host access and an authorized production rehearsal now; neither is permission to deploy.
 

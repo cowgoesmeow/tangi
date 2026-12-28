@@ -1,0 +1,1 @@
+export fn registryBaseline(xs: Array<number>): number { Array.length(xs) }

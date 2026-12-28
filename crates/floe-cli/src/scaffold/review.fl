@@ -1,14 +1,6 @@
-export enum ReviewState {
-    Draft,
-    InReview,
-    Published,
-}
+export enum ReviewState { Draft, InReview, Published }
 
-export enum ReviewAction {
-    Submit,
-    Approve,
-    Reset,
-}
+export enum ReviewAction { Submit, Approve, Reset }
 
 export struct ChecklistItem {
     title: string,

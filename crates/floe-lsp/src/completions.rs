@@ -38,13 +38,67 @@ fn suppress_trigger(trigger: Option<&str>, source: &str, offset: usize) -> bool 
             && !is_pipe_context(source, offset))
 }
 
+fn local_context_completions(
+    doc: &super::Document,
+    offset: usize,
+    prefix: &str,
+) -> Option<Vec<CompletionItem>> {
+    if let Some(variants) = match_context(&doc.content, offset, |start, end| {
+        subject_variants(doc, start, end)
+    }) {
+        let items: Vec<_> = variants.into_iter()
+            .filter(|(name, _)| prefix.is_empty() || name.starts_with(prefix))
+            .map(|(name, shape)| CompletionItem {
+                label: name.clone(),
+                kind: Some(CompletionItemKind::ENUM_MEMBER),
+                detail: Some("match variant".to_string()),
+                insert_text: Some(match_arm_snippet(&name, shape.as_ref())),
+                insert_text_format: Some(InsertTextFormat::SNIPPET),
+                ..Default::default()
+            }).collect();
+        if !items.is_empty() {
+            return Some(items);
+        }
+    }
+    if is_in_jsx_tag(&doc.content, offset) {
+        return Some(typed_jsx_attributes(&doc.content, offset, prefix, &doc.index)
+            .unwrap_or_else(|| jsx_attribute_completions(prefix)));
+    }
+    lambda_event_completions(&doc.content, offset, prefix).filter(|items| !items.is_empty())
+}
+
 impl FloeLsp {
-    #[allow(clippy::too_many_lines)]
     pub(super) async fn handle_completion(
         &self,
         params: CompletionParams,
     ) -> Result<Option<CompletionResponse>> {
-        let uri = params.text_document_position.text_document.uri;
+        self.completion_response(params, false).await
+    }
+
+    async fn complete_with_providers(
+        &self,
+        params: CompletionParams,
+    ) -> Result<Option<CompletionResponse>> {
+        let uri = &params.text_document_position.text_document.uri;
+        self.await_completion_providers(uri).await;
+        let Some(revision) = self.completion_revision(uri).await else {
+            return Err(tower_lsp::jsonrpc::Error::invalid_params("Completion inputs changed; retry"));
+        };
+        let uri = uri.clone();
+        let result = self.completion_response(params, true).await?;
+        if self.completion_revision(&uri).await.as_ref() != Some(&revision) {
+            return Err(tower_lsp::jsonrpc::Error::invalid_params("Completion inputs changed; retry"));
+        }
+        Ok(result)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    async fn completion_response(
+        &self,
+        params: CompletionParams,
+        providers_ready: bool,
+    ) -> Result<Option<CompletionResponse>> {
+        let uri = params.text_document_position.text_document.uri.clone();
         let position = params.text_document_position.position;
 
         let docs = self.documents.read().await;
@@ -195,8 +249,17 @@ impl FloeLsp {
             return Ok(Some(CompletionResponse::Array(items)));
         }
 
+        let pipe = is_pipe_context(&doc.content, offset);
+        if !pipe && let Some(items) = local_context_completions(doc, offset, &prefix) {
+            return Ok(Some(CompletionResponse::Array(items)));
+        }
+        if !providers_ready {
+            drop(docs);
+            return Box::pin(self.complete_with_providers(params)).await;
+        }
+
         // ── Pipe-aware completions ──────────────────────────────
-        if is_pipe_context(&doc.content, offset) {
+        if pipe {
             let piped_type = super::completion::pipe_receiver_type(doc, offset);
             let mut items =
                 Self::pipe_completions(&registry, &docs, &uri, &prefix, piped_type.as_deref());
@@ -221,41 +284,6 @@ impl FloeLsp {
                     .collect();
                 add_modules(&registry, &prefix, &mut seen, &mut items);
             }
-            return Ok(Some(CompletionResponse::Array(items)));
-        }
-
-        // ── Match arm variant completions (#143) ─────────────────
-        if let Some(variants) = match_context(&doc.content, offset, |start, end| {
-            subject_variants(doc, start, end)
-        }) {
-            let items: Vec<CompletionItem> = variants
-                .into_iter()
-                .filter(|(name, _)| prefix.is_empty() || name.starts_with(&prefix))
-                .map(|(name, shape)| CompletionItem {
-                    label: name.clone(),
-                    kind: Some(CompletionItemKind::ENUM_MEMBER),
-                    detail: Some("match variant".to_string()),
-                    insert_text: Some(match_arm_snippet(&name, shape.as_ref())),
-                    insert_text_format: Some(InsertTextFormat::SNIPPET),
-                    ..Default::default()
-                })
-                .collect();
-            if !items.is_empty() {
-                return Ok(Some(CompletionResponse::Array(items)));
-            }
-        }
-
-        // ── JSX attribute completions (#144) ─────────────────────
-        if is_in_jsx_tag(&doc.content, offset) {
-            let items = typed_jsx_attributes(&doc.content, offset, &prefix, &doc.index)
-                .unwrap_or_else(|| jsx_attribute_completions(&prefix));
-            return Ok(Some(CompletionResponse::Array(items)));
-        }
-
-        // ── Lambda event completions (#145) ──────────────────────
-        if let Some(items) = lambda_event_completions(&doc.content, offset, &prefix)
-            && !items.is_empty()
-        {
             return Ok(Some(CompletionResponse::Array(items)));
         }
 

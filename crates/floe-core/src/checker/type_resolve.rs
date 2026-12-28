@@ -607,7 +607,7 @@ impl Checker {
         }
     }
 
-    fn check_type_arg_arity(&mut self, name: &str, expected: usize, actual: usize, span: Span) {
+    pub(super) fn check_type_arg_arity(&mut self, name: &str, expected: usize, actual: usize, span: Span) {
         // Skip when no type args are provided — bare `Option`, `Result`, etc. are
         // valid (inner types default to Unknown and may be inferred later).
         if actual == expected || actual == 0 {
@@ -774,6 +774,14 @@ impl Checker {
             return Type::Error;
         };
         let concrete = self.resolve_named_to_concrete(target);
+        // Readonly changes write permissions, not dictionary key/value types.
+        // Like structural records below, retain those types for read-only
+        // stdlib operations and their callback adapters.
+        if name == "Readonly"
+            && matches!(concrete.as_ref().unwrap_or(target), Type::RecordMap { .. })
+        {
+            return concrete.as_ref().unwrap_or(target).clone();
+        }
         let Type::Record(fields) = concrete.as_ref().unwrap_or(target) else {
             if name == "Pick" && self.type_contains_active_param(target) {
                 self.emit_error(

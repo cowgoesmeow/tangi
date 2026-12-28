@@ -136,12 +136,15 @@ impl SourceGraph {
                 #[cfg(all(test, target_os = "linux"))]
                 super::profile::graph_read();
                 bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                crate::timings::record_read(&path);
                 &bytes
             };
             text.hash(&mut self.fingerprint);
+            crate::timings::SOURCE_BYTES.add(text.len());
             if !super::inputs::source_file(&path) {
                 path.hash(&mut self.configuration);
                 text.hash(&mut self.configuration);
+                crate::timings::SOURCE_BYTES.add(text.len());
             }
         }
         self.dependencies.push(path);
@@ -163,6 +166,7 @@ impl SourceGraph {
         super::profile::graph_read();
         let content =
             std::fs::read_to_string(target).map_err(|e| format!("{}: {e}", target.display()))?;
+        crate::timings::record_read(target);
         self.track_source(target, Some(&content))?;
         if !floe {
             self.visit(target, &content, false)?;

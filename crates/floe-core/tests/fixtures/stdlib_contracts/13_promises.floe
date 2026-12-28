@@ -1,0 +1,13 @@
+export fn all(xs: Array<Promise<number>>) { Promise.all(xs) }
+export fn parallel(first: () -> Promise<number>, second: () -> Promise<number>) { Promise.all([first(), second()]) }
+export fn settled(xs: Array<Promise<number>>) { Promise.allSettled(xs) }
+export fn firstSuccess(xs: Array<Promise<number>>) { Promise.any(xs) }
+export fn race(xs: Array<Promise<number>>) { Promise.race(xs) }
+export async fn sequential(first: () -> Promise<number>, next: (number) -> Promise<number>): number {
+    const value = first() |> await
+    next(value) |> await
+}
+export async fn domain(value: Result<number, string>, next: (number) -> Promise<Result<number, string>>): Result<number, string> {
+    const input = value?
+    next(input) |> await
+}

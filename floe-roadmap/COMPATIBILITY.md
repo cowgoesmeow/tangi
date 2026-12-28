@@ -1,6 +1,8 @@
 # What a 1.0 freeze would cover
 
-0.36 compares against `0.35.0-privfloe.1`. The 1.0 rehearsals below are historical; development continues on 0.x. The freeze starts only after the [RC blockers](#rc-blockers) are cleared. Review changes against the last published compiler, even if current examples still build.
+0.37 compares against [`0.36.0-privfloe.2`](https://github.com/cowgoesmeow/floe-releases/releases/tag/v0.36.0-privfloe.2). The 1.0 rehearsals below are historical; development continues on 0.x. The freeze starts only after the [RC blockers](#rc-blockers) are cleared. Review changes against the last published compiler, even if current examples still build.
+
+The frozen [0.36 package](../tests/compatibility/0.36) is a normal upgrade, not a migration. Check its [entry point snapshot](../tests/compatibility/0.36/api.json) with consumer-installed TypeScript. The control Linux x64 executable has SHA-256 `44472d4d4871a705e088deedaa965d5e24645ba7beffc48500801073461dcba1`. The published VSIX is 0.36.101. Verify both before running editor upgrades.
 
 | Surface | Keep compatible | Outside the promise |
 |---|---|---|
@@ -313,3 +315,38 @@ This is not RC1 approval. The emulated runs provide no native ARM64 or Windows h
 - Missing native installation and end-to-end evidence for the published artifacts on Linux x64, Linux ARM64 or Windows x64. Keep emulated evidence separate.
 - No production validation of an upgraded consumer with its own tests and rollback path. Passing synthetic or copied workloads alone does not establish a production rollout.
 - Any failed mandatory release gate. Missed performance stretch goals alone do not block a freeze.
+
+### 0.37 external evidence
+
+Native Linux x64 and ARM64 passed the staged rehearsal. Keep [#439](https://github.com/cowgoesmeow/privfloe/issues/439) open for native Windows x64. Published downloads are a post-approval check.
+
+No production owner or deployment authorization is recorded on [#440](https://github.com/cowgoesmeow/privfloe/issues/440). Disposable copies of floe-test and wavelength-floe are the limit of current access. An application owner must approve a target and rollback window before any real traffic is used.
+
+**Production rehearsal protocol (blocked, #440).** Before a run, the service owner must identify a single noncritical module, the traffic slice, the observation window, the accepted error and latency bounds, the on-call rollback operator and the explicit authorization. Save the previous compiler, source revision, manifest, lockfile, public declarations and deployable tree as one unit. Compare the candidate against the same requests, including a rejected input. Require matching public types, status codes, payloads and side effects. Stop on a contract difference, a breached bound, missing telemetry or withdrawn approval. Switch traffic back to the saved tree first; restore the pin and sources, rebuild, and confirm the same requests and telemetry before closing the incident. Record the owner's decision and times on #440. A local pass cannot authorize a rollout.
+
+### 0.37 consumer evidence
+
+The candidate passed all 18 integration tests in a disposable copy of floe-test. The separate Wavelength run copied the inputs from wavelength-floe and exercised the published compiler, the candidate and a rollback. Strict TypeScript consumers and Node/Bun execution passed. Neither run changes a consumer pin or represents production traffic.
+
+The todo, store and Hono examples passed formatting, checking, generation and their application builds. For Vite, set both PATH and FLOE to the candidate directory and executable respectively; the examples otherwise look for a debug compiler. Package checks covered TypeScript 5.9, 6 and 7, negative consumer diagnostics and real package declarations. Existing React and TanStack projects keep their framework and bundler; Floe owns only the configured generated modules. For napi-rs, keep the generated loader, binary packaging, target selection and error handling with the native package. Import the typed JavaScript boundary as before; no native build support is implied.
+
+The 0.37 site build used its local WASM compiler. It executed one example for each of the 19 library modules, checked all 223 registry entries, and verified 27 guide examples and six homepage examples. The candidate install instructions name an unpublished version until promotion.
+
+The staged adoption gate ran all four projects: new and existing React and TanStack applications. The browser exercised the workflow, preserved state across a component edit, picked up a domain edit, reset after a hook change, showed the intentional error and recovered without a document reload. Configured browser applications execute their built domain module; existing applications also exercise Bun preload. The compiler-free runtime and mixed-language map checks passed. The mise walkthrough took six manual steps for the application and ten for the library; rollback restored the compiler, lockfile, API and artifacts after rejecting a breaking caller.
+
+### 0.37 staged matrix
+
+The reviewed candidate (source `97446ac7`, final pins `d89cd9fe`) produced identical SHA-256 manifests from the working directory and an independent source copy with its own native and Kiri build directories. The release allowlist, archive contents, VSIX, and archive and executable pins passed verification. These are staged artifacts, not publication evidence.
+
+| Asset | SHA-256 |
+|---|---|
+| floe-linux-arm64.tar.gz | `667d61a8dc3217e31f0a2c920721e2d778a75ad5b7aa768a79c3d68457e0a985` |
+| floe-linux-x64.tar.gz | `f9c261912788014c9e61bd654e6058ebb1f11d1635e30c4f5e077f0ba174b0da` |
+| floe-vscode-0.37.0-privfloe.1.vsix | `21fa485991181c24db106fa93fc227067e6402ff8f05f559ea510fd6b42c62ea` |
+| floe-windows-x64.zip | `4ecd54654fe7b0ef92178446dc4ea79884f4a57971c99f6083d0acf16d0705fb` |
+
+Native Linux x64 and Linux ARM64 passed staged mise install, upgrade and rollback (0.36.0-privfloe.2 → 0.37.0-privfloe.1 → 0.36.0-privfloe.2). The ARM64 run used Linux 7.0.0-1015-oracle aarch64, glibc 2.43, mise 2026.12.16, Node 26.15.1 and Bun 1.5.0. At each step the checked program returned 42, a broken edit preserved the previous output byte for byte, and a repaired build returned 63 before restoring 42.
+
+Separately, the compatibility suite checked all three platforms against frozen applications and declarations with Node and Bun consumers. Those Kiri runs used QEMU for ARM64 and Wine for Windows x64; Wine does not qualify as native Windows evidence.
+
+The installed Neovim payload passed completion, commands, parser, opt-out, restart, upgrade, rollback and restoration. The packaged VSIX passed a fresh profile and 0.36.101 → 0.37.1 → 0.36.101, with diagnostics, formatting, completion and restart. The two editor releases use different version numbering from the compiler.

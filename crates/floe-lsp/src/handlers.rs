@@ -163,6 +163,21 @@ impl LanguageServer for FloeLsp {
 
     async fn shutdown(&self) -> Result<()> {
         self.shutdown.get_or_init(|| ());
+        let mut projects = self.projects.lock().await;
+        let mut inputs = self.inputs.lock().await;
+        self.snapshot_epoch.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        for input in inputs.open.values() {
+            input.cancelled.send_replace(true);
+        }
+        for (_, ready) in inputs.pending.drain() {
+            ready.notify_waiters();
+        }
+        inputs.open.clear();
+        inputs.overlays = Default::default();
+        inputs.dependency_rechecks.clear();
+        self.documents.write().await.clear();
+        self.reverse_deps.write().await.clear();
+        projects.roots.clear();
         Ok(())
     }
 
@@ -235,8 +250,7 @@ impl LanguageServer for FloeLsp {
     // ── Completion ──────────────────────────────────────────────
 
     async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
-        self.await_document(&params.text_document_position.text_document.uri)
-            .await;
+        self.await_document(&params.text_document_position.text_document.uri).await;
         self.handle_completion(params).await
     }
 
@@ -286,7 +300,12 @@ impl LanguageServer for FloeLsp {
                         || symbol.detail.starts_with("internal ")
                         || symbol.import_source.is_some())
             });
-        let open_docs = if local { Some(open_docs) } else { None };
+        let open_docs = if local {
+            Some(open_docs)
+        } else {
+            drop(open_docs);
+            None
+        };
         let snapshot;
         let docs = if local {
             &**open_docs.as_ref().expect("local documents retained")
@@ -294,6 +313,13 @@ impl LanguageServer for FloeLsp {
             snapshot = self.reference_snapshot().await?;
             &snapshot.docs
         };
+        // Discovery may await a worker while the initiating buffer changes.
+        // Never apply a span resolved from the earlier published document.
+        let Some(doc) = docs.get(&uri) else { return Ok(None) };
+        let offset = position_to_offset(&doc.content, position);
+        let word = word_at_offset(&doc.content, offset);
+        let Some(def_span) = resolve_def_span(doc, offset, word) else { return Ok(None) };
+        let method = super::rename::resolve_method(doc, offset, word).cloned();
         let mut locations = Vec::new();
         for_each_symbol_site(
             docs,
@@ -409,13 +435,16 @@ impl LanguageServer for FloeLsp {
         else {
             return Ok(None);
         };
-        let Some(mut formatted) = floe_core::formatter::format(&source) else {
+        let worker_source = source.clone();
+        let Some(mut formatted) = tokio::task::spawn_blocking(move || {
+            floe_core::formatter::format(&worker_source).filter(|formatted| {
+                same_tokens(&worker_source, formatted)
+                    && floe_core::formatter::format(formatted).as_ref() == Some(formatted)
+            })
+        }).await.map_err(|_| tower_lsp::jsonrpc::Error::internal_error())? else {
             return Ok(None);
         };
-        if formatted == source.as_ref()
-            || !same_tokens(&source, &formatted)
-            || floe_core::formatter::format(&formatted).as_ref() != Some(&formatted)
-        {
+        if formatted == source.as_ref() {
             return Ok(None);
         }
         if source.contains("\r\n") {
@@ -423,6 +452,10 @@ impl LanguageServer for FloeLsp {
         }
         if formatted == source.as_ref() {
             return Ok(None);
+        }
+        let inputs = self.inputs.lock().await;
+        if inputs.open.get(&uri).is_none_or(|input| !std::sync::Arc::ptr_eq(&input.source, &source)) {
+            return Err(tower_lsp::jsonrpc::Error::invalid_params("Formatting input changed; retry"));
         }
         Ok(Some(vec![TextEdit::new(
             tower_lsp::lsp_types::Range::new(Default::default(), end_position(&source)),

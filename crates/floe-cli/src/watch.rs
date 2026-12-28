@@ -1925,4 +1925,49 @@ mod tests {
         revision.invalidate(&BTreeSet::from([unchanged.clone()]), false);
         assert!(revision.fresh(&unchanged).is_none());
     }
+    #[test]
+    fn shared_package_body_edits_retain_unrelated_checks_and_emit_both_consumers() {
+        use std::fs;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for package in ["a", "b", "unrelated"] {
+            fs::create_dir(root.join(package)).unwrap();
+            fs::write(root.join(package).join("package.json"), r#"{"type":"module"}"#).unwrap();
+        }
+        fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
+        let leaf = root.join("value.fl");
+        fs::write(&leaf, "export fn value(): number { 1 }\n").unwrap();
+        fs::write(root.join("bridge.fl"), "export { value } from \"./value\"\n").unwrap();
+        fs::write(root.join("a/main.fl"), "import { value } from \"../value\"\nimport { value as forwarded } from \"../bridge\"\nexport fn run(): number { value() + forwarded() }\n").unwrap();
+        fs::write(root.join("b/main.fl"), "import { value } from \"../bridge\"\nexport fn run(): number { value() }\n").unwrap();
+        fs::write(root.join("unrelated/main.fl"), "export fn run(): number { 99 }\n").unwrap();
+        let project = Project {
+            root: root.to_owned(), source: root.to_owned(), output: root.join("dist"),
+            emit: crate::emit::Emit::Js, manifest: None, tsconfig: None, config: None,
+            implicit: false, prefix: PathBuf::new(),
+        };
+        let mut inputs = Inputs {
+            watcher: notify::recommended_watcher(|_| {}).unwrap(), project: root.to_owned(),
+            peers: BTreeSet::new(), revision: Revision::default(),
+        };
+        cmd_build(&project, Some(&mut inputs)).unwrap();
+        fs::write(&leaf, "export fn value(): number { 2 }\n").unwrap();
+        inputs.revision.invalidate_compilation(&BTreeSet::from([leaf.clone()]), false);
+        assert!(inputs.cached(&leaf).is_none());
+        for file in ["a/main.fl", "b/main.fl", "unrelated/main.fl"] {
+            assert!(inputs.cached(&root.join(file)).is_some(), "{file}");
+        }
+        cmd_build(&project, Some(&mut inputs)).unwrap();
+        assert_eq!(inputs.revision.emission.selected, BTreeSet::from([
+            PathBuf::from("a/main.ts"), PathBuf::from("b/main.ts"),
+            PathBuf::from("bridge.ts"), PathBuf::from("value.ts"),
+        ]));
+        fs::write(&leaf, "export fn value(): string { \"broken\" }\n").unwrap();
+        inputs.revision.invalidate_compilation(&BTreeSet::from([leaf]), false);
+        assert!(inputs.cached(&root.join("a/main.fl")).is_none());
+        assert!(inputs.cached(&root.join("b/main.fl")).is_none());
+        assert!(inputs.cached(&root.join("unrelated/main.fl")).is_some());
+        assert!(cmd_build(&project, Some(&mut inputs)).is_err());
+    }
+
 }

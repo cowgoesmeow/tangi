@@ -4,7 +4,8 @@ import { LanguageClient, State } from "vscode-languageclient/node";
 import { discover, type Compiler } from "./discovery";
 import { bundledVersion, cachedCompiler, installCompiler } from "./install";
 import { contains, diagnostics, nearestTest, projectRoot, run } from "./tasks";
-import { projectMiddleware } from "./ownership";
+import { projectMiddleware, applyCurrentAction } from "./ownership";
+import { ownerRoot, collectInputs } from "./inputs";
 
 const docs = "https://floe.cowgoesmoo.org";
 const { window, workspace, commands } = vscode;
@@ -65,6 +66,7 @@ interface ProjectClient {
   readonly state: string;
   readonly busy: Promise<void>;
   refresh(): void;
+  refreshInputs(path?: string): void;
   dispose(): Promise<void>;
 }
 
@@ -74,6 +76,7 @@ export async function activate(context: vscode.ExtensionContext) {
   status.name = "Floe compiler";
   status.command = "floe.compilerInfo";
   context.subscriptions.push(status);
+  context.subscriptions.push(commands.registerCommand("floe.applyCurrentAction", applyCurrentAction));
   function activeFolder() {
     const document = window.activeTextEditor?.document;
     return document ? workspace.getWorkspaceFolder(document.uri) : workspace.workspaceFolders?.[0];
@@ -98,7 +101,11 @@ export async function activate(context: vscode.ExtensionContext) {
     disposals.add(pending);
     void pending.then(() => disposals.delete(pending), () => disposals.delete(pending));
   }
-  function project(folder = activeFolder()) {
+  function owner(uri: vscode.Uri) {
+    const root = ownerRoot(uri.fsPath);
+    return { uri: vscode.Uri.file(root), name: root.split(/[\\/]/).pop() ?? root, index: 0 };
+  }
+  function project(folder = window.activeTextEditor ? owner(window.activeTextEditor.document.uri) : activeFolder()) {
     const key = folder?.uri.toString() ?? "";
     let value = projects.get(key);
     if (!value) {
@@ -119,13 +126,15 @@ export async function activate(context: vscode.ExtensionContext) {
   let compiler: Compiler | undefined;
   let client: LanguageClient | undefined;
   let watcher: vscode.FileSystemWatcher | undefined;
+  let refreshInputs: ((path?: string) => void) | undefined;
+  let inputTimer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
   let state = "Not started";
   let busy = Promise.resolve();
 
   function update(message: string) {
     state = message;
-    if (disposed || activeFolder()?.uri.toString() !== folder?.uri.toString()) return;
+    if (disposed || (window.activeTextEditor ? owner(window.activeTextEditor.document.uri).uri.toString() : activeFolder()?.uri.toString()) !== folder?.uri.toString()) return;
     status.text = compiler ? `Floe ${compiler.version.split("-")[0]}` : `Floe: ${message}`;
     status.tooltip = compiler
       ? `${compiler.version} · ${compiler.source}\n${compiler.path}\nLanguage server: ${state}`
@@ -136,6 +145,8 @@ export async function activate(context: vscode.ExtensionContext) {
   async function stop() {
     const previous = client;
     client = undefined;
+    clearTimeout(inputTimer);
+    refreshInputs = undefined;
     compiler = undefined;
     watcher?.dispose();
     watcher = undefined;
@@ -212,9 +223,18 @@ export async function activate(context: vscode.ExtensionContext) {
         `Using ${compiler.source} Floe ${compiler.version}. This extension targets ${bundledVersion}; some features may differ.`,
       );
     }
+    const discoverInputs = () => folder && collectInputs(folder.uri.fsPath, new Map(
+      workspace.textDocuments.filter(doc => doc.languageId === "floe" && doc.isDirty && !doc.isClosed)
+        .map(doc => [doc.uri.fsPath, doc.getText()] as const),
+    ));
+    let inputs = await discoverInputs();
+    if (closing || disposed) return;
+    const synchronizationRoot = folder && workspace.getWorkspaceFolder(folder.uri)?.uri.fsPath;
+    const local = (uri: vscode.Uri) => owner(uri).uri.toString() === folder?.uri.toString() ||
+      (synchronizationRoot !== undefined && contains(synchronizationRoot, uri.fsPath));
     update("Starting…");
     watcher = workspace.createFileSystemWatcher(
-      folder ? new vscode.RelativePattern(folder, "**/*.fl") : "**/*.fl",
+      folder ? new vscode.RelativePattern(folder, "**/*.{fl,json,jsonc}") : "**/*.{fl,json,jsonc}",
     );
     const server: LanguageClient = new LanguageClient(
       `floe:${folder?.uri.toString() ?? "standalone"}`,
@@ -229,22 +249,22 @@ export async function activate(context: vscode.ExtensionContext) {
           {
             scheme: "file",
             language: "floe",
-            pattern:
-              folder
-                ? `${folder.uri.fsPath.replace(/\\/g, "/")}/**/*.fl`
-                : undefined,
+            // Select all Floe overlays; middleware retains exclusive feature
+            // ownership while sharing linked/workspace text with consumers.
           },
         ],
         workspaceFolder: folder,
         middleware: projectMiddleware(
           uri => !closing && !disposed &&
-            workspace.getWorkspaceFolder(uri)?.uri.toString() === folder?.uri.toString(),
+            owner(uri).uri.toString() === folder?.uri.toString(),
           document => {
-            const owner = workspace.getWorkspaceFolder(document.uri);
-            const selected = projects.get(owner?.uri.toString() ?? "")?.client;
+            const selected = projects.get(owner(document.uri).uri.toString())?.client;
             if (!closing && selected && selected !== server)
               return selected.getFeature("textDocument/formatting").getProvider(document);
           },
+          uri => !closing && !disposed && (
+            local(uri) ||
+            inputs?.has(uri.fsPath) === true),
         ),
         synchronize: { fileEvents: watcher },
       },
@@ -261,11 +281,44 @@ export async function activate(context: vscode.ExtensionContext) {
         );
     });
     await server.start();
+    if (server !== client || disposed || closing) return;
+    let generation = 0;
+    refreshInputs = path => {
+      if (!folder || (path && !inputs?.affects(path))) return;
+      const external = () => workspace.textDocuments.filter(doc => doc.languageId === "floe" &&
+        doc.uri.scheme === "file" && !doc.isClosed && !local(doc.uri));
+      if (!external().length) return;
+      const revision = ++generation;
+      clearTimeout(inputTimer);
+      inputTimer = setTimeout(() => {
+        void discoverInputs()?.then(async next => {
+          if (revision !== generation || server !== client || disposed || closing) return;
+          const previous = inputs;
+          inputs = next;
+          // The client has already seen these editor documents. Replay only
+          // membership changes, without transferring any feature ownership.
+          const notifications = [];
+          for (const doc of external()) {
+            if (previous?.has(doc.uri.fsPath) === next.has(doc.uri.fsPath)) continue;
+            notifications.push(next.has(doc.uri.fsPath)
+              ? server.sendNotification("textDocument/didOpen", server.code2ProtocolConverter.asOpenTextDocumentParams(doc))
+              : server.sendNotification("textDocument/didClose", server.code2ProtocolConverter.asCloseTextDocumentParams(doc)));
+          }
+          await Promise.all(notifications);
+        }).catch(report);
+      }, 100);
+    };
+    const refresh = () => refreshInputs?.();
+    watcher.onDidCreate(refresh);
+    watcher.onDidChange(refresh);
+    watcher.onDidDelete(refresh);
+    refresh();
   }
   function restart(mode: "discover" | "install" | "update" | "project" = "discover") {
     busy = busy
       .then(() => start(mode))
       .catch((error) => {
+        if (disposed || closing) return;
         update("Failed");
         report(error);
       });
@@ -278,9 +331,10 @@ export async function activate(context: vscode.ExtensionContext) {
     get state() { return state; },
     get busy() { return busy; },
     refresh() { update(state); },
+    refreshInputs(path?: string) { refreshInputs?.(path); },
     async dispose() {
       disposed = true;
-      await busy;
+      await Promise.all([stop(), busy]);
       await stop();
     },
   };
@@ -303,8 +357,25 @@ export async function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(taskDiagnostics, taskOutput);
   let taskChanges: Set<string> | undefined;
   context.subscriptions.push(
-    workspace.onDidChangeTextDocument(event => { taskChanges?.add(event.document.uri.fsPath); }),
-    workspace.onDidCloseTextDocument(document => { taskChanges?.add(document.uri.fsPath); }),
+    workspace.onDidChangeTextDocument(event => {
+      taskChanges?.add(event.document.uri.fsPath);
+      for (const value of projects.values()) value.refreshInputs(event.document.uri.fsPath);
+    }),
+    workspace.onDidOpenTextDocument(document => {
+      if (document.languageId === "floe") for (const value of projects.values()) value.refreshInputs();
+    }),
+    workspace.onDidCloseTextDocument(document => {
+      taskChanges?.add(document.uri.fsPath);
+      for (const value of projects.values()) value.refreshInputs(document.uri.fsPath);
+      if (document.languageId !== "floe" || document.uri.scheme !== "file") return;
+      const key = owner(document.uri).uri.toString();
+      if (workspace.textDocuments.some(candidate => candidate.languageId === "floe" &&
+        !candidate.isClosed && candidate.uri.toString() !== document.uri.toString() &&
+        owner(candidate.uri).uri.toString() === key)) return;
+      const removed = projects.get(key);
+      projects.delete(key);
+      if (removed) disposeProject(removed);
+    }),
   );
   async function task(kind: "check" | "build" | "test", nearest = false) {
     const changes = taskChanges = new Set<string>();
@@ -318,8 +389,8 @@ export async function activate(context: vscode.ExtensionContext) {
     const versions = new Map(workspace.textDocuments.map(document => [document.uri.toString(), document.version]));
     function current() {
       if (changes !== taskChanges || closing) return false;
-      for (const file of changes) if (contains(root, file)) return false;
-      return workspace.textDocuments.every(document => !contains(root, document.uri.fsPath) ||
+      for (const file of changes) if (inputs.affects(file)) return false;
+      return workspace.textDocuments.every(document => !inputs.affects(document.uri.fsPath) ||
         (!document.isDirty && (!versions.has(document.uri.toString()) ||
           versions.get(document.uri.toString()) === document.version)));
     }
@@ -327,17 +398,25 @@ export async function activate(context: vscode.ExtensionContext) {
     if (!editor || editor.document.languageId !== "floe" || editor.document.uri.scheme !== "file")
       throw new Error("Open a saved Floe file first.");
     const root = await projectRoot(editor.document.uri.fsPath);
+    const inputs = await collectInputs(root);
     if (workspace.textDocuments.some(document => document.isDirty &&
-      (document.isUntitled || contains(root, document.uri.fsPath))))
+      (document.isUntitled || inputs.affects(document.uri.fsPath))))
       throw new Error(`Save modified project buffers before running ${kind}.`);
+    const owning = project(owner(editor.document.uri));
+    await owning.busy;
     const config = workspace.getConfiguration("floe", editor.document.uri);
     const requested = config.get<string>("compiler.version", "bundled");
     const version = requested === "bundled" ? bundledVersion : requested;
-    const selected = await discover({
+    let selected = await discover({
       cwd: root, version, exact: requested !== "bundled",
       serverPath: config.get("serverPath", ""), useMise: config.get("compiler.useMise", true),
       cached: () => cachedCompiler(storage, version),
     });
+    // Keep an unchanged server alive; pin changes restart only this owner.
+    if (selected && (owning.compiler?.path !== selected.path || owning.compiler?.version !== selected.version)) {
+      await owning.restart();
+      selected = owning.compiler;
+    }
     if (!selected) throw new Error("No matching project compiler. Install or select a compiler first.");
     const args: string[] = [kind];
     const [major, minor] = selected.version.split(".").map(Number);
@@ -375,10 +454,10 @@ export async function activate(context: vscode.ExtensionContext) {
       entries.push(diagnostic);
       grouped.set(file, entries);
     }
-    if (!current()) return;
+    if (!current() || !await inputs.current() || !current()) return;
     taskOutput.append(result.stdout + result.stderr);
     for (const [file, entries] of grouped) taskDiagnostics.set(vscode.Uri.file(file), entries);
-    if (grouped.size) await commands.executeCommand("workbench.actions.view.problems");
+    if (grouped.size) void commands.executeCommand("workbench.actions.view.problems");
     if (!current()) return;
     if (!grouped.size && result.failed) taskOutput.show(true);
     if (result.failed) void window.showErrorMessage(`Floe ${kind} failed. See Problems or Floe tasks output.`);
@@ -465,8 +544,8 @@ export async function activate(context: vscode.ExtensionContext) {
       for (const value of projects.values()) void value.restart();
       for (const document of workspace.textDocuments) {
         if (document.languageId !== "floe") continue;
-        const owner = workspace.getWorkspaceFolder(document.uri);
-        if (owner && !projects.has(owner.uri.toString())) void project(owner).restart();
+        const selected = owner(document.uri);
+        if (!projects.has(selected.uri.toString())) void project(selected).restart();
       }
       showEditor(window.activeTextEditor);
     }),
@@ -476,9 +555,9 @@ export async function activate(context: vscode.ExtensionContext) {
         event.affectsConfiguration("floe.compiler")
       )
         for (const [key, value] of projects) {
-          const folder = workspace.workspaceFolders?.find(folder => folder.uri.toString() === key);
-          if (event.affectsConfiguration("floe.serverPath", folder?.uri) ||
-            event.affectsConfiguration("floe.compiler", folder?.uri)) void value.restart();
+          const scope = key ? vscode.Uri.parse(key) : undefined;
+          if (event.affectsConfiguration("floe.serverPath", scope) ||
+            event.affectsConfiguration("floe.compiler", scope)) void value.restart();
         }
     }),
   );

@@ -56,7 +56,7 @@ export const examples: LibraryExample[] = [
     module: "JSON",
     title: "Serialize an ordinary array",
     source: `export fn sample(): string {
-    JSON.stringify([1, 2, 3])
+    JSON.stringify([1, 2, 3]) |> Option.unwrapOr("unserializable")
 }`,
     expected: "[1,2,3]",
   },
@@ -122,10 +122,13 @@ export const examples: LibraryExample[] = [
   },
   {
     module: "RegExp",
-    title: "Compile and test a pattern safely",
+    title: "Keep the position of an unmatched capture",
     source: `export fn sample(): boolean {
-    match RegExp.compile("^floe$", "i") {
-        Ok(pattern) -> RegExp.test(pattern, "FLOE"),
+    match RegExp.compile("^(a)?b$", "") {
+        Ok(pattern) -> match RegExp.exec(pattern, "b") {
+            Some(groups) -> Array.length(groups) == 2 && Array.length(Option.values(groups)) == 1,
+            None -> false,
+        },
         Err(_) -> false,
     }
 }`,

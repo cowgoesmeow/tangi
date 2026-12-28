@@ -31,6 +31,7 @@ exit 91`);
     executable(join(bin, "bun"), `
 if [ "$1" = '-p' ]; then printf '%s\\n' "$FIXTURE_VERSION"; exit 0; fi
 if [ "$1 $2" = 'run verify:vsix' ]; then
+  if printenv FLOE_SMOKE_TASKS_ONLY >/dev/null; then exit 78; fi
   printf '%s\\n%s\\n%s\\n' "$PWD" "$VSIX" "$FLOE" > "$FIXTURE_RESULT"
   exit 37
 fi
@@ -40,7 +41,7 @@ exit 0`);
     const inherited = join(work, "unrelated-same-version.vsix");
     const run = spawnSync("bash", [join(repo, "scripts/publish.sh")], {
       encoding: "utf8", timeout: 10000,
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, VSIX: inherited,
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, VSIX: inherited, FLOE_SMOKE_TASKS_ONLY: "1",
         FIXTURE_VERSION: release, FIXTURE_SOURCE: archive, FIXTURE_RESULT: result },
     });
     expect(run.status).toBe(37);
@@ -73,6 +74,19 @@ test("upgrade smoke rejects equal/newer releases before starting VS Code", async
       });
       expect(run.status).not.toBe(0);
       expect(run.stderr).toContain("Previous extension version must be strictly lower");
+      expect(existsSync(marker)).toBe(false);
+    }
+    const relabelled = join(work, "relabelled.vsix");
+    const prior = "0.36.0-privfloe.2";
+    await packVsix(relabelled, prior);
+    for (const file of [relabelled, join(work, "missing.vsix")]) {
+      const rejected = spawnSync(process.execPath, [join(repo, "scripts/verify-vsix.ts")], {
+        encoding: "utf8", timeout: 10000,
+        env: { ...process.env, VSCODE: code, FLOE: floe, VSIX: candidate,
+          PREVIOUS_VSIX: file, PREVIOUS_RELEASE: prior, FIXTURE_EDITOR_MARKER: marker },
+      });
+      expect(rejected.status).not.toBe(0);
+      expect(rejected.stderr).toMatch(file === relabelled ? /Unexpected control/ : /ENOENT/);
       expect(existsSync(marker)).toBe(false);
     }
     expect(() => assertEditorUpgrade("0.26.9-privfloe.999", "0.26.10-privfloe.1")).not.toThrow();

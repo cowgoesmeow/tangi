@@ -1,6 +1,6 @@
 {
   "name": "@floeorg/vite-plugin",
-  "version": "0.36.0-privfloe.2",
+  "version": "0.37.0-privfloe.1",
   "description": "Vite plugin for Floe - compile .fl files to TypeScript",
   "type": "module",
   "main": "dist/index.js",

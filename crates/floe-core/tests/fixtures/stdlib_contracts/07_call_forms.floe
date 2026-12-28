@@ -1,0 +1,7 @@
+type Mapper = (number) -> number
+export fn direct(source: () -> Array<number>, factory: () -> Mapper) { Array.map(source(), factory()) }
+export fn piped(source: () -> Array<number>, factory: () -> Mapper) { source() |> Array.map(factory()) }
+export fn receiver(source: () -> Map<number, string>, key: number) { source().get(key) }
+export fn mapDirect(source: () -> Map<number, string>, key: number) { Map.get(source(), key) }
+export fn mapPiped(source: () -> Map<number, string>, key: number) { source() |> Map.get(key) }
+export fn partial(factory: () -> Mapper) { Array.map(_, factory()) }
