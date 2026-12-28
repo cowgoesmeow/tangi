@@ -13,6 +13,7 @@ use crate::type_layout;
 use crate::type_layout::TAG_FIELD;
 
 use super::super::{escape_string, for_block_base_type_name, for_block_fn_name};
+use super::control_flow::Destination;
 use super::generator::{CaptureContext, TypeScriptGenerator};
 
 impl<'a> TypeScriptGenerator<'a> {
@@ -26,12 +27,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 pretty::str(format!("export {{ {} as default }};", decl.name))
             }
             ItemKind::Const(decl) => self.emit_const(decl),
-            ItemKind::Assign { name, value, .. } => pretty::concat([
-                pretty::str(name),
-                pretty::str(" = "),
-                self.emit_expr(value),
-                pretty::str(";"),
-            ]),
+            ItemKind::Assign { name, value, .. } => self.emit_to(value, Destination::Assign(name)),
             ItemKind::Function(decl) if !self.collect_scopes.is_empty() => {
                 self.emit_collect_function(item, decl)
             }
@@ -53,17 +49,7 @@ impl<'a> TypeScriptGenerator<'a> {
             ItemKind::ForBlock(block) => self.emit_for_block(block),
             ItemKind::TraitDecl(_) => pretty::nil(),
             ItemKind::TestBlock(block) => self.emit_test_block(block),
-            ItemKind::Expr(expr) => {
-                let emitted = self.emit_expr(expr);
-                if matches!(expr.kind, ExprKind::Construct { .. } | ExprKind::Object(_))
-                    || matches!(self.ctx.resolution.constructors.get(&expr.id),
-                        Some(crate::hir::Constructor::Variant { fields, .. }) if fields.is_empty())
-                {
-                    pretty::concat([pretty::str("("), emitted, pretty::str(");")])
-                } else {
-                    pretty::concat([emitted, pretty::str(";")])
-                }
-            }
+            ItemKind::Expr(expr) => self.emit_to(expr, Destination::Discard),
         }
     }
 

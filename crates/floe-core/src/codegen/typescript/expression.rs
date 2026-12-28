@@ -11,6 +11,7 @@ use crate::type_layout::{ERROR_FIELD, OK_FIELD, TAG_FIELD, VALUE_FIELD};
 use super::super::{
     DEEP_EQUAL_FN, GlobalName, binop_str, checker_agrees, escape_string, unaryop_str,
 };
+use super::control_flow::Destination;
 use super::generator::{
     CaptureContext, CollectReadRestore, CollectScope, THROW_NOT_IMPLEMENTED,
     THROW_UNREACHABLE, TypeScriptGenerator,
@@ -244,9 +245,8 @@ impl<'a> TypeScriptGenerator<'a> {
                     // Lowering can introduce a ternary even for calls and pipes.
                     // Group the test before appending the outer conditional.
                     docs.extend([
-                        pretty::str("("),
-                        self.emit_expr(&branch.condition),
-                        pretty::str(") ? "),
+                        self.emit_to(&branch.condition, Destination::Condition),
+                        pretty::str(" ? "),
                     ]);
                     docs.push(self.emit_if_body(&branch.body));
                     docs.push(pretty::str(" : "));
@@ -895,7 +895,7 @@ impl<'a> TypeScriptGenerator<'a> {
         let (declarations, contents) = self.in_projection_scope(|this| {
             if returns && let Some(plan) = this.ctx.lowering.returns.plan(expr) {
                 let statements = this.emit_return_plan(&plan);
-                let value = this.emit_expr(&plan.value);
+                let value = this.emit_to(&plan.value, Destination::Expression);
                 return pretty::concat([
                     pretty::line(),
                     statements,
@@ -905,30 +905,10 @@ impl<'a> TypeScriptGenerator<'a> {
                     pretty::str(";"),
                 ]);
             }
+            let dest = if returns { Destination::Return } else { Destination::Discard };
             match &expr.kind {
-                ExprKind::Block(items) => {
-                    let mut inner = Vec::new();
-                    for (i, item) in items.iter().enumerate() {
-                        inner.push(pretty::line());
-                        if returns
-                            && i + 1 == items.len()
-                            && let ItemKind::Expr(value) = &item.kind
-                        {
-                            inner.push(pretty::str("return "));
-                            inner.push(this.emit_expr(value));
-                            inner.push(pretty::str(";"));
-                        } else {
-                            inner.push(this.emit_item(item));
-                        }
-                    }
-                    pretty::concat(inner)
-                }
-                _ => pretty::concat([
-                    pretty::line(),
-                    pretty::str(if returns { "return " } else { "" }),
-                    this.emit_expr(expr),
-                    pretty::str(";"),
-                ]),
+                ExprKind::Block(items) => this.emit_items_to(items, dest),
+                _ => pretty::concat([pretty::line(), this.emit_to(expr, dest)]),
             }
         });
         Self::function_block(declarations, contents)
