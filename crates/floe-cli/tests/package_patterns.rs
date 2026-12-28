@@ -40,6 +40,8 @@ type Hidden = typeof import("widgets/private/secret");
 if (false) {
   // @ts-expect-error The Floe declaration keeps the numeric argument.
   total("5");
+  // @ts-expect-error The emitted result is numeric, not any.
+  const text: string = total(5);
 }
 const result: number = total(5);
 if (result !== 9 || result !== price(5) - discount(5)) throw Error("wrong export");
