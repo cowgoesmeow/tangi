@@ -1,0 +1,14 @@
+type R<T, E> = {ok: true; value: T} | {ok: false; error: E};
+const success = {ok: true as const, value: 0};
+const recovered = recover(success, () => { throw Error('success callback'); });
+assert(recovered.ok && recovered.value === 0);
+const errors: string[] = [];
+equal(recover({ok: false, error: ''}, error => { errors.push(error); return {ok: false, error: false}; }), {ok: false, error: false});
+equal(errors, ['']);
+const visited: number[] = [];
+const first = {ok: false as const, error: 'first'};
+const traversed = traverse([1, 2, 3, 4], n => { visited.push(n); return n === 2 ? first : {ok: true, value: String(n)}; });
+assert(traversed === first);
+equal(visited, [1, 2]);
+equal(traverse([], () => { throw Error('empty traversal'); }), {ok: true, value: []});
+equal(traverse([2, 1, 2], n => ({ok: true, value: String(n)})), {ok: true, value: ['2', '1', '2']});
