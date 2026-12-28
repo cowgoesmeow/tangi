@@ -124,14 +124,11 @@ impl TypeScriptGenerator<'_> {
                 Some(intrinsic_parameter(ty))
             }
             Type::Applied { name, args } if self.ctx.type_defs.contains_key(name) => {
-                let params = args
-                    .iter()
-                    .map(|arg| self.callback_input(arg))
-                    .collect::<Option<Vec<_>>>()?;
+                let params = self.callback_type_list(args)?;
                 Some(format!(
                     "{}<{}>",
                     crate::record_resolution::display_name(name),
-                    params.join(", ")
+                    params
                 ))
             }
             Type::String | Type::Number | Type::Bool | Type::Null => Some(intrinsic_parameter(ty)),
@@ -204,15 +201,17 @@ impl TypeScriptGenerator<'_> {
                     .collect::<Option<Vec<_>>>()?;
                 Some(format!("{{ {} }}", parts.join("; ")))
             }
-            Type::Tuple(items) => {
-                let parts = items
-                    .iter()
-                    .map(|item| self.callback_input(item))
-                    .collect::<Option<Vec<_>>>()?;
-                Some(format!("readonly [{}]", parts.join(", ")))
-            }
+            Type::Tuple(items) => Some(format!("readonly [{}]", self.callback_type_list(items)?)),
             _ => None,
         }
+    }
+
+    fn callback_type_list(&self, types: &[Type]) -> Option<String> {
+        let parts = types
+            .iter()
+            .map(|ty| self.callback_input(ty))
+            .collect::<Option<Vec<_>>>()?;
+        Some(parts.join(", "))
     }
 
     pub(super) fn emit_pipe(&mut self, left: &TypedExpr, right: &TypedExpr) -> Document {
