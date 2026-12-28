@@ -55,11 +55,23 @@ export impl Box<T> {
 "#,
     )
     .unwrap();
-    harness::ok(harness::floe(root.path(), &["build", "--emit", "ts"]));
+    harness::ok(harness::floe(
+        root.path(),
+        &[
+            "build",
+            "src",
+            "--emit",
+            "ts",
+            "--root-dir",
+            "src",
+            "--out-dir",
+            "generated",
+        ],
+    ));
     std::fs::write(
         root.path().join("consumer.ts"),
         r#"
-import { Box } from './dist/index.js';
+import { Box } from './generated/index.js';
 const value: Box<number> = Box.map(Box.new('Ada'), name => name.length);
 if (value.value !== 3) throw Error('generated TypeScript method ABI');
 if (false) {
