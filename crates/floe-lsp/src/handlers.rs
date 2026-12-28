@@ -421,13 +421,16 @@ impl LanguageServer for FloeLsp {
         else {
             return Ok(None);
         };
-        let Some(mut formatted) = floe_core::formatter::format(&source) else {
+        let worker_source = source.clone();
+        let Some(mut formatted) = tokio::task::spawn_blocking(move || {
+            floe_core::formatter::format(&worker_source).filter(|formatted| {
+                same_tokens(&worker_source, formatted)
+                    && floe_core::formatter::format(formatted).as_ref() == Some(formatted)
+            })
+        }).await.map_err(|_| tower_lsp::jsonrpc::Error::internal_error())? else {
             return Ok(None);
         };
-        if formatted == source.as_ref()
-            || !same_tokens(&source, &formatted)
-            || floe_core::formatter::format(&formatted).as_ref() != Some(&formatted)
-        {
+        if formatted == source.as_ref() {
             return Ok(None);
         }
         if source.contains("\r\n") {
@@ -435,6 +438,10 @@ impl LanguageServer for FloeLsp {
         }
         if formatted == source.as_ref() {
             return Ok(None);
+        }
+        let inputs = self.inputs.lock().await;
+        if inputs.open.get(&uri).is_none_or(|input| !std::sync::Arc::ptr_eq(&input.source, &source)) {
+            return Err(tower_lsp::jsonrpc::Error::invalid_params("Formatting input changed; retry"));
         }
         Ok(Some(vec![TextEdit::new(
             tower_lsp::lsp_types::Range::new(Default::default(), end_position(&source)),
