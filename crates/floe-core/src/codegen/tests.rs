@@ -1097,7 +1097,7 @@ fn newtype_erased() {
 #[test]
 fn option_type() {
     let result = emit("const x: Option<string> = None");
-    assert!(result.contains("string | null | undefined"));
+    assert!(result.contains("string | undefined"));
 }
 
 #[test]
@@ -1409,13 +1409,11 @@ fn option_unwrap_or_chained_with_pipe() {
 }
 
 #[test]
-fn option_stdlib_uses_null_check_not_undefined() {
-    // Option functions must use != null (catches both null and undefined)
-    // not !== undefined (misses null from serde/JSON)
+fn option_stdlib_preserves_present_null() {
     let result = emit("const _x: Option<number> = None\nconst _y = _x |> Option.map((n) => n + 1)");
     assert!(
-        result.contains("!= null") && !result.contains("!== undefined"),
-        "Option.map should use != null, not !== undefined, got: {result}"
+        result.contains("!== undefined") && !result.contains("!= null"),
+        "Option.map must preserve present null, got: {result}"
     );
 }
 
@@ -1690,14 +1688,14 @@ fn stdlib_array_chunk() {
 #[test]
 fn stdlib_option_map() {
     let result = emit("Option.map(Some(1), (n) => n * 2)");
-    assert!(result.contains("!= null"));
+    assert!(result.contains("!== undefined"));
 }
 
 #[test]
 fn stdlib_option_unwrap_or() {
     assert_eq!(
         emit("Option.unwrapOr(None, 0)"),
-        "undefined != null ? undefined : 0;"
+        "undefined !== undefined ? undefined : 0;"
     );
 }
 
@@ -1858,12 +1856,12 @@ console.log("ok");
 
 #[test]
 fn stdlib_option_is_some() {
-    assert_eq!(emit("Option.isSome(Some(1))"), "1 != null;");
+    assert_eq!(emit("Option.isSome(Some(1))"), "1 !== undefined;");
 }
 
 #[test]
 fn stdlib_option_is_none() {
-    assert_eq!(emit("Option.isNone(None)"), "undefined == null;");
+    assert_eq!(emit("Option.isNone(None)"), "undefined === undefined;");
 }
 
 // ── Stdlib: Result ───────────────────────────────────────────
@@ -2837,7 +2835,7 @@ fn parse_and_mock_agree_on_an_alias() {
 fn bare_option_emits_what_option_unknown_means() {
     let result = emit_with_types("fn f(x: Option): number { 1 }");
     assert!(
-        result.contains("x: unknown | null | undefined"),
+        result.contains("x: unknown | undefined"),
         "the checker reads a bare `Option` as `Option<Unknown>`, got: {result}"
     );
     assert!(
@@ -3399,7 +3397,7 @@ fn run(): Option<number> {
         "pipe target should be called, got:\n{result}"
     );
     assert!(
-        result.contains("== null) return undefined;"),
+        result.contains("=== undefined) return undefined;"),
         "pipe-unwrap should emit an early-return check, got:\n{result}"
     );
     assert!(

@@ -43,7 +43,7 @@ impl<'a> TypeScriptGenerator<'a> {
                             || pretty::str(type_layout::TYPE_UNKNOWN),
                             |arg| self.emit_type_expr_at(arg, 2),
                         ),
-                        pretty::str(" | null | undefined"),
+                        pretty::str(if name == type_layout::TYPE_OPTION { " | undefined" } else { " | null | undefined" }),
                     ]);
                 }
                 if name == type_layout::TYPE_RESULT {

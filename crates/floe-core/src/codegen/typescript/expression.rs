@@ -30,6 +30,9 @@ impl<'a> TypeScriptGenerator<'a> {
         match op {
             BinOp::Eq | BinOp::NotEq => {
                 use crate::checker::Type;
+                if matches!(left.ty.as_ref(), Type::Null) || matches!(right.ty.as_ref(), Type::Null) {
+                    return pretty::concat([a, pretty::str(format!(" {} ", binop_str(op))), b]);
+                }
                 let primitive = match (left.ty.as_ref(), right.ty.as_ref()) {
                     (Type::Number, Type::Number) => Some("number"),
                     (Type::String, Type::String) => Some("string"),
@@ -44,12 +47,7 @@ impl<'a> TypeScriptGenerator<'a> {
                         b, pretty::str("))"),
                     ]);
                 }
-                let ty = if right.ty.is_option() {
-                    &right.ty
-                } else {
-                    &left.ty
-                };
-                self.equality(op, a, b, ty)
+                self.equality(op, a, b)
             }
             _ => pretty::concat([a, pretty::str(format!(" {} ", binop_str(op))), b]),
         }
@@ -265,6 +263,7 @@ impl<'a> TypeScriptGenerator<'a> {
 
             ExprKind::Value(inner) => self.emit_expr(inner),
             ExprKind::Clear => pretty::str("null"),
+            ExprKind::Null => pretty::str("null"),
             ExprKind::Unchanged | ExprKind::Unit => pretty::str("undefined"),
             ExprKind::Todo => pretty::str(THROW_NOT_IMPLEMENTED),
             ExprKind::Unreachable => pretty::str(THROW_UNREACHABLE),
@@ -362,7 +361,7 @@ impl<'a> TypeScriptGenerator<'a> {
                         BinOp::Eq | BinOp::NotEq => {
                             let left = pretty::str(format!("{parameter}.{field}"));
                             let right = self.emit_expr(rhs);
-                            self.equality(*op, left, right, &rhs.ty)
+                            self.equality(*op, left, right)
                         }
                         _ => pretty::concat([
                             pretty::str(format!("{parameter}.{field}")),

@@ -768,9 +768,8 @@ fn source_imports_jsx(program: &TypedProgram) -> bool {
 /// The deep-equality helper function, prepended when `==` or `!=` is used.
 fn deep_equal_doc() -> Document {
     pretty::str(format!(
-        r#"type __FloeEqShape = {{ optional?: boolean; item?: __FloeEqShape; fields?: Record<string, __FloeEqShape> }};
-function {DEEP_EQUAL_FN}(a: unknown, b: unknown, shape?: __FloeEqShape): boolean {{
-  if (a == null || b == null) return a === b || (shape?.optional === true && a == null && b == null);
+        r#"function {DEEP_EQUAL_FN}(a: unknown, b: unknown): boolean {{
+  if (a === null || b === null) return a === b;
   if (typeof a !== "object" || typeof b !== "object") return a === b;
   if (Array.isArray(a) || Array.isArray(b)) {{
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
@@ -778,7 +777,7 @@ function {DEEP_EQUAL_FN}(a: unknown, b: unknown, shape?: __FloeEqShape): boolean
   if (a instanceof globalThis.Map || b instanceof globalThis.Map) {{
     if (!(a instanceof globalThis.Map && b instanceof globalThis.Map) || a.size !== b.size) return false;
     for (const [key, value] of a) {{
-      if (!b.has(key) || !{DEEP_EQUAL_FN}(value, b.get(key), shape?.item)) return false;
+      if (!b.has(key) || !{DEEP_EQUAL_FN}(value, b.get(key))) return false;
     }}
     return true;
   }}
@@ -790,7 +789,7 @@ function {DEEP_EQUAL_FN}(a: unknown, b: unknown, shape?: __FloeEqShape): boolean
   const keys = Object.keys(a);
   if (keys.length !== Object.keys(b).length) return false;
   return keys.every(k => Object.prototype.hasOwnProperty.call(b, k) &&
-    {DEEP_EQUAL_FN}((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], shape?.item ?? shape?.fields?.[k]));
+    {DEEP_EQUAL_FN}((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
 }}
 
 "#

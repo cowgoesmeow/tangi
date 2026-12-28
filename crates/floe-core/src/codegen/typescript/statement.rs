@@ -1457,7 +1457,7 @@ impl TypeScriptGenerator<'_> {
             pretty::str(";"),
             pretty::line(),
             if value.ty.is_option() {
-                pretty::str(format!("if ({result} == null) return undefined;"))
+                pretty::str(format!("if ({result} === undefined) return undefined;"))
             } else {
                 pretty::str(format!("if (!{result}.ok) return {result};"))
             },

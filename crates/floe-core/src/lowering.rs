@@ -79,7 +79,7 @@ pub(crate) fn value(arg: &TypedArg) -> &TypedExpr {
 fn literal(expr: &TypedExpr) -> bool {
     matches!(
         expr.kind,
-        ExprKind::Number(_) | ExprKind::String(_) | ExprKind::Bool(_) | ExprKind::Unit
+        ExprKind::Number(_) | ExprKind::String(_) | ExprKind::Bool(_) | ExprKind::Null | ExprKind::Unit
     )
 }
 
@@ -88,7 +88,7 @@ fn literal(expr: &TypedExpr) -> bool {
 /// members and indexes may invoke getters.
 pub(crate) fn stable_operand(hir: &Resolution, expr: &TypedExpr) -> bool {
     match &expr.kind {
-        ExprKind::Number(_) | ExprKind::String(_) | ExprKind::Bool(_) => true,
+        ExprKind::Number(_) | ExprKind::String(_) | ExprKind::Bool(_) | ExprKind::Null => true,
         ExprKind::Identifier(_) => hir
             .references
             .get(&expr.id)

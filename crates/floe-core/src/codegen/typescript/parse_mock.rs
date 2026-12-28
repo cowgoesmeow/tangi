@@ -59,6 +59,15 @@ impl<'a> TypeScriptGenerator<'a> {
             }
             Type::Number => self.emit_typeof_check(out, accessor, "number", path),
             Type::Bool => self.emit_typeof_check(out, accessor, "boolean", path),
+            Type::Null => {
+                out.push_str(&format!("if ({accessor} !== null) return {{ {OK_FIELD}: false as const, {ERROR_FIELD}: new Error(\"Expected null\") }}; "));
+            }
+            Type::TsUnion(members) if members.contains(&Type::Null) => {
+                let inner = members.iter().find(|ty| !matches!(ty, Type::Null)).expect("validated nullable union");
+                out.push_str(&format!("if ({accessor} !== null) {{ "));
+                self.emit_parse_checks(out, accessor, inner, path);
+                out.push_str("} ");
+            }
             Type::TsUnion(members)
                 if !members.is_empty()
                     && members.iter().all(|m| matches!(m, Type::StringLiteral(_))) =>
@@ -118,7 +127,7 @@ impl<'a> TypeScriptGenerator<'a> {
             resolved @ Type::Union { .. } => {
                 if let Some(inner) = resolved.option_inner() {
                     out.push_str(&format!(
-                        "if ({accessor} !== undefined && {accessor} !== null) {{ "
+                        "if ({accessor} !== undefined) {{ "
                     ));
                     self.emit_parse_checks(out, accessor, inner, path);
                     out.push_str("} ");

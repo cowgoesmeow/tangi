@@ -206,6 +206,7 @@ pub fn walk_expr_children_mut<T, R: WalkDecision>(
         | ExprKind::Unchanged
         | ExprKind::Todo
         | ExprKind::Unreachable
+        | ExprKind::Null
         | ExprKind::Unit
         | ExprKind::Invalid => {}
     }
@@ -336,6 +337,7 @@ pub fn walk_expr_children<'a, T, R: WalkDecision>(
         | ExprKind::Unchanged
         | ExprKind::Todo
         | ExprKind::Unreachable
+        | ExprKind::Null
         | ExprKind::Unit
         | ExprKind::Invalid => {}
     }

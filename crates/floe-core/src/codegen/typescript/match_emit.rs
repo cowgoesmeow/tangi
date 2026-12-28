@@ -414,6 +414,7 @@ impl<'a> TypeScriptGenerator<'a> {
             LiteralPattern::String(s) => pretty::str(format!("\"{}\"", escape_string(s))),
             // Earlier arms can narrow the subject to the opposite literal.
             // Widen the constant without changing strict equality or reads.
+            LiteralPattern::Null => pretty::str("null"),
             LiteralPattern::Bool(true) => pretty::str("(true as boolean)"),
             LiteralPattern::Bool(false) => pretty::str("(false as boolean)"),
         }

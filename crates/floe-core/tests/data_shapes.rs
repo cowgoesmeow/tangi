@@ -113,6 +113,44 @@ fn strict_and_runtime(root: &Path, consumer: &str) {
 }
 
 #[test]
+fn null_is_a_payload_and_not_a_missing_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let compiled = compile(root, r#"
+export fn describe(value: Option<number | null>): string {
+    match value {
+        None -> "missing",
+        Some(null) -> "cleared",
+        Some(n) -> `value: ${n}`,
+    }
+}
+export fn price(value: number | null): number {
+    if value == null { 0 } else { value + 1 }
+}
+export fn fallback(value: Option<number | null>): number | null {
+    Option.unwrapOr(value, 42)
+}
+export fn present(): Option<number | null> { Some(null) }
+export fn equal(a: Option<number | null>, b: Option<number | null>): boolean { a == b }
+"#);
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+    fs::write(root.join("main.ts"), compiled.code).unwrap();
+    strict_and_runtime(root, r#"
+import { describe, price, fallback, present, equal } from './main.ts';
+if (describe(null) !== 'cleared' || describe(undefined) !== 'missing' || describe(0) !== 'value: 0') throw Error('pattern');
+if (price(null) !== 0 || price(5) !== 6) throw Error('narrowing');
+if (fallback(null) !== null || fallback(undefined) !== 42 || present() !== null) throw Error('erasure');
+if (equal(null, undefined) || !equal(null, null)) throw Error('equality');
+if (false) {
+  // @ts-expect-error a required nullable number is not optional
+  price(undefined);
+  // @ts-expect-error a nullable Option cannot discard its null payload
+  const absentOnly: number | undefined = present();
+}
+"#);
+}
+
+#[test]
 fn optional_and_readonly_shapes_preserve_strict_consumer_contracts() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

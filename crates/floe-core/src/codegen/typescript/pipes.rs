@@ -71,6 +71,10 @@ impl TypeScriptGenerator<'_> {
     /// Restrict this optimization to reads and calls that emit unknown-result
     /// syntax, plus Map.get's explicitly nullable conditional.
     fn coalescible_operand(&self, expr: &TypedExpr) -> bool {
+        // Null is a payload, so ?? is sound only for proven non-null options.
+        if !matches!(expr.ty.option_inner(), Some(Type::String | Type::Number | Type::Bool)) {
+            return false;
+        }
         if self.ctx.resolution.constructors.contains_key(&expr.id) {
             return false;
         }
@@ -132,7 +136,7 @@ impl TypeScriptGenerator<'_> {
             }
             Type::String | Type::Number | Type::Bool => Some(intrinsic_parameter(ty)),
             Type::Union { .. } if ty.is_option() => Some(format!(
-                "({}) | null | undefined",
+                "({}) | undefined",
                 self.callback_input(ty.option_inner()?)?,
             )),
             Type::Union { .. } if ty.is_result() => {
@@ -419,19 +423,9 @@ impl TypeScriptGenerator<'_> {
         }
         let mut slots = plan.slots.iter().copied();
         if let Some(template) = template {
-            let mut values = slots
+            let values = slots
                 .map(|s| Self::doc_to_string(&operand(s, false)))
                 .collect::<Vec<_>>();
-            if template.contains(crate::codegen::DEEP_EQUAL_FN) {
-                let array = match plan.slots[0] {
-                    Input::Pipe => pipe,
-                    Input::Argument(i) => Some(value(&args[i])),
-                    _ => None,
-                };
-                if let Some(Type::Array(item)) = array.map(|a| a.ty.as_ref()) {
-                    values[1].push_str(&ctx.equality_argument(item));
-                }
-            }
             docs.push(pretty::str(self.apply_stdlib_template(template, &values)));
         } else {
             if plan.target == Target::Trait {
@@ -682,7 +676,7 @@ fn intrinsic_parameter(ty: &Type) -> String {
         Type::Bool => "boolean".into(),
         Type::Array(inner) => format!("Array<{}>", intrinsic_parameter(inner)),
         Type::Union { .. } if ty.is_option() => format!(
-            "({}) | null | undefined",
+            "({}) | undefined",
             intrinsic_parameter(ty.option_inner().expect("option payload"))
         ),
         Type::Named(name) => crate::record_resolution::display_name(name).to_owned(),
