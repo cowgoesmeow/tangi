@@ -727,6 +727,16 @@ impl Formatter<'_> {
                 return pretty::concat(vec![self.fmt_type_expr(&payload), pretty::str(" | null")]);
             }
         }
+        if self.has_token(node, SyntaxKind::AMP) {
+            let mut parts = Vec::new();
+            for child in node.children().filter(|child| child.kind() == SyntaxKind::TYPE_EXPR) {
+                if !parts.is_empty() {
+                    parts.push(pretty::str(" & "));
+                }
+                parts.push(self.fmt_type_expr(&child));
+            }
+            return pretty::concat(parts);
+        }
         if self.has_token(node, SyntaxKind::NULL) {
             return pretty::str("null");
         }
@@ -734,9 +744,7 @@ impl Formatter<'_> {
         let has_function_arrow = self.has_token(node, SyntaxKind::THIN_ARROW);
         let has_lbracket = self.has_token(node, SyntaxKind::L_BRACKET);
         let has_lparen = self.has_token(node, SyntaxKind::L_PAREN);
-        let has_record_fields = node
-            .children()
-            .any(|c| c.kind() == SyntaxKind::RECORD_FIELD);
+        let has_record_braces = self.has_token(node, SyntaxKind::L_BRACE);
         let child_type_exprs: Vec<_> = node
             .children()
             .filter(|c| c.kind() == SyntaxKind::TYPE_EXPR)
@@ -792,69 +800,9 @@ impl Formatter<'_> {
             return pretty::concat(parts);
         }
 
-        // Record type
-        if has_record_fields {
-            let fields: Vec<_> = node
-                .children()
-                .filter(|c| c.kind() == SyntaxKind::RECORD_FIELD)
-                .collect();
-            let mut parts = vec![pretty::str("{ ")];
-            for (i, field) in fields.iter().enumerate() {
-                if i > 0 {
-                    parts.push(pretty::str(", "));
-                }
-                parts.push(self.fmt_record_field(field));
-            }
-            parts.push(pretty::str(" }"));
-            return pretty::concat(parts);
-        }
-
-        // Intersection type: A & B
-        let has_amp = self.has_token(node, SyntaxKind::AMP);
-        if has_amp {
-            let mut parts = Vec::new();
-            let has_typeof = self.has_token(node, SyntaxKind::KW_TYPEOF);
-            if has_typeof {
-                parts.push(pretty::str("typeof "));
-            }
-            let has_dot = self.has_token(node, SyntaxKind::DOT);
-            if has_dot {
-                parts.push(pretty::str(idents.join(".")));
-            } else if let Some(name) = idents.first() {
-                parts.push(pretty::str(name));
-            }
-
-            let amp_position = node
-                .children_with_tokens()
-                .position(|t| t.as_token().is_some_and(|t| t.kind() == SyntaxKind::AMP));
-            let type_expr_positions: Vec<(usize, SyntaxNode)> = node
-                .children_with_tokens()
-                .enumerate()
-                .filter_map(|(i, t)| {
-                    t.into_node()
-                        .filter(|n| n.kind() == SyntaxKind::TYPE_EXPR)
-                        .map(|n| (i, n))
-                })
-                .collect();
-            let (type_args, intersection_rhs): (Vec<_>, Vec<_>) = type_expr_positions
-                .into_iter()
-                .partition(|(i, _)| amp_position.is_some_and(|ap| *i < ap));
-
-            if !type_args.is_empty() {
-                parts.push(pretty::str("<"));
-                for (i, (_, te)) in type_args.iter().enumerate() {
-                    if i > 0 {
-                        parts.push(pretty::str(", "));
-                    }
-                    parts.push(self.fmt_type_expr(te));
-                }
-                parts.push(pretty::str(">"));
-            }
-            for (_, te) in &intersection_rhs {
-                parts.push(pretty::str(" & "));
-                parts.push(self.fmt_type_expr(te));
-            }
-            return pretty::concat(parts);
+        // The shared record formatter retains spreads, empty records and comments.
+        if has_record_braces {
+            return self.fmt_list(node, "{", "}", false);
         }
 
         // typeof type expression

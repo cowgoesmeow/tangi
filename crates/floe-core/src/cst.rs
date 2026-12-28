@@ -326,6 +326,11 @@ impl<'src> CstParser<'src> {
     /// The spelling of the current word when that word cannot name a value,
     /// paired with why. `None` for an identifier and for a non-word token.
     fn word_that_cannot_bind(&self) -> Option<(&'src str, &'static str)> {
+        // A null property is legal, but punning it would read a nonexistent
+        // value binding. Keep its literal role for expression/block lookahead.
+        if self.at(&TokenKind::Null) {
+            return Some((self.current_text(), "is a reserved word in JavaScript"));
+        }
         match self.current_kind()?.ident_role()? {
             IdentRole::Binding => None,
             IdentRole::PropertyOnly => {

@@ -229,84 +229,20 @@ impl Lowerer<'_> {
             });
         }
 
-        // Intersection type: A & B — single scan to find AMP position
-        let amp_pos = node
-            .children_with_tokens()
-            .find(|c| c.kind() == SyntaxKind::AMP)
-            .map(|c| c.text_range().start());
-        if let Some(amp_pos) = amp_pos {
-            // Left side is tokens/nodes before &, right side is child TYPE_EXPRs after &.
-            // Chained intersections (A & B & C) are flattened.
+        // Intersection operands are complete child expressions, including groups.
+        if self.has_token(node, SyntaxKind::AMP) {
             let mut types = Vec::new();
-
-            // Lower the left side: idents/tokens before &
-            let idents = self.collect_idents(node);
-            if !idents.is_empty() {
-                let name = idents.join(".");
-                let is_typeof = node
-                    .children_with_tokens()
-                    .next()
-                    .is_some_and(|first| first.kind() == SyntaxKind::KW_TYPEOF);
-                if is_typeof {
-                    types.push(TypeExpr {
-                        kind: TypeExprKind::TypeOf(name),
-                        span,
-                    });
-                } else {
-                    let type_args: Vec<TypeExpr> = node
-                        .children()
-                        .filter(|c| {
-                            c.kind() == SyntaxKind::TYPE_EXPR && c.text_range().start() < amp_pos
-                        })
-                        .filter_map(|c| self.lower_type_expr(&c))
-                        .collect();
-                    types.push(TypeExpr {
-                        kind: TypeExprKind::Named {
-                            name,
-                            type_args,
-                            bounds: Vec::new(),
-                        },
-                        span,
-                    });
-                }
-            } else {
-                let has_record = node
-                    .children()
-                    .any(|c| c.kind() == SyntaxKind::RECORD_FIELD);
-                if has_record {
-                    let fields: Vec<RecordField> = node
-                        .children()
-                        .filter(|c| c.kind() == SyntaxKind::RECORD_FIELD)
-                        .filter_map(|c| self.lower_record_field(&c))
-                        .collect();
-                    types.push(TypeExpr {
-                        kind: TypeExprKind::Record(fields),
-                        span,
-                    });
+            for child in node.children().filter(|child| child.kind() == SyntaxKind::TYPE_EXPR) {
+                let ty = self.lower_type_expr(&child)?;
+                match ty.kind {
+                    TypeExprKind::Intersection(parts) => types.extend(parts),
+                    _ => types.push(ty),
                 }
             }
-
-            // Lower the right side: child TYPE_EXPRs after &, flattening nested intersections
-            for child in node.children() {
-                if child.kind() == SyntaxKind::TYPE_EXPR
-                    && child.text_range().start() > amp_pos
-                    && let Some(te) = self.lower_type_expr(&child)
-                {
-                    match te.kind {
-                        TypeExprKind::Intersection(inner) => types.extend(inner),
-                        _ => types.push(te),
-                    }
-                }
-            }
-
-            if types.len() >= 2 {
-                return Some(TypeExpr {
-                    kind: TypeExprKind::Intersection(types),
-                    span,
-                });
-            } else if types.len() == 1 {
-                return Some(types.into_iter().next().unwrap());
-            }
+            return Some(TypeExpr {
+                kind: TypeExprKind::Intersection(types),
+                span,
+            });
         }
 
         // Collect direct ident tokens
@@ -386,19 +322,43 @@ impl Lowerer<'_> {
             });
         }
 
-        // Record type: { ... }
-        let has_record_fields = node
-            .children()
-            .any(|c| c.kind() == SyntaxKind::RECORD_FIELD);
-        if has_record_fields {
-            let fields: Vec<RecordField> = node
-                .children()
-                .filter(|c| c.kind() == SyntaxKind::RECORD_FIELD)
-                .filter_map(|c| self.lower_record_field(&c))
-                .collect();
-            return Some(TypeExpr {
-                kind: TypeExprKind::Record(fields),
-                span,
+        // Reuse record-alias lowering so inline records retain spreads as well
+        // as ordinary fields. Composition uses the existing intersection AST.
+        if self.has_token(node, SyntaxKind::L_BRACE) {
+            let TypeDef::Record(entries) = self.lower_type_def_record(node) else {
+                unreachable!("record lowering always produces record entries");
+            };
+            let mut fields = Vec::new();
+            let mut parts = Vec::new();
+            for entry in entries {
+                match entry {
+                    RecordEntry::Field(field) => fields.push(*field),
+                    RecordEntry::Spread(spread) => {
+                        if let Some(ty) = spread.type_expr {
+                            parts.push(ty);
+                        } else {
+                            parts.push(TypeExpr {
+                                kind: TypeExprKind::Named {
+                                    name: spread.type_name,
+                                    type_args: Vec::new(),
+                                    bounds: Vec::new(),
+                                },
+                                span: spread.span,
+                            });
+                        }
+                    }
+                }
+            }
+            if parts.is_empty() {
+                return Some(TypeExpr { kind: TypeExprKind::Record(fields), span });
+            }
+            if !fields.is_empty() {
+                parts.push(TypeExpr { kind: TypeExprKind::Record(fields), span });
+            }
+            return Some(if parts.len() == 1 {
+                parts.pop().unwrap()
+            } else {
+                TypeExpr { kind: TypeExprKind::Intersection(parts), span }
             });
         }
 

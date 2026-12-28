@@ -22,6 +22,22 @@ impl<'src> CstParser<'src> {
     }
 
     fn parse_type_intersection(&mut self) {
+        let checkpoint = self.builder.checkpoint();
+        self.parse_type_atom();
+        self.eat_trivia();
+        if self.at(&TokenKind::Amp) {
+            self.builder.start_node_at(checkpoint, SyntaxKind::TYPE_EXPR.into());
+            while self.at(&TokenKind::Amp) {
+                self.bump();
+                self.eat_trivia();
+                self.parse_type_atom();
+                self.eat_trivia();
+            }
+            self.builder.finish_node();
+        }
+    }
+
+    fn parse_type_atom(&mut self) {
         self.builder.start_node(SyntaxKind::TYPE_EXPR.into());
 
         // Function type: (params) -> ReturnType or () -> ReturnType
@@ -107,13 +123,6 @@ impl<'src> CstParser<'src> {
                 self.expect(&TokenKind::GreaterThan);
                 self.eat_trivia();
             }
-        }
-
-        // Intersection: A & B & C — parse as flat list within this TYPE_EXPR node
-        while self.at(&TokenKind::Amp) {
-            self.bump(); // &
-            self.eat_trivia();
-            self.nested(Self::parse_type_intersection);
         }
 
         self.builder.finish_node();

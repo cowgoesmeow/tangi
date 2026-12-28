@@ -94,6 +94,75 @@ fn nullable_grammar_rejects_nonnullable_unions_and_missing_operands() {
 }
 
 #[test]
+fn nullable_inline_records_preserve_spreads_and_empty_shapes() {
+    let ty = alias_type("typealias Row = { ...Base<string>, extra: string } | null");
+    let TypeExprKind::Intersection(parts) = &nullable_payload(&ty).kind else {
+        panic!("expected composed record");
+    };
+    assert_eq!(parts.len(), 2);
+    assert!(matches!(&parts[0].kind, TypeExprKind::Named { name, type_args, .. }
+        if name == "Base" && type_args.len() == 1));
+    let TypeExprKind::Record(fields) = &parts[1].kind else {
+        panic!("expected own fields");
+    };
+    assert_eq!(fields[0].name, "extra");
+    let ty = alias_type("typealias Row = { ...Base } | null");
+    assert!(matches!(&nullable_payload(&ty).kind, TypeExprKind::Named { name, .. } if name == "Base"));
+    let ty = alias_type("typealias Empty = {} | null");
+    assert!(matches!(&nullable_payload(&ty).kind, TypeExprKind::Record(fields) if fields.is_empty()));
+    let ty = alias_type("typealias Rows = Array<{ ...Base, ...Other } | null>");
+    let TypeExprKind::Named { type_args, .. } = &ty.kind else { panic!("expected Array") };
+    let TypeExprKind::Intersection(parts) = &nullable_payload(&type_args[0]).kind else {
+        panic!("expected both spread types");
+    };
+    assert_eq!(parts.len(), 2);
+    assert!(matches!(&parts[0].kind, TypeExprKind::Named { name, .. } if name == "Base"));
+    assert!(matches!(&parts[1].kind, TypeExprKind::Named { name, .. } if name == "Other"));
+}
+
+#[test]
+fn intersections_keep_complete_grouped_operands() {
+    let ty = alias_type("typealias Both = (A | null) & B");
+    let TypeExprKind::Intersection(parts) = &ty.kind else { panic!("expected intersection") };
+    assert_eq!(parts.len(), 2);
+    assert!(matches!(&nullable_payload(&parts[0]).kind,
+        TypeExprKind::Named { name, .. } if name == "A"));
+    assert!(matches!(&parts[1].kind, TypeExprKind::Named { name, .. } if name == "B"));
+    let ty = alias_type("typealias Both = A & (B | null)");
+    let TypeExprKind::Intersection(parts) = &ty.kind else { panic!("expected intersection") };
+    assert_eq!(parts.len(), 2);
+    assert!(matches!(&nullable_payload(&parts[1]).kind,
+        TypeExprKind::Named { name, .. } if name == "B"));
+    let ty = alias_type("typealias Both = (A & B) | null");
+    assert!(matches!(&nullable_payload(&ty).kind, TypeExprKind::Intersection(parts) if parts.len() == 2));
+    let ty = alias_type("typealias Both = (A, B) & { key: string }");
+    let TypeExprKind::Intersection(parts) = &ty.kind else { panic!("expected intersection") };
+    assert!(matches!(&parts[0].kind, TypeExprKind::Tuple(types) if types.len() == 2));
+    assert!(matches!(&parts[1].kind, TypeExprKind::Record(fields) if fields[0].name == "key"));
+}
+
+#[test]
+fn null_names_explicit_properties_but_not_bindings_or_shorthands() {
+    let ExprKind::Object(fields) = first_expr("{ null: null }") else { panic!("expected object") };
+    assert_eq!(fields[0].0, "null");
+    assert_eq!(fields[0].1.kind, ExprKind::Null);
+    assert!(matches!(first_expr("record.null"), ExprKind::Member { field, .. } if field == "null"));
+    let ExprKind::Call { args, .. } = first_expr("inspect(null: null)") else { panic!("expected call") };
+    assert!(matches!(&args[0], Arg::Named { label, value } if label == "null" && value.kind == ExprKind::Null));
+    let ItemKind::Import(decl) = first_item("import { null as nil } from \"values\"") else {
+        panic!("expected import");
+    };
+    assert_eq!(decl.specifiers[0].name, "null");
+    assert_eq!(decl.specifiers[0].alias.as_deref(), Some("nil"));
+    let ExprKind::Block(items) = first_expr("{ null }") else { panic!("expected block") };
+    assert!(matches!(&items[0].kind, ItemKind::Expr(expr) if expr.kind == ExprKind::Null));
+    for source in ["const null = 1", "fn invalid(null: string) { 1 }", "inspect(null:)",
+        "Row { null: }", "Row { null }", "import { null } from \"values\""] {
+        assert!(parse(source).is_err(), "accepted {source}");
+    }
+}
+
+#[test]
 fn recovery_keeps_symbols_and_matches_strict_error_precedence() {
     for suffix in [
         "const partial = ",

@@ -281,10 +281,10 @@ impl TokenKind {
     /// object-literal key, a member, a named argument, or a JSX attribute.
     /// Every word may, for the reason on `IdentRole`.
     ///
-    /// `true`, `false`, and `null` are exceptions: Floe lexes them as
-    /// literals rather than words, so they cannot name properties.
+    /// `true` and `false` are exceptions: Floe lexes them as literals.
+    /// `null` remains legal in explicit property positions, not as a value name.
     pub fn can_name_property(&self) -> bool {
-        self.ident_role().is_some()
+        self.ident_role().is_some() || matches!(self, Self::Null)
     }
 
     /// True when this token may follow a `.`. Every word may, and so may a
@@ -428,6 +428,16 @@ pub fn lookup_keyword(word: &str) -> Option<TokenKind> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn null_names_explicit_properties_without_becoming_a_word() {
+        let token = TokenKind::Null;
+        assert!(token.can_name_property());
+        assert!(token.can_name_member());
+        assert!(!token.can_bind());
+        assert!(!token.starts_shorthand_field());
+        assert_eq!(token.ident_role(), None);
+    }
 
     #[test]
     fn lookup_floe_keywords() {
