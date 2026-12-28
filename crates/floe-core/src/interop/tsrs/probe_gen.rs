@@ -411,7 +411,7 @@ pub(super) fn plan_probe(
     }
 
     // Emit Floe runtime type aliases so tsrs preserves them through inference
-    lines.push("type FloeOption<T> = T | null | undefined;".to_string());
+    lines.push("type FloeOption<T> = T | undefined;".to_string());
 
     let bare_variants = unambiguous_variants(
         program.items.iter().filter_map(|item| match &item.kind {
@@ -2461,6 +2461,7 @@ fn arg_to_ts_approx(arg: &Arg) -> String {
 fn expr_to_ts_approx(expr: &Expr) -> String {
     match &expr.kind {
         ExprKind::Number(n) => n.clone(),
+        ExprKind::Null => "null".to_string(),
         ExprKind::String(s) => format!("\"{}\"", s.replace('"', "\\\"")),
         ExprKind::Bool(b) => b.to_string(),
         ExprKind::Identifier(name) => name.clone(),

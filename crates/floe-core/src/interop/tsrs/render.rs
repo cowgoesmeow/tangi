@@ -136,6 +136,7 @@ pub(super) fn render_variants(
             nested.insert(expr.id, out.len());
         }
         ExprKind::Number(n) => out.push_str(n),
+        ExprKind::Null => out.push_str("null"),
         ExprKind::String(s) => out.push_str(&serde_json::to_string(s).ok()?),
         ExprKind::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         ExprKind::Member { object, field } => {
