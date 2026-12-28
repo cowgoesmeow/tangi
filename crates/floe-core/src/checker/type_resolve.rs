@@ -7,6 +7,14 @@ use super::{
 pub(super) const TYPE_STRUCTURE_BUDGET: usize = 4096;
 const TYPE_STRUCTURE_DEPTH: usize = 64;
 
+#[derive(PartialEq, Eq)]
+struct ErasedApplication {
+    name: String,
+    // Erased payloads observe only presence and null, not the full argument
+    // structure. In particular, Array<T> and Array<Array<T>> are equivalent.
+    arguments: Vec<(bool, bool)>,
+}
+
 pub(super) fn has_explicit_null(ty: &Type) -> bool {
     match ty {
         Type::Null => true,
@@ -463,7 +471,7 @@ impl Checker {
         &mut self,
         ty: &Type,
         span: Span,
-        active: &mut Vec<Type>,
+        active: &mut Vec<ErasedApplication>,
         remaining: &mut usize,
     ) {
         let Some(next) = remaining.checked_sub(1) else {
@@ -487,9 +495,6 @@ impl Checker {
                         self.check_specialized_erased_payloads(arg, span, active, remaining);
                     }
                 }
-                if active.contains(ty) {
-                    return;
-                }
                 let Some(info) = self.env.lookup_type(name).cloned() else {
                     return;
                 };
@@ -501,7 +506,20 @@ impl Checker {
                 ) {
                     return;
                 }
-                active.push(ty.clone());
+                let application = ErasedApplication {
+                    name: name.clone(),
+                    arguments: match ty {
+                        Type::Applied { args, .. } => args
+                            .iter()
+                            .map(|arg| (self.may_be_absent(arg), self.may_be_null(arg)))
+                            .collect(),
+                        _ => Vec::new(),
+                    },
+                };
+                if active.contains(&application) {
+                    return;
+                }
+                active.push(application);
                 let mut check = |expression: &TypeExpr| {
                     let resolved = expr::simple_resolve_type_expr(expression);
                     let resolved = if let Type::Applied { args, .. } = ty {

@@ -240,3 +240,24 @@ fn expanding_recursive_generics_without_erased_fields_remain_valid() {
         assert_checked(source, false);
     }
 }
+
+#[test]
+fn recursive_erasure_validation_tracks_representation_not_argument_growth() {
+    for source in [
+        "type Node<T> = Leaf(Option<number>) | Next(Node<Array<T>>)\nexport fn pass(x: Node<number>): Node<number> { x }",
+        "type Node<T> = Leaf(Option<number>) | Next(Node<(T, T)>)\nexport fn pass(x: Node<number>): Node<number> { x }",
+        "type Node<T> = Leaf(Option<number>) | Next(Node<Array<T>>)\nexport fn pass<T>(x: Node<T>): Node<T> { x }",
+        "type Node<T> = Leaf(Option<T>) | Next(Node<Array<T>>)\nexport fn pass(x: Node<null>): Node<null> { x }",
+        "type Node<A, B> = Leaf(Option<A>) | Next(Node<A, Array<B>>)\nexport fn pass(x: Node<number, null>): Node<number, null> { x }",
+        "opaque type Hidden<T> = { value: T }\ntype Node<T> = Leaf(Settable<Hidden<T>>) | Next(Node<Array<T>>)\nexport fn pass(x: Node<number>): Node<number> { x }",
+    ] {
+        assert_checked(source, false);
+    }
+    for source in [
+        "type Node<T> = Constant(Option<number>) | Next(Node<Option<T>>) | Leaf(Option<T>)\nexport fn pass(x: Node<number>): Node<number> { x }",
+        "type Node<A, B> = Leaf(Settable<A>) | Next(Node<B, A>)\nexport fn pass(x: Node<number, null>): Node<number, null> { x }",
+        "type Node<T> = Leaf(Settable<T>) | Next(Node<number | null>)\nexport fn pass(x: Node<number>): Node<number> { x }",
+    ] {
+        assert_checked(source, true);
+    }
+}
