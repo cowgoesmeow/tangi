@@ -34,7 +34,7 @@ export fn partials(n: number): number {
 export fn collections(xs: Array<number>): Array<number> {
     xs |> Array.filterMap((n: number) => if n % 2 == 0 { Some(n * 3) } else { None })
 }
-export type Row = { value: number, label: string }
+export struct Row { value: number, label: string }
 export fn records(row: Row, next: () -> number): Row {
     Row { value: next(), ..row }
 }
@@ -167,8 +167,9 @@ function positiveInteger(name, fallback) {
 
 export async function workloads(binary, root) {
   const version = execFileSync(resolve(binary), ['--version'], { encoding: 'utf8' }).trim();
+  // Row is nominal in both releases; 0.35 typealias would change the workload.
   const source = Number(version.match(/\b0\.(\d+)\./)?.[1]) < 36
-    ? floe.replace('type Row =', 'typealias Row =') : floe;
+    ? floe.replace('export struct Row {', 'export type Row = {') : floe;
   writeFileSync(join(root, 'workloads.fl'), source);
   execFileSync(resolve(binary), ['build', 'workloads.fl', '--emit', 'js', '--out-dir', 'workload-lib'],
     { cwd: root, encoding: 'utf8' });
