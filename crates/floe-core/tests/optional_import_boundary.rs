@@ -137,8 +137,8 @@ for (const mode of [0, 1, 2]) {
   }
   const optional = optionalFlagsBack(mode);
   for (const key of ['enabled', 'count', 'text'] as const) {
-    // Optional undefined normalizes to omission; null remains a present value.
-    if (Object.hasOwn(optional, key) !== (mode === 2)) throw Error('optional own key state changed');
+    // Reading a present undefined must not erase the own key.
+    if (Object.hasOwn(optional, key) !== (mode !== 0)) throw Error('optional own key state changed');
   }
 }
 if (!recordPresent('count') || recordLookup('count') !== 0) throw Error('record falsy payload');

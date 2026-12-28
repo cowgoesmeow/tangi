@@ -449,7 +449,7 @@ fn result_wire_contracts_and_ordinary_tagged_nullable_fields_remain_concrete() {
         r#"export function consume(value: { ok: true; value: number } | { ok: false; error: Error }): string | null;
 export function tagged(value: { ok: true; value: number } | { ok: false }): string | null;
 export function makeTagged(): { ok: false; message: string | null };
-export function acceptTagged(value: { ok: boolean; message: string | undefined }): boolean;
+export function acceptTagged(value: { ok: boolean; message: string | null }): boolean;
 interface SdkFailure extends Error {}
 export interface PublicFailure extends Error {}
 export function privateFailure(value: { ok: true; value: number } | { ok: false; error: SdkFailure }): string | null;
@@ -457,10 +457,10 @@ export function publicFailure(value: { ok: true; value: number } | { ok: false; 
     )
     .unwrap();
     let source = r#"import trusted { consume, tagged, makeTagged, acceptTagged, privateFailure, publicFailure } from "./sdk"
-export fn nullable(result: Result<number, Error>): Option<string> { consume(result) }
-export fn tagOnly(result: Result<number, Error>): Option<string> { tagged(result) }
-export fn privateError(result: Result<number, Error>): Option<string> { privateFailure(result) }
-export fn publicError(result: Result<number, Error>): Option<string> { publicFailure(result) }
+export fn nullable(result: Result<number, Error>): string | null { consume(result) }
+export fn tagOnly(result: Result<number, Error>): string | null { tagged(result) }
+export fn privateError(result: Result<number, Error>): string | null { privateFailure(result) }
+export fn publicError(result: Result<number, Error>): string | null { publicFailure(result) }
 export fn ordinary(): boolean {
     const record = makeTagged()
     acceptTagged(record)
@@ -477,10 +477,10 @@ export fn ordinary(): boolean {
         dir.path().join("consumer.ts"),
         r#"import { nullable, tagOnly, ordinary, privateError, publicError } from "./forward";
 const result = { ok: false as const, error: new Error("failed", { cause: 1 }) };
-const value: string | null | undefined = nullable(result);
-const tagged: string | null | undefined = tagOnly(result);
-const privateValue: string | null | undefined = privateError(result);
-const publicValue: string | null | undefined = publicError(result);
+const value: string | null = nullable(result);
+const tagged: string | null = tagOnly(result);
+const privateValue: string | null = privateError(result);
+const publicValue: string | null = publicError(result);
 ordinary();
 // @ts-expect-error forwarding must retain the concrete Error payload
 nullable({ ok: false, error: "wrong" });"#,
@@ -1076,8 +1076,8 @@ export fn run(): boolean {{
         );
     }
     for body in [
-        "lengthOf(nullable(None))",
-        "const value = nullable(None)\n lengthOf(value)",
+        "lengthOf(nullable(null))",
+        "const value = nullable(null)\n lengthOf(value)",
     ] {
         let source = format!(
             r#"import trusted {{ nullable, lengthOf }} from "sdk"
@@ -1091,12 +1091,14 @@ export fn run(): number {{ {body} }}"#
         );
         let bad = check(
             dir.path(),
-            &source.replace("nullable(None)", "nullable(123)"),
+            &source.replace("nullable(null)", "nullable(123)"),
         );
         assert!(
             !bad.diagnostics.is_empty(),
             "invalid nested input must fail"
         );
+        let absent = check(dir.path(), &source.replace("nullable(null)", "nullable(None)"));
+        assert!(!absent.diagnostics.is_empty(), "None must not be retried as null");
         fs::write(
             package.join("index.d.ts"),
             r#"export function nullable(value: string | null): string | null;
@@ -1171,7 +1173,7 @@ fn run() {{ {element} }}"#
 }
 
 #[test]
-fn nested_none_prefers_undefined_overloads_before_null_adaptation() {
+fn nested_none_and_null_select_their_explicit_overloads() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
         dir.path().join("tsconfig.json"),
@@ -1190,7 +1192,7 @@ export function textOnly(value: string): boolean;
 "#,
     )
     .unwrap();
-    for call in ["pick(None)", "nullOnly(None)"] {
+    for call in ["pick(None)", "nullOnly(null)"] {
         let name = call.split('(').next().unwrap();
         let source = format!(
             r#"import trusted {{ {name}, expectBoolean }} from "./sdk"
@@ -1211,6 +1213,12 @@ export fn run(): boolean {{ expectBoolean({call}) }}"#
             "selected overload must remain boolean"
         );
     }
+    let absent = check(
+        dir.path(),
+        r#"import trusted { nullOnly, expectBoolean } from "./sdk"
+export fn run(): boolean { expectBoolean(nullOnly(None)) }"#,
+    );
+    assert!(!absent.diagnostics.is_empty(), "None cannot select a null-only overload");
     let bad = check(
         dir.path(),
         r#"import trusted { textOnly } from "./sdk"
@@ -1218,12 +1226,12 @@ export fn run(): boolean { textOnly(None) }"#,
     );
     assert!(
         !bad.diagnostics.is_empty(),
-        "neither None representation satisfies string"
+        "None cannot satisfy string"
     );
 }
 
 #[test]
-fn none_adaptation_retries_newly_rejected_arguments_only() {
+fn explicit_null_arguments_preserve_nested_and_undefined_overloads() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
         dir.path().join("tsconfig.json"),
@@ -1242,10 +1250,10 @@ export function strict(a: string | null, b: string): boolean;
     )
     .unwrap();
     for (imports, body) in [
-        ("pair", "pair(None, None)"),
-        ("mixed", "mixed(None, None)"),
-        ("pair, nullable", "pair(nullable(None, None), None)"),
-        ("pair, nullable", "pair(None, nullable(None, None))"),
+        ("pair", "pair(null, null)"),
+        ("mixed", "mixed(None, null)"),
+        ("pair, nullable", "pair(nullable(null, null), null)"),
+        ("pair, nullable", "pair(null, nullable(null, null))"),
     ] {
         let source = format!(
             r#"import trusted {{ {imports} }} from "./sdk"
@@ -1263,9 +1271,11 @@ export fn run(): boolean {{ {body} }}"#
         );
         assert!(!bad.diagnostics.is_empty(), "{body} must return boolean");
     }
-    for body in ["strict(None, None)", "strict(nullable(None, None), None)"] {
+    for body in ["strict(null, None)", "strict(nullable(null, null), None)", "pair(None, null)", "pair(null, None)"] {
         let imports = if body.contains("nullable") {
             "strict, nullable"
+        } else if body.starts_with("pair") {
+            "pair"
         } else {
             "strict"
         };
@@ -1275,10 +1285,7 @@ export fn run(): boolean {{ {body} }}"#
         );
         let analysed = check(dir.path(), &source);
         assert!(
-            analysed
-                .diagnostics
-                .iter()
-                .any(|d| d.code.as_deref() == Some("TS2345")),
+            analysed.diagnostics.iter().any(|d| matches!(d.code.as_deref(), Some("TS2345" | "E001"))),
             "{body}: {:?}",
             analysed.diagnostics
         );
@@ -1286,7 +1293,7 @@ export fn run(): boolean {{ {body} }}"#
 }
 
 #[test]
-fn none_retries_observe_bound_option_adaptations() {
+fn explicit_null_arguments_preserve_bound_nullable_values() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
         dir.path().join("tsconfig.json"),
@@ -1304,17 +1311,17 @@ export function strict(a: string | null, b: string): boolean;
     )
     .unwrap();
     for (imports, body) in [
-        ("pair", "pair(x, None)"),
-        ("pair", "pair(None, x)"),
-        ("pair, maybe", "pair(x, maybe(None))"),
-        ("pair, maybe", "pair(maybe(None), x)"),
-        ("pair, maybe", "pair(maybe(x), None)"),
-        ("pair, maybe", "pair(None, maybe(x))"),
+        ("pair", "pair(x, null)"),
+        ("pair", "pair(null, x)"),
+        ("pair, maybe", "pair(x, maybe(null))"),
+        ("pair, maybe", "pair(maybe(null), x)"),
+        ("pair, maybe", "pair(maybe(x), null)"),
+        ("pair, maybe", "pair(null, maybe(x))"),
     ] {
         let source = format!(
             r#"import trusted {{ read, {imports} }} from "./sdk"
 export fn run(): boolean {{
-    const x: Option<string> = read()
+    const x: string | null = read()
     {body}
 }}"#
         );
@@ -1327,14 +1334,12 @@ export fn run(): boolean {{
     }
     let source = r#"import trusted { read, strict } from "./sdk"
 export fn run(): boolean {
-    const x: Option<string> = read()
+    const x: string | null = read()
     strict(x, None)
 }"#;
     let bad = check(dir.path(), source);
     assert!(
-        bad.diagnostics
-            .iter()
-            .any(|d| d.code.as_deref() == Some("TS2345")),
+        bad.diagnostics.iter().any(|d| matches!(d.code.as_deref(), Some("TS2345" | "E001"))),
         "{:?}",
         bad.diagnostics
     );
@@ -1370,7 +1375,7 @@ export function pick(value: { label: string | undefined }): boolean;"#,
         ("inspect", "{ label: (None) }", "boolean"),
         ("nested", "({ inner: ({ label: ((None)) }) })", "boolean"),
         ("mixed", "{ label: None, required: None }", "boolean"),
-        ("nullable", "{ label: None, required: None }", "boolean"),
+        ("nullable", "{ label: None, required: null }", "boolean"),
         ("nested", "{ inner: { label: None } }", "boolean"),
         ("array", "[{ label: None }, { label: None }]", "boolean"),
         ("pick", "{ label: None }", "boolean"),
@@ -1399,6 +1404,12 @@ export fn run(): {result} {{ {name}({value}) }}"#
         .unwrap();
         check_strict_result_consumer(dir.path());
     }
+    let absent = check(
+        dir.path(),
+        r#"import trusted { nullable } from "./sdk"
+export fn run(): boolean { nullable({ label: None, required: None }) }"#,
+    );
+    assert!(!absent.diagnostics.is_empty(), "required nullable field rejects None");
     for name in ["strict", "requiredOverload"] {
         let source = format!(
             r#"import trusted {{ {name} }} from "./sdk"
@@ -1413,7 +1424,7 @@ export fn run(): boolean {{ {name}({{ label: None }}) }}"#
 }
 
 #[test]
-fn structural_none_arguments_keep_nullable_fields_and_elements() {
+fn structural_null_arguments_preserve_present_fields_and_elements() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
         dir.path().join("tsconfig.json"),
@@ -1435,11 +1446,11 @@ export function strictObjects(input: { value: string }[]): boolean;
     )
     .unwrap();
     for (name, value) in [
-        ("save", "{ value: None }"),
-        ("saveMany", "{ first: None, second: None }"),
-        ("saveArray", "[None, None]"),
-        ("saveObjects", "[{ value: None }, { value: None }]"),
-        ("saveNested", "{ values: [None, None] }"),
+        ("save", "{ value: null }"),
+        ("saveMany", "{ first: null, second: null }"),
+        ("saveArray", "[null, null]"),
+        ("saveObjects", "[{ value: null }, { value: null }]"),
+        ("saveNested", "{ values: [null, null] }"),
     ] {
         let source = format!(
             r#"import trusted {{ {name} }} from "./sdk"
@@ -1451,6 +1462,14 @@ export fn run(): boolean {{ {name}({value}) }}"#
             "{name}: {:?}",
             analysed.diagnostics
         );
+        for invalid in [value.replace("null", "None"), value.replace("null", "123")] {
+            let bad = check(dir.path(), &source.replace(value, &invalid));
+            assert!(
+                !bad.diagnostics.is_empty(),
+                "{name} must reject {invalid}: {:?}",
+                bad.diagnostics
+            );
+        }
     }
     for (name, value) in [
         ("strict", "{ value: None }"),

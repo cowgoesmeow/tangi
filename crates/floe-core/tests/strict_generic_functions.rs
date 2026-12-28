@@ -647,7 +647,7 @@ fn inferred_array_results_preserve_compound_element_types() {
     let output = compiler.compile_file(
         &root.path().join("producer.fl"),
         r#"
-export fn keep(xs: Array<Option<number>>, flag = true) { xs }
+export fn keep(xs: Array<Option<number | null>>, flag = true) { xs }
 export fn results(xs: Array<Result<number, string>>, flag = true) { xs }
 export fn callbacks(xs: Array<(number) -> number>, flag = true) { xs }
 "#
