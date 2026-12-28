@@ -51,11 +51,20 @@ Produce ordinary JavaScript that a TypeScript team can debug. Keep the existing 
 ## E — Qualification
 
 - [x] 337. Check branch origins, mappings and exception locations.
-- [ ] 338. Execute Node, Bun and browser cases, strict packed consumers, upgrade and rollback.
-- [ ] 339. Compare generated code and performance with 0.34; explain regressions against calibrated controls.
+- [x] 338. Execute Node, Bun and browser cases, strict packed consumers, upgrade and rollback.
+- [x] 339. Compare generated code and performance with 0.34; explain regressions against calibrated controls.
 
 ## F — Delivery
 
-- [ ] 340. Update both documentation audiences, actual playground comparisons, example applications, release notes and approval evidence.
+- [x] 340. Update both documentation audiences, actual playground comparisons, example applications, release notes and approval evidence.
+
+## Candidate evidence
+
+- [Output and performance](BASELINE.md#035-qualification): all four measured IIFEs removed, 4.6% less raw JavaScript and 1.8% less gzip. The size goal was 10%; required single-evaluation captures remain. All nine fast and 16 calibrated budgets passed.
+- [Compatibility](COMPATIBILITY.md#035-qualification): strict TypeScript 5.9/6/7 consumers, real packages, Node, Bun, Chromium, four React/TanStack adoption projects, upgrade and rollback. Nullable callers need a coordinated source migration.
+- Compiler and tooling: 2,254 focused checker and emission tests, 155 CLI interop tests, 379 other CLI tests, 677 LSP tests, 85 grammar cases and 18 playground integration tests passed. The two compiler reviews closed after regression coverage for alias evidence and guarded collect reads.
+- Distribution: Linux x64 native, Linux ARM64 via QEMU, Windows x64 via Wine. All three archive and executable pairs matched installer pins. VS Code upgraded from 0.34.1 to 0.35.1; isolated Neovim install, completion, upgrade, rollback and opt-out passed. Native ARM64 and Windows evidence remains separate.
+
+## Measurement goals
 
 Measure avoidable tail wrappers separately from all wrappers. Proposed goals: 80% fewer IIFEs, 50% fewer redundant temporaries, 10% smaller affected JS and no material compressed-size or runtime regression. Do not remove required guards or hide cost in helpers to meet a target. Preserve all independent release gates.

@@ -31,6 +31,12 @@ Do not use a truthiness test for presence. Coalescing and optional chaining are 
 
 Upgrade the package, its helper subpath, declarations and caller together. Audit explicit null inputs, old null-as-absence tests and clear operations. Check packed callers with strict optional properties and unchecked indexed access. Regenerate API snapshots only after reviewing the individual type changes. For rollback restore the 0.34 compiler, package, helpers, application, lockfile and previous snapshot together.
 
+### 0.35 qualification
+
+The frozen client, helper subpath and restored 0.34 deployment passed the package and compiler rollback checks. The public API comparison detected the intended change from `string | null | undefined` to `string | undefined` for an ordinary Option parameter. Strict consumers ran on TypeScript 5.9, 6 and 7. The five generated-output examples ran in Node, Bun and Chromium.
+
+A downstream consumer still passing database nulls produced eight TypeScript errors on upgrade. For a null-only public API, adapt at the call site (`value ?? undefined` on input, `result ?? null` on output). Where a record accepts both forms, use `Option<T | null>` and handle the present null explicitly. After migration, 291 core tests and the consumer's declaration, Node and Bun checks passed. Rolling back that migration also requires restoring the consumer source; 0.34 cannot parse the new nullable syntax.
+
 ## 0.34 upgrade and rollback
 
 Recheck consumers of closed record intersections: passing only one side was invalid TypeScript even when the previous compiler accepted it. Pure string indexes now support checked `Record.get`. Rest arguments retain their supplied positions during conversion. No package layout or configuration change is needed.
