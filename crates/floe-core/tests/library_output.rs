@@ -27,8 +27,14 @@ fn count_preserves_reduce_traversal_and_unary_callback() {
 export fn count(xs: Array<number>, predicate: (number) -> boolean): number { Array.count(xs, predicate) }
 typealias Predicate = (number) -> boolean
 export fn made(xs: () -> Array<number>, predicate: () -> Predicate): number { xs() |> Array.count(predicate()) }
+export fn countIgnored(xs: Array<number>): number { Array.count(xs, () => true) }
+export fn countNullable(xs: Array<number | null>): number { Array.count(xs, () => true) }
+export fn countOptional(xs: Array<Option<number>>): number { Array.count(xs, () => true) }
 "#, r#"
 const xs = [1, , 3];
+assert(countIgnored([1, 2]) === 2);
+assert(countNullable([null, 0, 3]) === 3);
+assert(countOptional([undefined, 0, 3]) === 3);
 let iteratorCalls = 0;
 xs[Symbol.iterator] = function* () { iteratorCalls++; yield 99; return undefined; };
 const seen: number[] = [];

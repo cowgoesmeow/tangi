@@ -73,7 +73,7 @@ export async function verify() {
       const trace = [];
       const pending = api[name](() => { trace.push('source'); return async ? Promise.resolve(result) : result; });
       trace.push('caller');
-      const actual = await pending;
+      const actual = async ? await pending : pending;
       assert.deepEqual(actual, result.ok ? {ok:true,value:async ? 5 : 4} : result);
       if (!result.ok) assert.strictEqual(actual, result);
       assert.deepEqual(trace, ['source', 'caller']);
