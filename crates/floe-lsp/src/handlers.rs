@@ -250,11 +250,14 @@ impl LanguageServer for FloeLsp {
     // ── Completion ──────────────────────────────────────────────
 
     async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
-        self.await_completion_providers(&params.text_document_position.text_document.uri)
-            .await;
-        let epoch = self.snapshot_epoch.load(std::sync::atomic::Ordering::Relaxed);
+        let uri = params.text_document_position.text_document.uri.clone();
+        self.await_document(&uri).await;
+        self.await_completion_providers(&uri).await;
+        let Some(revision) = self.completion_revision(&uri).await else {
+            return Err(tower_lsp::jsonrpc::Error::invalid_params("Completion inputs changed; retry"));
+        };
         let result = self.handle_completion(params).await?;
-        if self.snapshot_epoch.load(std::sync::atomic::Ordering::Relaxed) != epoch {
+        if self.completion_revision(&uri).await.as_ref() != Some(&revision) {
             return Err(tower_lsp::jsonrpc::Error::invalid_params("Completion inputs changed; retry"));
         }
         Ok(result)
@@ -306,7 +309,12 @@ impl LanguageServer for FloeLsp {
                         || symbol.detail.starts_with("internal ")
                         || symbol.import_source.is_some())
             });
-        let open_docs = if local { Some(open_docs) } else { None };
+        let open_docs = if local {
+            Some(open_docs)
+        } else {
+            drop(open_docs);
+            None
+        };
         let snapshot;
         let docs = if local {
             &**open_docs.as_ref().expect("local documents retained")

@@ -5507,3 +5507,187 @@ async fn lifecycle_unrelated_json_write_does_not_fan_out_configured_root() {
     assert!(server.inputs.lock().await.pending.is_empty());
     transport.abort();
 }
+
+#[tokio::test]
+async fn review_nonlocal_reference_releases_documents_while_waiting_for_scan() {
+    use tower_lsp::LanguageServer;
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (_directory, uri) = scheduling_project();
+    server.edit_document(uri.clone(), "export const answer = 1", 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    let permit = server.snapshot_worker.clone().acquire_owned().await.unwrap();
+    let mut references = Box::pin(server.references(serde_json::from_value(serde_json::json!({
+        "textDocument": {"uri": uri}, "position": {"line": 0, "character": 14},
+        "context": {"includeDeclaration": true}
+    })).unwrap()));
+    std::future::poll_fn(|cx| {
+        assert!(references.as_mut().poll(cx).is_pending());
+        std::task::Poll::Ready(())
+    }).await;
+    tokio::time::timeout(std::time::Duration::from_secs(2),
+        server.edit_document(uri.clone(), "\nexport const answer = 2", 2, false))
+        .await.expect("reference discovery retained the document read guard");
+    drop(permit);
+    assert!(references.await.is_err(), "changed source must cancel the old scan");
+    assert_eq!(server.documents.read().await[&uri].version, 2);
+    transport.abort();
+}
+
+#[tokio::test]
+async fn review_deleted_tsconfig_invalidates_alias_diagnostics_and_recovers() {
+    use tower_lsp::lsp_types::{FileChangeType, FileEvent};
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (directory, uri) = scheduling_project();
+    let config = directory.path().join("tsconfig.json");
+    let contents = r#"{"compilerOptions":{"baseUrl":".","paths":{"@dep":["./dep.fl"]}}}"#;
+    std::fs::write(&config, contents).unwrap();
+    std::fs::write(directory.path().join("dep.fl"), "export const value = 42").unwrap();
+    server.edit_document(uri.clone(),
+        "import { value } from \"@dep\"\nexport const answer = value", 1, true).await;
+    assert_eq!(scheduling_diagnostic(&mut wire).await["diagnostics"], serde_json::json!([]));
+    std::fs::remove_file(&config).unwrap();
+    let projects = server.projects.lock().await.clone();
+    let affected = server.watched_documents(&projects, vec![FileEvent {
+        uri: Url::from_file_path(&config).unwrap(), typ: FileChangeType::DELETED,
+    }]).await;
+    assert!(affected.contains(&uri), "deleted sole config disappeared from discovery");
+    server.recheck(affected).await;
+    assert!(!scheduling_diagnostic(&mut wire).await["diagnostics"].as_array().unwrap().is_empty());
+    std::fs::write(&config, contents).unwrap();
+    let affected = server.watched_documents(&projects, vec![FileEvent {
+        uri: Url::from_file_path(&config).unwrap(), typ: FileChangeType::CREATED,
+    }]).await;
+    server.recheck(affected).await;
+    assert_eq!(scheduling_diagnostic(&mut wire).await["diagnostics"], serde_json::json!([]));
+    transport.abort();
+}
+
+#[tokio::test]
+async fn review_loose_provider_rename_waits_for_current_auto_import_and_pipe() {
+    use tower_lsp::LanguageServer;
+    let (server, mut wire, transport) = scheduling_server().await;
+    let directory = tempfile::tempdir().unwrap();
+    let app = directory.path().join("app");
+    let library = directory.path().join("library");
+    std::fs::create_dir(&app).unwrap();
+    std::fs::create_dir(&library).unwrap();
+    let uri = Url::from_file_path(app.join("main.fl")).unwrap();
+    let provider = Url::from_file_path(library.join("provider.fl")).unwrap();
+    let original = "export fn takeOld(value: number): number { value }";
+    std::fs::write(provider.to_file_path().unwrap(), original).unwrap();
+    server.edit_document(provider.clone(), original, 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    server.edit_document(uri.clone(), "const result = take", 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    {
+        let inputs = server.inputs.lock().await;
+        assert_ne!(inputs.open[&uri].root, inputs.open[&provider].root);
+    }
+    let project = server.inputs.lock().await.open[&provider].project.clone();
+    for (index, (source, name, previous)) in [
+        ("const result = take", "takeRenamed", "takeOld"),
+        ("const result = 1 |> take", "takeAgain", "takeRenamed"),
+    ].into_iter().enumerate() {
+        server.edit_document(uri.clone(), source, index as i32 + 2, false).await;
+        scheduling_diagnostic(&mut wire).await;
+        let (reached, resume) = scheduling_pause(&project).await;
+        let editing = {
+            let server = server.clone();
+            let provider = provider.clone();
+            tokio::spawn(async move {
+                server.edit_document(provider,
+                    format!("export fn {name}(value: number): number {{ value }}"),
+                    index as i32 + 2, false).await;
+            })
+        };
+        reached.await.unwrap();
+        let mut completion = Box::pin(server.completion(serde_json::from_value(serde_json::json!({
+            "textDocument": {"uri": uri}, "position": offset_to_position(source, source.len())
+        })).unwrap()));
+        std::future::poll_fn(|cx| {
+            assert!(completion.as_mut().poll(cx).is_pending(),
+                "completion did not wait for the loose provider");
+            std::task::Poll::Ready(())
+        }).await;
+        resume.send(()).unwrap();
+        editing.await.unwrap();
+        let tower_lsp::lsp_types::CompletionResponse::Array(items) = completion.await.unwrap().unwrap() else {
+            panic!("expected completion array");
+        };
+        assert!(items.iter().any(|item| item.label == name), "{items:?}");
+        assert!(!items.iter().any(|item| item.label == previous), "{items:?}");
+    }
+    transport.abort();
+}
+
+#[tokio::test]
+async fn review_completion_survives_unrelated_edits_and_discarded_disk_events() {
+    use tower_lsp::LanguageServer;
+    use tower_lsp::lsp_types::{FileChangeType, FileEvent};
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (directory, uri) = scheduling_project();
+    std::fs::write(directory.path().join("provider.fl"),
+        "export fn takePublic(value: number): number { value }").unwrap();
+    let source = "const result = take";
+    server.edit_document(uri.clone(), source, 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    let cache = server.inputs.lock().await.open[&uri].project.local_exports.clone();
+    let locked = cache.lock().unwrap();
+    let mut completion = Box::pin(server.completion(serde_json::from_value(serde_json::json!({
+        "textDocument": {"uri": uri}, "position": offset_to_position(source, source.len())
+    })).unwrap()));
+    std::future::poll_fn(|cx| {
+        assert!(completion.as_mut().poll(cx).is_pending());
+        std::task::Poll::Ready(())
+    }).await;
+    let (_other_directory, other) = scheduling_project();
+    server.edit_document(other, "const independent = 1", 1, true).await;
+    let projects = server.projects.lock().await.clone();
+    for name in ["unrelated.json", ".floe/cache.json"] {
+        let affected = server.watched_documents(&projects, vec![FileEvent {
+            uri: Url::from_file_path(directory.path().join(name)).unwrap(),
+            typ: FileChangeType::CHANGED,
+        }]).await;
+        assert!(affected.is_empty());
+    }
+    drop(locked);
+    let tower_lsp::lsp_types::CompletionResponse::Array(items) = completion.await.unwrap().unwrap() else {
+        panic!("expected completion array");
+    };
+    assert!(items.iter().any(|item| item.label == "takePublic"), "{items:?}");
+    transport.abort();
+}
+
+#[tokio::test]
+async fn review_rename_ignores_discarded_watcher_events_during_snapshot_wait() {
+    use tower_lsp::LanguageServer;
+    use tower_lsp::lsp_types::{FileChangeType, FileEvent};
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (directory, uri) = scheduling_project();
+    let dependency = directory.path().join("library.fl");
+    std::fs::write(&dependency, "export fn read(): number { 42 }").unwrap();
+    let source = "import { read } from \"./library\"\nexport const answer = read()";
+    std::fs::write(uri.to_file_path().unwrap(), source).unwrap();
+    server.edit_document(uri.clone(), source, 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    let permit = server.snapshot_worker.clone().acquire_owned().await.unwrap();
+    let mut rename = Box::pin(server.rename(serde_json::from_value(serde_json::json!({
+        "textDocument": {"uri": uri},
+        "position": offset_to_position(source, source.rfind("read").unwrap() + 1),
+        "newName": "load"
+    })).unwrap()));
+    std::future::poll_fn(|cx| {
+        assert!(rename.as_mut().poll(cx).is_pending());
+        std::task::Poll::Ready(())
+    }).await;
+    let projects = server.projects.lock().await.clone();
+    assert!(server.watched_documents(&projects, vec![FileEvent {
+        uri: Url::from_file_path(directory.path().join(".floe/cache.json")).unwrap(),
+        typ: FileChangeType::CHANGED,
+    }]).await.is_empty());
+    drop(permit);
+    let changes = rename.await.unwrap().unwrap().changes.unwrap();
+    assert_eq!(changes[&Url::from_file_path(dependency).unwrap()].len(), 1);
+    assert_eq!(changes[&uri].len(), 2);
+    transport.abort();
+}

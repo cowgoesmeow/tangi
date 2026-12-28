@@ -312,6 +312,41 @@ fn project_contains(root: &Path, path: &Path) -> bool {
     true
 }
 
+/// One eligibility policy for discovery, pending barriers and freshness checks.
+pub(crate) struct ProviderScope<'a> {
+    root: Option<PathBuf>,
+    owner: Option<&'a std::sync::Arc<crate::Project>>,
+}
+
+impl<'a> ProviderScope<'a> {
+    pub(crate) fn new(uri: &Url, owner: Option<&'a std::sync::Arc<crate::Project>>) -> Self {
+        Self {
+            root: uri.to_file_path().ok().as_deref().and_then(Path::parent)
+                .and_then(local_project_root),
+            owner,
+        }
+    }
+
+    pub(crate) fn contains(
+        &self,
+        uri: &Url,
+        owner: Option<&std::sync::Arc<crate::Project>>,
+    ) -> bool {
+        let Ok(path) = uri.to_file_path() else { return false };
+        if !path.extension().is_some_and(|ext| ext == "fl") {
+            return false;
+        }
+        match &self.root {
+            None => path.parent().is_some_and(|parent| local_project_root(parent).is_none()),
+            Some(root) => project_contains(root, &path)
+                && match (self.owner, owner) {
+                    (Some(current), Some(other)) => std::sync::Arc::ptr_eq(current, other),
+                    _ => true,
+                },
+        }
+    }
+}
+
 impl LocalExports {
     fn discover(&mut self, root: &Path) -> BTreeSet<PathBuf> {
         let mut pending = vec![root.to_owned()];
@@ -413,36 +448,13 @@ pub(crate) fn local_imports(
     documents: &HashMap<Url, crate::Document>,
     pipe: Option<Option<&str>>,
 ) -> LocalImports {
-    let source = uri.to_file_path().ok();
-    let base = source.as_deref().and_then(Path::parent);
-    let root = base.and_then(local_project_root);
+    let scope = ProviderScope::new(uri, documents.get(uri).and_then(|doc| doc.owner.as_ref()));
     let mut overlays = HashMap::new();
     for (other_uri, doc) in documents {
         let Ok(path) = other_uri.to_file_path() else {
             continue;
         };
-        let in_project = if root.is_none() {
-            // Explicitly opened loose buffers remain available to one another;
-            // only disk discovery requires a bounded project root.
-            path.parent()
-                .is_some_and(|parent| local_project_root(parent).is_none())
-        } else {
-            match (
-                documents.get(uri).and_then(|doc| doc.owner.as_ref()),
-                doc.owner.as_ref(),
-            ) {
-                (Some(current), Some(other)) => {
-                    std::sync::Arc::ptr_eq(current, other)
-                        && root
-                            .as_ref()
-                            .is_some_and(|root| project_contains(root, &path))
-                }
-                _ => root
-                    .as_ref()
-                    .is_some_and(|root| project_contains(root, &path)),
-            }
-        };
-        if !in_project || !path.extension().is_some_and(|ext| ext == "fl") {
+        if !scope.contains(other_uri, doc.owner.as_ref()) {
             continue;
         }
         let exports = doc.typed_program.as_ref().map_or_else(
@@ -476,7 +488,7 @@ pub(crate) fn local_imports(
         .map_or_else(Default::default, |project| project.local_exports.clone());
     LocalImports {
         uri: uri.clone(),
-        root,
+        root: scope.root,
         prefix: prefix.into(),
         pipe: pipe.map(|receiver| receiver.map(str::to_owned)),
         overlays,

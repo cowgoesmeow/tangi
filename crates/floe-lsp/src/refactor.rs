@@ -15,6 +15,7 @@ use super::{Document, FloeLsp, offset_to_range};
 pub(super) struct Snapshot {
     pub docs: HashMap<Url, Document>,
     open: HashMap<Url, (Arc<str>, i32)>,
+    project_epochs: Vec<(Arc<super::Project>, u64, u64)>,
 }
 
 struct CancelSnapshot(Arc<std::sync::atomic::AtomicBool>);
@@ -27,6 +28,13 @@ impl Drop for CancelSnapshot {
 
 fn snapshot_changed() -> Error {
     Error::invalid_params("Sources changed during workspace discovery; retry")
+}
+
+fn project_epochs_changed(epochs: &[(Arc<super::Project>, u64, u64)]) -> bool {
+    epochs.iter().any(|(project, analysis, completion)| {
+        project.epoch() != *analysis
+            || project.completion_epoch.load(std::sync::atomic::Ordering::Relaxed) != *completion
+    })
 }
 
 fn collect_sources(
@@ -84,6 +92,14 @@ impl FloeLsp {
             .iter()
             .map(|(uri, input)| (uri.clone(), (input.source.clone(), input.version)))
             .collect();
+        let mut project_epochs = HashMap::new();
+        for input in inputs.open.values() {
+            project_epochs.entry(Arc::as_ptr(&input.project) as usize).or_insert_with(|| (
+                input.project.clone(), input.project.epoch(),
+                input.project.completion_epoch.load(std::sync::atomic::Ordering::Relaxed),
+            ));
+        }
+        let project_epochs: Vec<_> = project_epochs.into_values().collect();
         // A loose unsaved buffer does not establish a filesystem project.
         let mut roots: Vec<_> = inputs
             .open
@@ -110,7 +126,8 @@ impl FloeLsp {
             // a cancelled request cannot admit another worker before this exits.
             let _permit = permit;
             let cancelled = || cancelled.load(std::sync::atomic::Ordering::Relaxed)
-                || revision.load(std::sync::atomic::Ordering::Relaxed) != epoch;
+                || revision.load(std::sync::atomic::Ordering::Relaxed) != epoch
+                || project_epochs_changed(&project_epochs);
             let mut sources: HashMap<_, _> = open
                 .iter()
                 .map(|(uri, (source, _))| (uri.clone(), source.clone()))
@@ -166,12 +183,14 @@ impl FloeLsp {
                     return Err(snapshot_changed());
                 }
             }
-            Ok(Snapshot { docs, open })
+            Ok(Snapshot { docs, open, project_epochs })
         })
         .await
         .map_err(|_| Error::internal_error())??;
         let _inputs = self.inputs.lock().await;
-        if self.snapshot_epoch.load(std::sync::atomic::Ordering::Relaxed) != epoch {
+        if self.snapshot_epoch.load(std::sync::atomic::Ordering::Relaxed) != epoch
+            || project_epochs_changed(&snapshot.project_epochs)
+        {
             return Err(snapshot_changed());
         }
         Ok(snapshot)
