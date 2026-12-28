@@ -168,9 +168,9 @@ function positiveInteger(name, fallback) {
 export async function workloads(binary, root) {
   const version = execFileSync(resolve(binary), ['--version'], { encoding: 'utf8' }).trim();
   // Row is nominal in both releases; 0.35 typealias would change the workload.
-  const source = Number(version.match(/\b0\.(\d+)\./)?.[1]) < 36
+  const fixture = Number(version.match(/\b0\.(\d+)\./)?.[1]) < 36
     ? floe.replace('export struct Row {', 'export type Row = {') : floe;
-  writeFileSync(join(root, 'workloads.fl'), source);
+  writeFileSync(join(root, 'workloads.fl'), fixture);
   execFileSync(resolve(binary), ['build', 'workloads.fl', '--emit', 'js', '--out-dir', 'workload-lib'],
     { cwd: root, encoding: 'utf8' });
   writeFileSync(join(root, 'handwritten.ts'), handwritten);
