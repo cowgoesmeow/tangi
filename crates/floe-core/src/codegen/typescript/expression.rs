@@ -31,7 +31,10 @@ impl<'a> TypeScriptGenerator<'a> {
             BinOp::Eq | BinOp::NotEq => {
                 use crate::checker::Type;
                 if matches!(left.ty.as_ref(), Type::Null) || matches!(right.ty.as_ref(), Type::Null) {
-                    return pretty::concat([a, pretty::str(format!(" {} ", binop_str(op))), b]);
+                    return pretty::concat([
+                        pretty::str("(("), a, pretty::str(format!(") {} (", binop_str(op))),
+                        b, pretty::str("))"),
+                    ]);
                 }
                 let primitive = match (left.ty.as_ref(), right.ty.as_ref()) {
                     (Type::Number, Type::Number) => Some("number"),

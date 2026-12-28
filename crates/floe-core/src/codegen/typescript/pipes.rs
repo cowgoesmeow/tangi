@@ -134,7 +134,7 @@ impl TypeScriptGenerator<'_> {
                     params.join(", ")
                 ))
             }
-            Type::String | Type::Number | Type::Bool => Some(intrinsic_parameter(ty)),
+            Type::String | Type::Number | Type::Bool | Type::Null => Some(intrinsic_parameter(ty)),
             Type::Union { .. } if ty.is_option() => Some(format!(
                 "({}) | undefined",
                 self.callback_input(ty.option_inner()?)?,
@@ -674,6 +674,7 @@ fn intrinsic_parameter(ty: &Type) -> String {
         Type::String => "string".into(),
         Type::Number => "number".into(),
         Type::Bool => "boolean".into(),
+        Type::Null => "null".into(),
         Type::Array(inner) => format!("Array<{}>", intrinsic_parameter(inner)),
         Type::Union { .. } if ty.is_option() => format!(
             "({}) | undefined",

@@ -109,8 +109,13 @@ pub(crate) fn finite_type(ty: &Type, lookup: &impl Fn(&str) -> Option<Type>) -> 
                     .map(Type::option_of);
             }
             Type::TsUnion(items) if items.len() == 2 && items.contains(&Type::Null) => {
-                let other = items.iter().find(|ty| !matches!(ty, Type::Null))?;
-                Type::TsUnion(vec![walk(other, lookup, active)?, Type::Null])
+                let Some(other) = items.iter().find(|ty| !matches!(ty, Type::Null)) else {
+                    return Some(Type::Null);
+                };
+                match walk(other, lookup, active)? {
+                    Type::Null => Type::Null,
+                    other => Type::TsUnion(vec![other, Type::Null]),
+                }
             }
             Type::TsUnion(items)
                 if !items.is_empty()
