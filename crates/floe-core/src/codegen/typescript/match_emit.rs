@@ -73,7 +73,12 @@ impl<'a> TypeScriptGenerator<'a> {
                         docs.push(pretty::str(format!("let {capture}: string[] | null; ")));
                     }
                 }
-                docs.extend([pretty::str("if ("), condition, pretty::str(") { ")]);
+                let irrefutable = matches!(arm.pattern.kind, PatternKind::Wildcard | PatternKind::Binding(_));
+                if irrefutable {
+                    docs.push(pretty::str("{ "));
+                } else {
+                    docs.extend([pretty::str("if ("), condition, pretty::str(") { ")]);
+                }
                 for (name, access) in bindings {
                     docs.push(pretty::str(format!("const {name} = {access}; ")));
                 }
@@ -90,7 +95,11 @@ impl<'a> TypeScriptGenerator<'a> {
                 }
             }
         }
-        docs.push(pretty::str("throw new Error(\"non-exhaustive match\");"));
+        if !arms.last().is_some_and(|arm| arm.guard.is_none()
+            && matches!(arm.pattern.kind, PatternKind::Wildcard | PatternKind::Binding(_)))
+        {
+            docs.push(pretty::str("throw new globalThis.Error(\"non-exhaustive match\");"));
+        }
         pretty::concat(docs)
     }
 

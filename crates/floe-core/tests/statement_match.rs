@@ -15,6 +15,9 @@ export fn fields(value: Pair) {
 }
 type Boxed = { value: number }
 export fn identity(next: () -> Boxed) { match true { true -> next(), false -> next() } }
+export fn switchError(Error: number, x: number) { match x { 1 -> Error, _ -> 0 } }
+export fn orderedError(Error: number, x: number) { match x { n when n > 0 -> Error, x -> x } }
+export fn wildcardError(Error: number, x: number) { match x { n when n > 0 -> Error, _ -> 0 } }
 "#;
     let program = Parser::new(source).parse_program().unwrap();
     let (diagnostics, types, invalid, shadowed) = Checker::new().check_full(&program);
@@ -34,6 +37,9 @@ const seen: number[] = [];
 assert(guarded(() => 4, n => { seen.push(n); return n === 5; }) === 14, 'guard fallthrough');
 assert(seen.join(',') === '4,5', 'ordered guards');
 assert(shadow(7) === 8 && shadow(-1) === 0, 'shadow subject');
+assert(switchError(7, 1) === 7 && switchError(7, 2) === 0, 'switch default with Error shadow');
+assert(orderedError(7, 1) === 7 && orderedError(7, -2) === -2, 'ordered binding with subject shadow');
+assert(wildcardError(7, 1) === 7 && wildcardError(7, -2) === 0, 'ordered wildcard with Error shadow');
 const reads: string[] = [];
 assert(fields({ get first() { reads.push('first'); return 3; }, get second() { reads.push('second'); return 2; } }) === 3, 'ordered fields');
 assert(reads.join(',') === 'first,first', 'short circuit and retry');
@@ -44,7 +50,7 @@ try { identity(() => { throw sentinel; }); throw Error('missing throw'); }
 catch (error) { assert(error === sentinel, 'throw identity'); }
 "#)).unwrap();
     let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules/typescript/bin/tsc");
-    let checked = Command::new("bun").arg(tsc).args(["--strict", "--skipLibCheck", "--noEmit", "--target", "ES2023", "--module", "esnext"]).arg(&file).output().unwrap();
+    let checked = Command::new("bun").arg(tsc).args(["--strict", "--allowUnreachableCode", "false", "--skipLibCheck", "--noEmit", "--target", "ES2023", "--module", "esnext"]).arg(&file).output().unwrap();
     assert!(checked.status.success(), "{}{}", String::from_utf8_lossy(&checked.stdout), String::from_utf8_lossy(&checked.stderr));
     for runtime in ["node", "bun"] {
         let mut command = Command::new(runtime);

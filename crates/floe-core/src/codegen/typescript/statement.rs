@@ -1024,7 +1024,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 };
                 let (declarations, body) =
                     self.in_projection_scope(|generator| generator.emit_expr(value));
-                docs.push(pretty::str(format!("\n  {}: () => {{ ", field.name)));
+                docs.push(pretty::str(format!("\n  {}: () => {{ ", super::expression::property_key(&field.name))));
                 if let Some(declarations) = declarations {
                     docs.push(declarations);
                 }
@@ -1395,17 +1395,23 @@ impl TypeScriptGenerator<'_> {
                     } else {
                         body.push(self.emit_return_tail_plan(&arm.body));
                     }
+                    if matches!(arm.original.pattern.kind, crate::parser::ast::PatternKind::Wildcard | crate::parser::ast::PatternKind::Binding(_)) {
+                        docs.push(pretty::str("{"));
+                    } else {
+                        docs.extend([pretty::str("if ("), condition, pretty::str(") {")]);
+                    }
                     docs.extend([
-                        pretty::str("if ("),
-                        condition,
-                        pretty::str(") {"),
                         pretty::nest(2, pretty::concat([pretty::line(), pretty::concat(body)])),
                         pretty::line(),
                         pretty::str("}"),
                         pretty::line(),
                     ]);
                 }
-                docs.push(pretty::str("throw new Error('Non-exhaustive match');"));
+                if !arms.last().is_some_and(|arm| arm.guard.is_none()
+                    && matches!(arm.original.pattern.kind, crate::parser::ast::PatternKind::Wildcard | crate::parser::ast::PatternKind::Binding(_)))
+                {
+                    docs.push(pretty::str("throw new globalThis.Error('Non-exhaustive match');"));
+                }
             }
             Some(Step::Scope { body, .. }) => docs.extend([
                 pretty::str("{"),
@@ -1612,9 +1618,11 @@ impl TypeScriptGenerator<'_> {
                 body.push(pretty::str("}"));
             }
             arm_docs.push(pretty::line());
-            arm_docs.push(pretty::str("if ("));
-            arm_docs.push(condition);
-            arm_docs.push(pretty::str(") {"));
+            if matches!(arm.original.pattern.kind, crate::parser::ast::PatternKind::Wildcard | crate::parser::ast::PatternKind::Binding(_)) {
+                arm_docs.push(pretty::str("{"));
+            } else {
+                arm_docs.extend([pretty::str("if ("), condition, pretty::str(") {")]);
+            }
             arm_docs.push(pretty::nest(
                 2,
                 pretty::concat([pretty::line(), pretty::concat(body)]),
@@ -1622,8 +1630,12 @@ impl TypeScriptGenerator<'_> {
             arm_docs.push(pretty::line());
             arm_docs.push(pretty::str("}"));
         }
-        arm_docs.push(pretty::line());
-        arm_docs.push(pretty::str("throw new Error('Non-exhaustive match');"));
+        if !arms.last().is_some_and(|arm| arm.guard.is_none()
+            && matches!(arm.original.pattern.kind, crate::parser::ast::PatternKind::Wildcard | crate::parser::ast::PatternKind::Binding(_)))
+        {
+            arm_docs.push(pretty::line());
+            arm_docs.push(pretty::str("throw new globalThis.Error('Non-exhaustive match');"));
+        }
         docs.push(pretty::concat([
             self.emit_control_flow_binding(name, ty),
             pretty::line(),
