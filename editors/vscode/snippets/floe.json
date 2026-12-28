@@ -17,6 +17,15 @@
     ],
     "description": "Exported named function"
   },
+  "Internal Function": {
+    "prefix": "ifn",
+    "body": [
+      "internal fn ${1:name}(${2:params}): ${3:ReturnType} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Package-internal named function or method"
+  },
   "Default Export": {
     "prefix": "edef",
     "body": [

@@ -15,6 +15,7 @@ module.exports = grammar({
     [$._field_name, $.object_pattern, $.primary_expression],
     [$._field_name, $.object_pattern],
     [$.primary_expression, $.generic_function],
+    [$._property_name, $.generic_function],
     [$.record_pattern_field, $.brace_construct_field],
     [$.underscore, $.wildcard_pattern],
     [$.variant_field_pattern, $.brace_construct_field],
@@ -23,8 +24,10 @@ module.exports = grammar({
     [$.keyword_property, $.unreachable],
     [$.pipe_match_expression, $.block],
     [$.primary_expression, $.variant_pattern, $.construct_expression],
+    [$.primary_expression, $.variant_pattern, $.construct_expression, $.variant_expression],
     [$.primary_expression, $.variant_pattern, $.brace_construct_expression],
     [$.primary_expression, $.variant_pattern],
+    [$.variant_pattern, $.variant_expression],
     [$.primary_expression, $.literal_pattern],
     [$.primary_expression, $.binding_pattern],
     [$.self, $.keyword_property],
@@ -90,6 +93,7 @@ module.exports = grammar({
       choice(
         $.import_declaration,
         $.export_declaration,
+        $.internal_declaration,
         $.default_export_declaration,
         $.function_declaration,
         $.type_declaration,
@@ -124,19 +128,19 @@ module.exports = grammar({
 
     impl_block: ($) =>
       seq(
-        optional("export"),
+        optional(choice("export", "internal")),
         "impl",
         choice(
           seq(
             field("trait", $.type_identifier),
             "for",
             field("type", $._type_expression),
-            optional(seq("{", repeat(seq(optional("export"), $.function_declaration)), "}")),
+            optional(seq("{", repeat(seq(optional(choice("export", "internal")), $.function_declaration)), "}")),
           ),
           seq(
             field("type", $._type_expression),
             "{",
-            repeat(seq(optional("export"), $.function_declaration)),
+            repeat(seq(optional(choice("export", "internal")), $.function_declaration)),
             "}",
           ),
         ),
@@ -146,7 +150,7 @@ module.exports = grammar({
 
     trait_declaration: ($) =>
       seq(
-        optional("export"),
+        optional(choice("export", "internal")),
         "trait",
         field("name", $.type_identifier),
         "{",
@@ -184,6 +188,9 @@ module.exports = grammar({
 
     export_declaration: ($) =>
       seq("export", choice($.function_declaration, $.const_declaration, $.impl_block, $.type_declaration, $.struct_declaration, $.enum_declaration)),
+
+    internal_declaration: ($) =>
+      seq("internal", choice($.function_declaration, $.const_declaration, $.type_declaration, $.struct_declaration, $.enum_declaration)),
 
     // `export default foo` — promote a named binding to the default export.
     // Floe deliberately rejects the anonymous TS forms (`export default <expr>`,
@@ -320,6 +327,7 @@ module.exports = grammar({
         "let",
         "fn",
         "export",
+        "internal",
         "import",
         "from",
         "match",
@@ -708,6 +716,7 @@ module.exports = grammar({
 
     variant_pattern: ($) =>
       seq(
+        optional(seq(field("qualifier", $.type_identifier), ".")),
         field("name", $.type_identifier),
         optional(choice(
           // Positional: `Variant(pat, ...)`
@@ -777,7 +786,7 @@ module.exports = grammar({
     member_expression: ($) =>
       prec.left(
         "member",
-        seq(field("object", $._expression), ".", field("property", choice($._property_name, $.number))),
+        seq(field("object", $._expression), ".", field("property", choice($._property_name, $.type_identifier, $.generic_function, $.number))),
       ),
 
     index_expression: ($) =>

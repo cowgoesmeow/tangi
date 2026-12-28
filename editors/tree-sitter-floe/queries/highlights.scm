@@ -12,6 +12,7 @@
 "import" @keyword
 "from" @keyword
 "export" @keyword
+"internal" @keyword
 "default" @keyword
 "trusted" @keyword
 "for" @keyword
@@ -73,6 +74,9 @@
 
 (generic_function (identifier) @function.call)
 
+(member_expression
+  property: (generic_function (identifier) @function.method))
+
 (call_expression
   function: (member_expression
     property: (identifier) @function.method))
@@ -125,6 +129,9 @@
 
 (variant_pattern
   name: (type_identifier) @constructor)
+
+(variant_pattern
+  qualifier: (type_identifier) @type)
 
 (variant_field_pattern
   name: [(identifier) (type_identifier) (keyword_property)] @property)

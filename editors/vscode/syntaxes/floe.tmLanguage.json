@@ -122,7 +122,7 @@
       "patterns": [
         {
           "comment": "Member name: form.for, node.class",
-          "match": "(\\.)\\s*(for|const|class|throw|null|undefined|any|as|enum|void|function|if|else|return|let|fn|export|import|from|match|struct|impl|trait|assert|when|typeof|async|self|type|opaque|trusted|collect|parse|mock|todo|unreachable)\\b",
+          "match": "(\\.)\\s*(for|const|class|throw|null|undefined|any|as|enum|void|function|if|else|return|let|fn|export|internal|import|from|match|struct|impl|trait|assert|when|typeof|async|self|type|opaque|trusted|collect|parse|mock|todo|unreachable)\\b",
           "captures": {
             "1": { "name": "punctuation.accessor.floe" },
             "2": { "name": "variable.other.property.floe" }
@@ -130,7 +130,7 @@
         },
         {
           "comment": "Record field name or named-argument label: for: string",
-          "match": "\\b(for|const|class|throw|null|undefined|any|as|enum|void|function|if|else|return|let|fn|export|import|from|match|struct|impl|trait|assert|when|typeof|async|self|type|opaque|trusted|collect|parse|mock|todo|unreachable)\\b(?=\\s*:)",
+          "match": "\\b(for|const|class|throw|null|undefined|any|as|enum|void|function|if|else|return|let|fn|export|internal|import|from|match|struct|impl|trait|assert|when|typeof|async|self|type|opaque|trusted|collect|parse|mock|todo|unreachable)\\b(?=\\s*:)",
           "captures": {
             "1": { "name": "variable.other.property.floe" }
           }
@@ -149,7 +149,7 @@
         },
         {
           "name": "keyword.control.import.floe",
-          "match": "\\b(import|from|export|trusted|as|default)\\b"
+          "match": "\\b(import|from|export|internal|trusted|as|default)\\b"
         },
         {
           "name": "keyword.other.floe",
@@ -169,7 +169,7 @@
         },
         {
           "name": "invalid.illegal.keyword.floe",
-          "match": "\\b(var|class|enum|throw|undefined|any|function)\\b"
+          "match": "\\b(var|class|throw|undefined|any|function)\\b"
         }
       ]
     },
@@ -282,8 +282,8 @@
     "functions": {
       "patterns": [
         {
-          "comment": "Function calls (including generic calls like name<Type>(...))",
-          "match": "\\b([a-z_][a-zA-Z0-9_]*)\\s*(?=<[A-Z]|\\()",
+          "comment": "Function calls and generic references, including primitive type arguments",
+          "match": "\\b([a-z_][a-zA-Z0-9_]*)\\s*(?=<[a-zA-Z_(]|\\()",
           "captures": {
             "1": { "name": "entity.name.function.floe" }
           }
