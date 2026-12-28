@@ -4,6 +4,8 @@
 
 One workspace, one draft release PR to `dev`, one candidate. Each task gets its own commit and independent review. Extend this list when the audit identifies distinct work. Keep evidence for decisions to retain existing behavior. Do not tag or publish at checkpoints.
 
+The [source audit](#source-audit) adds tasks 49–69. IDs are stable, not execution order. Start with 65–66 so the controls are trustworthy. Run the other findings alongside their owning milestones, then finish with 44–48. No finding below counts as a completed implementation or a benchmark result.
+
 ## Start together
 
 - [ ] 1. Pin the 0.36.0-privfloe.2 control, record host, toolchains and raw observations, and capture API snapshots for the shared workloads.
@@ -73,3 +75,42 @@ Admit additions for a broken contract or the same nontrivial need in two applica
 - [ ] 48. Review the exact integrated head independently, resolve findings and reverify. Report evidence by milestone, unresolved external dependencies and upgrade risks. Stop for explicit release approval.
 
 If native hosts or production authorization are missing, mark the affected work blocked and keep the issue open. Do not count simulations as native or production evidence. Neither a 0.37 release nor this plan authorizes an RC.
+
+## Source audit
+
+Static review against `2a2c04ad` (compiler unchanged from 0.36.0-privfloe.2). Reproduce the suspected failures before changing behavior. Where an existing test already proves the contract, extend it only for the missing case.
+
+### S: values crossing the JavaScript boundary
+
+- [ ] 49. **Callback values (7).** The checker instantiates stdlib callbacks (`crates/floe-core/src/checker/expr.rs:5069`); bare member emission is unresolved (`crates/floe-core/src/codegen/tests.rs:3749`). Compare `Array.map(xs, String.trim)` with a lambda, local function and callback factory in direct, piped and partial calls. Require strict TS and runtime parity or an explicit diagnostic. Count factory evaluations separately from invocations.
+- [ ] 50. **Regex captures (14).** `crates/floe-core/src/stdlib/regex.rs:32` promises strings for all slots. Preserve the unmatched slot in `/(a)?b/` on `"b"` and distinguish it from an empty capture and no match. Check declarations, both call forms and global regex state.
+- [ ] 51. **JSON output (16).** `crates/floe-core/src/stdlib/json.rs:8` promises a string for every input. Account for native `undefined` results and exceptions. Exercise `None`, `Some(0)`, functions, absent object and array entries, and circular foreign values. Verify the supported contract in a strict caller.
+- [ ] 52. **Sparse Result inputs (8, 12).** `crates/floe-core/src/stdlib/result.rs:24–28` mixes `for...of` and `forEach`. Compare all, any, values, partition and collect with leading and interior holes, inherited indices and an error before a hole. Specify visits and termination separately for each operation.
+- [ ] 53. **Pipe suggestions (7, 20).** The bare fallback uses the first registered name (`crates/floe-core/src/checker/expr.rs:4811`); LSP deduplicates names (`crates/floe-lsp/src/lib.rs:1672`). Apply actual `fromArray` completions to numbers and pairs. Require viable Map/Set qualification or clear ambiguity, preserve local shadowing and run the inserted expression.
+- [ ] 54. **Representable absence (9, 11).** Reconcile identity `Option.flatten` (`crates/floe-core/src/stdlib/option.rs:20`) with `check_erased_payload` (`crates/floe-core/src/checker/type_resolve.rs:366`). Test explicit and inferred nesting, flatMap, and membership versus lookup when a value is undefined. Remove unreachable recommendations; retain present null.
+
+For 4 and 19 compare `Option.values` with a generic Floe `Array.filterMap` composition and a shared TS helper at zero, one and many call sites. Preserve null and count effects. For 2 use the [application traces](APPLICATIONS.md): checkout accumulates contact errors, readings stops at the first failure, and confirmation must not turn a rejected promise into a domain error. Keep these policies distinct.
+
+### P: work done versus files written
+
+- [ ] 55. **Attribute cache and emit cost (21–23).** Time the actual 1,000-file JS fixture. Include cache inventory, bytes hashed, ownership checks and publication outside compiler phases (`crates/floe-cli/src/build_cache.rs:367`). Separate Floe rechecks from reverse-edge selection (`crates/floe-cli/src/emit.rs:170`), native project diagnostics, JS/declaration emission, maps and writes. Compare standalone hits, rejection reasons and configured projects. Report unattributed time.
+- [ ] 56. **Multi-package watch (24).** `scripts/performance-scale.ts:38–49` times a body edit and checks one executed dependent. Keep that calibration unchanged. Add a diamond with two packages, a transitive re-export and an unrelated package. Compare exact diagnostics, declarations, both consumers and unrelated work against clean builds for body edits, broken signatures and repairs.
+- [ ] 57. **Watch configuration (25).** Preserve startup scope (`crates/floe-cli/tests/watch.rs:655`). Compare a running session with its original explicit source, destination and emit mode. Assert no writes to the new destination until restart; then compare against the new implicit configuration. Test live dependency changes separately.
+- [ ] 58. **Publication recovery (26).** Go beyond the semantic failure at `crates/floe-cli/tests/watch.rs:507`. Rename into a destination containing a foreign file. Require unchanged foreign bytes, manifest and last good outputs. Resolve the collision and trigger recovery without restarting; verify pruning, maps, declarations and runtime.
+- [ ] 59. **Supplemental timing (27–28).** Reuse `scripts/performance-baseline.ts:110` for matched warm 50-file CLI checks without a daemon. The generated benchmark imports before timing (`scripts/generated-performance.mjs:41`). Measure fresh-process import and first call separately against an identical host control, including an effect trace.
+
+### L: overlapping edits and project ownership
+
+- [ ] 60. **Reference snapshots (30–32).** `crates/floe-lsp/src/handlers.rs:267–308` resolves a span before awaiting discovery; `crates/floe-lsp/src/refactor.rs:80–122` analyzes with cancellation disabled. Pause a nonlocal scan, move the definition or change a closed importer, then require current locations or cancellation. Bound outstanding workers and retained trees after repeated cancellations.
+- [ ] 61. **Unimported providers (32).** Compare dependency waits (`crates/floe-lsp/src/lib.rs:1105`) with open export discovery (`crates/floe-lsp/src/completion/workspace.rs:410`). Hold analysis after an unsaved rename. Require current auto-import and pipe suggestions in a non-importing sibling, then close without saving and verify disk results.
+- [ ] 62. **Linked inputs (33–35).** Task invalidation is root-scoped (`editors/neovim/lua/floe/commands.lua:60`, `editors/vscode/src/extension.ts:305`). Delay a check and edit a linked sibling or closed dependency on disk. Neither editor may publish stale success, Problems or quickfix entries. An unrelated sibling must not discard a valid result.
+- [ ] 63. **Compiler ownership (35).** VS Code keys clients by folder, with one empty key for standalone files, but resolves tasks from the package (`editors/vscode/src/extension.ts:100,170,325`). Open two standalone projects and two nested packages with different compatible pins. Verify LSP and task path/version agreement after restart and rollback.
+- [ ] 64. **Fan-out and lifetime (29–31, 36).** Add an overlapping workload beside the separate calibrated runs (`scripts/qualify-performance.ts:37–46`). Alternate valid and invalid final edits during linked and unrelated TS/JSON writes at 1, 16 and 64 buffers. Count analyses and publications by root; time the correct final diagnostics. Sample workers, live allocations and RSS after repeated close/reopen and idle cycles.
+
+### A: evidence that distinguishes real upgrades from migration
+
+- [ ] 65. **Current control (1, 40–41).** Advance the verified archive pins in `scripts/verify-compatibility.sh:6,36–41` to 0.36.0-privfloe.2. The starter already uses `struct Greeting`; `scripts/verify-deployment.sh:32` invokes a migration that rejects it (`crates/floe-cli/src/migrate_035.rs:55`). Update `scripts/verify-floe-test.sh:7,29` and `scripts/verify-wavelength.sh:7,122` for current sources. Prove a normal upgrade preserves structural aliases and source bytes. Keep the one-time conversion in a separate original-source fixture, including the legacy Kiri path. Exercise a frozen 0.36 package with methods, internal bindings and a strict external caller through rollback.
+- [ ] 66. **Authentic editor upgrade (35, 47).** Without explicit overrides `scripts/verify-vsix.ts:29–45` can label today's code as 0.34 and reuse the candidate CLI. Require the verified published 0.36.101 VSIX and matching 0.36.0-privfloe.2 CLI for release checks. Reject missing or mismatched controls. Distinguish a fresh candidate install from same-profile upgrade and rollback; check the running server version as well as extension metadata.
+- [ ] 67. **Clean matrix publication (47).** `scripts/build-matrix.sh:64–70` merges files into an existing directory before verification, while `scripts/verify-release-assets.ts:15–17` requires an exact set. Start with the prior versioned VSIX present. Validate the staged set before replacing owned artifacts; a failed check must leave the previous complete set and unrelated files intact.
+- [ ] 68. **Existing applications (37, 41).** Run the separate `verify:adoption` gate explicitly. `scripts/verify-refresh.ts:20–21` selects only new apps; cover existing React and TanStack apps created by `scripts/verify-react.ts:17–32` through their public imports, including edit, error and recovery. Keep the template and package checks.
+- [ ] 69. **Native staging (42).** Add staged checksummed install and failed-edit recovery alongside the published-only fresh builds in `scripts/verify-native.mjs:24–39`. Check the last good output after failure and repaired behavior before rollback. Record host provenance separately from Kiri.
