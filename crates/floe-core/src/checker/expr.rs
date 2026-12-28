@@ -1847,6 +1847,7 @@ impl Checker {
                 &stdlib_ret_src,
                 &mut self.next_var,
             );
+            self.specialize_stdlib_type_args(&display, type_args, &inst_ret, span);
 
             // Two-pass argument checking: first check non-arrow args (they
             // carry concrete types that unify into the fresh vars), then
@@ -5025,6 +5026,42 @@ impl Checker {
         rhs_ty
     }
 
+    pub(super) fn check_stdlib_callback_returns(&mut self) {
+        // A partial application's later call can finish specializing a
+        // callback. Validate after inference, not just at adapter creation.
+        let returns: Vec<_> = self.expr_types.resolution().dispatch.iter()
+            .filter(|(_, dispatch)| dispatch.stdlib)
+            .filter_map(|(id, dispatch)| {
+                let Type::Function { return_type, .. } = self.expr_types.get(id)?.as_ref() else {
+                    return None;
+                };
+                Some((return_type.deep_resolved(), dispatch.span))
+            })
+            .collect();
+        for (return_type, span) in returns {
+            self.check_applied_erased_payloads(&return_type, span);
+        }
+    }
+
+    fn specialize_stdlib_type_args(
+        &mut self,
+        display: &str,
+        args: &[TypeExpr],
+        return_type: &Type,
+        span: Span,
+    ) {
+        if display != "JSON.parse" || args.is_empty() {
+            return;
+        }
+        self.check_type_arg_arity(display, 1, args.len(), span);
+        for (index, arg) in args.iter().enumerate() {
+            let selected = self.resolve_type(arg);
+            if index == 0 && let Some(success) = return_type.result_ok() {
+                let _ = unify::unify(success, &selected);
+            }
+        }
+    }
+
     // A shorthand needs the callback's input type. A stdlib member passed as
     // a value denotes the function, not the result of invoking it.
     fn check_stdlib_value(&mut self, expr: &Expr, expected: Option<&Type>) -> Type {
@@ -5258,6 +5295,9 @@ impl Checker {
             &stdlib_fn.return_type,
             &mut self.next_var,
         );
+        if let ExprKind::Call { type_args, .. } = &right.kind {
+            self.specialize_stdlib_type_args(display_name, type_args, &inst_ret, right.span);
+        }
 
         // Explicit holes replace their slots; only an implicit pipe adds a slot.
         let prefix = usize::from(!call_args.iter().any(is_hole));

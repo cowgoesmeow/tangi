@@ -281,11 +281,16 @@ assert(direct[0][0] === objects.first && readonly[0][1] === objects.second);
 #[test]
 fn json_parse_generic_contract_requires_explicit_unknown_for_validation() {
     strict_run(r#"
-struct ParseError { message: string }
+export fn piped(text: string) { text |> JSON.parse<unknown>() }
+export fn partial(text: string) {
+    const parse = JSON.parse<unknown>(_)
+    parse(text)
+}
 struct Payload { name: string }
-export fn decode(text: string): Result<unknown, ParseError> { JSON.parse<unknown>(text) }
-export fn unchecked(text: string): Result<Payload, ParseError> { JSON.parse<Payload>(text) }
-export fn generic<T>(text: string): Result<T, ParseError> { JSON.parse<T>(text) }
+export fn decode(text: string) { JSON.parse<unknown>(text) }
+export fn unchecked(text: string) { JSON.parse<Payload>(text) }
+export fn generic<T>(text: string) { JSON.parse<T>(text) }
+export fn parsedMany(xs: Array<string>) { Array.map(xs, JSON.parse) }
 "#, r#"
 function hasName(value: unknown): value is { name: string } {
     return typeof value === 'object' && value !== null && 'name' in value && typeof value.name === 'string';
@@ -307,6 +312,55 @@ assert(!decode('{').ok);
 const assumed = unchecked('{}');
 assert(assumed.ok && assumed.value.name === undefined);
 const selected = generic<{ count: number }>('{}');
+if (selected.ok) {
+    const count: number = selected.value.count;
+    // @ts-expect-error the selected domain type is preserved on an inferred export
+    const invalid: boolean = selected.value.count;
+}
+for (const parse of [piped, partial]) {
+    const value = parse('{"name":"Ada"}');
+    if (value.ok) {
+        // @ts-expect-error piped and partial calls preserve explicit unknown too
+        const invalid: string = value.value.name;
+        assert(hasName(value.value));
+    }
+}
 assert(selected.ok && selected.value.count === undefined);
+const many: ({ ok: true; value: unknown } | { ok: false; error: { message: string } })[] = parsedMany(['{}', '{']);
+assert(many[0].ok && !many[1].ok);
+"#);
+}
+
+#[test]
+fn callback_specialization_rejects_erased_nested_options() {
+    for expression in [
+        "Array.filterMap(xs, Array.head)",
+        "xs |> Array.filterMap(Array.head)",
+        "Array.filterMap(xs, (items) => Array.head(items))",
+        "{ const apply = Array.filterMap(_, Array.head)\n apply(xs) }",
+    ] {
+        let source = format!("export fn bad(xs: Array<Array<Option<number>>>) {{ {expression} }}");
+        let program = Parser::new(&source).parse_program().expect("parse");
+        let (diagnostics, _, _, _) = Checker::new().check_full(&program);
+        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error && d.message.contains("cannot distinguish")), "{source}: {diagnostics:?}");
+    }
+}
+
+#[test]
+fn inferred_callback_exports_preserve_optional_results() {
+    strict_run(r#"
+export fn heads(xs: Array<Array<number>>) { Array.map(xs, Array.head) }
+export fn piped(xs: Array<Array<number>>) { xs |> Array.map(Array.head) }
+export fn partial(xs: Array<Array<number>>) {
+    const apply = Array.map(_, Array.head)
+    apply(xs)
+}
+"#, r#"
+for (const head of [heads, piped, partial]) {
+    const values: (number | undefined)[] = head([[], [0]]);
+    // @ts-expect-error an empty inner array contributes undefined
+    const invalid: number[] = head([[]]);
+    assert(values[0] === undefined && values[1] === 0);
+}
 "#);
 }

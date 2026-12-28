@@ -607,7 +607,7 @@ impl Checker {
         }
     }
 
-    fn check_type_arg_arity(&mut self, name: &str, expected: usize, actual: usize, span: Span) {
+    pub(super) fn check_type_arg_arity(&mut self, name: &str, expected: usize, actual: usize, span: Span) {
         // Skip when no type args are provided — bare `Option`, `Result`, etc. are
         // valid (inner types default to Unknown and may be inferred later).
         if actual == expected || actual == 0 {

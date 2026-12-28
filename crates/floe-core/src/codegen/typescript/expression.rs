@@ -77,7 +77,7 @@ impl<'a> TypeScriptGenerator<'a> {
         // A checked stdlib callback is an unbound, data-first adapter, not
         // a property on the native JavaScript constructor.
         if matches!(expr.kind, ExprKind::Member { .. })
-            && let crate::checker::Type::Function { params, .. } = expr.ty.as_ref()
+            && let crate::checker::Type::Function { params, return_type, .. } = expr.ty.as_ref()
             && let Some(dispatch) = self.ctx.resolution.dispatch.get(&expr.id)
             && dispatch.stdlib
             && let Some(function) = self.ctx.stdlib.lookup(&dispatch.receiver, &dispatch.method)
@@ -90,7 +90,9 @@ impl<'a> TypeScriptGenerator<'a> {
                 format!("{name}: {ty}")
             }).collect();
             let body = self.apply_stdlib_template(template, &names);
-            return pretty::str(format!("(({}) => ({body}))", declarations.join(", ")));
+            let result = self.callback_input(return_type)
+                .unwrap_or_else(|| super::pipes::intrinsic_parameter(&return_type.deep_resolved()));
+            return pretty::str(format!("(({}): {result} => ({body}))", declarations.join(", ")));
         }
         if matches!(expr.kind, ExprKind::Arrow { .. }) && !self.collect_reads.is_empty() {
             // Validate captures while creating a closure, inside the item's

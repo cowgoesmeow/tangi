@@ -120,7 +120,8 @@ impl TypeScriptGenerator<'_> {
                     self.callback_input(&resolved)
                 }
             }
-            Type::Named(name) if self.ctx.type_defs.contains_key(name) => {
+            Type::Named(name) if name == "ParseError" => Some("{ message: string }".into()),
+            Type::Named(_) => {
                 Some(intrinsic_parameter(ty))
             }
             Type::Applied { name, args } if self.ctx.type_defs.contains_key(name) => {
@@ -271,8 +272,25 @@ impl TypeScriptGenerator<'_> {
                 .lookup(&dispatch.receiver, &dispatch.method)
                 .expect("checked intrinsic")
         });
-        let mut template = intrinsic.map(|function| function.codegen);
         let partial = plan.slots.iter().any(|slot| matches!(slot, Input::Hole(_)));
+        let json_parse_template = intrinsic
+            .filter(|function| function.module == "JSON" && function.name == "parse")
+            .map(|function| {
+                let result = match stage.ty.as_ref() {
+                    Type::Function { return_type, .. } if partial => return_type.as_ref(),
+                    ty => ty,
+                };
+                let selected = result.result_ok()
+                    .and_then(|ty| self.callback_input(ty))
+                    .unwrap_or_else(|| "unknown".into());
+                function.codegen.replacen(
+                    "JSON.parse($0)",
+                    &format!("(JSON.parse($0) as {selected})"),
+                    1,
+                )
+            });
+        let mut template = json_parse_template.as_deref()
+            .or_else(|| intrinsic.map(|function| function.codegen));
         let stable = |input: Input| match input {
             Input::Pipe => pipe.is_some_and(|expr| crate::lowering::stable_operand(&ctx.resolution, expr)),
             Input::Argument(i) => crate::lowering::stable_operand(&ctx.resolution, value(&args[i])),
@@ -741,6 +759,12 @@ pub(super) fn intrinsic_parameter(ty: &Type) -> String {
             "({}) | undefined",
             intrinsic_parameter(ty.option_inner().expect("option payload"))
         ),
+        Type::Union { .. } if ty.is_result() => format!(
+            "{{ ok: true; value: {} }} | {{ ok: false; error: {} }}",
+            intrinsic_parameter(ty.result_ok().expect("result success")),
+            intrinsic_parameter(ty.result_err().expect("result error")),
+        ),
+        Type::Named(name) if name == "ParseError" => "{ message: string }".into(),
         Type::Named(name) => crate::record_resolution::display_name(name).to_owned(),
         _ => "unknown".into(),
     }
