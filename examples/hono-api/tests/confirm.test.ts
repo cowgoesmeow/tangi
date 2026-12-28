@@ -4,7 +4,8 @@ import { confirm } from "../dist/confirm.js";
 
 test("confirmation awaits lookup before saving and preserves present falsy values", async () => {
   const trace: string[] = [];
-  const { promise: pending, resolve: release } = Promise.withResolvers<number>();
+  let release!: (value: number) => void;
+  const pending = new Promise<number>((resolve) => { release = resolve; });
   const result = confirm(
     async () => { trace.push("lookup"); const id = await pending; trace.push("found"); return id; },
     async (id) => { trace.push(`save:${id}`); return ""; },
