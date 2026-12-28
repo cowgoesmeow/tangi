@@ -72,6 +72,10 @@ try {
   const lib = join(root, "lib");
   const consumer = join(root, "external");
   manifest(consumer, { dependencies: { "@local/lib": "file:../lib.tgz" }, devDependencies: { typescript: "6.0.3" } });
+  const rootExports = JSON.parse(readFileSync(join(lib, "package.json"), "utf8")).exports["."];
+  run(lib, "floe", "config", "helpers");
+  run(lib, "floe", "build");
+  assert.deepEqual(JSON.parse(readFileSync(join(lib, "package.json"), "utf8")).exports["."], rootExports);
   run(lib, "bun", "pm", "pack", "--filename", join(root, "lib.tgz"));
   write(consumer, "app.ts", blocks(lib, "ts")[0]);
   rmSync(lib, { recursive: true });
@@ -82,6 +86,9 @@ try {
   assert(existsSync(join(installed, "dist/index.js.map")));
   assert(!existsSync(join(installed, "dist/.floe-manifest.json")));
   assert(!existsSync(join(installed, "dist/src")));
+  write(consumer, "helpers.ts", 'import { unwrapOr, isSome, matchResult } from "@local/lib/helpers"; import * as root from "@local/lib"; const n: number = unwrapOr(undefined as number | undefined, 42); if (n !== 42 || !isSome(0) || matchResult({ ok: true, value: 42 }, { Ok: n => n, Err: () => 0 }) !== 42 || "unwrapOr" in root) throw Error("helper contract"); console.log("helpers 42");');
+  run(consumer, "bun", "x", "tsc", "--strict", "--module", "NodeNext", "--noEmit", "helpers.ts");
+  for (const runtime of ["bun", "node"]) assert.equal(run(consumer, runtime, ...(runtime === "node" ? ["--experimental-strip-types"] : []), "helpers.ts"), "helpers 42");
   run(consumer, "bun", "x", "tsc", "--strict", "--module", "NodeNext", "--noEmit", "app.ts");
   for (const cmd of [["bun"], ["node", "--experimental-strip-types"]]) {
     assert.equal(run(consumer, ...cmd, "app.ts"), "Hello, Ada!");
