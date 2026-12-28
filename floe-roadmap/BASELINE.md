@@ -34,6 +34,25 @@ bun run qualify:performance compare PREVIOUS CANDIDATE controls.json > qualifica
 
 Six alternating pairs cover the first and repeat builds of 1,000 files, a shared dependency watch edit, editor latency and peak RSS with many open documents and dependency churn, and eight generated workloads plus bundle size. Each workload uses the median candidate/control ratio. Its limit is the largest symmetric variation in the control pairs, capped at 1.20. Missing observations or an obsolete calibration fail the run. Schema 2 uses 15 rounds of 32,768 calls per generated workload.
 
+## 0.35 qualification
+
+### Generated JavaScript
+
+Run `FLOE=PREVIOUS node scripts/output-quality.mjs --output baseline.json` and then `FLOE=CANDIDATE node scripts/output-quality.mjs --compare baseline.json`. Same five source hashes, Node 26.15.1. Raw bytes exclude inline map comments. Compression is the sum of individually gzipped bundles, not a single combined archive.
+
+| Fixture | Raw JS, 0.34 → 0.35 | IIFEs | Generated temporaries | Gzip bytes |
+|---|---:|---:|---:|---:|
+| checkout | 432 → 414 | 2 → 0 | 0 → 0 | 127 → 127 |
+| routing | 436 → 393 | 1 → 0 | 1 → 0 | 185 → 177 |
+| validation | 857 → 839 | 1 → 0 | 3 → 3 | 198 → 192 |
+| async | 304 → 273 | 0 → 0 | 2 → 1 | 106 → 106 |
+| helpers | 357 → 357 | 0 → 0 | 3 → 3 | 147 → 147 |
+| Total | 2386 → 2276 | 4 → 0 | 9 → 7 | 763 → 749 |
+
+All four measured closures disappeared. The routing and async fixtures lost one temporary each; the total fell 22%, not 50%. The counter includes required single-evaluation bindings, so it cannot establish a percentage for redundant bindings alone. Raw JS fell 4.6%, short of the proposed 10%. Keep captures that preserve getters, failures and argument order. The checkout source emits direct returns and one shipping ternary; its gzip size is unchanged.
+
+AST nodes fell from 457 to 404. Minified bytes went from 928 to 912, bundled bytes from 908 to 892, decoded map bytes from 3055 to 2983 and inline map comments from 4405 to 4309. These figures describe the examples, not application-wide reductions.
+
 ## 0.34 qualification
 
 Compared published 0.33.0-privfloe.1 (byte-identical to the installed CLI) with the extracted Linux x64 0.34.0-privfloe.1 binary, SHA-256 `82a89e36e946bf422e089aeb95bd5750fbc3d1fa5434eecee964ce726486464d`. Bun 1.4.5, Node 26.15.1, CPU affinity `0,1` for both paired gates.
