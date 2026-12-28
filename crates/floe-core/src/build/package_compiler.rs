@@ -500,12 +500,7 @@ impl PackageCompiler {
         selection: Option<(&Config, &Environment)>,
     ) -> AnalysePass {
         let resolve = crate::timings::RESOLVE.start();
-        let source_dir = path
-            .parent()
-            .filter(|dir| !dir.as_os_str().is_empty())
-            .unwrap_or(Path::new("."))
-            .canonicalize()
-            .unwrap_or_else(|_| path.parent().unwrap_or(Path::new(".")).to_path_buf());
+        let source_dir = source_directory(path);
         let target = selection.map(|(_, target)| target);
         let (resolved, mut dep_paths, mut graph_diagnostics, resolution_edges) =
             resolve::resolve_imports_inner_with_cache(
@@ -523,6 +518,7 @@ impl PackageCompiler {
             _ => false,
         });
         let query = self.with_resolver(target, |resolver| {
+            let _probes = crate::timings::NATIVE_PROBES.start();
             let mut result =
                 resolver.resolve_imports(&program, &resolved, &source_dir, &self.tsconfig_paths);
             #[cfg(feature = "native")]
@@ -579,6 +575,9 @@ impl PackageCompiler {
             ));
         }
         drop(resolve);
+        if crate::timings::enabled() {
+            crate::timings::record_path("checked", &crate::environment::absolute(path));
+        }
         let mut analysed = analyse::analyse_parsed(
             program,
             ModuleInputs {
@@ -650,6 +649,14 @@ fn collect_diagnostics<'a>(
     }
 }
 
+fn source_directory(path: &Path) -> PathBuf {
+    path.parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .canonicalize()
+        .unwrap_or_else(|_| path.parent().unwrap_or(Path::new(".")).to_path_buf())
+}
+
 /// Read every dependency source for freshness comparison. Missing files
 /// are dropped so `is_fresh` reports them as changed.
 fn read_dep_sources(hashes: &HashMap<PathBuf, u64>) -> HashMap<PathBuf, String> {
@@ -658,6 +665,7 @@ fn read_dep_sources(hashes: &HashMap<PathBuf, u64>) -> HashMap<PathBuf, String> 
         .filter_map(|path| {
             std::fs::read_to_string(path)
                 .ok()
+                .inspect(|_| crate::timings::record_read(path))
                 .map(|s| (path.clone(), s))
         })
         .collect()

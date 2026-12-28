@@ -107,6 +107,7 @@ fn root_outputs(
 // A failed read is a cache miss. Only a complete read under the publication
 // lock can also validate ownership; speculative reads never authorize writes.
 fn read_outputs(root: &Path, paths: &[PathBuf]) -> Option<Files> {
+    let _cache = floe_core::timings::CACHE.start();
     let read = |batch: &[PathBuf]| {
         let mut inspection = publish::Inspection::default();
         batch
@@ -149,6 +150,7 @@ impl Receipt {
     // Always check and lower first: warnings, fresh resolution and all generated
     // source maps remain observable. Only skip TSRS for a closed virtual graph.
     pub fn new(project: &Project, inputs: &[CompiledFile]) -> Option<Self> {
+        let _cache = floe_core::timings::CACHE.start();
         if inputs.is_empty() || inputs.iter().any(|input| input.has_jsx) {
             return None;
         }
@@ -203,6 +205,7 @@ impl Receipt {
             }
             file.hash(&mut key);
             code.hash(&mut key);
+            floe_core::timings::SOURCE_BYTES.add(code.len());
             arena.reset();
             let parsed = Parser::new(&arena, &code, SourceType::ts()).parse();
             if !parsed.errors.is_empty()
@@ -254,6 +257,7 @@ impl Receipt {
     }
 
     pub fn digest(&self, files: &Files) -> [u8; 8] {
+        floe_core::timings::ARTIFACT_BYTES.add_with(|| files.values().map(String::len).sum());
         let mut hash = self.key.clone();
         files.hash(&mut hash);
         hash.finish().to_le_bytes()
@@ -313,6 +317,8 @@ fn hash(value: impl Hash) -> u64 {
 
 impl Standalone {
     pub fn new(project: &Project, files: &[PathBuf]) -> Option<Self> {
+        let _cache = floe_core::timings::CACHE.start();
+        floe_core::timings::CACHE_ATTEMPTS.add(1);
         if files.is_empty() {
             return None;
         }
@@ -368,13 +374,20 @@ impl Standalone {
         if project.emit == Emit::Js && crate::helpers::enabled(project.manifest.as_ref()).ok()? {
             outputs.extend(crate::helpers::NAMES.map(PathBuf::from));
         }
-        let context = Self::context(project, slot, &modules, &directories)?;
+        let Some(context) = Self::context(project, slot, &modules, &directories) else {
+            floe_core::timings::CACHE_CONTEXT_REJECTED.add(1);
+            floe_core::timings::record_path("cache_context_rejected", &project.root);
+            return None;
+        };
+        floe_core::timings::CACHE_ELIGIBLE.add(1);
         // Context eligibility must be established before reading source text.
         // Configured/ambient projects cannot use this cache and their compiler
         // will read the inputs itself. Keep all resolution/context probes above
         // the reads so rejecting reuse does not duplicate that cold-path work.
         for module in &mut modules {
             let source = fs::read_to_string(&module.path).ok()?;
+            floe_core::timings::record_path("read", &module.path);
+            floe_core::timings::SOURCE_BYTES.add(source.len());
             module.hash = hash(&source);
             module.source = Some(source);
         }
@@ -400,6 +413,7 @@ impl Standalone {
         modules: &[Module],
         directories: &BTreeSet<PathBuf>,
     ) -> Option<u64> {
+        let _inventory = floe_core::timings::INVENTORY.start();
         let mut key = DefaultHasher::new();
         slot.hash(&mut key);
         for module in modules {
@@ -436,6 +450,7 @@ impl Standalone {
             let mut candidates = Vec::new();
             for entry in fs::read_dir(dir).ok()? {
                 let entry = entry.ok()?;
+                floe_core::timings::INVENTORY_ENTRIES.add(1);
                 let name = entry.file_name();
                 let kind = entry.file_type().ok()?;
                 if (kind.is_dir() && name.to_str()?.starts_with('.'))
@@ -482,6 +497,7 @@ impl Standalone {
             return;
         }
         let Ok(mut file) = fs::File::open(&self.path) else {
+            floe_core::timings::record_path("cache_stamp_missing", &self.path);
             return;
         };
         let mut bytes = vec![0; 16 + self.modules.len() * 17];
@@ -491,6 +507,8 @@ impl Standalone {
         // Fixed-width metadata cannot supply code, paths or allocation sizes.
         let number = |bytes: &[u8]| u64::from_le_bytes(bytes.try_into().unwrap());
         if number(&bytes[..8]) != self.context {
+            floe_core::timings::CACHE_CONTEXT_REJECTED.add(1);
+            floe_core::timings::record_path("cache_context_changed", &self.path);
             return;
         }
         let mut compatible = true;
@@ -510,10 +528,13 @@ impl Standalone {
                 !module.changed || module.signature.is_some() && module.signature == previous;
         }
         if !compatible {
+            floe_core::timings::CACHE_SIGNATURE_REJECTED.add(1);
+            floe_core::timings::record_path("cache_signature_changed", &self.path);
             return;
         }
         let verified = || {
             let files = read_outputs(&project.output, &self.outputs)?;
+            floe_core::timings::ARTIFACT_BYTES.add_with(|| files.values().map(String::len).sum());
             (hash((&bytes[..8], &bytes[16..], hash(&files))) == number(&bytes[8..16]))
                 .then_some(files)
         };
@@ -535,6 +556,12 @@ impl Standalone {
         } else {
             self.artifacts = verified();
             self.complete = self.artifacts.is_some();
+        }
+        if self.unchanged() {
+            floe_core::timings::CACHE_HITS.add(1);
+        } else if !self.complete {
+            floe_core::timings::CACHE_ARTIFACT_REJECTED.add(1);
+            floe_core::timings::record_path("cache_artifact_rejected", &self.path);
         }
     }
 
@@ -600,6 +627,7 @@ impl Standalone {
     }
 
     pub fn finish(&mut self, inputs: &[CompiledFile], eligible: bool) {
+        let _cache = floe_core::timings::CACHE.start();
         self.complete = eligible && self.valid_inputs(inputs);
         if !self.complete {
             return;
@@ -688,6 +716,12 @@ impl Standalone {
                     })
             });
         self.complete &= closed && inputs.iter().all(|input| input.diagnostics.is_empty());
+        if closed {
+            floe_core::timings::CACHE_HITS.add(1);
+        } else {
+            floe_core::timings::CACHE_PARTIAL_REJECTED.add(1);
+            floe_core::timings::record_path("cache_partial_rejected", &self.path);
+        }
         closed
     }
 
@@ -703,10 +737,13 @@ impl Standalone {
     }
 
     pub fn fingerprint_outputs(&mut self, files: &Files) {
+        let _cache = floe_core::timings::CACHE.start();
+        floe_core::timings::ARTIFACT_BYTES.add_with(|| files.values().map(String::len).sum());
         self.output_hash = hash(files);
     }
 
     pub fn save(self, project: &Project) {
+        let _cache = floe_core::timings::CACHE.start();
         if !self.complete || !self.fresh(project) {
             self.remove();
             return;
@@ -755,7 +792,11 @@ impl Standalone {
                 || fs::File::open(&module.path)
                     .and_then(|mut file| file.read_to_string(&mut source))
                     .is_err()
-                || hash(&source) != module.hash
+                || {
+                    floe_core::timings::record_path("read", &module.path);
+                    floe_core::timings::SOURCE_BYTES.add(source.len());
+                    hash(&source) != module.hash
+                }
             {
                 return false;
             }

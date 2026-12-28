@@ -70,3 +70,49 @@ fn measurements_follow_actual_work_without_polluting_artifacts() {
     );
     assert!(rejected["host"].as_f64().unwrap() > 0.0);
 }
+
+fn build_profile(root: &std::path::Path) -> serde_json::Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_floe"))
+        .current_dir(root)
+        .args(["build", "src", "--emit", "js", "--out-dir", "dist", "--timings=json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8_lossy(&output.stderr).lines()
+        .find_map(|line| serde_json::from_str(line).ok()).unwrap()
+}
+
+#[test]
+fn cache_attribution_distinguishes_standalone_hits_from_configured_builds() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
+    let source = "export fn value(): number { 1 }\n";
+    fs::write(root.join("src/main.fl"), source).unwrap();
+    let first = build_profile(root);
+    assert_eq!(first["counters"]["standalone_hits"], 0);
+    assert!(first["phases_ms"]["native_full_emit"].as_f64().unwrap() > 0.0);
+    assert_eq!(first["counters"]["written_files"], 3);
+    assert_eq!(first["paths"]["ownership_checked"].as_array().unwrap().len(), 3);
+    let hit = build_profile(root);
+    assert_eq!(hit["counters"]["standalone_hits"], 1);
+    assert_eq!(hit["counters"]["source_bytes_hashed"], source.len());
+    assert_eq!(hit["counters"]["written_files"], 0);
+    assert_eq!(hit["paths"]["ownership_checked"].as_array().unwrap().len(), 3);
+    assert!(hit["paths"].get("checked").is_none());
+    assert!(hit["paths"].get("emitted").is_none());
+    assert!(hit["phases_ms"]["cache_inventory"].as_f64().unwrap() > 0.0);
+    fs::write(root.join("floe.jsonc"), r#"{"runtime":"es"}"#).unwrap();
+    let configured = build_profile(root);
+    assert_eq!(configured["counters"]["standalone_context_rejected"], 1);
+    assert_eq!(configured["counters"]["standalone_hits"], 0);
+    assert_eq!(configured["paths"]["checked"].as_array().unwrap().len(), 1);
+    assert_eq!(configured["paths"]["emitted"].as_array().unwrap().len(), 1);
+    let covered: f64 = configured["main_thread_ms"].as_object().unwrap().values()
+        .map(|ms| ms.as_f64().unwrap()).sum();
+    let accounted = covered + configured["unattributed_ms"].as_f64().unwrap();
+    assert!((accounted - configured["total_ms"].as_f64().unwrap()).abs() < 0.000001);
+}
+

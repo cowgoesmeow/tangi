@@ -48,6 +48,12 @@ pub struct ModuleInterface {
 impl ModuleInterface {
     /// Compute the xxh3 fingerprint of the given bytes.
     pub fn fingerprint(bytes: &[u8]) -> u64 {
+        crate::timings::SOURCE_BYTES.add(bytes.len());
+        xxh3_64(bytes)
+    }
+
+    fn payload_fingerprint(bytes: &[u8]) -> u64 {
+        crate::timings::CACHE_PAYLOAD_BYTES.add(bytes.len());
         xxh3_64(bytes)
     }
 }
@@ -71,7 +77,10 @@ impl<'de> Deserialize<'de> for FreshDependencies {
                 while let Some((path, expected)) = map.next_entry::<&'de str, u64>()? {
                     if fresh {
                         fresh = std::fs::read(Path::new(path))
-                            .is_ok_and(|bytes| ModuleInterface::fingerprint(&bytes) == expected);
+                            .is_ok_and(|bytes| {
+                                crate::timings::record_read(Path::new(path));
+                                ModuleInterface::fingerprint(&bytes) == expected
+                            });
                     }
                 }
                 Ok(FreshDependencies(fresh))
@@ -129,6 +138,7 @@ impl CacheStore {
     /// the executable or trusting its timestamps. Partitioning never depends on
     /// the host's CPU count: the same bytes must always have the same identity.
     fn file_fingerprint(path: &Path) -> std::io::Result<u64> {
+        let _identity = crate::timings::COMPILER_ID.start();
         let file = std::fs::File::open(path)?;
         let len = file.metadata()?.len();
         if len < 16 * 1024 * 1024 {
@@ -183,7 +193,10 @@ impl CacheStore {
         loop {
             match reader.read(&mut buf) {
                 Ok(0) => return Ok(hash.digest()),
-                Ok(size) => hash.update(&buf[..size]),
+                Ok(size) => {
+                    hash.update(&buf[..size]);
+                    crate::timings::COMPILER_BYTES.add(size);
+                }
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
                 Err(error) => return Err(error),
             }
@@ -228,6 +241,7 @@ impl CacheStore {
                 file.read_exact(&mut buf[..size])?;
             }
             hash.update(&buf[..size]);
+            crate::timings::COMPILER_BYTES.add(size);
             offset += size as u64;
         }
         Ok(hash.digest())
@@ -235,6 +249,7 @@ impl CacheStore {
 
     /// Content identity shared by the interface and emission caches.
     pub fn project_fingerprint(root: &Path) -> Option<u64> {
+        let _cache = crate::timings::CACHE.start();
         use std::hash::{Hash, Hasher};
         use xxhash_rust::xxh3::Xxh3;
 
@@ -248,6 +263,8 @@ impl CacheStore {
                     Ok(bytes) => {
                         path.hash(&mut hash);
                         bytes.hash(&mut hash);
+                        crate::timings::record_read(&path);
+                        crate::timings::CONTEXT_BYTES.add(bytes.len());
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
                     Err(_) => return None,
@@ -281,7 +298,7 @@ impl CacheStore {
         let bytes = std::fs::read(self.cache_path(relative_source)).ok()?;
         let (header, data) = bytes.split_at_checked(16)?;
         if header[..8] != self.context()?.to_le_bytes()
-            || header[8..] != ModuleInterface::fingerprint(data).to_le_bytes()
+            || header[8..] != ModuleInterface::payload_fingerprint(data).to_le_bytes()
         {
             return None;
         }
@@ -338,7 +355,7 @@ impl CacheStore {
         bytes.extend([0; 8]);
         bincode::serde::encode_into_std_write(interface, &mut bytes, bincode::config::standard())
             .map_err(|e| std::io::Error::other(format!("bincode encode: {e}")))?;
-        let checksum = ModuleInterface::fingerprint(&bytes[16..]);
+        let checksum = ModuleInterface::payload_fingerprint(&bytes[16..]);
         bytes[8..16].copy_from_slice(&checksum.to_le_bytes());
         std::fs::write(&path, bytes)
     }
