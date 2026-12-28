@@ -31,7 +31,7 @@ exit 91`);
     executable(join(bin, "bun"), `
 if [ "$1" = '-p' ]; then printf '%s\\n' "$FIXTURE_VERSION"; exit 0; fi
 if [ "$1 $2" = 'run verify:vsix' ]; then
-  [ -z "$FLOE_SMOKE_TASKS_ONLY" ] || exit 78
+  [ -z "${FLOE_SMOKE_TASKS_ONLY:-}" ] || exit 78
   printf '%s\\n%s\\n%s\\n' "$PWD" "$VSIX" "$FLOE" > "$FIXTURE_RESULT"
   exit 37
 fi
