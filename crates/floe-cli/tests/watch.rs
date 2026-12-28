@@ -508,7 +508,7 @@ fn js_watch_keeps_the_last_graph_then_replaces_maps_and_prunes() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     fs::create_dir(root.join("src")).unwrap();
-    fs::write(root.join("package.json"), "{}").unwrap();
+    fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
     let main = root.join("src/main.fl");
     let other = root.join("src/other.fl");
     fs::write(&main, "export fn run(): number { 1 }\n").unwrap();
@@ -525,6 +525,14 @@ fn js_watch_keeps_the_last_graph_then_replaces_maps_and_prunes() {
     let snapshot = || names.map(|name| fs::read(root.join("dist").join(name)).ok());
     let before = snapshot();
     assert!(before.iter().all(Option::is_some));
+    let unchanged = || {
+        names.into_iter().chain([".floe-manifest.json"]).map(|name| {
+            let path = root.join("dist").join(name);
+            (fs::read(&path).unwrap(), fs::metadata(path).unwrap().modified().unwrap())
+        }).collect::<Vec<_>>()
+    };
+    let last_good = unchanged();
+    assert_eq!(run_javascript(root, "./dist/main.js"), "1");
     fs::write(&main, "export fn run(): number { \"no\" }\n").unwrap();
     watch.until("watch build failed");
     watch.same_diagnostics(
@@ -534,6 +542,8 @@ fn js_watch_keeps_the_last_graph_then_replaces_maps_and_prunes() {
     fs::remove_file(other).unwrap();
     watch.until("watch build failed");
     assert_eq!(snapshot(), before);
+    assert_eq!(unchanged(), last_good);
+    assert_eq!(run_javascript(root, "./dist/main.js"), "1");
     fs::write(&main, "\nexport fn run(): string { \"updated\" }\n").unwrap();
     watch.rebuilt();
     let after = snapshot();
@@ -541,6 +551,7 @@ fn js_watch_keeps_the_last_graph_then_replaces_maps_and_prunes() {
         assert_ne!(before[i], after[i]);
         assert!(after[i + 3].is_none());
     }
+    assert_eq!(run_javascript(root, "./dist/main.js"), "updated");
     let clean = Command::new(env!("CARGO_BIN_EXE_floe"))
         .current_dir(root)
         .args(["build", "src", "--emit", "js", "--out-dir", "clean"])
