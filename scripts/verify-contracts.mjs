@@ -14,20 +14,58 @@ const cached = mkdtempSync(join(tmpdir(), 'floe-standalone-'));
 const write = (file, data) => writeFileSync(join(root, file), data);
 const read = file => readFileSync(join(root, file), 'utf8');
 const run = (binary, ...args) => execFileSync(binary, args, { cwd: root, stdio: 'inherit' });
-// Check every shared declaration both ways, including the precise 0.32
-// correction. Never silently omit isNone from the API check.
+// Normalize only the reviewed Option signatures, in both directions.
+// Everything else (including unrelated exports in ./helpers) stays checked.
 function sharedBaselines() {
   const original = JSON.parse(read('original.json'));
   const candidate = JSON.parse(read('candidate.json'));
-  const before = 'export declare function isNone<T>(value: T): value is Extract<T, null | undefined>;';
-  const after = 'export declare function isNone<T>(value: T): value is T & (null | undefined);';
   const oldFile = original.entries['./helpers'];
   const newFile = candidate.entries['./helpers'];
-  if (original.files[oldFile].includes(before)) {
-    assert.ok(candidate.files[newFile].includes(after), 'unexpected isNone declaration');
+  const changes = [
+    [
+      'export declare function isSome<T>(value: T): value is NonNullable<T>;',
+      'export declare function isSome<T>(value: T): value is T & ({} | null);',
+    ],
+    [
+      'export declare function isNone<T>(value: T): value is Extract<T, null | undefined>;',
+      'export declare function isNone<T>(value: T): value is T & (null | undefined);',
+      'export declare function isNone<T>(value: T): value is T & undefined;',
+    ],
+    [
+      'export declare function matchOption<T, A, B>(value: T, handlers: {\n    Some: (value: NonNullable<T>) => A;\n    None: () => B;\n}): A | B;',
+      'export declare function matchOption<T, A, B>(value: T, handlers: {\n    Some: (value: T & ({} | null)) => A;\n    None: () => B;\n}): A | B;',
+    ],
+    [
+      'export declare function unwrapOr<T, F>(value: T, fallback: F): NonNullable<T> | F;',
+      'export declare function unwrapOr<T, F>(value: T, fallback: F): (T & ({} | null)) | F;',
+    ],
+    [
+      'export declare function toNullable<T>(value: T): NonNullable<T> | null;',
+      'export declare function toNullable<T>(value: T): (T & ({} | null)) | null;',
+    ],
+  ];
+  for (const signatures of changes) {
+    const before = signatures.find(signature => original.files[oldFile].includes(signature));
+    const after = signatures.find(signature => candidate.files[newFile].includes(signature));
+    if (!before || before === after) continue;
+    assert.ok(after, `unexpected replacement for ${before}`);
+    assert.ok(signatures.indexOf(after) > signatures.indexOf(before), 'unexpected helper API rollback during upgrade');
+    assert.equal(original.files[oldFile].split(before).length, 2, 'duplicate original helper declaration');
+    assert.equal(candidate.files[newFile].split(after).length, 2, 'duplicate candidate helper declaration');
     original.files[oldFile] = original.files[oldFile].replace(before, after);
     candidate.files[newFile] = candidate.files[newFile].replace(after, before);
-    console.log('Expected API change: isNone narrows unknown to null | undefined instead of never');
+    console.log(`Expected API change: ${before} -> ${after}`);
+  }
+  const before = 'export declare function label(name: string | null | undefined): string;';
+  const after = 'export declare function label(name: string | undefined): string;';
+  const originalIndex = original.entries['.'];
+  const candidateIndex = candidate.entries['.'];
+  if (original.files[originalIndex].includes(before) && !candidate.files[candidateIndex].includes(before)) {
+    assert.equal(original.files[originalIndex].split(before).length, 2);
+    assert.equal(candidate.files[candidateIndex].split(after).length, 2);
+    original.files[originalIndex] = original.files[originalIndex].replace(before, after);
+    candidate.files[candidateIndex] = candidate.files[candidateIndex].replace(after, before);
+    console.log(`Expected API change: ${before} -> ${after}`);
   }
   write('upgrade.json', JSON.stringify(original));
   const helpers = snapshot => ts.createSourceFile('helpers.d.ts',
@@ -98,6 +136,40 @@ export fn count(pair: (string, number)): number { pair[1] }
   }
   cpSync('tests/compatibility/0.13/consumer.mts', join(root, 'legacy.mts'));
   cpSync('tests/compatibility/0.27/consumer.mts', join(root, 'consumer.mts'));
+  write('modern.mts', `
+import './consumer.mjs';
+import { isSome, isNone, matchOption, unwrapOr, toNullable } from '@example/readings/helpers';
+function present(value: unknown): {} | null {
+  if (isSome(value)) return value;
+  const absent: undefined = isNone(value) ? value : undefined;
+  return toNullable(absent);
+}
+function describe(value: string | null | undefined): string {
+  if (isNone(value)) {
+    const absent: undefined = value;
+    return 'None';
+  }
+  // @ts-expect-error a present null must not be narrowed away
+  const text: string = value;
+  return value === null ? 'null' : value;
+}
+const payload: string | null | undefined = JSON.parse('null');
+// @ts-expect-error fallback preserves a present null
+const lostNull: string | number = unwrapOr(payload, 3);
+const matched: string | null = matchOption(payload, { Some: value => value, None: () => 'missing' });
+if (matched !== null || unwrapOr(payload, 3) !== null || describe(payload) !== 'null'
+    || present(null) !== null || present(undefined) !== null) throw Error('nullable payload lost');
+for (const value of [null, false, 0, '', NaN]) {
+  if (!isSome(value) || isNone(value) || !Object.is(unwrapOr(value, 'fallback'), value)
+      || !Object.is(matchOption(value, { Some: value => value, None: () => 'missing' }), value)) {
+    throw Error('present Option payload lost');
+  }
+}
+if (!isNone(undefined) || isSome(undefined) || unwrapOr(undefined, 3) !== 3
+    || matchOption(undefined, { Some: () => 'wrong', None: () => 'absent' }) !== 'absent') {
+  throw Error('undefined absence lost');
+}
+`);
   write('package.json', JSON.stringify({
     name: '@example/readings', type: 'module', floe: { source: 'lib', emit: 'js', outDir: 'output' },
     exports: { '.': { types: './output/index.d.ts', import: './output/index.js' } },
@@ -115,7 +187,8 @@ export fn count(pair: (string, number)): number { pair[1] }
     const version = execFileSync(compiler, ['--version'], { encoding: 'utf8' });
     const [major, minor] = version.slice('floe '.length).split('.').map(Number);
     const legacy = major === 0 && minor < 22;
-    const client = major === 0 && minor < 27 ? 'legacy' : 'consumer';
+    const client = major === 0 && minor < 27 ? 'legacy'
+      : major === 0 && minor < 35 ? 'consumer' : 'modern';
     cpSync('tests/compatibility/0.12/src', join(root, 'lib'), { recursive: true });
     if (!legacy) run(compiler, 'check', 'lib', '--fix');
     const sample = read('lib/sample.fl');

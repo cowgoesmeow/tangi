@@ -19,9 +19,9 @@ typealias Public = Pick<Customer, OneOf<"id", "name">>
 export typealias Selected<K> = Pick<Customer, Extract<K, "name">>
 export fn display(customer: Public): string { customer.name }
 export fn update(customer: Editable<Customer>): Option<string> { customer.name }
-export fn nickname(customer: Required<Customer>): Option<string> { customer.nickname }
-export fn note(customer: Partial<Customer>): Settable<string> { customer.note }
-export fn partialNickname(customer: Partial<Customer>): Option<string> { customer.nickname }
+export fn nickname(customer: Required<Customer>): string | null { customer.nickname }
+export fn note(customer: Partial<Customer>): Option<string | null> { customer.note }
+export fn partialNickname(customer: Partial<Customer>): Option<string | null> { customer.nickname }
 "#;
     fs::write(root.join("main.fl"), source).unwrap();
     let compiled = PackageCompiler::new(root.to_owned())
@@ -38,13 +38,21 @@ const selected: Selected<'name' | 'id'> = { name: 'Ada' };
 // @ts-expect-error Extract excludes id from the selected keys.
 const extra: Selected<'name' | 'id'> = { name: 'Ada', id: 1 };
 const label: string = display({ id: 1, name: 'Ada' });
-const patch: string | null | undefined = update({});
-const absent: string | null | undefined = nickname({ id: 1, name: 'Ada', nickname: null, note: null });
+const patch: string | undefined = update({});
+const absent: string | null = nickname({ id: 1, name: 'Ada', nickname: null, note: null });
+// @ts-expect-error a required nullable field is not an optional string.
+const missingNull: string | undefined = nickname({ id: 1, name: 'Ada', nickname: null, note: null });
+// @ts-expect-error a required nullable field cannot be omitted.
+nickname({ id: 1, name: 'Ada', note: null });
 const omittedNote: string | null | undefined = note({});
 const clearNote: string | null | undefined = note({ note: null });
 const presentNote: string | null | undefined = note({ note: 'hello' });
 const omittedNickname: string | null | undefined = partialNickname({});
 const nullNickname: string | null | undefined = partialNickname({ nickname: null });
+// @ts-expect-error reading an optional nullable field preserves present null.
+const droppedNull: string | undefined = note({});
+// @ts-expect-error reading an optional nullable field preserves absence.
+const droppedAbsence: string | null = partialNickname({});
 // @ts-expect-error Pick must retain the selected property's type.
 display({ id: 1, name: 42 });
 // @ts-expect-error Omit must remove the identifier from patch inputs.

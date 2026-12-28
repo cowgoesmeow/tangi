@@ -12,6 +12,27 @@ A binding without a type annotation takes its type from its initializer. The las
 
 For an imported TypeScript property `enabled?: boolean | undefined`, the Floe field is `Option<boolean>`. Reading `false` gives `Some(false)`; reading an omitted or `undefined` property gives `None`. When passing this field back to an optional parameter object, `None` omits the key.
 
+Null is a present singleton value. A required TypeScript `T | null` remains
+`T | null`; `T | null | undefined` reads as `Option<T | null>`, including in
+promises, callbacks and collections. `Some(null)` erases to null and differs
+from `None`, which erases to undefined. Option operations test undefined only,
+not truthiness or nullishness. `false`, zero, NaN and empty text remain present.
+Use `Option.fromNullable` to collapse null deliberately and `Option.toNullable`
+to adapt absence to a null-only destination.
+
+A required key remains required even if its value is undefined. Reading a
+container does not prove membership; use membership when a stored undefined
+and a missing entry are ambiguous. Explicit `Settable` represents patch intent,
+not a nullable read. Undefined-capable `Some` payloads and null- or
+undefined-capable `Value` payloads are rejected because erasure loses their states.
+
+Presence checks and optimizations must preserve evaluation order. Nullish
+coalescing or optional chaining is suitable only when null is excluded and
+effects are preserved. `Option.unwrapOr` evaluates its fallback eagerly; use
+`unwrapOrElse` for a deferred fallback. A computed operand is evaluated once,
+without moving a read across a guard, callback, suspension, default, getter or
+exception boundary.
+
 ```floe
 export type Reading = Missing | Measured(number)
 

@@ -3,11 +3,11 @@ source: crates/floe-core/tests/snapshot_codegen.rs
 expression: output
 ---
 function processPayment(amount: number): number {
-  return (() => { throw new Error("not implemented"); })();
+  throw new Error("not implemented");
 }
 
 function describe(n: number): string {
-  return (n === 1 ? "one" : (n === 2 ? "two" : (() => { throw new Error("unreachable"); })()));
+  switch (n) { case 1: return "one"; case 2: return "two"; default: throw new Error("unreachable"); } 
 }
 
 const placeholder = (() => { throw new Error("not implemented"); })();

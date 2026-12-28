@@ -23,7 +23,7 @@ export fn classify(x: Option<Row>): number {
     success(build_file(dir.path(), "main.fl"));
     let values = run_checked(dir.path(), r#"
 import { classify } from './main';
-console.log(classify({ data: [true, 4] }), classify({ data: [false, 4] }), classify(null));
+console.log(classify({ data: [true, 4] }), classify({ data: [false, 4] }), classify(undefined));
 "#);
     assert_eq!(values.trim(), "5 4 0");
 }
@@ -58,7 +58,7 @@ export fn tupled(x: (Row, boolean)): number {
 import { direct, wrapped, tupled } from './main';
 const full = { bag: { __tag: 'Some' as const, value: 4 } };
 const empty = { bag: { __tag: 'Missing' as const } };
-console.log(direct(full), direct(empty), wrapped(full), wrapped(empty), wrapped(null), tupled([full, true]), tupled([empty, false]));
+console.log(direct(full), direct(empty), wrapped(full), wrapped(empty), wrapped(undefined), tupled([full, true]), tupled([empty, false]));
 "#);
     assert_eq!(values.trim(), "5 0 6 0 -1 7 0");
 }

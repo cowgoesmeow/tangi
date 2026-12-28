@@ -9,11 +9,9 @@ pub struct ObjectField {
 }
 
 impl ObjectField {
-    /// A nullable field can distinguish Clear from absence when its key is
-    /// optional or its required value explicitly admits undefined.
+    /// Optional nullable writes distinguish Clear from omission.
     pub(crate) fn preserves_clear(&self) -> bool {
-        matches!(&self.ty, TsType::Union(parts) if parts.contains(&TsType::Null)
-            && (self.optional || parts.contains(&TsType::Undefined)))
+        self.optional && matches!(&self.ty, TsType::Union(parts) if parts.contains(&TsType::Null))
     }
 }
 
@@ -52,6 +50,8 @@ pub enum TsType {
     Unknown,
     /// Named type reference: `Element`, `HTMLDivElement`
     Named(String),
+    /// A Floe declaration whose nominal identity survived native inference.
+    FloeNamed(String),
     /// Check the fields of a closed intersection, but pass the SDK value
     /// through unchanged. Its members may refer to private declarations.
     NamedIntersection {
@@ -109,7 +109,7 @@ pub fn ts_type_to_string(ty: &TsType) -> String {
         TsType::Undefined => "undefined".to_string(),
         TsType::Any => "any".to_string(),
         TsType::Unknown => "unknown".to_string(),
-        TsType::Named(n) | TsType::NamedIntersection { name: n, .. } => n.clone(),
+        TsType::Named(n) | TsType::FloeNamed(n) | TsType::NamedIntersection { name: n, .. } => n.clone(),
         TsType::Generic { name, args } => {
             let args_str: Vec<String> = args.iter().map(ts_type_to_string).collect();
             format!("{}<{}>", name, args_str.join(", "))

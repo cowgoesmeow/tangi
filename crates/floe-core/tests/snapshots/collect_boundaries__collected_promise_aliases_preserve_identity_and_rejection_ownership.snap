@@ -3,7 +3,7 @@ source: crates/floe-core/tests/collect_boundaries.rs
 expression: emitted.code
 ---
 export function nested(next: () => { ok: true; value: string } | { ok: false; error: string }, work: (_p0: string) => Promise<number>, save: (_p0: Promise<number>, _p1: Promise<number>) => void, extra: () => { ok: true; value: number } | { ok: false; error: string }) {
-  return (() => {
+  {
     const $errors: Array<any> = [];
     const inner = (() => {
       const $projection2 = Object.assign(new Error("Unavailable collected value"), { active: true }); const $projection3 = <T,>(ready: boolean, value: () => T): T => { if (!ready) throw $projection2; return value(); };
@@ -25,5 +25,5 @@ export function nested(next: () => { ok: true; value: string } | { ok: false; er
     const $projection11 = extra(); if (!$projection11.ok) $errors.push($projection11.error);
     if ($errors.length) return { ok: false as const, error: $errors };
     return { ok: true as const, value: $projection11.ok ? $projection11.value : undefined as never };
-  })();
+  }
 }

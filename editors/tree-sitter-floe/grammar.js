@@ -28,8 +28,10 @@ module.exports = grammar({
     [$.primary_expression, $.literal_pattern],
     [$.primary_expression, $.binding_pattern],
     [$.self, $.keyword_property],
+    [$.null, $.keyword_property],
     [$.keyword_property, $.return_statement],
     [$.function_type_param, $.tuple_type],
+    [$.function_type_param, $.grouped_type],
     [$.expression_statement, $.binary_expression],
     [$.expression_statement, $.call_expression],
     [$.expression_statement, $.tagged_template_expression],
@@ -359,14 +361,23 @@ module.exports = grammar({
         $.unit_type,
         $.array_type,
         $.tuple_type,
+        $.grouped_type,
         $.record_type,
+        $.nullable_type,
+        $.intersection_type,
       ),
+
+    nullable_type: ($) => prec.left(1, seq($._type_expression, "|", "null")),
+
+    intersection_type: ($) => prec.left(2, seq($._type_expression, "&", $._type_expression)),
+
+    grouped_type: ($) => seq("(", $._type_expression, ")"),
 
     qualified_type: ($) =>
       seq($.type_identifier, ".", $.type_identifier),
 
     primitive_type: ($) =>
-      choice("number", "string", "boolean", "unknown"),
+      choice("number", "string", "boolean", "unknown", "null"),
 
     type_identifier: ($) => /[A-Z][a-zA-Z0-9]*/,
 
@@ -507,6 +518,7 @@ module.exports = grammar({
         $.string,
         $.template_literal,
         $.boolean,
+        $.null,
         $.array_literal,
         $.object_literal,
         $.tuple_expression,
@@ -552,6 +564,8 @@ module.exports = grammar({
       seq("${", $._expression, "}"),
 
     boolean: ($) => choice("true", "false"),
+
+    null: ($) => "null",
 
     array_literal: ($) => seq("[", commaSep($._expression), optional(","), "]"),
 
@@ -708,7 +722,7 @@ module.exports = grammar({
       ),
 
     literal_pattern: ($) =>
-      choice($.number, $.string, $.boolean),
+      choice($.number, $.string, $.boolean, $.null),
 
     binding_pattern: ($) => $.identifier,
 

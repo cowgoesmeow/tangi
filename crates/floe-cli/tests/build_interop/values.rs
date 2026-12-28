@@ -2,14 +2,14 @@ use super::{compile, expect_ts_errors, fixture, rejected, run_checked, typecheck
 use std::fs;
 
 #[test]
-fn option_preserves_falsy_values_and_maps_nullish_to_absence() {
+fn option_preserves_falsy_values_and_distinguishes_null_from_absence() {
     let dir = fixture(&[(
         "main.fl",
         r#"
 export fn absent(): Option<number> { None }
 export fn present(): Option<number> { Some(0) }
-export fn classify(x: Option<number>): number {
-    match x { Some(n) -> n, None -> -1 }
+export fn classify(x: Option<number | null>): number {
+    match x { Some(null) -> -2, Some(n) -> n, None -> -1 }
 }
 "#,
     )]);
@@ -24,7 +24,7 @@ console.log(JSON.stringify([
 ]));
 "#,
     );
-    assert_eq!(result.trim(), "[true,true,-1,-1,0,7]");
+    assert_eq!(result.trim(), "[true,true,-1,-2,0,7]");
 }
 
 #[test]

@@ -1,8 +1,8 @@
-export typealias Offer = { available: boolean, price: Option<number> }
+export typealias Offer = { available: boolean, price: number | null }
 
 export fn firstPrice(offers: Array<Offer>): Option<number> {
     offers |> Array.findMap((offer) => {
-        match offer.price {
+        match offer.price |> Option.fromNullable {
             Some(price) when offer.available && price >= 0 -> Some(price),
             _ -> None,
         }

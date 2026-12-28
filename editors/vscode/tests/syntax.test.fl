@@ -95,3 +95,9 @@ fn counter() {
     const callback = increment
     callback(count)
 }
+
+const empty = null
+//            ^^^^ constant.language.null.floe
+
+const nullable: string | null = null
+//                      ^^^^ constant.language.null.floe

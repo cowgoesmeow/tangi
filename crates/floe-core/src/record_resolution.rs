@@ -494,6 +494,7 @@ fn resolve_fields<T: Clone + PartialEq>(
                 crate::parser::ast::ExprKind::Number(_)
                     | crate::parser::ast::ExprKind::String(_)
                     | crate::parser::ast::ExprKind::Bool(_)
+                    | crate::parser::ast::ExprKind::Null
                     | crate::parser::ast::ExprKind::Unit
                     | crate::parser::ast::ExprKind::Unchanged
             );

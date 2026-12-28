@@ -11,6 +11,7 @@ use crate::type_layout::{ERROR_FIELD, OK_FIELD, TAG_FIELD, VALUE_FIELD};
 use super::super::{
     DEEP_EQUAL_FN, GlobalName, binop_str, checker_agrees, escape_string, unaryop_str,
 };
+use super::control_flow::Destination;
 use super::generator::{
     CaptureContext, CollectReadRestore, CollectScope, THROW_NOT_IMPLEMENTED,
     THROW_UNREACHABLE, TypeScriptGenerator,
@@ -30,6 +31,12 @@ impl<'a> TypeScriptGenerator<'a> {
         match op {
             BinOp::Eq | BinOp::NotEq => {
                 use crate::checker::Type;
+                if matches!(left.ty.as_ref(), Type::Null) || matches!(right.ty.as_ref(), Type::Null) {
+                    return pretty::concat([
+                        pretty::str("(("), a, pretty::str(format!(") {} (", binop_str(op))),
+                        b, pretty::str("))"),
+                    ]);
+                }
                 let primitive = match (left.ty.as_ref(), right.ty.as_ref()) {
                     (Type::Number, Type::Number) => Some("number"),
                     (Type::String, Type::String) => Some("string"),
@@ -44,12 +51,7 @@ impl<'a> TypeScriptGenerator<'a> {
                         b, pretty::str("))"),
                     ]);
                 }
-                let ty = if right.ty.is_option() {
-                    &right.ty
-                } else {
-                    &left.ty
-                };
-                self.equality(op, a, b, ty)
+                self.equality(op, a, b)
             }
             _ => pretty::concat([a, pretty::str(format!(" {} ", binop_str(op))), b]),
         }
@@ -203,6 +205,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 }
                 docs.push(pretty::str(" => "));
                 if matches!(body.kind, ExprKind::Block(_))
+                    || super::control_flow::needs_statements(body)
                     || crate::lowering::returns::needs_plan(body)
                 {
                     docs.push(self.emit_block_expr_with_return(body));
@@ -243,9 +246,8 @@ impl<'a> TypeScriptGenerator<'a> {
                     // Lowering can introduce a ternary even for calls and pipes.
                     // Group the test before appending the outer conditional.
                     docs.extend([
-                        pretty::str("("),
-                        self.emit_expr(&branch.condition),
-                        pretty::str(") ? "),
+                        self.emit_to(&branch.condition, Destination::Condition),
+                        pretty::str(" ? "),
                     ]);
                     docs.push(self.emit_if_body(&branch.body));
                     docs.push(pretty::str(" : "));
@@ -264,7 +266,7 @@ impl<'a> TypeScriptGenerator<'a> {
             } => self.emit_mock(type_arg, overrides, &mut 0),
 
             ExprKind::Value(inner) => self.emit_expr(inner),
-            ExprKind::Clear => pretty::str("null"),
+            ExprKind::Clear | ExprKind::Null => pretty::str("null"),
             ExprKind::Unchanged | ExprKind::Unit => pretty::str("undefined"),
             ExprKind::Todo => pretty::str(THROW_NOT_IMPLEMENTED),
             ExprKind::Unreachable => pretty::str(THROW_UNREACHABLE),
@@ -274,7 +276,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 self.emit_jsx(element)
             }
 
-            ExprKind::Collect(items) => self.emit_collect_block(items),
+            ExprKind::Collect(items) => self.emit_collect_block(items, false),
             ExprKind::Block(items) => self.emit_block_items(items),
 
             ExprKind::Grouped(inner) => {
@@ -339,9 +341,7 @@ impl<'a> TypeScriptGenerator<'a> {
                     if i > 0 {
                         docs.push(pretty::str(", "));
                     }
-                    docs.push(pretty::str(key));
-                    docs.push(pretty::str(": "));
-                    docs.push(self.emit_expr(value));
+                    docs.push(self.emit_property(key, value));
                 }
                 docs.push(pretty::str(" }"));
                 pretty::concat(docs)
@@ -362,7 +362,7 @@ impl<'a> TypeScriptGenerator<'a> {
                         BinOp::Eq | BinOp::NotEq => {
                             let left = pretty::str(format!("{parameter}.{field}"));
                             let right = self.emit_expr(rhs);
-                            self.equality(*op, left, right, &rhs.ty)
+                            self.equality(*op, left, right)
                         }
                         _ => pretty::concat([
                             pretty::str(format!("{parameter}.{field}")),
@@ -795,6 +795,22 @@ impl<'a> TypeScriptGenerator<'a> {
         ))
     }
 
+    fn emit_property(&mut self, key: &str, value: &TypedExpr) -> Document {
+        // A constructor, collected read or renamed projection may look like an
+        // identifier in Floe but emit a different expression in TypeScript.
+        if matches!(&value.kind, ExprKind::Identifier(name) if name == key)
+            && !self.ctx.resolution.constructors.contains_key(&value.id)
+            && !self.ctx.resolution.dispatch.contains_key(&value.id)
+            && !self.projection_aliases.contains_key(key)
+            && self.collect_reads.is_empty()
+        {
+            return self.emit_expr(value);
+        }
+        pretty::concat([
+            pretty::str(property_key(key)), pretty::str(": "), self.emit_expr(value),
+        ])
+    }
+
     fn emit_construct_fields(&mut self, args: &[TypedArg], field_names: &[String]) -> Document {
         let mut docs = Vec::new();
         for (i, arg) in args.iter().enumerate() {
@@ -803,16 +819,14 @@ impl<'a> TypeScriptGenerator<'a> {
             }
             match arg {
                 Arg::Named { label, value } => {
-                    docs.push(pretty::str(label));
-                    docs.push(pretty::str(": "));
-                    docs.push(self.emit_expr(value));
+                    docs.push(self.emit_property(label, value));
                 }
                 Arg::Positional(expr) => {
                     if let Some(name) = field_names.get(i) {
-                        docs.push(pretty::str(name));
-                        docs.push(pretty::str(": "));
+                        docs.push(self.emit_property(name, expr));
+                    } else {
+                        docs.push(self.emit_expr(expr));
                     }
-                    docs.push(self.emit_expr(expr));
                 }
             }
         }
@@ -847,13 +861,11 @@ impl<'a> TypeScriptGenerator<'a> {
                     docs.push(pretty::str(format!("...({name} = ")));
                     docs.push(self.emit_expr(value));
                     docs.push(pretty::str(format!(
-                        ", {name} === undefined ? undefined : {{ {label}: {name} }})"
+                        ", {name} === undefined ? undefined : {{ {}: {name} }})", property_key(label)
                     )));
                 }
                 Arg::Named { label, value } => {
-                    docs.push(pretty::str(label));
-                    docs.push(pretty::str(": "));
-                    docs.push(self.emit_expr(value));
+                    docs.push(self.emit_property(label, value));
                 }
                 Arg::Positional(expr) => {
                     docs.push(self.emit_expr(expr));
@@ -892,41 +904,12 @@ impl<'a> TypeScriptGenerator<'a> {
     fn emit_function_body(&mut self, expr: &TypedExpr, returns: bool) -> Document {
         let (declarations, contents) = self.in_projection_scope(|this| {
             if returns && let Some(plan) = this.ctx.lowering.returns.plan(expr) {
-                let statements = this.emit_return_plan(&plan);
-                let value = this.emit_expr(&plan.value);
-                return pretty::concat([
-                    pretty::line(),
-                    statements,
-                    pretty::line(),
-                    pretty::str("return "),
-                    value,
-                    pretty::str(";"),
-                ]);
+                return pretty::concat([pretty::line(), this.emit_return_tail_plan(&plan)]);
             }
+            let dest = if returns { Destination::Return } else { Destination::Discard };
             match &expr.kind {
-                ExprKind::Block(items) => {
-                    let mut inner = Vec::new();
-                    for (i, item) in items.iter().enumerate() {
-                        inner.push(pretty::line());
-                        if returns
-                            && i + 1 == items.len()
-                            && let ItemKind::Expr(value) = &item.kind
-                        {
-                            inner.push(pretty::str("return "));
-                            inner.push(this.emit_expr(value));
-                            inner.push(pretty::str(";"));
-                        } else {
-                            inner.push(this.emit_item(item));
-                        }
-                    }
-                    pretty::concat(inner)
-                }
-                _ => pretty::concat([
-                    pretty::line(),
-                    pretty::str(if returns { "return " } else { "" }),
-                    this.emit_expr(expr),
-                    pretty::str(";"),
-                ]),
+                ExprKind::Block(items) => this.emit_items_to(items, dest),
+                _ => pretty::concat([pretty::line(), this.emit_to(expr, dest)]),
             }
         });
         Self::function_block(declarations, contents)
@@ -994,8 +977,9 @@ impl<'a> TypeScriptGenerator<'a> {
         reads
     }
 
-    fn emit_collect_block(&mut self, items: &[TypedItem]) -> Document {
-        let has_await = collect_block_is_async(items);
+    pub(super) fn emit_collect_block(&mut self, items: &[TypedItem], tail_return: bool) -> Document {
+        let has_await = !tail_return && collect_block_is_async(items);
+        let errors = if self.reserved_capture_names.contains("$errors") { self.fresh_capture_name() } else { "$errors".to_owned() };
         let skip = self.fresh_capture_name();
         let reader = self.fresh_capture_name();
         let mut uses_reader = false;
@@ -1009,7 +993,7 @@ impl<'a> TypeScriptGenerator<'a> {
         let mut readiness = HashMap::new();
         let mut inner = vec![
             pretty::line(),
-            pretty::str("const $errors: Array<any> = [];"),
+            pretty::str(format!("const {errors}: Array<any> = [];")),
         ];
         let mut result = pretty::str("undefined");
         for item in items {
@@ -1036,7 +1020,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 && !crate::lowering::returns::has_unwrap(expr)
             {
                 inner.push(pretty::str(
-                    "if ($errors.length) return { ok: false as const, error: $errors };",
+                    format!("if ({errors}.length) return {{ ok: false as const, error: {errors} }};"),
                 ));
                 inner.push(pretty::line());
             }
@@ -1057,7 +1041,7 @@ impl<'a> TypeScriptGenerator<'a> {
             let (value, temp, ready) = self.emit_collect_value(expr, collected, dependent, &skip);
             inner.push(value);
             inner.push(pretty::str(if fallible {
-                format!("; if (!{temp}.ok) $errors.push({temp}.error);")
+                format!("; if (!{temp}.ok) {errors}.push({temp}.error);")
             } else {
                 ";".to_owned()
             }));
@@ -1087,6 +1071,8 @@ impl<'a> TypeScriptGenerator<'a> {
             inner,
             result,
             has_await,
+            tail_return,
+            &errors,
             uses_reader.then_some((&skip, &reader)),
         )
     }
@@ -1360,7 +1346,7 @@ let skips = self.collect_recovery_scopes(reads);
             return None;
         }
         if let ExprKind::Unwrap(inner) = &expr.kind
-            && !crate::lowering::returns::has_unwrap(inner)
+            && !crate::lowering::returns::needs_plan(inner)
         {
             return Some(self.emit_expr(inner));
         }
@@ -1415,15 +1401,22 @@ fn record_collect_binding<'a>(
     }
 }
 
+// A colon-form __proto__ would set the prototype, not an own data field.
+pub(super) fn property_key(name: &str) -> &str {
+    if name == "__proto__" { r#"["__proto__"]"# } else { name }
+}
+
 fn finish_collect_block(
     mut inner: Vec<Document>,
     result: Document,
     has_await: bool,
+    tail_return: bool,
+    errors: &str,
     reader: Option<(&str, &str)>,
 ) -> Document {
     inner.extend([
         pretty::line(),
-        pretty::str("if ($errors.length) return { ok: false as const, error: $errors };"),
+        pretty::str(format!("if ({errors}.length) return {{ ok: false as const, error: {errors} }};")),
         pretty::line(),
         pretty::str("return { ok: true as const, value: "),
         result,
@@ -1446,10 +1439,10 @@ fn finish_collect_block(
         inner
     };
     pretty::concat([
-        pretty::str(if has_await { "(await (async () => {" } else { "(() => {" }),
+        pretty::str(if tail_return { "{" } else if has_await { "(await (async () => {" } else { "(() => {" }),
         pretty::nest(2, inner),
         pretty::line(),
-        pretty::str(if has_await { "})())" } else { "})()" }),
+        pretty::str(if tail_return { "}" } else if has_await { "})())" } else { "})()" }),
     ])
 }
 

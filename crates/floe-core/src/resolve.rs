@@ -1146,6 +1146,7 @@ fn may_return_literal(expr: &crate::parser::ast::Expr, branch: bool) -> bool {
         ExprKind::String(_) => branch,
         ExprKind::Number(_)
         | ExprKind::Bool(_)
+        | ExprKind::Null
         | ExprKind::Binary { .. }
         | ExprKind::TemplateLiteral(_) => false,
         ExprKind::Block(items) => items.last().is_some_and(

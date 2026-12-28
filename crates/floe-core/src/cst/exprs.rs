@@ -208,6 +208,7 @@ impl<'src> CstParser<'src> {
                 | TokenKind::String(_)
                 | TokenKind::TemplateLiteral(_)
                 | TokenKind::Bool(_)
+                | TokenKind::Null
                 | TokenKind::Underscore
                 | TokenKind::Clear
                 | TokenKind::Unchanged
@@ -851,7 +852,7 @@ impl<'src> CstParser<'src> {
         self.builder.start_node(SyntaxKind::PATTERN.into());
 
         match self.current_kind() {
-            Some(TokenKind::Underscore | TokenKind::Bool(_) | TokenKind::String(_)) => {
+            Some(TokenKind::Underscore | TokenKind::Bool(_) | TokenKind::String(_) | TokenKind::Null) => {
                 self.bump();
             }
             Some(TokenKind::Minus) => {

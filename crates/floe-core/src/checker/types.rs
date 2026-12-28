@@ -12,6 +12,7 @@ use super::type_var::{self, TypeVarRef};
 pub(crate) enum BuiltinGeneric {
     Array,
     Map,
+    Record,
     Set,
     Promise,
     Awaited,
@@ -26,6 +27,7 @@ impl BuiltinGeneric {
         Some(match name {
             type_layout::TYPE_ARRAY => Self::Array,
             type_layout::TYPE_MAP => Self::Map,
+            type_layout::MOD_RECORD => Self::Record,
             type_layout::TYPE_SET => Self::Set,
             type_layout::TYPE_PROMISE => Self::Promise,
             type_layout::TYPE_AWAITED => Self::Awaited,
@@ -38,7 +40,7 @@ impl BuiltinGeneric {
 
     pub(crate) fn arity(&self) -> usize {
         match self {
-            Self::Map | Self::Result => 2,
+            Self::Map | Self::Record | Self::Result => 2,
             _ => 1,
         }
     }
@@ -47,6 +49,10 @@ impl BuiltinGeneric {
         match self {
             Self::Array => Type::Array(Arc::new(arg(0))),
             Self::Map => Type::Map {
+                key: Arc::new(arg(0)),
+                value: Arc::new(arg(1)),
+            },
+            Self::Record => Type::RecordMap {
                 key: Arc::new(arg(0)),
                 value: Arc::new(arg(1)),
             },
@@ -77,6 +83,8 @@ pub enum Type {
     Bool,
     /// The undefined type (used for None)
     Undefined,
+    /// JavaScript null, distinct from undefined and Option absence.
+    Null,
     /// A named/user-defined type (locally defined in Floe)
     Named(String),
     /// A nominal generic application. Keeping arguments on references makes
@@ -447,6 +455,7 @@ impl Type {
                 | Type::Bool
                 | Type::Unit
                 | Type::Undefined
+                | Type::Null
                 | Type::StringLiteral(_)
         )
     }
@@ -504,6 +513,7 @@ impl PartialEq for Type {
             | (Type::String, Type::String)
             | (Type::Bool, Type::Bool)
             | (Type::Undefined, Type::Undefined)
+            | (Type::Null, Type::Null)
             | (Type::Unknown, Type::Unknown)
             | (Type::Error, Type::Error)
             | (Type::Unit, Type::Unit)

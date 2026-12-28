@@ -225,6 +225,7 @@ impl Checker {
                 );
             } else {
                 self.unused.mutable.insert(span, false);
+                self.expr_types.resolution_mut().unstable_bindings.insert(span);
             }
         }
         // Resolve the type annotation first so we can use it for bidirectional inference
@@ -299,6 +300,10 @@ impl Checker {
                 ))),
                 other => Type::result_of(other, Type::Named(type_layout::TYPE_ERROR.to_string())),
             };
+        }
+
+        if !decl.mutable && declared_type.is_none() && tsrs_type.is_none() {
+            final_type = self.normalize_value_evidence(&decl.value, final_type);
         }
 
         match &decl.binding {

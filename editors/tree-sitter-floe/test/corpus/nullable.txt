@@ -1,0 +1,115 @@
+==================
+Null expressions and patterns
+==================
+const empty = null
+const wrapped = Some(null)
+const checked = match empty { null -> true, _ -> false }
+
+---
+
+(source_file
+  (const_declaration
+    (identifier)
+    (primary_expression
+      (null)))
+  (const_declaration
+    (identifier)
+    (call_expression
+      (primary_expression
+        (type_identifier))
+      (argument_list
+        (argument
+          (primary_expression
+            (null))))))
+  (const_declaration
+    (identifier)
+    (match_expression
+      (primary_expression
+        (identifier))
+      (match_arm
+        (literal_pattern
+          (null))
+        (primary_expression
+          (boolean)))
+      (match_arm
+        (wildcard_pattern)
+        (primary_expression
+          (boolean))))))
+
+==================
+Nullable annotations and nested generics
+==================
+const empty: string | null = null
+typealias Values = Array<string | null>
+typealias Optional = Option<number | null>
+fn read(value: string | null): string | null { value }
+
+---
+
+(source_file
+  (const_declaration
+    (identifier)
+    (nullable_type
+      (primitive_type))
+    (primary_expression
+      (null)))
+  (type_declaration
+    (type_identifier)
+    (array_type
+      (nullable_type
+        (primitive_type))))
+  (type_declaration
+    (type_identifier)
+    (generic_type
+      (type_identifier)
+      (type_arguments
+        (nullable_type
+          (primitive_type)))))
+  (function_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (identifier)
+        (nullable_type
+          (primitive_type))))
+    (nullable_type
+      (primitive_type))
+    (block
+      (expression_statement
+        (primary_expression
+          (identifier))))))
+
+==================
+Null remains a property name
+==================
+const record = { null: null }
+const value = record.null
+const called = inspect(null: null)
+
+---
+
+(source_file
+  (const_declaration
+    (identifier)
+    (primary_expression
+      (object_literal
+        (brace_construct_field
+          (keyword_property)
+          (primary_expression
+            (null))))))
+  (const_declaration
+    (identifier)
+    (member_expression
+      (primary_expression
+        (identifier))
+      (keyword_property)))
+  (const_declaration
+    (identifier)
+    (call_expression
+      (primary_expression
+        (identifier))
+      (argument_list
+        (argument
+          (keyword_property)
+          (primary_expression
+            (null)))))))

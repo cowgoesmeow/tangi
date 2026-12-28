@@ -18,6 +18,16 @@ impl<'a> TypeScriptGenerator<'a> {
         value: &TypedExpr,
         id: crate::parser::ast::ExprId,
     ) -> Document {
+        self.emit_validation(type_arg, value, id, false)
+    }
+
+    pub(super) fn emit_validation(
+        &mut self,
+        type_arg: &TypedTypeExpr,
+        value: &TypedExpr,
+        id: crate::parser::ast::ExprId,
+        tail: bool,
+    ) -> Document {
         let value_doc = self.emit_expr(value);
         let Some(parsed) = self.ctx.resolution.validators.get(&id) else {
             // Analysis still walks rejected modules for diagnostics. E058
@@ -25,27 +35,52 @@ impl<'a> TypeScriptGenerator<'a> {
             return pretty::nil();
         };
         let mut checks = String::new();
-        self.emit_parse_checks(&mut checks, "__v", parsed, "");
+        let repeated = self.ctx.resolution.validators.values().any(|other| {
+            !std::ptr::eq(other, parsed) && other == parsed
+        });
+        let binding = if self.reserved_capture_names.contains("__v") && !repeated { self.fresh_capture_name() } else { "__v".to_owned() };
+        self.emit_parse_checks(&mut checks, &binding, parsed, "");
         let type_doc = self.emit_type_expr(type_arg);
         let type_str = Self::doc_to_string(&type_doc);
 
-        let (open, close) = if expr_contains_await(value) {
-            ("(await (async () => { const __v = ", "; })())")
+        let active = checks.contains("__active.");
+        // Share validation code, never validation state. A generic result lets
+        // aliases use the same runtime shape without referring to local types
+        // in a module-level declaration.
+        // A shared declaration costs more than a short primitive check.
+        if repeated && (active || checks.len() >= 256 || self.reserved_capture_names.contains("__v")) {
+            let name = if let Some(name) = self.validation_helpers.get(&checks) {
+                name.clone()
+            } else {
+                let name = self.fresh_capture_name();
+                self.validation_helpers.insert(checks, name.clone());
+                name
+            };
+            return pretty::concat([
+                pretty::str(format!("{}{name}<{type_str}>(", if tail { "return " } else { "" })),
+                value_doc,
+                pretty::str(if tail { ");" } else { ")" }),
+            ]);
+        }
+        let (open, close) = if tail {
+            ("{", "; }")
+        } else if expr_contains_await(value) {
+            ("(await (async () => {", "; })())")
         } else {
-            ("(() => { const __v = ", "; })()")
+            ("(() => {", "; })()")
         };
 
         pretty::concat([
-            pretty::str(open),
+            pretty::str(format!("{open} const {binding} = ")),
             value_doc,
-            pretty::str(if checks.contains("__active.") {
-                "; const __active = new WeakSet<object>(); "
+            pretty::str(if active {
+                "; { const __active = new WeakSet<object>(); "
             } else {
                 "; "
             }),
             pretty::str(checks),
             pretty::str(format!(
-                "return {{ {OK_FIELD}: true as const, {VALUE_FIELD}: __v as {type_str} }}{close}"
+                "return {{ {OK_FIELD}: true as const, {VALUE_FIELD}: {binding} as {type_str} }}{}{}", if active { "; }" } else { "" }, close
             )),
         ])
     }
@@ -59,20 +94,23 @@ impl<'a> TypeScriptGenerator<'a> {
             }
             Type::Number => self.emit_typeof_check(out, accessor, "number", path),
             Type::Bool => self.emit_typeof_check(out, accessor, "boolean", path),
+            Type::Null => {
+                out.push_str(&format!("if ({accessor} !== null) return {{ {OK_FIELD}: false as const, {ERROR_FIELD}: new Error(\"Expected null\") }}; "));
+            }
+            Type::TsUnion(members) if members.contains(&Type::Null) => {
+                let inner = members.iter().find(|ty| !matches!(ty, Type::Null)).expect("validated nullable union");
+                out.push_str(&format!("if ({accessor} !== null) {{ "));
+                self.emit_parse_checks(out, accessor, inner, path);
+                out.push_str("} ");
+            }
             Type::TsUnion(members)
                 if !members.is_empty()
                     && members.iter().all(|m| matches!(m, Type::StringLiteral(_))) =>
             {
-                let values: Vec<_> = members
-                    .iter()
-                    .filter_map(|m| {
-                        if let Type::StringLiteral(value) = m {
-                            Some(value.clone())
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
+                let values: Vec<_> = members.iter().filter_map(|m| match m {
+                    Type::StringLiteral(value) => Some(value.clone()),
+                    _ => None,
+                }).collect();
                 Self::emit_literal_check(out, accessor, &values);
             }
             Type::Array(inner) => {
@@ -118,7 +156,7 @@ impl<'a> TypeScriptGenerator<'a> {
             resolved @ Type::Union { .. } => {
                 if let Some(inner) = resolved.option_inner() {
                     out.push_str(&format!(
-                        "if ({accessor} !== undefined && {accessor} !== null) {{ "
+                        "if ({accessor} !== undefined) {{ "
                     ));
                     self.emit_parse_checks(out, accessor, inner, path);
                     out.push_str("} ");

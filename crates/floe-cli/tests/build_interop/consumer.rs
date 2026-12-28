@@ -564,7 +564,7 @@ const missing = { available: true, price: null };
 const negative = { available: true, price: -1 };
 const free = { available: true, price: 0 };
 const paid = { available: true, price: 9 };
-const price: number | null | undefined = firstPrice([unavailable, missing, negative, free, paid]);
+const price: number | undefined = firstPrice([unavailable, missing, negative, free, paid]);
 if (price !== 0 || firstPrice([paid, free]) !== 9) throw Error('wrong offer selected');
 if (firstPrice([]) !== undefined || firstPrice([negative, missing, unavailable]) !== undefined)
   throw Error('expected no matching offer');

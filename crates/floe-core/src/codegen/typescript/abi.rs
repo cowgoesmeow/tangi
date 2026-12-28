@@ -26,18 +26,10 @@ fn union_member_type(t: &TsType, floe: bool, exact_optional: bool) -> String {
 fn render_type(t: &TsType, floe: bool, exact_optional: bool) -> String {
     match t {
         TsType::Union(parts) => {
-            let mut types: Vec<_> = parts
+            let types: Vec<_> = parts
                 .iter()
                 .map(|t| union_member_type(t, floe, exact_optional))
                 .collect();
-            if floe && t.is_nullable() {
-                if !parts.contains(&TsType::Null) {
-                    types.push("null".into());
-                }
-                if !parts.contains(&TsType::Undefined) {
-                    types.push("undefined".into());
-                }
-            }
             types.join(" | ")
         }
         TsType::Array(t) | TsType::Rest(t) => {
@@ -59,10 +51,7 @@ fn render_type(t: &TsType, floe: bool, exact_optional: bool) -> String {
                     serde_json::Value::from(f.name.as_str()),
                     if f.optional { "?" } else { "" },
                     if floe && f.optional && !f.ty.is_nullable() {
-                        format!(
-                            "{} | null | undefined",
-                            render_type(&f.ty, floe, exact_optional)
-                        )
+                        format!("{} | undefined", render_type(&f.ty, floe, exact_optional))
                     } else if exact_optional && f.optional {
                         // Type queries include the undefined introduced by `?`.
                         // Our outbound objects omit that state, so do not claim
@@ -134,11 +123,37 @@ pub(super) fn needs_conversion(t: &TsType) -> bool {
         TsType::Array(inner) | TsType::Rest(inner) => needs_conversion(inner),
         TsType::Tuple(items) => items.iter().any(needs_conversion),
         TsType::Object(fields) => fields.iter().any(|f| f.optional || needs_conversion(&f.ty)),
-        _ => t.is_nullable(),
+        // Null and undefined already have their wire representations. A
+        // nullable union only needs an adapter when its single payload does.
+        // Multi-payload unions are deliberately left untouched by convert.
+        TsType::Union(parts) if t.is_nullable() => {
+            let mut payload = parts
+                .iter()
+                .filter(|t| !matches!(t, TsType::Null | TsType::Undefined));
+            match (payload.next(), payload.next()) {
+                (Some(inner), None) => needs_conversion(inner),
+                _ => false,
+            }
+        }
+        _ => false,
     }
 }
 
-fn convert_payload(parts: &[TsType], value: &str, outbound: bool, source: Source<'_>) -> String {
+pub(super) fn record_helper(name: &str, shadowed_global: bool) -> String {
+    let root = if shadowed_global { "" } else { "globalThis." };
+    format!(r#"function {name}<T extends object>(source: object, result: T, ...declared: string[]): T {{
+  for (const key of {root}Reflect.ownKeys(source)) {{
+    if (typeof key === "string" && declared.includes(key)) continue;
+    if (!{root}Object.prototype.propertyIsEnumerable.call(source, key)) continue;
+    {root}Object.defineProperty(result, key, {{ value: {root}Reflect.get(source, key), enumerable: true, writable: true, configurable: true }});
+  }}
+  return result;
+}}
+
+"#)
+}
+
+fn convert_payload(helper: &str, parts: &[TsType], value: &str, source: Source<'_>) -> String {
     let mut payload = parts
         .iter()
         .filter(|t| !matches!(t, TsType::Null | TsType::Undefined));
@@ -148,33 +163,34 @@ fn convert_payload(parts: &[TsType], value: &str, outbound: bool, source: Source
                 Type::Settable(inner) => inner.as_ref(),
                 _ => ty.option_inner().unwrap_or(ty),
             }));
-            convert_with_source(inner, value, outbound, payload)
+            convert(helper, inner, value, payload)
         }
         _ => value.into(),
     }
 }
 
-/// None is directional; Settable's null is a distinct, preserved state.
-pub(super) fn convert(t: &TsType, value: &str, outbound: bool) -> String {
-    convert_with_source(t, value, outbound, None)
-}
-
-pub(super) fn convert_with_source(
-    t: &TsType, value: &str, outbound: bool, source: Source<'_>,
+/// Adapt outgoing optional properties. Inbound values already use the wire representation.
+pub(super) fn convert(
+    helper: &str, t: &TsType, value: &str, source: Source<'_>,
 ) -> String {
     match t {
         TsType::Union(parts) if t.is_nullable() => {
-            let inner = convert_payload(parts, "$nullable", outbound, source);
-            let absent = if outbound && !parts.iter().any(|t| matches!(t, TsType::Undefined)) {
-                "null"
-            } else {
-                "undefined"
-            };
-            format!("(($nullable: {}) => $nullable == null ? {absent} : {inner})({value})", ty(t, outbound))
+            let inner = convert_payload(helper, parts, "$nullable", source);
+            if inner == "$nullable" {
+                return value.into();
+            }
+            let mut converted = inner;
+            if parts.contains(&TsType::Null) {
+                converted = format!("$nullable === null ? null : {converted}");
+            }
+            if parts.contains(&TsType::Undefined) {
+                converted = format!("$nullable === undefined ? undefined : {converted}");
+            }
+            format!("(($nullable: {}) => {converted})({value})", ty(t, true))
         }
         TsType::Array(inner) | TsType::Rest(inner) => {
             let item = source.map(|(ctx, ty)| (ctx, project_pattern_type(ctx, ty, None, None, 0)));
-            let converted = convert_with_source(inner, "$item", outbound, item.as_ref().map(|(ctx, ty)| (*ctx, ty)));
+            let converted = convert(helper, inner, "$item", item.as_ref().map(|(ctx, ty)| (*ctx, ty)));
             if converted == "$item" {
                 value.into()
             } else {
@@ -189,18 +205,14 @@ pub(super) fn convert_with_source(
             // the expression producing the tuple may both have effects.
             // `satisfies` retains a mutable tuple without asserting payloads.
             format!(
-                "((([{}]: {}) => ([{}] satisfies [{}]))({value}))",
-                (0..parts.len())
-                    .map(|i| format!("$tuple{i}"))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                ty(t, outbound),
+                "(($tuple: {}) => ([{}] satisfies [{}]))({value})",
+                ty(t, true),
                 parts
                     .iter()
                     .enumerate()
                     .map(|(i, t)| {
                         let item = source.map(|(ctx, ty)| (ctx, project_pattern_type(ctx, ty, None, None, i)));
-                        convert_with_source(t, &format!("$tuple{i}"), outbound, item.as_ref().map(|(ctx, ty)| (*ctx, ty)))
+                        convert(helper, t, &format!("$tuple[{i}]"), item.as_ref().map(|(ctx, ty)| (*ctx, ty)))
                     })
                     .collect::<Vec<_>>()
                     .join(", "),
@@ -215,9 +227,15 @@ pub(super) fn convert_with_source(
             if !needs_conversion(t) {
                 return value.into();
             }
+            // Finish converting each declared property before reading the next.
+            // Copy only additional enumerable own keys after every conversion succeeds.
+            let declared = fields.iter().map(|f| {
+                let key = serde_json::Value::from(f.name.as_str());
+                key.to_string()
+            }).collect::<Vec<_>>().join(", ");
             format!(
-                "(($object: {}) => ({{ {} }}))({value})",
-                ty(t, outbound),
+                "(($object: {}) => {helper}($object, {{ {} }}, {declared}))({value})",
+                ty(t, true),
                 fields
                     .iter()
                     .map(|f| {
@@ -226,27 +244,20 @@ pub(super) fn convert_with_source(
                         let projected = source.filter(|_| needs_conversion(&f.ty))
                             .map(|(ctx, ty)| (ctx, project_pattern_type(ctx, ty, None, Some(&f.name), 0)));
                         let source = projected.as_ref().map(|(ctx, ty)| (*ctx, ty));
-                        let preserve = f.preserves_clear() && !source.is_some_and(|(_, ty)| ty.is_option());
-                        if !f.optional && !preserve {
-                            return format!("[{key}]: {}", convert_with_source(&f.ty, &field, outbound, source));
+                        let preserve = f.preserves_clear();
+                        if !f.optional {
+                            return format!("[{key}]: {}", convert(helper, &f.ty, &field, source));
                         }
                         // Read an accessor once. The presence check narrows the same
                         // value we convert, even when the getter is stateful.
                         let (nullable, payload) = match &f.ty {
                             TsType::Union(parts) => (
                                 preserve,
-                                convert_payload(parts, "$field", outbound, source),
+                                convert_payload(helper, parts, "$field", source),
                             ),
-                            other => (matches!(other, TsType::Null), convert_with_source(other, "$field", outbound, source)),
+                            other => (matches!(other, TsType::Null), convert(helper, other, "$field", source)),
                         };
-                        if !f.optional {
-                            // A required three-state field retains its key, even for Unchanged.
-                            if payload == "$field" {
-                                return format!("[{key}]: {field}");
-                            }
-                            return format!("[{key}]: ($field => $field == null ? $field : {payload})({field})");
-                        }
-                        let absent = if nullable { "=== undefined" } else { "== null" };
+                        let absent = "=== undefined";
                         let present = if nullable && payload != "$field" {
                             format!("($field === null ? null : {payload})")
                         } else {
@@ -358,38 +369,51 @@ mod tests {
             },
         ]);
         let source = format!(
-            "function bridge(value: {}) {{ return {}; }}\nfunction outbound(value: {}) {{ return {}; }}\n{}",
-            ty(&shape, false),
-            convert(&shape, "value", false),
+            "{}function outbound(value: {}) {{ return {}; }}\n{}",
+            super::record_helper("$copy", false),
             ty(&shape, true),
-            convert(&shape, "value", true),
+            convert("$copy", &shape, "value", None),
             r#"
-const missing = bridge({});
+const missing = outbound({});
 let reads = 0;
-const once = bridge({ get object() {
+const once = outbound({ get object() {
   if (++reads !== 1) throw Error('repeated optional read');
   return { label: null };
 } });
-if (reads !== 1 || once.object?.label !== undefined || !once.object) throw Error('optional read');
+if (reads !== 1 || once.object?.label !== null || !once.object) throw Error('optional read');
 const writeOnce = outbound({ get object() {
   if (++reads !== 2) throw Error('repeated outbound read');
-  return { label: undefined };
+  return { label: null };
 } });
 if (writeOnce.object?.label !== null) throw Error('outbound conversion');
-const readonlyContract: { tuple?: readonly [{ label: string | null | undefined }] | null | undefined } = bridge({});
-const mutableContract: { tuple?: [{ label: string | null | undefined }] | null | undefined } = bridge({ tuple: [{ label: 'mutable' }] });
-if (readonlyContract.tuple !== undefined || mutableContract.tuple?.[0].label !== 'mutable') throw Error('tuple contracts');
-const wire: { tuple?: [{ label: string | null }] } = outbound({ tuple: [{ label: undefined }] });
+const readonlyContract: { tuple?: readonly [{ label: string | null | undefined }] | null | undefined } = outbound({});
+const wire: { tuple?: [{ label: string | null }] } = outbound({ tuple: [{ label: null }] });
 if (!wire.tuple || wire.tuple[0].label !== null) throw Error('outbound tuple');
 wire.tuple[0] = { label: 'writable' };
 if (wire.tuple[0].label !== 'writable') throw Error('mutable outbound tuple');
 if (missing.object !== undefined || missing.array !== undefined || missing.tuple !== undefined) throw Error('missing payload');
+const extraSymbol = Symbol('extra');
+{
+  let declaredReads = 0, extraReads = 0, symbolReads = 0;
+  const wider = {
+    get object() { if (++declaredReads !== 1) throw Error('repeated declared accessor'); return { label: 'kept' }; },
+    get extra() { if (++extraReads !== 1) throw Error('repeated extra accessor'); return 42; },
+    get [extraSymbol]() { if (++symbolReads !== 1) throw Error('repeated symbol accessor'); return 'kept'; },
+  };
+  Object.defineProperty(wider, 'hidden', { get() { throw Error('read hidden property'); } });
+  Object.setPrototypeOf(wider, { get inherited() { throw Error('read inherited property'); } });
+  const result = outbound(wider);
+  if (result.object?.label !== 'kept' || declaredReads !== 1 || extraReads !== 1 || symbolReads !== 1) throw Error('width getter counts');
+  if (Object.getOwnPropertyDescriptor(result, 'extra')?.value !== 42 ||
+      Object.getOwnPropertyDescriptor(result, extraSymbol)?.value !== 'kept') throw Error('extra own property lost');
+  if (Object.hasOwn(result, 'hidden') || Object.hasOwn(result, 'inherited')) throw Error('copied hidden or inherited key');
+}
 for (const key of ['object', 'array', 'tuple']) {
   if (Object.hasOwn(missing, key)) throw Error('missing optional key must remain omitted');
 }
-const present = bridge({ object: { label: null }, array: [{ label: null }, { label: 'present' }], tuple: [{ label: null }] });
+const present = outbound({ object: { label: null }, array: [{ label: null }, { label: 'present' }], tuple: [{ label: null }] });
 if (!present.object || !present.array || !present.tuple) throw Error('dropped present payload');
-if (present.object?.label !== undefined || present.array?.[0]?.label !== undefined || present.tuple?.[0].label !== undefined || present.array?.[1]?.label !== 'present') throw Error('nested conversion');
+if (present.object?.label !== null || present.array?.[0]?.label !== null || present.tuple?.[0].label !== null || present.array?.[1]?.label !== 'present') throw Error('nested conversion');
 "#
         );
         let dir = tempfile::tempdir().unwrap();

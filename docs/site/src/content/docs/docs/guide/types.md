@@ -258,9 +258,23 @@ const found = Some("hello")
 const missing = None
 ```
 
+`None` is undefined-only absence. Null is a singleton type and literal:
+write `string | null` for a nullable string and `Option<string | null>` when
+it may also be absent. `Some(null)` is present; mapping it passes null to the
+callback. `Option.fromNullable` deliberately collapses null to `None`, while
+`Option.toNullable` sends absence as null. Neither restores a lost distinction.
+Undefined is not a source type or expression.
+
+Because `Some` erases to its payload, undefined-capable payloads such as
+`Some(None)` are rejected. Wrap nested optional data in a record or tagged union.
+
 ### Settable
 
 `Settable<T>` is a three-state type for partial updates. In a PATCH API, you need to distinguish between "set this field to a value", "clear this field to null", and "don't touch this field". TypeScript's `Partial<T>` can't tell the difference between "set to undefined" and "not provided".
+
+Choose this type explicitly for patch intent, not for ordinary nullable reads.
+Its `Value` payload must exclude both null and undefined-capable values; those
+would collide with `Clear` and `Unchanged`.
 
 ```floe,ignore
 type Settable<T> = Value(T) | Clear | Unchanged
@@ -406,7 +420,7 @@ For your own data, prefer tagged sums (`type Method = Get | Post`). Reach for `O
 | TypeScript | Floe equivalent |
 |------------|----------------|
 | `any` | `unknown` + narrowing |
-| `null`, `undefined` | `Option<T>` |
+| `T \| null`, `T \| undefined` | `T \| null`, `Option<T>` respectively |
 | `enum` | Tagged sums |
 | `interface` | `type` |
 | `"a" \| "b"` | `OneOf<"a", "b">` |

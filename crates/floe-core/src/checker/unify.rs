@@ -43,19 +43,14 @@ fn unify_slot(a: &Type, b: &Type, invariant: bool) -> Result<(), UnifyError> {
     let a = a.resolved();
     let b = b.resolved();
 
-    // Errors suppress cascading diagnostics — unify with anything.
-    if matches!(a, Type::Error) || matches!(b, Type::Error) {
+    // Errors prevent cascades; bottom is compatible with every slot.
+    if matches!(a, Type::Error | Type::Never) || matches!(b, Type::Error | Type::Never) {
         return Ok(());
     }
 
     // In a mutable Map, unknown is the actual key/value type. Bind a
     // fresh variable to it before later arguments can narrow the map.
     if !invariant && (matches!(a, Type::Unknown) || matches!(b, Type::Unknown)) {
-        return Ok(());
-    }
-
-    // Never is the bottom type and unifies with anything.
-    if matches!(a, Type::Never) || matches!(b, Type::Never) {
         return Ok(());
     }
 
@@ -131,6 +126,7 @@ fn unify_slot(a: &Type, b: &Type, invariant: bool) -> Result<(), UnifyError> {
         | (Type::String, Type::StringLiteral(_))
         | (Type::Unit, Type::Unit)
         | (Type::Undefined, Type::Undefined)
+        | (Type::Null, Type::Null)
         | (Type::Foreign { .. }, _)
         | (_, Type::Foreign { .. }) => Ok(()),
 
@@ -237,6 +233,37 @@ fn unify_slot(a: &Type, b: &Type, invariant: bool) -> Result<(), UnifyError> {
                 }
             }
             Ok(())
+        }
+
+        (Type::TsUnion(members), concrete) | (concrete, Type::TsUnion(members))
+            if members.len() == 2
+                && members.iter().any(|ty| matches!(ty, Type::Null))
+                && members.iter().any(Type::is_unbound) =>
+        {
+            // Infer the variable in T | null from only the non-null payload.
+            // Binding it to the whole actual union would retain the state that
+            // fromNullable removes, including when the argument itself is null.
+            let variable = members.iter().find(|ty| ty.is_unbound()).expect("nullable variable");
+            fn collect_payload(ty: &Type, parts: &mut Vec<Type>) {
+                match ty.resolved() {
+                    Type::Null | Type::Never => {}
+                    Type::TsUnion(members) => {
+                        for member in &members { collect_payload(member, parts); }
+                    }
+                    ty if !parts.contains(&ty) => parts.push(ty),
+                    _ => {}
+                }
+            }
+            let mut parts = Vec::new();
+            collect_payload(concrete, &mut parts);
+            let payload = match parts.len() {
+                0 => Type::Never,
+                1 => parts.pop().expect("single payload member"),
+                _ => Type::TsUnion(parts),
+            };
+            // Null alone supplies no evidence about a shared T. The normal
+            // bottom-type rule leaves it open for subsequent arguments.
+            unify(variable, &payload)
         }
 
         (Type::TsUnion(members), concrete) | (concrete, Type::TsUnion(members)) => {

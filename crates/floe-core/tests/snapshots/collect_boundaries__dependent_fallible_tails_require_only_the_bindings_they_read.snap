@@ -3,7 +3,7 @@ source: crates/floe-core/tests/collect_boundaries.rs
 expression: emitted.code
 ---
 export function synchronous(next: (_p0: number) => { ok: true; value: string } | { ok: false; error: string }, validate: (_p0: string) => { ok: true; value: number } | { ok: false; error: string }) {
-  return (() => {
+  {
     const $projection0 = Object.assign(new Error("Unavailable collected value"), { active: true }); const $projection1 = <T,>(ready: boolean, value: () => T): T => { if (!ready) throw $projection0; return value(); };
     try {
       const $errors: Array<any> = [];
@@ -17,11 +17,11 @@ export function synchronous(next: (_p0: number) => { ok: true; value: string } |
       if ($errors.length) return { ok: false as const, error: $errors };
       return { ok: true as const, value: $projection6.ok ? $projection6.value : undefined as never };
     } finally { $projection0.active = false; }
-  })();
+  }
 }
 
 export async function asynchronous(next: (_p0: number) => Promise<{ ok: true; value: string } | { ok: false; error: string }>, validate: (_p0: string) => Promise<{ ok: true; value: number } | { ok: false; error: string }>) {
-  return (await (async () => {
+  {
     const $projection8 = Object.assign(new Error("Unavailable collected value"), { active: true }); const $projection9 = <T,>(ready: boolean, value: () => T): T => { if (!ready) throw $projection8; return value(); };
     try {
       const $errors: Array<any> = [];
@@ -35,5 +35,5 @@ export async function asynchronous(next: (_p0: number) => Promise<{ ok: true; va
       if ($errors.length) return { ok: false as const, error: $errors };
       return { ok: true as const, value: $projection14.ok ? $projection14.value : undefined as never };
     } finally { $projection8.active = false; }
-  })());
+  }
 }

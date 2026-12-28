@@ -5,7 +5,7 @@ expression: emitted.code
 type Row = { value: { ok: true; value: number } | { ok: false; error: Array<string> } };
 
 export function synchronous(next: () => { ok: true; value: number } | { ok: false; error: string }) {
-  return (() => {
+  {
     const $errors: Array<any> = [];
     const row = { value: (() => {
       const $errors: Array<any> = [];
@@ -16,11 +16,11 @@ export function synchronous(next: () => { ok: true; value: number } | { ok: fals
     
     if ($errors.length) return { ok: false as const, error: $errors };
     return { ok: true as const, value: row };
-  })();
+  }
 }
 
 export async function asynchronous(next: () => Promise<{ ok: true; value: number } | { ok: false; error: string }>) {
-  return (await (async () => {
+  {
     const $errors: Array<any> = [];
     const row = { value: (await (async () => {
       const $errors: Array<any> = [];
@@ -31,11 +31,11 @@ export async function asynchronous(next: () => Promise<{ ok: true; value: number
     
     if ($errors.length) return { ok: false as const, error: $errors };
     return { ok: true as const, value: row };
-  })());
+  }
 }
 
 export async function spread(next: () => Promise<{ ok: true; value: number } | { ok: false; error: string }>) {
-  return (await (async () => {
+  {
     const $errors: Array<any> = [];
     const row = { ...{ value: (await (async () => {
       const $errors: Array<any> = [];
@@ -46,5 +46,5 @@ export async function spread(next: () => Promise<{ ok: true; value: number } | {
     
     if ($errors.length) return { ok: false as const, error: $errors };
     return { ok: true as const, value: row };
-  })());
+  }
 }

@@ -8,6 +8,36 @@ impl<'src> CstParser<'src> {
     }
 
     fn parse_type_expr_inner(&mut self) {
+        let checkpoint = self.builder.checkpoint();
+        self.parse_type_intersection();
+        self.eat_trivia();
+        if self.at(&TokenKind::VerticalBar) {
+            self.builder.start_node_at(checkpoint, SyntaxKind::TYPE_EXPR.into());
+            self.bump();
+            self.eat_trivia();
+            self.expect(&TokenKind::Null);
+            self.eat_trivia();
+            self.builder.finish_node();
+        }
+    }
+
+    fn parse_type_intersection(&mut self) {
+        let checkpoint = self.builder.checkpoint();
+        self.parse_type_atom();
+        self.eat_trivia();
+        if self.at(&TokenKind::Amp) {
+            self.builder.start_node_at(checkpoint, SyntaxKind::TYPE_EXPR.into());
+            while self.at(&TokenKind::Amp) {
+                self.bump();
+                self.eat_trivia();
+                self.parse_type_atom();
+                self.eat_trivia();
+            }
+            self.builder.finish_node();
+        }
+    }
+
+    fn parse_type_atom(&mut self) {
         self.builder.start_node(SyntaxKind::TYPE_EXPR.into());
 
         // Function type: (params) -> ReturnType or () -> ReturnType
@@ -34,6 +64,13 @@ impl<'src> CstParser<'src> {
             self.parse_comma_separated(Self::parse_type_expr, &TokenKind::RightParen);
             self.expect(&TokenKind::RightParen);
         }
+        // Grouped type, including nullable function and record payloads.
+        else if self.at(&TokenKind::LeftParen) {
+            self.bump();
+            self.eat_trivia();
+            self.parse_type_expr();
+            self.expect(&TokenKind::RightParen);
+        }
         // Tuple: [T, U]
         else if self.at(&TokenKind::LeftBracket) {
             self.bump();
@@ -46,7 +83,7 @@ impl<'src> CstParser<'src> {
             self.parse_record_fields();
         }
         // String literal type (e.g. ComponentProps<"div">)
-        else if self.at(&TokenKind::String(String::new())) {
+        else if self.at(&TokenKind::String(String::new())) || self.at(&TokenKind::Null) {
             self.bump();
         }
         // typeof <ident> or typeof Module.value
@@ -83,13 +120,6 @@ impl<'src> CstParser<'src> {
                 self.expect(&TokenKind::GreaterThan);
                 self.eat_trivia();
             }
-        }
-
-        // Intersection: A & B & C — parse as flat list within this TYPE_EXPR node
-        while self.at(&TokenKind::Amp) {
-            self.bump(); // &
-            self.eat_trivia();
-            self.parse_type_expr();
         }
 
         self.builder.finish_node();

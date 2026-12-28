@@ -159,11 +159,11 @@ fn wrap_any_becomes_unknown() {
 }
 
 #[test]
-fn wrap_null_union_becomes_option() {
-    // string | null -> Option<String>
+fn wrap_null_union_preserves_null() {
+    // Null is a value, not Option absence.
     let ts = TsType::Union(vec![TsType::Primitive("string".to_string()), TsType::Null]);
     let wrapped = wrap_boundary_type(&ts);
-    assert_eq!(wrapped, Type::option_of(Type::String));
+    assert_eq!(wrapped, Type::TsUnion(vec![Type::String, Type::Null]));
 }
 
 #[test]
@@ -179,14 +179,14 @@ fn wrap_undefined_union_becomes_option() {
 
 #[test]
 fn wrap_null_undefined_union_becomes_option() {
-    // string | null | undefined -> Option<String>
+    // string | null | undefined -> Option<string | null>
     let ts = TsType::Union(vec![
         TsType::Primitive("string".to_string()),
         TsType::Null,
         TsType::Undefined,
     ]);
     let wrapped = wrap_boundary_type(&ts);
-    assert_eq!(wrapped, Type::option_of(Type::String));
+    assert_eq!(wrapped, Type::option_of(Type::TsUnion(vec![Type::String, Type::Null])));
 }
 
 #[test]
@@ -214,7 +214,7 @@ fn wrap_function_wraps_params_and_return() {
     assert_eq!(
         wrapped,
         Type::Function {
-            params: vec![Type::option_of(Type::String)],
+            params: vec![Type::TsUnion(vec![Type::String, Type::Null])],
             return_type: Arc::new(Type::Unknown),
             required_params: 1,
         }
@@ -250,7 +250,7 @@ fn wrap_function_optional_params_become_option() {
 
 #[test]
 fn wrap_array_wraps_inner() {
-    // (string | null)[] -> Array<Option<String>>
+    // Array elements retain null values.
     let ts = TsType::Array(Box::new(TsType::Union(vec![
         TsType::Primitive("string".to_string()),
         TsType::Null,
@@ -258,7 +258,7 @@ fn wrap_array_wraps_inner() {
     let wrapped = wrap_boundary_type(&ts);
     assert_eq!(
         wrapped,
-        Type::Array(Arc::new(Type::option_of(Type::String)))
+        Type::Array(Arc::new(Type::TsUnion(vec![Type::String, Type::Null])))
     );
 }
 
@@ -281,14 +281,13 @@ fn wrap_object_wraps_fields() {
         wrapped,
         record_with_object_methods(vec![
             ("name".to_string(), Type::String),
-            ("value".to_string(), Type::option_of(Type::Number)),
+            ("value".to_string(), Type::TsUnion(vec![Type::Number, Type::Null])),
         ])
     );
 }
 
 #[test]
-fn wrap_optional_nullable_becomes_settable() {
-    // x?: string | null → Settable<string>
+fn optional_nullable_reads_preserve_null_as_a_payload() {
     let ts = TsType::Object(vec![ObjectField {
         name: "email".to_string(),
         ty: TsType::Union(vec![TsType::Primitive("string".to_string()), TsType::Null]),
@@ -299,7 +298,7 @@ fn wrap_optional_nullable_becomes_settable() {
         wrapped,
         record_with_object_methods(vec![(
             "email".to_string(),
-            Type::Settable(Arc::new(Type::String))
+            Type::option_of(Type::TsUnion(vec![Type::String, Type::Null]))
         ),])
     );
 }
@@ -330,13 +329,13 @@ fn required_nullable_field_distinguishes_explicit_undefined() {
         optional: false,
     }]);
     assert_eq!(wrap_boundary_type(&ts), record_with_object_methods(vec![(
-        "label".into(), Type::Settable(Arc::new(Type::String)),
+        "label".into(), Type::option_of(Type::TsUnion(vec![Type::String, Type::Null])),
     )]));
 }
 
 #[test]
-fn wrap_required_nullable_stays_option() {
-    // x: string | null → Option<string> (not Settable)
+fn wrap_required_nullable_preserves_null() {
+    // Required null values do not become omitted properties.
     let ts = TsType::Object(vec![ObjectField {
         name: "deletedAt".to_string(),
         ty: TsType::Union(vec![TsType::Primitive("string".to_string()), TsType::Null]),
@@ -347,7 +346,7 @@ fn wrap_required_nullable_stays_option() {
         wrapped,
         record_with_object_methods(vec![(
             "deletedAt".to_string(),
-            Type::option_of(Type::String),
+            Type::TsUnion(vec![Type::String, Type::Null]),
         )])
     );
 }
@@ -435,14 +434,14 @@ fn parse_dts_type_export() {
 }
 
 #[test]
-fn parse_function_nullable_return_wraps_to_option() {
+fn parse_function_nullable_return_preserves_null() {
     let export = parse_function_export("findElement(id: string): Element | null;").unwrap();
     let wrapped = wrap_boundary_type(&export.ts_type);
     assert_eq!(
         wrapped,
         Type::Function {
             params: vec![Type::String],
-            return_type: Arc::new(Type::option_of(Type::foreign("Element".to_string()))),
+            return_type: Arc::new(Type::TsUnion(vec![Type::foreign("Element".to_string()), Type::Null])),
             required_params: 1,
         }
     );

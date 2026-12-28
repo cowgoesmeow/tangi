@@ -3,7 +3,7 @@ source: crates/floe-core/tests/collect_boundaries.rs
 expression: emitted.code
 ---
 export function synchronous(next: () => { ok: true; value: string } | { ok: false; error: string }, transform: (_p0: string) => number, independent: () => { ok: true; value: number } | { ok: false; error: string }) {
-  return (() => {
+  {
     const $projection0 = Object.assign(new Error("Unavailable collected value"), { active: true }); const $projection1 = <T,>(ready: boolean, value: () => T): T => { if (!ready) throw $projection0; return value(); };
     try {
       const $errors: Array<any> = [];
@@ -18,11 +18,11 @@ export function synchronous(next: () => { ok: true; value: string } | { ok: fals
       if ($errors.length) return { ok: false as const, error: $errors };
       return { ok: true as const, value: $projection5.ok ? $projection5.value : undefined as never };
     } finally { $projection0.active = false; }
-  })();
+  }
 }
 
 export async function asynchronous(next: () => Promise<{ ok: true; value: string } | { ok: false; error: string }>, transform: (_p0: string) => number, independent: () => Promise<{ ok: true; value: number } | { ok: false; error: string }>) {
-  return (await (async () => {
+  {
     const $projection6 = Object.assign(new Error("Unavailable collected value"), { active: true }); const $projection7 = <T,>(ready: boolean, value: () => T): T => { if (!ready) throw $projection6; return value(); };
     try {
       const $errors: Array<any> = [];
@@ -37,11 +37,11 @@ export async function asynchronous(next: () => Promise<{ ok: true; value: string
       if ($errors.length) return { ok: false as const, error: $errors };
       return { ok: true as const, value: $projection11.ok ? $projection11.value : undefined as never };
     } finally { $projection6.active = false; }
-  })());
+  }
 }
 
 export function shadow(next: () => { ok: true; value: string } | { ok: false; error: string }, validate: (_p0: string) => { ok: true; value: number } | { ok: false; error: string }) {
-  return (() => {
+  {
     const $errors: Array<any> = [];
     const $projection14 = next(); if (!$projection14.ok) $errors.push($projection14.error);
     const x = $projection14.ok ? $projection14.value : undefined as never;
@@ -49,5 +49,5 @@ export function shadow(next: () => { ok: true; value: string } | { ok: false; er
     const $projection15 = apply("independent"); if (!$projection15.ok) $errors.push($projection15.error);
     if ($errors.length) return { ok: false as const, error: $errors };
     return { ok: true as const, value: $projection15.ok ? $projection15.value : undefined as never };
-  })();
+  }
 }

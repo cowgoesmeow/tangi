@@ -152,6 +152,11 @@ impl Checker {
                     })
                     .clone()
             });
+            // An empty-array bottom is neutral inference evidence, not a
+            // public parameter contract inferred from a default alone.
+            let annotation = annotation.filter(|_| !super::type_var::any_nested(&ty, &|ty| {
+                matches!(ty, Type::Array(inner) if matches!(inner.resolved(), Type::Never))
+            }));
             if let Some(annotation) = annotation {
                 self.expr_types
                     .resolution_mut()
@@ -284,6 +289,7 @@ fn annotation(
         Type::String => named("string", &[])?,
         Type::Bool => named("boolean", &[])?,
         Type::Undefined => named("undefined", &[])?,
+        Type::Null => named("null", &[])?,
         Type::Unit => named(crate::type_layout::TYPE_UNIT, &[])?,
         Type::Never => named("never", &[])?,
         Type::Named(name) | Type::Opaque { name, .. } => named(name, &[])?,
@@ -318,6 +324,7 @@ fn annotation(
         Type::Union { .. } if ty.is_result() => {
             named("Result", &[ty.result_ok()?, ty.result_err()?])?
         }
+        Type::TsUnion(items) => named(crate::type_layout::TYPE_ONE_OF, &items.iter().collect::<Vec<_>>())?,
         Type::Tuple(items) => TypeExprKind::Tuple(
             items
                 .iter()
@@ -360,7 +367,6 @@ fn annotation(
         | Type::Error
         | Type::Foreign { .. }
         | Type::Union { .. }
-        | Type::TsUnion(_)
         | Type::Function { .. } => return None,
     };
     Some(TypeExpr { kind, span })

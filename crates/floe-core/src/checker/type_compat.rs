@@ -127,7 +127,8 @@ impl Checker {
             return true;
         }
         match (a, b) {
-            (Type::StringLiteral(_), Type::StringLiteral(_) | Type::String)
+            (Type::Null, _) | (_, Type::Null)
+            | (Type::StringLiteral(_), Type::StringLiteral(_) | Type::String)
             | (Type::String, Type::StringLiteral(_)) => true,
             (a, b) if a.is_string_literal_union() && b.is_string_literal_union() => true,
             (a, b) if a.is_result() && b.is_result() => {
@@ -174,9 +175,22 @@ impl Checker {
     /// `Result<unknown, AuthError>` + `Result<Option<Session>, unknown>` →
     /// `Result<Option<Session>, AuthError>`
     pub(crate) fn merge_types(a: &Type, b: &Type) -> Type {
+        Self::merge_evidence::<true>(a, b)
+    }
+
+    // In a value join only Never denotes an uninhabited slot. Inference
+    // also uses Unknown as a hole until all constraints have arrived.
+    pub(super) fn merge_evidence<const INFERENCE: bool>(a: &Type, b: &Type) -> Type {
         match (a, b) {
+            (Type::Unknown, _) | (_, Type::Unknown) if !INFERENCE => Type::Unknown,
             (Type::Unknown | Type::Error, _) => b.clone(),
             (_, Type::Unknown | Type::Error) => a.clone(),
+            (Type::Never, _) => b.clone(),
+            (_, Type::Never) => a.clone(),
+            (Type::Null, Type::Null) => Type::Null,
+            (Type::Null, other) | (other, Type::Null) if !matches!(other, Type::TsUnion(_)) => {
+                Type::TsUnion(vec![a.clone(), b.clone()])
+            }
             (Type::String, Type::StringLiteral(_)) | (Type::StringLiteral(_), Type::String) => {
                 Type::String
             }
@@ -218,11 +232,11 @@ impl Checker {
                 Type::TsUnion(merged)
             }
             (a, b) if a.is_result() && b.is_result() => {
-                let ok = Self::merge_types(
+                let ok = Self::merge_evidence::<INFERENCE>(
                     a.result_ok().unwrap_or(&Type::Unknown),
                     b.result_ok().unwrap_or(&Type::Unknown),
                 );
-                let err = Self::merge_types(
+                let err = Self::merge_evidence::<INFERENCE>(
                     a.result_err().unwrap_or(&Type::Unknown),
                     b.result_err().unwrap_or(&Type::Unknown),
                 );
@@ -231,20 +245,20 @@ impl Checker {
             (a, b) if a.is_option() && b.is_option() => {
                 let a_inner = a.option_inner().cloned().unwrap_or(Type::Unknown);
                 let b_inner = b.option_inner().cloned().unwrap_or(Type::Unknown);
-                Type::option_of(Self::merge_types(&a_inner, &b_inner))
+                Type::option_of(Self::merge_evidence::<INFERENCE>(&a_inner, &b_inner))
             }
             (Type::Promise(a_inner), Type::Promise(b_inner)) => {
-                Type::Promise(Arc::new(Self::merge_types(a_inner, b_inner)))
+                Type::Promise(Arc::new(Self::merge_evidence::<INFERENCE>(a_inner, b_inner)))
             }
             (Type::Array(a_inner), Type::Array(b_inner)) => {
-                Type::Array(Arc::new(Self::merge_types(a_inner, b_inner)))
+                Type::Array(Arc::new(Self::merge_evidence::<INFERENCE>(a_inner, b_inner)))
             }
             (Type::Tuple(a_elems), Type::Tuple(b_elems)) if a_elems.len() == b_elems.len() => {
                 Type::Tuple(
                     a_elems
                         .iter()
                         .zip(b_elems.iter())
-                        .map(|(x, y)| Self::merge_types(x, y))
+                        .map(|(x, y)| Self::merge_evidence::<INFERENCE>(x, y))
                         .collect(),
                 )
             }
@@ -303,13 +317,27 @@ impl Checker {
         // invalidating callers that already supply Option<T> or a bare T.
         // This is boundary-only: ordinary Settable values still require Value.
         if let Type::Settable(inner) = expected {
+            if actual.is_settable() {
+                return self.types_compatible(expected, actual);
+            }
             return if actual.is_option() {
-                self.types_compatible(&Type::option_of((**inner).clone()), actual)
+                self.types_compatible(
+                    &Type::option_of(Type::TsUnion(vec![(**inner).clone(), Type::Null])),
+                    actual,
+                )
             } else {
                 self.types_compatible(inner, actual)
             };
         }
         let concrete = self.resolve_named_to_concrete(actual);
+        // A required TS T | null | undefined key accepts every explicit
+        // Settable state. Keep this directional and boundary-only.
+        if let Type::Settable(inner) = concrete.as_ref().unwrap_or(actual)
+            && let Some(payload) = expected.option_inner()
+        {
+            return self.types_compatible(payload, &Type::Null)
+                && self.types_compatible(payload, inner);
+        }
         if native_verified && let Some(resolved @ Type::Foreign { .. }) = &concrete {
             return self.types_compatible(expected, resolved);
         }
@@ -324,9 +352,9 @@ impl Checker {
                         |(_, actual)| self.types_compatible(expected, actual)
                             || self.native_argument_compatible(expected, actual, None, native_verified),
                     )
-            }) && actual_fields.iter().all(|(name, _)|
+            }) && (native_verified || argument.is_some_and(|arg| matches!(arg.kind, crate::parser::ast::ExprKind::Identifier(_))) || actual_fields.iter().all(|(name, _)|
                 fields.iter().any(|(expected, _)| expected == name) || is_implicit_object_method(name)
-            );
+            ));
         }
         let Some((_, tag)) = fields
             .iter()
@@ -596,6 +624,7 @@ impl Checker {
             Type::Bool => matches!(actual, Type::Bool),
             Type::Unit => matches!(actual, Type::Unit),
             Type::Undefined => matches!(actual, Type::Undefined),
+            Type::Null => matches!(actual, Type::Null),
             Type::StringLiteral(s) => matches!(actual, Type::StringLiteral(t) if t == s),
 
             Type::Named(exp_name) => match actual {
@@ -669,8 +698,6 @@ impl Checker {
             },
 
             Type::Array(a) => match actual {
-                // Empty array [] (Array<Unknown>) is compatible with any Array<T>
-                Type::Array(b) if unknown_is_absence && matches!(**b, Type::Unknown) => true,
                 Type::Array(b) => self.types_compatible_inner(a, b, unknown_is_absence),
                 _ => false,
             },

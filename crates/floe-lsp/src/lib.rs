@@ -314,7 +314,7 @@ impl Document {
 /// Share their allocations across snapshots; never intern compound types or
 /// type variables, whose identity and lifetime belong to their analysis.
 fn share_primitive_expression_types(program: &mut TypedProgram) {
-    static TYPES: std::sync::LazyLock<[Arc<Type>; 8]> = std::sync::LazyLock::new(|| {
+    static TYPES: std::sync::LazyLock<[Arc<Type>; 9]> = std::sync::LazyLock::new(|| {
         [
             Type::Number,
             Type::String,
@@ -324,6 +324,7 @@ fn share_primitive_expression_types(program: &mut TypedProgram) {
             Type::Error,
             Type::Unit,
             Type::Never,
+            Type::Null,
         ]
         .map(Arc::new)
     });
@@ -337,6 +338,7 @@ fn share_primitive_expression_types(program: &mut TypedProgram) {
             Type::Error => 5,
             Type::Unit => 6,
             Type::Never => 7,
+            Type::Null => 8,
             _ => return,
         };
         if !Arc::ptr_eq(&expr.ty, &TYPES[index]) {
@@ -397,6 +399,7 @@ const BUILTINS: &[(&str, &str, &str)] = &[
     ),
     ("true", "true", "bool literal"),
     ("false", "false", "bool literal"),
+    ("null", "null", "null literal"),
 ];
 
 // ── The Floe Language Server ────────────────────────────────────

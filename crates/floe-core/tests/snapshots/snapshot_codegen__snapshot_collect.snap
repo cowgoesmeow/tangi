@@ -15,7 +15,7 @@ function validateAge(age: number): { ok: true; value: number } | { ok: false; er
 }
 
 function validateForm(input: { name: string; email: string; age: number }): { ok: true; value: { name: string; email: string; age: number } } | { ok: false; error: Array<string> } {
-  return (() => {
+  {
     const $errors: Array<any> = [];
     const $projection2 = validateName(input.name); if (!$projection2.ok) $errors.push($projection2.error);
     const name = $projection2.ok ? $projection2.value : undefined as never;
@@ -25,6 +25,6 @@ function validateForm(input: { name: string; email: string; age: number }): { ok
     const age = $projection4.ok ? $projection4.value : undefined as never;
     
     if ($errors.length) return { ok: false as const, error: $errors };
-    return { ok: true as const, value: { name: name, email: email, age: age } };
-  })();
+    return { ok: true as const, value: { name, email, age } };
+  }
 }

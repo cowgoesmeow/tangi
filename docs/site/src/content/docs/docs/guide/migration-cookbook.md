@@ -121,7 +121,7 @@ floe migrate src --dry-run
 
 Review every diagnostic before running `floe migrate src` to create siblings. Originals are retained; existing siblings are never overwritten. During review import the explicit `.fl` candidate through a supported integration, not an ambiguous extensionless path. Do not emit both siblings to the same JavaScript destination. For this `src/index.ts` entry, run `floe api check public-api.json --entry .=src/index.fl` and the same consumer tests before replacing the original. Select the candidate explicitly: checking the unchanged package entry could compare TypeScript to itself. For other public entry points, supply the matching `--entry public-path=source-path` mappings to both commands. Declaration compatibility is not behavioral equivalence.
 
-Automatic conversion is conservative: constraints/defaults on generics, default or namespace imports, side-effect imports, re-exports, classes, distinct null versus undefined states and initialization with foreign calls need manual review. Async nullable rewrites can also require manual migration to preserve suspension timing. Do not weaken types or change runtime ordering just to make conversion pass. Keep unsupported framework code in TypeScript.
+Automatic conversion is conservative: constraints/defaults on generics, default or namespace imports, side-effect imports, re-exports, classes and initialization with foreign calls need manual review. Preserve null as present data and undefined as absence; do not collapse distinct states to make conversion pass. Async nullable rewrites can require manual migration to preserve suspension timing. Keep unsupported framework code in TypeScript.
 
 ## Debugging, deployment and recovery
 

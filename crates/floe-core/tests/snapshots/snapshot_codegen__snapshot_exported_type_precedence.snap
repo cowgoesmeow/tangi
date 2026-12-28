@@ -2,12 +2,12 @@
 source: crates/floe-core/tests/snapshot_codegen.rs
 expression: output
 ---
-export type OptionalCallback = (() => string) | null | undefined;
+export type OptionalCallback = (() => string) | undefined;
 
 export type CallbackUnion = (() => string) | number;
 
 export type Combined = ({ left: string } | { right: number }) & { tag: boolean };
 
-export type NullableArray = Array<string | null | undefined>;
+export type NullableArray = Array<string | undefined>;
 
 export type CallbackArray = Array<() => string>;

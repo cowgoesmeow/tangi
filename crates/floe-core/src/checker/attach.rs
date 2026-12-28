@@ -445,6 +445,7 @@ impl Attacher<'_> {
                 parts.into_iter().map(|p| self.template_part(p)).collect(),
             ),
             ExprKind::Bool(b) => ExprKind::Bool(b),
+            ExprKind::Null => ExprKind::Null,
             ExprKind::Identifier(n) => ExprKind::Identifier(n),
             ExprKind::Placeholder => ExprKind::Placeholder,
             ExprKind::Binary { left, op, right } => ExprKind::Binary {

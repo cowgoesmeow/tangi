@@ -18,12 +18,12 @@ export fn station(name: Option<string>): string {
 ```
 
 ```ts title="station.ts"
-export function station(name: string | null | undefined): string {
-  return name == null ? "offshore" : name;
+export function station(name: string | undefined): string {
+  return name === undefined ? "offshore" : name;
 }
 ```
 
-Both return `"offshore"` for `undefined` or `null` at the TypeScript boundary and preserve `""`. Floe erases `Some` to its value and emits `None` as `undefined`: there is no option wrapper to allocate. Its generated boundary accepts both nullish values as absence. Floe makes absence handling a match; TypeScript expresses it directly with a union and a check.
+Both return `"offshore"` for undefined and preserve `""`. Floe erases `Some` to its value and emits `None` as undefined: there is no option wrapper or runtime package. Null is a present singleton value, written `null` in expressions and `T | null` in nullable types. `Option<string | null>` distinguishes `Some(null)` from `None`. Use `Option.fromNullable` only when intentionally collapsing null to absence; use `Option.toNullable` to send absence as null.
 
 ## Lazy fallbacks
 
@@ -42,9 +42,9 @@ export fn display(reading: Result<string, string>): string {
 ```ts title="fallbacks.ts"
 export type Result<T, E> = { ok: true; value: T } | { ok: false; error: E };
 
-export function stationLabel(name: string | null | undefined): string {
+export function stationLabel(name: string | undefined): string {
   const fallback = (): string => "offshore";
-  return name == null ? fallback() : name;
+  return name === undefined ? fallback() : name;
 }
 
 export function display(reading: Result<string, string>): string {
@@ -109,13 +109,13 @@ export async fn confirm(
 ```ts title="confirm.ts"
 type Result<T, E> = { ok: true; value: T } | { ok: false; error: E };
 export async function confirm(
-  lookup: () => Promise<number | null | undefined>,
-  save: (id: number) => Promise<string | null | undefined>,
+  lookup: () => Promise<number | undefined>,
+  save: (id: number) => Promise<string | undefined>,
 ): Promise<Result<string, string>> {
   const id = await lookup();
-  if (id == null) return { ok: false, error: "missing account" };
+  if (id === undefined) return { ok: false, error: "missing account" };
   const receipt = await save(id);
-  return receipt == null ? { ok: false, error: "expired" } : { ok: true, value: receipt };
+  return receipt === undefined ? { ok: false, error: "expired" } : { ok: true, value: receipt };
 }
 ```
 

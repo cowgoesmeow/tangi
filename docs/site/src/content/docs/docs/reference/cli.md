@@ -15,11 +15,11 @@ The Floe compiler is a single binary called `floe`.
 On Linux x64 (glibc), run `bun install --frozen-lockfile` and `bun run dist:verify` from the repository. This builds the locked release binary and tests the tarballs without publishing. Copy `dist/linux-x64/` to the consuming machine, check `sha256sum -c SHA256SUMS` inside that directory, then install the exact CLI tarball with Bun:
 
 ```bash
-bun add -d ./linux-x64/cli-0.34.0-privfloe.1.tgz
+bun add -d ./linux-x64/cli-0.35.0-privfloe.1.tgz
 bunx --no-install floe --version
 ```
 
-The fork version in this checkout is `0.34.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
+The fork version in this checkout is `0.35.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
 
 The CLI tarball contains a standalone executable, Floe's license and third-party notices. No Rust toolchain is required to run it. For local plugins install the matching core and plugin tarballs together; use a Bun `overrides` entry for `@floeorg/core` pointing at the local core tarball to avoid registry resolution. Commit the consumer lockfile. These are local artifacts, not a public release.
 
@@ -230,11 +230,11 @@ The original tag names and payload shapes are retained; ambiguous tags are rejec
 
 Unsupported syntax and lossy conversions fail with source ranges, not partial output. Mutation,
 casts, optional/default/rest parameters and identity equality on objects require manual migration.
-An input parameter `T | null` or `T | undefined` can widen to Option when its only reads
-are inside explicit `===`/`!==` absence-check branches, translated to Floe match:
-`return s === null ? "unknown" : s` preserves null and present strings, including `""`.
-The original API must not distinguish null and undefined; unions containing both are rejected.
-Nullable returns cannot silently widen and must pass declaration comparison.
+Preserve the declared absence contract: `T | null` remains nullable,
+`T | undefined` maps to `Option<T>` and both states require `Option<T | null>`.
+Explicit `===`/`!==` checks can become Floe matches only when values and effects
+remain unchanged. Do not silently widen inputs or collapse null to absence;
+unsupported conversions require manual migration and declaration comparison.
 Bindings that collide with Floe builtins also require manual migration.
 Review the preview and run the same consumer tests before switching callers to the migrated module.
 While both files exist, use an explicit import such as `import { lookup } from "./users.fl"` in the consumer. An extensionless import is ambiguous for deployment. Test the original and the replacement separately: a single JavaScript build cannot emit both to `users.js`.

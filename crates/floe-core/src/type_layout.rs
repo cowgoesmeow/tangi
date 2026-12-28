@@ -166,9 +166,9 @@ pub enum VariantLayout {
     Ok,
     /// Result Err: discriminated by `.ok === false`, error in `.error`
     Err,
-    /// Option Some: discriminated by `!= null`, value IS the subject itself
+    /// Option Some: discriminated by `!== undefined`, value IS the subject itself
     OptionSome,
-    /// Option None: discriminated by `== null`
+    /// Option None: discriminated by `=== undefined`
     OptionNone,
     /// Regular tagged union variant: discriminated by `.tag === "Name"`
     Tagged,
@@ -177,7 +177,7 @@ pub enum VariantLayout {
 /// Classify a variant name into its runtime layout.
 ///
 /// `Ok`/`Err` use the `{ ok: true/false }` discriminant.
-/// `Some`/`None` use the `T | null | undefined` representation:
+/// `Some`/`None` use the `T | undefined` representation:
 /// `Some(x)` is just `x`, `None` is `undefined`.
 pub fn variant_layout(name: &str) -> VariantLayout {
     match name {
@@ -237,8 +237,8 @@ pub fn variant_discriminant_for(
     match variant_layout_for(subject_ty, name) {
         VariantLayout::Ok => format!("{subject}.{OK_FIELD} === true"),
         VariantLayout::Err => format!("{subject}.{OK_FIELD} === false"),
-        VariantLayout::OptionSome => format!("{subject} != null"),
-        VariantLayout::OptionNone => format!("{subject} == null"),
+        VariantLayout::OptionSome => format!("{subject} !== undefined"),
+        VariantLayout::OptionNone => format!("{subject} === undefined"),
         VariantLayout::Tagged => format!("{subject}.{TAG_FIELD} === \"{name}\""),
     }
 }

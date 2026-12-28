@@ -83,16 +83,22 @@ impl Checker {
             PatternKind::Wildcard => {}
             PatternKind::Literal(lit) | PatternKind::Range { start: lit, .. } => {
                 if !matches!(subject_ty, Type::Unknown | Type::Error | Type::Foreign { .. }) {
-                    let compatible = match lit {
-                        LiteralPattern::Bool(_) => matches!(subject_ty, Type::Bool),
-                        LiteralPattern::Number(_) => matches!(subject_ty, Type::Number),
-                        LiteralPattern::String(_) => {
-                            matches!(subject_ty, Type::String | Type::StringLiteral(_))
-                                || subject_ty.as_string_literal_variants().is_some()
-                        }
+                    if matches!(lit, LiteralPattern::Null) && matches!(subject_ty, Type::Var(_)) {
+                        self.emit_error("null pattern cannot exhaust an unconstrained type",
+                            pattern.span, ErrorCode::LiteralPatternMismatch,
+                            "use a nullable type annotation and a catch-all for other values");
+                        return;
+                    }
+                    let literal_ty = match lit {
+                        LiteralPattern::Null => Type::Null,
+                        LiteralPattern::Bool(_) => Type::Bool,
+                        LiteralPattern::Number(_) => Type::Number,
+                        LiteralPattern::String(value) => Type::StringLiteral(value.clone()),
                     };
+                    let compatible = self.types_compatible(subject_ty, &literal_ty);
                     if !compatible {
                         let lit_desc = match lit {
+                            LiteralPattern::Null => "null",
                             LiteralPattern::Bool(_) => "boolean",
                             LiteralPattern::Number(_) => "number",
                             LiteralPattern::String(_) => "string",
@@ -160,6 +166,7 @@ impl Checker {
                             | Type::String | Type::StringLiteral(_) | Type::Tuple(_) | Type::Array(_)
                             | Type::Map { .. } | Type::RecordMap { .. } | Type::Set { .. }
                             | Type::Promise(_) | Type::Function { .. } | Type::Unit | Type::Undefined
+                            | Type::Null | Type::TsUnion(_)
                     ) || matches!(
                         name.as_str(),
                         crate::type_layout::VARIANT_OK | crate::type_layout::VARIANT_ERR

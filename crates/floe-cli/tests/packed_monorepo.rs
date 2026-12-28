@@ -152,6 +152,6 @@ fn native_grouped_type_alias_is_rejected_instead_of_losing_parentheses() {
     let output = floe(root.path(), &["check", "grouped.fl"]);
     assert!(!output.status.success(), "{output:?}");
     let diagnostics = String::from_utf8_lossy(&output.stderr);
-    assert!(diagnostics.contains("expected identifier"), "{diagnostics}");
-    assert!(diagnostics.contains("grouped.fl:3:28"), "{diagnostics}");
+    assert!(diagnostics.contains("expected Null"), "{diagnostics}");
+    assert!(diagnostics.contains("grouped.fl:3:37"), "{diagnostics}");
 }

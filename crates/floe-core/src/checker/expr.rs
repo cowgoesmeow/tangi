@@ -7,6 +7,7 @@ use super::{
     TypeExprKind, UnaryOp, hydrator, interop, unify,
 };
 use crate::type_layout;
+use crate::parser::ast::{LiteralPattern, Pattern, PatternKind, VariantPatternFields};
 
 struct RecordFieldInput<'a> {
     name: String,
@@ -163,6 +164,7 @@ impl Checker {
                 Type::String
             }
             ExprKind::Bool(_) => Type::Bool,
+            ExprKind::Null => Type::Null,
             ExprKind::Identifier(name) => {
                 let declared = self.check_identifier(name, expr.span);
                 if !declared.is_result()
@@ -1070,19 +1072,90 @@ impl Checker {
         refined
     }
 
+    fn check_native_required_fields(&mut self, callee: &Expr, slot: usize, actual: &Type, span: Span) {
+        let raw = self.foreign_calls.get(&callee.id)
+            .or_else(|| self.expr_types.resolution().foreign_types.get(&callee.id))
+            .or_else(|| {
+                let ExprKind::Member { object, field } = &callee.kind else { return None };
+                let raw = self.foreign_calls.get(&object.id)
+                    .or_else(|| self.expr_types.resolution().foreign_types.get(&object.id))?;
+                let (interop::TsType::Object(fields) | interop::TsType::NamedIntersection { fields, .. }) = raw else { return None };
+                fields.iter().find(|f| f.name == *field).map(|f| &f.ty)
+            });
+        let Some(interop::TsType::Function { params, .. }) = raw else { return };
+        let expected = params.get(slot).or_else(|| params.last()
+            .filter(|param| matches!(param.ty, interop::TsType::Rest(_))));
+        let Some(expected) = expected else { return };
+        let expected = expected.ty.clone();
+        let missing = interop::missing_required_fields(&expected, actual, &mut |ty, branch| {
+            let actual = self.resolve_type_to_concrete(ty);
+            if branch.is_some_and(|expected| !self.types_compatible(&interop::wrap_boundary_type(expected), &actual)) {
+                None
+            } else {
+                Some(actual)
+            }
+        });
+        if !missing.is_empty() {
+            self.emit_error(
+                format!("argument {} is missing required field(s): {}", slot + 1, missing.join(", ")),
+                span,
+                ErrorCode::TypeMismatch,
+                "required keys must be present even when their value can be undefined",
+            );
+        }
+    }
+
     fn check_match(&mut self, subject: &Expr, arms: &[MatchArm], span: Span) -> Type {
         let subject_ty = self.check_expr_with_expected(subject, None);
         self.check_match_exhaustiveness(&subject_ty, arms, span);
+        let mut remaining = self.normalize_nullable_type(&subject_ty, 0);
+        if matches!(remaining, Type::Named(_) | Type::Applied { .. }) {
+            let concrete = self.resolve_type_to_concrete(&remaining);
+            if matches!(concrete, Type::Union { .. }) { remaining = concrete; }
+        }
+        let nullable_subject = matches!(remaining, Type::TsUnion(_) | Type::Null);
         let mut result_type: Option<Type> = None;
-        for arm in arms {
+        for (arm_index, arm) in arms.iter().enumerate() {
             self.env.push_scope();
-            self.check_pattern(&arm.pattern, &subject_ty);
+            if Self::pattern_contains_null(&arm.pattern)
+                && arms[..arm_index].iter().any(|previous| previous.guard.is_none()
+                    && Self::pattern_subsumes(&previous.pattern, &arm.pattern))
+            {
+                self.emit_error("unreachable null pattern", arm.pattern.span,
+                    ErrorCode::TypeMismatch, "an earlier unguarded pattern covers this case");
+            }
+            if let ExprKind::Identifier(name) = &subject.kind
+                && nullable_subject
+            {
+                let narrowed = if matches!(arm.pattern.kind, PatternKind::Literal(LiteralPattern::Null)) {
+                    Type::Null
+                } else {
+                    remaining.clone()
+                };
+                self.refine_immutable(name, narrowed);
+            }
+            if !Self::null_pattern_possible(&remaining, &arm.pattern) {
+                self.emit_error("unreachable null pattern", arm.pattern.span,
+                    ErrorCode::TypeMismatch, "this null case was already covered or cannot occur");
+            }
+            let pattern_ty = if matches!(arm.pattern.kind, PatternKind::Binding(_))
+                && matches!(subject_ty, Type::Named(_) | Type::Applied { .. })
+                && !nullable_subject
+            { &subject_ty } else { &remaining };
+            let pattern_ty = if let Type::Named(name) | Type::Applied { name, .. } = &subject_ty
+                && !self.local_type_names.contains(name)
+                && self.env.lookup_type(name).is_some_and(|info| info.opaque)
+            { &subject_ty } else { pattern_ty };
+            self.check_pattern(&arm.pattern, pattern_ty);
             // Type-check guard expression if present
             if let Some(guard) = &arm.guard {
                 self.check_boolean_condition(guard, "match guard");
             }
-            let arm_type = self.check_literal_result(&arm.body);
+            let arm_type = self.check_branch_value(&arm.body);
             self.env.pop_scope();
+            if arm.guard.is_none() {
+                remaining = self.exclude_null_pattern(&remaining, &arm.pattern);
+            }
 
             self.merge_branch_result(
                 &mut result_type,
@@ -1092,6 +1165,167 @@ impl Checker {
             );
         }
         result_type.unwrap_or(Type::Unit)
+    }
+
+    fn exclude_null_pattern(&mut self, ty: &Type, pattern: &Pattern) -> Type {
+        let ty = self.normalize_nullable_type(ty, 0);
+        match (&pattern.kind, &ty) {
+            (PatternKind::Wildcard | PatternKind::Binding(_), _)
+            | (PatternKind::Literal(LiteralPattern::Null), Type::Null) => Type::Never,
+            (PatternKind::Literal(LiteralPattern::Null), Type::TsUnion(members)) => {
+                Self::union_members(members.iter().filter(|ty| !matches!(ty, Type::Null)).cloned().collect())
+            }
+            (PatternKind::Variant { name, fields: VariantPatternFields::Positional(patterns) },
+                Type::Union { name: owner, variants }) if patterns.len() == 1 => {
+                Type::Union {
+                    name: owner.clone(),
+                    variants: variants.iter().map(|(variant, fields)| {
+                        if variant == name && fields.len() == 1 {
+                            (variant.clone(), vec![self.exclude_null_pattern(&fields[0], &patterns[0])])
+                        } else {
+                            (variant.clone(), fields.clone())
+                        }
+                    }).collect(),
+                }
+            }
+            _ => ty.clone(),
+        }
+    }
+
+    fn union_members(members: Vec<Type>) -> Type {
+        fn push(ty: Type, output: &mut Vec<Type>) {
+            if let Type::TsUnion(members) = ty {
+                for member in members { push(member, output); }
+            } else if !matches!(ty, Type::Never) && !output.contains(&ty) {
+                output.push(ty);
+            }
+        }
+        let mut flattened = Vec::new();
+        for member in members { push(member, &mut flattened); }
+        match flattened.len() {
+            0 => Type::Never,
+            1 => flattened.pop().expect("single union member"),
+            _ => Type::TsUnion(flattened),
+        }
+    }
+
+    fn normalize_nullable_type(&mut self, ty: &Type, depth: usize) -> Type {
+        if depth >= 64 { return ty.clone(); }
+        let ty = self.unfold_structural_alias(ty).unwrap_or_else(|| ty.resolved());
+        match ty {
+            Type::TsUnion(members) => {
+                let members = members.iter().map(|ty| self.normalize_nullable_type(ty, depth + 1)).collect();
+                Self::union_members(members)
+            }
+            ty => ty,
+        }
+    }
+
+    fn pattern_contains_null(pattern: &Pattern) -> bool {
+        match &pattern.kind {
+            PatternKind::Literal(LiteralPattern::Null) => true,
+            PatternKind::Variant { fields, .. } => fields.patterns().any(Self::pattern_contains_null),
+            PatternKind::Record { fields } => fields.iter().any(|(_, pattern)| Self::pattern_contains_null(pattern)),
+            PatternKind::Tuple(patterns) => patterns.iter().any(Self::pattern_contains_null),
+            PatternKind::Array { elements, .. } => elements.iter().any(Self::pattern_contains_null),
+            _ => false,
+        }
+    }
+
+    fn pattern_subsumes(earlier: &Pattern, current: &Pattern) -> bool {
+        match (&earlier.kind, &current.kind) {
+            (PatternKind::Wildcard | PatternKind::Binding(_), _) => true,
+            (PatternKind::Literal(a), PatternKind::Literal(b)) => a == b,
+            (PatternKind::Variant { name: first, fields: a },
+                PatternKind::Variant { name: second, fields: b }) if first == second => match (a, b) {
+                    (VariantPatternFields::Positional(a), VariantPatternFields::Positional(b)) =>
+                        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| Self::pattern_subsumes(a, b)),
+                    (VariantPatternFields::Named(a), VariantPatternFields::Named(b)) =>
+                        a.iter().all(|(name, a)| b.iter().find(|(other, _)| other == name)
+                            .is_some_and(|(_, b)| Self::pattern_subsumes(a, b))),
+                    _ => false,
+                },
+            (PatternKind::Record { fields: a }, PatternKind::Record { fields: b }) =>
+                a.iter().all(|(name, a)| b.iter().find(|(other, _)| other == name)
+                    .is_some_and(|(_, b)| Self::pattern_subsumes(a, b))),
+            (PatternKind::Tuple(a), PatternKind::Tuple(b)) =>
+                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| Self::pattern_subsumes(a, b)),
+            (PatternKind::Array { elements: a, rest: a_rest },
+                PatternKind::Array { elements: b, rest: b_rest }) => {
+                    let covers_lengths = if a_rest.is_some() {
+                        b.len() >= a.len()
+                    } else {
+                        b_rest.is_none() && a.len() == b.len()
+                    };
+                    covers_lengths && a.iter().zip(b).all(|(a, b)| Self::pattern_subsumes(a, b))
+                }
+            _ => false,
+        }
+    }
+
+    fn refine_immutable(&mut self, name: &str, ty: Type) {
+        let Some(def) = self.env.lookup_def_span(name) else { return };
+        // Mutable locals can be changed through assignments or captured
+        // callbacks. Do not retain flow facts about their current value.
+        if !self.unused.mutable.contains_key(&def) {
+            self.env.define_with_span(name, ty, def);
+        }
+    }
+
+    fn null_pattern_possible(ty: &Type, pattern: &Pattern) -> bool {
+        match &pattern.kind {
+            PatternKind::Literal(LiteralPattern::Null) => match ty {
+                Type::Null | Type::Unknown | Type::Error | Type::Var(_) | Type::Named(_) | Type::Applied { .. } => true,
+                Type::TsUnion(members) => members.iter().any(|ty| Self::null_pattern_possible(ty, pattern)),
+                _ => false,
+            },
+            PatternKind::Variant { name, fields: VariantPatternFields::Positional(patterns) } => {
+                if let Type::Union { variants, .. } = ty
+                    && let Some((_, fields)) = variants.iter().find(|(variant, _)| variant == name)
+                {
+                    return patterns.iter().zip(fields).all(|(pattern, ty)| Self::null_pattern_possible(ty, pattern));
+                }
+                true
+            }
+            _ => true,
+        }
+    }
+
+    fn narrow_null_condition(&mut self, condition: &Expr, truth: bool) {
+        let ExprKind::Binary { left, op, right } = &condition.kind else { return };
+        if !matches!(op, BinOp::Eq | BinOp::NotEq) { return; }
+        let ((ExprKind::Identifier(name), ExprKind::Null)
+            | (ExprKind::Null, ExprKind::Identifier(name))) = (&left.kind, &right.kind) else { return };
+        let Some(ty) = self.env.lookup(name).cloned() else { return };
+        let ty = self.normalize_nullable_type(&ty, 0);
+        let equal = truth == (*op == BinOp::Eq);
+        let narrowed = match ty {
+            Type::TsUnion(members) => Self::union_members(members.into_iter()
+                .filter(|ty| matches!(ty, Type::Null) == equal).collect()),
+            Type::Null if !equal => Type::Never,
+            ty if !equal => ty,
+            _ => Type::Null,
+        };
+        self.refine_immutable(name, narrowed);
+    }
+
+    fn check_branch_value(&mut self, expr: &Expr) -> Type {
+        let ty = self.check_literal_result(expr);
+        self.normalize_value_evidence(expr, ty)
+    }
+
+    pub(super) fn normalize_value_evidence(&self, expr: &Expr, ty: Type) -> Type {
+        if !super::type_var::any_nested(&ty, &|t| matches!(t, Type::Unknown)) {
+            return ty;
+        }
+        let mut tail = expr;
+        while let ExprKind::Block(items) = &tail.kind
+            && let Some(ItemKind::Expr(value)) = items.last().map(|item| &item.kind)
+        {
+            tail = value;
+        }
+        // Normalize missing constructor slots to Never before joining values.
+        self.record_input_type(Some(tail), &ty, RecordInputPurpose::Validation).into_owned()
     }
 
     fn merge_branch_result(
@@ -1113,7 +1347,7 @@ impl Checker {
                     format!("expected `{first}`"),
                 );
             }
-            *result = Some(Self::merge_types(first, &ty));
+            *result = Some(Self::merge_evidence::<false>(first, &ty));
         } else {
             *result = Some(ty);
         }
@@ -1155,15 +1389,19 @@ impl Checker {
     }
 
     fn check_if(&mut self, branches: &[crate::parser::ast::IfBranch], otherwise: &Expr) -> Type {
+        self.env.push_scope();
         let mut types = Vec::with_capacity(branches.len());
         for branch in branches {
             self.check_boolean_condition(&branch.condition, "if condition");
             self.env.push_scope();
-            types.push(self.check_literal_result(&branch.body));
+            self.narrow_null_condition(&branch.condition, true);
+            types.push(self.check_branch_value(&branch.body));
             self.env.pop_scope();
+            self.narrow_null_condition(&branch.condition, false);
         }
         self.env.push_scope();
-        let mut tail = self.check_literal_result(otherwise);
+        let mut tail = self.check_branch_value(otherwise);
+        self.env.pop_scope();
         self.env.pop_scope();
         let result_span = |body: &Expr| {
             if let ExprKind::Block(items) = &body.kind
@@ -1195,6 +1433,10 @@ impl Checker {
         let mut last_type = Type::Unit;
 
         for (i, item) in items.iter().enumerate() {
+            // Even immutable collect locals can throw a readiness sentinel on read.
+            if matches!(item.kind, ItemKind::Const(_) | ItemKind::Function(_)) {
+                self.expr_types.resolution_mut().unstable_bindings.insert(item.span);
+            }
             let is_last = i == items.len() - 1;
             if is_last {
                 if let ItemKind::Expr(e) = &item.kind {
@@ -1217,19 +1459,26 @@ impl Checker {
         self.ctx.collect_err_type = outer_errors;
         self.env.pop_scope();
 
-        let e = err_type.unwrap_or(Type::Unknown);
+        let e = err_type.unwrap_or(Type::Never);
         Type::result_of(last_type, Type::Array(Arc::new(e)))
     }
 
     fn check_array(&mut self, elements: &[Expr]) -> Type {
         let mut elem_type: Option<Type> = None;
-        let mut mixed = false;
+        // Only an actually empty literal has an unknown element type.
         let expected = self.ctx.expected_type.as_ref().and_then(|ty| match ty {
             Type::Array(inner) => Some((**inner).clone()),
             _ => None,
         });
         for el in elements {
             let ty = self.check_expr_with_expected(el, expected.clone());
+            let ty = self.record_input_type(Some(el), &ty, RecordInputPurpose::Validation).into_owned();
+            if let Some(expected) = &expected
+                && !self.types_compatible(expected, &ty)
+            {
+                self.emit_error(format!("array element: expected `{expected}`, found `{ty}`"),
+                    el.span, ErrorCode::TypeMismatch, "incompatible array element");
+            }
             if let Some(ref prev) = elem_type {
                 // Unify each element with the running type so unbound vars
                 // get pinned down. `fn bad(x) { [x, bad(x)] }` tries to unify
@@ -1245,21 +1494,20 @@ impl Checker {
                     );
                     return Type::Array(Arc::new(Type::Error));
                 }
-                if !self.types_compatible(prev, &ty)
-                    && !ty.is_undetermined()
-                    && !prev.is_undetermined()
+                elem_type = Some(if super::type_var::any_nested(prev, &|ty| matches!(ty, Type::Unknown))
+                    || super::type_var::any_nested(&ty, &|ty| matches!(ty, Type::Unknown))
                 {
-                    mixed = true;
-                }
+                    Self::union_members(vec![prev.deep_resolved(), ty.deep_resolved()])
+                } else if self.types_unifiable(prev, &ty) {
+                    Self::merge_types(&prev.deep_resolved(), &ty.deep_resolved())
+                } else {
+                    Self::union_members(vec![prev.deep_resolved(), ty.deep_resolved()])
+                });
             } else {
                 elem_type = Some(ty);
             }
         }
-        if mixed {
-            Type::Array(Arc::new(Type::Unknown))
-        } else {
-            Type::Array(Arc::new(elem_type.unwrap_or(Type::Unknown).deep_resolved()))
-        }
+        Type::Array(Arc::new(elem_type.unwrap_or(Type::Never).deep_resolved()))
     }
 
     fn check_tagged_template(&mut self, tag: &Expr, parts: &[TemplatePart], span: Span) -> Type {
@@ -1365,7 +1613,7 @@ impl Checker {
                 if !is_hole(arg) && !matches!(e.kind, ExprKind::Arrow { .. }) {
                     let actual_ty = self.check_stdlib_value(e, inst_params.get(i));
                     if let Some(param_ty) = inst_params.get(i) {
-                        Self::unify_stdlib_argument(param_ty, &actual_ty);
+                        self.unify_stdlib_argument(param_ty, &actual_ty);
                     }
                     non_arrow_args.push((i, actual_ty, e.span));
                 }
@@ -1412,7 +1660,7 @@ impl Checker {
                         }
                     }
                     if let Some(param_ty) = inst_params.get(i) {
-                        Self::unify_stdlib_argument(param_ty, &actual_ty);
+                        self.unify_stdlib_argument(param_ty, &actual_ty);
                         if !self.stdlib_compatible(&param_ty.deep_resolved(), &actual_ty) {
                             let (msg, label) =
                                 self.type_mismatch_detail(&param_ty.deep_resolved(), &actual_ty);
@@ -1452,7 +1700,9 @@ impl Checker {
                     return_type: Arc::new(inst_ret.deep_resolved()),
                 };
             }
-            return inst_ret.deep_resolved();
+            let null_only = non_arrow_args.first()
+                .is_some_and(|(_, ty, _)| matches!(self.normalize_nullable_type(ty, 0), Type::Null));
+            return self.resolve_stdlib_return(&display, &inst_ret, null_only, span);
         }
 
         // Save pipe context before checking callee (which would consume it)
@@ -1964,9 +2214,17 @@ impl Checker {
                         .filter(|(i, _)| !is_partial_hole(*i))
                         .filter_map(|(i, arg)| param_at(i).map(|param| (i, arg, param)));
                     for (_, arg_ty, param_ty) in pairs.clone() {
-                        let _ = unify::unify(param_ty, arg_ty);
+                        let evidence = self.nullable_argument_evidence(param_ty, arg_ty);
+                        let _ = unify::unify(param_ty, &evidence);
                     }
                     for (i, arg_ty, param_ty) in pairs.clone() {
+                        let slot = source_slots.as_ref().map_or(i, |slots| slots[i]);
+                        let argument_span = i.checked_sub(param_offset)
+                            .and_then(|index| args.get(index))
+                            .map_or(span, |arg| match arg {
+                                Arg::Positional(expr) | Arg::Named { value: expr, .. } => expr.span,
+                            });
+                        self.check_native_required_fields(callee, slot, arg_ty, argument_span);
                         let resolved_param = param_ty.deep_resolved();
                         if !self.types_compatible(&resolved_param, arg_ty)
                             && !((self.expr_types.resolution().foreign_types.contains_key(&callee.id)
@@ -2464,7 +2722,8 @@ impl Checker {
             matches!(ty, Type::String | Type::StringLiteral(_)) || ty.is_string_literal_union()
         };
         let valid = match op {
-            BinOp::Eq | BinOp::NotEq => self.types_compatible(&left, &right),
+            BinOp::Eq | BinOp::NotEq => self.types_compatible(&left, &right)
+                || (matches!(left, Type::Null) && self.types_compatible(&right, &left)),
             BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq => {
                 (left.is_numeric() && right.is_numeric()) || (is_string(&left) && is_string(&right))
             }
@@ -2512,6 +2771,7 @@ impl Checker {
     ) -> Option<Type> {
         use super::{type_resolve, type_var};
 
+        let first_local = self.next_var;
         let substitutions: HashMap<_, _> = params
             .iter()
             .map(|name| {
@@ -2540,8 +2800,8 @@ impl Checker {
                 return Some(self.report_type_expansion_error(span));
             }
             let substitutions: HashMap<_, _> = substitutions
-                .into_iter()
-                .map(|(name, ty)| (name, Self::finish_record_inference(&ty)))
+                .iter()
+                .map(|(name, ty)| (name.clone(), Self::finish_record_inference(ty, first_local)))
                 .collect();
             std::borrow::Cow::Owned(
                 fields
@@ -2569,7 +2829,16 @@ impl Checker {
             {
                 self.expr_types.insert(expr.id, Arc::new(expected.clone()));
             }
-            if conflicts[index] || !self.record_types_compatible(expected, &actual) {
+            // Only inferred generic positions must agree in both directions.
+            // Concrete field contracts still permit fresh array widening.
+            let (_, template) = fields.iter()
+                .find(|(name, _)| name == &input.name).expect("known constructor field");
+            let mut consistent_evidence = true;
+            Self::visit_generic_evidence(template, &actual, params, &mut |name, evidence| {
+                consistent_evidence &= self.record_types_compatible(
+                    evidence, &Self::finish_record_inference(&substitutions[name], first_local));
+            });
+            if conflicts[index] || !consistent_evidence || !self.record_types_compatible(expected, &actual) {
                 let origin = if input.expr.is_none() {
                     " from spread"
                 } else {
@@ -2652,7 +2921,7 @@ impl Checker {
             Self::visit_generic_evidence(expected, &actual, params, &mut |name, evidence| {
                 // Missing payloads are refinable evidence, not wildcard solutions.
                 let evidence = if type_var::any_nested(evidence, &|ty| {
-                    matches!(ty, Type::Unknown)
+                    matches!(ty, Type::Unknown | Type::Never)
                         || matches!(ty, Type::Var(var) if matches!(
                             type_var::snapshot(var), type_var::TypeVar::Link { .. }
                         ))
@@ -2683,7 +2952,7 @@ impl Checker {
                                 &mut |generic, evidence| {
                                     if generic == name
                                         && !type_var::any_nested(evidence, &|ty| {
-                                            matches!(ty, Type::Unknown | Type::Error | Type::Var(_))
+                                            matches!(ty, Type::Unknown | Type::Error | Type::Never | Type::Var(_))
                                         })
                                         && self.types_compatible(
                                             &substitutions[name].deep_resolved(),
@@ -2762,7 +3031,7 @@ impl Checker {
                 let element = match elements.as_slice() {
                     [] => Type::Never,
                     [only] => validate(only),
-                    many => Type::TsUnion(many.iter().map(validate).collect()),
+                    many => Self::union_members(many.iter().map(validate).collect()),
                 };
                 Type::Array(Arc::new(element))
             }
@@ -2862,7 +3131,7 @@ impl Checker {
     fn fresh_record_evidence(&mut self, ty: &Type) -> Type {
         use super::type_var::{self, TypeVar};
         type_var::map_children(ty, &mut |ty| match ty {
-            Type::Unknown => {
+            Type::Unknown | Type::Never => {
                 let ty = Type::unbound(self.next_var);
                 self.next_var += 1;
                 Some(ty)
@@ -2875,13 +3144,13 @@ impl Checker {
         })
     }
 
-    fn finish_record_inference(ty: &Type) -> Type {
+    fn finish_record_inference(ty: &Type, first_local: u64) -> Type {
         use super::type_var::{self, TypeVar};
         type_var::map_children(ty, &mut |ty| match ty {
             Type::Var(var) => match type_var::snapshot(var) {
-                TypeVar::Link { type_ } => Some(Self::finish_record_inference(&type_)),
-                TypeVar::Unbound { .. } => Some(Type::Unknown),
-                TypeVar::Generic { .. } => None,
+                TypeVar::Link { type_ } => Some(Self::finish_record_inference(&type_, first_local)),
+                TypeVar::Unbound { id } if id >= first_local => Some(Type::Unknown),
+                TypeVar::Unbound { .. } | TypeVar::Generic { .. } => None,
             },
             _ => None,
         })
@@ -3625,6 +3894,8 @@ impl Checker {
             })
             .collect();
         self.constrain_variant_from_context(owner, params, &substitutions);
+        let inferred_params = params.iter()
+            .filter(|name| substitutions[*name].is_unbound()).cloned().collect::<Vec<_>>();
         let mut positional = 0;
         let mut inputs = Vec::with_capacity(args.len());
         for arg in args {
@@ -3678,18 +3949,26 @@ impl Checker {
             let expected = Self::substitute_generics(template, &substitutions);
             let actual =
                 self.record_input_type(Some(expression), &actual, RecordInputPurpose::Validation);
-            if conflict || !self.record_types_compatible(&expected, &actual) {
+            let mut consistent_evidence = true;
+            Self::visit_generic_evidence(template, &actual, &inferred_params, &mut |name, evidence| {
+                // The solution may still be a caller parameter awaiting generalization.
+                // Keep its identity instead of finalizing it to unknown.
+                consistent_evidence &= self.record_types_compatible(evidence, &substitutions[name]);
+            });
+            if conflict || !consistent_evidence || !self.record_types_compatible(&expected, &actual) {
                 let (message, label) = self.type_mismatch_detail(&expected, &actual);
                 self.emit_error(message, expression.span, ErrorCode::TypeMismatch, label);
             }
         }
-        Type::Applied {
+        let applied = Type::Applied {
             name: owner.clone(),
             args: params
                 .iter()
                 .map(|name| substitutions[name].clone())
                 .collect(),
-        }
+        };
+        self.check_applied_erased_payloads(&applied, span);
+        applied
     }
 
     fn constrain_variant_from_context(
@@ -4159,6 +4438,7 @@ impl Checker {
                             .map(|value| Type::StringLiteral(value.clone()));
                         let left_ty = literal.as_ref().unwrap_or(left_ty);
                         let _ = unify::unify(first_param, left_ty);
+                        self.check_native_required_fields(right, 0, left_ty, right.span);
                         let resolved_first = first_param.deep_resolved();
                         if !self.types_compatible(&resolved_first, left_ty)
                             && !((self.expr_types.resolution().foreign_types.contains_key(&right.id)
@@ -4305,7 +4585,7 @@ impl Checker {
         callback
     }
 
-    fn unify_stdlib_argument(expected: &Type, actual: &Type) {
+    fn unify_stdlib_argument(&mut self, expected: &Type, actual: &Type) {
         if let (
             Type::Function {
                 params,
@@ -4328,7 +4608,48 @@ impl Checker {
             }
             let _ = unify::unify(return_type, ret);
         } else {
-            let _ = unify::unify(expected, actual);
+            let actual = self.nullable_argument_evidence(expected, actual);
+            let _ = unify::unify(expected, &actual);
+        }
+    }
+
+    fn nullable_argument_evidence(&self, expected: &Type, actual: &Type) -> Type {
+        fn normalize(checker: &Checker, ty: &Type, depth: usize) -> Type {
+            if depth >= 64 { return ty.clone(); }
+            if let Some(alias) = checker.unfold_structural_alias(ty) {
+                return normalize(checker, &alias, depth + 1);
+            }
+            match ty.resolved() {
+                Type::TsUnion(members) => Checker::union_members(members.iter()
+                    .map(|ty| normalize(checker, ty, depth + 1)).collect()),
+                ty => ty,
+            }
+        }
+        if matches!(&expected.resolved(), Type::TsUnion(members)
+            if members.iter().any(|ty| matches!(ty, Type::Null)))
+        {
+            normalize(self, actual, 0)
+        } else {
+            actual.clone()
+        }
+    }
+
+    fn resolve_stdlib_return(&mut self, display: &str, result: &Type, null_only: bool, span: Span) -> Type {
+        let result = result.deep_resolved();
+        if display == "Option.fromNullable"
+            && null_only
+            && result.option_inner().is_some_and(Type::is_unbound)
+        {
+            Type::option_of(Type::Never)
+        } else if display == "Option.fromNullable"
+            && result.option_inner().is_some_and(Type::is_undetermined)
+        {
+            self.emit_error("cannot infer a safe payload for `Option.fromNullable`",
+                span, ErrorCode::TypeMismatch,
+                "annotate the input with a concrete nullable type; unresolved inputs may contain undefined");
+            Type::Error
+        } else {
+            result
         }
     }
 
@@ -4375,7 +4696,7 @@ impl Checker {
             .filter(|_| expects_literal)
             .map(|value| Type::StringLiteral(value.clone()));
         let input = literal.as_ref().unwrap_or(input);
-        let _ = unify::unify(param, input);
+        self.unify_stdlib_argument(param, input);
         let expected = param.deep_resolved();
         if !self.types_compatible(&expected, input) {
             let (msg, label) = self.type_mismatch_detail(&expected, input);
@@ -4447,7 +4768,7 @@ impl Checker {
                 let actual_ty = self.check_stdlib_value(e, inst_param);
                 self.ctx.lambda_param_hints.clear();
                 if let Some(p) = inst_param {
-                    Self::unify_stdlib_argument(p, &actual_ty);
+                    self.unify_stdlib_argument(p, &actual_ty);
                     checked_args.push((i + prefix, actual_ty, e.span));
                 }
             }
@@ -4480,7 +4801,8 @@ impl Checker {
         // Foreign input: generics can't be resolved, propagate Foreign
         // so chained calls like db.insert(...).values(...).returning() |> await
         // don't collapse to Unknown.
-        let resolved_ret = inst_ret.deep_resolved();
+        let null_only = matches!(self.normalize_nullable_type(left_ty, 0), Type::Null);
+        let resolved_ret = self.resolve_stdlib_return(display_name, &inst_ret, null_only, right.span);
         match (&resolved_ret, left_ty) {
             (_, Type::Foreign { .. }) if matches!(resolved_ret, Type::Var(_)) => left_ty.clone(),
             _ if left_ty.is_result()
@@ -5581,6 +5903,7 @@ pub fn simple_resolve_type_expr<T>(type_expr: &crate::parser::ast::TypeExpr<T>) 
                 type_layout::TYPE_BOOLEAN => Type::Bool,
                 type_layout::TYPE_UNIT => Type::Unit,
                 type_layout::TYPE_UNDEFINED => Type::Undefined,
+                "null" => Type::Null,
                 _ if !type_args.is_empty() => Type::Applied {
                     name: name.to_string(),
                     args: type_args.iter().map(simple_resolve_type_expr).collect(),
@@ -5622,6 +5945,9 @@ pub fn simple_resolve_type_expr<T>(type_expr: &crate::parser::ast::TypeExpr<T>) 
         TypeExprKind::StringLiteral(value) => Type::StringLiteral(value.clone()),
         TypeExprKind::Intersection(types) => {
             let resolved: Vec<Type> = types.iter().map(simple_resolve_type_expr).collect();
+            if resolved.len() > 1 && resolved.iter().any(super::type_resolve::has_explicit_null) {
+                return Type::Error;
+            }
             let mut fields = Vec::new();
             let mut all_records = true;
             for ty in &resolved {

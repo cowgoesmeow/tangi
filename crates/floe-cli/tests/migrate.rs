@@ -423,6 +423,8 @@ export const message: string = '${literal}\\b\b\f\n😀';
 export function divide(a: number, b: number, c: number): number { return a / (b / c); }
 export function echo(value: string): string { return value; }
 export async function later(value: Promise<string>): Promise<string> { return await value; }
+export function absent(): string | undefined { return undefined; }
+export function unlabelled(): string | null { return null; }
 export function display(s: string | null): string { return s === null ? 'unknown' : s; }
 export function displayUndefined(s: string | undefined): string { if (s !== undefined) { return s; } else { return 'unknown'; } }
 export function guard(s: string | null): string { if (s === null) return 'missing'; return s; }
@@ -451,6 +453,7 @@ export function discount(n: number): number { const doubled = n * 2; if (n > 10)
 if (message !== '${literal}\\b\b\f\n😀') throw Error('string changed');
 if (divide(8, 4, 2) !== 4 || divide(1, 2, 1) !== 0.5) throw Error('numeric order changed');
 if (await later(Promise.resolve('done')) !== 'done') throw Error('async changed');
+if (absent() !== undefined || unlabelled() !== null) throw Error('absence changed');
 if (display(null) !== 'unknown' || display('') !== '' || display('hello') !== 'hello') throw Error('nullable input changed');
 if (displayUndefined(undefined) !== 'unknown' || displayUndefined('') !== '') throw Error('undefined input changed');
 if (guard(null) !== 'missing' || guard('') !== '' || guard('x') !== 'x') throw Error('guard narrowing changed');
@@ -466,7 +469,6 @@ if (discount(10) !== 10 || discount(11) !== 22) throw Error('guard branch change
 #[test]
 fn api_and_lossy_nullable_rejections_leave_no_candidate() {
     for text in [
-        "export function absent(): string | undefined { return undefined; }",
         "export type Absence = string | null | undefined;",
         "export function shadow(undefined: number): number { return undefined; }",
         "export function Array(n: number): number { return n; }",

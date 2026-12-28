@@ -789,6 +789,7 @@ impl Lowerer<'_> {
                 Some(self.expr(ExprKind::TemplateLiteral(parts), span))
             }
             SyntaxKind::BOOL => Some(self.expr(ExprKind::Bool(text == "true"), span)),
+            SyntaxKind::NULL => Some(self.expr(ExprKind::Null, span)),
             SyntaxKind::IDENT => Some(self.expr(ExprKind::Identifier(text.to_string()), span)),
             SyntaxKind::UNDERSCORE => Some(self.expr(ExprKind::Placeholder, span)),
             SyntaxKind::KW_CLEAR => Some(self.expr(ExprKind::Clear, span)),

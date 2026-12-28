@@ -1695,10 +1695,10 @@ export function readNull(x:number|null):number {
             r#"
 import trusted { lookupNull, lookupUndefined, readUndefined, readNull } from "./sdk"
 export fn toUndefined(x: number): number {
-    x |> lookupNull(_) |> readUndefined(_)
+    x |> lookupNull(_) |> Option.fromNullable |> readUndefined(_)
 }
 export fn toNull(x: number): number {
-    x |> lookupUndefined(_) |> readNull(_)
+    x |> lookupUndefined(_) |> Option.toNullable |> readNull(_)
 }
 "#,
         ),
@@ -1765,11 +1765,11 @@ export function consume(a:number|undefined,b:number|undefined):number {
             r#"
 import trusted { lookup, consume } from "./sdk"
 export fn bound(n: number): number {
-    const x = lookup(n)
+    const x = lookup(n) |> Option.fromNullable
     consume(x, x)
 }
 export fn piped(n: number): number {
-    n |> lookup(_) |> consume(_, _)
+    n |> lookup(_) |> Option.fromNullable |> consume(_, _)
 }
 "#,
         ),

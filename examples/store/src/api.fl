@@ -16,7 +16,7 @@ type ProductResponse = {
     rating: number,
     stock: number,
     tags: Array<string>,
-    brand: Option<string>,
+    brand: Option<string | null>,
     thumbnail: string,
     images: Array<string>,
 }
@@ -63,7 +63,11 @@ fn toProduct(data: ProductResponse): Product {
         rating: data.rating,
         stock: data.stock,
         tags: data.tags,
-        brand: data.brand |> Option.unwrapOr(""),
+        brand: match data.brand {
+            Some(null) -> "",
+            Some(name) -> name,
+            None -> "",
+        },
         thumbnail: data.thumbnail,
         images: data.images,
     }

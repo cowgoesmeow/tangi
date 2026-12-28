@@ -2,9 +2,8 @@
 source: crates/floe-core/tests/snapshot_codegen.rs
 expression: output
 ---
-type __FloeEqShape = { optional?: boolean; item?: __FloeEqShape; fields?: Record<string, __FloeEqShape> };
-function __floeEq(a: unknown, b: unknown, shape?: __FloeEqShape): boolean {
-  if (a == null || b == null) return a === b || (shape?.optional === true && a == null && b == null);
+function __floeEq(a: unknown, b: unknown): boolean {
+  if (a === null || b === null) return a === b;
   if (typeof a !== "object" || typeof b !== "object") return a === b;
   if (Array.isArray(a) || Array.isArray(b)) {
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
@@ -12,7 +11,7 @@ function __floeEq(a: unknown, b: unknown, shape?: __FloeEqShape): boolean {
   if (a instanceof globalThis.Map || b instanceof globalThis.Map) {
     if (!(a instanceof globalThis.Map && b instanceof globalThis.Map) || a.size !== b.size) return false;
     for (const [key, value] of a) {
-      if (!b.has(key) || !__floeEq(value, b.get(key), shape?.item)) return false;
+      if (!b.has(key) || !__floeEq(value, b.get(key))) return false;
     }
     return true;
   }
@@ -24,15 +23,15 @@ function __floeEq(a: unknown, b: unknown, shape?: __FloeEqShape): boolean {
   const keys = Object.keys(a);
   if (keys.length !== Object.keys(b).length) return false;
   return keys.every(k => Object.prototype.hasOwnProperty.call(b, k) &&
-    __floeEq((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], shape?.item ?? shape?.fields?.[k]));
+    __floeEq((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
 }
 
-type Row = { id: number | null | undefined; name: string };
+type Row = { id: number | undefined; name: string };
 
 export function same(x: Row, y: Row): boolean {
-  return __floeEq(x, y, {"fields":{"id":{"optional":true}}});
+  return __floeEq(x, y);
 }
 
 export function decode(raw: unknown): { ok: true; value: Row } | { ok: false; error: Error } {
-  return (() => { const __v = raw; const __active = new WeakSet<object>(); if (typeof __v !== "object" || __v === null || Array.isArray(__v)) return { ok: false as const, error: new Error("expected object, got " + typeof __v) }; if (__active.has(__v)) return { ok: false as const, error: new Error("Cyclic input") }; __active.add(__v); if (Object.prototype.hasOwnProperty.call(__v, "id")) { if ((__v as any)["id"] !== undefined && (__v as any)["id"] !== null) { if (typeof (__v as any)["id"] !== "number") return { ok: false as const, error: new Error("expected number, got " + typeof (__v as any)["id"]) }; } } if (!Object.prototype.hasOwnProperty.call(__v, "name")) return { ok: false as const, error: new Error("Missing required field") }; if (typeof (__v as any)["name"] !== "string") return { ok: false as const, error: new Error("expected string, got " + typeof (__v as any)["name"]) }; __active.delete(__v); return { ok: true as const, value: __v as Row }; })();
+  { const __v = raw; { const __active = new WeakSet<object>(); if (typeof __v !== "object" || __v === null || Array.isArray(__v)) return { ok: false as const, error: new Error("expected object, got " + typeof __v) }; if (__active.has(__v)) return { ok: false as const, error: new Error("Cyclic input") }; __active.add(__v); if (Object.prototype.hasOwnProperty.call(__v, "id")) { if ((__v as any)["id"] !== undefined) { if (typeof (__v as any)["id"] !== "number") return { ok: false as const, error: new Error("expected number, got " + typeof (__v as any)["id"]) }; } } if (!Object.prototype.hasOwnProperty.call(__v, "name")) return { ok: false as const, error: new Error("Missing required field") }; if (typeof (__v as any)["name"] !== "string") return { ok: false as const, error: new Error("expected string, got " + typeof (__v as any)["name"]) }; __active.delete(__v); return { ok: true as const, value: __v as Row }; }; }
 }

@@ -11,7 +11,7 @@ const r = { __tag: "Rect" as const, _0: 10, _1: 20 };
 const p = { __tag: "Point" as const };
 
 function describe(s: Shape): string {
-  return (s.__tag === "Circle" ? (() => { const radius = s.value; return `circle r=${radius}`; })() : (s.__tag === "Rect" ? (() => { const w = s._0; const h = s._1; return `rect ${w}x${h}`; })() : (s.__tag === "Point" ? "point" : (() => { throw new Error("non-exhaustive match"); })())));
+  if (s.__tag === "Circle") { const radius = s.value; return `circle r=${radius}`;} if (s.__tag === "Rect") { const w = s._0; const h = s._1; return `rect ${w}x${h}`;} if (s.__tag === "Point") { return "point";} throw new globalThis.Error("non-exhaustive match");
 }
 
 const _d = describe(c);

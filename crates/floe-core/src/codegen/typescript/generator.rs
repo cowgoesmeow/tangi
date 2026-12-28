@@ -472,6 +472,9 @@ pub(crate) struct TypeScriptGenerator<'a> {
     pub(super) needs_deep_equal: bool,
     /// One module-local helper, named against bindings in every nested scope.
     pub(super) filter_map_helper: Option<String>,
+    pub(super) record_helper: Option<String>,
+    error_constructor: Option<String>,
+    pub(super) validation_helpers: std::collections::BTreeMap<String, String>,
     pub(super) has_jsx: bool,
     /// Set when a type annotation emitted the name `JSX.Element`. It
     /// decides whether the file gets `type_layout::JSX_TYPE_IMPORT`.
@@ -506,6 +509,9 @@ impl<'a> TypeScriptGenerator<'a> {
             current_type_param_bounds: HashMap::new(),
             needs_deep_equal: false,
             filter_map_helper: None,
+            record_helper: None,
+            error_constructor: None,
+            validation_helpers: std::collections::BTreeMap::new(),
             has_jsx: false,
             wrote_jsx_element: false,
             emitted_factories: HashSet::new(),
@@ -539,7 +545,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 diagnostics: std::mem::take(&mut self.diagnostics),
             };
         }
-        self.reserved_capture_names = super::capture_names::reserved_names(program);
+        self.reserved_capture_names = self.ctx.lowering.returns.reserved_names.clone();
         // Emit TypeScript interfaces for all traits used as generic bounds
         let interface_doc = self.emit_trait_interfaces();
         let has_interfaces = !matches!(&interface_doc, Document::Vec(v) if v.is_empty());
@@ -551,7 +557,7 @@ impl<'a> TypeScriptGenerator<'a> {
             .map(|item| self.emit_item(item))
             .collect();
         let mut prefix = Vec::new();
-        if (self.filter_map_helper.is_some() || !self.projection_bindings.is_empty())
+        if (self.record_helper.is_some() || !self.validation_helpers.is_empty() || self.error_constructor.is_some() || self.filter_map_helper.is_some() || !self.projection_bindings.is_empty())
             && !program.items.iter().any(|item| match &item.kind {
                 ItemKind::Import(_) | ItemKind::ReExport(_) | ItemKind::DefaultExport(_) => true,
                 ItemKind::Const(decl) => decl.exported,
@@ -570,6 +576,25 @@ impl<'a> TypeScriptGenerator<'a> {
         if let Some(declarations) = self.take_projection_declarations() {
             prefix.push(declarations);
             prefix.push(pretty::str("\n\n"));
+        }
+        if let Some(name) = &self.record_helper {
+            prefix.push(pretty::str(super::abi::record_helper(name, self.ctx.local_names.contains("globalThis"))));
+        }
+        if let Some(name) = &self.error_constructor {
+            let constructor = if !self.ctx.local_names.contains("globalThis") {
+                "globalThis.Error"
+            } else if !self.ctx.local_names.contains("Error") {
+                "Error"
+            } else {
+                "TypeError"
+            };
+            prefix.push(pretty::str(format!("const {name} = {constructor};\n\n")));
+        }
+        for (checks, name) in std::mem::take(&mut self.validation_helpers) {
+            let active = if checks.contains("__active.") { "const __active = new WeakSet<object>(); " } else { "" };
+            prefix.push(pretty::str(format!(
+                "function {name}<T>(__v: unknown) {{ {active}{checks}return {{ ok: true as const, value: __v as T }}; }}\n\n"
+            )));
         }
         if self.needs_deep_equal {
             prefix.push(deep_equal_doc());
@@ -610,6 +635,18 @@ impl<'a> TypeScriptGenerator<'a> {
             has_jsx: self.has_jsx,
             diagnostics: std::mem::take(&mut self.diagnostics),
         }
+    }
+
+    pub(super) fn match_failure(&mut self, message: &str) -> Document {
+        let constructor = if self.reserved_capture_names.contains("globalThis") {
+            if self.error_constructor.is_none() {
+                self.error_constructor = Some(self.fresh_capture_name());
+            }
+            self.error_constructor.as_deref().expect("allocated constructor alias")
+        } else {
+            "globalThis.Error"
+        };
+        pretty::str(format!("throw new {constructor}(\"{message}\");"))
     }
 
     pub(super) fn fresh_capture_name(&mut self) -> String {
@@ -768,9 +805,8 @@ fn source_imports_jsx(program: &TypedProgram) -> bool {
 /// The deep-equality helper function, prepended when `==` or `!=` is used.
 fn deep_equal_doc() -> Document {
     pretty::str(format!(
-        r#"type __FloeEqShape = {{ optional?: boolean; item?: __FloeEqShape; fields?: Record<string, __FloeEqShape> }};
-function {DEEP_EQUAL_FN}(a: unknown, b: unknown, shape?: __FloeEqShape): boolean {{
-  if (a == null || b == null) return a === b || (shape?.optional === true && a == null && b == null);
+        r#"function {DEEP_EQUAL_FN}(a: unknown, b: unknown): boolean {{
+  if (a === null || b === null) return a === b;
   if (typeof a !== "object" || typeof b !== "object") return a === b;
   if (Array.isArray(a) || Array.isArray(b)) {{
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
@@ -778,7 +814,7 @@ function {DEEP_EQUAL_FN}(a: unknown, b: unknown, shape?: __FloeEqShape): boolean
   if (a instanceof globalThis.Map || b instanceof globalThis.Map) {{
     if (!(a instanceof globalThis.Map && b instanceof globalThis.Map) || a.size !== b.size) return false;
     for (const [key, value] of a) {{
-      if (!b.has(key) || !{DEEP_EQUAL_FN}(value, b.get(key), shape?.item)) return false;
+      if (!b.has(key) || !{DEEP_EQUAL_FN}(value, b.get(key))) return false;
     }}
     return true;
   }}
@@ -790,7 +826,7 @@ function {DEEP_EQUAL_FN}(a: unknown, b: unknown, shape?: __FloeEqShape): boolean
   const keys = Object.keys(a);
   if (keys.length !== Object.keys(b).length) return false;
   return keys.every(k => Object.prototype.hasOwnProperty.call(b, k) &&
-    {DEEP_EQUAL_FN}((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], shape?.item ?? shape?.fields?.[k]));
+    {DEEP_EQUAL_FN}((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
 }}
 
 "#
