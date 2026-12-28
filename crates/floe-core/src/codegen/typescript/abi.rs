@@ -123,7 +123,19 @@ pub(super) fn needs_conversion(t: &TsType) -> bool {
         TsType::Array(inner) | TsType::Rest(inner) => needs_conversion(inner),
         TsType::Tuple(items) => items.iter().any(needs_conversion),
         TsType::Object(fields) => fields.iter().any(|f| f.optional || needs_conversion(&f.ty)),
-        _ => t.is_nullable(),
+        // Null and undefined already have their wire representations. A
+        // nullable union only needs an adapter when its single payload does.
+        // Multi-payload unions are deliberately left untouched by convert.
+        TsType::Union(parts) if t.is_nullable() => {
+            let mut payload = parts
+                .iter()
+                .filter(|t| !matches!(t, TsType::Null | TsType::Undefined));
+            match (payload.next(), payload.next()) {
+                (Some(inner), None) => needs_conversion(inner),
+                _ => false,
+            }
+        }
+        _ => false,
     }
 }
 

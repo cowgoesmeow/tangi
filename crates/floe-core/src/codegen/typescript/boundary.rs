@@ -46,10 +46,18 @@ fn abi_return(return_type: &TsType) -> String {
         && args.len() == 1
     {
         let value = convert(&args[0], "$value", false);
-        return format!("return fn(...wire).then($value => {value});");
+        return if value == "$value" {
+            "return fn(...wire);".into()
+        } else {
+            format!("return fn(...wire).then($value => {value});")
+        };
     }
     let result = convert(return_type, "result", false);
-    format!("const result = fn(...wire); return {result};")
+    if result == "result" {
+        "return fn(...wire);".into()
+    } else {
+        format!("const result = fn(...wire); return {result};")
+    }
 }
 
 impl TypeScriptGenerator<'_> {
@@ -135,16 +143,12 @@ impl TypeScriptGenerator<'_> {
                 let source = source(i);
                 let value = format!("args[{i}]");
                 if p.optional {
-                    let nullable = matches!(&p.ty, TsType::Union(parts) if parts.contains(&TsType::Null))
-                        || matches!(p.ty, TsType::Null);
-                    let absent = "=== undefined";
                     let converted = convert_with_source(&p.ty, &value, true, source);
-                    let present = if nullable {
-                        format!("({value} === null ? null : {converted})")
+                    if converted == value {
+                        value
                     } else {
-                        converted
-                    };
-                    format!("({value} {absent} ? undefined : {present})")
+                        format!("({value} === undefined ? undefined : {converted})")
+                    }
                 } else {
                     convert_with_source(&p.ty, &value, true, source)
                 }
@@ -156,7 +160,8 @@ impl TypeScriptGenerator<'_> {
             .rposition(|p| !p.optional && !matches!(p.ty, TsType::Rest(_)))
             .map_or(0, |i| i + 1);
         let body = abi_return(return_type);
-        let trim = if params.iter().any(|p| matches!(p.ty, TsType::Rest(_))) {
+        let trim = if !params.iter().any(|p| p.optional)
+            || params.iter().any(|p| matches!(p.ty, TsType::Rest(_))) {
             String::new()
         } else {
             format!(

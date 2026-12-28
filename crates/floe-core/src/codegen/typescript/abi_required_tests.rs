@@ -36,7 +36,8 @@ for (const outboundDirection of [false, true]) {
     get nullable() { if (++nullable !== 1) throw Error('nullable repeated'); return { get label() { labels++; return 'kept'; } }; },
   };
   const result = outboundDirection ? outbound(value) : inbound(value);
-  if (nested !== 1 || nullable !== 1 || labels !== 2 || result.nested.label !== 'kept' || result.nullable?.label !== 'kept') throw Error('payload');
+  if (result !== value || Number(nested) !== 0 || Number(nullable) !== 0 || Number(labels) !== 0) throw Error('identity conversion read getters');
+  if (result.nested.label !== 'kept' || result.nullable?.label !== 'kept' || nested !== 1 || nullable !== 1 || labels !== 2) throw Error('payload');
 }
 const received: { nested: { label: string | null }; nullable: { label: string | null } | null } = inbound({ nested: { label: null }, nullable: null });
 if (received.nested.label !== null || received.nullable !== null) throw Error('inbound null');
@@ -46,9 +47,10 @@ function produce(): Parameters<typeof inbound>[0] {
   return { nested: { get label() { if (++nullReads !== 1) throw Error('null read repeated'); return null; } }, nullable: null };
 }
 const expressionResult = expression();
-if (calls !== 1 || nullReads !== 1 || expressionResult.nested.label !== null || expressionResult.nullable !== null) throw Error('expression conversion');
+if (calls !== 1 || Number(nullReads) !== 0 || expressionResult.nested.label !== null || nullReads !== 1 || expressionResult.nullable !== null) throw Error('expression conversion');
 const sent: { nested: { label: string | null }; nullable: { label: string | null } | null } = outbound({ nested: { label: null }, nullable: null });
 if (sent.nested.label !== null || sent.nullable !== null) throw Error('outbound null');
+if (!Object.hasOwn(sent, 'nested') || !Object.hasOwn(sent, 'nullable')) throw Error('required keys');
 "#,
     );
     let dir = tempfile::tempdir().unwrap();
