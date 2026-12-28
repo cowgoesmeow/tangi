@@ -846,17 +846,22 @@ fn publish_excluding_with<T>(
 // Check the current destination through fresh ancestors and current bytes.
 fn validate_destination(target: &Path, owned: Option<&Entry>) -> Result<()> {
     inspect(target)?;
+    validate_contents(target, owned)
+}
+
+fn validate_contents(target: &Path, owned: Option<&Entry>) -> Result<()> {
     let _ownership = floe_core::timings::OWNERSHIP.start();
     floe_core::timings::record_path("ownership_checked", target);
+    // Never open a foreign destination: it might be a large file or a FIFO.
+    let Some(entry) = owned else {
+        if target.try_exists()? {
+            bail!("output would overwrite a non-owned file: {}", target.display());
+        }
+        return Ok(());
+    };
     match fs::read(target) {
-        Ok(bytes) => match owned {
-            Some(entry) if entry.fingerprint == fingerprint(&bytes) => Ok(()),
-            Some(_) => bail!("owned output was modified: {}", target.display()),
-            None => bail!(
-                "output would overwrite a non-owned file: {}",
-                target.display()
-            ),
-        },
+        Ok(bytes) if entry.fingerprint == fingerprint(&bytes) => Ok(()),
+        Ok(_) => bail!("owned output was modified: {}", target.display()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error.into()),
     }
@@ -919,8 +924,11 @@ fn publish_prepared(
     // Validate the entire affected set before taking backups: a stale manifest
     // must not cause rollback to restore files that were never ours to mutate.
     // Stale and newly emitted names are disjoint by construction.
+    let mut inspection = Inspection::default();
     for path in &affected {
-        validate_destination(&root.join(path), old.get(path))?;
+        let target = root.join(path);
+        inspection.inspect(&target)?;
+        validate_contents(&target, old.get(path))?;
     }
     let recovery = Recovery::prepare(root, old, manifest, &affected, next)?;
     recovery.stage(staging.path())?;
@@ -950,8 +958,9 @@ fn publish_prepared(
             create_output_parents(&target, &mut directories)?;
 
             validate_destination(&target, old.get(path))?;
-            inspect(&fresh.join(index.to_string()))?;
-            fs::rename(fresh.join(index.to_string()), &target)?;
+            let staged = fresh.join(index.to_string());
+            inspect(&staged)?;
+            fs::rename(staged, &target)?;
             installed.push(target);
         }
         for path in old.keys().filter(|path| !next.contains_key(*path)) {
