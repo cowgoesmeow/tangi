@@ -60,23 +60,21 @@ export trait Display {
   fn display(self): string
 }
 
-// Export every method in a trait impl at once
-export impl Display for User {
-  fn display(self): string { self.name }
-}
-```
-
-Import traits with the `for` prefix -- the same syntax used to pull in cross-file impl-block methods:
-
-```floe
-import { User, for Display } from "./types"
-
+// The methods follow the exported contract
 impl Display for User {
   fn display(self): string { self.name }
 }
 ```
 
-Writing `import { Display }` for a trait is an error -- the compiler asks you to add the `for` prefix.
+Import the trait by name to activate its implementations:
+
+```floe
+import { User, Display } from "./types"
+
+fn label(user: User): string { user |> display }
+```
+
+Reserve `import { for User }` for separate extensions. Trait methods inherit the visibility of the trait, with no per-method modifier.
 
 ## Multiple Traits
 

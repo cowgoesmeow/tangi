@@ -111,17 +111,9 @@ import { Todo, Filter, for Array, for string } from "./todo"
 
 `import { for Type }` brings all exported impl-block functions for that type from the imported file. For generic types, use the base type only (no type params) -- `import { for Array }` brings all `impl Array<T>` extensions.
 
-The same `for` prefix is required for [traits](/docs/guide/traits/). A trait is behaviour, not data, so it must be imported like a impl-block rather than like a type:
+For [traits](/docs/guide/traits/), write `import { SnippetRepository } from "./repositories"`.
 
-```floe
-// ❌ error -- traits require the `for` prefix
-import { SnippetRepository } from "./repositories"
-
-// ✅ correct
-import { for SnippetRepository } from "./repositories"
-```
-
-Importing a type still auto-imports its impl-block functions from the same file. The `import { for Type }` syntax is for cross-file impl-blocks and trait contracts.
+Importing a type still auto-imports its impl-block functions from the same file. Use `import { for Type }` for extensions in a separate file. Import a trait by its own name to activate its implementations.
 
 ## Real-World Example
 
@@ -182,17 +174,17 @@ impl User {
 }
 ```
 
-Prefix the whole block with `export` to export every method at once. This is the natural shape for trait implementations, where all methods are part of the contract:
+Use `export impl` or `internal impl` for the default access of an inherent block. A method can override that default without exceeding the visibility of its owner:
 
 ```floe
-export impl Display for User {
+export impl User {
   fn display(self): string {
     `${self.name} (${self.age})`
   }
 }
 ```
 
-Per-method `export` is useful for plain `impl` blocks where only some methods should be public. Block-level `export` keeps trait implementations tidy.
+Use a separate unmarked block for file-private methods. In `impl Display for User`, visibility comes from the trait contract. Do not mark individual trait methods `export` or `internal`.
 
 ## Rules
 

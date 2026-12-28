@@ -10,7 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Private fork release `0.36.0-privfloe.1`
 
 - **Migration:** use `struct` for nominal records, `enum` for tagged variants, `type` for structural aliases and `impl` for methods. Preview `floe migrate --from-035 --dry-run src` on original sources before converting once.
-- Call generic methods through the receiver and associated functions through their owner. TypeScript callers use plain values and a typed namespace.
+- Call generic methods through the receiver and associated functions through their owner. Use qualified enum constructors and patterns when names collide, and pass unbound methods as functions. TypeScript callers use plain values and a typed namespace.
+- Trait methods inherit contract visibility. The migrator removes redundant exports and stops on ambiguous method calls instead of guessing the receiver.
+- Editor references and rename follow method owners, including calls inside interpolations. Quick fixes help qualify legacy calls and convert nominal declarations.
 - Use `internal` for declarations shared within one package. An inherent method can override the visibility of its block without exposing a less visible owner.
 - [Application comparisons](floe-roadmap/APPLICATIONS.md) · [Upgrade and rollback](site/src/content/docs/start.md#upgrade-from-035)
 
