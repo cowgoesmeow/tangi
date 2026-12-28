@@ -66,7 +66,7 @@ impl Plan<'_> {
                             &mut self.nested,
                             &mut self.regions,
                             &self.unit_variants,
-                            &mut self.bound_args,
+                            &mut Some(&mut self.bound_args),
                         )?;
                         self.source.push('}');
                     }
@@ -90,7 +90,7 @@ impl Plan<'_> {
                         &mut self.nested,
                         &mut self.regions,
                         &self.unit_variants,
-                        &mut self.bound_args,
+                        &mut Some(&mut self.bound_args),
                     )?;
                     self.source.push('}');
                     self.regions.push((offset..self.source.len(), expr.span));

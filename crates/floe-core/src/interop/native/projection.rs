@@ -22,7 +22,14 @@ impl<'a> ForeignType<'a> {
         if let Some(map) = self.standard_map()? {
             return Ok(map);
         }
-        self.materialize(&mut Vec::new(), &mut 128)
+        self.materialize(&mut Vec::new(), &mut 128, &[])
+    }
+
+    pub(crate) fn project_preserving(&self, names: &[&str]) -> Result<TsType, String> {
+        if let Some(map) = self.standard_map()? {
+            return Ok(map);
+        }
+        self.materialize(&mut Vec::new(), &mut 128, names)
     }
 
     /// Keep a proven native Map reference nominal even when demand projection
@@ -358,7 +365,14 @@ impl<'a> ForeignType<'a> {
         ])))
     }
 
-    fn materialize(&self, stack: &mut Vec<u64>, remaining: &mut usize) -> Result<TsType, String> {
+    fn materialize(&self, stack: &mut Vec<u64>, remaining: &mut usize, names: &[&str]) -> Result<TsType, String> {
+        if !names.is_empty()
+            && matches!(self.flags, 1_048_576 | 268_435_456 | 134_217_728)
+            && let Some(TsType::Named(name)) = self.nominal_type()?
+            && names.contains(&name.as_str())
+        {
+            return Ok(TsType::Named(name));
+        }
         if *remaining == 0 || stack.len() >= 12 || stack.contains(&self.id) {
             return Err("recursive or oversized foreign type; use a typed wrapper".into());
         }
@@ -403,11 +417,11 @@ impl<'a> ForeignType<'a> {
                 TsType::Named(name.as_str().ok_or("missing type parameter name")?.into())
             }
             // TSRS exposes callable builders and their methods as intersections.
-            1_048_576 | 268_435_456 => self.object(stack, remaining)?,
+            1_048_576 | 268_435_456 => self.object(stack, remaining, names)?,
             134_217_728 => {
                 let mut parts = Vec::new();
                 for member in self.members()? {
-                    let part = member.materialize(stack, remaining)?;
+                    let part = member.materialize(stack, remaining, names)?;
                     if !parts.contains(&part) {
                         parts.push(part);
                     }
@@ -446,7 +460,7 @@ impl<'a> ForeignType<'a> {
         Ok(ty)
     }
 
-    fn object(&self, stack: &mut Vec<u64>, remaining: &mut usize) -> Result<TsType, String> {
+    fn object(&self, stack: &mut Vec<u64>, remaining: &mut usize, names: &[&str]) -> Result<TsType, String> {
         let snapshot = self.snapshot;
         let params = json!({"type":self.id});
         if self.tuple || snapshot.query("isArrayType", params.clone())? == true {
@@ -460,7 +474,7 @@ impl<'a> ForeignType<'a> {
                 .as_array()
                 .ok_or("TSRS: missing array arguments")?
                 .iter()
-                .map(|arg| snapshot.foreign(arg)?.materialize(stack, remaining))
+                .map(|arg| snapshot.foreign(arg)?.materialize(stack, remaining, names))
                 .collect::<Result<Vec<_>, String>>()?;
             if self.tuple {
                 return Ok(TsType::Tuple(types));
@@ -472,7 +486,7 @@ impl<'a> ForeignType<'a> {
         }
         let awaited = snapshot.query("getAwaitedType", params.clone())?;
         if !awaited.is_null() && awaited["id"] != self.id {
-            let inner = snapshot.foreign(&awaited)?.materialize(stack, remaining)?;
+            let inner = snapshot.foreign(&awaited)?.materialize(stack, remaining, names)?;
             return Ok(TsType::Generic {
                 name: "Promise".into(),
                 args: vec![inner],
@@ -502,7 +516,7 @@ impl<'a> ForeignType<'a> {
                 for symbol in symbols.as_array().into_iter().flatten() {
                     let ty = snapshot
                         .symbol_type(&symbol["reference"])?
-                        .materialize(stack, remaining)?;
+                        .materialize(stack, remaining, names)?;
                     parameters.push(FunctionParam {
                         ty,
                         optional: false,
@@ -510,7 +524,7 @@ impl<'a> ForeignType<'a> {
                 }
                 let returned =
                     snapshot.query("getReturnTypeOfSignature", json!({"objectId":sig["id"]}))?;
-                let result = snapshot.foreign(&returned)?.materialize(stack, remaining)?;
+                let result = snapshot.foreign(&returned)?.materialize(stack, remaining, names)?;
                 return Ok(TsType::Function {
                     params: parameters,
                     return_type: Box::new(result),
@@ -526,7 +540,7 @@ impl<'a> ForeignType<'a> {
         // Recursive builders can still use per-call signatures. Discard frames
         // left by a failed projection, but keep the work charged to the budget.
         let depth = stack.len();
-        let record = self.record(fields, stack, remaining);
+        let record = self.record(fields, stack, remaining, names);
         if record.is_err()
             && self.has_method(fields)?
             && let Some(ty) = self.nominal_type()?
@@ -576,6 +590,7 @@ impl<'a> ForeignType<'a> {
         fields: &[serde_json::Value],
         stack: &mut Vec<u64>,
         remaining: &mut usize,
+        names: &[&str],
     ) -> Result<TsType, String> {
         if fields.is_empty() || fields.len() > *remaining {
             return Err(
@@ -595,7 +610,7 @@ impl<'a> ForeignType<'a> {
             let ty = self
                 .snapshot
                 .symbol_type(&field["reference"])?
-                .materialize(stack, remaining)
+                .materialize(stack, remaining, names)
                 .map_err(|error| format!("field `{name}`: {error}"))?;
             let optional = super::number(field, "flags")? & (1 << 24) != 0;
             result.push(ObjectField {

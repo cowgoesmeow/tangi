@@ -48,6 +48,7 @@ struct Plan<'a> {
     reads: FieldReads<'a>,
     caught_imports: HashSet<&'a str>,
     unit_variants: Vec<&'a str>,
+    local_type_names: Vec<&'a str>,
 }
 
 #[derive(Default)]
@@ -210,6 +211,13 @@ impl<'a> Plan<'a> {
             let ItemKind::Import(decl) = &item.kind else {
                 continue;
             };
+            if let Some(module) = resolved.get(&decl.source) {
+                for spec in &decl.specifiers {
+                    if module.type_decls.iter().any(|ty| ty.name == spec.name) {
+                        self.local_type_names.push(spec.alias.as_ref().unwrap_or(&spec.name));
+                    }
+                }
+            }
             if resolved.contains_key(&decl.source)
                 || matches!(
                     classify_import(dir, &decl.source, paths),
@@ -326,7 +334,7 @@ impl<'a> Plan<'a> {
                 &mut self.nested,
                 &mut self.regions,
                 &self.unit_variants,
-                &mut self.bound_args,
+                &mut Some(&mut self.bound_args),
             )?;
             self.regions.push((offset..self.source.len(), arg.span));
             self.source.push(',');
@@ -400,6 +408,7 @@ impl<'a> Plan<'a> {
             }));
         for item in &program.items {
             if let ItemKind::TypeDecl(decl) = &item.kind {
+                self.local_type_names.push(decl.name.as_str());
                 self.source
                     .push_str(&type_decl_with_variants_to_ts(decl, &bare_variants));
                 self.source.push('\n');
@@ -514,7 +523,7 @@ impl<'a> Plan<'a> {
                     &mut self.nested,
                     &mut self.regions,
                     &self.unit_variants,
-                    &mut self.bound_args,
+                    &mut Some(&mut self.bound_args),
                 )?;
                 render_type_args(&mut self.source, type_args);
                 args
@@ -1005,7 +1014,11 @@ impl<'a> Plan<'a> {
         for _ in 0..self.regions.len() {
             let source = adjusted.as_deref().unwrap_or(&self.source);
             let omissions = self.optional_omissions(&snapshot, &problems, source);
-            let writes = self.adapt_optional_writes(&snapshot, &problems, source);
+            let writes = if omissions.is_empty() {
+                self.adapt_optional_writes(&snapshot, &problems, source)
+            } else {
+                None
+            };
             let progress = writes.is_some() || !omissions.is_empty();
             if !progress {
                 break;
@@ -1162,7 +1175,7 @@ impl<'a> Plan<'a> {
             }
             return Ok(TsType::Object(fields));
         }
-        let projected = receiver.project().map_err(|e| (span, e))?;
+        let projected = receiver.project_preserving(&self.local_type_names).map_err(|e| (span, e))?;
         self.resolve_reads(id, receiver, &projected, result)?;
         Ok(projected)
     }

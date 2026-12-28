@@ -1835,3 +1835,89 @@ if (!result || reads !== 1 || fields !== 2 || calls.send !== 1 || calls.consume 
     let run = std::process::Command::new("bun").arg(dir.path().join("consumer.ts")).output().unwrap();
     assert!(run.status.success(), "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
 }
+
+#[test]
+fn exact_optional_literal_omission_preserves_contextual_callback_typing() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("tsconfig.json"), r#"{"compilerOptions":{"strict":true,"exactOptionalPropertyTypes":true,"types":[]}}"#).unwrap();
+    fs::write(dir.path().join("sdk.ts"), "export function send(input: { label?: string; cb: (n: number) => number }): number { return input.cb(3); }").unwrap();
+    let source = r#"
+import trusted { send } from "./sdk"
+export fn run(): number { send({ label: None, cb: (n) => n + 1 }) }
+export fn grouped(): number { send(({ label: None, cb: (n) => n + 2 })) }
+"#;
+    let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&dir.path().join("main.fl"), source.into());
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+    fs::write(dir.path().join("main.ts"), compiled.code).unwrap();
+    fs::write(dir.path().join("consumer.ts"), r#"
+import { run, grouped } from './main';
+const first: number = run();
+const second: number = grouped();
+if (first !== 4 || second !== 5) throw Error('callback result');
+"#).unwrap();
+    check_strict_result_consumer(dir.path());
+    let run = std::process::Command::new("bun").arg(dir.path().join("consumer.ts")).output().unwrap();
+    assert!(run.status.success(), "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+}
+
+#[test]
+fn generic_state_returns_preserve_local_named_record_payloads() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("sdk.ts"), "export declare function useState<S>(initial: S | (() => S)): [S, (next: S | ((previous: S) => S)) => void];").unwrap();
+    fs::write(dir.path().join("types.fl"), "export type Todo = { id: string, text: string, done: boolean }").unwrap();
+    fs::write(dir.path().join("types.ts"), "export type Todo = { id: string; text: string; done: boolean };").unwrap();
+    for declaration in [
+        "type Todo = { id: string, text: string, done: boolean }",
+        "import { Todo } from \"./types\"",
+    ] {
+    let source = format!(r#"
+import trusted {{ useState }} from "./sdk"
+{declaration}
+export fn snapshot(): Array<Todo> {{
+    const (todos, _setTodos) = useState<Array<Todo>>([])
+    todos
+}}
+"#);
+    let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&dir.path().join("main.fl"), source);
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+    fs::write(dir.path().join("main.ts"), compiled.code).unwrap();
+    fs::write(dir.path().join("consumer.ts"), r#"
+import { snapshot } from './main';
+const todos: Array<{ id: string; text: string; done: boolean }> = snapshot();
+void todos;
+"#).unwrap();
+    check_strict_result_consumer(dir.path());
+    }
+}
+
+#[test]
+fn required_nullable_native_fields_accept_structural_record_width() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("sdk.ts"), r#"
+interface Recursive { value: number | null; next(): Recursive }
+export function recursive(): Recursive { return { value: null, next() { return this; } }; }
+export function field(input: { value: number | null }): number { return input.value === null ? 42 : input.value; }
+"#).unwrap();
+    let source = r#"
+import trusted { recursive, field } from "./sdk"
+const node = recursive()
+export fn result(): number { field(node) }
+"#;
+    let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&dir.path().join("main.fl"), source.into());
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+    fs::write(dir.path().join("main.ts"), compiled.code).unwrap();
+    fs::write(dir.path().join("consumer.ts"), r#"
+import { result } from './main';
+const value: number = result();
+if (value !== 42) throw Error('required null changed');
+"#).unwrap();
+    check_strict_result_consumer(dir.path());
+    let run = std::process::Command::new("bun").arg(dir.path().join("consumer.ts")).output().unwrap();
+    assert!(run.status.success(), "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+}

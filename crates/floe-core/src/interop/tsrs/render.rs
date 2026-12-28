@@ -60,7 +60,7 @@ pub(super) fn render(
     nested: &mut HashMap<ExprId, usize>,
     regions: &mut Vec<(Range<usize>, Span)>,
 ) -> Option<()> {
-    render_variants(out, expr, scope, nested, regions, &[], &mut HashMap::new())
+    render_variants(out, expr, scope, nested, regions, &[], &mut None)
 }
 
 pub(super) fn render_variants(
@@ -70,7 +70,7 @@ pub(super) fn render_variants(
     nested: &mut HashMap<ExprId, usize>,
     regions: &mut Vec<(Range<usize>, Span)>,
     unit_variants: &[&str],
-    bound_args: &mut HashMap<ExprId, Range<usize>>,
+    bound_args: &mut Option<&mut HashMap<ExprId, Range<usize>>>,
 ) -> Option<()> {
     let start = out.len();
     match &expr.kind {
@@ -167,7 +167,7 @@ pub(super) fn render_variants(
             params,
             body,
         } => {
-            render_callback(out, params, body, scope, nested, regions, unit_variants, bound_args)?;
+            render_callback(out, (params, body), scope, nested, regions, unit_variants, bound_args)?;
         }
         _ => return None,
     }
@@ -184,13 +184,18 @@ pub(super) fn render_argument(
     nested: &mut HashMap<ExprId, usize>,
     regions: &mut Vec<(Range<usize>, Span)>,
     unit_variants: &[&str],
-    bound_args: &mut HashMap<ExprId, Range<usize>>,
+    bound_args: &mut Option<&mut HashMap<ExprId, Range<usize>>>,
 ) -> Option<()> {
+    if bound_args.is_none() {
+        return render_variants(out, expr, scope, nested, regions, unit_variants, bound_args);
+    }
     let start = out.len();
     out.push_str("             "); // $w + u32 + (
     render_variants(out, expr, scope, nested, regions, unit_variants, bound_args)?;
     out.push(' ');
-    bound_args.insert(expr.id, start..out.len());
+    if let Some(ranges) = bound_args.as_deref_mut() {
+        ranges.insert(expr.id, start..out.len());
+    }
     regions.push((start..out.len(), expr.span));
     Some(())
 }
@@ -209,7 +214,7 @@ fn render_object(
     nested: &mut HashMap<ExprId, usize>,
     regions: &mut Vec<(Range<usize>, Span)>,
     unit_variants: &[&str],
-    bound_args: &mut HashMap<ExprId, Range<usize>>,
+    bound_args: &mut Option<&mut HashMap<ExprId, Range<usize>>>,
 ) -> Option<()> {
     out.push('{');
     for (key, e) in fields {
@@ -231,13 +236,12 @@ fn render_object(
 
 fn render_callback(
     out: &mut String,
-    params: &[crate::parser::ast::Param],
-    body: &Expr,
+    (params, body): (&[crate::parser::ast::Param], &Expr),
     scope: &[&str],
     nested: &mut HashMap<ExprId, usize>,
     regions: &mut Vec<(Range<usize>, Span)>,
     unit_variants: &[&str],
-    bound_args: &mut HashMap<ExprId, Range<usize>>,
+    bound_args: &mut Option<&mut HashMap<ExprId, Range<usize>>>,
 ) -> Option<()> {
     let mut inner = scope.to_vec();
     out.push('(');
