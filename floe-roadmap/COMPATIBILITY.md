@@ -1,6 +1,6 @@
 # What a 1.0 freeze would cover
 
-0.34 compares against `0.33.0-privfloe.1`. The 1.0 rehearsals below are historical; development continues on 0.x. The freeze starts only after the [RC blockers](#rc-blockers) are cleared. Review changes against the last published compiler, even if current examples still build.
+0.35 compares against `0.34.0-privfloe.1`. The 1.0 rehearsals below are historical; development continues on 0.x. The freeze starts only after the [RC blockers](#rc-blockers) are cleared. Review changes against the last published compiler, even if current examples still build.
 
 | Surface | Keep compatible | Outside the promise |
 |---|---|---|
@@ -20,6 +20,16 @@ The [0.27 client](../tests/compatibility/0.27/consumer.mts) runs the earlier con
 For each change, record whether existing valid source still checks, emitted values and effects still agree, and strict callers still compile. Treat an intentional rejection of invalid input separately: keep a negative regression and explain the correction. A dependency on new syntax or a new export requires rolling the consumer back with its compiler. No change to the standard library, layout or configuration defaults is implicit in a major version number.
 
 The [0.13 client](../tests/compatibility/0.13/consumer.mts) consumes the frozen 0.12 library through its package exports. Run `node scripts/verify-contracts.mjs /absolute/candidate/floe /absolute/previous/floe` on Linux. It keeps the same project and caches through install, upgrade and rollback, checks the public API in both directions and compiles the strict client each time. Each stage changes and restores an implementation without changing the source length or public API, checks successful and failed timing reports, compares every published file after a broken edit, runs the client with Bun, repairs the source and reruns it with Node. The single-binary form checks one stage during `bun run verify`. CLI helper tests also cover opt-out, collisions and variant exhaustiveness.
+
+## 0.35 absence and migration contract
+
+Only undefined denotes None. Erase Some to its payload: null, false, zero, NaN and empty text remain present. A required TypeScript T | null stays nullable, T | undefined reads as Option<T>, and T | null | undefined as Option<T | null>. This rule applies inside promises, callback results and collection elements. A required key still has to exist when it holds undefined. Preserve the difference between an omitted trailing argument, a skipped position and an explicit value.
+
+Use Option.fromNullable to deliberately collapse a nullable value and Option.toNullable at a null-only destination. Neither direction recovers a previously lost distinction. Explicit Settable still uses Clear for null and Unchanged for no change. Do not equate every nullable read with a patch. Reject a payload that could itself erase to undefined rather than returning a different value. Keep the distinction between presence in a container and the value returned by reading it; use membership when the storage shape is ambiguous.
+
+Do not use a truthiness test for presence. Coalescing and optional chaining are valid only when null is excluded and effects, including eager fallback evaluation, are preserved. Store a computed operand once, in evaluation order. Do not move a read across a guard, callback, suspension, default, getter or exception boundary.
+
+Upgrade the package, its helper subpath, declarations and caller together. Audit explicit null inputs, old null-as-absence tests and clear operations. Check packed callers with strict optional properties and unchecked indexed access. Regenerate API snapshots only after reviewing the individual type changes. For rollback restore the 0.34 compiler, package, helpers, application, lockfile and previous snapshot together.
 
 ## 0.34 upgrade and rollback
 
