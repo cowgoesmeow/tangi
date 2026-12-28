@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -5,8 +6,14 @@ use floe_core::lexer::{
     Lexer,
     token::{Token, TokenKind as K},
 };
-use floe_core::parser::{Parser, ast::*};
-use std::collections::{BTreeMap, BTreeSet};
+use floe_core::parser::{
+    Parser,
+    ast::{
+        ConstBinding, Expr, ExprKind, FunctionDecl, Item, ItemKind, Param, ParamDestructure,
+        Pattern, PatternKind, Program, StringPatternSegment, TestStatement, TypeExprKind,
+        file_scope_names,
+    },
+};
 
 use crate::{ensure_fl_files_found, fixes, read_fl_file};
 
@@ -169,7 +176,7 @@ fn convert_type(source: &str, tokens: &[Token], i: usize, edits: &mut Vec<Edit>)
         }
         i += 1;
         if matches!(tokens[i].kind, K::LeftParen | K::LeftBrace) {
-            i = after_group(&tokens, i)?;
+            i = after_group(tokens, i)?;
         }
         let end = tokens[i - 1].span.end;
         if tokens[i].kind != K::VerticalBar {
@@ -417,40 +424,39 @@ fn migrate_expr_calls(
             return Ok(());
         }
         ExprKind::Call { callee, .. } | ExprKind::Pipe { right: callee, .. } => {
-            if let ExprKind::Identifier(name) = &callee.kind {
-                if !names.contains(name) {
-                    if let Some(owners) = methods.get(name) {
-                        if owners.is_empty() {
-                            bail!(
-                                "line {}: ambiguous 0.35 method call `{name}` shared by an extension or trait; qualify the owner first; no files changed",
-                                callee.span.line
-                            );
-                        }
-                        if owners.len() != 1 {
-                            bail!(
-                                "line {}: ambiguous 0.35 method call `{name}`; qualify it explicitly with one of: {}; no files changed",
-                                callee.span.line,
-                                owners
-                                    .iter()
-                                    .map(|owner| format!("{owner}.{name}(...)"))
-                                    .collect::<Vec<_>>()
-                                    .join(", ")
-                            );
-                        }
-                        let owner = owners.first().unwrap();
-                        if names.contains(owner) {
-                            bail!(
-                                "line {}: cannot qualify `{name}` because `{owner}` is shadowed; rename the binding or qualify the call manually; no files changed",
-                                callee.span.line
-                            );
-                        }
-                        edits.push((
-                            callee.span.start,
-                            callee.span.end,
-                            format!("{owner}.{name}"),
-                        ));
-                    }
+            if let ExprKind::Identifier(name) = &callee.kind
+                && !names.contains(name)
+                && let Some(owners) = methods.get(name)
+            {
+                let Some(owner) = owners.first() else {
+                    bail!(
+                        "line {}: ambiguous 0.35 method call `{name}` shared by an extension or trait; qualify the owner first; no files changed",
+                        callee.span.line
+                    );
+                };
+                if owners.len() != 1 {
+                    bail!(
+                        "line {}: ambiguous 0.35 method call `{name}`; qualify it explicitly with one of: {}; no files changed",
+                        callee.span.line,
+                        owners
+                            .iter()
+                            .map(|owner| format!("{owner}.{name}(...)"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
                 }
+
+                if names.contains(owner) {
+                    bail!(
+                        "line {}: cannot qualify `{name}` because `{owner}` is shadowed; rename the binding or qualify the call manually; no files changed",
+                        callee.span.line
+                    );
+                }
+                edits.push((
+                    callee.span.start,
+                    callee.span.end,
+                    format!("{owner}.{name}"),
+                ));
             }
         }
         _ => {}
