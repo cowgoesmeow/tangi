@@ -14,6 +14,95 @@ use super::generator::{THROW_NON_EXHAUSTIVE, TypeContext, TypeScriptGenerator};
 impl<'a> TypeScriptGenerator<'a> {
     // ── Match Lowering ───────────────────────────────────────────
 
+    /// Emit an ordinary tail match directly into the enclosing return context.
+    pub(super) fn emit_return_match(
+        &mut self,
+        subject: &TypedExpr,
+        arms: &[TypedMatchArm],
+    ) -> Document {
+        // A switch preserves strict equality and order only for unguarded
+        // literals, optionally followed by an irrefutable default.
+        let switch = !arms.is_empty() && arms.iter().enumerate().all(|(index, arm)| {
+            arm.guard.is_none() && (matches!(arm.pattern.kind, PatternKind::Literal(_))
+                || (index + 1 == arms.len()
+                    && matches!(arm.pattern.kind, PatternKind::Wildcard)))
+        });
+        let capture = self.ctx.lowering.matches.plan(subject.id)
+            .is_some_and(|plan| plan.subject.is_some());
+        let mut docs = Vec::new();
+        let reference;
+        let subject = if capture && !switch {
+            let name = self.fresh_capture_name();
+            docs.extend([
+                pretty::str(format!("const {name} = ")),
+                self.emit_expr(subject),
+                pretty::str("; "),
+            ]);
+            reference = TypedExpr::synthetic_with_type(
+                ExprKind::Identifier(name), subject.ty.clone(), subject.span,
+            );
+            &reference
+        } else {
+            subject
+        };
+        if switch {
+            docs.extend([pretty::str("switch ("), self.emit_expr(subject), pretty::str(") { ")]);
+            for arm in arms {
+                if let PatternKind::Literal(literal) = &arm.pattern.kind {
+                    docs.extend([pretty::str("case "), self.emit_literal_pattern(literal), pretty::str(": ")]);
+                } else {
+                    docs.push(pretty::str("default: "));
+                }
+                docs.push(self.emit_to(&arm.body, super::control_flow::Destination::Return));
+                docs.push(pretty::str(" "));
+            }
+            docs.push(pretty::str("} "));
+        } else {
+            for arm in arms {
+                let mut bindings = Vec::new();
+                let mut captures = Vec::new();
+                let condition = self.emit_pattern_condition(subject, &arm.pattern, &mut bindings, &mut captures);
+                collect_bindings_inner(
+                    &self.emit_expr_string(subject), &subject.ty, &arm.pattern, self.ctx, &mut bindings,
+                );
+                // Keep condition temporaries outside the binding scope: an arm
+                // may bind the subject's own name without a temporal dead zone.
+                if !captures.is_empty() {
+                    docs.push(pretty::str("{ "));
+                    for capture in &captures {
+                        docs.push(pretty::str(format!("let {capture}: string[] | null; ")));
+                    }
+                }
+                let irrefutable = matches!(arm.pattern.kind, PatternKind::Wildcard | PatternKind::Binding(_));
+                if irrefutable {
+                    docs.push(pretty::str("{ "));
+                } else {
+                    docs.extend([pretty::str("if ("), condition, pretty::str(") { ")]);
+                }
+                for (name, access) in bindings {
+                    docs.push(pretty::str(format!("const {name} = {access}; ")));
+                }
+                if let Some(guard) = &arm.guard {
+                    docs.extend([pretty::str("if ("), self.emit_expr(guard), pretty::str(") { ")]);
+                }
+                docs.push(self.emit_to(&arm.body, super::control_flow::Destination::Return));
+                if arm.guard.is_some() {
+                    docs.push(pretty::str(" }"));
+                }
+                docs.push(pretty::str("} "));
+                if !captures.is_empty() {
+                    docs.push(pretty::str("} "));
+                }
+            }
+        }
+        if !arms.last().is_some_and(|arm| arm.guard.is_none()
+            && matches!(arm.pattern.kind, PatternKind::Wildcard | PatternKind::Binding(_)))
+        {
+            docs.push(self.match_failure("non-exhaustive match"));
+        }
+        pretty::concat(docs)
+    }
+
     pub(super) fn emit_if_body(&mut self, body: &TypedExpr) -> Document {
         let ExprKind::Block(items) = &body.kind else {
             return self.emit_expr(body);
@@ -234,7 +323,9 @@ impl<'a> TypeScriptGenerator<'a> {
         pattern: &Pattern,
     ) -> (Document, Vec<(String, String)>) {
         let mut bindings = Vec::new();
-        let condition = self.emit_pattern_condition(subject, pattern, &mut bindings);
+        let mut captures = Vec::new();
+        let condition = self.emit_pattern_condition(subject, pattern, &mut bindings, &mut captures);
+        self.projection_bindings.extend(captures.into_iter().map(|name| format!("{name}: string[] | null")));
         collect_bindings_inner(
             &self.emit_expr_string(subject), &subject.ty, pattern, self.ctx, &mut bindings,
         );
@@ -247,6 +338,7 @@ impl<'a> TypeScriptGenerator<'a> {
         subject: &TypedExpr,
         pattern: &Pattern,
         bindings: &mut Vec<(String, String)>,
+        captures: &mut Vec<String>,
     ) -> Document {
         match &pattern.kind {
             PatternKind::Literal(lit) => {
@@ -315,7 +407,7 @@ impl<'a> TypeScriptGenerator<'a> {
                         subject.span,
                     );
                     field_expr.ty = project_pattern_type(self.ctx, &subject.ty, Some(name), field_name, i).into();
-                    docs.push(self.emit_pattern_condition(&field_expr, field_pat, bindings));
+                    docs.push(self.emit_pattern_condition(&field_expr, field_pat, bindings, captures));
                 }
                 pretty::concat(docs)
             }
@@ -326,7 +418,7 @@ impl<'a> TypeScriptGenerator<'a> {
                     .iter()
                     .map(|(name, pat)| (format!("{subj_str}.{name}"), pat,
                         project_pattern_type(ctx, &subject.ty, None, Some(name), 0)));
-                self.emit_field_pattern_conditions(subject.span, items, bindings)
+                self.emit_field_pattern_conditions(subject.span, items, bindings, captures)
             }
             PatternKind::Tuple(patterns) => {
                 let subj_str = self.emit_expr_string(subject);
@@ -336,12 +428,12 @@ impl<'a> TypeScriptGenerator<'a> {
                     .enumerate()
                     .map(|(i, pat)| (format!("{subj_str}[{i}]"), pat,
                         project_pattern_type(ctx, &subject.ty, None, None, i)));
-                self.emit_field_pattern_conditions(subject.span, items, bindings)
+                self.emit_field_pattern_conditions(subject.span, items, bindings, captures)
             }
             PatternKind::StringPattern { segments } => {
                 // Capture on the short-circuited condition path, before any guard.
                 let name = self.fresh_capture_name();
-                self.projection_bindings.push(format!("{name}: string[] | null"));
+                captures.push(name.clone());
                 let mut s = format!("({name} = {}.match(/^", self.emit_expr_string(subject));
                 append_string_pattern_regex_body(&mut s, segments);
                 s.push_str("$/))");
@@ -369,10 +461,10 @@ impl<'a> TypeScriptGenerator<'a> {
                     self.append_array_element_conditions(
                         elements,
                         &subj_str,
-                        subject.span,
-                        &subject.ty,
+                        subject,
                         bindings,
                         &mut docs,
+                        captures,
                     );
                 }
                 pretty::concat(docs)
@@ -414,6 +506,7 @@ impl<'a> TypeScriptGenerator<'a> {
             LiteralPattern::String(s) => pretty::str(format!("\"{}\"", escape_string(s))),
             // Earlier arms can narrow the subject to the opposite literal.
             // Widen the constant without changing strict equality or reads.
+            LiteralPattern::Null => pretty::str("null"),
             LiteralPattern::Bool(true) => pretty::str("(true as boolean)"),
             LiteralPattern::Bool(false) => pretty::str("(false as boolean)"),
         }
@@ -424,6 +517,7 @@ impl<'a> TypeScriptGenerator<'a> {
         span: Span,
         items: impl IntoIterator<Item = (String, &'p Pattern, Type)>,
         bindings: &mut Vec<(String, String)>,
+        captures: &mut Vec<String>,
     ) -> Document {
         let mut docs = Vec::new();
         let mut first = true;
@@ -437,7 +531,7 @@ impl<'a> TypeScriptGenerator<'a> {
             first = false;
             let mut field_expr = TypedExpr::synthetic_typed(ExprKind::Identifier(accessor), span);
             field_expr.ty = ty.into();
-            docs.push(self.emit_pattern_condition(&field_expr, pat, bindings));
+            docs.push(self.emit_pattern_condition(&field_expr, pat, bindings, captures));
         }
         if first {
             pretty::str("true")
@@ -450,10 +544,10 @@ impl<'a> TypeScriptGenerator<'a> {
         &mut self,
         elements: &[Pattern],
         subj_str: &str,
-        span: Span,
-        subject_ty: &Type,
+        subject: &TypedExpr,
         bindings: &mut Vec<(String, String)>,
         docs: &mut Vec<Document>,
+        captures: &mut Vec<String>,
     ) {
         for (i, pat) in elements.iter().enumerate() {
             if matches!(pat.kind, PatternKind::Wildcard | PatternKind::Binding(_)) {
@@ -461,9 +555,9 @@ impl<'a> TypeScriptGenerator<'a> {
             }
             docs.push(pretty::str(" && "));
             let mut elem_expr =
-                TypedExpr::synthetic_typed(ExprKind::Identifier(format!("{subj_str}[{i}]")), span);
-            elem_expr.ty = project_pattern_type(self.ctx, subject_ty, None, None, i).into();
-            docs.push(self.emit_pattern_condition(&elem_expr, pat, bindings));
+                TypedExpr::synthetic_typed(ExprKind::Identifier(format!("{subj_str}[{i}]")), subject.span);
+            elem_expr.ty = project_pattern_type(self.ctx, &subject.ty, None, None, i).into();
+            docs.push(self.emit_pattern_condition(&elem_expr, pat, bindings, captures));
         }
     }
 

@@ -202,8 +202,8 @@ Two syntax boundaries matter when copying TypeScript examples:
   it to a partial-record parameter can report **E001**. Expose a typed
   TypeScript factory returning the empty record, then call that factory from
   Floe; nonempty records such as `{ name: "Ada" }` work directly.
-- `null` and `undefined` literals are not Floe expressions. Use `None` for
-  absence and a typed TypeScript adapter when the distinction matters.
+- `null` is a literal and singleton type: write `T | null` for nullable data.
+  `undefined` is not a Floe expression or source type; use `None` for absence.
 
 Some forms, including destructured bindings and JSX callbacks, still use the compatibility resolver. **W004** means that resolver could not check the call. A failed native query never retries through it.
 
@@ -381,71 +381,63 @@ typealias Handler = (req: Request, res: Response) -> Promise<()>
 
 ## Nullable and optional type conversion
 
-Floe has no `null` or `undefined`. When importing from TypeScript, the compiler converts nullable and optional types automatically:
+Only `undefined` denotes `None`. Nullable data is written `T | null`; `null`
+is a present value, not an alternative spelling of absence.
 
 | TypeScript type | Floe type |
 |----------------|-----------|
-| `T \| null` | `Option<T>` |
+| `T \| null` | `T \| null` |
 | `T \| undefined` | `Option<T>` |
-| `T \| null \| undefined` | `Option<T>` |
+| `T \| null \| undefined` | `Option<T \| null>` |
 | `x?: T` (function param) | `x: Option<T> = None` |
-| `x?: T \| null` | `Settable<T> = Unchanged` |
-| `x: T \| null \| undefined` | `Settable<T>` (required key) |
+| `x?: T \| null` | `x: Option<T \| null> = None` |
+| `x: T \| null \| undefined` | `Option<T \| null>` (required key) |
 | `any` | `unknown` |
 
-Optional parameters (`?`) become `Option<T>` with a default of `None`, so you can omit them when calling:
+These conversions apply inside promises, callback results, arrays and tuples.
+They do not infer patch intent: choose `Settable<T>` explicitly for updates.
 
 ```floe
-import { getElementById } from "some-dom-lib"
-// .d.ts says: getElementById(id: string): Element | null
-// Floe sees: getElementById(id: string) -> Option<Element>
-
+import trusted { getElementById } from "some-dom-lib"
+// .d.ts: getElementById(id: string): Element | null
 match getElementById("app") {
-  Some(el) -> render(el),
-  None -> Console.error("element not found"),
+  null -> Console.error("element not found"),
+  el -> render(el),
 }
 ```
 
-When migrating a helper called by TypeScript, preserve the caller's absence
-contract explicitly. A Floe `Option<string>` export has the TypeScript type
-`string | null | undefined`, even when its implementation only constructs `None`.
-An existing method returning `string | undefined` therefore needs a small
-TypeScript boundary:
+An exported `Option<string>` has TypeScript type `string | undefined`;
+`Option<string | null>` also admits null. `Some(null)` is present and
+`Option.map` invokes its callback with null. `Some` erases to its payload;
+`Some(None)` and other undefined-capable payloads are rejected because their
+states would collide. Wrap such a payload in a record or tagged union.
 
-```ts
-import { label } from "./generated/labels";
+Use `Option.fromNullable(value)` to deliberately collapse null to `None`, and
+`Option.toNullable(option)` to send `None` as null to a null-only destination.
+Neither operation can recover a distinction already lost.
 
-export function displayLabel(kind: string): string | undefined {
-  return label(kind) ?? undefined;
-}
-```
+Optional object properties follow the same rule: `label?: string | null`
+reads as `Option<string | null>`. A missing property reads as `None`; an
+explicit null remains present. On output, `None` omits an optional key while
+null writes the key with null. A required key must still exist even when its
+value is undefined. These rules preserve `exactOptionalPropertyTypes`; a read
+alone does not tell you whether an undefined-valued key exists. Use membership
+when key presence matters.
 
-Use `??`, not `||`: an empty label is still a present string. Keep class methods,
-exception contracts and optional-property omission behavior in the TypeScript
-adapter while moving the pure rules into Floe. Run the existing caller tests and
-compare public declarations before replacing the original implementation.
+Omitting a trailing optional argument differs from skipping a middle position:
+the latter needs an undefined placeholder to keep later arguments in position.
+An explicit null is a supplied argument. Check `arguments.length` as well as
+values when migrating APIs that observe argument count.
 
-Optional object properties use the same absence rules: `label?: string` is
-`Option<string>`, while `label?: string | null` is `Settable<string>`.
-When passing an object to TypeScript, either `Option` absence spelling (`null`
-or `undefined` in a TypeScript consumer) omits a non-nullable optional key.
-A nullable optional property preserves `Clear` as an explicit `null`;
-`Unchanged` omits the key. These rules also apply inside arrays and tuples and
-work with TypeScript's `exactOptionalPropertyTypes` setting.
-Missing optional properties remain omitted on the way into Floe too; reading them
-still yields `None` or `Unchanged`. Keep inferred returns optional in TypeScript.
-A required structural Floe record contract needs explicit construction of its
-required fields from the imported value; annotating the return alone does not
-materialize missing keys.
+For patch contracts, `Unchanged`, `Clear` and `Value(x)` remain explicit
+`Settable<T>` operations. `Clear` sends null; `Unchanged` omits a defaulted
+field or trailing argument, but keeps a required field with undefined.
+`Value` cannot contain null or undefined-capable payloads: those would collide
+with its control states.
 
-A required TypeScript field `value: T | null | undefined` maps to `Settable<T>`. `Clear` sends `null` and `Unchanged` sends `undefined` without removing the key. A required `value: T | null` remains `Option<T>`.
-
-Imported `Option` fields normalize absence to `undefined`. Forwarding
-such a field into a null-only validator can therefore change its meaning:
-Zod's `.nullable()` accepts `null`, not `undefined`. Keep the producer and
-validation together in TypeScript when null identity must be preserved, or
-convert the field explicitly at the TypeScript boundary. For example, with
-helpers enabled:
+A required nullable read now preserves null without an adapter. Zod's
+`.nullable()` accepts null, not undefined; when deliberately converting an
+Option to that contract, use the generated helper:
 
 ```ts
 import { toNullable } from "@acme/users/helpers";

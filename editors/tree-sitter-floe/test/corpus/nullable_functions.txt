@@ -1,0 +1,21 @@
+==================
+Nullable callback versus nullable return
+==================
+typealias Callback = ((string) -> number) | null
+typealias ReturnsNullable = (string) -> number | null
+
+---
+
+(source_file
+  (type_declaration
+    (type_identifier)
+    (nullable_type
+      (grouped_type
+        (function_type
+          (function_type_param (primitive_type))
+          (primitive_type)))))
+  (type_declaration
+    (type_identifier)
+    (function_type
+      (function_type_param (primitive_type))
+      (nullable_type (primitive_type)))))

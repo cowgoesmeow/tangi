@@ -13,11 +13,33 @@ Follow the [pinned installation](/start/), run `floe init migration-demo`, then 
 export fn total(price: number, quantity: number): number {
     if quantity > 0 { price * quantity } else { 0 }
 }
+
+export fn preserveLabel(value: string | null): Option<string | null> {
+    Some(value)
+}
+
+export fn optionalLabel(value: string | null): Option<string> {
+    Option.fromNullable(value)
+}
+
+export fn nullableLabel(value: Option<string>): string | null {
+    Option.toNullable(value)
+}
 ```
 
 ```ts title="pricing.ts"
 export function total(price: number, quantity: number): number {
   return quantity > 0 ? price * quantity : 0;
+}
+
+export function preserveLabel(value: string | null): string | null | undefined {
+  return value;
+}
+export function optionalLabel(value: string | null): string | undefined {
+  return value ?? undefined;
+}
+export function nullableLabel(value: string | undefined): string | null {
+  return value ?? null;
 }
 ```
 
@@ -47,7 +69,7 @@ Keep both implementations reachable from a real TypeScript consumer:
 
 ```ts title="main.ts"
 import { total as original } from "./pricing";
-import { total as migrated } from "#floe/pricing";
+import { total as migrated, preserveLabel, optionalLabel, nullableLabel } from "#floe/pricing";
 import { clearRequired, sendOptional } from "./src/boundary";
 
 const implementations: ReadonlyArray<(price: number, quantity: number) => number> = [
@@ -67,6 +89,14 @@ for (const total of implementations) {
 }
 if (clearRequired() !== true || sendOptional() !== false) {
   throw new Error("Property presence changed");
+}
+if (
+  preserveLabel(null) !== null ||
+  optionalLabel(null) !== undefined ||
+  optionalLabel("") !== "" ||
+  nullableLabel(undefined) !== null
+) {
+  throw new Error("Nullable boundary changed");
 }
 console.log("Both implementations agree; boundary presence preserved");
 ```
@@ -98,6 +128,17 @@ export function sendOptional(): boolean {
 ```
 
 This wrapper can also be imported from Floe when moving the calling code later. Do not paper over a missing required field with a cast. Keep separate cases for omitted, undefined and null; preserve `false`, `0` and `""` rather than using a truthiness fallback. `None`/`Option` conversion is not a lossless representation of every JavaScript property-presence contract. A nullable API needs its own explicit conversion, as described in [TypeScript interop](/projects/interop/#returning-null-to-typescript).
+
+### Preserve or collapse null deliberately
+
+The pricing example uses three different contracts for nullable labels.
+
+The first function preserves present null, the second deliberately loses that
+distinction, and the third adapts absence to a null-only destination. Neither
+conversion recovers lost information. `Some(None)` remains invalid because its
+payload erases to undefined. For patch operations use explicit `Settable`:
+`Clear` writes null and `Unchanged` means no change. Do not turn every nullable
+read into a patch or use truthiness to decide presence.
 
 ### Fixed tuples are not records
 

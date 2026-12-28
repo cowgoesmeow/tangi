@@ -8,9 +8,9 @@ pub fn register(fns: &mut Vec<StdlibFn>) {
     fns.extend([
         stdlib_fn!("Record", "get", [record_of(t.clone(), u.clone()), t.clone()], option_of(u.clone()), "(function <$K extends PropertyKey, $V>($record: Record<$K, $V>, $key: $K) { if (Object.prototype.hasOwnProperty.call($record, $key)) return $record[$key]; return undefined; })($0, $1)"),
         stdlib_fn!("Record", "has", [record_of(t.clone(), u.clone()), t.clone()], Type::Bool, "Object.prototype.hasOwnProperty.call($0, $1)"),
-        stdlib_fn!("Record", "keys", [record_of(t.clone(), u.clone())], array_of(t.clone()), "Object.keys($0)"),
+        stdlib_fn!("Record", "keys", [record_of(t.clone(), u.clone())], array_of(Type::String), "Object.keys($0)"),
         stdlib_fn!("Record", "values", [record_of(t.clone(), u.clone())], array_of(u.clone()), "Object.values($0)"),
-        stdlib_fn!("Record", "entries", [record_of(t.clone(), u.clone())], array_of(Type::Tuple(vec![t.clone(), u.clone()])), "Object.entries($0)"),
+        stdlib_fn!("Record", "entries", [record_of(t.clone(), u.clone())], array_of(Type::Tuple(vec![Type::String, u.clone()])), "Object.entries($0)"),
         stdlib_fn!("Record", "size", [record_of(t.clone(), u.clone())], Type::Number, "Object.keys($0).length"),
         stdlib_fn!("Record", "isEmpty", [record_of(t.clone(), u.clone())], Type::Bool, "Object.keys($0).length === 0"),
     ]);

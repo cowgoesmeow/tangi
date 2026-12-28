@@ -70,7 +70,7 @@ fn loadProfile(id: string): Result<Profile, Error> {
 }
 
 match user.nickname {
-    Some(nick) -> nick,   // Option<T> replaces null
+    Some(nick) -> nick,   // Option<T> models undefined-only absence
     None -> user.name,
 }
 ```

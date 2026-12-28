@@ -2,7 +2,7 @@
 
 **Status: Experimental.** Floe is pre-1.0 and under active development. The language, compiler output, and public APIs can change between releases. Bugs and rough edges should be expected. Not recommended for production use.
 
-Floe is a programming language that compiles to TypeScript. It targets TypeScript/React developers who want stronger guarantees. The syntax is familiar but stricter: no null, no any, no classes, no exceptions. Output is clean, readable .ts/.tsx files with zero runtime dependencies.
+Floe is a programming language that compiles to TypeScript. It targets TypeScript/React developers who want stronger guarantees. The syntax is familiar but stricter: no any, no classes, no exceptions. Nullable data uses `T | null`; only undefined denotes absence. Output is clean, readable .ts/.tsx files with zero runtime dependencies.
 
 ## Public API migration checks
 
@@ -76,10 +76,10 @@ applications report a complexity diagnostic rather than weakening checks or expa
 
 Migration discriminated unions: inline or named variants (including generic applications) require
 a common required string-literal tag with a different value in every arm; payloads are preserved.
-Unsupported or lossy constructs fail with source ranges. A single nullable input state
-(`T | null` or `T | undefined`) can widen to Option when read only through explicit
-`===`/`!==` absence-check branches, translated to match. Distinct null/undefined states
-are rejected; nullable returns still require declaration compatibility and cannot silently widen.
+Unsupported or lossy constructs fail with source ranges. Preserve absence contracts:
+`T | null` stays nullable, `T | undefined` maps to Option<T>, and both states
+need Option<T | null>. Explicit absence branches may become match only when
+values and effects are preserved; unsupported cases need manual migration.
 Preview is not a consumer-test substitute: run the same consumer tests before replacing TypeScript.
 
 ## Core Syntax
@@ -205,9 +205,9 @@ type Config = {
 // Config { baseUrl: "https://api.com" }           → uses all defaults
 // Config { baseUrl: "https://api.com", timeout: 10000 } → overrides timeout
 
-// For trusted TS f(x?: T | null), pass Unchanged (omit), Clear (null), or Value(x).
-// A missing nonfinal argument is undefined. A plain payload or legacy Option still works.
-// A required TS field x: T | null | undefined maps to Settable<T> and keeps its key.
+// TS f(x?: T | null) reads as Option<T | null>: omit, pass null, or Some(value).
+// A skipped nonfinal argument uses undefined to preserve later positions.
+// A required TS field x: T | null | undefined is Option<T | null>; its key is required.
 // Settable<T> — three-state type for partial updates (PATCH-style)
 type UpdateUser = {
     name: Settable<string> = Unchanged,
@@ -545,10 +545,10 @@ fn loadProfile(id: string): Result<Profile, Error> {
     Ok(Profile(user, posts))
 }
 
-// Option<T> replaces null/undefined
-// None emits undefined; null and undefined both match None. Some(x) and Value(x) erase to x.
-// Don't nest Option or Settable directly or use unit, unknown or unconstrained generic payloads.
-// Use a tagged union or wrap the payload in a record instead.
+// Option<T> models undefined-only absence; nullable data is T | null.
+// None emits undefined. Some(null) is present in Option<T | null>.
+// Some(x) and Value(x) erase to x. Reject undefined-capable Some payloads,
+// and null- or undefined-capable Value payloads. Wrap ambiguous states in a record.
 type User = {
     name: string,
     nickname: Option<string>,
@@ -559,12 +559,19 @@ match user.nickname {
     None -> user.name,
 }
 
+fn collapse(value: string | null): Option<string> {
+    Option.fromNullable(value) // deliberately maps null to None
+}
+fn nullable(value: Option<string>): string | null {
+    Option.toNullable(value) // None becomes null; cannot recover lost distinctions
+}
+
 // Option helpers
 user.nickname |> Option.unwrapOr(user.name)
 // unwrapOr's fallback is eager; use unwrapOrElse for deferred computation.
-// Generated TypeScript can use ?? for unknown-result option reads/calls with a
-// primitive or local immutable fallback. Known Some/None expressions keep a
-// conditional to avoid TypeScript's always/never-nullish operand diagnostics.
+// Generated TypeScript can use ?? only when the payload excludes null and
+// effects are preserved. Nullable payloads need an undefined-only check.
+// Known Some/None expressions retain conditional output.
 // Effectful or imported fallbacks keep the existing eager evaluation plan.
 // Option.unwrapOr(Map.get(map, key), "") needs no continuation wrapper.
 user.nickname |> Option.unwrapOrElse(() => computeName())  // None only
@@ -701,8 +708,8 @@ const merged = Map.merge(defaults, config)
 // Mutable Map references are invariant in K and V; widening aliases is rejected.
 // Extracted native Map methods retain their receiver: const get = states.get.
 // Receiver expressions evaluate once; partial Map.* callbacks retain literal types.
-// Nullable key/value maps remain structural TS types, not Floe Map.* inputs:
-// Option conflates null/undefined, but JavaScript Map keys distinguish them.
+// Maps needing lossy boundary wrapping remain structural TS inputs.
+// Null is a present key; never conflate it with undefined or a missing entry.
 
 // Record<K, V> — plain-object maps (from TS Record<string, T> interop)
 // Use Record.* instead of Map.* for imported TS lookup tables and dictionaries
@@ -1115,7 +1122,7 @@ word may also name a **value**.
 | Role | Words | May name a value |
 |---|---|---|
 | Binding | `type`, `opaque`, `trusted`, `collect`, `parse`, `mock`, `todo`, `unreachable`, `clear`, `unchanged` | Yes |
-| Property only | `for`, `const`, `class`, `throw`, `null`, `undefined`, `any`, `as`, `enum`, `void`, `function`, `return` | No: JavaScript reserves it |
+| Property only | `for`, `const`, `class`, `throw`, `null`, `undefined`, `any`, `as`, `enum`, `void`, `function`, `return` | No binding: null is a literal |
 | Keyword | `const`, `let`, `fn`, `if`, `else`, `match`, `impl`, `when`, `self`, `import`, `export`, `trait`, and the rest | No: Floe reserves it |
 
 One exception to "any word": `true` and `false` are literals, not words, so
@@ -1174,7 +1181,7 @@ blocks, not object literals.
 | TypeScript | Floe equivalent |
 |------------|----------------|
 | `any` | `unknown` + narrowing |
-| `null`, `undefined` | `Option<T>` with `Some`/`None` |
+| `undefined` | `None`; nullable data uses `T | null`, not Option |
 | `let`, `const` | `const` for immutable bindings; `let` for mutable function-local bindings |
 | `class` | Functions + types |
 | `enum` | `type Name = { \| A \| B }` variants |
@@ -1182,12 +1189,12 @@ blocks, not object literals.
 | `if`/`else` | `if` / `else` expression (boolean condition, braced branches, final `else`) |
 | `? :` (ternary) | `if` / `else` expression |
 | `?.` (optional chain) | `match` on `Option` or `?` |
-| `??` (nullish coalesce) | `Option.unwrapOr` |
+| `??` (nullish coalesce) | `Option.unwrapOrElse` for lazy absence fallback; use `Option.fromNullable` first to collapse null. `unwrapOr` evaluates its fallback eagerly. |
 | `=>` (arrow function) | `(x) => expr` closure; function types use `->`: `(T) -> U` |
 | `function` keyword | `fn` (named) or `(params) => body` (anonymous) |
 | `void` | Unit type `()` |
 | `as` (type assertion) | Type guards or `match` |
-| `return` | Implicit returns — last expression is the return value |
+| `return` | Implicit returns — complex tail branches emit statements and direct returns; simple choices can remain ternaries |
 | `async`/`await` | `\|> await` (or `\|> Promise.await`); return type `Promise<T>` or `async fn f(): T` (sugar) |
 
 ## Compilation Examples
@@ -1319,12 +1326,12 @@ Replace one TS function with Floe, then keep the existing strict TS callers:
 Apps can import `./dist/floe-helpers.js` directly without package exports/setup.
 Result: isOk/isErr narrow; matchResult infers value/error handlers using ok.
 For strict TypeScript `T | null` consumers, import `toNullable` from the helpers
-subpath: `const city: string | null = toNullable(lookup(code));`. It maps both
-absences to null. Raw Option still admits undefined. Don't normalize Settable.
+subpath: `const city: string | null = toNullable(lookup(code));`. It maps
+undefined to null and preserves present values. Don't normalize Settable.
 
-Option: isSome/isNone/matchOption(value,{Some,None})/unwrapOr treat null and undefined
-as absent, preserving false, 0 and "". Settable stays distinct: check null and
-undefined explicitly instead of applying Option helpers.
+Option: isSome/isNone/matchOption(value,{Some,None})/unwrapOr treat only undefined
+as absent; null, false, 0, NaN and "" stay present. Use `value ?? undefined` in TypeScript or `Option.fromNullable` in Floe to collapse
+null deliberately. Settable stays distinct: check null and undefined explicitly.
 Tagged unions: isTag(value,tag); exhaustive matchTag(value,{Variant: v => ...})
 passes the narrowed variant itself, supporting named/positional/empty layouts.
 New variants require new handlers at typecheck time. No arbitrary-JSON validation.
@@ -1507,7 +1514,7 @@ Mappings do not bypass runtime checks. Shared declarations must agree across tar
 2. **Return types can be inferred**, including on exports. Use `: T` to fix a public result type. Each generic call infers its own type arguments; repeated occurrences of a type parameter must agree. Imported signatures retain the producer's type bindings.
 3. **match is exhaustive** — all variants must be handled
 4. **`?` only works** inside functions returning `Result` or `Option`; **`|> await` requires** return type `Promise<T>` (or `async fn`)
-5. **`==` is structural equality** — only between same types. `null` and `undefined` both mean `None` for Option, not for Settable. Arrays compare lengths and entries. Maps use native keys and structural values; sets use native membership. Insertion order is irrelevant.
+5. **`==` is structural equality** — only between compatible types. Null is present and differs from None. Arrays compare lengths and entries. Maps use native keys and structural values; sets use native membership. Insertion order is irrelevant.
 6. **Bracket indexing** — `xs[i]` on `Array<T>` returns `Option<T>` like `Array.at(xs, i)`. Use a record around optional elements to distinguish a missing index from a present `None`. Fixed tuples require an in-range integer literal and return the element itself. Use `Map.get(map, key)` or `Record.get(obj, key)` for dynamic keys.
 7. **npm imports are untrusted by default** — calls auto-wrap in `Result<T, Error>`. `import trusted` changes error handling, not type checking. Missing package: **E013**. Native direct calls require declarations (including `@types/node` for Node); overloads and generic results are resolved per call. Validate `any` or `unknown` in a typed wrapper (**E059**). Compatibility-only calls may still warn **W004**. A destructured `error` field is not necessarily an `Error`; validate unknown values with `parse<{ message: string }>` before reading `.message`.
    For a TypeScript result like `[string, ...number[]]`, expose `{ name: string, values: number[] }` in an adapter. The rest can be empty, so never claim a second element is required.

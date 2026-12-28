@@ -6,6 +6,11 @@ sidebar:
 
 Functions for working with `Option<T>` (`Some(v)` / `None`) values.
 
+Only undefined denotes `None`. `Some(null)` is present in `Option<T | null>`;
+mapping it calls the callback with null. `false`, zero, NaN and empty text
+are present too. Undefined-capable payloads such as `Some(None)` are rejected;
+use a record or tagged union to preserve nested states.
+
 ## Functions
 
 | Function | Signature | Description |
@@ -16,6 +21,8 @@ Functions for working with `Option<T>` (`Some(v)` / `None`) values.
 | `Option.unwrapOrElse` | `(Option<T>, () -> T) -> T` | Extract value or lazily compute a default |
 | `Option.isSome` | `(Option<T>) -> boolean` | Check if value is present |
 | `Option.isNone` | `(Option<T>) -> boolean` | Check if value is absent |
+| `Option.fromNullable` | `(T \| null) -> Option<T>` | Deliberately turn null into None |
+| `Option.toNullable` | `(Option<T>) -> T \| null` | Turn None into null for a null-only destination |
 | `Option.toResult` | `(Option<T>, E) -> Result<T, E>` | Convert to Result with error for None |
 | `Option.toResultElse` | `(Option<T>, () -> E) -> Result<T, E>` | Return `Ok(value)` for a present value, including `0`, `false` or `""`. Call the error factory once only for `None`. |
 | `Option.filter` | `(Option<T>, (T) -> boolean) -> Option<T>` | Keep Some if predicate passes, else None |
@@ -64,10 +71,10 @@ const longName = user.nickname
 const pair = Option.zip(firstName, lastName)
 // Some(("Alice", "Smith")) or None
 
-// Handle { data, error } pattern (TanStack Query, Supabase, etc.)
+// Nullable SDK results need an explicit policy before using Option helpers
 const { data, error } = supabase.rpc("get_entries", { query }) |> Promise.await
-error |> Option.toErr?              // bail if error exists
-const rows = data |> Option.unwrapOr([])
+error |> Option.fromNullable |> Option.toErr?
+const rows = data |> Option.fromNullable |> Option.unwrapOr([])
 
 // Collect all Options
 const allNames = [Some("Alice"), Some("Bob"), None]
@@ -115,9 +122,9 @@ fn requireName(value: Option<string>): Result<string, InputError> {
 ```
 
 `toResultElse` avoids a manual Some/None match and constructs the error only
-when missing. Use `toResult` when the error is already available. Both null
-and undefined at a JavaScript boundary mean absence; `""`, `0` and `false`
-remain present. Presence is not validation: apply an explicit predicate or
+when missing. Use `toResult` when the error is already available. Only undefined
+at a JavaScript boundary means absence; null is present when the payload permits
+it, as are `""`, `0` and `false`. Presence is not validation: apply an explicit predicate or
 validator if an empty name or a zero quantity is invalid.
 
 After conversion, use ordinary `?` for dependent steps or `collect` for

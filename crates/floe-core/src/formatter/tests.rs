@@ -10,6 +10,48 @@ fn assert_fmt(input: &str, expected: &str) {
 }
 
 #[test]
+fn nullable_types_and_null_patterns_format_and_roundtrip() {
+    assert_fmt("const x=null", "const x = null");
+    assert_fmt("typealias Maybe<T> =Array<T|null>|null",
+        "typealias Maybe<T> = Array<T | null> | null");
+    assert_fmt("typealias Maybe={value:string|null}|null",
+        "typealias Maybe = { value: string | null } | null");
+    assert_fmt("typealias Callback=((string|null)->number|null)|null",
+        "typealias Callback = ((string | null) -> number | null) | null");
+    assert_fmt("match x{null->null,_ -> 1}",
+        "match x {\n    null -> null,\n    _ -> 1,\n}");
+    let source = "typealias Nested = Array<(string | null, number)> | null";
+    let formatted = format(source).expect("nullable type formats");
+    assert_eq!(format(&formatted).as_deref(), Some(formatted.as_str()));
+}
+
+#[test]
+fn nullable_records_retain_spreads_and_intersection_groups() {
+    for (input, expected) in [
+        ("typealias Row={...Base,extra:string}|null",
+         "typealias Row = { ...Base, extra: string } | null"),
+        ("typealias Row={...Base}|null", "typealias Row = { ...Base } | null"),
+        ("typealias Empty={}|null", "typealias Empty = {} | null"),
+        ("typealias Both=(A|null)&B", "typealias Both = (A | null) & B"),
+        ("typealias Both=A&(B|null)", "typealias Both = A & (B | null)"),
+        ("typealias Both=(A&B)|null", "typealias Both = (A & B) | null"),
+        ("typealias Both=(A,B)&{key:string}", "typealias Both = (A, B) & { key: string }"),
+    ] {
+        assert_fmt(input, expected);
+        let formatted = format(input).expect("type formats");
+        assert_eq!(format(&formatted).as_deref(), Some(formatted.as_str()));
+    }
+}
+
+#[test]
+fn null_property_names_format_without_becoming_bindings() {
+    assert_fmt("const x={null:null}", "const x = { null: null }");
+    assert_fmt("record.null", "record.null");
+    assert_fmt("inspect(null:null)", "inspect(null: null)");
+    assert_fmt("import{null as nil}from\"values\"", "import { null as nil } from \"values\"");
+}
+
+#[test]
 fn formats_new_function_forms_without_changing_function_values() {
     let source = "export async fn identity<T>(x:T):T{let result=x\nresult=x\nconst callback:(T)->T=(value)=>value\ncallback(result)}";
     let formatted = format(source).expect("new function syntax should format");

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.35.0-privfloe.1`
+
+- **Migration:** Only `undefined` means `None`. A required TypeScript `T | null` stays nullable, and `Some(null)` is present. Use `Option.fromNullable` when a caller intentionally treats null as missing. Rebuild consumers and generated helpers together.
+- The compiler emits ordinary blocks and returns for complex tail branches, keeps simple choices inline, and preserves readable integer thresholds such as `2000`.
+- Safer direct calls and shared validators reduce generated scaffolding. Captures remain where a getter, promise, guard or failure could change evaluation order.
+- [Upgrade and rollback](site/src/content/docs/start.md#upgrade-from-034) · [Output and performance measurements](floe-roadmap/BASELINE.md)
+
 ### Private fork release `0.34.0-privfloe.1`
 
 - Look up keys on imported string dictionaries with `Record.get`. A missing key stays distinct from a stored zero.

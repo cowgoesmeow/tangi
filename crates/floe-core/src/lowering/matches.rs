@@ -27,7 +27,7 @@ impl Matches {
             };
             let simple = match &subject.kind {
                 ExprKind::Identifier(name) => !arms.iter().any(|arm| binds(&arm.pattern, name)),
-                ExprKind::Number(_) | ExprKind::String(_) | ExprKind::Bool(_) => true,
+                ExprKind::Number(_) | ExprKind::String(_) | ExprKind::Bool(_) | ExprKind::Null => true,
                 _ => false,
             };
             plans.insert(

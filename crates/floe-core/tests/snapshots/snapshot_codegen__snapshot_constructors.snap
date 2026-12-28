@@ -1,5 +1,5 @@
 ---
-source: tests/snapshot_codegen.rs
+source: crates/floe-core/tests/snapshot_codegen.rs
 expression: output
 ---
 type Point = { x: number; y: number };
@@ -12,4 +12,4 @@ const x = 5;
 
 const y = 10;
 
-const punned = { x: x, y: y };
+const punned = { x, y };

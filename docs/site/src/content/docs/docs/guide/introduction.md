@@ -10,15 +10,14 @@ Floe is a programming language that compiles to TypeScript. It's designed for Ty
 
 ## Why Floe?
 
-TypeScript allows `any`, `null`, `undefined`, and type assertions. These lead to runtime errors that the type system was supposed to prevent.
-
-Floe removes these and adds features that make correct code easy to write:
+TypeScript permits `any` and unchecked type assertions. Floe favors explicit
+handling of absence, nullable data and failure:
 
 - **Pipes** (`|>`) for readable data transformations
 - **Pattern matching** (`match`) with exhaustiveness checking
-- **Result/Option** instead of null/undefined/exceptions
+- **Result/Option** for failures and undefined-only absence
 - **No `any`** - use `unknown` and narrow
-- **No `null`/`undefined`** - use `Option<T>` with `Some`/`None`
+- **Nullable data** uses `T | null`; `Some(null)` is present, not `None`
 - **No classes** - use functions and records
 
 ## What does it look like?
@@ -73,7 +72,7 @@ export function App(): JSX.Element {
 
 1. **Familiar syntax** - readable by TypeScript developers, not a new paradigm to learn
 2. **Full TypeScript interop** - import TS into Floe and Floe into TS. Types, functions, and React components work both ways.
-3. **Strictness is a feature** - no null, no any, no exceptions. Every restriction prevents a category of bugs.
+3. **Strictness is a feature** - no any or exceptions; handle absence and null explicitly.
 
 ## How Floe Compares
 

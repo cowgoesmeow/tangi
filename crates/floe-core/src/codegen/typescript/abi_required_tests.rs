@@ -22,33 +22,31 @@ fn required_nullable_and_nested_accessors_are_read_once() {
         },
     ]);
     let source = format!(
-        "function inbound(value: {}) {{ return {}; }}\nfunction outbound(value: {}) {{ return {}; }}\nfunction expression() {{ return {}; }}\n{}",
-        ty(&shape, false),
-        convert(&shape, "value", false),
+        "function outbound(value: {}) {{ return {}; }}\nfunction expression() {{ return {}; }}\n{}",
         ty(&shape, true),
-        convert(&shape, "value", true),
-        convert(&shape, "produce()", false),
+        convert("$copy", &shape, "value", None),
+        convert("$copy", &shape, "produce()", None),
         r#"
-for (const outboundDirection of [false, true]) {
+{
   let nested = 0, nullable = 0, labels = 0;
   const value = {
     get nested() { if (++nested !== 1) throw Error('nested repeated'); return { get label() { labels++; return 'kept'; } }; },
     get nullable() { if (++nullable !== 1) throw Error('nullable repeated'); return { get label() { labels++; return 'kept'; } }; },
   };
-  const result = outboundDirection ? outbound(value) : inbound(value);
-  if (nested !== 1 || nullable !== 1 || labels !== 2 || result.nested.label !== 'kept' || result.nullable?.label !== 'kept') throw Error('payload');
+  const result = outbound(value);
+  if (result !== value || Number(nested) !== 0 || Number(nullable) !== 0 || Number(labels) !== 0) throw Error('identity conversion read getters');
+  if (result.nested.label !== 'kept' || result.nullable?.label !== 'kept' || nested !== 1 || nullable !== 1 || labels !== 2) throw Error('payload');
 }
-const received: { nested: { label: string | null | undefined }; nullable: { label: string | null | undefined } | null | undefined } = inbound({ nested: { label: null }, nullable: null });
-if (received.nested.label !== undefined || received.nullable !== undefined) throw Error('inbound absence');
 let calls = 0, nullReads = 0;
-function produce(): Parameters<typeof inbound>[0] {
+function produce(): Parameters<typeof outbound>[0] {
   calls++;
   return { nested: { get label() { if (++nullReads !== 1) throw Error('null read repeated'); return null; } }, nullable: null };
 }
 const expressionResult = expression();
-if (calls !== 1 || nullReads !== 1 || expressionResult.nested.label !== undefined || expressionResult.nullable !== undefined) throw Error('expression conversion');
-const sent: { nested: { label: string | null }; nullable: { label: string | null } | null } = outbound({ nested: { label: undefined }, nullable: undefined });
-if (sent.nested.label !== null || sent.nullable !== null) throw Error('outbound absence');
+if (calls !== 1 || Number(nullReads) !== 0 || expressionResult.nested.label !== null || nullReads !== 1 || expressionResult.nullable !== null) throw Error('expression conversion');
+const sent: { nested: { label: string | null }; nullable: { label: string | null } | null } = outbound({ nested: { label: null }, nullable: null });
+if (sent.nested.label !== null || sent.nullable !== null) throw Error('outbound null');
+if (!Object.hasOwn(sent, 'nested') || !Object.hasOwn(sent, 'nullable')) throw Error('required keys');
 "#,
     );
     let dir = tempfile::tempdir().unwrap();

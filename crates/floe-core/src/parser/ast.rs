@@ -667,6 +667,8 @@ pub enum ExprKind<T = ()> {
     TemplateLiteral(Vec<TemplatePart<T>>),
     /// Boolean literal: `true`, `false`
     Bool(bool),
+    /// JavaScript null literal.
+    Null,
 
     // -- Identifiers --
     /// Variable/function reference: `x`, `myFunc`
@@ -1030,6 +1032,7 @@ pub enum LiteralPattern {
     Number(String),
     String(String),
     Bool(bool),
+    Null,
 }
 
 /// A segment in a string pattern — either a literal part or a capture variable.

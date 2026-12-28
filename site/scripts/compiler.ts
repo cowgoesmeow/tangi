@@ -34,6 +34,11 @@ initSync({ module: readFileSync(".compiler/floe_wasm_bg.wasm") });
 for (const demo of demos) {
   const result = compile(demo.source);
   assert(result.success && result.output.includes(demo.name), JSON.stringify(result.diagnostics));
+  if (demo.name === "checkout") {
+    assert.match(result.output, /if\s*\(/);
+    assert.match(result.output, /subtotal >= 2000/);
+    assert.doesNotMatch(result.output, /\(\s*\(\s*\)\s*=>/);
+  }
 }
 const invalid = compile('export fn broken(): number { "wrong" }');
 assert(

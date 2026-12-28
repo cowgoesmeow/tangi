@@ -64,8 +64,8 @@ fn snapshot_error_banned_class() {
 }
 
 #[test]
-fn snapshot_error_banned_null() {
-    let output = error_fixture("banned_null");
+fn snapshot_error_null_as_absence() {
+    let output = error_fixture("null_as_absence");
     insta::assert_snapshot!(output);
 }
 

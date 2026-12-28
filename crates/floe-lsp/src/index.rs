@@ -751,6 +751,7 @@ fn collect_pattern_bindings(pattern: &floe_core::parser::ast::Pattern, symbols: 
                 LiteralPattern::Bool(b) => (b.to_string(), "boolean"),
                 LiteralPattern::Number(n) => (n.clone(), "number"),
                 LiteralPattern::String(s) => (format!("\"{s}\""), "string"),
+                LiteralPattern::Null => ("null".to_string(), "null"),
             };
             symbols.push(Symbol {
                 name,
@@ -873,6 +874,7 @@ fn expr_to_short_string(expr: &TypedExpr) -> String {
         ExprKind::Number(n) => n.clone(),
         ExprKind::String(s) => format!("\"{s}\""),
         ExprKind::Bool(b) => b.to_string(),
+        ExprKind::Null => "null".to_string(),
         ExprKind::Identifier(name) => name.clone(),
         ExprKind::Array(items) if items.is_empty() => "[]".to_string(),
         ExprKind::Unary { op, operand } => {

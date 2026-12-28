@@ -28,6 +28,159 @@ fn first_expr(input: &str) -> ExprKind {
 }
 
 #[test]
+fn null_literal_and_pattern() {
+    assert_eq!(first_expr("null"), ExprKind::Null);
+    let ExprKind::Match { arms, .. } = first_expr("match value { null -> null, _ -> 1 }") else {
+        panic!("expected match");
+    };
+    assert_eq!(arms[0].pattern.kind, PatternKind::Literal(LiteralPattern::Null));
+    assert_eq!(arms[0].body.kind, ExprKind::Null);
+}
+
+fn alias_type(source: &str) -> TypeExpr {
+    let ItemKind::TypeDecl(decl) = first_item(source) else { panic!("expected alias") };
+    let TypeDef::Alias(ty) = decl.def else { panic!("expected alias body") };
+    ty
+}
+
+fn nullable_payload(ty: &TypeExpr) -> &TypeExpr {
+    let TypeExprKind::Named { name, type_args, .. } = &ty.kind else {
+        panic!("expected OneOf");
+    };
+    assert_eq!(name, "OneOf");
+    assert_eq!(type_args.len(), 2);
+    assert!(matches!(&type_args[1].kind,
+        TypeExprKind::Named { name, type_args, .. } if name == "null" && type_args.is_empty()));
+    &type_args[0]
+}
+
+#[test]
+fn nullable_aliases_lower_to_oneof() {
+    for payload in ["string", "User", "Array<string>", "{ value: string }", "(string, number)", "\"ok\""] {
+        let ty = alias_type(&format!("typealias Maybe = {payload} | null"));
+        nullable_payload(&ty);
+    }
+    let ty = alias_type("typealias Empty = null");
+    assert!(matches!(ty.kind, TypeExprKind::Named { name, .. } if name == "null"));
+    let ty = alias_type("typealias Nested = Array<string | null> | null");
+    let TypeExprKind::Named { name, type_args, .. } = &nullable_payload(&ty).kind else {
+        panic!("expected array");
+    };
+    assert_eq!(name, "Array");
+    nullable_payload(&type_args[0]);
+    let ty = alias_type("typealias Callback = ((string | null) -> number | null) | null");
+    let TypeExprKind::Function { params, return_type } = &nullable_payload(&ty).kind else {
+        panic!("expected function");
+    };
+    nullable_payload(&params[0].type_ann);
+    nullable_payload(return_type);
+}
+
+#[test]
+fn nullable_grammar_rejects_nonnullable_unions_and_missing_operands() {
+    for source in [
+        "typealias Bad = string | number",
+        "typealias Bad = string |",
+        "typealias Bad = string | null | null",
+        "typealias Bad = | null",
+        "typealias Bad = Array<string |>",
+        "typealias Bad = null<string>",
+        "const null = 1",
+        "match x { -null -> 1 }",
+        "const value: string | undefined = 1",
+    ] {
+        assert!(parse(source).is_err(), "accepted {source}");
+    }
+}
+
+#[test]
+fn record_spreads_reject_operands_that_cannot_be_preserved() {
+    for operand in ["(A & B)", "A & B", "(A | null)", "A | null",
+        "{ field: string }", "(A, B)", "(A) -> B", "\"value\"", "null", "()"] {
+        for suffix in ["", " | null"] {
+            let source = format!("typealias Row = {{ ...{operand}, extra: string }}{suffix}");
+            let errors = parse(&source).expect_err(&source);
+            assert!(errors.iter().any(|error| error.message.contains("record spreads require a named type")),
+                "missing spread diagnostic for {source}: {errors:?}");
+        }
+    }
+    for operand in ["Base", "Base<string | null>", "typeof base", "(Base)", "((Base<string>))"] {
+        let ty = alias_type(&format!("typealias Row = {{ ...{operand} }} | null"));
+        assert!(matches!(&nullable_payload(&ty).kind,
+            TypeExprKind::Named { .. } | TypeExprKind::TypeOf(_)));
+    }
+}
+
+#[test]
+fn nullable_inline_records_preserve_spreads_and_empty_shapes() {
+    let ty = alias_type("typealias Row = { ...Base<string>, extra: string } | null");
+    let TypeExprKind::Intersection(parts) = &nullable_payload(&ty).kind else {
+        panic!("expected composed record");
+    };
+    assert_eq!(parts.len(), 2);
+    assert!(matches!(&parts[0].kind, TypeExprKind::Named { name, type_args, .. }
+        if name == "Base" && type_args.len() == 1));
+    let TypeExprKind::Record(fields) = &parts[1].kind else {
+        panic!("expected own fields");
+    };
+    assert_eq!(fields[0].name, "extra");
+    let ty = alias_type("typealias Row = { ...Base } | null");
+    assert!(matches!(&nullable_payload(&ty).kind, TypeExprKind::Named { name, .. } if name == "Base"));
+    let ty = alias_type("typealias Empty = {} | null");
+    assert!(matches!(&nullable_payload(&ty).kind, TypeExprKind::Record(fields) if fields.is_empty()));
+    let ty = alias_type("typealias Rows = Array<{ ...Base, ...Other } | null>");
+    let TypeExprKind::Named { type_args, .. } = &ty.kind else { panic!("expected Array") };
+    let TypeExprKind::Intersection(parts) = &nullable_payload(&type_args[0]).kind else {
+        panic!("expected both spread types");
+    };
+    assert_eq!(parts.len(), 2);
+    assert!(matches!(&parts[0].kind, TypeExprKind::Named { name, .. } if name == "Base"));
+    assert!(matches!(&parts[1].kind, TypeExprKind::Named { name, .. } if name == "Other"));
+}
+
+#[test]
+fn intersections_keep_complete_grouped_operands() {
+    let ty = alias_type("typealias Both = (A | null) & B");
+    let TypeExprKind::Intersection(parts) = &ty.kind else { panic!("expected intersection") };
+    assert_eq!(parts.len(), 2);
+    assert!(matches!(&nullable_payload(&parts[0]).kind,
+        TypeExprKind::Named { name, .. } if name == "A"));
+    assert!(matches!(&parts[1].kind, TypeExprKind::Named { name, .. } if name == "B"));
+    let ty = alias_type("typealias Both = A & (B | null)");
+    let TypeExprKind::Intersection(parts) = &ty.kind else { panic!("expected intersection") };
+    assert_eq!(parts.len(), 2);
+    assert!(matches!(&nullable_payload(&parts[1]).kind,
+        TypeExprKind::Named { name, .. } if name == "B"));
+    let ty = alias_type("typealias Both = (A & B) | null");
+    assert!(matches!(&nullable_payload(&ty).kind, TypeExprKind::Intersection(parts) if parts.len() == 2));
+    let ty = alias_type("typealias Both = (A, B) & { key: string }");
+    let TypeExprKind::Intersection(parts) = &ty.kind else { panic!("expected intersection") };
+    assert!(matches!(&parts[0].kind, TypeExprKind::Tuple(types) if types.len() == 2));
+    assert!(matches!(&parts[1].kind, TypeExprKind::Record(fields) if fields[0].name == "key"));
+}
+
+#[test]
+fn null_names_explicit_properties_but_not_bindings_or_shorthands() {
+    let ExprKind::Object(fields) = first_expr("{ null: null }") else { panic!("expected object") };
+    assert_eq!(fields[0].0, "null");
+    assert_eq!(fields[0].1.kind, ExprKind::Null);
+    assert!(matches!(first_expr("record.null"), ExprKind::Member { field, .. } if field == "null"));
+    let ExprKind::Call { args, .. } = first_expr("inspect(null: null)") else { panic!("expected call") };
+    assert!(matches!(&args[0], Arg::Named { label, value } if label == "null" && value.kind == ExprKind::Null));
+    let ItemKind::Import(decl) = first_item("import { null as nil } from \"values\"") else {
+        panic!("expected import");
+    };
+    assert_eq!(decl.specifiers[0].name, "null");
+    assert_eq!(decl.specifiers[0].alias.as_deref(), Some("nil"));
+    let ExprKind::Block(items) = first_expr("{ null }") else { panic!("expected block") };
+    assert!(matches!(&items[0].kind, ItemKind::Expr(expr) if expr.kind == ExprKind::Null));
+    for source in ["const null = 1", "fn invalid(null: string) { 1 }", "inspect(null:)",
+        "Row { null: }", "Row { null }", "import { null } from \"values\""] {
+        assert!(parse(source).is_err(), "accepted {source}");
+    }
+}
+
+#[test]
 fn recovery_keeps_symbols_and_matches_strict_error_precedence() {
     for suffix in [
         "const partial = ",

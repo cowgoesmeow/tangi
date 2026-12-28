@@ -8,6 +8,8 @@ use crate::parser::ast::{
 #[derive(Debug)]
 pub struct Returns {
     resolution: std::sync::Arc<crate::hir::Resolution>,
+    pub(crate) reserved_names: std::collections::HashSet<String>,
+    next: std::cell::Cell<usize>,
 }
 
 #[derive(Debug)]
@@ -30,6 +32,7 @@ pub enum Step {
         value: TypedExpr,
     },
     Unwrap {
+        binding: Option<String>,
         name: String,
         value: TypedExpr,
     },
@@ -67,6 +70,8 @@ impl Returns {
     pub fn new(program: &TypedProgram) -> Self {
         Self {
             resolution: program.resolution.clone(),
+            reserved_names: crate::lowering::capture_names::reserved_names(program),
+            next: std::cell::Cell::new(0),
         }
     }
 
@@ -75,7 +80,8 @@ impl Returns {
             return None;
         }
         let mut builder = Builder {
-            next: 0,
+            next: &self.next,
+            reserved_names: &self.reserved_names,
             resolution: &self.resolution,
         };
         Some(match &expr.kind {
@@ -86,15 +92,27 @@ impl Returns {
 }
 
 struct Builder<'a> {
-    next: usize,
+    next: &'a std::cell::Cell<usize>,
+    reserved_names: &'a std::collections::HashSet<String>,
     resolution: &'a crate::hir::Resolution,
 }
 
 impl Builder<'_> {
     fn name(&mut self) -> String {
-        let name = format!("$return{}", self.next);
-        self.next += 1;
-        name
+        loop {
+            let next = self.next.get();
+            self.next.set(next + 1);
+            let name = format!("$return{next}");
+            // Derived result bindings and control-flow labels share this
+            // namespace. Reserve them together before choosing the base.
+            if !self.reserved_names.contains(&name)
+                && !self.reserved_names.contains(&format!("{name}$result"))
+                && !self.reserved_names.contains(&format!("{name}$if"))
+                && !self.reserved_names.contains(&format!("{name}$match"))
+            {
+                return name;
+            }
+        }
     }
 
     fn reference(expr: &TypedExpr, name: String) -> TypedExpr {
@@ -181,7 +199,20 @@ impl Builder<'_> {
         for (index, item) in items.iter().enumerate() {
             match &item.kind {
                 ItemKind::Const(decl) => {
-                    let plan = self.lower(&decl.value);
+                    let mut plan = self.lower(&decl.value);
+                    // The success payload can initialize its final immutable binding.
+                    // Keep the synthetic name for the distinct failure carrier.
+                    if !decl.mutable && !decl.exported && decl.type_ann.is_none()
+                        && let crate::parser::ast::ConstBinding::Name(target) = &decl.binding
+                        && let Some(Step::Unwrap { name, binding, value }) = plan.steps.last_mut()
+                        // A hoisted function cannot use narrowing of an outer Option.
+                        && !value.ty.is_option()
+                        && matches!(&plan.value.kind, ExprKind::Identifier(id) if id == name)
+                    {
+                        *binding = Some(target.clone());
+                        body_steps.extend(plan.steps);
+                        continue;
+                    }
                     body_steps.extend(plan.steps);
                     let mut item = item.clone();
                     if let ItemKind::Const(decl) = &mut item.kind {
@@ -265,6 +296,7 @@ impl Builder<'_> {
                 steps.extend(inner_plan.steps);
                 let name = self.name();
                 steps.push(Step::Unwrap {
+                    binding: None,
                     name: name.clone(),
                     value: inner_plan.value,
                 });
@@ -353,13 +385,23 @@ impl Builder<'_> {
     }
 }
 
-/// Async matches need statement control flow rather than an async IIFE,
+/// Async branches need statement control flow rather than an async IIFE,
 /// which would add suspension points and assimilate promise-valued arms.
 pub(crate) fn needs_plan(expr: &TypedExpr) -> bool {
     contains_control_flow(expr, |value| {
         matches!(value.kind, ExprKind::Unwrap(_))
             || matches!(value.kind, ExprKind::Match { .. })
                 && crate::checker::body_has_promise_await(value)
+            || match &value.kind {
+                ExprKind::If { branches, otherwise } => {
+                    let async_block = |body: &TypedExpr| {
+                        matches!(&body.kind, ExprKind::Block(items) if items.len() > 1)
+                            && crate::checker::body_has_promise_await(body)
+                    };
+                    branches.iter().any(|b| async_block(&b.body)) || async_block(otherwise)
+                }
+                _ => false,
+            }
     })
 }
 

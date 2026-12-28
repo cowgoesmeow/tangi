@@ -14,79 +14,68 @@ function _testPipeUnwrap(): { ok: true; value: string } | { ok: false; error: st
   const $return0$result = validate("hello");
   if (!$return0$result.ok) return $return0$result;
   const $return0 = $return0$result.value;
-  
   return $return0;
 }
 
 function _testPipeChainUnwrap(): { ok: true; value: string } | { ok: false; error: string } {
-  const $return0$result = format(validate("hello"));
-  if (!$return0$result.ok) return $return0$result;
-  const $return0 = $return0$result.value;
-  
-  return $return0;
-}
-
-function _testPipeOptionUnwrap(): number | null | undefined {
-  const $return0$result = [1, 2, 3][0];
-  if ($return0$result == null) return undefined;
-  const $return0 = $return0$result;
-  
-  return $return0;
-}
-
-function _testPipeUnwrapOp(): { ok: true; value: string } | { ok: false; error: string } {
-  const $return0$result = validate("hello");
-  if (!$return0$result.ok) return $return0$result;
-  const $return0 = $return0$result.value;
-  
-  return $return0;
-}
-
-function _testPipeUnwrapOpChain(): { ok: true; value: string } | { ok: false; error: string } {
-  const $return0$result = validate("hello");
-  if (!$return0$result.ok) return $return0$result;
-  const $return0 = $return0$result.value;
-  const $return1$result = format($return0);
+  const $return1$result = format(validate("hello"));
   if (!$return1$result.ok) return $return1$result;
   const $return1 = $return1$result.value;
-  
   return $return1;
 }
 
-function _testPipeUnwrapOpMixed(): { ok: true; value: string } | { ok: false; error: string } {
-  const $return0$result = format(validate("hello"));
-  if (!$return0$result.ok) return $return0$result;
-  const $return0 = $return0$result.value;
-  
-  return $return0;
+function _testPipeOptionUnwrap(): number | undefined {
+  const $return2 = [1, 2, 3][0];
+  if ($return2 === undefined) return undefined;
+  return $return2;
 }
 
-function _testPipeUnwrapOpOption(): number | null | undefined {
-  const $return0$result = [1, 2, 3][0];
-  if ($return0$result == null) return undefined;
-  const $return0 = $return0$result;
-  
-  return $return0;
+function _testPipeUnwrapOp(): { ok: true; value: string } | { ok: false; error: string } {
+  const $return3$result = validate("hello");
+  if (!$return3$result.ok) return $return3$result;
+  const $return3 = $return3$result.value;
+  return $return3;
+}
+
+function _testPipeUnwrapOpChain(): { ok: true; value: string } | { ok: false; error: string } {
+  const $return4$result = validate("hello");
+  if (!$return4$result.ok) return $return4$result;
+  const $return4 = $return4$result.value;
+  const $return5$result = format($return4);
+  if (!$return5$result.ok) return $return5$result;
+  const $return5 = $return5$result.value;
+  return $return5;
+}
+
+function _testPipeUnwrapOpMixed(): { ok: true; value: string } | { ok: false; error: string } {
+  const $return6$result = format(validate("hello"));
+  if (!$return6$result.ok) return $return6$result;
+  const $return6 = $return6$result.value;
+  return $return6;
+}
+
+function _testPipeUnwrapOpOption(): number | undefined {
+  const $return7 = [1, 2, 3][0];
+  if ($return7 === undefined) return undefined;
+  return $return7;
 }
 
 type Post = { id: number; title: string };
 
 async function _testAwaitChainTail(url: string): Promise<{ ok: true; value: Post } | { ok: false; error: Error }> {
-  const $return0$result = (await (async () => { try { const _r = await fetch(url); return { ok: true as const, value: _r }; } catch (_e) { return { ok: false as const, error: _e instanceof Error ? _e : new Error(String(_e)) }; } })());
-  if (!$return0$result.ok) return $return0$result;
-  const $return0 = $return0$result.value;
-  const $return1 = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([$return0], ($pipe) => ((async () => { try { const _r = await $pipe.json(); return { ok: true as const, value: _r }; } catch (_e) { return { ok: false as const, error: _e instanceof Error ? _e : new Error(String(_e)) }; } })()));
-  const $return2$result = (await $return1);
-  if (!$return2$result.ok) return $return2$result;
-  const $return2 = $return2$result.value;
-  
-  return (() => { const __v = $return2; const __active = new WeakSet<object>(); if (typeof __v !== "object" || __v === null || Array.isArray(__v)) return { ok: false as const, error: new Error("expected object, got " + typeof __v) }; if (__active.has(__v)) return { ok: false as const, error: new Error("Cyclic input") }; __active.add(__v); if (!Object.prototype.hasOwnProperty.call(__v, "id")) return { ok: false as const, error: new Error("Missing required field") }; if (typeof (__v as any)["id"] !== "number") return { ok: false as const, error: new Error("expected number, got " + typeof (__v as any)["id"]) }; if (!Object.prototype.hasOwnProperty.call(__v, "title")) return { ok: false as const, error: new Error("Missing required field") }; if (typeof (__v as any)["title"] !== "string") return { ok: false as const, error: new Error("expected string, got " + typeof (__v as any)["title"]) }; __active.delete(__v); return { ok: true as const, value: __v as Post }; })();
+  const $return8$result = (await (async () => { try { const _r = await fetch(url); return { ok: true as const, value: _r }; } catch (_e) { return { ok: false as const, error: _e instanceof Error ? _e : new Error(String(_e)) }; } })());
+  if (!$return8$result.ok) return $return8$result;
+  const $return8 = $return8$result.value;
+  const $return9 = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([$return8], ($pipe) => ((async () => { try { const _r = await $pipe.json(); return { ok: true as const, value: _r }; } catch (_e) { return { ok: false as const, error: _e instanceof Error ? _e : new Error(String(_e)) }; } })()));
+  const $return10$result = (await $return9);
+  if (!$return10$result.ok) return $return10$result;
+  const $return10 = $return10$result.value;
+  { const __v = $return10; { const __active = new WeakSet<object>(); if (typeof __v !== "object" || __v === null || Array.isArray(__v)) return { ok: false as const, error: new Error("expected object, got " + typeof __v) }; if (__active.has(__v)) return { ok: false as const, error: new Error("Cyclic input") }; __active.add(__v); if (!Object.prototype.hasOwnProperty.call(__v, "id")) return { ok: false as const, error: new Error("Missing required field") }; if (typeof (__v as any)["id"] !== "number") return { ok: false as const, error: new Error("expected number, got " + typeof (__v as any)["id"]) }; if (!Object.prototype.hasOwnProperty.call(__v, "title")) return { ok: false as const, error: new Error("Missing required field") }; if (typeof (__v as any)["title"] !== "string") return { ok: false as const, error: new Error("expected string, got " + typeof (__v as any)["title"]) }; __active.delete(__v); return { ok: true as const, value: __v as Post }; }; }
 }
 
 async function _testAwaitSingleTail(url: string): Promise<{ ok: true; value: Response } | { ok: false; error: Error }> {
-  const $return0$result = (await (async () => { try { const _r = await fetch(url); return { ok: true as const, value: _r }; } catch (_e) { return { ok: false as const, error: _e instanceof Error ? _e : new Error(String(_e)) }; } })());
-  if (!$return0$result.ok) return $return0$result;
-  const $return0 = $return0$result.value;
-  
-  return { ok: true as const, value: $return0 };
+  const $return11$result = (await (async () => { try { const _r = await fetch(url); return { ok: true as const, value: _r }; } catch (_e) { return { ok: false as const, error: _e instanceof Error ? _e : new Error(String(_e)) }; } })());
+  if (!$return11$result.ok) return $return11$result;
+  const $return11 = $return11$result.value;
+  return { ok: true as const, value: $return11 };
 }

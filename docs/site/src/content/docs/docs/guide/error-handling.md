@@ -158,8 +158,8 @@ fn saveTodo(text: string, id: string): Result<Todo, AppError> {
 
 ## Option
 
-`None` compiles to `undefined`. Both `null` and `undefined` from TypeScript mean
-absence. Floe passes `null` to parameters that accept `null` but not `undefined`.
+`None` compiles to `undefined`; only undefined means absence. Write `T | null`
+for nullable data. `Some(null)` is present in `Option<T | null>`.
 
 `Some(x)` and `Value(x)` compile to `x`. Their payload must be distinguishable from
 absence. For example, `Some(None)`, `Some(())` and `Value(Clear)` are errors, even
@@ -187,16 +187,17 @@ match findUser("123") {
 
 ## npm Interop
 
-When importing from npm packages, Floe automatically wraps nullable types:
+When importing from npm packages, Floe preserves null and converts undefined to Option:
 
 ```floe
 import { getElementById } from "some-dom-lib"
 // .d.ts says: getElementById(id: string): Element | null
-// Floe sees: getElementById(id: string) -> Option<Element>
+// Floe sees: getElementById(id: string) -> Element | null
 ```
 
 The boundary wrapping also converts:
 - `T | undefined` to `Option<T>`
+- `T | null | undefined` to `Option<T | null>`
 - `any` to `unknown`
 
 npm imports are untrusted by default -- calls are auto-wrapped in `Result<T, Error>`. Use `trusted` to mark safe imports that can be called directly:
@@ -256,7 +257,7 @@ For runtime type validation with `parse<T>`, see [Type-Driven Features](/docs/gu
 
 | TypeScript | Floe |
 |---|---|
-| `T \| null` | `Option<T>` |
+| `T \| null` | `T \| null` (use `Option.fromNullable` to collapse null deliberately) |
 | `try/catch` | `Result<T, E>` |
 | `?.` optional chain | `match` on `Option` |
 | `!` non-null assertion | Not available (handle the case) |

@@ -310,6 +310,16 @@
     ],
     "description": "Option guard — unwraps `Some` into `value`, returns `fallback` on `None`"
   },
+  "Option from Nullable": {
+    "prefix": "fromnullable",
+    "body": ["Option.fromNullable(${0:value})"],
+    "description": "Convert null to None and a non-null value to Some"
+  },
+  "Option to Nullable": {
+    "prefix": "tonullable",
+    "body": ["Option.toNullable(${0:option})"],
+    "description": "Convert None to null and unwrap Some"
+  },
   "Use Guard (Result)": {
     "prefix": "user",
     "body": [

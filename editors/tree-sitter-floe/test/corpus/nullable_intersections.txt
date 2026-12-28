@@ -1,0 +1,39 @@
+==================
+Grouped nullable intersection operands
+==================
+typealias Left = (A | null) & B
+typealias Whole = (A & B) | null
+
+---
+
+(source_file
+  (type_declaration
+    (type_identifier)
+    (intersection_type
+      (grouped_type
+        (nullable_type (type_identifier)))
+      (type_identifier)))
+  (type_declaration
+    (type_identifier)
+    (nullable_type
+      (grouped_type
+        (intersection_type (type_identifier) (type_identifier))))))
+
+==================
+Intersection binds tighter than nullable suffix
+==================
+typealias Combined = A & B | null
+typealias Chained = A & B & C
+
+---
+
+(source_file
+  (type_declaration
+    (type_identifier)
+    (nullable_type
+      (intersection_type (type_identifier) (type_identifier))))
+  (type_declaration
+    (type_identifier)
+    (intersection_type
+      (intersection_type (type_identifier) (type_identifier))
+      (type_identifier))))

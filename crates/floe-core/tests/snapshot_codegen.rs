@@ -109,10 +109,12 @@ const greetForward: typeof expectedGreet = greet;
 const greetBackward: typeof greet = expectedGreet;
 const person: Person = identity({ name: 'Ada', age: 37 });
 const name: string = greet(person);
-const maybe: string | null | undefined = optional(undefined);
+const maybe: string | undefined = optional(undefined);
+// @ts-expect-error null is not None
+optional(null);
 // @ts-expect-error a generic call must not lose its inferred property types
 const wrong: number = identity({ name: 'Ada' }).name;
-// @ts-expect-error optional data remains nullable to a strict TS consumer
+// @ts-expect-error optional data may be undefined to a strict TS consumer
 const required: string = optional(undefined);
 // @ts-expect-error required properties remain required
 greet({ name: 'Ada' });

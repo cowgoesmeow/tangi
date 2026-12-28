@@ -3,6 +3,446 @@ use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
 #[test]
+fn nullable_record_array_widening_keeps_inferred_variant_arguments_consistent() {
+    for (first, second) in [("[1, null]", "[1]"), ("[1]", "[1, null]")] {
+        let diagnostics = check(&format!(
+            "type Pair<T> = Both(T, T) | Empty
+            const bad = Both({first}, {second})"
+        ));
+        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error),
+            "{first}, {second}: {diagnostics:?}");
+    }
+    let diagnostics = check(
+        "type Pair<T> = Both(T, T) | Empty
+        const valid: Pair<Array<number | null>> = Both([1], [1, null])",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
+fn nullable_record_fields_allow_fresh_array_widening() {
+    let diagnostics = check(
+        "type Data = { samples: Array<number | null>, values: Array<unknown> }
+        type Generic<T> = { samples: Array<number | null>, value: T }
+        type Nested = { rows: Array<Array<number | null>> }
+        const data = Data { samples: [1], values: [1] }
+        const generic = Generic { samples: [1], value: 2 }
+        const nested = Nested { rows: [[1], []] }",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
+fn nullable_record_array_widening_does_not_weaken_inferred_generic_evidence() {
+    for (parameters, first, second) in [
+        ("x: unknown", "[[], [x]]", "[[1]]"),
+        ("x: U", "[[1, x]]", "[[1]]"),
+        ("x: U", "[x, 1]", "[x]"),
+    ] {
+        for fields in [
+            format!("first: {first}, second: {second}"),
+            format!("second: {second}, first: {first}"),
+        ] {
+            let diagnostics = check(&format!(
+                "type Pair<T> = {{ first: T, second: T }}
+                fn bad<U>({parameters}) {{ Pair {{ {fields} }} }}"
+            ));
+            assert!(diagnostics.iter().any(|d| d.severity == Severity::Error),
+                "{parameters}, {fields}: {diagnostics:?}");
+        }
+    }
+}
+
+#[test]
+fn nullable_array_joins_distinguish_constructor_holes_from_unknown() {
+    for values in ["Ok(1), Err(\"x\")", "Err(\"x\"), Ok(1)"] {
+        let diagnostics = check(&format!(
+            "fn f(): Array<Result<number, string>> {{ const xs = [{values}] xs }}"
+        ));
+        assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{values}: {diagnostics:?}");
+    }
+    for values in ["None, Some(1)", "Some(1), None"] {
+        let diagnostics = check(&format!(
+            "fn f(): Array<Option<number>> {{ const xs = [{values}] xs }}"
+        ));
+        assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{values}: {diagnostics:?}");
+    }
+    for values in ["Ok(x), Err(\"x\")", "Err(\"x\"), Ok(x)"] {
+        let diagnostics = check(&format!(
+            "fn f(x: unknown): Array<Result<number, string>> {{ const xs = [{values}] xs }}"
+        ));
+        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{values}: {diagnostics:?}");
+    }
+    for values in ["Some(x), None", "None, Some(x)"] {
+        let diagnostics = check(&format!(
+            "fn f(x: unknown): Array<Option<number>> {{ const xs = [{values}] xs }}"
+        ));
+        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{values}: {diagnostics:?}");
+    }
+}
+
+#[test]
+fn nullable_conversion_recognizes_normalized_null_only_aliases() {
+    let diagnostics = check(
+        "typealias Empty = null
+        fn direct(x: Empty | null): Option<number> { Option.fromNullable(x) }
+        fn piped(x: Empty | null): Option<number> { x |> Option.fromNullable }
+        fn alias(x: Empty): Option<number> { Option.fromNullable(x) }",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
+fn nullable_pattern_subsumption_respects_array_lengths_and_guards() {
+    for (earlier, current, redundant) in [
+        ("[_]", "[null]", true),
+        ("[_, .._]", "[null, null]", true),
+        ("[_, .._]", "[null, .._]", true),
+        ("[_]", "[null, null]", false),
+        ("[_]", "[null, .._]", false),
+        ("[_, _, .._]", "[null, .._]", false),
+        ("[_] when flag", "[null]", false),
+    ] {
+        let diagnostics = check(&format!(
+            "fn f(xs: Array<number | null>, flag: boolean): number {{
+                match xs {{ {earlier} -> 1, {current} -> 2, _ -> 0 }}
+            }}"
+        ));
+        assert_eq!(has_error_containing(&diagnostics, "unreachable null pattern"), redundant,
+            "{earlier}, {current}: {diagnostics:?}");
+        if !redundant {
+            assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+        }
+    }
+}
+
+#[test]
+fn nullable_pattern_subsumption_compares_literal_siblings() {
+    for (ty, first, same, other) in [
+        ("boolean", "true", "true", "false"),
+        ("number", "1", "1", "2"),
+        ("string", "\"a\"", "\"a\"", "\"b\""),
+    ] {
+        for (next, redundant) in [(same, true), (other, false)] {
+            let diagnostics = check(&format!(
+                "fn f(x: ({ty}, number | null)): number {{
+                    match x {{ ({first}, _) -> 1, ({next}, null) -> 2, _ -> 0 }}
+                }}"
+            ));
+            assert_eq!(has_error_containing(&diagnostics, "unreachable null pattern"), redundant,
+                "{ty}, {next}: {diagnostics:?}");
+        }
+    }
+}
+
+#[test]
+fn nullable_conversion_does_not_invent_bottom_for_unproven_inputs() {
+    for source in [
+        "fn convert(x): Option<number> { Option.fromNullable(x) }\nconst bad = convert(\"wrong\")",
+        "fn convert(x): Option<number> { x |> Option.fromNullable }\nconst bad = convert(\"wrong\")",
+        "fn convert<T>(x: T | null): Option<number> { Option.fromNullable(x) }",
+        "fn convert<T>(x: T | null): Option<number> { x |> Option.fromNullable }",
+    ] {
+        let diagnostics = check(source);
+        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{source}: {diagnostics:?}");
+    }
+}
+
+#[test]
+fn nullable_nested_arrays_preserve_unknown_but_not_empty_evidence() {
+    for rows in ["[x], [1]", "[1], [x]"] {
+        let diagnostics = check(&format!(
+            "fn f(x: unknown): Option<number> {{
+                const rows = [{rows}]
+                const row = Option.unwrapOr(rows[0], [1])
+                row[0]
+            }}"
+        ));
+        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{rows}: {diagnostics:?}");
+    }
+    for rows in ["[], [1]", "[1], []"] {
+        let diagnostics = check(&format!(
+            "fn f(): Array<Array<number>> {{ [{rows}] }}"
+        ));
+        assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{rows}: {diagnostics:?}");
+    }
+}
+
+#[test]
+fn nullable_generic_null_evidence_does_not_hide_conflicting_arguments() {
+    let diagnostics = check(
+        "fn choose<T>(x: T | null, y: T, z: T): T { y }
+        const valid = choose(null, 1, 2)",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    let diagnostics = check(
+        "fn choose<T>(x: T | null, y: T, z: T): T { y }
+        const invalid = choose(null, 1, \"wrong\")",
+    );
+    assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
+fn nullable_conversion_flattens_alias_payloads_in_both_call_forms() {
+    let diagnostics = check(
+        "typealias Maybe = number | null
+        fn direct(value: Maybe | null): Option<number> { Option.fromNullable(value) }
+        fn piped(value: Maybe | null): Option<number> { value |> Option.fromNullable }
+        fn empty(): Option<number> { Option.fromNullable(null) }
+        fn emptyPipe(): Option<number> { null |> Option.fromNullable }",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
+fn nullable_array_inference_keeps_genuine_unknown_elements() {
+    for elements in ["x, 1", "1, x"] {
+        let diagnostics = check(&format!(
+            "fn invalid(x: unknown): Option<number> {{ const values = [{elements}] values[0] }}"
+        ));
+        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{elements}: {diagnostics:?}");
+    }
+}
+
+#[test]
+fn nullable_narrowing_preserves_nominal_members() {
+    let diagnostics = check(
+        "type User = { id: number }
+        fn byCondition(x: User | null): number {
+            if x == null { 0 } else { const y: User = x y.id }
+        }
+        fn byMatch(x: User | null): number {
+            match x { null -> 0 value -> { const y: User = value y.id } }
+        }",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
+fn nullable_unknown_subject_requires_an_unguarded_fallback() {
+    let diagnostics = check("fn f(x: unknown): number { match x { null -> 1 } }");
+    assert!(has_error_containing(&diagnostics, "non-exhaustive match"), "{diagnostics:?}");
+    let diagnostics = check("fn f(x: unknown): number { match x { null -> 1 _ -> 0 } }");
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
+fn nullable_patterns_detect_broader_payload_subsumption() {
+    for source in [
+        "fn f(x: Option<number | null>): number { match x { Some(_) -> 1 Some(null) -> 2 None -> 0 } }",
+        "type State = Ready { value: number | null } | Empty\nfn f(x: State): number { match x { Ready { value: _ } -> 1 Ready { value: null } -> 2 Empty -> 0 } }",
+    ] {
+        let diagnostics = check(source);
+        assert!(has_error_containing(&diagnostics, "unreachable null pattern"), "{diagnostics:?}");
+    }
+}
+
+#[test]
+fn nullable_intersections_reject_constraints_that_would_be_discarded() {
+    for annotation in [
+        "(A | null) & B",
+        "A & (B | null)",
+        "(A | null) & (B | null)",
+        "Maybe & B",
+        "A & Maybe",
+        "({ a: number } | null) & { b: number }",
+    ] {
+        let source = format!(
+            "type A = {{ a: number }}
+            type B = {{ b: number }}
+            typealias Maybe = A | null
+            fn identity(value: {annotation}) {{ value }}"
+        );
+        let diagnostics = check(&source);
+        assert!(has_error_containing(&diagnostics, "nullable intersections are not supported"),
+            "{annotation}: {diagnostics:?}");
+    }
+}
+
+#[test]
+fn intersecting_records_before_nullable_suffix_preserves_fields() {
+    let diagnostics = check(
+        "type A = { a: number }
+        type B = { b: number }
+        fn sum(value: (A & B) | null): number {
+            if value == null { 0 } else { value.a + value.b }
+        }",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
+fn nullable_narrowing_preserves_shadowing_and_mutable_declarations() {
+    let diagnostics = check(
+        "fn shadow(x: Option<number>): number {
+            match x { Some(x) -> x + 1 None -> 0 }
+        }
+        fn assign(): number | null {
+            let x: number | null = null
+            if x == null { x = 1 } else { x = 2 }
+            match x { null -> 0 _ -> { x = null 1 } }
+        }",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    for source in [
+        "fn f(): number { let x: number | null = 1 if x != null { x = null x + 1 } else { 0 } }",
+        "fn f(): number { let x: number | null = 1 const reset = () => { x = null } if x != null { reset() x + 1 } else { 0 } }",
+    ] {
+        let diagnostics = check(source);
+        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    }
+}
+
+#[test]
+fn nullable_named_payloads_and_nested_unions_narrow() {
+    let diagnostics = check(
+        "typealias Maybe = number | null
+        type State<T> = Ready(T) | Empty
+        fn nested(x: Maybe | null): number { if x == null { 0 } else { x + 1 } }
+        fn payload(x: State<number | null>): number {
+            match x { Ready(null) -> 0 Ready(n) -> n + 1 Empty -> 2 }
+        }",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
+fn nullable_array_elements_preserve_null_evidence() {
+    let diagnostics = check(
+        "fn index(): Option<number | null> { const xs = [1, null] xs[0] }
+        const xs: Array<number | null> = [null, 1, null]",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    let diagnostics = check("const xs: Array<number> = [1, null]");
+    assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
+fn nullable_patterns_reject_unconstrained_and_redundant_cases() {
+    for source in [
+        "fn f<T>(x: T): number { match x { null -> 1 } }",
+        "fn f(x: null): number { match x { null -> 1 null -> 2 } }",
+        "fn f(x: Option<number | null>): number { match x { Some(null) -> 1 Some(null) -> 2 Some(n) -> n None -> 0 } }",
+    ] {
+        let diagnostics = check(source);
+        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{source}: {diagnostics:?}");
+    }
+}
+
+#[test]
+fn foreign_required_undefined_capable_keys_cannot_be_omitted() {
+    let fixture = tempfile::tempdir().unwrap();
+    let declarations = fixture.path().join("required.d.ts");
+    for payload in ["string | undefined", "string | null | undefined"] {
+        std::fs::write(&declarations, format!(
+            "export declare function accept(value: {{ id: number; key: {payload} }}): number;"
+        )).unwrap();
+        let exports = crate::interop::parse_dts_exports(&declarations).unwrap();
+        for body in [
+            "accept({ id: 1 })",
+            "const value = { id: 1 }\naccept(value)",
+            "typealias Input = { id: number }\nfn call(value: Input) { accept(value) }",
+        ] {
+            let source = format!("import {{ accept }} from \"required\"\n{body}");
+            let program = Parser::new(&source).parse_program().unwrap();
+            let imports = HashMap::from([("required".to_string(), exports.clone())]);
+            let diagnostics = Checker::with_all_imports(HashMap::new(), imports).check(&program);
+            assert!(has_error_containing(&diagnostics, "missing required field(s): key"),
+                "{payload}, {body}: {diagnostics:?}");
+        }
+    }
+}
+
+#[test]
+fn from_nullable_removes_null_from_direct_and_piped_payloads() {
+    let diagnostics = check(
+        "fn direct(value: number | null): Option<number> { Option.fromNullable(value) }
+        fn piped(value: number | null): Option<number> { value |> Option.fromNullable }",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
+fn nullable_match_narrows_subject_and_remaining_binding() {
+    let diagnostics = check(
+        "fn normalize(value: number | null): number {
+            match value {
+                null -> 0
+                n -> n + value
+            }
+        }
+        fn choose(flag: boolean): number | null {
+            if flag { 1 } else { null }
+        }",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
+fn nullable_values_remain_distinct_from_option_absence() {
+    let diagnostics = check(
+        "fn classify(value: Option<number | null>): number {
+            match value {
+                Some(null) -> 0
+                Some(n) -> n + 1
+                None -> 2
+            }
+        }
+        const present: Option<number | null> = Some(null)
+        const absent: Option<number | null> = None",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
+fn nullable_conditions_narrow_both_sides_without_leaking() {
+    for condition in ["value == null", "null == value", "value != null", "null != value"] {
+        let body = if condition.contains("!=") {
+            "if CONDITION { value + 1 } else { 0 }"
+        } else {
+            "if CONDITION { 0 } else { value + 1 }"
+        };
+        let diagnostics = check(&format!(
+            "fn increment(value: number | null): number {{ {} }}",
+            body.replace("CONDITION", condition),
+        ));
+        assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{condition}: {diagnostics:?}");
+    }
+    let diagnostics = check(
+        "fn increment(value: number | null) {
+            const narrowed = if value == null { 0 } else { value + 1 }
+            value + 1
+        }",
+    );
+    assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
+fn nullable_patterns_require_null_coverage() {
+    for source in [
+        "fn f(value: Option<number | null>) { match value { Some(null) -> 0 None -> 1 } }",
+        "fn f(value: number | null) { match value { null -> 0 } }",
+    ] {
+        let diagnostics = check(source);
+        assert!(has_error_containing(&diagnostics, "non-exhaustive match"), "{diagnostics:?}");
+    }
+}
+
+#[test]
+fn nullable_erasure_rejects_only_colliding_payloads() {
+    for source in [
+        "const bad: Settable<number | null> = Unchanged",
+        "const bad: Option<()> = None",
+        "const bad: Option<Option<number>> = None",
+        "const bad: number = null",
+        "const bad: Option<number> = Some(null)",
+    ] {
+        let diagnostics = check(source);
+        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{source}: {diagnostics:?}");
+    }
+}
+
+#[test]
 fn collect_rejects_incompatible_rigid_generic_errors() {
     for (first, second) in [
         ("E", "string"),
@@ -250,9 +690,9 @@ typealias Public = Pick<CustomerRow, "name">
 typealias Editable<T> = Partial<Omit<T, "id">>
 export fn display(customer: Public): string { customer.name }
 export fn update(customer: Editable<CustomerRow>): Option<string> { customer.name }
-export fn nickname(customer: Required<CustomerRow>): Option<string> { customer.nickname }
-export fn note(customer: Partial<CustomerRow>): Settable<string> { customer.note }
-export fn partialNickname(customer: Partial<CustomerRow>): Option<string> { customer.nickname }
+export fn nickname(customer: Required<CustomerRow>): string | null { customer.nickname }
+export fn note(customer: Partial<CustomerRow>): Option<string | null> { customer.note }
+export fn partialNickname(customer: Partial<CustomerRow>): Option<string | null> { customer.nickname }
 "#;
     let run = |source: &str| {
         let program = Parser::new(source).parse_program().unwrap();
@@ -330,7 +770,7 @@ export fn partialNickname(customer: Partial<CustomerRow>): Option<string> { cust
         );
     }
     let nullable_return = run(&source.replace(
-        "): Option<string> { customer.nickname }",
+        "): string | null { customer.nickname }",
         "): string { customer.nickname }",
     ));
     assert!(

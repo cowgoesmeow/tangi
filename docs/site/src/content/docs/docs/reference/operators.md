@@ -14,7 +14,7 @@ title: Operators Reference
 
 ## Comparison
 
-Compare values of the same type. Equality checks array elements in order and record fields by name. `null` and `undefined` both mean `None` for an `Option`, but clearing a `Settable` field differs from leaving it unchanged.
+Compare values of compatible types. Equality checks array elements in order and record fields by name. Null is present and differs from `None` (undefined). Clearing a `Settable` field also differs from leaving it unchanged.
 
 | Operator | Description | Compiles to |
 |----------|-------------|-------------|

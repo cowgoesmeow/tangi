@@ -65,6 +65,8 @@ impl Plan<'_> {
                             scope,
                             &mut self.nested,
                             &mut self.regions,
+                            &self.unit_variants,
+                            &mut Some(&mut self.bound_args),
                         )?;
                         self.source.push('}');
                     }
@@ -87,6 +89,8 @@ impl Plan<'_> {
                         scope,
                         &mut self.nested,
                         &mut self.regions,
+                        &self.unit_variants,
+                        &mut Some(&mut self.bound_args),
                     )?;
                     self.source.push('}');
                     self.regions.push((offset..self.source.len(), expr.span));

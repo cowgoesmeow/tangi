@@ -9,22 +9,27 @@ use super::{TsType, Type};
 use crate::type_layout;
 
 fn wrap_parameter(param: &TsType, optional: bool) -> Type {
-    let ty = wrap_boundary_type(param);
+    let ty = wrap_boundary_type_at(param, true);
     if optional && matches!(param, TsType::Union(parts) if parts.contains(&TsType::Null)) {
-        Type::Settable(Arc::new(ty.unwrap_option()))
-    } else if optional && !param.is_nullable() && !matches!(param, TsType::Rest(_)) {
-        Type::option_of(ty)
+        Type::Settable(Arc::new(wrap_non_null_inner(param)))
+    } else if optional && !matches!(param, TsType::Rest(_)) {
+        Type::option_of(ty.unwrap_option())
     } else {
         ty
     }
 }
 
 /// Converts a TypeScript type to a Floe type, applying boundary wrapping:
-/// - `T | null` -> `Option<T>`
+/// - `T | null` -> `T | null`
 /// - `T | undefined` -> `Option<T>`
-/// - `T | null | undefined` -> `Option<T>`
+/// - `T | null | undefined` -> `Option<T | null>`
 /// - `any` -> `unknown`
 pub fn wrap_boundary_type(ts_type: &TsType) -> Type {
+    wrap_boundary_type_at(ts_type, false)
+}
+
+fn wrap_boundary_type_at(ts_type: &TsType, patch: bool) -> Type {
+    let wrap = |ty: &TsType| wrap_boundary_type_at(ty, patch);
     match ts_type {
         TsType::Primitive(name) => match name.as_str() {
             "string" => Type::String,
@@ -34,12 +39,14 @@ pub fn wrap_boundary_type(ts_type: &TsType) -> Type {
             _ => Type::Unknown,
         },
 
-        TsType::Null | TsType::Undefined => Type::Undefined,
+        TsType::Null => Type::Null,
+        TsType::Undefined => Type::Undefined,
 
         // any/unknown/this -> unknown (forces narrowing in Floe;
         // `this` falls back to Unknown when unresolved)
         TsType::Any | TsType::Unknown | TsType::This => Type::Unknown,
 
+        TsType::FloeNamed(name) => Type::Named(name.clone()),
         TsType::Named(name) => {
             // Single uppercase letter = generic type variable (T, U, S)
             if name.len() == 1 && name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
@@ -49,24 +56,24 @@ pub fn wrap_boundary_type(ts_type: &TsType) -> Type {
             }
         }
         TsType::StandardMap { key, value } => Type::Map {
-            key: Arc::new(wrap_boundary_type(key)),
-            value: Arc::new(wrap_boundary_type(value)),
+            key: Arc::new(wrap(key)),
+            value: Arc::new(wrap(value)),
         },
 
         TsType::Generic { name, args } => {
             match name.as_str() {
                 "Array" | "ReadonlyArray" if args.len() == 1 => {
-                    Type::Array(Arc::new(wrap_boundary_type(&args[0])))
+                    Type::Array(Arc::new(wrap(&args[0])))
                 }
                 "Promise" if args.len() == 1 => {
-                    Type::Promise(Arc::new(wrap_boundary_type(&args[0])))
+                    Type::Promise(Arc::new(wrap(&args[0])))
                 }
                 // FloeOption<T> → Option<T> (our probe wrapper for Option)
-                "FloeOption" if args.len() == 1 => Type::option_of(wrap_boundary_type(&args[0])),
+                "FloeOption" if args.len() == 1 => Type::option_of(wrap(&args[0])),
                 // TS Record<K, V> → Floe RecordMap<K, V> (plain-object map)
                 "Record" if args.len() == 2 => Type::RecordMap {
-                    key: Arc::new(wrap_boundary_type(&args[0])),
-                    value: Arc::new(wrap_boundary_type(&args[1])),
+                    key: Arc::new(wrap(&args[0])),
+                    value: Arc::new(wrap(&args[1])),
                 },
                 // React's Dispatch<SetStateAction<T>> is a function: (T) -> ()
                 "Dispatch" if args.len() == 1 => {
@@ -81,7 +88,7 @@ pub fn wrap_boundary_type(ts_type: &TsType) -> Type {
             }
         }
 
-        TsType::Union(parts) => wrap_union_boundary(parts),
+        TsType::Union(parts) => wrap_union_boundary_at(parts, patch),
 
         TsType::Function {
             params,
@@ -100,20 +107,20 @@ pub fn wrap_boundary_type(ts_type: &TsType) -> Type {
             }
         }
 
-        TsType::Array(inner) => Type::Array(Arc::new(wrap_boundary_type(inner))),
-        TsType::Rest(inner) => wrap_boundary_type(inner),
+        TsType::Array(inner) => Type::Array(Arc::new(wrap(inner))),
+        TsType::Rest(inner) => wrap(inner),
 
         TsType::Object(fields) | TsType::NamedIntersection { fields, .. } => {
             let mut wrapped: Vec<(String, Type)> = fields
                 .iter()
                 .map(|f| {
-                    let ty = if f.preserves_clear() {
-                        Type::Settable(Arc::new(wrap_boundary_type(&f.ty).unwrap_option()))
+                    let ty = if patch && f.preserves_clear() {
+                        Type::Settable(Arc::new(wrap_non_null_inner(&f.ty)))
                     } else if f.optional {
-                        // x?: T → Option<T>
-                        Type::option_of(wrap_non_null_inner(&f.ty))
+                        // Optional reads retain null, while absence is undefined.
+                        Type::option_of(wrap(&f.ty).unwrap_option())
                     } else {
-                        wrap_boundary_type(&f.ty)
+                        wrap(&f.ty)
                     };
                     (f.name.clone(), ty)
                 })
@@ -122,7 +129,7 @@ pub fn wrap_boundary_type(ts_type: &TsType) -> Type {
             Type::Record(wrapped)
         }
 
-        TsType::Tuple(parts) => Type::Tuple(parts.iter().map(wrap_boundary_type).collect()),
+        TsType::Tuple(parts) => Type::Tuple(parts.iter().map(wrap).collect()),
 
         // String/number/boolean literal types carry discriminator information.
         // `StringLiteral` maps to Floe's `Type::StringLiteral` so union discrimination
@@ -138,7 +145,7 @@ pub fn wrap_boundary_type(ts_type: &TsType) -> Type {
         // already reduced `E["Bindings"]` to `X["Bindings"]` when `E`
         // is bound to `X`; here we just finish the lookup.
         TsType::IndexedAccess { object, index } => evaluate_indexed_access(object, index)
-            .map(|ts| wrap_boundary_type(&ts))
+            .map(|ts| wrap(&ts))
             .unwrap_or(Type::Unknown),
     }
 }
@@ -261,44 +268,27 @@ pub fn inject_implicit_object_methods(fields: &mut Vec<(String, Type)>) {
     }
 }
 
-/// Wraps a union type at the boundary, converting null/undefined members to Option.
-fn wrap_union_boundary(parts: &[TsType]) -> Type {
-    let has_null = parts.iter().any(|p| matches!(p, TsType::Null));
-    let has_undefined = parts.iter().any(|p| matches!(p, TsType::Undefined));
-    let nullable = has_null || has_undefined;
-
-    // Filter out null and undefined from the union
-    let non_null_parts: Vec<&TsType> = parts
+/// Preserve null as a value; only undefined introduces Option.
+fn wrap_union_boundary_at(parts: &[TsType], patch: bool) -> Type {
+    let has_undefined = parts.contains(&TsType::Undefined);
+    let payload: Vec<&TsType> = parts
         .iter()
-        .filter(|p| !matches!(p, TsType::Null | TsType::Undefined))
+        .filter(|p| !matches!(p, TsType::Undefined))
         .collect();
-
-    // Check for Result pattern: { ok: true, value: T } | { ok: false, error: E }
-    if non_null_parts.len() == 2
-        && let Some(result_type) = try_parse_result_union(&non_null_parts)
+    let inner = if payload.len() == 1 {
+        wrap_boundary_type_at(payload[0], patch)
+    } else if payload.is_empty() {
+        return Type::Undefined;
+    } else if payload.len() == 2
+        && let Some(result) = try_parse_result_union(&payload)
     {
-        return if nullable {
-            Type::option_of(result_type)
-        } else {
-            result_type
-        };
-    }
-
-    let inner_type = if non_null_parts.len() == 1 {
-        wrap_boundary_type(non_null_parts[0])
-    } else if non_null_parts.is_empty() {
-        // `null | undefined` -> Option<Void> (shouldn't happen in practice)
-        Type::Unit
-    } else if let Some(merged) = try_merge_object_union(&non_null_parts) {
-        // All union members are objects — merge common fields for destructuring
+        result
+    } else if let Some(merged) = try_merge_object_union(&payload, patch) {
         merged
     } else {
-        // Distinct TS literals can wrap to the same Floe type (true/false
-        // both become Bool). Normalize after wrapping, including unions
-        // assembled from common fields of record variants.
-        let mut members = Vec::with_capacity(non_null_parts.len());
-        for part in non_null_parts {
-            let member = wrap_boundary_type(part);
+        let mut members = Vec::with_capacity(payload.len());
+        for part in payload {
+            let member = wrap_boundary_type_at(part, patch);
             if !members.contains(&member) {
                 members.push(member);
             }
@@ -309,12 +299,7 @@ fn wrap_union_boundary(parts: &[TsType]) -> Type {
             Type::TsUnion(members)
         }
     };
-
-    if nullable {
-        Type::option_of(inner_type)
-    } else {
-        inner_type
-    }
+    if has_undefined { Type::option_of(inner) } else { inner }
 }
 
 /// Try to merge a union of object types into a single Record with common fields.
@@ -322,7 +307,7 @@ fn wrap_union_boundary(parts: &[TsType]) -> Type {
 /// Returns None if any member is not an object or if there are no common fields.
 ///
 /// Example: `{ data: A, error: null } | { data: B, error: E }` → `Record { data: A|B, error: null|E }`
-fn try_merge_object_union(parts: &[&TsType]) -> Option<Type> {
+fn try_merge_object_union(parts: &[&TsType], patch: bool) -> Option<Type> {
     use super::ts_types::ObjectField;
     use std::collections::HashMap;
 
@@ -372,21 +357,20 @@ fn try_merge_object_union(parts: &[&TsType]) -> Option<Type> {
         }
         // Deduplicate identical types
         field_types.dedup();
-        let merged_ty = if field_types.len() == 1 {
-            let ty = wrap_boundary_type(&field_types[0]);
-            if any_optional {
-                Type::option_of(ty)
-            } else {
-                ty
-            }
+        let merged_ts = if field_types.len() == 1 {
+            field_types.remove(0)
         } else {
-            // Create a union and wrap it
-            let ty = wrap_boundary_type(&TsType::Union(field_types));
-            if any_optional && !ty.is_option() {
-                Type::option_of(ty)
-            } else {
-                ty
-            }
+            TsType::Union(field_types)
+        };
+        let ty = wrap_boundary_type_at(&merged_ts, patch);
+        let merged_ty = if any_optional && patch
+            && matches!(&merged_ts, TsType::Union(parts) if parts.contains(&TsType::Null))
+        {
+            Type::Settable(Arc::new(wrap_non_null_inner(&merged_ts)))
+        } else if any_optional {
+            Type::option_of(ty.unwrap_option())
+        } else {
+            ty
         };
         // Collect into a hashmap to avoid duplicates from different key positions
         merged_fields.push((name.to_string(), merged_ty));
@@ -453,9 +437,15 @@ fn wrap_non_null_inner(ty: &TsType) -> Type {
         // Use the same normalization as required fields: native projection can
         // supply boolean while declaration decoding supplies false | true.
         // Both must retain the same payload after optionality is removed.
-        TsType::Union(parts) => wrap_union_boundary(parts).unwrap_option(),
+        TsType::Union(parts) => {
+            let payload: Vec<_> = parts.iter()
+                .filter(|part| !matches!(part, TsType::Null | TsType::Undefined))
+                .cloned()
+                .collect();
+            if payload.is_empty() { Type::Unit } else { wrap_union_boundary_at(&payload, true) }
+        }
         TsType::Null | TsType::Undefined => Type::Unit,
-        other => wrap_boundary_type(other),
+        other => wrap_boundary_type_at(other, true),
     }
 }
 

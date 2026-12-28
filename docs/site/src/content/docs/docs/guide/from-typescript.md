@@ -25,7 +25,7 @@ Floe is designed to be familiar to TypeScript developers.
 | `switch` | `match` | Exhaustive, no fall-through |
 | `try/catch` | Untrusted imports (default) | `import { parseYaml } from "yaml-lib"` (auto-wrapped in Result) |
 | `{x && <Comp />}` | `Option.map` | `{x \|> Option.map((v) => <Comp v={v} />)}` |
-| `T \| null` | `Option<T>` | `Some(value)` / `None` |
+| `T \| null` | `T \| null` | `null` is present; `Option.fromNullable` deliberately collapses it |
 | `throw` | `Result<T, E>` | `Ok(value)` / `Err(error)` |
 | `async`/`await` | `\|> await` + `async fn` | `async fn f(): T { ... }` or `fn f(): Promise<T> { ... }`; call with `expr \|> await` |
 
@@ -37,7 +37,7 @@ Floe is designed to be familiar to TypeScript developers.
 | `class` | Complex inheritance hierarchies | Functions + records |
 | `this` | Implicit context bugs | Explicit parameters |
 | `any` | Type safety escape | `unknown` + narrowing |
-| `null` / `undefined` | Nullable reference bugs | `Option<T>` |
+| `undefined` literal/type | Explicit absence handling | `Option<T>` with `Some` / `None`; `T \| null` stays nullable |
 | `enum` | Compiles to runtime objects | Union types |
 | `interface` | Redundant | `type` |
 | `switch` | No exhaustiveness, fall-through | `match` |

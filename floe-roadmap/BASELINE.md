@@ -34,6 +34,59 @@ bun run qualify:performance compare PREVIOUS CANDIDATE controls.json > qualifica
 
 Six alternating pairs cover the first and repeat builds of 1,000 files, a shared dependency watch edit, editor latency and peak RSS with many open documents and dependency churn, and eight generated workloads plus bundle size. Each workload uses the median candidate/control ratio. Its limit is the largest symmetric variation in the control pairs, capped at 1.20. Missing observations or an obsolete calibration fail the run. Schema 2 uses 15 rounds of 32,768 calls per generated workload.
 
+## 0.35 qualification
+
+### Generated JavaScript
+
+Run `FLOE=PREVIOUS node scripts/output-quality.mjs --output baseline.json` and then `FLOE=CANDIDATE node scripts/output-quality.mjs --compare baseline.json`. Same five source hashes, Node 26.15.1. Raw bytes exclude inline map comments. Compression is the sum of individually gzipped bundles, not a single combined archive.
+
+| Fixture | Raw JS, 0.34 → 0.35 | IIFEs | Generated temporaries | Gzip bytes |
+|---|---:|---:|---:|---:|
+| checkout | 432 → 414 | 2 → 0 | 0 → 0 | 127 → 127 |
+| routing | 436 → 393 | 1 → 0 | 1 → 0 | 185 → 177 |
+| validation | 857 → 839 | 1 → 0 | 3 → 3 | 198 → 192 |
+| async | 304 → 273 | 0 → 0 | 2 → 1 | 106 → 106 |
+| helpers | 357 → 357 | 0 → 0 | 3 → 3 | 147 → 147 |
+| Total | 2386 → 2276 | 4 → 0 | 9 → 7 | 763 → 749 |
+
+All four measured closures disappeared. The routing and async fixtures lost one temporary each; the total fell 22%, not 50%. The counter includes required single-evaluation bindings, so it cannot establish a percentage for redundant bindings alone. Raw JS fell 4.6%, short of the proposed 10%. Keep captures that preserve getters, failures and argument order. The checkout source emits direct returns and one shipping ternary; its gzip size is unchanged.
+
+AST nodes fell from 457 to 404. Minified bytes went from 928 to 912, bundled bytes from 908 to 892, decoded map bytes from 3055 to 2983 and inline map comments from 4405 to 4309. These figures describe the examples, not application-wide reductions.
+
+### Release budgets
+
+Compared the Linux x64 0.34.0-privfloe.1 executable with the extracted 0.35.0-privfloe.1 qualification candidate before the final record-adapter review (SHA-256 `411267d322dcef361c4badcd9e49f72f5d04ae8d17121cbd234f179fdf87dcd1`). Both paired gates used CPUs 0 and 1, Bun 1.4.5 and Node 26.15.1.
+
+All nine fast budgets passed at six and 36 alternating pairs. At 36 pairs, median cold build was 16.920 → 16.943 ms, 25-file check 17.423 → 17.298 ms, emitted runtime 0.666 → 0.662 ms, local edit 0.119 → 0.119 ms, TypeScript-backed edit 0.361 → 0.354 ms and hover 0.036 → 0.036 ms. Server peak RSS was 49,448 → 49,650 KiB. The 50-test run took 156.688 → 157.134 ms with peak RSS of 30,462 → 30,448 KiB.
+
+Six 0.34 self-pairs calibrated the limits. All 16 scale and generated-code budgets passed at six alternating pairs. Values are medians (ranges) in ms unless labeled. Paired change is the median of individual ratios, not the ratio of the two medians. The three unbudgeted rows use 18 warm repeats per binary in opposite orders and ten alternating burst pairs.
+
+| Workload | 0.34 | 0.35 | Paired change | Limit |
+|---|---:|---:|---:|---:|
+| First build, 1,000 files | 331.136 (319.397–337.065) | 328.634 (323.701–345.060) | 0.4% | 7.4% |
+| Repeat build | 22.717 (22.195–23.217) | 22.748 (21.103–23.485) | 0.1% | 15.7% |
+| Shared dependency watch edit | 160.853 (157.002–165.606) | 160.593 (156.181–163.856) | -1.1% | 3.0% |
+| 64 buffers, peak RSS (MiB) | 533.955 (524.703–538.426) | 533.811 (526.922–541.844) | 0.0% | 3.2% |
+| 64 buffers, worst edit tail | 33.540 (32.540–36.291) | 32.604 (29.391–33.504) | -5.4% | 11.9% |
+| Churn, peak RSS (MiB) | 150.258 (144.832–187.902) | 149.646 (146.633–153.113) | -1.2% | 20.0% |
+| Churn, worst dependency edit | 83.235 (79.318–90.068) | 79.897 (78.481–86.367) | -3.3% | 20.0% |
+| Pattern matching | 0.091 (0.088–0.094) | 0.091 (0.088–0.112) | 1.9% | 20.0% |
+| Nested | 0.118 (0.110–0.127) | 0.121 (0.110–0.128) | 2.3% | 13.4% |
+| Pipes | 0.112 (0.110–0.118) | 0.110 (0.104–0.210) | -3.7% | 6.7% |
+| Partials | 0.103 (0.099–0.108) | 0.105 (0.099–0.235) | 0.2% | 10.6% |
+| Collections | 1.926 (1.802–2.230) | 1.896 (1.825–2.158) | 3.5% | 8.2% |
+| Records | 0.241 (0.238–0.243) | 0.246 (0.238–0.258) | 1.9% | 5.9% |
+| Propagation | 2.134 (2.071–2.176) | 2.177 (2.065–2.325) | 2.2% | 10.9% |
+| Strings | 0.900 (0.875–0.925) | 0.796 (0.733–0.814) | -10.4% | 7.0% |
+| Generated benchmark bundle (bytes) | 746 (746–746) | 723 (723–723) | -3.1% | 0.0% |
+| Warm 50-file check | 4.294 (3.898–5.251) | 4.304 (4.015–5.004) | — | — |
+| Service, disk cache cleared | 6.307 (6.046–7.266) | 6.408 (6.157–10.655) | — | — |
+| Burst peak RSS (MiB) | 62.740 (43.137–79.969) | 66.832 (53.746–85.277) | — | — |
+
+The largest paired runtime increase was collections (+3.5%, below the 8.2% limit); its individual medians moved in the opposite direction. Strings improved 10.4%. Burst RSS rose 4.1 MiB with overlapping ranges; the larger 64-buffer and churn memory checks stayed within their controls. These measurements do not support an across-the-board speedup.
+
+After the review fixes for nested getters and shadowed names, the final Linux x64 archive (executable SHA-256 `888463744a8b23117a6723590563bc0fd109c0415147f68e654a796f164d3772`) passed all nine fast budgets again at six pairs. Median cold build was 17.111 → 16.921 ms, 25-file check 17.879 → 17.447 ms and local edit 0.132 → 0.143 ms. The five output examples were unchanged.
+
 ## 0.34 qualification
 
 Compared published 0.33.0-privfloe.1 (byte-identical to the installed CLI) with the extracted Linux x64 0.34.0-privfloe.1 binary, SHA-256 `82a89e36e946bf422e089aeb95bd5750fbc3d1fa5434eecee964ce726486464d`. Bun 1.4.5, Node 26.15.1, CPU affinity `0,1` for both paired gates.

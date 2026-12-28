@@ -72,13 +72,13 @@ console.log(JSON.stringify([x.class, x.choice.__tag, score(x.choice), score(row(
 fn option_equality_handles_nullish_values_without_confusing_false_or_zero() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    fs::write(root.join("main.fl"), "export fn same(x: Option<number>, y: Option<number>): boolean { x == y }\nexport fn different(x: Option<boolean>, y: Option<boolean>): boolean { x != y }\n").unwrap();
+    fs::write(root.join("main.fl"), "export fn same(x: Option<number | null>, y: Option<number | null>): boolean { x == y }\nexport fn different(x: Option<boolean | null>, y: Option<boolean | null>): boolean { x != y }\n").unwrap();
     success(emit(root, None, "main.fl"));
     let actual = run_checked(
         root,
         "import { same, different } from './main'; console.log(same(null, undefined), same(null, 0), same(0, 0), different(false, null), different(undefined, null));",
     );
-    assert_eq!(actual.trim(), "true false true true false");
+    assert_eq!(actual.trim(), "false false true true true");
 }
 
 #[test]
@@ -316,7 +316,7 @@ fn multi_file_async_match_pipe_failures_retain_names_and_original_lines() {
     .unwrap();
     fs::write(
         root.join("src/main.fl"),
-        "import { explode } from \"./worker\"\nasync fn prepare(value: number): number { value }\nexport async fn run(): number {\n    (1 |> prepare |> await) |> explode\n}\n",
+        "import { explode } from \"./worker\"\nasync fn prepare(value: number): number { value }\nexport async fn run(): number {\n    (1 |> prepare |> await) |> explode\n    // Keep the call frame on the pipe, not this trailing comment.\n}\n",
     )
     .unwrap();
     success(
@@ -412,6 +412,121 @@ fn multi_file_async_match_pipe_failures_retain_names_and_original_lines() {
             assert!(frames.iter().any(|(source, line)| source.ends_with("main.fl") && *line == 4),
                 "{stack}\n{frames:?}");
         }
+    }
+}
+
+#[test]
+fn structured_conditional_and_fallible_branches_keep_runtime_origins() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
+    let source = r#"// λ and 𐐀: generated columns must not shift later origins.
+export fn conditional(flag: boolean): number {
+    if flag {
+        const selected = 1
+        unreachable
+    } else {
+        const selected = 2
+        unreachable
+    }
+}
+export fn fallible(flag: boolean, next: () -> Option<number>): Option<number> {
+    Some(if flag {
+        const selected = next()?
+        unreachable
+    } else {
+        const selected = next()?
+        unreachable
+    })
+}
+"#;
+    fs::write(root.join("branches.fl"), source).unwrap();
+    success(
+        Command::new(env!("CARGO_BIN_EXE_floe"))
+            .current_dir(root)
+            .args(["build", "branches.fl", "--emit", "js", "--out-dir", "dist"])
+            .output()
+            .unwrap(),
+    );
+    let map = SourceMap::from_json_string(
+        &fs::read_to_string(root.join("dist/branches.js.map")).unwrap(),
+    )
+    .unwrap();
+    let (path, content) = map.get_source_and_content(0).unwrap();
+    assert!(path.ends_with("branches.fl"), "{path}");
+    assert_eq!(content.as_ref(), source);
+
+    // Both selected arms must report their own statement, not the enclosing
+    // function, conditional, Some constructor or a synthesized return.
+    // Throwing from next also exercises the call lifted for `?`, independently
+    // of the statement reached after successful propagation.
+    let cases = [
+        ("conditional(true)", 5, "unreachable"),
+        ("conditional(false)", 8, "unreachable"),
+        ("fallible(true, () => { throw new Error('next failed'); })", 13, "next failed"),
+        ("fallible(false, () => { throw new Error('next failed'); })", 16, "next failed"),
+        ("fallible(true, () => 1)", 14, "unreachable"),
+        ("fallible(false, () => 1)", 17, "unreachable"),
+    ];
+    let bun_executable = std::env::var_os("FLOE_TEST_BUN").unwrap_or_else(|| "bun".into());
+    for (expression, line, message) in cases {
+        fs::write(
+            root.join("driver.js"),
+            format!("import {{ conditional, fallible }} from './dist/branches.js';\n{expression};\n"),
+        )
+        .unwrap();
+        let node = Command::new("node")
+            .current_dir(root)
+            .args(["--enable-source-maps", "driver.js"])
+            .output()
+            .unwrap();
+        let stack = String::from_utf8_lossy(&node.stderr);
+        assert!(!node.status.success(), "{expression}: {stack}");
+        assert!(stack.contains(message), "{expression}: {stack}");
+        assert!(
+            stack.contains(&format!("branches.fl:{line}:")),
+            "{expression}: {stack}"
+        );
+        let function = if expression.starts_with("conditional") {
+            "conditional"
+        } else {
+            "fallible"
+        };
+        assert!(
+            stack.lines().any(|frame| frame.contains(function)
+                && frame.contains(&format!("branches.fl:{line}:"))),
+            "{expression}: {stack}"
+        );
+
+        let bun = Command::new(&bun_executable)
+            .current_dir(root)
+            .arg("driver.js")
+            .output()
+            .unwrap();
+        let stack = String::from_utf8_lossy(&bun.stderr);
+        assert!(!bun.status.success(), "{expression}: {stack}");
+        assert!(stack.contains(message), "{expression}: {stack}");
+        let frames = remapped_frames(&stack, "branches.js", &map);
+        assert!(
+            frames.iter().any(|(source, actual)| source.ends_with("branches.fl") && *actual == line),
+            "{expression}: {stack}\n{frames:?}"
+        );
+    }
+    // A genuinely absent value must still propagate before the branch's
+    // unreachable statement, rather than merely carrying a plausible map.
+    fs::write(
+        root.join("driver.js"),
+        "import { fallible } from './dist/branches.js';\nfor (const flag of [true, false]) {\n  if (fallible(flag, () => undefined) !== undefined) throw new Error('absence did not propagate');\n}\n",
+    )
+    .unwrap();
+    for executable in [std::ffi::OsStr::new("node"), bun_executable.as_os_str()] {
+        success(
+            Command::new(executable)
+                .current_dir(root)
+                .arg("driver.js")
+                .output()
+                .unwrap(),
+        );
     }
 }
 

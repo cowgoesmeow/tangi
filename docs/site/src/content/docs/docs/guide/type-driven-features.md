@@ -56,7 +56,7 @@ The compiler validates the type it resolved, not the name you wrote. A
 | `Array<T>` | `Array.isArray` + element validation loop |
 | Tuple types | `Array.isArray` + length check + element validation |
 | `OneOf<"GET", "POST">` | Exact literal membership |
-| `Option<T>` | Accept `null` or `undefined`; otherwise validate `T` |
+| `Option<T>` | Accept undefined as None; otherwise validate `T`, including null only when `T` permits it |
 | `typealias X = ...` | Resolve the alias first, then validate the target |
 | `opaque type X = ...` | Validate the type the opaque type wraps |
 | `unknown` | No check. Nothing is known about the shape |

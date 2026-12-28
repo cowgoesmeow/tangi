@@ -7,6 +7,22 @@ use super::{
 pub(super) const TYPE_STRUCTURE_BUDGET: usize = 4096;
 const TYPE_STRUCTURE_DEPTH: usize = 64;
 
+#[derive(PartialEq, Eq)]
+struct ErasedApplication {
+    name: String,
+    // Erased payloads observe only presence and null, not the full argument
+    // structure. In particular, Array<T> and Array<Array<T>> are equivalent.
+    arguments: Vec<(bool, bool)>,
+}
+
+pub(super) fn has_explicit_null(ty: &Type) -> bool {
+    match ty {
+        Type::Null => true,
+        Type::TsUnion(members) => members.iter().any(has_explicit_null),
+        _ => false,
+    }
+}
+
 // Charge logical structure, including shared Arc children and pending
 // substitutions, before any expanded record is allocated.
 fn charge_type_structure(ty: &Type, remaining: &mut usize) -> bool {
@@ -60,6 +76,7 @@ pub(super) fn charge_substituted_type_structure(
         | Type::String
         | Type::Bool
         | Type::Undefined
+        | Type::Null
         | Type::Named(_)
         | Type::StringLiteral(_)
         | Type::Unknown
@@ -212,19 +229,26 @@ impl Checker {
                 Type::Tuple(types.iter().map(|t| self.resolve_type(t)).collect())
             }
             TypeExprKind::Intersection(types) => {
-                // Merge fully known records. For mixed intersections keep the
-                // leading contract, just like simple_resolve_type_expr: a
-                // trailing foreign utility must not replace required fields.
+                // Nullable intersections require distribution and elimination
+                // of impossible members; retaining one operand is unsound.
                 let mut first = None;
                 let mut fields = Vec::new();
                 let mut all_records = true;
                 for member in types {
                     let ty = self.resolve_type(member);
+                    let concrete = self.env
+                        .resolve_to_concrete(&ty, &expr::simple_resolve_type_expr);
+                    if types.len() > 1 && has_explicit_null(&concrete) {
+                        self.emit_error(
+                            "nullable intersections are not supported",
+                            type_expr.span,
+                            ErrorCode::TypeMismatch,
+                            "intersect the non-null record types first, then add `| null`",
+                        );
+                        return Type::Error;
+                    }
                     if all_records {
-                        match self
-                            .env
-                            .resolve_to_concrete(&ty, &expr::simple_resolve_type_expr)
-                        {
+                        match concrete {
                             Type::Record(record) => fields.extend(record),
                             _ => all_records = false,
                         }
@@ -263,31 +287,330 @@ impl Checker {
         }
     }
 
-    // Some and Value erase their constructor; a nullish payload loses its tag.
-    fn may_be_absent(&self, ty: &Type) -> bool {
+    // Representation inspection deliberately includes opaque aliases, without
+    // making their underlying types available to ordinary assignability.
+    fn erased_collision(
+        &self,
+        ty: &Type,
+        null: bool,
+        active: &mut Vec<Type>,
+        remaining: &mut usize,
+    ) -> bool {
+        let Some(next) = remaining.checked_sub(1) else {
+            return true;
+        };
+        *remaining = next;
+        if active.len() >= TYPE_STRUCTURE_DEPTH {
+            return true;
+        }
         match ty {
-            Type::Unit | Type::Undefined | Type::Settable(_) | Type::Unknown => true,
+            Type::Null => null,
+            Type::Unit | Type::Undefined | Type::Settable(_) => !null,
+            Type::Unknown => true,
             Type::Var(var) => match type_var::snapshot(var) {
-                type_var::TypeVar::Link { type_ } => self.may_be_absent(&type_),
+                type_var::TypeVar::Link { type_ } => {
+                    self.erased_collision(&type_, null, active, remaining)
+                }
                 _ => true,
             },
-            Type::Named(_) => self
-                .unfold_structural_alias(ty)
-                .is_some_and(|resolved| self.may_be_absent(&resolved)),
-            Type::Opaque { base, .. } => self.may_be_absent(base),
-            Type::TsUnion(types) => types.iter().any(|t| self.may_be_absent(t)),
-            _ => ty.is_option(),
+            Type::Named(name) | Type::Applied { name, .. } => {
+                let Some(info) = self.env.lookup_type(name) else {
+                    return false;
+                };
+                let super::TypeDef::Alias(alias) = &info.def else {
+                    return false;
+                };
+                if active.contains(ty) {
+                    return false;
+                }
+                let resolved = expr::simple_resolve_type_expr(alias);
+                let resolved = if let Type::Applied { args, .. } = ty {
+                    let substitutions = info
+                        .type_params
+                        .iter()
+                        .cloned()
+                        .zip(args.iter().cloned())
+                        .collect();
+                    if !charge_substituted_type_structure(
+                        &resolved,
+                        remaining,
+                        &substitutions,
+                        0,
+                    ) {
+                        return true;
+                    }
+                    type_var::substitute_params(&resolved, &info.type_params, args)
+                } else {
+                    resolved
+                };
+                active.push(ty.clone());
+                let collision = self.erased_collision(&resolved, null, active, remaining);
+                active.pop();
+                collision
+            }
+            Type::Opaque { base, .. } => self.erased_collision(base, null, active, remaining),
+            Type::TsUnion(types) => types
+                .iter()
+                .any(|ty| self.erased_collision(ty, null, active, remaining)),
+            _ if ty.is_option() => {
+                !null
+                    || ty
+                        .option_inner()
+                        .is_some_and(|inner| self.erased_collision(inner, null, active, remaining))
+            }
+            _ => false,
         }
     }
 
+    fn may_be_absent(&self, ty: &Type) -> bool {
+        let mut remaining = TYPE_STRUCTURE_BUDGET;
+        self.erased_collision(ty, false, &mut Vec::new(), &mut remaining)
+    }
+
     pub(super) fn check_erased_payload(&mut self, name: &str, inner: &Type, span: Span) {
-        if !self.registering_types && self.may_be_absent(inner) {
+        let null_collision = name == type_layout::TYPE_SETTABLE && self.may_be_null(inner);
+        if !self.registering_types && (self.may_be_absent(inner) || null_collision) {
             self.emit_error(
                 format!("`{name}<{inner}>` cannot distinguish a present value from absence"),
                 span,
                 ErrorCode::TypeMismatch,
                 "wrap the payload in a distinct record or variant",
             );
+        }
+    }
+
+    fn may_be_null(&self, ty: &Type) -> bool {
+        let mut remaining = TYPE_STRUCTURE_BUDGET;
+        self.erased_collision(ty, true, &mut Vec::new(), &mut remaining)
+    }
+
+    pub(super) fn check_applied_erased_payloads(&mut self, ty: &Type, span: Span) {
+        if !self.registering_types {
+            let mut remaining = TYPE_STRUCTURE_BUDGET;
+            self.check_specialized_erased_payloads(ty, span, &mut Vec::new(), &mut remaining);
+        }
+    }
+
+    // Reachability depends on declaration syntax, not on recursively growing
+    // applications. A nominal back-edge with no erased fields needs no
+    // specialization at all.
+    fn type_def_reaches_erased_payload(
+        &self,
+        name: &str,
+        active: &mut Vec<String>,
+        remaining: &mut usize,
+    ) -> bool {
+        if active.iter().any(|entry| entry == name) {
+            return false;
+        }
+        if active.len() >= TYPE_STRUCTURE_DEPTH || *remaining == 0 {
+            return true;
+        }
+        let Some(info) = self.env.lookup_type(name) else {
+            return false;
+        };
+        *remaining -= 1;
+        active.push(name.to_owned());
+        let mut reaches = |expression: &TypeExpr| {
+            self.type_expr_reaches_erased_payload(expression, active, remaining)
+        };
+        let reachable = match &info.def {
+            super::TypeDef::Alias(alias) => reaches(alias),
+            super::TypeDef::Record(entries) => entries
+                .iter()
+                .filter_map(|entry| entry.as_field())
+                .any(|field| reaches(&field.type_ann)),
+            super::TypeDef::Union(variants) => variants
+                .iter()
+                .flat_map(|variant| &variant.fields)
+                .any(|field| reaches(&field.type_ann)),
+            super::TypeDef::StringLiteralUnion(_) => false,
+        };
+        active.pop();
+        reachable
+    }
+
+    fn type_expr_reaches_erased_payload(
+        &self,
+        expression: &TypeExpr,
+        active: &mut Vec<String>,
+        remaining: &mut usize,
+    ) -> bool {
+        let Some(next) = remaining.checked_sub(1) else {
+            return true;
+        };
+        *remaining = next;
+        match &expression.kind {
+            TypeExprKind::Named { name, type_args, .. } => {
+                matches!(name.as_str(), type_layout::TYPE_OPTION | type_layout::TYPE_SETTABLE)
+                    || type_args.iter().any(|argument| {
+                        self.type_expr_reaches_erased_payload(argument, active, remaining)
+                    })
+                    || self.type_def_reaches_erased_payload(name, active, remaining)
+            }
+            TypeExprKind::Record(fields) => fields.iter().any(|field| {
+                self.type_expr_reaches_erased_payload(&field.type_ann, active, remaining)
+            }),
+            TypeExprKind::Function { params, return_type } => {
+                params.iter().any(|parameter| {
+                    self.type_expr_reaches_erased_payload(&parameter.type_ann, active, remaining)
+                }) || self.type_expr_reaches_erased_payload(return_type, active, remaining)
+            }
+            TypeExprKind::Array(inner) => {
+                self.type_expr_reaches_erased_payload(inner, active, remaining)
+            }
+            TypeExprKind::Tuple(items) | TypeExprKind::Intersection(items) => items.iter().any(|item| {
+                self.type_expr_reaches_erased_payload(item, active, remaining)
+            }),
+            TypeExprKind::TypeOf(_) => true,
+            TypeExprKind::StringLiteral(_) => false,
+        }
+    }
+
+    fn check_named_erased_payloads(
+        &mut self,
+        name: &str,
+        ty: &Type,
+        span: Span,
+        active: &mut Vec<ErasedApplication>,
+        remaining: &mut usize,
+    ) {
+        if let Type::Applied { args, .. } = ty {
+            for arg in args.iter() {
+                self.check_specialized_erased_payloads(arg, span, active, remaining);
+            }
+        }
+        let Some(info) = self.env.lookup_type(name).cloned() else {
+            return;
+        };
+        let mut reachability_budget = TYPE_STRUCTURE_BUDGET;
+        if !self.type_def_reaches_erased_payload(
+            name,
+            &mut Vec::new(),
+            &mut reachability_budget,
+        ) {
+            return;
+        }
+        let application = ErasedApplication {
+            name: name.to_owned(),
+            arguments: match ty {
+                Type::Applied { args, .. } => args
+                    .iter()
+                    .map(|arg| (self.may_be_absent(arg), self.may_be_null(arg)))
+                    .collect(),
+                _ => Vec::new(),
+            },
+        };
+        if active.contains(&application) {
+            return;
+        }
+        active.push(application);
+        let mut check = |expression: &TypeExpr| {
+            let resolved = expr::simple_resolve_type_expr(expression);
+            let resolved = if let Type::Applied { args, .. } = ty {
+                let substitutions = info
+                    .type_params
+                    .iter()
+                    .cloned()
+                    .zip(args.iter().cloned())
+                    .collect();
+                if !charge_substituted_type_structure(
+                    &resolved,
+                    remaining,
+                    &substitutions,
+                    0,
+                ) {
+                    self.type_expansion_error(span);
+                    return;
+                }
+                type_var::substitute_params(&resolved, &info.type_params, args)
+            } else {
+                resolved
+            };
+            self.check_specialized_erased_payloads(&resolved, span, active, remaining);
+        };
+        match &info.def {
+            super::TypeDef::Alias(alias) => check(alias),
+            super::TypeDef::Record(entries) => {
+                for field in entries.iter().filter_map(|entry| entry.as_field()) {
+                    check(&field.type_ann);
+                }
+            }
+            super::TypeDef::Union(variants) => {
+                for field in variants.iter().flat_map(|variant| &variant.fields) {
+                    check(&field.type_ann);
+                }
+            }
+            super::TypeDef::StringLiteralUnion(_) => {}
+        }
+        active.pop();
+    }
+
+    fn check_specialized_erased_payloads(
+        &mut self,
+        ty: &Type,
+        span: Span,
+        active: &mut Vec<ErasedApplication>,
+        remaining: &mut usize,
+    ) {
+        let Some(next) = remaining.checked_sub(1) else {
+            self.type_expansion_error(span);
+            return;
+        };
+        *remaining = next;
+        if active.len() >= TYPE_STRUCTURE_DEPTH {
+            self.type_expansion_error(span);
+            return;
+        }
+        if ty.is_option()
+            && let Some(inner) = ty.option_inner()
+        {
+            self.check_erased_payload(type_layout::TYPE_OPTION, inner, span);
+        }
+        match ty {
+            Type::Named(name) | Type::Applied { name, .. } => {
+                self.check_named_erased_payloads(name, ty, span, active, remaining);
+            }
+            Type::Settable(inner) => {
+                self.check_erased_payload(type_layout::TYPE_SETTABLE, inner, span);
+                self.check_specialized_erased_payloads(inner, span, active, remaining);
+            }
+            Type::Array(inner) | Type::Promise(inner) | Type::Opaque { base: inner, .. } => {
+                self.check_specialized_erased_payloads(inner, span, active, remaining);
+            }
+            Type::Tuple(types) | Type::TsUnion(types) => {
+                for ty in types {
+                    self.check_specialized_erased_payloads(ty, span, active, remaining);
+                }
+            }
+            Type::Record(fields) => {
+                for (_, ty) in fields {
+                    self.check_specialized_erased_payloads(ty, span, active, remaining);
+                }
+            }
+            Type::Union { variants, .. } => {
+                for ty in variants.iter().flat_map(|(_, fields)| fields) {
+                    self.check_specialized_erased_payloads(ty, span, active, remaining);
+                }
+            }
+            Type::Function {
+                params,
+                return_type,
+                ..
+            } => {
+                for ty in params {
+                    self.check_specialized_erased_payloads(ty, span, active, remaining);
+                }
+                self.check_specialized_erased_payloads(return_type, span, active, remaining);
+            }
+            Type::Set { element } => {
+                self.check_specialized_erased_payloads(element, span, active, remaining);
+            }
+            Type::Map { key, value } | Type::RecordMap { key, value } => {
+                self.check_specialized_erased_payloads(key, span, active, remaining);
+                self.check_specialized_erased_payloads(value, span, active, remaining);
+            }
+            _ => {}
         }
     }
 
@@ -562,10 +885,12 @@ impl Checker {
             && matches!(info.def, super::TypeDef::Union(_))
         {
             self.check_type_arg_arity(name, info.type_params.len(), type_args.len(), span);
-            return Type::Applied {
+            let applied = Type::Applied {
                 name: name.to_string(),
                 args: type_args.iter().map(|arg| self.resolve_type(arg)).collect(),
             };
+            self.check_applied_erased_payloads(&applied, span);
+            return applied;
         }
         if let Some(builtin) = super::types::BuiltinGeneric::named(name) {
             self.check_type_arg_arity(name, builtin.arity(), type_args.len(), span);
@@ -590,6 +915,7 @@ impl Checker {
             type_layout::TYPE_BOOLEAN => Type::Bool,
             type_layout::TYPE_UNIT => Type::Unit,
             type_layout::TYPE_UNDEFINED => Type::Undefined,
+            "null" => Type::Null,
             type_layout::TYPE_UNKNOWN => Type::Unknown,
             type_layout::TYPE_ERROR | type_layout::TYPE_RESPONSE => Type::Named(name.to_string()),
             _ => {
@@ -654,6 +980,19 @@ impl Checker {
                     self.check_type_arg_arity(name, info.type_params.len(), type_args.len(), span);
                     let args: Vec<_> = type_args.iter().map(|arg| self.resolve_type(arg)).collect();
                     self.specialize_type_definition(name, info, args)
+                } else if !type_args.is_empty()
+                    && let Some(info) = self.env.lookup_type(name)
+                    && info.opaque
+                    && matches!(info.def, super::TypeDef::Alias(_))
+                {
+                    let expected = info.type_params.len();
+                    self.check_type_arg_arity(name, expected, type_args.len(), span);
+                    let applied = Type::Applied {
+                        name: name.to_string(),
+                        args: type_args.iter().map(|arg| self.resolve_type(arg)).collect(),
+                    };
+                    self.check_applied_erased_payloads(&applied, span);
+                    applied
                 } else if self.registering_types || self.env.lookup_type(name).is_some() {
                     Type::Named(name.to_string())
                 } else if name.contains('.') {

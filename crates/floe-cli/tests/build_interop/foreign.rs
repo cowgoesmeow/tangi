@@ -314,24 +314,24 @@ export fn count(): number {
 }
 
 #[test]
-fn bound_nullable_results_adapt_to_the_consumers_wire_sentinel() {
+fn bound_nullable_results_preserve_required_null_and_convert_explicitly() {
     let sdk = r#"
         export function read(present: boolean): number | null { return present ? 7 : null; }
         export function consume(value: number | undefined): number { return value === undefined ? 10 : value; }
         export function list(): Array<number | null> { return [7, null]; }
-        export function score(values: Array<number | undefined>): number {
-            return values[0] === 7 && values[1] === undefined ? 100 : 0;
+        export function score(values: Array<number | null>): number {
+            return values[0] === 7 && values[1] === null ? 100 : 0;
         }
         export function row(): { value: number | null; get(): number } {
             return { value: null, get() { return 7; } };
         }
-        export function check(r: { value: number | undefined; get(): number }): number {
-            return r.value === undefined && r.get() === 7 ? 1000 : 0;
+        export function check(r: { value: number | null; get(): number }): number {
+            return r.value === null && r.get() === 7 ? 1000 : 0;
         }
         interface Recursive { value: number | null; next(): Recursive }
         export function recursive(): Recursive { return { value: null, next() { return this; } }; }
-        export function field(r: { value: number | undefined }): number {
-            return r.value === undefined ? 10000 : 0;
+        export function field(r: { value: number | null }): number {
+            return r.value === null ? 10000 : 0;
         }
     "#;
     let source = r#"import trusted { read, consume, list, score, row, check, recursive, field } from "./sdk"
@@ -340,7 +340,7 @@ const found = read(true)
 const values = list()
 const record = row()
 const node = recursive()
-export fn result(): number { consume(missing) + consume(found) + score(values) + check(record) + field(node) }"#;
+export fn result(): number { consume(Option.fromNullable(missing)) + consume(Option.fromNullable(found)) + score(values) + check(record) + field(node) }"#;
     let dir = fixture(&[("sdk.ts", sdk), ("main.fl", source)]);
     compile(dir.path(), "main.fl");
     assert_eq!(

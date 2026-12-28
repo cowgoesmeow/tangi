@@ -15,7 +15,7 @@ fn confirmation_awaits_each_step_once_and_stops_before_dependent_work() {
 async function run() {
     const events: string[] = [];
     const unavailable = new Error('lookup rejected');
-    for (const id of [null, 0, 7, 9, unavailable]) {
+    for (const id of [undefined, 0, 7, 9, unavailable]) {
         try {
             const result = await confirm(
                 async () => {
@@ -107,7 +107,7 @@ run();"#,
 fn nullable_async_workflow_stops_at_the_first_failed_effect() {
     let dir = fixture(&[(
         "main.fl",
-        r#"type Job = { id: number, ready: Option<boolean> }
+        r#"type Job = { id: number, ready: boolean | null }
 export async fn processJob(
     lookup: () -> Promise<Option<Job>>,
     save: (number) -> Promise<Option<string>>,
@@ -115,7 +115,7 @@ export async fn processJob(
     release: (number) -> Promise<()>,
 ): Option<string> {
     match lookup() |> await {
-        Some(job) when job.ready |> Option.unwrapOr(false) -> {
+        Some(job) when job.ready |> Option.fromNullable |> Option.unwrapOr(false) -> {
             match save(job.id) |> await {
                 Some(key) -> {
                     publish(key) |> await

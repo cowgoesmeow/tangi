@@ -1097,7 +1097,7 @@ fn newtype_erased() {
 #[test]
 fn option_type() {
     let result = emit("const x: Option<string> = None");
-    assert!(result.contains("string | null | undefined"));
+    assert!(result.contains("string | undefined"));
 }
 
 #[test]
@@ -1292,7 +1292,7 @@ fn partial_application_keeps_the_type_arguments() {
     let result =
         emit_typed("fn take<A, B>(a: A, b: B): A { a }\nconst f = take<string, number>(_, 1)");
     assert!(
-        result.contains("[take<string, number>]") && result.contains("$fn($hole0, 1)"),
+        result.contains("take<string, number>($hole0, 1)"),
         "a partial application must carry the type arguments, got: {result}"
     );
 }
@@ -1409,13 +1409,11 @@ fn option_unwrap_or_chained_with_pipe() {
 }
 
 #[test]
-fn option_stdlib_uses_null_check_not_undefined() {
-    // Option functions must use != null (catches both null and undefined)
-    // not !== undefined (misses null from serde/JSON)
+fn option_stdlib_preserves_present_null() {
     let result = emit("const _x: Option<number> = None\nconst _y = _x |> Option.map((n) => n + 1)");
     assert!(
-        result.contains("!= null") && !result.contains("!== undefined"),
-        "Option.map should use != null, not !== undefined, got: {result}"
+        result.contains("!== undefined") && !result.contains("!= null"),
+        "Option.map must preserve present null, got: {result}"
     );
 }
 
@@ -1519,13 +1517,13 @@ fn match_with_awaited_subject_keeps_await_in_enclosing_function() {
 }
 
 #[test]
-fn match_without_await_keeps_sync_iife() {
+fn synchronous_tail_match_needs_no_function_frame() {
     let result = emit_with_types(
         "type R = Ok(number) | Err(string)\n\
          fn f(): number { match getResult() { Ok(value) -> value, Err(message) -> 0 } }",
     );
     assert!(
-        result.contains("(() => {"),
+        !result.contains("(() => {") && result.matches("getResult()").count() == 1,
         "match without await should stay sync, got: {result}"
     );
     assert!(
@@ -1690,14 +1688,14 @@ fn stdlib_array_chunk() {
 #[test]
 fn stdlib_option_map() {
     let result = emit("Option.map(Some(1), (n) => n * 2)");
-    assert!(result.contains("!= null"));
+    assert!(result.contains("!== undefined"));
 }
 
 #[test]
 fn stdlib_option_unwrap_or() {
     assert_eq!(
         emit("Option.unwrapOr(None, 0)"),
-        "undefined != null ? undefined : 0;"
+        "undefined !== undefined ? undefined : 0;"
     );
 }
 
@@ -1858,12 +1856,12 @@ console.log("ok");
 
 #[test]
 fn stdlib_option_is_some() {
-    assert_eq!(emit("Option.isSome(Some(1))"), "1 != null;");
+    assert_eq!(emit("Option.isSome(Some(1))"), "1 !== undefined;");
 }
 
 #[test]
 fn stdlib_option_is_none() {
-    assert_eq!(emit("Option.isNone(None)"), "undefined == null;");
+    assert_eq!(emit("Option.isNone(None)"), "undefined === undefined;");
 }
 
 // ── Stdlib: Result ───────────────────────────────────────────
@@ -1871,7 +1869,7 @@ fn stdlib_option_is_none() {
 #[test]
 fn stdlib_result_is_ok() {
     let result = emit("Result.isOk(Ok(1))");
-    assert!(result.contains(".ok;"));
+    assert!(result.contains(".ok"));
 }
 
 #[test]
@@ -2425,7 +2423,7 @@ fn describe(method: HttpMethod): string {
 "#,
     );
     assert!(
-        result.contains(r#"method === "GET""#),
+        result.contains(r#"case "GET""#),
         "expected string comparison, got: {result}"
     );
     assert!(
@@ -2433,7 +2431,7 @@ fn describe(method: HttpMethod): string {
         "expected fetching branch, got: {result}"
     );
     assert!(
-        result.contains(r#"method === "DELETE""#),
+        result.contains(r#"case "DELETE""#),
         "expected DELETE comparison, got: {result}"
     );
 }
@@ -2452,10 +2450,10 @@ fn handle(s: Status): number {
 "#,
     );
     assert!(
-        result.contains(r#"s === "ok""#),
+        result.contains(r#"case "ok""#),
         "expected string check, got: {result}"
     );
-    assert!(result.contains("0"), "expected fallback, got: {result}");
+    assert!(result.contains("default: return 0;"), "expected fallback, got: {result}");
 }
 
 #[test]
@@ -2594,7 +2592,7 @@ fn f(): Result<number, Array<string>> {
         result.contains("$errors"),
         "expected error accumulator, got: {result}"
     );
-    assert!(result.contains("(() => {"), "expected IIFE, got: {result}");
+    assert!(!result.contains("return (() => {"), "unexpected collect frame: {result}");
     assert!(
         result.contains("ok: true as const"),
         "expected ok result, got: {result}"
@@ -2624,11 +2622,7 @@ fn f(): Result<number, Array<string>> {
 }
 
 #[test]
-fn collect_awaiting_inside_an_array_emits_async_iife() {
-    // The await sits inside an array literal. Codegen used to carry its own
-    // walk, and that walk never entered an array, so it emitted `await`
-    // inside a plain `(() => {` arrow while the checker read the same body
-    // as async. Both passes now read `body_has_promise_await` (glb #1516).
+fn collect_awaiting_inside_an_array_uses_the_enclosing_async_function() {
     let result = emit_with_types(
         r#"
 async fn g(): number { 1 }
@@ -2641,8 +2635,8 @@ async fn f(): Result<number, Array<Error>> {
 "#,
     );
     assert!(
-        result.contains("(async () => {"),
-        "collect block that awaits inside an array must emit an async IIFE, got: {result}"
+        !result.contains("(async () => {"),
+        "tail collect must not insert a second async frame: {result}"
     );
     assert!(
         result.contains("await g()"),
@@ -2739,12 +2733,12 @@ fn parse_in_pipe() {
 }
 
 #[test]
-fn parse_with_awaited_value_emits_async_iife() {
+fn parse_with_awaited_value_uses_its_enclosing_async_frame() {
     let result =
         emit_with_types("fn f(): Promise<unknown> { fetchData() |> await |> parse<string> }");
     assert!(
-        result.contains("await (async () => {"),
-        "parse with awaited value must wrap in async IIFE that is awaited, got: {result}"
+        !result.contains("await (async () => {"),
+        "tail validation should reuse the enclosing async frame, got: {result}"
     );
     assert!(
         result.contains("await fetchData()"),
@@ -2837,7 +2831,7 @@ fn parse_and_mock_agree_on_an_alias() {
 fn bare_option_emits_what_option_unknown_means() {
     let result = emit_with_types("fn f(x: Option): number { 1 }");
     assert!(
-        result.contains("x: unknown | null | undefined"),
+        result.contains("x: unknown | undefined"),
         "the checker reads a bare `Option` as `Option<Unknown>`, got: {result}"
     );
     assert!(
@@ -3399,7 +3393,7 @@ fn run(): Option<number> {
         "pipe target should be called, got:\n{result}"
     );
     assert!(
-        result.contains("== null) return undefined;"),
+        result.contains("=== undefined) return undefined;"),
         "pipe-unwrap should emit an early-return check, got:\n{result}"
     );
     assert!(
@@ -3468,8 +3462,8 @@ const u = User { id, name }
 "#,
     );
     assert!(
-        output.contains("id: id") && output.contains("name: name"),
-        "expected punning to expand to `id: id`, got:\n{output}"
+        output.contains("const u = { id, name }") ,
+        "expected shorthand record fields, got:\n{output}"
     );
 }
 

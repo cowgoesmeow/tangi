@@ -17,7 +17,7 @@ use crate::walk::walk_item;
 
 use super::TsrsResult;
 use super::probe_gen::{type_decl_with_variants_to_ts, type_expr_to_ts, unambiguous_variants};
-use super::render::{render, render_type_args};
+use super::render::{render_type_args, render_variants as render};
 
 #[derive(Clone, Copy)]
 struct NamedBinding<'a> {
@@ -40,15 +40,15 @@ struct Call<'a> {
 struct Plan<'a> {
     source: String,
     regions: Vec<(Range<usize>, Span)>,
+    bound_args: HashMap<ExprId, Range<usize>>,
     jsx: Vec<(Range<usize>, Span)>,
     calls: Vec<Call<'a>>,
     nested: HashMap<ExprId, usize>,
     pipe_results: HashSet<ExprId>,
-    bound_arguments: Vec<(usize, usize, usize)>,
-    none_arguments: Vec<(usize, usize)>,
     reads: FieldReads<'a>,
     caught_imports: HashSet<&'a str>,
     unit_variants: Vec<&'a str>,
+    local_type_names: Vec<&'a str>,
 }
 
 #[derive(Default)]
@@ -211,6 +211,13 @@ impl<'a> Plan<'a> {
             let ItemKind::Import(decl) = &item.kind else {
                 continue;
             };
+            if let Some(module) = resolved.get(&decl.source) {
+                for spec in &decl.specifiers {
+                    if module.type_decls.iter().any(|ty| ty.name == spec.name) {
+                        self.local_type_names.push(spec.alias.as_ref().unwrap_or(&spec.name));
+                    }
+                }
+            }
             if resolved.contains_key(&decl.source)
                 || matches!(
                     classify_import(dir, &decl.source, paths),
@@ -308,74 +315,28 @@ impl<'a> Plan<'a> {
         &mut self,
         args: super::render::Arguments<'_>,
         scope: &[&str],
-        generic: bool,
+        _generic: bool,
     ) -> Option<()> {
         self.source.push('(');
-        for (index, arg) in args.iter().enumerate() {
+        for arg in args.iter() {
             if self.pipe_results.contains(&arg.id) {
                 let start = self.source.len();
-                if !generic {
-                    self.bound_arguments.push((self.calls.len(), index, start));
-                    self.source.push_str("    (");
-                }
                 write!(self.source, "$result{}", arg.id.0).ok()?;
-                if !generic {
-                    self.source.push(')');
-                }
                 self.regions.push((start..self.source.len(), arg.span));
                 self.source.push(',');
                 continue;
             }
-            // Mapping an unconstrained T through $Present leaves a conditional type,
-            // not the scoped type parameter selected by the original call.
-            // Deep mapped types erase private members and widen literals in schema factories.
-            let mut needs_present = false;
-            let mut opaque = false;
-            crate::walk::walk_expr(arg, &mut |e| match &e.kind {
-                ExprKind::Identifier(name) if name != crate::type_layout::VARIANT_NONE => {
-                    needs_present = true
-                }
-                ExprKind::Call { .. } | ExprKind::Arrow { .. } => opaque = true,
-                _ => {}
-            });
-            let adapt = !generic && needs_present && !opaque;
             let offset = self.source.len();
-            if adapt {
-                if self.reads.source(arg) != arg.id {
-                    self.bound_arguments.push((self.calls.len(), index, offset));
-                    self.source.push_str("    (");
-                } else {
-                    self.source.push_str("$out(");
-                }
-            }
-            let region_start = self.regions.len();
-            super::render::render_variants(
+            super::render::render_argument(
                 &mut self.source,
                 arg,
                 scope,
                 &mut self.nested,
                 &mut self.regions,
                 &self.unit_variants,
+                &mut Some(&mut self.bound_args),
             )?;
-            crate::walk::walk_expr(arg, &mut |expr| {
-                if matches!(&expr.kind, ExprKind::Identifier(name) if name == crate::type_layout::VARIANT_NONE)
-                    && let Some((range, _)) =
-                        self.regions[region_start..].iter().find(|(range, span)| {
-                            *span == expr.span
-                                && self.source.get(range.clone()) == Some("undefined")
-                        })
-                {
-                    for (origin, span) in &self.regions[region_start..] {
-                        if *span == expr.span {
-                            self.none_arguments.push((origin.start, range.start));
-                        }
-                    }
-                }
-            });
             self.regions.push((offset..self.source.len(), arg.span));
-            if adapt {
-                self.source.push(')');
-            }
             self.source.push(',');
         }
         self.source.push_str(");\n");
@@ -436,10 +397,7 @@ impl<'a> Plan<'a> {
             writeln!(self.source, "{JSX_TYPE_IMPORT}").ok()?;
         }
         self.source
-            .push_str("type FloeOption<T> = T | null | undefined;\n");
-        // Result arms cross the boundary unchanged, including nullable payloads.
-        // Only ordinary nullable reads use present-value probe adaptation.
-        self.source.push_str("type $IsResult<T> = [T] extends [{ ok: true; value: unknown } | { ok: false; error: unknown }] ? [Extract<T, { ok: true; value: unknown }>] extends [never] ? false : [Extract<T, { ok: false; error: unknown }>] extends [never] ? false : true : false;\ntype $Present<T> = $IsResult<T> extends true ? T : T extends { __tag: string } ? T : T extends null | undefined ? never : T extends (...args: never[]) => unknown ? T : T extends string | number | boolean | bigint | symbol ? T : T extends object ? { [K in keyof T]: $Present<T[K]> } : T;\ndeclare function $out<T>(value: T): $Present<T>;\n");
+            .push_str("type FloeOption<T> = T | undefined;\n");
         self.source.push_str("type $Result<T> = { ok: true; value: T } | { ok: false; error: Error };\ndeclare function $caught<T>(value: T): [T] extends [Promise<infer U>] ? Promise<$Result<U>> : $Result<T>;\n");
         let mut bindings: Vec<_> = imports.keys().copied().collect();
         self.declare_locals(program, &mut bindings)?;
@@ -450,6 +408,7 @@ impl<'a> Plan<'a> {
             }));
         for item in &program.items {
             if let ItemKind::TypeDecl(decl) = &item.kind {
+                self.local_type_names.push(decl.name.as_str());
                 self.source
                     .push_str(&type_decl_with_variants_to_ts(decl, &bare_variants));
                 self.source.push('\n');
@@ -509,15 +468,12 @@ impl<'a> Plan<'a> {
     fn attempt<T>(&mut self, render: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
         let start = self.source.len();
         let regions = self.regions.len();
-        let none_arguments = self.none_arguments.len();
-        let bound = self.bound_arguments.len();
         let result = render(self);
         if result.is_none() {
             self.source.truncate(start);
             self.regions.truncate(regions);
-            self.none_arguments.truncate(none_arguments);
-            self.bound_arguments.truncate(bound);
             self.nested.retain(|_, end| *end <= start);
+            self.bound_args.retain(|_, range| range.end <= start);
         }
         result
     }
@@ -566,6 +522,8 @@ impl<'a> Plan<'a> {
                     scope,
                     &mut self.nested,
                     &mut self.regions,
+                    &self.unit_variants,
+                    &mut Some(&mut self.bound_args),
                 )?;
                 render_type_args(&mut self.source, type_args);
                 args
@@ -921,16 +879,6 @@ impl<'a> Plan<'a> {
             .map(|(_, span)| *span)
     }
 
-    fn rejected_none(&self, code: u32, start: usize) -> Option<usize> {
-        matches!(code, 2322 | 2345 | 2769)
-            .then(|| {
-                self.none_arguments
-                    .iter()
-                    .find(|(origin, _)| *origin == start)
-            })
-            .flatten()
-            .map(|(_, offset)| *offset)
-    }
 
     fn optional_none_fields(
         &self,
@@ -979,6 +927,43 @@ impl<'a> Plan<'a> {
         }
     }
 
+    // Keep source offsets stable across retries. The first query uses the
+    // original argument, so an exact overload always wins. On TS2379 model
+    // just the keys the selected ABI omits when their value is undefined.
+    fn adapt_optional_writes(
+        &self,
+        snapshot: &crate::interop::native::Snapshot<'_>,
+        problems: &[crate::interop::native::Problem],
+        source: &str,
+    ) -> Option<String> {
+        let mut adjusted = None;
+        let mut adapted = HashSet::new();
+        for problem in problems.iter().filter(|p| matches!(p.code, 2379 | 2769)) {
+            for call in &self.calls {
+                for (slot, arg) in call.args.iter().enumerate() {
+                    let Some(range) = self.bound_args.get(&arg.id) else { continue };
+                    if !range.contains(&problem.start) || source.as_bytes()[range.start] != b' ' {
+                        continue;
+                    }
+                    let Ok((params, _)) = snapshot.project_signature(call.end, call.args.iter(), Some(slot)) else { continue };
+                    let Some(TsType::Object(fields) | TsType::NamedIntersection { fields, .. }) = params.get(slot).map(|p| &p.ty) else { continue };
+                    let keys: Vec<_> = fields.iter().filter(|f| f.optional).map(|f| {
+                        serde_json::to_string(&f.name).expect("field names are strings")
+                    }).collect();
+                    if keys.is_empty() || !adapted.insert(arg.id) { continue; }
+                    let out = adjusted.get_or_insert_with(|| source.to_owned());
+                    let prefix = format!("$w{}(", arg.id.0);
+                    out.replace_range(range.start..range.start + prefix.len(), &prefix);
+                    out.replace_range(range.end - 1..range.end, ")");
+                    let keys = keys.join(" | ");
+                    writeln!(out, "\ndeclare function $w{}<T>(arg:T): Omit<T, {keys}> & {{ [P in keyof T & ({keys})]?: Exclude<T[P], undefined> }};", arg.id.0).expect("infallible write");
+
+                }
+            }
+        }
+        adjusted
+    }
+
     fn optional_omissions(
         &self,
         snapshot: &crate::interop::native::Snapshot<'_>,
@@ -1008,55 +993,7 @@ impl<'a> Plan<'a> {
         omissions
     }
 
-    fn rejected_input(
-        &self,
-        code: u32,
-        start: usize,
-        source: &str,
-    ) -> Option<(Range<usize>, &'static str)> {
-        let offset = self.rejected_none(code, start)?;
-        let range = offset..offset + "undefined".len();
-        (source.get(range.clone()) == Some("undefined")).then_some((range, "null     "))
-    }
 
-    fn adapt_bound_arguments(
-        &self,
-        snapshot: &crate::interop::native::Snapshot<'_>,
-        problems: &[crate::interop::native::Problem],
-        source: &str,
-    ) -> Vec<usize> {
-        // Prefer valid raw overloads. Only rejected arguments need structural
-        // nullable adaptation, including recursive producers. Nominal parameters
-        // retain private members and overloads. Keep source offsets stable.
-        let mut offsets = Vec::new();
-        for group in self.bound_arguments.chunk_by(|a, b| a.0 == b.0) {
-            let call = &self.calls[group[0].0];
-            let signature = snapshot.call_signature(call.end, call.args.iter());
-            for &(_, index, offset) in group {
-                // Each placeholder transitions to $out at most once.
-                if source.get(offset..offset + "$out".len()) != Some("    ") {
-                    continue;
-                }
-                if !self.regions.iter().any(|(range, _)| {
-                    range.start == offset
-                        && problems
-                            .iter()
-                            .any(|problem| range.contains(&problem.start))
-                }) {
-                    continue;
-                }
-                if let Ok((params, _)) = &signature
-                    && params.get(index).is_some_and(|p| {
-                        matches!(p.ty, TsType::Named(_) | TsType::NamedIntersection { .. })
-                    })
-                {
-                    continue;
-                }
-                offsets.push(offset);
-            }
-        }
-        offsets
-    }
 
     fn run(
         &self,
@@ -1073,41 +1010,24 @@ impl<'a> Plan<'a> {
             .map_err(|e| (fallback, e))?;
         let mut adjusted: Option<String> = None;
         let mut problems = snapshot.diagnostics().map_err(|e| (fallback, e))?;
-        // TypeScript can expose only one rejected argument per call at a time.
-        // Bound arguments transition once; literal None positions transition at
-        // most twice. Retry together so newly exposed errors can also adapt.
-        for _ in 0..self.bound_arguments.len() + self.none_arguments.len() * 2 {
+        // Optional None fields may be omitted under exact optional types.
+        for _ in 0..self.regions.len() {
             let source = adjusted.as_deref().unwrap_or(&self.source);
-            let adaptations = self.adapt_bound_arguments(&snapshot, &problems, source);
             let omissions = self.optional_omissions(&snapshot, &problems, source);
-            let progress = !adaptations.is_empty()
-                || !omissions.is_empty()
-                || problems.iter().any(|problem| {
-                    self.rejected_input(problem.code, problem.start, source)
-                        .is_some()
-                });
+            let writes = if omissions.is_empty() {
+                self.adapt_optional_writes(&snapshot, &problems, source)
+            } else {
+                None
+            };
+            let progress = writes.is_some() || !omissions.is_empty();
             if !progress {
                 break;
             }
-            for offset in adaptations {
-                adjusted
-                    .get_or_insert_with(|| self.source.clone())
-                    .replace_range(offset..offset + "$out".len(), "$out");
-            }
+            if writes.is_some() { adjusted = writes; }
             for range in omissions {
                 adjusted
                     .get_or_insert_with(|| self.source.clone())
                     .replace_range(range.clone(), &" ".repeat(range.len()));
-            }
-            for problem in problems {
-                let source = adjusted.as_deref().unwrap_or(&self.source);
-                if let Some((range, replacement)) =
-                    self.rejected_input(problem.code, problem.start, source)
-                {
-                    adjusted
-                        .get_or_insert_with(|| self.source.clone())
-                        .replace_range(range, replacement);
-                }
             }
             snapshot = project
                 .snapshot_in_revision(&file, adjusted.as_deref().unwrap_or(&self.source))
@@ -1255,7 +1175,7 @@ impl<'a> Plan<'a> {
             }
             return Ok(TsType::Object(fields));
         }
-        let projected = receiver.project().map_err(|e| (span, e))?;
+        let projected = receiver.project_preserving(&self.local_type_names).map_err(|e| (span, e))?;
         self.resolve_reads(id, receiver, &projected, result)?;
         Ok(projected)
     }

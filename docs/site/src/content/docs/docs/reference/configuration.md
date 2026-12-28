@@ -120,14 +120,17 @@ import { toNullable } from "@acme/users/helpers";
 const name: string | null = toNullable(user.nickname);
 ```
 
-`toNullable` maps `undefined` and `null` to `null` and keeps present values,
-including `false`, `0` and `""`. It also works as a callback, such as
+`toNullable` maps `undefined` to `null` and keeps present values, including null,
+`false`, `0` and `""`. It also works as a callback, such as
 `names.map(toNullable)`. Keep `Settable` values separate: normalizing them
 would lose the distinction between an unchanged field and a cleared one.
 
-`isSome`, `isNone`, `matchOption(value, { Some, None })` and `unwrapOr` treat null
-and undefined as absent, preserving `false`, `0` and `""`. Do not use Option
-helpers to interpret `Settable`: use explicit `=== null` and `=== undefined`
+`isSome`, `isNone`, `matchOption(value, { Some, None })` and `unwrapOr` treat only
+undefined as absent. Null reaches the `Some` handler and does not trigger a fallback.
+To collapse null to absence, use `value ?? undefined` in TypeScript or
+`Option.fromNullable`. Generated helpers are opt-in local ESM exports, not a runtime package.
+Do not use Option helpers
+to interpret `Settable`: use explicit `=== null` and `=== undefined`
 checks to preserve its distinct states. `isTag(value, tag)` narrows tagged unions;
 `matchTag` requires every `__tag` handler and passes the variant itself, including
 named, positional and empty variants. Adding a variant makes missing handlers a
@@ -138,10 +141,10 @@ TypeScript error. These functions consume already-typed values, not arbitrary JS
 `Option.unwrapOr` evaluates its fallback eagerly, even when the option is present.
 Use `Option.unwrapOrElse` when fallback computation should run only for None.
 
-For an unknown-result option read or call and a primitive literal or local
-immutable fallback binding, generated TypeScript can use nullish coalescing
-without a continuation wrapper. Known Some/None expressions retain conditional
-output to satisfy TypeScript's always/never-nullish operand checks. For example,
+When the Option payload excludes null, an unknown-result option read or call
+with a primitive literal or local immutable fallback can use nullish coalescing.
+Nullable payloads require an undefined-only check so present null survives.
+Known Some/None expressions retain conditional output. For example,
 `Option.unwrapOr(Map.get(map, key), "")` with simple local bindings emits
 `((map.has(key) ? map.get(key) : undefined) ?? (""))`.
 The lookup is evaluated once and preserves the `has`-then-`get` order. Calls,

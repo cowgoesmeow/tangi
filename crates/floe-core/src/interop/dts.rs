@@ -1154,7 +1154,7 @@ fn intersection_member_rank(ty: &TsType) -> u8 {
         | TsType::Union(_)
         | TsType::IndexedAccess { .. } => 3,
         TsType::StringLiteral(_) | TsType::NumberLiteral(_) | TsType::BooleanLiteral(_) => 2,
-        TsType::Named(_) | TsType::NamedIntersection { .. } | TsType::This => 1,
+        TsType::Named(_) | TsType::FloeNamed(_) | TsType::NamedIntersection { .. } | TsType::This => 1,
         TsType::Primitive(_)
         | TsType::Object(_)
         | TsType::Null

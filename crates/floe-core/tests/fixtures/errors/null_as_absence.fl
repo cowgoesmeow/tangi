@@ -1,0 +1,1 @@
+export fn absent(): Option<number> { null }

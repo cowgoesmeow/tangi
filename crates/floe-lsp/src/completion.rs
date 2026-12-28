@@ -306,6 +306,7 @@ fn type_base_name(ty: &Type) -> &str {
         Type::Bool => "boolean",
         Type::Unit => "()",
         Type::Undefined => "undefined",
+        Type::Null => "null",
         Type::Never => "never",
         Type::Unknown => "unknown",
         Type::Array(_) => "Array",

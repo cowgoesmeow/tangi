@@ -3,7 +3,7 @@ export fn AboutPage(): JSX.Element {
         "Pipe operator (|>) for data transformation",
         "Exhaustive match expressions",
         "Tagged unions with pattern matching",
-        "Result and Option types (no null!)",
+        "Result and Option types with explicit null handling",
         "Compiles to clean TypeScript",
         "Full React and JSX support",
     ]

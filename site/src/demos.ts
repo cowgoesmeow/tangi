@@ -7,8 +7,8 @@ export const demos = [
     if quantity <= 0 {
         "Cannot checkout: Quantity must be positive"
     } else {
-        let subtotal = unitCents * quantity
-        let shipping = if subtotal >= 2000 { 0 } else { 300 }
+        const subtotal = unitCents * quantity
+        const shipping = if subtotal >= 2000 { 0 } else { 300 }
         \`Total cents: \${subtotal + shipping}\`
     }
 }`,
@@ -18,7 +18,7 @@ export const demos = [
   const shipping = subtotal >= 2000 ? 0 : 300;
   return \`Total cents: \${subtotal + shipping}\`;
 }`,
-    note: "Move one checkout rule at a time and keep the same TypeScript-facing function. This browser example is self-contained: it does not simulate foreign modules. The repository’s examples/mixed-playground runs the real CLI with a TypeScript catalog consumed by Floe and a strict TypeScript receipt app consuming Floe, including rejected calls on both boundaries.",
+    note: "Compare the hand-written version with compiler output. The outer decision uses ordinary blocks and returns; shipping stays a one-line conditional. This browser example is self-contained: it does not simulate foreign modules. The repository’s examples/mixed-playground runs the real CLI with a TypeScript catalog consumed by Floe and a strict TypeScript receipt app consuming Floe, including rejected calls on both boundaries.",
     call: "checkout(450, 2)",
     result: "Total cents: 1200",
     link: "/tutorials/migration/",
@@ -84,8 +84,9 @@ export const label = (id: string) =>
     label: "Missing values",
     name: "station",
     file: "station",
-    source: `export fn station(name: Option<string>): string {
+    source: `export fn station(name: Option<string | null>): string {
     match name {
+        Some(null) -> "unlabelled",
         Some(value) -> value,
         None -> "offshore",
     }
@@ -93,11 +94,12 @@ export const label = (id: string) =>
     typescript: `export function station(
   name: string | null | undefined
 ): string {
-  return name ?? "offshore";
+  if (name === undefined) return "offshore";
+  return name === null ? "unlabelled" : name;
 }`,
-    note: "For a simple fallback, TypeScript’s ?? is concise. Floe’s Option makes absence a case you can match on. Both keep an empty string instead of treating it as missing.",
-    call: "station(undefined)",
-    result: "offshore",
+    note: 'No reading arrived (undefined), a reading arrived without a label (null), or it has a label. Try station(undefined), station(null), and station(""). A nullish fallback would merge the first two cases.',
+    call: "station(null)",
+    result: "unlabelled",
     link: "/language/errors/",
   },
   {

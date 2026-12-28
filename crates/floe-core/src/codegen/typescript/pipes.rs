@@ -5,7 +5,7 @@ use crate::pretty::{self, Document};
 
 use super::generator::TypeScriptGenerator;
 
-// `$` cannot occur in a source binding. Each capture has its own lexical scope.
+// Captures have their own lexical scopes; colliding source names stay outside.
 fn name(input: Input) -> String {
     match input {
         Input::Pipe => "$pipe".into(),
@@ -71,6 +71,10 @@ impl TypeScriptGenerator<'_> {
     /// Restrict this optimization to reads and calls that emit unknown-result
     /// syntax, plus Map.get's explicitly nullable conditional.
     fn coalescible_operand(&self, expr: &TypedExpr) -> bool {
+        // Null is a payload, so ?? is sound only for proven non-null options.
+        if !matches!(expr.ty.option_inner(), Some(Type::String | Type::Number | Type::Bool)) {
+            return false;
+        }
         if self.ctx.resolution.constructors.contains_key(&expr.id) {
             return false;
         }
@@ -130,9 +134,13 @@ impl TypeScriptGenerator<'_> {
                     params.join(", ")
                 ))
             }
-            Type::String | Type::Number | Type::Bool => Some(intrinsic_parameter(ty)),
-            Type::Union { .. } if ty.is_option() => Some(format!(
+            Type::String | Type::Number | Type::Bool | Type::Null => Some(intrinsic_parameter(ty)),
+            Type::Settable(inner) => Some(format!(
                 "({}) | null | undefined",
+                self.callback_input(inner)?,
+            )),
+            Type::Union { .. } if ty.is_option() => Some(format!(
+                "({}) | undefined",
                 self.callback_input(ty.option_inner()?)?,
             )),
             Type::Union { .. } if ty.is_result() => {
@@ -217,6 +225,13 @@ impl TypeScriptGenerator<'_> {
             .collect()
     }
 
+    fn needs_parameter_capture(&self, stage: &TypedExpr) -> bool {
+        match stage.ty.as_ref() {
+            Type::Function { params, .. } => params.iter().any(|ty| self.callback_input(ty).is_none()),
+            _ => true,
+        }
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(super) fn emit_invocation(
         &mut self,
@@ -257,23 +272,53 @@ impl TypeScriptGenerator<'_> {
             Input::Argument(i) => crate::lowering::stable_operand(&ctx.resolution, value(&args[i])),
             _ => false,
         };
+        let inert = |input: Input| {
+            stable(input)
+                || match input {
+                    Input::Pipe => pipe,
+                    Input::Argument(i) => Some(value(&args[i])),
+                    _ => None,
+                }
+                .is_some_and(|expr| matches!(expr.kind, ExprKind::Arrow { .. }))
+        };
         let dispatch = intrinsic.map(|_| &ctx.resolution.dispatch[&callee.id]);
-        // Coalescing evaluates the option once. Skip the eager fallback read
-        // only when it cannot call, throw, allocate, or observe a mutation.
+        let lazy_fallback = dispatch.is_some_and(|d| {
+            d.receiver == "Option" && matches!(d.method.as_str(), "unwrapOrElse" | "orElse")
+        });
+        // A callback literal may be created in the absent branch, but callback
+        // factories must still run eagerly, even when the option is present.
         let coalesce = !partial
-            && dispatch.is_some_and(|d| d.receiver == "Option" && d.method == "unwrapOr")
-            && plan.slots.get(1).copied().is_some_and(stable)
+            && dispatch.is_some_and(|d| {
+                d.receiver == "Option"
+                    && matches!(d.method.as_str(), "unwrapOr" | "unwrapOrElse" | "or" | "orElse")
+            })
+            && plan.slots.get(1).copied().is_some_and(|input| {
+                if lazy_fallback { inert(input) } else { stable(input) }
+            })
             && plan.slots.first().is_some_and(|input| match input {
                 Input::Pipe => pipe.is_some_and(|expr| self.coalescible_operand(expr)),
                 Input::Argument(i) => self.coalescible_operand(value(&args[*i])),
                 _ => false,
             });
         if coalesce {
-            template = Some("(($0) ?? ($1))");
+            template = Some(if lazy_fallback {
+                "(($0) ?? ($1)())"
+            } else {
+                "(($0) ?? ($1))"
+            });
+        }
+        // Bool.guard reads its condition exactly once before branching. Only
+        // inert defaults/callbacks can move into the branch; eager factories
+        // and mutable reads retain the invocation's ordered captures.
+        let boolean_guard = !partial
+            && dispatch.is_some_and(|d| d.receiver == "Bool" && d.method == "guard")
+            && plan.slots.iter().skip(1).copied().all(inert);
+        if dispatch.is_some_and(|d| d.receiver == "Bool" && d.method == "guard") {
+            template = Some("(($0) ? ($2)() : ($1))");
         }
         let bindings = if !partial
             && !plan.bindings.is_empty()
-            && (coalesce
+            && (coalesce || boolean_guard
                 || ((pipe.is_none()
                     || (plan.slots.first() == Some(&Input::Pipe)
                         && !plan.slots[1..].contains(&Input::Pipe)))
@@ -282,6 +327,22 @@ impl TypeScriptGenerator<'_> {
             &[][..]
         } else {
             plan.bindings.as_slice()
+        };
+        // Direct partials need precise hole annotations. If the checked type
+        // cannot be named here, retain the callee and recover its parameter
+        // type instead of widening an argument to unknown.
+        let typed_bindings;
+        let bindings = if partial
+            && matches!(plan.target, Target::Direct | Target::Static)
+            && !bindings.contains(&Input::Callee)
+            && self.needs_parameter_capture(stage)
+        {
+            typed_bindings = std::iter::once(Input::Callee)
+                .chain(bindings.iter().copied())
+                .collect::<Vec<_>>();
+            typed_bindings.as_slice()
+        } else {
+            bindings
         };
         let inferred_capture = Self::captures_receiver(plan, callee);
         let inference = inferred_capture || matches!(plan.target, Target::Guarded { .. });
@@ -419,19 +480,9 @@ impl TypeScriptGenerator<'_> {
         }
         let mut slots = plan.slots.iter().copied();
         if let Some(template) = template {
-            let mut values = slots
+            let values = slots
                 .map(|s| Self::doc_to_string(&operand(s, false)))
                 .collect::<Vec<_>>();
-            if template.contains(crate::codegen::DEEP_EQUAL_FN) {
-                let array = match plan.slots[0] {
-                    Input::Pipe => pipe,
-                    Input::Argument(i) => Some(value(&args[i])),
-                    _ => None,
-                };
-                if let Some(Type::Array(item)) = array.map(|a| a.ty.as_ref()) {
-                    values[1].push_str(&ctx.equality_argument(item));
-                }
-            }
             docs.push(pretty::str(self.apply_stdlib_template(template, &values)));
         } else {
             if plan.target == Target::Trait {
@@ -561,33 +612,31 @@ impl TypeScriptGenerator<'_> {
     ) -> Document {
         let result_type = self.emit_type_expr(return_type);
         let input_annotation = param.type_ann.as_ref().map(|ty| self.emit_type_expr(ty));
+        let inline = input_annotation.is_none()
+            && matches!(&array.kind, ExprKind::Identifier(name) if name != &param.name);
         let (declarations, contents) = self.in_projection_scope(|this| {
             let array = this.emit_expr(array);
-            // `satisfies` gives [] a context without widening nullable or
-            // generic elements inferred from the emitted source expression.
-            let (annotation, context) = input_annotation.map_or_else(
-                || (pretty::str(""), pretty::str(" satisfies unknown[]")),
-                |ty| {
-                    (
-                        pretty::concat([pretty::str(": Array<"), ty, pretty::str(">")]),
-                        pretty::str(""),
-                    )
-                },
-            );
+            let (setup, iterable) = if inline {
+                (pretty::nil(), array)
+            } else {
+                let (annotation, context) = input_annotation.map_or_else(
+                    || (pretty::nil(), pretty::str(" satisfies unknown[]")),
+                    |ty| (pretty::concat([pretty::str(": Array<"), ty, pretty::str(">")]), pretty::nil()),
+                );
+                let setup = pretty::concat([
+                    pretty::str("const $array"), annotation, pretty::str(" = ("), array,
+                    pretty::str(")"), context, pretty::str("; "),
+                ]);
+                (setup, pretty::str("$array"))
+            };
             pretty::concat([
                 pretty::line(),
-                pretty::str("const $array"),
-                annotation,
-                pretty::str(" = ("),
-                array,
-                pretty::str(")"),
-                context,
-                pretty::str("; const $result: "),
+                setup,
+                pretty::str("const $result: "),
                 result_type,
-                pretty::str(format!(
-                    " = []; for (const {} of $array) {{ const $mapped: (typeof $result)[number] | undefined = ",
-                    param.name
-                )),
+                pretty::str(format!(" = []; for (const {} of ", param.name)),
+                iterable,
+                pretty::str(") { const $mapped: (typeof $result)[number] | undefined = "),
                 this.emit_expr(body),
                 pretty::str("; if ($mapped !== undefined) $result.push($mapped); } return $result;"),
             ])
@@ -680,9 +729,10 @@ fn intrinsic_parameter(ty: &Type) -> String {
         Type::String => "string".into(),
         Type::Number => "number".into(),
         Type::Bool => "boolean".into(),
+        Type::Null => "null".into(),
         Type::Array(inner) => format!("Array<{}>", intrinsic_parameter(inner)),
         Type::Union { .. } if ty.is_option() => format!(
-            "({}) | null | undefined",
+            "({}) | undefined",
             intrinsic_parameter(ty.option_inner().expect("option payload"))
         ),
         Type::Named(name) => crate::record_resolution::display_name(name).to_owned(),

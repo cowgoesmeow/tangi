@@ -1,5 +1,5 @@
 import trusted { nullable, undef, optional, patch, optionalFlag } from "./wire"
-export fn nullBool(value: Option<boolean>): Option<boolean> { nullable(value) }
+export fn nullBool(value: boolean | null): boolean | null { nullable(value) }
 export fn undefinedNumber(value: Option<number>): Option<number> { undef(value) }
 export fn optionalText(value: Option<string>): Option<string> { optional(value) }
 export fn patchBool(value: Settable<boolean>) { patch({ flag: value }) }

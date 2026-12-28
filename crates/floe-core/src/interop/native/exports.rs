@@ -123,6 +123,7 @@ impl Snapshot<'_> {
                 checker: &mut checker,
                 locals: file.locals(),
                 remaining: 512,
+                input: false,
                 unsupported: None,
                 demanded_fields: demanded_fields.get(export.name()),
             };
@@ -154,6 +155,7 @@ pub(super) struct View<'a> {
     checker: &'a mut Checker,
     locals: Option<P<tsrs_ast::SymbolTable>>,
     remaining: usize,
+    input: bool,
     unsupported: Option<String>,
     demanded_fields: Option<&'a HashSet<String>>,
 }
@@ -164,6 +166,7 @@ impl<'a> View<'a> {
             checker,
             locals: None,
             remaining: 512,
+            input: false,
             unsupported: None,
             demanded_fields: None,
         }
@@ -356,6 +359,8 @@ impl<'a> View<'a> {
             .first()
         {
             let rest = self.checker.has_effective_rest_parameter_exported(sig);
+            let output = self.input;
+            self.input = !output;
             let params = sig
                 .parameters()
                 .iter()
@@ -375,6 +380,7 @@ impl<'a> View<'a> {
                     }
                 })
                 .collect();
+            self.input = output;
             let ret = self.checker.get_return_type_of_signature_exported(sig);
             return TsType::Function {
                 params,
@@ -416,6 +422,15 @@ impl<'a> View<'a> {
                 name: n.into(),
                 fields,
             };
+        }
+        // Object aliases still carry required-key presence at call boundaries.
+        // Keep their nominal wire name while exposing structural field metadata.
+        if self.input && depth > 0
+            && let Some(n) = name
+            && t.symbol().is_some_and(|symbol| symbol.flags().intersects(SymbolFlags::TypeLiteral))
+            && let TsType::Object(fields) = self.object_fields(t, name, depth)
+        {
+            return TsType::NamedIntersection { name: n.into(), fields };
         }
         if depth > 0
             && let Some(n) = name
@@ -510,7 +525,7 @@ fn map_argument_preserves_representation(ty: &TsType) -> bool {
         TsType::Primitive(name) => {
             matches!(name.as_str(), "string" | "number" | "boolean" | "void")
         }
-        TsType::Named(_) | TsType::NamedIntersection { .. } | TsType::StringLiteral(_) => true,
+        TsType::Named(_) | TsType::FloeNamed(_) | TsType::NamedIntersection { .. } | TsType::StringLiteral(_) => true,
     }
 }
 

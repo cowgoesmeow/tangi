@@ -13,6 +13,7 @@ use crate::type_layout;
 use crate::type_layout::TAG_FIELD;
 
 use super::super::{escape_string, for_block_base_type_name, for_block_fn_name};
+use super::control_flow::Destination;
 use super::generator::{CaptureContext, TypeScriptGenerator};
 
 impl<'a> TypeScriptGenerator<'a> {
@@ -26,12 +27,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 pretty::str(format!("export {{ {} as default }};", decl.name))
             }
             ItemKind::Const(decl) => self.emit_const(decl),
-            ItemKind::Assign { name, value, .. } => pretty::concat([
-                pretty::str(name),
-                pretty::str(" = "),
-                self.emit_expr(value),
-                pretty::str(";"),
-            ]),
+            ItemKind::Assign { name, value, .. } => self.emit_to(value, Destination::Assign(name)),
             ItemKind::Function(decl) if !self.collect_scopes.is_empty() => {
                 self.emit_collect_function(item, decl)
             }
@@ -53,17 +49,7 @@ impl<'a> TypeScriptGenerator<'a> {
             ItemKind::ForBlock(block) => self.emit_for_block(block),
             ItemKind::TraitDecl(_) => pretty::nil(),
             ItemKind::TestBlock(block) => self.emit_test_block(block),
-            ItemKind::Expr(expr) => {
-                let emitted = self.emit_expr(expr);
-                if matches!(expr.kind, ExprKind::Construct { .. } | ExprKind::Object(_))
-                    || matches!(self.ctx.resolution.constructors.get(&expr.id),
-                        Some(crate::hir::Constructor::Variant { fields, .. }) if fields.is_empty())
-                {
-                    pretty::concat([pretty::str("("), emitted, pretty::str(");")])
-                } else {
-                    pretty::concat([emitted, pretty::str(";")])
-                }
-            }
+            ItemKind::Expr(expr) => self.emit_to(expr, Destination::Discard),
         }
     }
 
@@ -1038,7 +1024,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 };
                 let (declarations, body) =
                     self.in_projection_scope(|generator| generator.emit_expr(value));
-                docs.push(pretty::str(format!("\n  {}: () => {{ ", field.name)));
+                docs.push(pretty::str(format!("\n  {}: () => {{ ", super::expression::property_key(&field.name))));
                 if let Some(declarations) = declarations {
                     docs.push(declarations);
                 }
@@ -1342,12 +1328,118 @@ impl TypeScriptGenerator<'_> {
         ])
     }
 
+    /// Consume the final control-flow result directly in the return position.
+    /// Nested plans are already lowered: do not feed them back to Returns.
+    pub(super) fn emit_return_tail_plan(
+        &mut self,
+        plan: &crate::lowering::returns::Plan,
+    ) -> Document {
+        use crate::lowering::returns::Step;
+        let outer_context =
+            std::mem::replace(&mut self.capture_context, CaptureContext::ControlFlow);
+        let tail = plan.steps.last().filter(|step| {
+            let (Step::If { name, .. } | Step::Match { name, .. } | Step::Scope { name, .. }) = step else {
+                return false;
+            };
+            plan.value.id == crate::parser::ast::ExprId::SYNTHETIC
+                && matches!(&plan.value.kind, ExprKind::Identifier(value) if value == name)
+        });
+        let prefix_len = plan.steps.len() - usize::from(tail.is_some());
+        let mut docs = Vec::new();
+        docs.push(self.emit_return_steps(&plan.steps[..prefix_len]));
+        match tail {
+            Some(Step::If { branches, otherwise, .. }) => {
+                for (condition, body) in branches {
+                    docs.extend([
+                        self.emit_return_plan(condition),
+                        pretty::str("if ("),
+                        self.emit_if_body(&condition.value),
+                        pretty::str(") {"),
+                        pretty::nest(2, pretty::concat([
+                            pretty::line(),
+                            self.emit_return_tail_plan(body),
+                        ])),
+                        pretty::line(),
+                        pretty::str("}"),
+                        pretty::line(),
+                    ]);
+                }
+                docs.push(Self::function_block(None, pretty::concat([
+                    pretty::line(), self.emit_return_tail_plan(otherwise),
+                ])));
+            }
+            Some(Step::Match { subject, arms, .. }) => {
+                for arm in arms {
+                    let (condition, bindings) = self.emit_pattern(subject, &arm.original.pattern);
+                    let mut body = Vec::new();
+                    for (binding, access) in bindings {
+                        body.extend([
+                            pretty::str(format!("const {binding} = {access};")),
+                            pretty::line(),
+                        ]);
+                    }
+                    if let Some(guard) = &arm.guard {
+                        body.extend([
+                            self.emit_return_plan(guard),
+                            pretty::str("if ("),
+                            self.emit_expr(&guard.value),
+                            pretty::str(") {"),
+                            pretty::nest(2, pretty::concat([
+                                pretty::line(),
+                                self.emit_return_tail_plan(&arm.body),
+                            ])),
+                            pretty::line(),
+                            pretty::str("}"),
+                        ]);
+                    } else {
+                        body.push(self.emit_return_tail_plan(&arm.body));
+                    }
+                    if matches!(arm.original.pattern.kind, crate::parser::ast::PatternKind::Wildcard | crate::parser::ast::PatternKind::Binding(_)) {
+                        docs.push(pretty::str("{"));
+                    } else {
+                        docs.extend([pretty::str("if ("), condition, pretty::str(") {")]);
+                    }
+                    docs.extend([
+                        pretty::nest(2, pretty::concat([pretty::line(), pretty::concat(body)])),
+                        pretty::line(),
+                        pretty::str("}"),
+                        pretty::line(),
+                    ]);
+                }
+                if !arms.last().is_some_and(|arm| arm.guard.is_none()
+                    && matches!(arm.original.pattern.kind, crate::parser::ast::PatternKind::Wildcard | crate::parser::ast::PatternKind::Binding(_)))
+                {
+                    docs.push(self.match_failure("Non-exhaustive match"));
+                }
+            }
+            Some(Step::Scope { body, .. }) => docs.extend([
+                pretty::str("{"),
+                pretty::nest(2, pretty::concat([
+                    pretty::line(),
+                    self.emit_return_tail_plan(body),
+                ])),
+                pretty::line(),
+                pretty::str("}"),
+            ]),
+            _ => docs.push(self.emit_to(
+                &plan.value,
+                super::control_flow::Destination::Return,
+            )),
+        }
+        self.capture_context = outer_context;
+        pretty::concat(docs)
+    }
+
     pub(super) fn emit_return_plan(&mut self, plan: &crate::lowering::returns::Plan) -> Document {
+        self.emit_return_steps(&plan.steps)
+    }
+
+    fn emit_return_steps(&mut self, steps: &[crate::lowering::returns::Step]) -> Document {
         use crate::lowering::returns::Step;
         let outer_context =
             std::mem::replace(&mut self.capture_context, CaptureContext::ControlFlow);
         let mut docs = Vec::new();
-        for step in &plan.steps {
+        for step in steps {
             match step {
                 Step::Bind { name, value } => {
                     docs.push(self.emit_control_flow_capture(name, value));
@@ -1359,8 +1451,8 @@ impl TypeScriptGenerator<'_> {
                         pretty::str(";"),
                     ]));
                 }
-                Step::Unwrap { name, value } => {
-                    self.emit_unwrap(name, value, &mut docs);
+                Step::Unwrap { name, value, binding } => {
+                    self.emit_unwrap(name, binding.as_deref().unwrap_or(name), value, &mut docs);
                 }
                 Step::Item(item) => docs.push(self.emit_item(item)),
                 Step::Scope { name, body } => {
@@ -1446,27 +1538,49 @@ impl TypeScriptGenerator<'_> {
 
     fn emit_unwrap(
         &mut self,
+        carrier: &str,
         name: &str,
         value: &crate::parser::ast::TypedExpr,
         docs: &mut Vec<Document>,
     ) {
-        let result = format!("{name}$result");
-        docs.push(pretty::concat([
-            pretty::str(format!("const {result} = ")),
-            self.emit_expr(value),
-            pretty::str(";"),
-            pretty::line(),
-            if value.ty.is_option() {
-                pretty::str(format!("if ({result} == null) return undefined;"))
-            } else {
-                pretty::str(format!("if (!{result}.ok) return {result};"))
-            },
-            pretty::line(),
-            pretty::str(format!(
-                "const {name} = {result}{};",
-                if value.ty.is_option() { "" } else { ".value" }
-            )),
-        ]));
+        if value.ty.is_option() {
+            docs.push(pretty::concat([
+                pretty::str(format!("const {name} = ")),
+                self.emit_expr(value),
+                pretty::str(";"),
+                pretty::line(),
+                pretty::str(format!("if ({name} === undefined) return undefined;")),
+            ]));
+            return;
+        }
+        // A compiler-owned reference cannot be rebound by a user getter. Other
+        // expressions, including source identifiers, must be evaluated once.
+        let captured = value.id == crate::parser::ast::ExprId::SYNTHETIC
+            && matches!(value.kind, ExprKind::Identifier(_));
+        if captured {
+            docs.push(pretty::concat([
+                pretty::str("if (!"),
+                self.emit_expr(value),
+                pretty::str(".ok) return "),
+                self.emit_expr(value),
+                pretty::str(";"),
+                pretty::line(),
+                pretty::str(format!("const {name} = ")),
+                self.emit_expr(value),
+                pretty::str(".value;"),
+            ]));
+        } else {
+            let result = format!("{carrier}$result");
+            docs.push(pretty::concat([
+                pretty::str(format!("const {result} = ")),
+                self.emit_expr(value),
+                pretty::str(";"),
+                pretty::line(),
+                pretty::str(format!("if (!{result}.ok) return {result};")),
+                pretty::line(),
+                pretty::str(format!("const {name} = {result}.value;")),
+            ]));
+        }
     }
 
     fn emit_fallible_match(
@@ -1504,9 +1618,11 @@ impl TypeScriptGenerator<'_> {
                 body.push(pretty::str("}"));
             }
             arm_docs.push(pretty::line());
-            arm_docs.push(pretty::str("if ("));
-            arm_docs.push(condition);
-            arm_docs.push(pretty::str(") {"));
+            if matches!(arm.original.pattern.kind, crate::parser::ast::PatternKind::Wildcard | crate::parser::ast::PatternKind::Binding(_)) {
+                arm_docs.push(pretty::str("{"));
+            } else {
+                arm_docs.extend([pretty::str("if ("), condition, pretty::str(") {")]);
+            }
             arm_docs.push(pretty::nest(
                 2,
                 pretty::concat([pretty::line(), pretty::concat(body)]),
@@ -1514,8 +1630,12 @@ impl TypeScriptGenerator<'_> {
             arm_docs.push(pretty::line());
             arm_docs.push(pretty::str("}"));
         }
-        arm_docs.push(pretty::line());
-        arm_docs.push(pretty::str("throw new Error('Non-exhaustive match');"));
+        if !arms.last().is_some_and(|arm| arm.guard.is_none()
+            && matches!(arm.original.pattern.kind, crate::parser::ast::PatternKind::Wildcard | crate::parser::ast::PatternKind::Binding(_)))
+        {
+            arm_docs.push(pretty::line());
+            arm_docs.push(self.match_failure("Non-exhaustive match"));
+        }
         docs.push(pretty::concat([
             self.emit_control_flow_binding(name, ty),
             pretty::line(),

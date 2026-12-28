@@ -80,7 +80,7 @@ Singleton literal types such as `Map<"ready", "yes">` follow the same rule. Muta
 
 Native methods extracted as function values retain their Map receiver: `const get = states.get` can be called later as `get(key)`. Receiver expressions are evaluated once when the method is extracted. Partial immutable operations such as `Map.has(states, _)` retain singleton and union literal key types in their generated TypeScript callbacks.
 
-Maps whose key or value types require lossy boundary wrapping, including nullable keys or values, remain on the structural TypeScript surface and cannot be passed to Floe `Map.*`. In particular, `null` and `undefined` are distinct JavaScript Map keys; Floe's `Option` must not silently conflate them.
+Maps whose key or value types require lossy boundary wrapping remain on the structural TypeScript surface and cannot be passed to Floe `Map.*`. Null is present, and null and undefined are distinct JavaScript Map keys. Use membership to distinguish an absent entry from a stored undefined value.
 
 ## Audit and compatibility decisions
 

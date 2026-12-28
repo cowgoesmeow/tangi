@@ -118,11 +118,11 @@ Use a TypeScript adapter for `ReadonlyMap`, objects with similar methods, or map
 
 ## Omit an argument or send null
 
-A required TypeScript field `value: T | null | undefined` maps to `Settable<T>`. `Clear` sends `null` and `Unchanged` sends `undefined` without removing the key. A required `value: T | null` remains `Option<T>`.
+A required TypeScript `value: T | null` stays `T | null`; `value: T | undefined` becomes `Option<T>` and `value: T | null | undefined` becomes `Option<T | null>`. A required key must exist even when its value is undefined. These rules also apply inside promises, callback results and collection elements.
 
-For a TypeScript parameter `discount?: number | null`, use `Settable<number>` when the distinction matters. `Unchanged` omits a trailing argument, `Clear` sends `null`, and `Value(0)` sends zero. To keep later arguments in position, Floe sends `undefined` for a skipped middle argument. Plain values and existing `Option` arguments still work at the call site. Update explicit function types that describe the old two-state parameter.
+An optional `discount?: number | null` reads as `Option<number | null>`. Omit a trailing argument for omission, pass null explicitly for null, or pass `Some(0)` for zero. Skipping a middle argument needs an undefined placeholder to preserve later positions. Check argument count when the API observes it. Conversion must not duplicate getters or reorder effects.
 
-A required nullable parameter still takes an `Option`. Converting a required nullable field or nested object reads each getter once.
+Nullable reads are not patches. Choose `Settable<number>` explicitly when `Unchanged`, `Clear` and `Value(0)` describe update intent. `Clear` sends null; `Unchanged` omits a defaulted field or trailing argument, but keeps a required key with undefined. Null- or undefined-capable `Value` payloads are rejected because they collide with control states.
 
 ## Ship a relative CommonJS loader
 
@@ -144,7 +144,7 @@ For a library emitting JavaScript, run `floe config helpers` and rebuild. Import
 
 ## Returning null to TypeScript
 
-Floe represents `None` as `undefined`, and an `Option<string>` can also carry `null` from TypeScript. If the next API accepts only `string | null`, convert at that boundary. With helpers enabled, you can pass `toNullable` directly to `map`:
+Floe represents `None` as undefined; `Option<string>` does not admit null. `Option<string | null>` can carry present null. If the next API accepts only `string | null`, use `Option.toNullable` in Floe or the generated `toNullable` helper in TypeScript. With helpers enabled, you can pass it directly to `map`:
 
 ```ts
 import { toNullable } from "@acme/users/helpers";

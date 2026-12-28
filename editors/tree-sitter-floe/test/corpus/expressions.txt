@@ -484,10 +484,12 @@ user |> _.profile.name
 (source_file
   (expression_statement
     (pipe_expression
-      left: (primary_expression (identifier))
+      left: (primary_expression
+        (identifier))
       right: (member_expression
         object: (member_expression
-          object: (primary_expression (underscore))
+          object: (primary_expression
+            (underscore))
           property: (identifier))
         property: (identifier)))))
 
@@ -502,17 +504,21 @@ user |> sendEmail(_.email, _.profile.name)
 (source_file
   (expression_statement
     (pipe_expression
-      left: (primary_expression (identifier))
+      left: (primary_expression
+        (identifier))
       right: (call_expression
-        function: (primary_expression (identifier))
+        function: (primary_expression
+          (identifier))
         (argument_list
           (argument
             (member_expression
-              object: (primary_expression (underscore))
+              object: (primary_expression
+                (underscore))
               property: (identifier)))
           (argument
             (member_expression
               object: (member_expression
-                object: (primary_expression (underscore))
+                object: (primary_expression
+                  (underscore))
                 property: (identifier))
               property: (identifier))))))))

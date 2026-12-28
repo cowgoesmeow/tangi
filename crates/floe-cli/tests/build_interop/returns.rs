@@ -266,10 +266,10 @@ export fn boolean(input: Option<boolean>): Option<boolean> { Some(input?) }
 import { option, boolean } from './main';
 import { calls } from './counter';
 function check(value: boolean) { if (!value) throw new Error('option return contract'); }
-check(option(null) === undefined); check(option(undefined) === undefined);
-check(calls.join() === '1,1'); calls.length = 0;
+check(option(undefined) === undefined); check(boolean(undefined) === undefined);
+check(calls.join() === '1'); calls.length = 0;
 check(option(0) === 3); check(boolean(false) === false);
-check(boolean(null) === undefined); check(calls.join() === '1,2');
+check(boolean(undefined) === undefined); check(calls.join() === '1,2');
 console.log('option returns');
 "#,
     );
@@ -322,7 +322,7 @@ async function main() {
     const skippedBoolean = await shortCircuit(false, input);
     check(skippedBoolean.ok && !skippedBoolean.value && !awaited);
     check(await shortCircuit(true, Promise.resolve(failure)) === failure);
-    check(await option(Promise.resolve(null)) === undefined); check(calls.length === 0);
+    check(await option(Promise.resolve(undefined)) === undefined); check(calls.length === 0);
     check(await option(Promise.resolve(0)) === 5); check(calls.join() === '5');
     const error = new Error('rejection'); let caught: unknown;
     try { await nested(Promise.reject(error)); } catch (e) { caught = e; }

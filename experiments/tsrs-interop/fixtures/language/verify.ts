@@ -26,8 +26,8 @@ const positives = [
   ['unionResult', 'number', 'consumeResult(result())', 42],
   ['genericDefault', 'string', 'match defaulted() { Some(value) -> value, None -> "missing" }', 'missing'],
   ['optionalField', 'string', 'match fields().label { Some(value) -> value, None -> "missing" }', 'missing'],
-  ['nullableField', 'string', 'match nullable(Some("hello")) { Some(value) -> value, None -> "missing" }', 'hello'],
-  ['nullableNone', 'string', 'match nullable(None) { Some(value) -> value, None -> "missing" }', 'missing'],
+  ['nullableField', 'string', 'match Option.fromNullable(nullable("hello")) { Some(value) -> value, None -> "missing" }', 'hello'],
+  ['nullableNone', 'string', 'match Option.fromNullable(nullable(null)) { Some(value) -> value, None -> "missing" }', 'missing'],
 ] as const;
 try {
   mkdirSync(join(workspace, "node_modules/@fixture"), { recursive: true });
@@ -98,7 +98,7 @@ const unsafe: number = unsafeUnknown();
     ["overload", "overloaded(true)", "TS2769"],
     ["callback", "contextual((value) => value.toUpperCase())", "TS2339"],
     ["optional", "fields().label", "E001", "string"],
-    ["nullable", 'nullable(Some("hello"))', "E001", "string"],
+    ["nullable", 'nullable("hello")', "E001", "string"],
     ["union", "result().value", "E021"],
     ["any", "unsafeAny()", "E059"],
     ["unknown", "unsafeUnknown()", "E059"],

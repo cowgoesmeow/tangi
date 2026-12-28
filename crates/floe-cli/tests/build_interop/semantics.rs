@@ -150,7 +150,7 @@ export fn run(): number { tripleNext(1) + tripleNext(2) }
         dir.path(),
         r#"import {run, both, next, label, zero, named, action, retain} from './main';
 const x: number = both(5, 2);
-console.log(run(), x, next(4), label({name:'Ada'}), zero(null), named(0), action(n => n * 2)(3), retain('generic'));"#,
+console.log(run(), x, next(4), label({name:'Ada'}), zero(undefined), named(0), action(n => n * 2)(3), retain('generic'));"#,
     );
     assert_eq!(result.trim(), "15 8 5 Ada 0 Lin 6 generic");
 }
@@ -282,11 +282,11 @@ console.log(item.price, after(4));"#,
 fn option_equality_compares_absence_not_foreign_sentinels() {
     let dir = fixture(&[(
         "main.fl",
-        r#"type Row = { id: Option<number>, patch: Settable<string> }
-export fn same(x: Option<number>, y: Option<number>): boolean { x == y }
-export fn different(x: Option<boolean>, y: Option<boolean>): boolean { x != y }
+        r#"type Row = { id: Option<number | null>, patch: Settable<string> }
+export fn same(x: Option<number | null>, y: Option<number | null>): boolean { x == y }
+export fn different(x: Option<boolean | null>, y: Option<boolean | null>): boolean { x != y }
 export fn rows(x: Array<Row>, y: Array<Row>): boolean { x == y }
-export fn contains(xs: Array<Option<number>>, y: Option<number>): boolean { xs |> Array.contains(y) }
+export fn contains(xs: Array<Option<number | null>>, y: Option<number | null>): boolean { xs |> Array.contains(y) }
 "#,
     )]);
     compile(dir.path(), "main.fl");
@@ -299,7 +299,7 @@ console.log(same(null, undefined), same(null, 0), same(0, 0),
   rows(a, [{patch:undefined, id:undefined}]), rows(a, [{id:null, patch:null}]),
   contains([null], undefined));"#,
     );
-    assert_eq!(result.trim(), "true false true false true true false true");
+    assert_eq!(result.trim(), "false false true true true false false false");
 }
 
 #[test]
