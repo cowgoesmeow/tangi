@@ -322,7 +322,7 @@ fn annotation(ty: &Type, span: Span, generic: &mut impl FnMut(u64) -> String) ->
         Type::Foreign { name, args, .. }
             if args.is_empty()
                 && name.split('.').all(|part| {
-                    part != "any"
+                    !matches!(part, "any" | "_")
                         && !part.is_empty()
                         && part.chars().enumerate().all(|(i, ch)| {
                             ch == '_'
@@ -398,4 +398,23 @@ fn annotation(ty: &Type, span: Span, generic: &mut impl FnMut(u64) -> String) ->
         | Type::Function { .. } => return None,
     };
     Some(TypeExpr { kind, span })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Span, Type, annotation};
+    #[test]
+    fn unresolved_sdk_results_are_not_importable_named_types() {
+        let span = Span::new(0, 0, 1, 1);
+        let opaque = Type::foreign("_").async_return_type();
+        assert!(annotation(&opaque, span, &mut |_| unreachable!()).is_none());
+        assert!(
+            annotation(
+                &Type::foreign("SDK.Response"),
+                span,
+                &mut |_| unreachable!()
+            )
+            .is_some()
+        );
+    }
 }
