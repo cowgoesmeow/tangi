@@ -211,6 +211,8 @@ local function restart(buf)
   local client = client_for(buf)
   if not client then require('floe.lsp').attach(buf, require('floe').config); return end
   local config, buffers = vim.deepcopy(client.config), vim.tbl_keys(client.attached_buffers)
+  config.cmd = require('floe').command('lsp')
+  config.root_dir = require('floe.lsp').project_root(buf)
   client:stop(true)
   local function start()
     if not client:is_stopped() then vim.defer_fn(start, 50); return end

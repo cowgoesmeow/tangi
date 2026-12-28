@@ -41,11 +41,12 @@ function M.attach(buf, config)
   -- Native user configurations own attachment and their settings.
   if vim.lsp.is_enabled and (vim.lsp.is_enabled("floe-lsp") or vim.lsp.is_enabled("floe")) then return end
   vim.lsp.start({
-    name = "floe", cmd = config.cmd, root_dir = M.root(buf, config),
+    name = "floe", cmd = require('floe').command('lsp'), root_dir = M.project_root(buf),
     capabilities = config.capabilities, on_attach = config.on_attach,
     settings = config.settings, init_options = config.init_options,
   }, { bufnr = buf, reuse_client = function(client, candidate)
     return M.is_floe(client) and client.config.root_dir == candidate.root_dir
+      and vim.deep_equal(client.config.cmd, candidate.cmd)
   end })
 end
 
