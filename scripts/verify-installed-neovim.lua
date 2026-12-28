@@ -159,6 +159,7 @@ local function verify()
   if vim.env.FLOE_PREVIOUS_BIN then
     vim.g.floe_executable = vim.env.FLOE_PREVIOUS_BIN
     local previous_id = client().id
+    api.nvim_set_current_buf(buf)
     vim.cmd.FloeRestart()
     wait('rollback LSP', function() return client() and client().id ~= previous_id and client().initialized end)
     assert(client().config.cmd[1] == vim.env.FLOE_PREVIOUS_BIN, 'rollback task/server executable disagreement')
@@ -170,6 +171,7 @@ local function verify()
     task('FloeTest', 'test')
     vim.g.floe_executable = vim.env.FLOE_PROOF_CLI
     local rollback_id = client().id
+    api.nvim_set_current_buf(buf)
     vim.cmd.FloeRestart()
     wait('candidate LSP restored', function() return client() and client().id ~= rollback_id and client().initialized end)
     assert(client().config.cmd[1] == vim.env.FLOE_PROOF_CLI, 'candidate task/server executable disagreement')
