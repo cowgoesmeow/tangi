@@ -1292,7 +1292,7 @@ fn partial_application_keeps_the_type_arguments() {
     let result =
         emit_typed("fn take<A, B>(a: A, b: B): A { a }\nconst f = take<string, number>(_, 1)");
     assert!(
-        result.contains("[take<string, number>]") && result.contains("$fn($hole0, 1)"),
+        result.contains("take<string, number>($hole0, 1)"),
         "a partial application must carry the type arguments, got: {result}"
     );
 }
@@ -1517,13 +1517,13 @@ fn match_with_awaited_subject_keeps_await_in_enclosing_function() {
 }
 
 #[test]
-fn match_without_await_keeps_sync_iife() {
+fn synchronous_tail_match_needs_no_function_frame() {
     let result = emit_with_types(
         "type R = Ok(number) | Err(string)\n\
          fn f(): number { match getResult() { Ok(value) -> value, Err(message) -> 0 } }",
     );
     assert!(
-        result.contains("(() => {"),
+        !result.contains("(() => {") && result.matches("getResult()").count() == 1,
         "match without await should stay sync, got: {result}"
     );
     assert!(
@@ -2423,7 +2423,7 @@ fn describe(method: HttpMethod): string {
 "#,
     );
     assert!(
-        result.contains(r#"method === "GET""#),
+        result.contains(r#"case "GET""#),
         "expected string comparison, got: {result}"
     );
     assert!(
@@ -2431,7 +2431,7 @@ fn describe(method: HttpMethod): string {
         "expected fetching branch, got: {result}"
     );
     assert!(
-        result.contains(r#"method === "DELETE""#),
+        result.contains(r#"case "DELETE""#),
         "expected DELETE comparison, got: {result}"
     );
 }
@@ -2450,10 +2450,10 @@ fn handle(s: Status): number {
 "#,
     );
     assert!(
-        result.contains(r#"s === "ok""#),
+        result.contains(r#"case "ok""#),
         "expected string check, got: {result}"
     );
-    assert!(result.contains("0"), "expected fallback, got: {result}");
+    assert!(result.contains("default: return 0;"), "expected fallback, got: {result}");
 }
 
 #[test]

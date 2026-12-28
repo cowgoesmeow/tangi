@@ -70,6 +70,7 @@ pub struct ResolvedCall {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Resolution {
+    pub(crate) mutable_bindings: std::collections::HashSet<Span>,
     pub references: HashMap<ExprId, SymbolId>,
     pub constructors: HashMap<ExprId, Constructor>,
     pub calls: HashMap<ExprId, ResolvedCall>,

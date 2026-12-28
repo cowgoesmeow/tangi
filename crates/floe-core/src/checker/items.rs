@@ -225,6 +225,7 @@ impl Checker {
                 );
             } else {
                 self.unused.mutable.insert(span, false);
+                self.expr_types.resolution_mut().mutable_bindings.insert(span);
             }
         }
         // Resolve the type annotation first so we can use it for bidirectional inference
