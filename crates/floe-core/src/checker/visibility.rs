@@ -28,6 +28,7 @@ impl Checker {
     pub(super) fn check_visibility(&mut self, program: &Program) {
         let mut owners = HashMap::new();
         let mut hidden = HashSet::new();
+        let mut default = None;
         for item in &program.items {
             match &item.kind {
                 ItemKind::TypeDecl(d) => {
@@ -36,6 +37,7 @@ impl Checker {
                         hidden.insert(d.name.as_str());
                     }
                 }
+                ItemKind::DefaultExport(d) => default = Some(d.name.as_str()),
                 ItemKind::TraitDecl(d) if d.internal => {
                     hidden.insert(d.name.as_str());
                 }
@@ -63,6 +65,31 @@ impl Checker {
                     }
                 }
                 _ => {}
+            }
+        }
+        if !hidden.is_empty() {
+            // Propagate backwards through aliases and record fields. Each node is
+            // queued once even when nominal types are mutually recursive.
+            let mut dependents: HashMap<String, Vec<&str>> = HashMap::new();
+            for item in &program.items {
+                let ItemKind::TypeDecl(decl) = &item.kind else {
+                    continue;
+                };
+                let mut refs = HashSet::new();
+                collect_type_decl_type_names(decl, &mut refs);
+                for name in refs {
+                    if !decl.type_params.contains(&name) {
+                        dependents.entry(name).or_default().push(&decl.name);
+                    }
+                }
+            }
+            let mut pending = hidden.iter().copied().collect::<Vec<_>>();
+            while let Some(name) = pending.pop() {
+                for &parent in dependents.get(name).into_iter().flatten() {
+                    if hidden.insert(parent) {
+                        pending.push(parent);
+                    }
+                }
             }
         }
         for item in &program.items {
@@ -104,10 +131,16 @@ impl Checker {
                 ItemKind::DefaultExport(d) if hidden.contains(d.name.as_str()) => {
                     self.hidden_api(&d.name, d.name_span)
                 }
-                ItemKind::Function(d) if d.exported && !d.internal => {
+                ItemKind::Function(d)
+                    if !d.internal && (d.exported || default == Some(d.name.as_str())) =>
+                {
                     self.check_function_surface(d, &hidden, item.span)
                 }
-                ItemKind::Const(d) if d.exported && !d.internal => {
+                ItemKind::Const(d)
+                    if !d.internal
+                        && (d.exported
+                            || matches!(&d.binding, ConstBinding::Name(n) if default == Some(n.as_str()))) =>
+                {
                     let mut refs = HashSet::new();
                     if let Some(ty) = &d.type_ann {
                         collect_type_names(ty, &mut refs);

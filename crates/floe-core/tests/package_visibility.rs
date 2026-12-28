@@ -6,6 +6,7 @@ const DOMAIN: &str = r#"
 export struct User { name: string }
 internal struct Row { label: string }
 internal const suffix = "!"
+internal const { value: secret } = { value: 42 }
 internal fn normalize(label: string): string { label }
 export impl User {
     fn display(self): string { self.name }
@@ -40,6 +41,13 @@ export fn run(): string { User.new("Ada").display() }"#;
     assert_eq!(floe_core::formatter::format(&formatted).unwrap(), formatted);
     let producer = compiler.compile_file(&root.join("domain.fl"), formatted);
     assert!(!producer.has_errors(), "{:?}", producer.diagnostics);
+    let alias = compiler.compile_file(
+        &path,
+        r#"import { secret } from "../domain"
+const _local = secret"#
+            .into(),
+    );
+    assert!(!alias.has_errors(), "{:?}", alias.diagnostics);
     let same = compiler.compile_file(&path, allowed.into());
     assert!(!same.has_errors(), "{:?}", same.diagnostics);
     assert!(
@@ -73,6 +81,9 @@ fn public_signatures_and_reexports_cannot_leak_package_contracts() {
         "internal struct Row { label: string }\nexport impl Row { fn labelOf(self): string { self.label } }",
         "struct Row { label: string }\ninternal impl Row { fn labelOf(self): string { self.label } }",
         r#"export { normalize as clean } from "./domain""#,
+        r#"export { secret } from "./domain""#,
+        "internal struct Row { label: string }\ntype Wrapper = { row: Row }\nexport fn leak(value: Wrapper): string { value.row.label }",
+        "internal struct Row { label: string }\nfn leak(row: Row): string { row.label }\nexport default leak",
         "internal const value = 42\nexport default value",
         "import { Row as Input } from \"./domain\"\nexport fn leak(row: Input): string { row.label }",
     ] {

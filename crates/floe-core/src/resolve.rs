@@ -1660,7 +1660,27 @@ fn resolve_from_source<'a>(
             ItemKind::TraitDecl(t) => Some(&t.name),
             ItemKind::Const(c) => match &c.binding {
                 ConstBinding::Name(name) => Some(name),
-                _ => None,
+                binding => {
+                    if c.exported {
+                        let mut register = |name: &str| {
+                            imports.const_names.push(name.to_owned());
+                            imports
+                                .origins
+                                .insert(name.to_owned(), (resolved_path.to_owned(), item.span));
+                            if c.internal {
+                                imports.internal_names.insert(name.to_owned());
+                            }
+                        };
+                        match binding {
+                            ConstBinding::Object(fields) => {
+                                fields.iter().for_each(|f| register(f.bound_name()))
+                            }
+                            ConstBinding::Tuple(names) => names.iter().for_each(|n| register(n)),
+                            ConstBinding::Name(_) => unreachable!(),
+                        }
+                    }
+                    None
+                }
             },
             _ => None,
         };
