@@ -4440,23 +4440,19 @@ async fn scheduling_typescript_completion_releases_documents_before_checker_wait
     let weak = Arc::downgrade(&cache);
     let locked = cache.clone().lock_owned().await;
     drop(cache);
+    let params = tower_lsp::lsp_types::CompletionParams {
+        text_document_position: tower_lsp::lsp_types::TextDocumentPositionParams {
+            text_document: tower_lsp::lsp_types::TextDocumentIdentifier { uri: uri.clone() },
+            position: Position::new(0, 0),
+        },
+        work_done_progress_params: Default::default(),
+        partial_result_params: Default::default(),
+        context: None,
+    };
     let completing = {
         let server = server.clone();
-        let uri = uri.clone();
-        tokio::spawn(async move {
-            server
-                .handle_completion(tower_lsp::lsp_types::CompletionParams {
-                    text_document_position: tower_lsp::lsp_types::TextDocumentPositionParams {
-                        text_document: tower_lsp::lsp_types::TextDocumentIdentifier { uri },
-                        position: Position::new(0, 0),
-                    },
-                    work_done_progress_params: Default::default(),
-                    partial_result_params: Default::default(),
-                    context: None,
-                })
-                .await
-                .unwrap()
-        })
+        let request = params.clone();
+        tokio::spawn(async move { server.handle_completion(request).await })
     };
     tokio::task::yield_now().await;
     tokio::time::timeout(
@@ -4467,7 +4463,9 @@ async fn scheduling_typescript_completion_releases_documents_before_checker_wait
     .expect("TypeScript completion blocked edit publication");
     assert_eq!(scheduling_diagnostic(&mut wire).await["version"], 2);
     drop(locked);
-    let result = completing.await.unwrap().unwrap();
+    let stale = completing.await.unwrap().unwrap_err();
+    assert!(stale.message.contains("Completion inputs changed"));
+    let result = server.handle_completion(params).await.unwrap().unwrap();
     let tower_lsp::lsp_types::CompletionResponse::Array(items) = result else {
         panic!("expected completion array");
     };
