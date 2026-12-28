@@ -342,9 +342,7 @@ impl<'a> TypeScriptGenerator<'a> {
                     if i > 0 {
                         docs.push(pretty::str(", "));
                     }
-                    docs.push(pretty::str(key));
-                    docs.push(pretty::str(": "));
-                    docs.push(self.emit_expr(value));
+                    docs.push(self.emit_property(key, value));
                 }
                 docs.push(pretty::str(" }"));
                 pretty::concat(docs)
@@ -798,6 +796,22 @@ impl<'a> TypeScriptGenerator<'a> {
         ))
     }
 
+    fn emit_property(&mut self, key: &str, value: &TypedExpr) -> Document {
+        // A constructor, collected read or renamed projection may look like an
+        // identifier in Floe but emit a different expression in TypeScript.
+        if matches!(&value.kind, ExprKind::Identifier(name) if name == key)
+            && !self.ctx.resolution.constructors.contains_key(&value.id)
+            && !self.ctx.resolution.dispatch.contains_key(&value.id)
+            && !self.projection_aliases.contains_key(key)
+            && self.collect_reads.is_empty()
+        {
+            return self.emit_expr(value);
+        }
+        pretty::concat([
+            pretty::str(property_key(key)), pretty::str(": "), self.emit_expr(value),
+        ])
+    }
+
     fn emit_construct_fields(&mut self, args: &[TypedArg], field_names: &[String]) -> Document {
         let mut docs = Vec::new();
         for (i, arg) in args.iter().enumerate() {
@@ -806,16 +820,14 @@ impl<'a> TypeScriptGenerator<'a> {
             }
             match arg {
                 Arg::Named { label, value } => {
-                    docs.push(pretty::str(label));
-                    docs.push(pretty::str(": "));
-                    docs.push(self.emit_expr(value));
+                    docs.push(self.emit_property(label, value));
                 }
                 Arg::Positional(expr) => {
                     if let Some(name) = field_names.get(i) {
-                        docs.push(pretty::str(name));
-                        docs.push(pretty::str(": "));
+                        docs.push(self.emit_property(name, expr));
+                    } else {
+                        docs.push(self.emit_expr(expr));
                     }
-                    docs.push(self.emit_expr(expr));
                 }
             }
         }
@@ -850,13 +862,11 @@ impl<'a> TypeScriptGenerator<'a> {
                     docs.push(pretty::str(format!("...({name} = ")));
                     docs.push(self.emit_expr(value));
                     docs.push(pretty::str(format!(
-                        ", {name} === undefined ? undefined : {{ {label}: {name} }})"
+                        ", {name} === undefined ? undefined : {{ {}: {name} }})", property_key(label)
                     )));
                 }
                 Arg::Named { label, value } => {
-                    docs.push(pretty::str(label));
-                    docs.push(pretty::str(": "));
-                    docs.push(self.emit_expr(value));
+                    docs.push(self.emit_property(label, value));
                 }
                 Arg::Positional(expr) => {
                     docs.push(self.emit_expr(expr));
@@ -1387,6 +1397,11 @@ fn record_collect_binding<'a>(
             }
         }
     }
+}
+
+// A colon-form __proto__ would set the prototype, not an own data field.
+pub(super) fn property_key(name: &str) -> &str {
+    if name == "__proto__" { r#"["__proto__"]"# } else { name }
 }
 
 fn finish_collect_block(

@@ -28,6 +28,22 @@ if (calls.join() !== 'before,5,before,0,before') throw Error(calls.join());
     assert!(!code.contains("async () =>"), "{code}");
 }
 
+#[test]
+fn records_keep_computed_proto_keys_and_read_fields_in_order() {
+    let code = execute(r#"
+type Info = { first: number, second: number }
+export fn record(first: number, source: Info) {
+    { first: first, __proto__: source.first, second: source.second }
+}
+"#, r#"
+const reads = [];
+const obj = record(3, { get first() { reads.push(1); return 7 }, get second() { reads.push(2); return 11 } });
+if (Object.getPrototypeOf(obj) !== Object.prototype || !Object.hasOwn(obj, '__proto__') || obj.__proto__ !== 7) throw Error('prototype');
+if (Object.keys(obj).join() !== 'first,__proto__,second' || reads.join() !== '1,2' || obj.first !== 3) throw Error('order');
+"#);
+    assert!(!code.contains("first: first"), "{code}");
+}
+
 fn execute(source: &str, driver: &str) -> String {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
