@@ -15,12 +15,15 @@ export fn currentStatus(): Status {
 }
 
 import trusted { AccountAlias, AccountNode, Selection, accountTree, selectAccount, envelope } from "@qualification/sdk"
-
 export { accountId as makeAccountId } from "@qualification/sdk"
 export { oneSelection, allSelection } from "@qualification/sdk"
+
 export typealias PublicAccountId = AccountAlias
+
 export typealias PublicTree = AccountNode
+
 export typealias PublicSelection = Selection
+
 export typealias StatusAlias = Status
 
 export fn tree(id: AccountAlias) {
@@ -35,10 +38,21 @@ export fn boxedTree(id: AccountAlias) {
     envelope(accountTree(id))
 }
 
-type PrivateLabel = { label: string }
-type PrivateCount = { count: number }
+type PrivateLabel = {
+    label: string,
+}
+
+type PrivateCount = {
+    count: number,
+}
+
 export typealias Combined = PrivateLabel & PrivateCount
-export type LocalTree = { value: string, children: Array<LocalTree> }
+
+export type LocalTree = {
+    value: string,
+    children: Array<LocalTree>,
+}
+
 export typealias LocalTreeAlias = LocalTree
 
 export fn localTree(): LocalTreeAlias {

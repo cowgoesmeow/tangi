@@ -1,4 +1,14 @@
-import trusted { identity, transform, apply, describe, constrained, defaulted, optional, rest, promised } from "@qualification/sdk"
+import trusted {
+    identity,
+    transform,
+    apply,
+    describe,
+    constrained,
+    defaulted,
+    optional,
+    rest,
+    promised,
+} from "@qualification/sdk"
 
 export fn echo<T>(value: T) {
     identity(value)
@@ -28,7 +38,10 @@ export fn piped(values: Array<string>) {
     values |> transform((word) => word.length) |> transform((n) => describe(n))
 }
 
-type Named = { name: string, count: number }
+type Named = {
+    name: string,
+    count: number,
+}
 
 export fn named(value: Named) {
     constrained(value)
