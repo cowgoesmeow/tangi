@@ -1,5 +1,11 @@
 export const releases = [
   {
+    tag: "v0.36.0-privfloe.1",
+    date: "2026-12-28",
+    name: "Data models and package boundaries",
+    text: "Declare records with struct, tagged variants with enum and methods with impl. Share bindings across a package with internal. Preview the one-time 0.35 migration on original source files.",
+  },
+  {
     tag: "v0.35.0-privfloe.1",
     date: "2026-12-28",
     name: "Readable TypeScript and explicit absence",

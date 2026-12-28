@@ -36,7 +36,7 @@
     },
     "editors/vscode": {
       "name": "floe",
-      "version": "0.35.1",
+      "version": "0.36.1",
       "dependencies": {
         "vscode-languageclient": "^9.0.1",
       },
@@ -58,6 +58,9 @@
         "@types/node": "^25.9.5",
         "typescript": "^6.0.3",
       },
+    },
+    "examples/readings": {
+      "name": "floe-readings",
     },
     "examples/store": {
       "name": "floe-store",
@@ -133,7 +136,7 @@
     },
     "integrations/bun-plugin": {
       "name": "@floeorg/bun-plugin",
-      "version": "0.35.0-privfloe.1",
+      "version": "0.36.0-privfloe.1",
       "dependencies": {
         "@floeorg/core": "workspace:*",
       },
@@ -144,7 +147,7 @@
     },
     "integrations/core": {
       "name": "@floeorg/core",
-      "version": "0.35.0-privfloe.1",
+      "version": "0.36.0-privfloe.1",
       "devDependencies": {
         "@types/node": "^25.9.5",
         "typescript": "^6.0.3",
@@ -152,7 +155,7 @@
     },
     "integrations/esbuild-plugin": {
       "name": "@floeorg/esbuild-plugin",
-      "version": "0.35.0-privfloe.1",
+      "version": "0.36.0-privfloe.1",
       "dependencies": {
         "@floeorg/core": "workspace:*",
       },
@@ -190,7 +193,7 @@
     },
     "integrations/rolldown-plugin": {
       "name": "@floeorg/rolldown-plugin",
-      "version": "0.35.0-privfloe.1",
+      "version": "0.36.0-privfloe.1",
       "dependencies": {
         "@floeorg/core": "workspace:*",
       },
@@ -206,7 +209,7 @@
     },
     "integrations/vite-plugin": {
       "name": "@floeorg/vite-plugin",
-      "version": "0.35.0-privfloe.1",
+      "version": "0.36.0-privfloe.1",
       "dependencies": {
         "@floeorg/core": "workspace:*",
       },
@@ -938,6 +941,8 @@
     "floe-docs": ["floe-docs@workspace:docs/site"],
 
     "floe-hono-api": ["floe-hono-api@workspace:examples/hono-api"],
+
+    "floe-readings": ["floe-readings@workspace:examples/readings"],
 
     "floe-store": ["floe-store@workspace:examples/store"],
 
