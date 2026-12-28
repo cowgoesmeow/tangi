@@ -240,6 +240,38 @@ fn unify_slot(a: &Type, b: &Type, invariant: bool) -> Result<(), UnifyError> {
             Ok(())
         }
 
+        (Type::TsUnion(members), concrete) | (concrete, Type::TsUnion(members))
+            if members.len() == 2
+                && members.iter().any(|ty| matches!(ty, Type::Null))
+                && members.iter().any(Type::is_unbound) =>
+        {
+            // Infer the variable in T | null from only the non-null payload.
+            // Binding it to the whole actual union would retain the state that
+            // fromNullable removes, including when the argument itself is null.
+            let variable = members.iter().find(|ty| ty.is_unbound()).expect("nullable variable");
+            let payload = match concrete {
+                Type::Null => Type::Never,
+                Type::TsUnion(parts) => {
+                    let mut parts = parts.iter().filter(|ty| !matches!(ty, Type::Null))
+                        .cloned().collect::<Vec<_>>();
+                    match parts.len() {
+                        0 => Type::Never,
+                        1 => parts.pop().expect("single payload member"),
+                        _ => Type::TsUnion(parts),
+                    }
+                }
+                ty => ty.clone(),
+            };
+            if matches!(payload, Type::Never)
+                && let Type::Var(var) = variable
+            {
+                type_var::set(var, TypeVar::Link { type_: Arc::new(payload) });
+                Ok(())
+            } else {
+                unify(variable, &payload)
+            }
+        }
+
         (Type::TsUnion(members), concrete) | (concrete, Type::TsUnion(members)) => {
             // TsUnion accepts if any member unifies. Note: this doesn't perform a
             // backtracking search through all members — it takes the first that

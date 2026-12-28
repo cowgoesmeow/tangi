@@ -320,6 +320,14 @@ impl Checker {
             };
         }
         let concrete = self.resolve_named_to_concrete(actual);
+        // A required TS T | null | undefined key accepts every explicit
+        // Settable state. Keep this directional and boundary-only.
+        if let Type::Settable(inner) = concrete.as_ref().unwrap_or(actual)
+            && let Some(payload) = expected.option_inner()
+        {
+            return self.types_compatible(payload, &Type::Null)
+                && self.types_compatible(payload, inner);
+        }
         if native_verified && let Some(resolved @ Type::Foreign { .. }) = &concrete {
             return self.types_compatible(expected, resolved);
         }

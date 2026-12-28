@@ -3,6 +3,97 @@ use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
 #[test]
+fn nullable_narrowing_preserves_shadowing_and_mutable_declarations() {
+    let diagnostics = check(
+        "fn shadow(x: Option<number>): number {
+            match x { Some(x) -> x + 1 None -> 0 }
+        }
+        fn assign(): number | null {
+            let x: number | null = null
+            if x == null { x = 1 } else { x = 2 }
+            match x { null -> 0 _ -> { x = null 1 } }
+        }",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    for source in [
+        "fn f(): number { let x: number | null = 1 if x != null { x = null x + 1 } else { 0 } }",
+        "fn f(): number { let x: number | null = 1 const reset = () => { x = null } if x != null { reset() x + 1 } else { 0 } }",
+    ] {
+        let diagnostics = check(source);
+        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    }
+}
+
+#[test]
+fn nullable_named_payloads_and_nested_unions_narrow() {
+    let diagnostics = check(
+        "typealias Maybe = number | null
+        type State<T> = Ready(T) | Empty
+        fn nested(x: Maybe | null): number { if x == null { 0 } else { x + 1 } }
+        fn payload(x: State<number | null>): number {
+            match x { Ready(null) -> 0 Ready(n) -> n + 1 Empty -> 2 }
+        }",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
+fn nullable_array_elements_preserve_null_evidence() {
+    let diagnostics = check(
+        "fn index(): Option<number | null> { const xs = [1, null] xs[0] }
+        const xs: Array<number | null> = [null, 1, null]",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    let diagnostics = check("const xs: Array<number> = [1, null]");
+    assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
+fn nullable_patterns_reject_unconstrained_and_redundant_cases() {
+    for source in [
+        "fn f<T>(x: T): number { match x { null -> 1 } }",
+        "fn f(x: null): number { match x { null -> 1 null -> 2 } }",
+        "fn f(x: Option<number | null>): number { match x { Some(null) -> 1 Some(null) -> 2 Some(n) -> n None -> 0 } }",
+    ] {
+        let diagnostics = check(source);
+        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{source}: {diagnostics:?}");
+    }
+}
+
+#[test]
+fn foreign_required_undefined_capable_keys_cannot_be_omitted() {
+    let fixture = tempfile::tempdir().unwrap();
+    let declarations = fixture.path().join("required.d.ts");
+    for payload in ["string | undefined", "string | null | undefined"] {
+        std::fs::write(&declarations, format!(
+            "export declare function accept(value: {{ id: number; key: {payload} }}): number;"
+        )).unwrap();
+        let exports = crate::interop::parse_dts_exports(&declarations).unwrap();
+        for body in [
+            "accept({ id: 1 })",
+            "const value = { id: 1 }\naccept(value)",
+            "typealias Input = { id: number }\nfn call(value: Input) { accept(value) }",
+        ] {
+            let source = format!("import {{ accept }} from \"required\"\n{body}");
+            let program = Parser::new(&source).parse_program().unwrap();
+            let imports = HashMap::from([("required".to_string(), exports.clone())]);
+            let diagnostics = Checker::with_all_imports(HashMap::new(), imports).check(&program);
+            assert!(has_error_containing(&diagnostics, "missing required field(s): key"),
+                "{payload}, {body}: {diagnostics:?}");
+        }
+    }
+}
+
+#[test]
+fn from_nullable_removes_null_from_direct_and_piped_payloads() {
+    let diagnostics = check(
+        "fn direct(value: number | null): Option<number> { Option.fromNullable(value) }
+        fn piped(value: number | null): Option<number> { value |> Option.fromNullable }",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
 fn nullable_match_narrows_subject_and_remaining_binding() {
     let diagnostics = check(
         "fn normalize(value: number | null): number {
@@ -72,7 +163,7 @@ fn nullable_patterns_require_null_coverage() {
 fn nullable_erasure_rejects_only_colliding_payloads() {
     for source in [
         "const bad: Settable<number | null> = Unchanged",
-        "const bad: Option<undefined> = None",
+        "const bad: Option<()> = None",
         "const bad: Option<Option<number>> = None",
         "const bad: number = null",
         "const bad: Option<number> = Some(null)",
@@ -330,9 +421,9 @@ typealias Public = Pick<CustomerRow, "name">
 typealias Editable<T> = Partial<Omit<T, "id">>
 export fn display(customer: Public): string { customer.name }
 export fn update(customer: Editable<CustomerRow>): Option<string> { customer.name }
-export fn nickname(customer: Required<CustomerRow>): Option<string> { customer.nickname }
-export fn note(customer: Partial<CustomerRow>): Settable<string> { customer.note }
-export fn partialNickname(customer: Partial<CustomerRow>): Option<string> { customer.nickname }
+export fn nickname(customer: Required<CustomerRow>): string | null { customer.nickname }
+export fn note(customer: Partial<CustomerRow>): Option<string | null> { customer.note }
+export fn partialNickname(customer: Partial<CustomerRow>): Option<string | null> { customer.nickname }
 "#;
     let run = |source: &str| {
         let program = Parser::new(source).parse_program().unwrap();
@@ -410,7 +501,7 @@ export fn partialNickname(customer: Partial<CustomerRow>): Option<string> { cust
         );
     }
     let nullable_return = run(&source.replace(
-        "): Option<string> { customer.nickname }",
+        "): string | null { customer.nickname }",
         "): string { customer.nickname }",
     ));
     assert!(

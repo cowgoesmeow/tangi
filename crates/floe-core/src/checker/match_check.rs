@@ -83,6 +83,12 @@ impl Checker {
             PatternKind::Wildcard => {}
             PatternKind::Literal(lit) | PatternKind::Range { start: lit, .. } => {
                 if !matches!(subject_ty, Type::Unknown | Type::Error | Type::Foreign { .. }) {
+                    if matches!(lit, LiteralPattern::Null) && matches!(subject_ty, Type::Var(_)) {
+                        self.emit_error("null pattern cannot exhaust an unconstrained type",
+                            pattern.span, ErrorCode::LiteralPatternMismatch,
+                            "use a nullable type annotation and a catch-all for other values");
+                        return;
+                    }
                     let literal_ty = match lit {
                         LiteralPattern::Null => Type::Null,
                         LiteralPattern::Bool(_) => Type::Bool,
