@@ -448,6 +448,8 @@ export fn fromNullable(x: number | null): Option<number> { Option.fromNullable(x
 export fn toNullable(x: Option<number>): number | null { Option.toNullable(x) }
 export fn lookupMap(xs: Map<string, Payload>, key: string) { Map.get(xs, key) }
 export fn lookupRecord(xs: Record<string, Payload>, key: string) { Record.get(xs, key) }
+export fn numericKeys(xs: Record<number, Payload>): Array<string> { Record.keys(xs) }
+export fn numericEntries(xs: Record<number, Payload>): Array<(string, Payload)> { Record.entries(xs) }
 export const constructed = Some(null)
 "#,
         r#"
@@ -496,6 +498,8 @@ assert(lookupMap(new Map([["present", null]]), "missing") === undefined);
 assert(lookupRecord({ present: null }, "present") === null);
 assert(lookupRecord({ present: null }, "missing") === undefined);
 assert(lookupRecord({}, "toString") === undefined);
+equal(numericKeys({ 5: null }), ["5"]);
+equal(numericEntries({ 5: null }), [["5", null]]);
 assert(fromNullable(null) === undefined && fromNullable(0) === 0);
 const nullable: number | null = toNullable(undefined);
 assert(nullable === null && toNullable(0) === 0);
