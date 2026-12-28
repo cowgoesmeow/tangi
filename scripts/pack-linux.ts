@@ -18,6 +18,11 @@ const read = (file: string) => readFileSync(file, "utf8");
 
 assert(run("rustc", ["-vV"]).includes("host: " + host), "This package targets Linux x64 glibc only");
 assert.equal("bun@" + Bun.version, JSON.parse(read("package.json")).packageManager);
+// Use identical source paths for local installer pins and the tagged rebuild.
+process.env.CARGO_ENCODED_RUSTFLAGS = [
+  `--remap-path-prefix=${process.env.HOME}=/build/home`,
+  `--remap-path-prefix=${root}=/build/floe/source`,
+].join("\x1f");
 cargo("build", "--release", "-p", "floe", "--target", host);
 const binary = join(target, host, "release/floe");
 const version = run(binary, ["--version"]).split(" ")[1];

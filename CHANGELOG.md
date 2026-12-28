@@ -7,8 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
-### Private fork release `0.36.0-privfloe.1`
+### Private fork release `0.36.0-privfloe.2`
 
+- Packaging rebuild: the private `.1` tag did not ship public binaries. Use `.2` for the CLI and editor downloads.
 - **Migration:** use `struct` for nominal records, `enum` for tagged variants, `type` for structural aliases and `impl` for methods. Preview `floe migrate --from-035 --dry-run src` on original sources before converting once.
 - Call generic methods through the receiver and associated functions through their owner. Use qualified enum constructors and patterns when names collide, and pass unbound methods as functions. TypeScript callers use plain values and a typed namespace.
 - Trait methods inherit contract visibility. The migrator removes redundant exports and stops on ambiguous method calls instead of guessing the receiver.

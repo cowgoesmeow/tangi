@@ -1,4 +1,4 @@
-# Floe 0.36.0-privfloe.1 — simplify application code
+# Floe 0.36.0-privfloe.2 — simplify application code
 
 [Draft #526](https://github.com/cowgoesmeow/privfloe/pull/526) · [0.35 baseline](https://github.com/cowgoesmeow/privfloe/tree/v0.35.0-privfloe.1/floe-roadmap) · [Exit criteria](README.md#e--simplify-application-code)
 
@@ -53,7 +53,7 @@ Foundation: structural type aliases, nominal structs and enums, inherent impls, 
 [Draft #526](https://github.com/cowgoesmeow/privfloe/pull/526) targets dev. Independent reviewers checked the task ranges and integrated compiler. The final fixes prevent opaque constructor exports and local capture of forwarded method calls. Both passed strict TypeScript and Node regressions and independent re-review.
 
 - Compiler `0dfa512f`: `bun run verify` passed (681 Rust test executions plus editor, contract and application checks). All 725 LSP cases, 90 grammar cases and 79 foreign, npm and codegen corpus cases passed. Production Clippy passed; repository-wide formatting and test-target lint debt remain outside that gate.
-- The installed Neovim integration completed, navigated and ran tasks. VSIX 0.36.1 passed clean installation and same-profile upgrade with the archive pins in `b7610ffe`.
+- The installed Neovim integration completed, navigated and ran tasks. VSIX 0.36.1 passed clean installation and same-profile upgrade with the original archive pins in `b7610ffe`. The packaging rebuild uses 0.36.101 with remapped release paths.
 - Disposable floe-test passed its Floe test and 18 integration tests. A disposable wavelength-floe copy passed install, upgrade, mixed use and rollback. The originals were not upgraded.
 - Archive and binary checksums, clean mise installs, strict declarations, Node/Bun consumers and rollback passed for Linux x64, Linux ARM64 (QEMU) and Windows x64 (Wine). Emulation does not qualify native hosts. Post-publication downloads remain a separate check.
 - The [upgrade guide](../site/src/content/docs/start.md#upgrade-from-035) and examples built locally. The site, CLI and extension await release approval.
