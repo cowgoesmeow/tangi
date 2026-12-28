@@ -26,3 +26,22 @@ if (message !== 'unreachable') throw Error('missing throw');
 "#);
     assert!(code.contains("throw new Error") && !code.contains("=>"), "{code}");
 }
+
+#[test]
+fn branch_initializers_preserve_evaluation_and_shadowed_writes() {
+    let code = execute(r#"
+export fn choose(flag: boolean, read: () -> number): number {
+    const n = if flag { const first = read()
+ first + read() } else { 2 }
+    let total = 0
+    total = if flag { const total = n + 4
+ total * 2 } else { n }
+    total
+}
+"#, r#"
+let count = 0;
+if (choose(false, () => ++count) !== 2 || count) throw Error('unselected');
+if (choose(true, () => ++count) !== 14 || count !== 2) throw Error('order or scope');
+"#);
+    assert!(code.contains("let n: number;"), "{code}");
+}

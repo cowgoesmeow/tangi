@@ -1,4 +1,4 @@
-use crate::parser::ast::{ExprId, ExprKind, ItemKind, TypedExpr, TypedItem};
+use crate::parser::ast::{ConstBinding, ExprId, ExprKind, ItemKind, TypedExpr, TypedItem};
 use crate::pretty::{self, Document};
 
 use super::generator::TypeScriptGenerator;
@@ -15,7 +15,60 @@ pub(super) enum Destination<'a> {
     Expression,
 }
 
+
+fn needs_statements(expr: &TypedExpr) -> bool {
+    match &expr.kind {
+        ExprKind::Grouped(inner) => needs_statements(inner),
+        ExprKind::Block(items) => match items.as_slice() {
+            [item] => !matches!(&item.kind, ItemKind::Expr(inner) if !needs_statements(inner)),
+            _ => true,
+        },
+        ExprKind::If { branches, otherwise } => {
+            branches.iter().any(|b| needs_statements(&b.body)) || needs_statements(otherwise)
+        }
+        ExprKind::Todo | ExprKind::Unreachable => true,
+        _ => false,
+    }
+}
+
+fn shadows(expr: &TypedExpr, name: &str) -> bool {
+    let mut found = false;
+    crate::walk::walk_expr(expr, &mut |node| {
+        if let ExprKind::Block(items) = &node.kind {
+            found |= items.iter().any(|item| match &item.kind {
+                ItemKind::Const(decl) => match &decl.binding {
+                    ConstBinding::Name(bound) => bound == name,
+                    ConstBinding::Tuple(names) => names.iter().any(|n| n == name),
+                    ConstBinding::Object(fields) => fields.iter().any(|f| f.bound_name() == name),
+                },
+                ItemKind::Function(function) => function.name == name,
+                _ => false,
+            });
+        }
+    });
+    found
+}
+
 impl TypeScriptGenerator<'_> {
+    // Lift at a complete local initializer only. This never moves an argument,
+    // a short-circuit operand or a default across another evaluation. Keep the
+    // original binding outside the branch scope when a local shadows it.
+    fn local_initializer(&mut self, item: &TypedItem) -> Option<Document> {
+        let ItemKind::Const(decl) = &item.kind else { return None };
+        let ConstBinding::Name(name) = &decl.binding else { return None };
+        if decl.exported || !needs_statements(&decl.value) || shadows(&decl.value, name) {
+            return None;
+        }
+        let ty = match &decl.type_ann {
+            Some(ty) => self.emit_type_expr(ty),
+            None => pretty::str(self.callback_input(&decl.value.ty)?),
+        };
+        Some(pretty::concat([
+            pretty::str(format!("let {name}: ")), ty, pretty::str(";"), pretty::line(),
+            self.emit_to(&decl.value, Destination::Assign(name)),
+        ]))
+    }
+
     pub(super) fn emit_to(&mut self, expr: &TypedExpr, dest: Destination<'_>) -> Document {
         use Destination::{Assign, Condition, Discard, Expression, Return};
         match dest {
@@ -23,7 +76,15 @@ impl TypeScriptGenerator<'_> {
             Condition => return pretty::concat([pretty::str("("), self.emit_expr(expr), pretty::str(")")]),
             _ => {}
         }
+        if let Assign(name) = dest && needs_statements(expr) && shadows(expr, name) {
+            let temp = self.fresh_capture_name();
+            return pretty::concat([
+                pretty::str(format!("let {temp};")), pretty::line(), self.emit_to(expr, Assign(&temp)),
+                pretty::line(), pretty::str(format!("{name} = {temp};")),
+            ]);
+        }
         let doc = match &expr.kind {
+            ExprKind::Grouped(inner) if needs_statements(inner) => return self.emit_to(inner, dest),
             ExprKind::Block(items) => Self::function_block(None, self.emit_items_to(items, dest)),
             ExprKind::Todo => pretty::str("throw new Error(\"not implemented\");"),
             ExprKind::Unreachable => pretty::str("throw new Error(\"unreachable\");"),
@@ -56,7 +117,7 @@ impl TypeScriptGenerator<'_> {
                 docs.push(self.emit_to(value, dest));
                 return pretty::concat(docs);
             }
-            docs.push(self.emit_item(item));
+            docs.push(self.local_initializer(item).unwrap_or_else(|| self.emit_item(item)));
         }
         // A unit block still completes the selected branch. A return must not
         // fall through to a later match arm, even if the last item is a write.
