@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { parseBatch, report } from "../dist/readings.js";
 
@@ -32,3 +33,19 @@ test("generic batch preserves record payloads, order, and first-error short circ
   assert.deepEqual(parseBatch([], parse), { ok: false, error: "provide at least one reading" });
   assert.deepEqual(trace, []);
 });
+
+for (const runtime of ["node", "bun"]) {
+  test(`${runtime} CLI accepts positional arguments and reports the first error`, () => {
+    for (const [args, line] of [
+      [["18", "22", "26"], "Readings: 3; mean: 22.0 C; at least 25 C: 1"],
+      [[], "Error: provide at least one reading"],
+      [["broken"], 'Error: invalid number: "broken"'],
+      [["18", "broken", "100"], 'Error: invalid number: "broken"'],
+    ] as const) {
+      const flags = runtime === "node" ? ["--experimental-strip-types"] : [];
+      const run = spawnSync(runtime, [...flags, "main.ts", ...args], { encoding: "utf8" });
+      assert.equal(run.status, 0, run.stderr);
+      assert.equal(run.stdout, line + "\n");
+    }
+  });
+}
