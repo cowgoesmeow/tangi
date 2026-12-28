@@ -996,3 +996,48 @@ fn javascript_watch_replays_renames_deletions_dependencies_config_and_lockfiles(
         assert_eq!(run_javascript(root, "./dist/src/main.js"), "7");
     }
 }
+
+#[test]
+fn explicit_watch_keeps_startup_source_destination_and_mode_until_restart() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for source in ["src", "implicit", "alternate"] {
+        fs::create_dir(root.join(source)).unwrap();
+    }
+    let manifest = root.join("package.json");
+    fs::write(&manifest, r#"{"type":"module","floe":{"source":"implicit","outDir":"ignored","emit":"ts"}}"#).unwrap();
+    let main = root.join("src/main.fl");
+    let dependency = root.join("src/dependency.fl");
+    fs::write(&main, "import { value } from \"./dependency\"\nexport fn run(): number { value() }\n").unwrap();
+    fs::write(&dependency, "export fn value(): number { 1 }\n").unwrap();
+    fs::write(root.join("implicit/main.fl"), "export fn run(): number { \"invalid\" }\n").unwrap();
+    fs::write(root.join("alternate/main.fl"), "export fn run(): number { 100 }\n").unwrap();
+    let watch = Watch::with_args(root, &["watch", "src/main.fl", "--root-dir", ".", "--emit", "js", "--out-dir", "dist"]);
+    assert_eq!(run_javascript(root, "./dist/src/main.js"), "1");
+    assert!(!root.join("ignored").exists());
+    fs::write(&manifest, r#"{"type":"module","floe":{"source":"alternate","outDir":"elsewhere","emit":"ts"}}"#).unwrap();
+    watch.rebuilt();
+    assert!(!root.join("elsewhere").exists());
+    // Dependency discovery remains live even though output/session settings do not.
+    fs::write(&dependency, "export fn value(): number { 9 }\n").unwrap();
+    watch.rebuilt();
+    assert_eq!(run_javascript(root, "./dist/src/main.js"), "9");
+    assert!(!root.join("elsewhere").exists());
+    assert!(!root.join("dist/src/main.ts").exists());
+    assert_javascript_clean(root, "src/main.fl", "dist");
+    drop(watch);
+
+    let restarted = Watch::with_args(root, &["watch"]);
+    let clean = Command::new(env!("CARGO_BIN_EXE_floe")).current_dir(root)
+        .args(["build", "--out-dir", ".implicit-clean"]).output().unwrap();
+    assert!(clean.status.success(), "{}", String::from_utf8_lossy(&clean.stderr));
+    for name in ["alternate/main.ts", "alternate/main.d.fl.ts"] {
+        assert_eq!(emitted_file(&root.join("elsewhere").join(name)),
+            emitted_file(&root.join(".implicit-clean").join(name)), "{name}");
+        assert!(root.join("elsewhere").join(name).is_file());
+    }
+    assert!(!root.join("elsewhere/alternate/main.js").exists());
+    assert_eq!(run_javascript(root, "./dist/src/main.js"), "9");
+    drop(restarted);
+}
