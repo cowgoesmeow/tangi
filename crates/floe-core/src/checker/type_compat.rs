@@ -691,8 +691,7 @@ impl Checker {
             },
 
             Type::Array(a) => match actual {
-                Type::Array(b) => self.types_compatible_inner(a, b, unknown_is_absence)
-                    && (unknown_is_absence || self.types_compatible_inner(b, a, false)),
+                Type::Array(b) => self.types_compatible_inner(a, b, unknown_is_absence),
                 _ => false,
             },
 

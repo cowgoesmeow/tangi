@@ -3,6 +3,40 @@ use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
 #[test]
+fn nullable_record_fields_allow_fresh_array_widening() {
+    let diagnostics = check(
+        "type Data = { samples: Array<number | null>, values: Array<unknown> }
+        type Generic<T> = { samples: Array<number | null>, value: T }
+        type Nested = { rows: Array<Array<number | null>> }
+        const data = Data { samples: [1], values: [1] }
+        const generic = Generic { samples: [1], value: 2 }
+        const nested = Nested { rows: [[1], []] }",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
+fn nullable_record_array_widening_does_not_weaken_inferred_generic_evidence() {
+    for (parameters, first, second) in [
+        ("x: unknown", "[[], [x]]", "[[1]]"),
+        ("x: U", "[[1, x]]", "[[1]]"),
+        ("x: U", "[x, 1]", "[x]"),
+    ] {
+        for fields in [
+            format!("first: {first}, second: {second}"),
+            format!("second: {second}, first: {first}"),
+        ] {
+            let diagnostics = check(&format!(
+                "type Pair<T> = {{ first: T, second: T }}
+                fn bad<U>({parameters}) {{ Pair {{ {fields} }} }}"
+            ));
+            assert!(diagnostics.iter().any(|d| d.severity == Severity::Error),
+                "{parameters}, {fields}: {diagnostics:?}");
+        }
+    }
+}
+
+#[test]
 fn nullable_array_joins_distinguish_constructor_holes_from_unknown() {
     for values in ["Ok(1), Err(\"x\")", "Err(\"x\"), Ok(1)"] {
         let diagnostics = check(&format!(

@@ -2776,8 +2776,8 @@ impl Checker {
                 return Some(self.report_type_expansion_error(span));
             }
             let substitutions: HashMap<_, _> = substitutions
-                .into_iter()
-                .map(|(name, ty)| (name, Self::finish_record_inference(&ty)))
+                .iter()
+                .map(|(name, ty)| (name.clone(), Self::finish_record_inference(ty)))
                 .collect();
             std::borrow::Cow::Owned(
                 fields
@@ -2805,7 +2805,16 @@ impl Checker {
             {
                 self.expr_types.insert(expr.id, Arc::new(expected.clone()));
             }
-            if conflicts[index] || !self.record_types_compatible(expected, &actual) {
+            // Only inferred generic positions must agree in both directions.
+            // Concrete field contracts still permit fresh array widening.
+            let (_, template) = fields.iter()
+                .find(|(name, _)| name == &input.name).expect("known constructor field");
+            let mut consistent_evidence = true;
+            Self::visit_generic_evidence(template, &actual, params, &mut |name, evidence| {
+                consistent_evidence &= self.record_types_compatible(
+                    evidence, &substitutions[name].deep_resolved());
+            });
+            if conflicts[index] || !consistent_evidence || !self.record_types_compatible(expected, &actual) {
                 let origin = if input.expr.is_none() {
                     " from spread"
                 } else {
