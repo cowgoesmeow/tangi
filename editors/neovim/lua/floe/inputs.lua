@@ -4,7 +4,7 @@ local ignored = { node_modules = true, ['.git'] = true, ['.jj'] = true, ['.floe'
 local cancelled = {}
 local function source_file(path)
   local name = vim.fs.basename(path)
-  return name:match('%.fl$') or name:match('%.tsx?$') or name:match('%.jsx?$') or name:match('%.json$')
+  return name:match('%.fl$') or name:match('%.tsx?$') or name:match('%.jsx?$') or name:match('%.jsonc?$')
     or name == 'mise.toml' or name == '.mise.toml' or name == '.tool-versions'
 end
 local function within(root, path) return path == root or path:sub(1, #root + 1) == root .. '/' end
@@ -51,6 +51,7 @@ end
 function M.track(root, done, is_cancelled)
   async(function(await)
     local files, directories, visited, output_cache, outputs = {}, {}, {}, {}, {}
+    local links = {}
     local function stat(path)
       local err, value = await(uv.fs_stat, path)
       if err and not err:match('ENOENT') and not err:match('ENOTDIR') then error(err) end
@@ -127,6 +128,14 @@ function M.track(root, done, is_cancelled)
       local err, canonical = await(uv.fs_realpath, path)
       if err then error(err) end
       if canonical ~= path then files[canonical] = signature(stat(canonical)) end
+      if path:match('%.jsonc$') then
+        local source = read(path) or ''
+        for raw in source:gmatch('"extends"%s*:%s*("[^"]+%.jsonc")') do
+          local ok, base = pcall(vim.json.decode, raw)
+          if ok and base:match('^%.%.?/') then visit(vim.fs.dirname(path) .. '/' .. base) end
+        end
+        return
+      end
       if not (path:match('%.fl$') or path:match('%.tsx?$') or path:match('%.jsx?$')) then return end
       local source = read(path)
       if not source then return end
@@ -140,10 +149,12 @@ function M.track(root, done, is_cancelled)
           local dir = vim.fs.dirname(path)
           while name and dir do
             local link = dir .. '/node_modules/' .. name
+            local target = stat(link)
+            links[link] = target and (target.dev .. ':' .. target.ino) or false
             local link_err, entry = await(uv.fs_lstat, link)
             if link_err and not link_err:match('ENOENT') and not link_err:match('ENOTDIR') then error(link_err) end
             if entry then
-              if entry.type == 'link' then
+              if entry.type == 'link' and target and target.type == 'directory' then
                 local real_err, target = await(uv.fs_realpath, link)
                 if real_err then error(real_err) end
                 walk(target)
@@ -178,6 +189,14 @@ function M.track(root, done, is_cancelled)
       end
     end
     walk(root)
+    local ancestor = root
+    while ancestor do
+      for _, name in ipairs({ 'floe.config.fl', 'floe.jsonc', 'package.json' }) do visit(ancestor .. '/' .. name) end
+      if files[ancestor .. '/package.json'] or files[ancestor .. '/floe.config.fl'] or files[ancestor .. '/floe.jsonc'] then break end
+      local parent = vim.fs.dirname(ancestor)
+      if parent == ancestor then break end
+      ancestor = parent
+    end
     local tracker = {}
     function tracker.has(path) return files[path] ~= nil end
     function tracker.affects(path)
@@ -191,6 +210,10 @@ function M.track(root, done, is_cancelled)
       -- Reuse the collector's async stat/inventory closures with a fresh await.
       async(function(current_await)
         await = current_await
+        for link, before in pairs(links) do
+          local target = stat(link)
+          if (target and (target.dev .. ':' .. target.ino) or false) ~= before then return false end
+        end
         for path, before in pairs(files) do if signature(stat(path)) ~= before then return false end end
         for dir, before in pairs(directories) do if describe(inventory(dir)) ~= before then return false end end
         return true

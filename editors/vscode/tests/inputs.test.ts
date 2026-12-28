@@ -75,3 +75,34 @@ test('standalone projects and nested packages have distinct compiler owners', ()
     expect(ownerRoot(join(dir, 'one/main.fl'))).toBe(join(dir, 'one'));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('broken package links recover and retarget without edits to the old tree', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'floe-links-'));
+  try {
+    const root = join(dir, 'app');
+    mkdirSync(join(root, 'node_modules'), { recursive: true });
+    const link = join(root, 'node_modules/pkg');
+    const main = join(root, 'main.fl');
+    writeFileSync(main, 'export const x = 1');
+    const overlays = new Map([[main, 'import { x } from "pkg"']]);
+    symlinkSync(join(dir, 'one'), link, 'dir');
+    const broken = await collectInputs(root, overlays);
+    expect(await broken.current()).toBe(true);
+    mkdirSync(join(dir, 'one'));
+    writeFileSync(join(dir, 'one/provider.fl'), 'export const x = 2');
+    expect(await broken.current()).toBe(false);
+    const restored = await collectInputs(root, overlays);
+    expect(restored.has(join(dir, 'one/provider.fl'))).toBe(true);
+    rmSync(link);
+    mkdirSync(join(dir, 'two'));
+    symlinkSync(join(dir, 'two'), link, 'dir');
+    expect(await restored.current()).toBe(false);
+    const config = join(root, 'floe.jsonc'), base = join(dir, 'base.jsonc');
+    writeFileSync(config, '{ "extends": "../base.jsonc", }');
+    const configured = await collectInputs(root);
+    expect(configured.affects(config)).toBe(true);
+    expect(configured.affects(base)).toBe(true);
+    writeFileSync(base, '{}');
+    expect(await configured.current()).toBe(false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

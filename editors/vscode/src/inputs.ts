@@ -11,7 +11,7 @@ export function ownerRoot(file: string): string {
   }
 }
 const ignored: Record<string, true> = { node_modules: true, ".git": true, ".jj": true, ".floe": true, target: true, dist: true };
-const sourceFile = (file: string) => /\.(fl|tsx?|jsx?|json)$/.test(file) || /^(mise\.toml|\.mise\.toml|\.tool-versions)$/.test(file.split(/[\\/]/).pop()!);
+const sourceFile = (file: string) => /\.(fl|tsx?|jsx?|jsonc?)$/.test(file) || /^(mise\.toml|\.mise\.toml|\.tool-versions)$/.test(file.split(/[\\/]/).pop()!);
 function within(root: string, file: string) {
   const path = relative(root, file);
   return path === "" || (!isAbsolute(path) && path !== ".." && !path.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`));
@@ -39,7 +39,14 @@ function candidates(base: string) {
 
 // Discover source text once using asynchronous filesystem operations. Publication
 // checks reuse file metadata and directory inventories; they never reread source.
-export async function collectInputs(root: string) {
+export async function collectInputs(root: string, overlays?: ReadonlyMap<string, string>) {
+  const links = new Map<string, string | undefined>();
+  async function destination(link: string) {
+    try { return await realpath(link); }
+    catch (error) {
+      if (!["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+    }
+  }
   const files = new Map<string, string | undefined>();
   const directories = new Map<string, string>();
   const outputs = new Set<string>();
@@ -86,20 +93,32 @@ export async function collectInputs(root: string) {
     if (visited.has(path) || await excluded(path)) return;
     visited.add(path);
     files.set(path, await signature(path));
+    if (!files.get(path)) return;
     const canonical = await realpath(path);
     if (canonical !== path) files.set(canonical, await signature(canonical));
+    if (path.endsWith(".jsonc")) {
+      const config = await readFile(path, "utf8");
+      for (const match of config.matchAll(/"extends"\s*:\s*("\.\.?\/[^"\n]+\.jsonc")/g)) {
+        let base: string;
+        try { base = JSON.parse(match[1]); } catch { continue; }
+        await visit(resolve(dirname(path), base));
+      }
+      return;
+    }
     if (!/\.(fl|tsx?|jsx?)$/.test(path)) return;
-    const source = await readFile(path, "utf8");
+    const source = overlays?.get(path) ?? await readFile(path, "utf8");
     for (const match of source.matchAll(/\b(?:from\s*|import\s*\(?|require\s*\()\s*["']([^"']+)["']/g)) {
       if (!match[1].startsWith(".")) {
         const name = match[1].split("/").slice(0, match[1].startsWith("@") ? 2 : 1).join("/");
         for (let dir = dirname(path); ; dir = dirname(dir)) {
           const link = join(dir, "node_modules", name);
+          const target = await destination(link);
+          links.set(link, target);
           const entry = await lstat(link).catch((error: NodeJS.ErrnoException) => {
             if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
           });
           if (entry) {
-            if (entry.isSymbolicLink()) await walk(await realpath(link));
+            if (entry.isSymbolicLink() && target && (await stat(target)).isDirectory()) await walk(target);
             break;
           }
           if (dirname(dir) === dir) break;
@@ -126,10 +145,16 @@ export async function collectInputs(root: string) {
     }
   }
   await walk(root);
+  for (let dir = root; ; dir = dirname(dir)) {
+    const configs = ["floe.config.fl", "floe.jsonc", "package.json"].map(name => join(dir, name));
+    for (const file of configs) await visit(file);
+    if (configs.some(file => files.get(file)) || dirname(dir) === dir) break;
+  }
   return {
     has: (path: string) => files.has(path),
     affects: (path: string) => files.has(path) || (within(root, path) && sourceFile(path) && !path.split(/[\\/]/).some(part => ignored[part] === true) && ![...outputs].some(output => within(output, path))),
     async current() {
+      for (const [link, before] of links) if (await destination(link) !== before) return false;
       for (const [path, before] of files) if (await signature(path) !== before) return false;
       for (const [dir, before] of directories) {
         try { if (describe(await inventory(dir)) !== before) return false; }
