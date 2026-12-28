@@ -155,6 +155,14 @@ impl Invocation {
             }
         }
     }
+    pub fn intrinsic_receiver<'a>(hir: &Resolution, callee: &'a TypedExpr) -> Option<&'a TypedExpr> {
+        if let ExprKind::Member { object, .. } = &callee.kind
+            && hir.dispatch.get(&callee.id).is_some_and(|d| d.stdlib && d.receiver_argument)
+        {
+            return Some(object);
+        }
+        None
+    }
 
     pub fn lower(hir: &Resolution, stage: &TypedExpr, pipe: Option<&TypedExpr>) -> Self {
         let (callee, args): (_, &[TypedArg]) = match &stage.kind {
@@ -163,6 +171,7 @@ impl Invocation {
         };
         let call = hir.calls.get(&stage.id);
         let target = Self::target(hir, stage, callee);
+        let pipe = pipe.or_else(|| Self::intrinsic_receiver(hir, callee));
         let source = |i: usize| {
             if matches!(value(&args[i]).kind, ExprKind::Placeholder) {
                 if pipe.is_some() {
