@@ -757,6 +757,14 @@ const n = ICONS |> Record.size            // number          → Object.keys(ICO
 const data = Http.get("https://api.example.com/users") |> Promise.await? |> Http.json |> Promise.await?
 const result = Http.post(url, { name: "Alice" }) |> Promise.await?
 const body = Http.get(url) |> Promise.await? |> Http.text |> Promise.await?
+// Http reports transport/serialization/body-decoding failures as Err(Error).
+// A received 404/503 is Ok(Response): inspect response.ok/status yourself.
+// Http.json parses JSON into unknown; use an existing schema library or parse<T>
+// separately. Invalid JSON is Err; valid but incomplete objects still parse.
+// fetch, Response, URL and URLSearchParams belong to the host, not a Floe runtime.
+// For hosts without them, install a host adapter before calling these operations,
+// or import your application's typed transport adapter; no polyfill is bundled.
+// Missing fetch is caught as Err(Error); missing URL is a URL.parse Err(ParseError).
 
 // Set<T> — immutable unique collections
 const tags = Set.fromArray(["urgent", "bug", "frontend"])
@@ -775,6 +783,14 @@ const month = d |> Date.month                 // d.getMonth() + 1 (1-indexed!)
 const day = d |> Date.day                     // d.getDate()
 const ms = d |> Date.millis                   // d.getTime()
 const iso = d |> Date.toIso                   // d.toISOString()
+// Calendar accessors use the host's local time zone; toIso always formats UTC.
+// Include Z or an explicit offset for portable instants. Date.from follows native
+// JavaScript parsing: invalid input gives an invalid Date (millis is NaN), and
+// toIso on that value throws RangeError. It is not a typed parse/validation API.
+// Use a host time-zone adapter/library for named zones and calendar arithmetic.
+// URL pathname/search retain percent encoding. URLSearchParams uses form encoding:
+// spaces serialize as +, literal + as %2B; repeated keys keep insertion order.
+// get returns the first value, getAll returns all; empty string differs from None.
 
 // URL — parse + field access (Result on parse so bad input is `Err`)
 match URL.parse("https://example.com/p?q=1") {
@@ -796,6 +812,9 @@ match RegExp.compile("^[a-z]+", "i") {
     Ok(r) -> {
         const isWord = r |> RegExp.test("Hello")        // true
         const captures = r |> RegExp.exec("Hello")      // Some(["Hello"])
+        // exec returns Option<Array<Option<string>>>: an unmatched optional group
+        // is None, an empty capture is Some(""), and no overall match is None.
+        // Global/sticky test and exec update lastIndex exactly as JavaScript does.
     },
     Err(e) -> Console.error(e.message),
 }

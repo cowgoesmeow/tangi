@@ -57,3 +57,31 @@ equal(shadow({ trim: value => value + '!' }, ['a']), ['a!']);
 "#);
 }
 
+#[test]
+fn regexp_captures_preserve_unmatched_empty_and_global_state() {
+    strict_run(r#"
+export fn direct(re: RegExp, text: string): Option<Array<Option<string>>> { RegExp.exec(re, text) }
+export fn piped(re: RegExp, text: string): Option<Array<Option<string>>> { re |> RegExp.exec(text) }
+export fn inferred(re: RegExp, text: string) { RegExp.exec(re, text) }
+"#, r#"
+const strict: (re: RegExp, text: string) => (string | undefined)[] | undefined = inferred;
+const optionalSlots = inferred(/(a)?b/, 'b');
+if (optionalSlots) {
+    // @ts-expect-error unmatched capture slots are not unconditional strings
+    const invalid: string = optionalSlots[1];
+}
+for (const exec of [direct, piped, strict]) {
+    const unmatched = exec(/(a)?b/, 'b');
+    assert(unmatched !== undefined && unmatched.length === 2);
+    assert(unmatched![0] === 'b' && unmatched![1] === undefined && 1 in unmatched!);
+    const empty = exec(/(a*)b/, 'b');
+    assert(empty !== undefined && empty[1] === '');
+    assert(exec(/(a)?b/, 'x') === undefined);
+    const global = /(a)?b/g;
+    assert(exec(global, 'b ab')![1] === undefined && global.lastIndex === 1);
+    assert(exec(global, 'b ab')![1] === 'a' && global.lastIndex === 4);
+    assert(exec(global, 'b ab') === undefined && global.lastIndex === 0);
+}
+"#);
+}
+

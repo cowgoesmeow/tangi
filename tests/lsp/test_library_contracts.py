@@ -11,3 +11,10 @@ const piped = [" a "] |> Array.map(String.trim)
     for name in ('direct =', 'piped ='):
         text = hover_text(lsp.hover(URI, *at(source, name)))
         assert 'string' in text and 'unknown' not in text, text
+
+
+def test_capture_slots_are_optional(lsp):
+    source = 'fn captures(re: RegExp) { RegExp.exec(re, "b") }\n'
+    assert not open_doc(lsp, URI, source).errors
+    text = hover_text(lsp.hover(URI, *at(source, 'captures(')))
+    assert 'Option<Array<Option<string>>>' in text, text
