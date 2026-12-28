@@ -18,6 +18,16 @@ impl<'a> TypeScriptGenerator<'a> {
         value: &TypedExpr,
         id: crate::parser::ast::ExprId,
     ) -> Document {
+        self.emit_validation(type_arg, value, id, false)
+    }
+
+    pub(super) fn emit_validation(
+        &mut self,
+        type_arg: &TypedTypeExpr,
+        value: &TypedExpr,
+        id: crate::parser::ast::ExprId,
+        tail: bool,
+    ) -> Document {
         let value_doc = self.emit_expr(value);
         let Some(parsed) = self.ctx.resolution.validators.get(&id) else {
             // Analysis still walks rejected modules for diagnostics. E058
@@ -25,27 +35,31 @@ impl<'a> TypeScriptGenerator<'a> {
             return pretty::nil();
         };
         let mut checks = String::new();
-        self.emit_parse_checks(&mut checks, "__v", parsed, "");
+        let binding = if self.reserved_capture_names.contains("__v") { self.fresh_capture_name() } else { "__v".to_owned() };
+        self.emit_parse_checks(&mut checks, &binding, parsed, "");
         let type_doc = self.emit_type_expr(type_arg);
         let type_str = Self::doc_to_string(&type_doc);
 
-        let (open, close) = if expr_contains_await(value) {
-            ("(await (async () => { const __v = ", "; })())")
+        let active = checks.contains("__active.");
+        let (open, close) = if tail {
+            ("{", "; }")
+        } else if expr_contains_await(value) {
+            ("(await (async () => {", "; })())")
         } else {
-            ("(() => { const __v = ", "; })()")
+            ("(() => {", "; })()")
         };
 
         pretty::concat([
-            pretty::str(open),
+            pretty::str(format!("{open} const {binding} = ")),
             value_doc,
-            pretty::str(if checks.contains("__active.") {
-                "; const __active = new WeakSet<object>(); "
+            pretty::str(if active {
+                "; { const __active = new WeakSet<object>(); "
             } else {
                 "; "
             }),
             pretty::str(checks),
             pretty::str(format!(
-                "return {{ {OK_FIELD}: true as const, {VALUE_FIELD}: __v as {type_str} }}{close}"
+                "return {{ {OK_FIELD}: true as const, {VALUE_FIELD}: {binding} as {type_str} }}{}{}", if active { "; }" } else { "" }, close
             )),
         ])
     }

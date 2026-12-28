@@ -277,7 +277,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 self.emit_jsx(element)
             }
 
-            ExprKind::Collect(items) => self.emit_collect_block(items),
+            ExprKind::Collect(items) => self.emit_collect_block(items, false),
             ExprKind::Block(items) => self.emit_block_items(items),
 
             ExprKind::Grouped(inner) => {
@@ -978,8 +978,9 @@ impl<'a> TypeScriptGenerator<'a> {
         reads
     }
 
-    fn emit_collect_block(&mut self, items: &[TypedItem]) -> Document {
-        let has_await = collect_block_is_async(items);
+    pub(super) fn emit_collect_block(&mut self, items: &[TypedItem], tail_return: bool) -> Document {
+        let has_await = !tail_return && collect_block_is_async(items);
+        let errors = if self.reserved_capture_names.contains("$errors") { self.fresh_capture_name() } else { "$errors".to_owned() };
         let skip = self.fresh_capture_name();
         let reader = self.fresh_capture_name();
         let mut uses_reader = false;
@@ -993,7 +994,7 @@ impl<'a> TypeScriptGenerator<'a> {
         let mut readiness = HashMap::new();
         let mut inner = vec![
             pretty::line(),
-            pretty::str("const $errors: Array<any> = [];"),
+            pretty::str(format!("const {errors}: Array<any> = [];")),
         ];
         let mut result = pretty::str("undefined");
         for item in items {
@@ -1020,7 +1021,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 && !crate::lowering::returns::has_unwrap(expr)
             {
                 inner.push(pretty::str(
-                    "if ($errors.length) return { ok: false as const, error: $errors };",
+                    format!("if ({errors}.length) return {{ ok: false as const, error: {errors} }};"),
                 ));
                 inner.push(pretty::line());
             }
@@ -1041,7 +1042,7 @@ impl<'a> TypeScriptGenerator<'a> {
             let (value, temp, ready) = self.emit_collect_value(expr, collected, dependent, &skip);
             inner.push(value);
             inner.push(pretty::str(if fallible {
-                format!("; if (!{temp}.ok) $errors.push({temp}.error);")
+                format!("; if (!{temp}.ok) {errors}.push({temp}.error);")
             } else {
                 ";".to_owned()
             }));
@@ -1071,6 +1072,8 @@ impl<'a> TypeScriptGenerator<'a> {
             inner,
             result,
             has_await,
+            tail_return,
+            &errors,
             uses_reader.then_some((&skip, &reader)),
         )
     }
@@ -1408,11 +1411,13 @@ fn finish_collect_block(
     mut inner: Vec<Document>,
     result: Document,
     has_await: bool,
+    tail_return: bool,
+    errors: &str,
     reader: Option<(&str, &str)>,
 ) -> Document {
     inner.extend([
         pretty::line(),
-        pretty::str("if ($errors.length) return { ok: false as const, error: $errors };"),
+        pretty::str(format!("if ({errors}.length) return {{ ok: false as const, error: {errors} }};")),
         pretty::line(),
         pretty::str("return { ok: true as const, value: "),
         result,
@@ -1435,10 +1440,10 @@ fn finish_collect_block(
         inner
     };
     pretty::concat([
-        pretty::str(if has_await { "(await (async () => {" } else { "(() => {" }),
+        pretty::str(if tail_return { "{" } else if has_await { "(await (async () => {" } else { "(() => {" }),
         pretty::nest(2, inner),
         pretty::line(),
-        pretty::str(if has_await { "})())" } else { "})()" }),
+        pretty::str(if tail_return { "}" } else if has_await { "})())" } else { "})()" }),
     ])
 }
 

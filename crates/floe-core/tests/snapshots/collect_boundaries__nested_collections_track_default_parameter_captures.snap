@@ -3,7 +3,7 @@ source: crates/floe-core/tests/collect_boundaries.rs
 expression: emitted.code
 ---
 export function synchronous(explicit: boolean, next: () => { ok: true; value: string } | { ok: false; error: string }, validate: (_p0: string) => { ok: true; value: number } | { ok: false; error: string }, independent: () => { ok: true; value: number } | { ok: false; error: string }) {
-  return (() => {
+  {
     const $projection0 = Object.assign(new Error("Unavailable collected value"), { active: true }); const $projection1 = <T,>(ready: boolean, value: () => T): T => { if (!ready) throw $projection0; return value(); };
     try {
       const $errors: Array<any> = [];
@@ -50,11 +50,11 @@ export function synchronous(explicit: boolean, next: () => { ok: true; value: st
       if ($errors.length) return { ok: false as const, error: $errors };
       return { ok: true as const, value: $projection10.ok ? $projection10.value : undefined as never };
     } finally { $projection0.active = false; }
-  })();
+  }
 }
 
 export async function asynchronous(explicit: boolean, next: () => Promise<{ ok: true; value: string } | { ok: false; error: string }>, validate: (_p0: string) => Promise<{ ok: true; value: number } | { ok: false; error: string }>, independent: () => Promise<{ ok: true; value: number } | { ok: false; error: string }>) {
-  return (await (async () => {
+  {
     const $projection11 = Object.assign(new Error("Unavailable collected value"), { active: true }); const $projection12 = <T,>(ready: boolean, value: () => T): T => { if (!ready) throw $projection11; return value(); };
     try {
       const $errors: Array<any> = [];
@@ -68,30 +68,30 @@ export async function asynchronous(explicit: boolean, next: () => Promise<{ ok: 
           function $projection16(value: string = $projection12($projection13.ok, () => x)): Promise<{ ok: true; value: number } | { ok: false; error: string }> { return (async () => {
             return (await validate(value));
           })(); }
-          let $projection18 = true; const $projection17 = await (async () => { try { return await (async () => { let $return4;
-          $return4$if: {
+          let $projection18 = true; const $projection17 = await (async () => { try { return await (async () => { let $return9;
+          $return9$if: {
             if (explicit) {
-              let $return0;
+              let $return5;
               {
-                const $return1$result = ((await $projection12(true, () => check)("valid")));
-                if (!$return1$result.ok) return $return1$result;
-                const $return1 = $return1$result.value;
+                const $return6$result = ((await $projection12(true, () => check)("valid")));
+                if (!$return6$result.ok) return $return6$result;
+                const $return6 = $return6$result.value;
                 
-                $return0 = $return1;
+                $return5 = $return6;
               }
-              $return4 = $return0; break $return4$if;
+              $return9 = $return5; break $return9$if;
             }
-            let $return2;
+            let $return7;
             {
-              const $return3$result = ((await $projection12(true, () => check)()));
-              if (!$return3$result.ok) return $return3$result;
-              const $return3 = $return3$result.value;
+              const $return8$result = ((await $projection12(true, () => check)()));
+              if (!$return8$result.ok) return $return8$result;
+              const $return8 = $return8$result.value;
               
-              $return2 = $return3;
+              $return7 = $return8;
             }
-            $return4 = $return2;
+            $return9 = $return7;
           }
-          return { ok: true as const, value: $return4 }; })(); } catch ($error) { if ($error !== $projection14) throw $error; $projection18 = false; return { ok: true as const, value: undefined as never }; } })(); if (!$projection17.ok) $errors.push($projection17.error);
+          return { ok: true as const, value: $return9 }; })(); } catch ($error) { if ($error !== $projection14) throw $error; $projection18 = false; return { ok: true as const, value: undefined as never }; } })(); if (!$projection17.ok) $errors.push($projection17.error);
           if ($errors.length) return { ok: false as const, error: $errors };
           return { ok: true as const, value: $projection17.ok ? $projection17.value : undefined as never };
         } finally { $projection14.active = false; }
@@ -101,11 +101,11 @@ export async function asynchronous(explicit: boolean, next: () => Promise<{ ok: 
       if ($errors.length) return { ok: false as const, error: $errors };
       return { ok: true as const, value: $projection21.ok ? $projection21.value : undefined as never };
     } finally { $projection11.active = false; }
-  })());
+  }
 }
 
 export function unused(next: () => { ok: true; value: string } | { ok: false; error: string }) {
-  return (() => {
+  {
     const $projection22 = Object.assign(new Error("Unavailable collected value"), { active: true }); const $projection23 = <T,>(ready: boolean, value: () => T): T => { if (!ready) throw $projection22; return value(); };
     try {
       const $errors: Array<any> = [];
@@ -119,5 +119,5 @@ export function unused(next: () => { ok: true; value: string } | { ok: false; er
       if ($errors.length) return { ok: false as const, error: $errors };
       return { ok: true as const, value: 1 };
     } finally { $projection22.active = false; }
-  })();
+  }
 }
