@@ -1,0 +1,10 @@
+{
+  "name": "floe-readings",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "floe build src/ --emit js --out-dir dist",
+    "start": "bun main.ts",
+    "test": "bun run build && node --experimental-strip-types --test tests/*.test.ts"
+  }
+}

@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { parseBatch, report } from "../dist/readings.js";
+
+test("temperature report keeps boundaries and rejects invalid batches", () => {
+  for (const [inputs, expected] of [
+    [["18", "22", "26"], "Readings: 3; mean: 22.0 C; at least 25 C: 1"],
+    [["-50", "60"], "Readings: 2; mean: 5.0 C; at least 25 C: 1"],
+    [["0"], "Readings: 1; mean: 0.0 C; at least 25 C: 0"],
+    [[], "Error: provide at least one reading"],
+    [[""], 'Error: invalid number: ""'],
+    [["broken", "90"], 'Error: invalid number: "broken"'],
+    [["Infinity"], 'Error: outside -50..60 C: "Infinity"'],
+  ] as const) assert.equal(report([...inputs]), expected);
+});
+
+test("generic batch preserves record payloads, order, and first-error short circuit", () => {
+  const trace: string[] = [];
+  const parse = (raw: string) => {
+    trace.push(raw);
+    return raw === "bad" ? { ok: false as const, error: "station missing" }
+      : { ok: true as const, value: { station: raw, reading: 0 } };
+  };
+  assert.deepEqual(parseBatch(["Bay", "Hill"], parse), {
+    ok: true, value: [{ station: "Bay", reading: 0 }, { station: "Hill", reading: 0 }],
+  });
+  assert.deepEqual(trace, ["Bay", "Hill"]);
+  trace.length = 0;
+  assert.deepEqual(parseBatch(["Bay", "bad", "Hill"], parse), { ok: false, error: "station missing" });
+  assert.deepEqual(trace, ["Bay", "bad"]);
+  trace.length = 0;
+  assert.deepEqual(parseBatch([], parse), { ok: false, error: "provide at least one reading" });
+  assert.deepEqual(trace, []);
+});
