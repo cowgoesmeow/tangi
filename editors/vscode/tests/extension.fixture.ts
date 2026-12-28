@@ -23,6 +23,7 @@ const pending: ((error: Error | null, stdout: string, stderr: string) => void)[]
 let startGate: { root: string; promise: Promise<void> } | undefined;
 const discoveries: { cwd: string; version: string; useMise: boolean }[] = [];
 const taskExecutables: string[] = [];
+let standaloneVersion = '0.32.0-privfloe.2';
 const status = { tooltip: '', show() {}, hide() {}, dispose() {} };
 const window = {
   activeTextEditor: { document: documents[0] }, createStatusBarItem: () => status,
@@ -42,7 +43,7 @@ const workspace = {
   getConfiguration: (_section: string, scope?: Uri) => ({
     get: <T>(key: string, fallback: T) => {
       if (scope?.fsPath === '/projects/b' && key === 'compiler.version') return '0.32.0-privfloe.2';
-      if (scope?.fsPath === '/another' && key === 'compiler.version') return '0.32.0-privfloe.2';
+      if (scope?.fsPath === '/another' && key === 'compiler.version') return standaloneVersion;
       if (scope?.fsPath === '/projects/b' && key === 'compiler.useMise') return false;
       return fallback;
     },
@@ -238,6 +239,20 @@ assert.equal(standaloneTwo.server.command, '/another/floe');
 assert.equal(standalone.disposed, false, 'opening another standalone project disposed its sibling');
 assert(discoveries.some(options => options.cwd === '/another' && options.version === '0.32.0-privfloe.2'));
 assert(discoveries.some(options => options.cwd === '/other' && options.version === '0.32.0'));
+standaloneVersion = '0.32.0';
+await handlers.get('floe.restartServer')!();
+assert.equal(standaloneTwo.disposed, true, 'rollback retained the previous server');
+assert.equal(standalone.disposed, false, 'rollback disturbed another standalone owner');
+assert.equal(discoveries.at(-1)!.version, standaloneVersion);
+const rollbackTask = handlers.get('floe.check')!();
+await setImmediate();
+assert.equal(discoveries.at(-1)!.version, standaloneVersion, 'task ignored the rolled-back pin');
+assert.equal(taskExecutables.at(-1), clients.at(-1)!.server.command, 'rollback task/server path disagreement');
+pending[6](null, '', '');
+await rollbackTask;
+standaloneVersion = '0.32.0-privfloe.2';
+await handlers.get('floe.restartServer')!();
+assert.equal(discoveries.at(-1)!.version, standaloneVersion, 'upgrade failed to restore the project pin');
 workspace.workspaceFolders = workspace.workspaceFolders.filter(folder => folder !== nested);
 listeners.folders({ removed: [nested], added: [] });
 let stopped = false;
