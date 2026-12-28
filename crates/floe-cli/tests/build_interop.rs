@@ -151,9 +151,18 @@ fn imported_factory_uses_the_producers_payload_type() {
         "export struct Payload { value: number }\nexport enum Event { Received(Payload) }",
     )
     .unwrap();
+    fs::write(root.join("index.fl"), r#"export { Event } from "./events""#).unwrap();
+    fs::write(
+        root.join("config.fl"),
+        r#"import { Event } from "./events"
+fn describe<T>(value: T): string { "event" }
+export struct Config { label: string = describe(Event.Received) }
+export fn label(): string { Config {}.label }"#,
+    )
+    .unwrap();
     fs::write(
         root.join("main.fl"),
-        r#"import { Event } from "./events"
+        r#"import { Event } from "./index"
 export fn makeEvent() {
     const make = Event.Received
     make
@@ -161,10 +170,14 @@ export fn makeEvent() {
     )
     .unwrap();
     compile(root, "events.fl");
+    compile(root, "index.fl");
+    compile(root, "config.fl");
     compile(root, "main.fl");
     let output = run_checked(
         root,
         r#"import { makeEvent } from './main';
+import { label } from './config';
+if (label() !== 'event') throw Error('exported default lost its factory');
 console.log(makeEvent()({ value: 42 }).value.value);
 if (false) {
 // @ts-expect-error a factory cannot lose its payload contract

@@ -52,6 +52,7 @@ export impl Box<T> {
     fn new(value: T): Box<T> { Box { value } }
     fn map<U>(self, f: (T) -> U): Box<U> { Box { value: f(self.value) } }
     async fn get(self): T { self.value }
+    async fn pick(self, flag: boolean = false, value: T): T { if flag { self.value } else { value } }
 }
 export enum Cell<T> { CellValue(T) }
 export fn makeCell() {
@@ -80,6 +81,11 @@ export fn makeCell() {
 import { Box } from './generated/index.js';
 import { makeCell, type Cell } from './generated/index.js';
 const adopted: Promise<number> = Box.get(Box.new(Promise.resolve(42)));
+const chosen: Promise<number> = Box.pick(Box.new(1), undefined, 2);
+if (false) {
+  // @ts-expect-error a later required parameter cannot disappear
+  Box.pick(Box.new(1), true);
+}
 const make = makeCell();
 const numeric: Cell<number> = make(42);
 const text: Cell<string> = make('text');

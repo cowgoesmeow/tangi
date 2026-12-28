@@ -41,39 +41,35 @@ pub(crate) struct Edge {
     pub erased: bool,
 }
 
+pub(crate) fn enum_variants<'a>(
+    resolved: &'a ResolvedImports,
+    name: &str,
+) -> Option<&'a [crate::parser::ast::Variant]> {
+    use crate::parser::ast::TypeDef;
+    let lookup = |name: &str| resolved.type_decls.iter().find(|ty| ty.name == name);
+    let mut decl = lookup(name)?;
+    if let TypeDef::Alias(alias) = &decl.def
+        && crate::record_resolution::is_scoped_alias(&decl.def)
+    {
+        decl = lookup(&alias.base_name()?)?;
+    }
+    match &decl.def {
+        TypeDef::Union(variants) => Some(variants),
+        _ => None,
+    }
+}
+
 pub(crate) fn uses_enum_factory(
     spec: &crate::parser::ast::ImportSpecifier,
     resolved: &ResolvedImports,
     values: &HashSet<String>,
 ) -> bool {
     let binding = spec.alias.as_ref().unwrap_or(&spec.name);
-    let Some(decl) = resolved
-        .type_decls
-        .iter()
-        .find(|decl| decl.name == spec.name)
-    else {
-        return false;
-    };
-    let definition = match &decl.def {
-        crate::parser::ast::TypeDef::Alias(alias)
-            if crate::record_resolution::is_scoped_alias(&decl.def) =>
-        {
-            let Some(name) = alias.base_name() else {
-                return false;
-            };
-            let Some(origin) = resolved.type_decls.iter().find(|ty| ty.name == name) else {
-                return false;
-            };
-            &origin.def
-        }
-        other => other,
-    };
-    let crate::parser::ast::TypeDef::Union(variants) = definition else {
-        return false;
-    };
-    variants
-        .iter()
-        .any(|v| !v.fields.is_empty() && values.contains(&format!("{binding}.{}", v.name)))
+    enum_variants(resolved, &spec.name).is_some_and(|variants| {
+        variants
+            .iter()
+            .any(|v| !v.fields.is_empty() && values.contains(&format!("{binding}.{}", v.name)))
+    })
 }
 
 /// Shared with TypeScript emission: only an entirely type-only declaration is erased.

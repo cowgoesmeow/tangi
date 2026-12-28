@@ -1182,9 +1182,8 @@ fn jsx_element_return_type_imports_the_namespace() {
 /// import would be a duplicate identifier, so the written one wins.
 #[test]
 fn written_jsx_import_wins_over_the_emitted_one() {
-    let code = emit_typed(
-        "import trusted { JSX } from \"react\"\n\nfn Badge(): JSX.Element { <span /> }",
-    );
+    let code =
+        emit_typed("import trusted { JSX } from \"react\"\n\nfn Badge(): JSX.Element { <span /> }");
     assert_eq!(
         code.matches("from \"react\"").count(),
         1,
@@ -1279,8 +1278,7 @@ fn call_in_expression_position_keeps_the_type_argument() {
 
 #[test]
 fn call_inside_a_pipe_keeps_the_type_argument() {
-    let result =
-        emit_typed("fn identity<T>(x: T): T { x }\nconst c = \"x\" |> identity<string>()");
+    let result = emit_typed("fn identity<T>(x: T): T { x }\nconst c = \"x\" |> identity<string>()");
     assert!(
         result.contains("const c = identity<string>(\"x\");"),
         "a piped call must carry the type argument, got: {result}"
@@ -1837,7 +1835,9 @@ export const conditionalSome = Option.unwrapOr(if true { Some(1) } else { Some(2
 export fn wrapped(load: () -> number): number { Option.unwrapOr(Some(load()), 0) }
 "#;
     assert_eq!(
-        run_projection_checked(source, r#"
+        run_projection_checked(
+            source,
+            r#"
 const fallback = { name: "fallback" };
 if (item(undefined, fallback) !== fallback) throw Error("identity");
 const values = [1, 2];
@@ -1849,7 +1849,8 @@ let wrappedCalls = 0;
 if (conditionalSome !== 1 || wrapped(() => { wrappedCalls++; return 3; }) !== 3 ||
     wrappedCalls !== 1) throw Error("non-coalesced expressions");
 console.log("ok");
-"#),
+"#
+        ),
         "ok\n"
     );
 }
@@ -2123,7 +2124,9 @@ const _f = SaveError.Validation
 "#,
     );
     assert!(
-        result.contains(r#"(errors) => ({ __tag: "Validation" as const, errors })"#),
+        result.contains(
+            r#"(arg0: Array<string>): SaveError => ({ __tag: "Validation", errors: arg0 })"#
+        ),
         "got: {result}"
     );
 }
@@ -2180,7 +2183,6 @@ fn tuple_return_type() {
     let result = emit("fn f(a: number): (number, string) { (a, \"x\") }");
     assert!(result.contains("readonly [number, string]"));
 }
-
 
 // ── Pipe: tap ───────────────────────────────────────────────
 
@@ -2453,7 +2455,10 @@ fn handle(s: Status): number {
         result.contains(r#"case "ok""#),
         "expected string check, got: {result}"
     );
-    assert!(result.contains("default: return 0;"), "expected fallback, got: {result}");
+    assert!(
+        result.contains("default: return 0;"),
+        "expected fallback, got: {result}"
+    );
 }
 
 #[test]
@@ -2592,7 +2597,10 @@ fn f(): Result<number, Array<string>> {
         result.contains("$errors"),
         "expected error accumulator, got: {result}"
     );
-    assert!(!result.contains("return (() => {"), "unexpected collect frame: {result}");
+    assert!(
+        !result.contains("return (() => {"),
+        "unexpected collect frame: {result}"
+    );
     assert!(
         result.contains("ok: true as const"),
         "expected ok result, got: {result}"
@@ -3462,7 +3470,7 @@ const u = User { id, name }
 "#,
     );
     assert!(
-        output.contains("const u = { id, name }") ,
+        output.contains("const u = { id, name }"),
         "expected shorthand record fields, got:\n{output}"
     );
 }
@@ -4158,9 +4166,14 @@ export async fn wrap(input: Promise<number>): Result<number, Error> {
     let dir = tempfile::tempdir().unwrap();
     let package = dir.path().join("node_modules/untrusted-pkg");
     std::fs::create_dir_all(&package).unwrap();
-    std::fs::write(package.join("package.json"),
-        r#"{"type":"module","exports":"./index.ts"}"#).unwrap();
-    std::fs::write(package.join("index.ts"), r#"
+    std::fs::write(
+        package.join("package.json"),
+        r#"{"type":"module","exports":"./index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        package.join("index.ts"),
+        r#"
 export let calls = 0;
 export function someFn(value: number): number {
     calls += 1;
@@ -4168,9 +4181,13 @@ export function someFn(value: number): number {
     if (value < 0) throw Error('target failure');
     return value + 1;
 }
-"#).unwrap();
+"#,
+    )
+    .unwrap();
     std::fs::write(dir.path().join("generated.ts"), result).unwrap();
-    std::fs::write(dir.path().join("driver.ts"), r#"
+    std::fs::write(
+        dir.path().join("driver.ts"),
+        r#"
 import assert from 'node:assert/strict';
 import { wrap } from './generated.ts';
 import { calls } from 'untrusted-pkg';
@@ -4181,9 +4198,18 @@ assert.equal(failed.error.message, 'target failure');
 const reason = Error('input failure');
 await assert.rejects(wrap(Promise.reject(reason)), error => error === reason);
 assert.equal(calls, 2);
-"#).unwrap();
-    let run = std::process::Command::new("bun").arg(dir.path().join("driver.ts")).output().unwrap();
-    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+"#,
+    )
+    .unwrap();
+    let run = std::process::Command::new("bun")
+        .arg(dir.path().join("driver.ts"))
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
 }
 
 // ── Codegen reports what it cannot emit (#1493) ────────────────

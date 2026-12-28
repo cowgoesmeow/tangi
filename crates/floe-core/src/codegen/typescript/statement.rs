@@ -287,10 +287,7 @@ impl<'a> TypeScriptGenerator<'a> {
                             .iter()
                             .any(|declaration| declaration.name == spec.name)
                         && !module.const_names.contains(&spec.name)
-                        && !module.type_decls.iter().any(|declaration| {
-                            declaration.name == spec.name
-                                && matches!(declaration.def, TypeDef::Union(_))
-                        })
+                        && crate::resolve::runtime::enum_variants(module, &spec.name).is_none()
                         && !module.for_blocks.iter().any(|block| {
                             block.trait_name.is_none()
                                 && for_block_base_type_name(&block.type_name)
@@ -901,7 +898,10 @@ impl<'a> TypeScriptGenerator<'a> {
                     param_docs.push(pretty::str(", "));
                 }
                 param_docs.push(pretty::str(&param.name));
-                if overload && param.default.is_some() {
+                let defaulted = overload && param.default.is_some();
+                let positional =
+                    defaulted && func.params[i + 1..].iter().any(|p| p.default.is_none());
+                if defaulted && !positional {
                     param_docs.push(pretty::str("?"));
                 }
                 if param.name == "self" {
@@ -909,7 +909,13 @@ impl<'a> TypeScriptGenerator<'a> {
                     param_docs.push(self.emit_type_expr(for_type));
                 } else if let Some(type_ann) = &param.type_ann {
                     param_docs.push(pretty::str(": "));
+                    if positional {
+                        param_docs.push(pretty::str("("));
+                    }
                     param_docs.push(self.emit_type_expr(type_ann));
+                    if positional {
+                        param_docs.push(pretty::str(") | undefined"));
+                    }
                 }
                 if !overload && let Some(default) = &param.default {
                     param_docs.push(pretty::str(" = "));

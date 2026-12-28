@@ -629,6 +629,17 @@ fn collect_value_names_from_item<T>(
     names: &mut HashSet<String>,
 ) {
     match &item.kind {
+        ItemKind::TypeDecl(decl) if decl.exported => {
+            if let crate::parser::ast::TypeDef::Record(entries) = &decl.def {
+                for entry in entries {
+                    if let crate::parser::ast::RecordEntry::Field(field) = entry
+                        && let Some(value) = &field.default
+                    {
+                        collect_value_names_from_expr(value, names);
+                    }
+                }
+            }
+        }
         ItemKind::Const(decl) => collect_value_names_from_expr(&decl.value, names),
         ItemKind::Function(decl) => {
             collect_value_names_from_expr(&decl.body, names);
