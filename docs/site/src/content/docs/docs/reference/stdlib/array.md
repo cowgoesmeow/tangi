@@ -16,6 +16,8 @@ Collection and value-transforming stdlib functions are **data-first**, so `Array
 // [30, 20, 10]
 ```
 
+Pass a stdlib operation directly as a callback when its data-first signature matches: `Array.map(xs, String.trim)` is equivalent to `Array.map(xs, (text) => String.trim(text))`, including in `xs |> Array.map(String.trim)` and `Array.map(_, String.trim)`. Floe emits an adapter rather than accessing a nonexistent native `String.trim` method. Local functions and callback factories retain ordinary value semantics: the factory is evaluated once when the call or partial application is formed, not once per array element.
+
 ## Functions
 
 | Function | Signature | Description |

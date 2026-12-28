@@ -5073,6 +5073,7 @@ impl Checker {
             {
                 let (params, ret) =
                     hydrator::instantiate_signature(&f.params, &f.return_type, &mut self.next_var);
+                self.record_dispatch(expr.id, module, field, expr.span, true, None);
                 Type::Function {
                     required_params: params.len(),
                     params,

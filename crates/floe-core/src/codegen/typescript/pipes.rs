@@ -724,7 +724,7 @@ fn partial_prefix(result: bool, item: bool, predicate: bool) -> &'static str {
     }
 }
 
-fn intrinsic_parameter(ty: &Type) -> String {
+pub(super) fn intrinsic_parameter(ty: &Type) -> String {
     match ty {
         Type::String => "string".into(),
         Type::Number => "number".into(),

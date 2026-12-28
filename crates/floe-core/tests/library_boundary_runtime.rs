@@ -1,0 +1,59 @@
+//! Strict consumer and runtime regressions for JavaScript library boundaries.
+use floe_core::{checker::{self, Checker}, codegen::Codegen, diagnostic::Severity, parser::Parser};
+use std::process::Command;
+
+fn emit(source: &str) -> String {
+    let program = Parser::new(source).parse_program().expect("parse");
+    let (diagnostics, types, invalid, shadowed) = Checker::new().check_full(&program);
+    assert!(diagnostics.iter().all(|d| d.severity != Severity::Error), "{diagnostics:?}");
+    let typed = checker::lower_to_typed(program, &types, &invalid, &shadowed, &Default::default());
+    let result = Codegen::new().preview_lowering(&typed);
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    result.code
+}
+
+fn strict_run(source: &str, driver: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("boundary.ts");
+    let code = emit(source);
+    std::fs::write(&file, format!("{code}\nfunction assert(value: boolean): void {{ if (!value) throw Error('assertion failed'); }}\nfunction equal(a: unknown, b: unknown): void {{ assert(JSON.stringify(a) === JSON.stringify(b)); }}\n{driver}")).unwrap();
+    let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules/typescript/bin/tsc");
+    let checked = Command::new("bun").arg(tsc).args(["--strict", "--declaration", "--skipLibCheck", "--target", "ES2023", "--module", "commonjs", "--outDir"]).arg(dir.path().join("js")).arg(&file).output().expect("TypeScript required");
+    assert!(checked.status.success(), "{}{}", String::from_utf8_lossy(&checked.stdout), String::from_utf8_lossy(&checked.stderr));
+    let executed = Command::new("node").arg(dir.path().join("js/boundary.js")).output().expect("Node required");
+    assert!(executed.status.success(), "{}", String::from_utf8_lossy(&executed.stderr));
+}
+
+#[test]
+fn stdlib_callback_values_match_lambda_local_and_factory() {
+    strict_run(r#"
+fn trim(value: string): string { String.trim(value) }
+export fn direct(xs: Array<string>): Array<string> { Array.map(xs, String.trim) }
+export fn piped(xs: Array<string>): Array<string> { xs |> Array.map(String.trim) }
+export fn partial(xs: Array<string>): Array<string> {
+    const apply = Array.map(_, String.trim)
+    apply(xs)
+}
+export fn lambda(xs: Array<string>): Array<string> { Array.map(xs, (value) => String.trim(value)) }
+export fn local(xs: Array<string>): Array<string> { Array.map(xs, trim) }
+export fn factory(xs: Array<string>, make: () -> ((string) -> string)): Array<string> { Array.map(xs, make()) }
+export fn factoryPipe(xs: Array<string>, make: () -> ((string) -> string)): Array<string> { xs |> Array.map(make()) }
+export fn factoryPartial(xs: Array<string>, make: () -> ((string) -> string)): Array<string> {
+    const apply = Array.map(_, make())
+    const _empty = apply([])
+    apply(xs)
+}
+export fn shadow(String: { trim: (string) -> string }, xs: Array<string>): Array<string> { Array.map(xs, String.trim) }
+"#, r#"
+for (const map of [direct, piped, partial, lambda, local]) equal(map([' a ', '', ' b']), ['a', '', 'b']);
+for (const map of [factory, factoryPipe, factoryPartial]) {
+    let factories = 0, calls = 0;
+    equal(map([' a ', 'b '], () => { factories++; return value => { calls++; return value.trim(); }; }), ['a', 'b']);
+    assert(factories === 1 && calls === 2);
+    map([], () => { factories++; return value => { calls++; return value; }; });
+    assert(factories === 2 && calls === 2);
+}
+equal(shadow({ trim: value => value + '!' }, ['a']), ['a!']);
+"#);
+}
+

@@ -74,6 +74,24 @@ impl<'a> TypeScriptGenerator<'a> {
     #[allow(clippy::too_many_lines)]
     #[allow(clippy::cognitive_complexity)]
     fn emit_expr_at(&mut self, expr: &TypedExpr, jsx_root: bool) -> Document {
+        // A checked stdlib callback is an unbound, data-first adapter, not
+        // a property on the native JavaScript constructor.
+        if matches!(expr.kind, ExprKind::Member { .. })
+            && let crate::checker::Type::Function { params, .. } = expr.ty.as_ref()
+            && let Some(dispatch) = self.ctx.resolution.dispatch.get(&expr.id)
+            && dispatch.stdlib
+            && let Some(function) = self.ctx.stdlib.lookup(&dispatch.receiver, &dispatch.method)
+        {
+            let template = function.codegen;
+            let names: Vec<_> = (0..params.len()).map(|i| format!("$floeArg{i}")).collect();
+            let declarations: Vec<_> = params.iter().zip(&names).map(|(ty, name)| {
+                let ty = self.callback_input(ty)
+                    .unwrap_or_else(|| super::pipes::intrinsic_parameter(&ty.deep_resolved()));
+                format!("{name}: {ty}")
+            }).collect();
+            let body = self.apply_stdlib_template(template, &names);
+            return pretty::str(format!("(({}) => ({body}))", declarations.join(", ")));
+        }
         if matches!(expr.kind, ExprKind::Arrow { .. }) && !self.collect_reads.is_empty() {
             // Validate captures while creating a closure, inside the item's
             // recovery boundary. A returned/callback closure must never throw
