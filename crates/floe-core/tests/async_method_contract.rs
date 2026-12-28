@@ -41,6 +41,8 @@ export impl Box<T> {
     async fn identity(value: T): T { value }
     async fn inferred(self) { self.value }
     async fn inferredIdentity(value: T) { value }
+    async fn mapped<U>(self, f: (T) -> U) { f(self.value) }
+    async fn concrete(self) { 42 }
 }
 "#;
     fs::write(tmp.path().join("api.fl"), api).unwrap();
@@ -63,11 +65,22 @@ export fn associated(value: Promise<number>): Promise<number> {{ Box.identity(va
 export fn nested(box: Box<Promise<Promise<number>>>): Promise<number> {{ box.get() }}
 export fn inferred(box: Box<Promise<number>>): Promise<number> {{ box.inferred() }}
 export fn inferredAssociated(value: Promise<number>): Promise<number> {{ Box.inferredIdentity(value) }}
+export fn mapped(box: Box<number>): Promise<string> {{ box.mapped((n) => "mapped") }}
+export fn concrete(box: Box<string>): Promise<number> {{ box.concrete() }}
 "#
         );
         let result = compiler.compile_file(&tmp.path().join(format!("{name}.fl")), source);
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
         fs::write(tmp.path().join(format!("{name}.ts")), result.code).unwrap();
+        let invalid = format!(
+            "{prelude}\nexport fn wrong(box: Box<Promise<number>>): Promise<string> {{ box.inferred() }}"
+        );
+        let invalid =
+            compiler.compile_file(&tmp.path().join(format!("{name}_invalid.fl")), invalid);
+        assert!(
+            invalid.has_errors(),
+            "{name}: inferred method result lost its payload type"
+        );
     }
     fs::write(
         tmp.path().join("driver.ts"),
@@ -82,9 +95,11 @@ for (const api of [local, imported]) {
         await api.nested({ value: Promise.resolve(Promise.resolve(42)) }),
         await api.inferred({ value: Promise.resolve(42) }),
         await api.inferredAssociated(Promise.resolve(42)),
+        await api.concrete({ value: "ignored" }),
     ]) {
         if (value !== 42) throw Error("generic async promise adoption");
     }
+    if (await api.mapped({ value: 42 }) !== "mapped") throw Error("inferred method generic result");
 }
 "#,
     )

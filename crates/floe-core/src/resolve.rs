@@ -1450,11 +1450,20 @@ fn resolve_from_source<'a>(
 
     // Capture producer evidence before merging consumes dependency bindings.
     // Cache within this graph only: editor overlays/config changes start a new graph.
-    let needs_literal_evidence = program.items.iter().any(|item| {
-        matches!(&item.kind, ItemKind::Function(decl)
-            if decl.exported && ((decl.return_type.is_none()
-                && (decl.async_fn || crate::checker::body_has_promise_await(&decl.body) || may_return_literal(&decl.body, false)))
-                || decl.params.iter().any(|param| param.type_ann.is_none())))
+    let needs_literal_evidence = program.items.iter().any(|item| match &item.kind {
+        ItemKind::Function(decl) => {
+            decl.exported
+                && ((decl.return_type.is_none()
+                    && (decl.async_fn
+                        || crate::checker::body_has_promise_await(&decl.body)
+                        || may_return_literal(&decl.body, false)))
+                    || decl.params.iter().any(|param| param.type_ann.is_none()))
+        }
+        ItemKind::ForBlock(block) => block
+            .functions
+            .iter()
+            .any(|decl| block.exports(decl) && decl.return_type.is_none()),
+        _ => false,
     });
     if needs_literal_evidence && !graph.literal_evidence.contains_key(resolved_path) {
         let types = crate::checker::Checker::with_imports(transitive.clone())
@@ -1463,10 +1472,12 @@ fn resolve_from_source<'a>(
         let signatures = program
             .items
             .iter()
-            .filter_map(|item| {
-                let ItemKind::Function(decl) = &item.kind else {
-                    return None;
-                };
+            .flat_map(|item| match &item.kind {
+                ItemKind::Function(decl) => std::slice::from_ref(decl),
+                ItemKind::ForBlock(block) => block.functions.as_slice(),
+                _ => &[],
+            })
+            .filter_map(|decl| {
                 let resolution = types.resolution();
                 if !decl.exported
                     || !(decl.params.iter().any(|param| param.type_ann.is_none())
@@ -1619,6 +1630,15 @@ fn resolve_from_source<'a>(
                 }
             }
             exported_block.functions.retain(|f| block.exports(f));
+            if let Some(signatures) = graph.inferred_signatures.get(resolved_path) {
+                for function in &mut exported_block.functions {
+                    if let Some(signature) = signatures.get(&function.body.id) {
+                        function.type_params = signature.type_params.clone();
+                        function.params = signature.params.clone();
+                        function.return_type = signature.return_type.clone();
+                    }
+                }
+            }
             if !exported_block.functions.is_empty() {
                 exported_block.origin = Some(resolved_path.to_owned());
                 exported_for_blocks.push(exported_block);

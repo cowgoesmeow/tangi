@@ -196,6 +196,35 @@ impl Checker {
         }
     }
 
+    /// Methods require annotated inputs; only their inferred result needs
+    /// projection, with owner and method parameters kept in their lexical scope.
+    pub(super) fn record_inferred_method_return(
+        &mut self,
+        decl: &FunctionDecl,
+        return_type: &Type,
+    ) {
+        if decl.return_type.is_some() {
+            return;
+        }
+        let bound_names = self
+            .active_type_params
+            .iter()
+            .filter_map(|(name, ty)| ty.var_id().map(|id| (id, name.clone())))
+            .collect();
+        let async_adoption = (decl.async_fn || super::body_has_promise_await(&decl.body))
+            && super::type_var::any_nested(
+                return_type,
+                &|ty| matches!(ty, Type::Applied { name, .. } if name == crate::type_layout::TYPE_AWAITED),
+            );
+        self.record_inferred_return(
+            decl,
+            return_type,
+            &HashMap::new(),
+            &bound_names,
+            async_adoption,
+        );
+    }
+
     fn record_inferred_return(
         &mut self,
         decl: &FunctionDecl,
@@ -269,11 +298,7 @@ impl Checker {
     }
 }
 
-fn annotation(
-    ty: &Type,
-    span: Span,
-    generic: &mut impl FnMut(u64) -> String,
-) -> Option<TypeExpr> {
+fn annotation(ty: &Type, span: Span, generic: &mut impl FnMut(u64) -> String) -> Option<TypeExpr> {
     let mut named = |name: &str, args: &[&Type]| -> Option<TypeExprKind> {
         Some(TypeExprKind::Named {
             name: name.into(),
@@ -324,7 +349,10 @@ fn annotation(
         Type::Union { .. } if ty.is_result() => {
             named("Result", &[ty.result_ok()?, ty.result_err()?])?
         }
-        Type::TsUnion(items) => named(crate::type_layout::TYPE_ONE_OF, &items.iter().collect::<Vec<_>>())?,
+        Type::TsUnion(items) => named(
+            crate::type_layout::TYPE_ONE_OF,
+            &items.iter().collect::<Vec<_>>(),
+        )?,
         Type::Tuple(items) => TypeExprKind::Tuple(
             items
                 .iter()

@@ -211,6 +211,7 @@ impl Checker {
             } = &method.signature
             {
                 self.check_method_body(func, params, return_type);
+                self.record_inferred_method_return(func, return_type);
             }
             for param in &func.type_params {
                 self.active_type_params.remove(&param.name);
