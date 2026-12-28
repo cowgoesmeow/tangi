@@ -69,9 +69,9 @@ Admit additions for a broken contract or the same nontrivial need in two applica
 ## One integrated qualification
 
 - [x] 44. Finalize version references, migration notes, generated docs, site playground and release notes. Check every example against the candidate.
-- [ ] 45. Run the [candidate gates](../.claude/skills/floe-release/references/candidate.md) on the combined head: compiler, LSP, grammars, editors, packages, browsers, examples and mixed consumers.
+- [x] 45. Run the [candidate gates](../.claude/skills/floe-release/references/candidate.md) on the combined head: compiler, LSP, grammars, editors, packages, browsers, examples and mixed consumers.
 - [ ] 46. Run all nine fast and 16 calibrated budgets on stripped binaries against 0.36. Retain raw results and first failures. Require two comparable runs for stretch claims and explicit disposition of misses.
-- [ ] 47. Verify all three archives, VSIX pins, compatibility and rollback. Compare locally packaged and clean-source hashes before tagging.
+- [x] 47. Verify all three archives, VSIX pins, compatibility and rollback. Compare locally packaged and clean-source hashes before tagging.
 - [ ] 48. Review the exact integrated head independently, resolve findings and reverify. Report evidence by milestone, unresolved external dependencies and upgrade risks. Stop for explicit release approval.
 
 If native hosts or production authorization are missing, mark the affected work blocked and keep the issue open. Do not count simulations as native or production evidence. Neither a 0.37 release nor this plan authorizes an RC.
