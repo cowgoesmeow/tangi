@@ -157,6 +157,23 @@ impl TypeContext {
         ctx.register_program_items(program, resolved_imports);
 
         ctx.register_record_default_helpers(program);
+        // Exported thunks can inherit a factory reference through a spread.
+        for item in &program.items {
+            if let ItemKind::Import(decl) = &item.kind
+                && let Some(resolved) = resolved_imports.get(&decl.source)
+            {
+                for spec in &decl.specifiers {
+                    if crate::resolve::runtime::uses_enum_factory(
+                        spec,
+                        resolved,
+                        &ctx.value_used_names,
+                    ) {
+                        ctx.imported_factories
+                            .insert(spec.alias.as_ref().unwrap_or(&spec.name).clone());
+                    }
+                }
+            }
+        }
         ctx
     }
 
@@ -182,14 +199,6 @@ impl TypeContext {
                 ItemKind::Import(decl) => {
                     if let Some(resolved) = resolved_imports.get(&decl.source) {
                         for spec in &decl.specifiers {
-                            if crate::resolve::runtime::uses_enum_factory(
-                                spec,
-                                resolved,
-                                &self.value_used_names,
-                            ) {
-                                self.imported_factories
-                                    .insert(spec.alias.as_ref().unwrap_or(&spec.name).clone());
-                            }
                             if let Some(declaration) =
                                 resolved.record_bindings.get(&spec.name).or_else(|| {
                                     resolved.type_decls.iter().rev().find(|declaration| {

@@ -471,7 +471,7 @@ fn collect_value_names_from_if<T>(
     collect_value_names_from_expr(otherwise, names);
 }
 
-fn collect_value_names_from_expr<T>(
+pub(crate) fn collect_value_names_from_expr<T>(
     expr: &crate::parser::ast::Expr<T>,
     names: &mut HashSet<String>,
 ) {

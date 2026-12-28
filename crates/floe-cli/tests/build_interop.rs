@@ -148,7 +148,7 @@ fn imported_factory_uses_the_producers_payload_type() {
     let root = dir.path();
     fs::write(
         root.join("events.fl"),
-        "export struct Payload { value: number }\nexport enum Event { Received(Payload) }",
+        "export struct Payload { value: number }\nexport enum Event { Received(Payload) }\nexport impl Event { fn label(self): string { \"received\" } }",
     )
     .unwrap();
     fs::write(root.join("index.fl"), r#"export { Event } from "./events""#).unwrap();
@@ -156,13 +156,16 @@ fn imported_factory_uses_the_producers_payload_type() {
         root.join("config.fl"),
         r#"import { Event } from "./events"
 fn describe<T>(value: T): string { "event" }
-export struct Config { label: string = describe(Event.Received) }
-export fn label(): string { Config {}.label }"#,
+struct Base { label: string = describe(Event.Received) }
+export struct Config { ...Base }"#,
     )
     .unwrap();
     fs::write(
         root.join("main.fl"),
         r#"import { Event } from "./index"
+import { Config } from "./config"
+export fn label(): string { Config {}.label }
+export fn eventLabel(event: Event): string { event.label() }
 export fn makeEvent() {
     const make = Event.Received
     make
@@ -175,8 +178,9 @@ export fn makeEvent() {
     compile(root, "main.fl");
     let output = run_checked(
         root,
-        r#"import { makeEvent } from './main';
-import { label } from './config';
+        r#"import { makeEvent, eventLabel } from './main';
+if (eventLabel(makeEvent()({ value: 42 })) !== 'received') throw Error('lost enum method');
+import { label } from './main';
 if (label() !== 'event') throw Error('exported default lost its factory');
 console.log(makeEvent()({ value: 42 }).value.value);
 if (false) {
