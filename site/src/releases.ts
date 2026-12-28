@@ -1,5 +1,11 @@
 export const releases = [
   {
+    tag: "v0.37.0-privfloe.1",
+    date: "2026-12-28",
+    name: "Library contracts and editor feedback",
+    text: "Use standard library callbacks directly. Distinguish missing regex captures and JSON output from empty strings. Recheck strict callers when upgrading from 0.36.",
+  },
+  {
     tag: "v0.36.0-privfloe.2",
     date: "2026-12-28",
     name: "Data models and package boundaries",
