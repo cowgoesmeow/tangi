@@ -84,8 +84,8 @@ fn floe(root: &Path, source: &str, accepted: bool) {
                         Some("TS2345" | "TS2741" | "E001" | "E008")
                     )
                     && d.span.start < d.span.end
-                    && (d.span.start as usize) < end
-                    && (d.span.end as usize) > start
+                    && (d.span.start as usize) >= start
+                    && (d.span.end as usize) <= end
             }),
             "{:?}",
             output.diagnostics
