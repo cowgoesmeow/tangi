@@ -308,7 +308,11 @@ impl Checker {
                     if base_type_name == for_spec.type_name {
                         matched = true;
                         // A named type import already activated these methods.
-                        if !decl.specifiers.iter().any(|spec| spec.name == base_type_name) {
+                        if !decl
+                            .specifiers
+                            .iter()
+                            .any(|spec| spec.name == base_type_name)
+                        {
                             self.check_for_block_imported_with_source(block, &decl.source);
                         }
                         for func in &block.functions {
