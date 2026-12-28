@@ -69,6 +69,15 @@ impl TypeScriptGenerator<'_> {
         ]))
     }
 
+    fn emit_branch(&mut self, body: &TypedExpr, dest: Destination<'_>) -> Document {
+        let branch = self.emit_to(body, dest);
+        if matches!(body.kind, ExprKind::Block(_)) {
+            branch
+        } else {
+            Self::function_block(None, pretty::concat([pretty::line(), branch]))
+        }
+    }
+
     pub(super) fn emit_to(&mut self, expr: &TypedExpr, dest: Destination<'_>) -> Document {
         use Destination::{Assign, Condition, Discard, Expression, Return};
         match dest {
@@ -84,12 +93,28 @@ impl TypeScriptGenerator<'_> {
             ]);
         }
         let doc = match &expr.kind {
+            ExprKind::If { branches, otherwise }
+                if matches!(dest, Discard) || needs_statements(expr) => {
+                let mut docs = Vec::new();
+                for branch in branches {
+                    docs.extend([
+                        pretty::str("if "), self.emit_to(&branch.condition, Condition), pretty::str(" "),
+                        self.emit_branch(&branch.body, dest), pretty::str(" else "),
+                    ]);
+                }
+                docs.push(self.emit_branch(otherwise, dest));
+                pretty::concat(docs)
+            }
+            ExprKind::Match { subject, arms } if matches!(dest, Return)
+                && !matches!(arms.as_slice(), [arm] if arm.pattern.span.is_empty()) => {
+                self.emit_return_match(subject, arms)
+            }
             ExprKind::Grouped(inner) if needs_statements(inner) => return self.emit_to(inner, dest),
             ExprKind::Block(items) => Self::function_block(None, self.emit_items_to(items, dest)),
             ExprKind::Todo => pretty::str("throw new Error(\"not implemented\");"),
             ExprKind::Unreachable => pretty::str("throw new Error(\"unreachable\");"),
             _ => {
-                let value = self.emit_expr(expr);
+                let value = self.emit_to(expr, Expression);
                 return match dest {
                     Return => pretty::concat([pretty::str("return "), value, pretty::str(";")]),
                     Assign(name) => pretty::concat([pretty::str(format!("{name} = ")), value, pretty::str(";")]),

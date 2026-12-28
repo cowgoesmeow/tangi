@@ -18,6 +18,23 @@ fn execute(source: &str, driver: &str) -> String {
 }
 
 #[test]
+fn checkout_uses_direct_returns_and_an_inline_shipping_expression() {
+    let code = execute(r#"
+export fn checkout(unitCents: number, quantity: number): string {
+    if quantity <= 0 { "Cannot checkout: Quantity must be positive" } else {
+        let subtotal = unitCents * quantity
+        let shipping = if subtotal >= 2000 { 0 } else { 300 }
+        `Total cents: ${subtotal + shipping}`
+    }
+}
+"#, r#"
+if (checkout(100, 0) !== 'Cannot checkout: Quantity must be positive' ||
+    checkout(1999, 1) !== 'Total cents: 2299' || checkout(1000, 2) !== 'Total cents: 2000') throw Error('checkout');
+"#);
+    assert!(code.contains("if (") && code.contains(" ? ") && !code.contains("=>"), "{code}");
+}
+
+#[test]
 fn terminal_throws_do_not_create_a_function_frame() {
     let code = execute("export fn fail(): number { unreachable }", r#"
 let message;
