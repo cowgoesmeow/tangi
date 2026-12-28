@@ -39,6 +39,9 @@ pub fn tsc(root: &Path, entry: &str, declarations: bool) {
     ]);
     if declarations {
         command.arg("--declaration");
+    } else {
+        // NodeNext needs an explicit project root for package self-references.
+        command.args(["--rootDir", "."]);
     }
     ok(command.arg(entry).output().unwrap());
 }

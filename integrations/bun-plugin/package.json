@@ -1,6 +1,6 @@
 {
   "name": "@floeorg/bun-plugin",
-  "version": "0.33.0-privfloe.1",
+  "version": "0.34.0-privfloe.1",
   "description": "Native Bun runtime and bundler plugin for Floe",
   "type": "module",
   "main": "dist/index.js",

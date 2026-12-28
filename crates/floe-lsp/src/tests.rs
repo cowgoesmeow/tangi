@@ -1357,6 +1357,42 @@ fn enrich(
     )
 }
 
+#[test]
+fn imported_private_record_intersection_reports_missing_member_at_argument() {
+    let dir = tempfile::tempdir().unwrap();
+    install_package(
+        dir.path(),
+        "intersection-sdk",
+        r#"{"name":"intersection-sdk","types":"index.d.ts"}"#,
+        &[(
+            "index.d.ts",
+            "type Label = { label: string };\n\
+             type Count = { count: number };\n\
+             export type Combined = Label & Count;\n\
+             export declare function combined(value: Combined): Combined;\n",
+        )],
+    );
+    let valid = "import trusted { combined } from \"intersection-sdk\"\n\
+                 combined({ label: \"packed\", count: 42 })\n";
+    let (diagnostics, _) = enrich(valid, dir.path());
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let argument = "{ label: \"missing count\" }";
+    let source = format!(
+        "import trusted {{ combined }} from \"intersection-sdk\"\ncombined({argument})\n"
+    );
+    let (diagnostics, _) = enrich(&source, dir.path());
+    let start = source.find(argument).unwrap();
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.code.as_deref() == Some("E001")
+                && diagnostic.message.contains("count")
+                && diagnostic.span.start == start
+                && diagnostic.span.end == start + argument.len()
+        }),
+        "{diagnostics:?}"
+    );
+}
+
 /// Issue #1433: `exports` names a `.js` file and declares no `types`
 /// condition, so the language server used to report E013.
 #[test]

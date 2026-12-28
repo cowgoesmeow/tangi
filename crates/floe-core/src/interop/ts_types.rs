@@ -52,6 +52,12 @@ pub enum TsType {
     Unknown,
     /// Named type reference: `Element`, `HTMLDivElement`
     Named(String),
+    /// Check the fields of a closed intersection, but pass the SDK value
+    /// through unchanged. Its members may refer to private declarations.
+    NamedIntersection {
+        name: String,
+        fields: Vec<ObjectField>,
+    },
     /// Generic type: `Promise<T>`, `Array<T>`
     Generic { name: String, args: Vec<TsType> },
     /// Standard-library mutable Map, identified by its native checker symbol.
@@ -103,7 +109,7 @@ pub fn ts_type_to_string(ty: &TsType) -> String {
         TsType::Undefined => "undefined".to_string(),
         TsType::Any => "any".to_string(),
         TsType::Unknown => "unknown".to_string(),
-        TsType::Named(n) => n.clone(),
+        TsType::Named(n) | TsType::NamedIntersection { name: n, .. } => n.clone(),
         TsType::Generic { name, args } => {
             let args_str: Vec<String> = args.iter().map(ts_type_to_string).collect();
             format!("{}<{}>", name, args_str.join(", "))

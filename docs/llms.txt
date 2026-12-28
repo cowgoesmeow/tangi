@@ -822,6 +822,8 @@ Rule of thumb:
 
 With `bun add zod`, use `import trusted { z } from "zod"` and `const schema = z.object({ label: z.string().min(2) })`. The checker and LSP infer `schema.parse({ label: "Ada" }).label` as `string`. Trusted `parse` throws on invalid input. For nonthrowing validation use `schema.safeParse(input).success`.
 
+TS imports: omit optional trailing arguments or pass `Some(value)` for an `Option` parameter. Supply rest arguments separately. Pass all required keys of both records in a closed structural intersection. For `{ [key: string]: V }` without other members (including readonly indexes) use `Record.get(dict, key)` → `Option<V>`. Keep mixed and numeric index lookups in TS. Infer readonly array/tuple returns; copy before mutation. Keep branded constructors, grouped `(A | B) & Flags` factories and foreign `.kind` narrowing in typed TS adapters; forward the result without a cast. Check emitted declarations independently under `strict`, `exactOptionalPropertyTypes` and `noUncheckedIndexedAccess`.
+
 ## Exports
 
 ```floe

@@ -66,8 +66,33 @@ try {
   run("api", "snapshot", "--entry", ".=polynomials.fl", "-o", "polynomials-after.json");
   run("api", "check", "polynomials-after.json", "--entry", ".=published.ts");
   run("build", "polynomials.fl", "--emit", "js", "--out-dir", "polynomial-output");
-  write("polynomial-consumer.ts", 'import {smoothStep01,smootherStep01,expStep} from "./polynomial-output/polynomials.js"; export const curves: number[] = [smoothStep01(0.5),smootherStep01(0.5),expStep(8,4,0.5)];');
-  tsc("polynomial-consumer.ts", "--noEmit");
+  // Only the installed package changes. Fresh processes cannot reuse a module
+  // cache, and each replacement removes every file from the previous build.
+  tsc("polynomials.ts", "--declaration", "--outDir", "polynomial-original");
+  write("polynomial-consumer.ts", `import { smoothStep01, smootherStep01, expStep } from "curves";
+const values: number[] = [smoothStep01(0.5), smootherStep01(0.5), expStep(8, 4, 0.5)];
+if (false) {
+  // @ts-expect-error exported inputs must stay numeric
+  smoothStep01("0.5");
+  // @ts-expect-error a widened any return would hide this error
+  const text: string = expStep(8, 4, 0.5);
+}
+console.log(JSON.stringify(values));`);
+  const installed = join(root, "node_modules/curves");
+  for (const build of ["polynomial-original", "polynomial-output", "polynomial-original"]) {
+    rmSync(installed, { recursive: true, force: true });
+    cpSync(join(root, build), installed, { recursive: true });
+    write("node_modules/curves/package.json", JSON.stringify({
+      name: "curves", type: "module",
+      exports: { ".": { types: "./polynomials.d.ts", import: "./polynomials.js" } },
+    }));
+    run("api", "check", "polynomials-before.json", "--entry", ".=node_modules/curves/polynomials.d.ts");
+    tsc("polynomial-consumer.ts", "--noUncheckedIndexedAccess");
+    for (const runtime of ["node", "bun"]) {
+      const output = execFileSync(runtime, ["polynomial-consumer.js"], { cwd: root, encoding: "utf8" });
+      assert.deepEqual(JSON.parse(output), [0.5, 0.5, 1 - Math.exp(-0.5)], `${runtime}: ${build}`);
+    }
+  }
   write("polynomial-parity.mjs", 'import assert from "node:assert/strict"; import * as original from "@thi.ng/math/step"; import * as migrated from "./polynomial-output/polynomials.js"; const values = [-Infinity,-2,-1,-0,0,Number.MIN_VALUE,0.1,0.25,0.5,0.75,1,2,Infinity,NaN]; for(let i=0;i<=100;i++) values.push(i/100); let checks=0; for(const name of ["smoothStep01","smootherStep01"]) for(const x of values) { assert.ok(Object.is(migrated[name](x), original[name](x)), `${name}(${x})`); checks++; } for(const k of [0,0.005,0.5,8]) for(const n of [-10,0.25,4,20]) for(const x of values) { assert.ok(Object.is(migrated.expStep(k,n,x),original.expStep(k,n,x)), `expStep(${k},${n},${x})`); checks++; } console.log(`${checks} migrated polynomial runtime comparisons passed`);');
   execFileSync("node", ["polynomial-parity.mjs"], { cwd: root, stdio: "inherit" });
   console.log("PASS @thi.ng/math/step: migrated implementations, published bidirectional API and strict downstream");
