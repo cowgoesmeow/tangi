@@ -79,7 +79,7 @@ This test checks status and body, including negative cases, not just whether the
 
 An account confirmation has a different boundary: lookup must finish before saving, and an absent account must not trigger a write. Save this as `src/confirm.fl`:
 
-```floe
+```floe title="confirm.fl"
 export async fn confirm(
     lookup: () -> Promise<Option<number>>,
     save: (number) -> Promise<Option<string>>,
@@ -87,6 +87,37 @@ export async fn confirm(
     const id = lookup() |> Promise.await |> Option.toResult("missing account")?
     save(id) |> Promise.await |> Option.toResult("expired")
 }
+```
+
+```ts title="confirm.ts"
+export async function confirm(
+  lookup: () => Promise<number | undefined>,
+  save: (id: number) => Promise<string | undefined>,
+): Promise<{ ok: true; value: string } | { ok: false; error: string }> {
+  const id = await lookup();
+  if (id === undefined) return { ok: false, error: "missing account" };
+  const receipt = await save(id);
+  return receipt === undefined ? { ok: false, error: "expired" } : { ok: true, value: receipt };
+}
+```
+
+Rebuild and replace the root `main.ts` with this consumer. Run `bun main.ts` again.
+
+```ts title="main.ts"
+import { confirm } from "#floe/confirm";
+
+for (const id of [undefined, 0]) {
+  const result = await confirm(
+    async () => id,
+    async (value) => "receipt:" + value,
+  );
+  console.log(result.ok ? result.value : result.error);
+}
+```
+
+```text
+missing account
+receipt:0
 ```
 
 `?` propagates the first domain error before invoking `save`. A present account ID of `0` and a present empty receipt are valid; absence is `undefined`, not a truthiness test. Promise rejection remains rejection: this function does not disguise a database outage as “missing account”. Keep exception handling in the transport adapter if it needs to turn that rejection into HTTP 500. No async propagation syntax is needed beyond `Promise.await` and `?`.

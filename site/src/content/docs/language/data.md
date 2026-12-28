@@ -106,7 +106,7 @@ Floe calls standalone functions; instances are plain objects with no prototype c
 
 An unmarked declaration stays in its file. Use `internal` for another file in the same package and `export` for public API. The nearest package.json owns the file. Without one, use the Floe project root. Import internal bindings normally. A public signature or re-export cannot expose an internal declaration.
 
-```floe
+```floe title="account.fl"
 export struct Account { name: string }
 internal struct AccountRow { fullName: string }
 
@@ -115,6 +115,16 @@ export impl Account {
     internal fn fromRow(row: AccountRow): Account {
         Account { name: row.fullName }
     }
+}
+```
+
+```ts title="account.ts"
+export type Account = { name: string };
+type AccountRow = { fullName: string };
+export const Account = { display: (self: Account) => self.name };
+// Export from this module, but omit from the package's public barrel.
+export function fromRow(row: AccountRow): Account {
+  return { name: row.fullName };
 }
 ```
 
