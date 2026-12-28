@@ -82,6 +82,42 @@ try { collectBoth(() => { throw sentinel }); throw Error('did not throw'); } cat
     assert!(!code.contains("(() => { const __v") && !code.contains("return (() => {"), "{code}");
 }
 
+#[test]
+fn repeated_structural_validators_share_code_but_not_visited_sets() {
+    let code = execute(r#"
+type User = { values: Array<number> }
+export fn direct(__v: unknown) { parse<User>(__v) }
+export fn piped(input: unknown) { input |> parse<User> }
+"#, r#"
+const obj = { values: [1, 2] };
+if (direct(obj).value !== obj || piped(obj).value !== obj) throw Error('identity');
+obj.values.push('bad');
+if (direct(obj).ok || piped(obj).ok) throw Error('reused validation state');
+"#);
+    assert_eq!(code.matches("new WeakSet").count(), 1, "{code}");
+    let plain = execute("export fn id(x: number) { x }", "if (id(7) !== 7) throw Error('id');");
+    assert!(!plain.contains("WeakSet") && !plain.contains("$projection"), "{plain}");
+}
+
+#[test]
+fn collected_arguments_do_not_adopt_selected_promises() {
+    execute(r#"
+export async fn inspect(flag: boolean, gate: Promise<number>, work: (number) -> Promise<number>, accept: (Promise<number>) -> Result<number, string>): Result<number, Array<string>> {
+    collect {
+        const x = accept(if flag { const n = gate |> await
+ work(n) } else { work(0) })?
+        x
+    }
+}
+"#, r#"
+const result = Promise.resolve(7);
+for (const flag of [true, false]) {
+  const value = await inspect(flag, Promise.resolve(1), () => result, p => p === result ? { ok: true, value: 1 } : { ok: false, error: 'adopted' });
+  if (!value.ok || value.value !== 1) throw Error('promise identity');
+}
+"#);
+}
+
 fn execute(source: &str, driver: &str) -> String {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

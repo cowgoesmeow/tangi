@@ -35,12 +35,33 @@ impl<'a> TypeScriptGenerator<'a> {
             return pretty::nil();
         };
         let mut checks = String::new();
-        let binding = if self.reserved_capture_names.contains("__v") { self.fresh_capture_name() } else { "__v".to_owned() };
+        let repeated = self.ctx.resolution.validators.values().any(|other| {
+            !std::ptr::eq(other, parsed) && other == parsed
+        });
+        let binding = if self.reserved_capture_names.contains("__v") && !repeated { self.fresh_capture_name() } else { "__v".to_owned() };
         self.emit_parse_checks(&mut checks, &binding, parsed, "");
         let type_doc = self.emit_type_expr(type_arg);
         let type_str = Self::doc_to_string(&type_doc);
 
         let active = checks.contains("__active.");
+        // Share validation code, never validation state. A generic result lets
+        // aliases use the same runtime shape without referring to local types
+        // in a module-level declaration.
+        if repeated && (active || self.reserved_capture_names.contains("__v")) {
+            let name = match self.validation_helpers.get(&checks) {
+                Some(name) => name.clone(),
+                None => {
+                    let name = self.fresh_capture_name();
+                    self.validation_helpers.insert(checks, name.clone());
+                    name
+                }
+            };
+            return pretty::concat([
+                pretty::str(format!("{}{name}<{type_str}>(", if tail { "return " } else { "" })),
+                value_doc,
+                pretty::str(if tail { ");" } else { ")" }),
+            ]);
+        }
         let (open, close) = if tail {
             ("{", "; }")
         } else if expr_contains_await(value) {
