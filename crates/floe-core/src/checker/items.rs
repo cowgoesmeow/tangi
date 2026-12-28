@@ -1186,10 +1186,21 @@ impl Checker {
         let prev_return_type = self.ctx.current_return_type.take();
         let outer_callback = self.ctx.callback.take();
         let prev_expected = self.ctx.expected_type.take();
+        let is_async = func.async_fn || super::body_has_promise_await(&func.body);
         // For Promise<T> return types, unwrap so ? sees the inner type
         let effective_return = match return_type {
             Type::Promise(inner) => inner.as_ref().clone(),
             _ => return_type.clone(),
+        };
+        // The callable adopts promises, but inference must bind the raw return
+        // variable before Awaited is reduced at each specialized call site.
+        let effective_return = match &effective_return {
+            Type::Applied { name, args }
+                if is_async && name == crate::type_layout::TYPE_AWAITED =>
+            {
+                args[0].clone()
+            }
+            _ => effective_return,
         };
         self.ctx.current_return_type = Some(effective_return.clone());
         self.ctx.expected_type = Some(effective_return.clone());
@@ -1221,23 +1232,26 @@ impl Checker {
         }
 
         let body_type = self.check_expr(&func.body);
-        let body_type = match body_type {
-            Type::Promise(inner) if func.async_fn || super::body_has_promise_await(&func.body) => {
-                inner.as_ref().clone()
-            }
-            ty => ty,
-        };
         if func.return_type.is_none() {
             let _ = super::unify::unify(&effective_return, &body_type);
         }
+        let body_type = if is_async {
+            body_type.awaited_type()
+        } else {
+            body_type
+        };
 
         if let Some(ref declared_return) = func.return_type {
             let resolved = self.resolve_type(declared_return);
             // For Promise<T> return types, unwrap Promise since the body
             // type is the inner value (async wrapping is automatic)
-            let effective_declared = match &resolved {
-                Type::Promise(inner) => inner.as_ref().clone(),
-                _ => resolved.clone(),
+            let effective_declared = if is_async {
+                resolved.awaited_type()
+            } else {
+                match &resolved {
+                    Type::Promise(inner) => inner.as_ref().clone(),
+                    _ => resolved.clone(),
+                }
             };
             if !self.types_compatible(&effective_declared, &body_type)
                 && !matches!(body_type, Type::Var(_))

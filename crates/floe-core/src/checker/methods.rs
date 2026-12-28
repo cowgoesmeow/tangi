@@ -122,19 +122,15 @@ impl Checker {
                     }
                 });
             let ret = if func.async_fn || super::body_has_promise_await(&func.body) {
-                if matches!(ret, Type::Promise(_)) {
-                    if func.async_fn && !imported {
-                        self.emit_error(
-                            format!("async method `{}` already implies Promise<T>", func.name),
-                            block.span,
-                            ErrorCode::TypeMismatch,
-                            "remove the redundant Promise wrapper",
-                        );
-                    }
-                    ret
-                } else {
-                    Type::Promise(Arc::new(ret))
+                if matches!(ret, Type::Promise(_)) && func.async_fn && !imported {
+                    self.emit_error(
+                        format!("async method `{}` already implies Promise<T>", func.name),
+                        block.span,
+                        ErrorCode::TypeMismatch,
+                        "remove the redundant Promise wrapper",
+                    );
                 }
+                ret.async_return_type()
             } else {
                 ret
             };
