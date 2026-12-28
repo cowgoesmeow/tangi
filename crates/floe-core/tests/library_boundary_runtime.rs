@@ -372,3 +372,44 @@ for (const head of [heads, piped, partial]) {
 }
 "#);
 }
+
+#[test]
+fn lifted_combinators_sequence_effects_and_preserve_skipped_tracks() {
+    strict_run(r#"
+export fn run(r: Result<number, string>, step: (number) -> Promise<number>, next: (number) -> number): Promise<Result<number, string>> {
+    r.map(step).map(next).map(step)
+}
+export fn pipeline(r: Result<number, string>, step: (number) -> Promise<number>): Promise<Result<number, string>> {
+    r |> Result.map(step) |> Result.map((n) => n + 1) |> Result.map(step)
+}
+export fn recover(r: Promise<Result<number, string>>, fix: (string) -> Promise<Result<number, string>>): Promise<Result<number, string>> {
+    r |> Result.orElse(fix)
+}
+export fn change(r: Result<number, string>, f: (string) -> Promise<number>): Promise<Result<number, number>> { Result.mapErr(r, f) }
+export fn bind(r: Result<number, string>, f: (number) -> Promise<Result<number, string>>): Promise<Result<number, string>> { r.flatMap(f) }
+export fn option(o: Option<number>, f: (number) -> Promise<number>, g: () -> Promise<Option<number>>): Promise<Option<number>> {
+    Option.map(o, f).orElse(g)
+}
+"#, r#"
+(async () => {
+    const events: number[] = [];
+    const step = async (x: number) => { events.push(x); return x + 1; };
+    const next = (x: number) => { events.push(-x); return x + 1; };
+    const failed = {ok: false, error: 'bad'} as const;
+    const ok = {ok: true, value: 1} as const;
+    const skipped = run(failed, step, next);
+    assert(skipped instanceof Promise && await skipped === failed);
+    equal(events, []);
+    equal(await run(ok, step, next), {ok: true, value: 4});
+    equal(events, [1,-2,3]);
+    equal(await pipeline(ok, step), {ok: true, value: 4});
+    equal(await recover(Promise.resolve(failed), async () => ok), ok);
+    equal(await change(failed, async e => e.length), {ok: false, error: 3});
+    equal(await bind(ok, async () => failed), failed);
+    equal(await option(undefined, step, async () => 10), 10);
+    equal(await option(1, step, async () => { throw Error('skipped'); }), 2);
+    const rejection = Error('rejected');
+    await run(ok, async () => { throw rejection; }, next).then(() => assert(false), e => assert(e === rejection));
+})();
+"#);
+}
