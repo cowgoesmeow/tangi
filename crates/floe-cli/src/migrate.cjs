@@ -170,7 +170,7 @@ function absenceKinds(n) {
 function containsAwait(n) {
   return ts.isAwaitExpression(n) || !!ts.forEachChild(n, containsAwait);
 }
-function typ(n, nullableInput = false, owner = n) {
+function typ(n, owner = n) {
   if (!n) fail(owner, 'Explicit parameter and return types are required');
   absenceKinds(n);
   switch (n.kind) {
@@ -187,11 +187,10 @@ function typ(n, nullableInput = false, owner = n) {
   if (ts.isUnionTypeNode(n)) {
     const nullish = n.types.filter(t => t.kind === ts.SyntaxKind.UndefinedKeyword || (ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword));
     if (nullish.length) {
-      // Option erases both states and canonicalizes None to undefined.
-      if (nullish.length !== 1 || (nullableInput !== true && nullish[0].kind !== ts.SyntaxKind.UndefinedKeyword)) fail(n, 'Nullable conversion would erase or change null/undefined states; use an explicit reviewed adapter');
+      if (nullish.length !== 1) fail(n, 'Unsupported nullable union');
       const rest = n.types.filter(t => !nullish.includes(t));
       if (rest.length !== 1) fail(n, 'Unsupported nullable union');
-      return `Option<${typ(rest[0])}>`;
+      return nullish[0].kind === ts.SyntaxKind.UndefinedKeyword ? `Option<${typ(rest[0])}>` : `${typ(rest[0])} | null`;
     }
     if (n.types.every(t => ts.isLiteralTypeNode(t) && ts.isStringLiteral(t.literal))) return n.types.map(t => typ(t)).join(' | ');
     // Resolve named variants too, but require a unique literal tag on every arm.
@@ -240,7 +239,7 @@ function member(n) {
   if (!ts.isPropertySignature(n) || n.initializer) fail(n, 'Only data property signatures are supported');
   modifiers(n);
   if (n.questionToken && n.type && absenceKinds(n.type).size) fail(n, 'Optional data properties with explicit null or undefined require manual migration to preserve exact optionality');
-  return `${id(n.name)}: ${typ(n.type, false, n)}`;
+  return `${id(n.name)}: ${typ(n.type, n)}`;
 }
 function mathAccess(n) {
   if (!ts.isPropertyAccessExpression(n) || !ts.isIdentifier(n.expression) || n.expression.text !== 'Math') return false;
@@ -263,7 +262,7 @@ function expr(n) {
   if (ts.isNumericLiteral(n)) return String(Number(n.text));
   if (n.kind === ts.SyntaxKind.TrueKeyword) return 'true';
   if (n.kind === ts.SyntaxKind.FalseKeyword) return 'false';
-  if (n.kind === ts.SyntaxKind.NullKeyword) fail(n, 'null cannot be preserved by canonical None; use an explicit adapter');
+  if (n.kind === ts.SyntaxKind.NullKeyword) return 'null';
   if (ts.isParenthesizedExpression(n)) return `(${expr(n.expression)})`;
   if (ts.isArrayLiteralExpression(n)) return `[${n.elements.map(expr).join(', ')}]`;
   if (ts.isObjectLiteralExpression(n) && !n.properties.length) fail(n, 'Empty object literals require a reviewed named record construction');
@@ -333,6 +332,7 @@ function choose(condition, yes, no, branches) {
       narrowed.add(symbol);
       let present;
       try { present = (equal ? no : yes)(); } finally { narrowed.delete(symbol); }
+      if (kind === 'null') return `if ${value.text} == null { ${absent} } else { ${present} }`;
       return `match ${value.text} { None -> ${absent}, Some(${value.text}) -> ${present} }`;
     }
   }
@@ -405,11 +405,11 @@ function statement(n) {
         const nullish = absenceKinds(p.type);
         if (nullish.size === 1) nullableParameters.set(checker.getSymbolAtLocation(p.name), nullish.values().next().value);
       }
-      return `${id(p.name)}: ${typ(p.type, true, p)}`;
+      return `${id(p.name)}: ${typ(p.type, p)}`;
     });
     const async = (n.modifiers || []).some(m => m.kind === ts.SyntaxKind.AsyncKeyword);
     if (async && (!n.type || !ts.isTypeReferenceNode(n.type) || n.type.typeName.getText(source) !== 'Promise' || n.type.typeArguments?.length !== 1)) fail(n, 'Async functions require an explicit Promise<T> return');
-    return `${prefix}${async ? 'async ' : ''}fn ${id(n.name)}${generics(n)}(${params.join(', ')}): ${typ(async ? n.type.typeArguments[0] : n.type, false, n)} {\n${block(n.body)}\n}`;
+    return `${prefix}${async ? 'async ' : ''}fn ${id(n.name)}${generics(n)}(${params.join(', ')}): ${typ(async ? n.type.typeArguments[0] : n.type, n)} {\n${block(n.body)}\n}`;
   }
   fail(n, 'Unsupported declaration; conversion refused');
 }
