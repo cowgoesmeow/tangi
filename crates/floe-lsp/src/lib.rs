@@ -1559,6 +1559,9 @@ impl FloeLsp {
             .await;
         drop(inputs);
         if let Some(owner) = owner {
+            // Discovery is not a document owner. Repopulate descriptors lazily
+            // after close, without rechecking the remaining open documents.
+            *owner.local_exports.lock().expect("local export cache poisoned") = Default::default();
             owner.prune_idle_syntax();
         }
         {
