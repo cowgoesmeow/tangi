@@ -81,7 +81,7 @@ Floe separates structural aliases from nominal data:
 
 Preview the explicit one-time source migration with `floe migrate --from-035 --dry-run <path>`, then run `floe migrate --from-035 <path>`. Review the changes before formatting. Run this once, only on original 0.35 `.fl` files: `type A = { ... }` is valid in both versions and the migration treats it as an old nominal record.
 
-After migration, run `floe check`. The syntax migration does not guess which struct owns a bare call. Rewrite `display(user)` as `user.display()` or `User.display(user)` if it was a struct method. If an ordinary function shares the name, `user |> display` uses that function; qualify the method to disambiguate.
+The migration qualifies resolvable local inherent struct calls: `display(user)` becomes `User.display(user)`, and an associated `create()` becomes `User.create()`. Existing qualified calls remain unchanged. Ordinary functions, imports, lexical bindings, trait methods and nonstruct extensions keep their calling convention. If multiple local structs own the same bare method name, migration stops before writing any file and lists explicit qualifications; choose the intended owner and rerun. A binding that shadows the required owner also needs a manual rename or qualification. Dry-run performs the same resolution and ambiguity checks without changing files. Run `floe check` afterward, especially for imported methods and method values that need manual qualification.
 
 Aliases must expand to a finite type. For recursive records, use a nominal definition such as `struct Tree { children: Array<Tree> }`.
 

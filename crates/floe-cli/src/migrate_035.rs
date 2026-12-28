@@ -5,7 +5,8 @@ use floe_core::lexer::{
     Lexer,
     token::{Token, TokenKind as K},
 };
-use floe_core::parser::Parser;
+use floe_core::parser::{Parser, ast::*};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{ensure_fl_files_found, fixes, read_fl_file};
 
@@ -74,11 +75,12 @@ fn convert(source: &str) -> Result<String> {
         cursor = end;
     }
     result.push_str(&source[cursor..]);
-    if let Err(errors) = Parser::new(&result).parse_program() {
-        for error in errors {
-            eprintln!("{error}");
-        }
-        bail!("migration did not parse; no files changed");
+    let mut program = Parser::new(&result).parse_program().map_err(|errors| {
+        anyhow::anyhow!("migration did not parse; no files changed: {errors:?}")
+    })?;
+    let calls = qualify_methods(&mut program, &result)?;
+    for (start, end, text) in calls.into_iter().rev() {
+        result.replace_range(start..end, &text);
     }
     Ok(result)
 }
@@ -161,8 +163,345 @@ fn after_group(tokens: &[Token], start: usize) -> Result<usize> {
     bail!("unclosed delimiter on line {}", tokens[start].span.line)
 }
 
+// Resolve only locally declared nominal record impls. Imports, traits and
+// structural/non-record extensions retain their 0.35 calling convention.
+fn qualify_methods(program: &mut Program, source: &str) -> Result<Vec<(usize, usize, String)>> {
+    let tokens = Lexer::new(source).tokenize();
+    let structs: BTreeSet<_> = tokens
+        .windows(2)
+        .filter_map(|pair| match (&pair[0].kind, &pair[1].kind) {
+            (K::Struct, K::Identifier(name)) => Some(name.clone()),
+            _ => None,
+        })
+        .collect();
+    let mut methods: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut ordinary = scope_names(&program.items);
+    for item in &program.items {
+        if let ItemKind::ForBlock(block) = &item.kind {
+            let TypeExprKind::Named { name, .. } = &block.type_name.kind else {
+                continue;
+            };
+            for function in &block.functions {
+                if block.trait_name.is_none() && structs.contains(name) {
+                    methods
+                        .entry(function.name.clone())
+                        .or_default()
+                        .insert(name.clone());
+                } else {
+                    ordinary.insert(function.name.clone());
+                }
+            }
+        }
+    }
+    let mut edits = Vec::new();
+    for item in &mut program.items {
+        migrate_item_calls(item, &ordinary, &methods, &mut edits)?;
+    }
+    edits.sort_by_key(|edit| edit.0);
+    Ok(edits)
+}
+
+type CallEdits = Vec<(usize, usize, String)>;
+type Methods = BTreeMap<String, BTreeSet<String>>;
+
+fn bind(binding: &ConstBinding, names: &mut BTreeSet<String>) {
+    match binding {
+        ConstBinding::Name(name) => {
+            names.insert(name.clone());
+        }
+        ConstBinding::Tuple(values) => names.extend(values.iter().cloned()),
+        ConstBinding::Object(fields) => {
+            names.extend(fields.iter().map(|field| field.bound_name().to_owned()))
+        }
+    }
+}
+
+fn scope_names(items: &[Item]) -> BTreeSet<String> {
+    let mut names = file_scope_names(items).into_iter().collect::<BTreeSet<_>>();
+    for item in items {
+        match &item.kind {
+            ItemKind::Const(decl) => bind(&decl.binding, &mut names),
+            ItemKind::Import(decl) => names.extend(decl.default_import.iter().cloned()),
+            _ => {}
+        }
+    }
+    names
+}
+
+fn migrate_function_calls(
+    function: &mut FunctionDecl,
+    names: &BTreeSet<String>,
+    methods: &Methods,
+    edits: &mut CallEdits,
+) -> Result<()> {
+    let scope = parameter_scope(&function.params, names);
+    for param in &mut function.params {
+        if let Some(default) = &mut param.default {
+            migrate_expr_calls(default, &scope, methods, edits)?;
+        }
+    }
+    migrate_expr_calls(&mut function.body, &scope, methods, edits)
+}
+
+fn parameter_scope(params: &[Param], names: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut scope = names.clone();
+    for param in params {
+        scope.insert(param.name.clone());
+        if let Some(pattern) = &param.destructure {
+            match pattern {
+                ParamDestructure::Object(fields) => {
+                    scope.extend(fields.iter().map(|field| field.bound_name().to_owned()))
+                }
+                ParamDestructure::Array(values) => scope.extend(values.iter().cloned()),
+            }
+        }
+    }
+    scope
+}
+
+fn migrate_item_calls(
+    item: &mut Item,
+    names: &BTreeSet<String>,
+    methods: &Methods,
+    edits: &mut CallEdits,
+) -> Result<()> {
+    match &mut item.kind {
+        ItemKind::Function(function) => migrate_function_calls(function, names, methods, edits),
+        ItemKind::ForBlock(block) => {
+            for function in &mut block.functions {
+                migrate_function_calls(function, names, methods, edits)?;
+            }
+            Ok(())
+        }
+        ItemKind::TestBlock(test) => {
+            let mut scope = names.clone();
+            for statement in &mut test.body {
+                match statement {
+                    TestStatement::Let(decl) => {
+                        migrate_expr_calls(&mut decl.value, &scope, methods, edits)?;
+                        bind(&decl.binding, &mut scope);
+                    }
+                    TestStatement::Assert(expr, _) | TestStatement::Expr(expr) => {
+                        migrate_expr_calls(expr, &scope, methods, edits)?
+                    }
+                }
+            }
+            Ok(())
+        }
+        _ => {
+            let mut failure = None;
+            floe_core::walk::walk_item_mut(item, &mut |expr| {
+                if failure.is_none() {
+                    failure = migrate_expr_calls(expr, names, methods, edits).err();
+                }
+                false
+            });
+            failure.map_or(Ok(()), Err)
+        }
+    }
+}
+
+fn pattern_bindings(pattern: &Pattern, names: &mut BTreeSet<String>) {
+    match &pattern.kind {
+        PatternKind::Binding(name) => {
+            names.insert(name.clone());
+        }
+        PatternKind::Tuple(patterns) => {
+            for pattern in patterns {
+                pattern_bindings(pattern, names);
+            }
+        }
+        PatternKind::Array { elements, rest } => {
+            for pattern in elements {
+                pattern_bindings(pattern, names);
+            }
+            names.extend(rest.iter().cloned());
+        }
+        PatternKind::Record { fields } => {
+            for (_, pattern) in fields {
+                pattern_bindings(pattern, names);
+            }
+        }
+        PatternKind::Variant { fields, .. } => {
+            for pattern in fields.patterns() {
+                pattern_bindings(pattern, names);
+            }
+        }
+        PatternKind::StringPattern { segments } => {
+            for segment in segments {
+                if let StringPatternSegment::Capture(name) = segment {
+                    names.insert(name.clone());
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn migrate_expr_calls(
+    expr: &mut Expr,
+    names: &BTreeSet<String>,
+    methods: &Methods,
+    edits: &mut CallEdits,
+) -> Result<()> {
+    match &mut expr.kind {
+        ExprKind::Block(items) | ExprKind::Collect(items) => {
+            let mut scope = names.clone();
+            scope.extend(scope_names(items));
+            for item in items {
+                migrate_item_calls(item, &scope, methods, edits)?;
+            }
+            return Ok(());
+        }
+        ExprKind::Arrow { params, body, .. } => {
+            let scope = parameter_scope(params, names);
+            for param in params {
+                if let Some(default) = &mut param.default {
+                    migrate_expr_calls(default, &scope, methods, edits)?;
+                }
+            }
+            return migrate_expr_calls(body, &scope, methods, edits);
+        }
+        ExprKind::Match { subject, arms } => {
+            migrate_expr_calls(subject, names, methods, edits)?;
+            for arm in arms {
+                let mut scope = names.clone();
+                pattern_bindings(&arm.pattern, &mut scope);
+                if let Some(guard) = &mut arm.guard {
+                    migrate_expr_calls(guard, &scope, methods, edits)?;
+                }
+                migrate_expr_calls(&mut arm.body, &scope, methods, edits)?;
+            }
+            return Ok(());
+        }
+        ExprKind::Call { callee, .. } | ExprKind::Pipe { right: callee, .. } => {
+            if let ExprKind::Identifier(name) = &callee.kind {
+                if !names.contains(name) {
+                    if let Some(owners) = methods.get(name) {
+                        if owners.len() != 1 {
+                            bail!(
+                                "line {}: ambiguous 0.35 method call `{name}`; qualify it explicitly with one of: {}; no files changed",
+                                callee.span.line,
+                                owners
+                                    .iter()
+                                    .map(|owner| format!("{owner}.{name}(...)"))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            );
+                        }
+                        let owner = owners.first().unwrap();
+                        if names.contains(owner) {
+                            bail!(
+                                "line {}: cannot qualify `{name}` because `{owner}` is shadowed; rename the binding or qualify the call manually; no files changed",
+                                callee.span.line
+                            );
+                        }
+                        edits.push((
+                            callee.span.start,
+                            callee.span.end,
+                            format!("{owner}.{name}"),
+                        ));
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    let mut failure = None;
+    floe_core::walk::walk_expr_children_mut(expr, &mut |child| {
+        if failure.is_none() {
+            failure = migrate_expr_calls(child, names, methods, edits).err();
+        }
+        false
+    });
+    failure.map_or(Ok(()), Err)
+}
+
+#[test]
+fn migration_handles_pipes_aliases_and_shadowed_owners() {
+    let source = "type User = { name: string }\nfor User { fn text(self): string { self.name } }\nfn piped(user: User): string { user |> text }\n";
+    assert!(convert(source).unwrap().contains("user |> User.text"));
+    let shadowed =
+        format!("{source}\nfn blocked(User: number, user: User): string {{ text(user) }}");
+    let error = convert(&shadowed).unwrap_err().to_string();
+    assert!(error.contains("`User` is shadowed"), "{error}");
+    let alias = "typealias Shape = { name: string }\nfor Shape { fn text(self): string { self.name } }\nfn use(value: Shape): string { text(value) }";
+    assert!(convert(alias).unwrap().ends_with("{ text(value) }"));
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn qualifies_local_methods_but_preserves_qualified_and_shadowed_calls() {
+        let source = r#"type User = { name: string }
+for User {
+    fn text(self): string { self.name }
+    fn make(name: string): User { User { name: name } }
+}
+fn use(user: User): string { text(user) }
+fn factory(): User { make("Ada") }
+fn qualified(user: User): string { User.text(user) }
+fn shadow(text: (User) -> string, user: User): string { text(user) }
+fn nested(user: User): string {
+    const text = (value: User) => value.name
+    text(user)
+}
+"#;
+        let converted = convert(source).unwrap();
+        assert!(converted.contains("{ User.text(user) }"));
+        assert!(converted.contains("{ User.make(\"Ada\") }"));
+        assert!(converted.contains("fn qualified(user: User): string { User.text(user) }"));
+        assert!(
+            converted
+                .contains("fn shadow(text: (User) -> string, user: User): string { text(user) }")
+        );
+        assert!(converted.contains("    text(user)\n"));
+    }
+
+    #[test]
+    fn preserves_ordinary_trait_and_nonstruct_extension_functions() {
+        for extra in [
+            "fn text(user: User): string { user.name }",
+            "for string { fn text(self): string { self } }",
+            "trait Display { fn text(self): string }\nimpl Display for User { fn text(self): string { self.name } }",
+        ] {
+            let source = format!(
+                "type User = {{ name: string }}\nfor User {{ fn text(self): string {{ self.name }} }}\n{extra}\nfn use(user: User): string {{ text(user) }}"
+            );
+            let converted = convert(&source).unwrap();
+            assert!(
+                converted.ends_with("fn use(user: User): string { text(user) }"),
+                "{converted}"
+            );
+        }
+    }
+
+    #[test]
+    fn ambiguous_calls_fail_before_dry_run_or_batch_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("a.fl");
+        let second = dir.path().join("b.fl");
+        let valid = "type User = { name: string }\nfor User { fn text(self): string { self.name } }\nfn use(user: User): string { text(user) }";
+        let ambiguous = format!(
+            "{valid}\ntype Other = {{ name: string }}\nfor Other {{ fn text(self): string {{ self.name }} }}"
+        );
+        let error = convert(&ambiguous).unwrap_err().to_string();
+        assert!(
+            error.contains("ambiguous 0.35 method call `text`"),
+            "{error}"
+        );
+        assert!(error.contains("User.text(...)"), "{error}");
+        assert!(error.contains("Other.text(...)"), "{error}");
+        std::fs::write(&first, valid).unwrap();
+        run(&first, true).unwrap();
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), valid);
+        std::fs::write(&second, &ambiguous).unwrap();
+        for dry_run in [true, false] {
+            assert!(run(dir.path(), dry_run).is_err());
+            assert_eq!(std::fs::read_to_string(&first).unwrap(), valid);
+            assert_eq!(std::fs::read_to_string(&second).unwrap(), ambiguous);
+        }
+    }
     use super::{convert, run};
 
     #[test]
