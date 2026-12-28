@@ -1708,3 +1708,40 @@ fn plain_object_tuple_diagnostics_follow_demanded_members() {
         );
     }
 }
+
+#[test]
+fn private_record_intersections_preserve_every_parameter_field() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("sdk.d.ts"),
+        "type Label = { label: string };\n\
+         type Count = { count: number };\n\
+         export type Combined = Label & Count;\n\
+         export declare function combined(value: Combined): Combined;\n",
+    )
+    .unwrap();
+    let accepted = "import trusted { combined } from \"./sdk\"\n\
+                    combined({ label: \"packed\", count: 42 })\n";
+    let analysed = check(dir.path(), accepted);
+    assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+    for argument in [
+        "{ label: \"missing count\" }",
+        "{ count: 42 }",
+        "{ label: \"wrong count\", count: \"42\" }",
+    ] {
+        let source = format!(
+            "import trusted {{ combined }} from \"./sdk\"\ncombined({argument})\n"
+        );
+        let analysed = check(dir.path(), &source);
+        let start = source.find(argument).unwrap();
+        assert!(
+            analysed.diagnostics.iter().any(|diagnostic| {
+                diagnostic.code.as_deref() == Some("E001")
+                    && diagnostic.span.start == start
+                    && diagnostic.span.end == start + argument.len()
+            }),
+            "{source}: {:?}",
+            analysed.diagnostics
+        );
+    }
+}

@@ -346,6 +346,10 @@ impl<'a> View<'a> {
                 };
             }
         }
+        self.structural_object(t, name, depth)
+    }
+
+    fn structural_object(&mut self, t: P<Type>, name: Option<&str>, depth: usize) -> TsType {
         if let Some(&sig) = self
             .checker
             .get_signatures_of_type_exported(t, SignatureKind::Call)
@@ -398,6 +402,17 @@ impl<'a> View<'a> {
                     ],
                 };
             }
+        }
+        // A structural intersection can name private records that the caller
+        // never imported. Preserve its complete parameter shape instead of an
+        // unbound alias. Primitive intersections (notably string brands) must
+        // retain their nominal identity.
+        if t.flags().intersects(F::Intersection)
+            && t.types()
+                .iter()
+                .all(|part| part.flags().intersects(F::Object))
+        {
+            return self.object_fields(t, None, depth);
         }
         if depth > 0
             && let Some(n) = name
