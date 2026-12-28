@@ -1,29 +1,26 @@
 ---
 const path = Astro.url.pathname;
+const links = [
+  ["Tour", "/tour/"],
+  ["Docs", "/start/"],
+  ["Tutorials", "/tutorials/"],
+  ["Library", "/library/"],
+  ["Compare", "/compare/"],
+  ["Releases", "/releases/"],
+  ["Playground", "/playground/"],
+];
 ---
 
-{[
-  ["Why Floe?", "/why/"],
-  ["Examples", "/#examples"],
-  ["Playground", "/playground/"],
-  ["Tutorials", "/tutorials/"],
-  ["Docs", "/start/"],
-].map(([label, url]) => (
-  <a href={url} aria-current={path === url ? "page" : undefined}>
+{links.map(([label, href]) => (
+  <a
+    href={href}
+    aria-current={
+      path.startsWith(href) ||
+      (href === "/start/" && /^\/(language|projects|reference|why)\//.test(path))
+        ? "page"
+        : undefined
+    }
+  >
     {label}
   </a>
 ))}
-<style>
-  a {
-    color: var(--sl-color-text);
-    font-weight: 700;
-    white-space: nowrap;
-    font-size: 0.92rem;
-    text-decoration: none;
-  }
-  a:is(:hover, [aria-current]) {
-    color: var(--ice);
-    text-decoration: underline;
-    text-underline-offset: 0.35em;
-  }
-</style>

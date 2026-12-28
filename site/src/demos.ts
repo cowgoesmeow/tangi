@@ -1,6 +1,6 @@
 export const demos = [
   {
-    label: "Incremental migration",
+    label: "Conditionals",
     name: "checkout",
     file: "checkout",
     source: `export fn checkout(unitCents: number, quantity: number): string {
@@ -18,13 +18,13 @@ export const demos = [
   const shipping = subtotal >= 2000 ? 0 : 300;
   return \`Total cents: \${subtotal + shipping}\`;
 }`,
-    note: "Compare the hand-written version with compiler output. The outer decision uses ordinary blocks and returns; shipping stays a one-line conditional. This browser example is self-contained: it does not simulate foreign modules. The repository’s examples/mixed-playground runs the real CLI with a TypeScript catalog consumed by Floe and a strict TypeScript receipt app consuming Floe, including rejected calls on both boundaries.",
+    note: "Both branches produce a value. The compiler emits an ordinary if block for the checkout decision and a ternary for the shipping fee.",
     call: "checkout(450, 2)",
     result: "Total cents: 1200",
     link: "/tutorials/migration/",
   },
   {
-    label: "Find a bundle",
+    label: "Array equality",
     name: "findBundle",
     file: "bundles",
     source: `export fn findBundle(bundles: Array<Array<string>>, requested: Array<string>): string {
@@ -46,7 +46,7 @@ export const demos = [
     link: "/tutorials/migration/",
   },
   {
-    label: "Data types",
+    label: "Pattern matching",
     name: "label",
     file: "delivery",
     source: `type Delivery = Queued | Sent(string) | Failed(string)
@@ -81,7 +81,7 @@ export const label = (id: string) =>
     link: "/language/data/",
   },
   {
-    label: "Missing values",
+    label: "Option",
     name: "station",
     file: "station",
     source: `export fn station(name: Option<string | null>): string {

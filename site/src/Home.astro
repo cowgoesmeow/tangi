@@ -1,47 +1,82 @@
 ---
-import { Code } from "@astrojs/starlight/components";
+import Code from "./Code.astro";
+import LiveLesson from "./LiveLesson";
 import { demos } from "./demos";
 import { version } from "../package.json";
-import Glacier from "./Glacier.astro";
 const releases = "https://github.com/cowgoesmeow/floe-releases/releases";
+const examples = ["delivery", "readings", "station", "ice", "bundles", "checkout"].map((file) =>
+  demos.find((d) => d.file === file)!,
+);
+const challenge = examples[0].source.replace("Queued | Sent", "Queued | Returned | Sent");
+const projects = [
+  [
+    "01",
+    "Command line",
+    "Validate sensor readings",
+    "Turn a stream of temperatures into a report. Stop at the first bad reading and explain what went wrong.",
+    "readings",
+  ],
+  [
+    "02",
+    "Application state",
+    "Model a checkout",
+    "Prevent duplicate payments. Let the type of the cart decide whether it can be submitted or cancelled.",
+    "checkout",
+  ],
+  [
+    "03",
+    "Backend",
+    "Handle an HTTP request",
+    "Translate domain errors into HTTP responses. Keep the Bun server separate from the rules it calls.",
+    "backend",
+  ],
+];
 ---
 
 <div class="landing">
-  <div class="shelf">
-    <section class="intro wrap">
-      <div>
-        <a class="release" href={`${releases}/tag/v${version}`}>
-          <span>v{version}</span> Release notes ↗︎
+  <section class="shelf">
+    <div class="wrap intro">
+      <a class="release" href="/releases/">
+        Floe {version.split("-")[0]} <span>Independent fork ↗</span>
+      </a>
+      <h1 id="_top">
+        Make every
+        <br />
+        <em>case count.</em>
+      </h1>
+      <p>
+        Floe is a functional language that compiles to TypeScript. Model the states your app can be
+        in, and let the compiler catch the ones you missed.
+      </p>
+      <div class="actions">
+        <a class="primary" href="/start/">
+          Get started <span>→</span>
         </a>
-        <h1 id="_top">
-          Model your data.
-          <br />
-          <em>Match every case.</em>
-        </h1>
-        <p>
-          Floe is a functional language that compiles to TypeScript. Make invalid states harder to
-          represent and catch missing cases before your code runs.
-        </p>
-        <div class="actions">
-          <a class="primary" href="/start/">
-            Get started <span>→</span>
-          </a>
-          <a href="#examples">Compare with TypeScript</a>
-        </div>
+        <a href="/playground/?example=delivery">
+          <svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true">
+            <path
+              d="M5 3 16 10 5 17Z"
+              fill="none"
+              stroke="currentColor"
+              stroke-linejoin="round"
+              stroke-width="1.8"
+            />
+          </svg>
+          Try in browser
+        </a>
       </div>
-      <Glacier />
-    </section>
-  </div>
+    </div>
+  </section>
   <section class="wrap compare" id="examples" aria-labelledby="compare-title">
     <div class="section-head">
-      <div>
-        <p class="eyebrow">Floe &amp; TypeScript</p>
-        <h2 id="compare-title">One problem, two approaches.</h2>
-      </div>
+      <h2 id="compare-title">
+        Floe <em>and</em> TypeScript
+      </h2>
+      <a href="/compare/">See compiler output →</a>
     </div>
     <fieldset>
       <legend class="sr-only">Choose an example to compare</legend>
-      {demos.map((demo, i) => (
+      {examples.map((demo, i) => (
         <div class="choice">
           <label>
             <input type="radio" name="sample" checked={i === 0} />
@@ -51,120 +86,117 @@ const releases = "https://github.com/cowgoesmeow/floe-releases/releases";
             <div class="pair">
               <div>
                 <h3>
-                  <img src="/mark.svg" width="19" height="19" alt="" />
-                  Floe
+                  <img src="/mark.svg" width="20" height="20" alt="" />
+                  Floe <small>{demo.file}.fl</small>
                 </h3>
-                <Code code={demo.source} lang="floe" title={`${demo.file}.fl`} />
+                <Code code={demo.source} lang="floe" />
               </div>
               <div>
                 <h3>
                   <span class="ts-logo" aria-hidden="true">
                     TS
                   </span>
-                  TypeScript
+                  TypeScript <small>handwritten</small>
                 </h3>
-                <Code code={demo.typescript} lang="ts" title={`${demo.file}.ts`} />
+                <Code code={demo.typescript} lang="ts" />
               </div>
             </div>
             <div class="result">
-              <span>Both return</span>{" "}
+              <span>Both return</span>
               <code>
                 {demo.call} → {JSON.stringify(demo.result)}
               </code>
+              <a href={`/playground/?example=${demo.file}`}>Edit in playground ↗</a>
             </div>
             <p>
-              {demo.note} <a href={demo.link}>Explore the syntax →</a>
-              {" · "}
-              <a href={`/playground/?example=${demo.file}`}>Try in playground →</a>
+              {demo.note} <a href={demo.link}>Read the guide →</a>
             </p>
           </div>
         </div>
       ))}
     </fieldset>
   </section>
-  <section class="reason">
-    <div class="wrap">
+  <section class="exercise">
+    <div class="wrap split">
       <div>
-        <p class="eyebrow">Why Floe?</p>
+        <p class="eyebrow">A small experiment</p>
         <h2>
-          Keep your stack.
-          <br />
-          Move one rule.
+          What if a package
+          <br /> <em>comes back?</em>
         </h2>
+
         <p>
-          We built Floe for the part of an app where a new state can quietly break an old
-          assumption. Put that decision in a checked module. Keep your React components, npm
-          packages and test runner.
+          We added <code>Returned</code> to the delivery type but left the tracking screen alone.
+          Fix it here or explore the full editor.
         </p>
-        <a href="/why/">How Floe fits into TypeScript →</a>
+        <p>
+          Give the new case a message with <code>Returned -&gt; "On its way back",</code> inside the
+          match. Watch the error disappear.
+        </p>
+        <a href="/language/data/">How pattern matching works →</a>
       </div>
-      <ol>
-        <li>
-          <strong>Model the possibilities</strong>Give each state its own data. A failed request
-          carries a reason, a successful one carries a value.
-        </li>
-        <li>
-          <strong>Check the decisions</strong>Match those states in one expression. Floe checks
-          which cases are missing as the model changes.
-        </li>
-        <li>
-          <strong>Call from TypeScript</strong>Build to readable TypeScript or JavaScript with
-          declarations. Import the function like any other module. No Floe runtime to install.
-        </li>
-      </ol>
+      <LiveLesson client:visible initial={challenge} title="delivery.fl" />
     </div>
   </section>
+  <div class="wrap next-links">
+    <a href="/tour/">Take the interactive tour →</a>
+    <a href="/library/">Browse the standard library →</a>
+    <a href="/why/">Why Floe? →</a>
+  </div>
   <section class="wrap projects" id="tutorials">
-    <p class="eyebrow">Hands-on tutorials</p>
-    <h2>Build it both ways.</h2>
-    <div class="cards">
-      <a href="/tutorials/readings/">
-        <svg viewBox="0 0 120 80" aria-hidden="true">
-          <path d="M4 62H116M4 40H116M4 18H116" stroke="currentColor" opacity=".2" />
-          <path
-            d="M4 61 24 31 44 48 65 15 89 53 116 24"
-            stroke="currentColor"
-            stroke-width="4"
-            stroke-linejoin="round"
-            fill="none"
-          />
-          <circle cx="65" cy="15" r="7" fill="#ff9260" />
-        </svg>
-        <small>01 / Data processing</small>
-        <h3>Validate sensor readings →</h3>
-        <p>Turn raw readings into a useful report. Handle bad input explicitly with Result.</p>
-      </a>
-      <a href="/tutorials/checkout/">
-        <svg viewBox="0 0 120 80" aria-hidden="true">
-          <path
-            d="M18 40H52V17H98M52 40V63H98"
-            stroke="currentColor"
-            stroke-width="3"
-            fill="none"
-          />
-          <g fill="currentColor">
-            <rect x="5" y="27" width="26" height="26" rx="6" />
-            <circle cx="98" cy="17" r="12" />
-          </g>
-          <circle cx="98" cy="63" r="12" fill="#ff9260" />
-        </svg>
-        <small>02 / Application logic</small>
-        <h3>Model a checkout →</h3>
-        <p>Give a TypeScript UI a state machine that knows which actions are allowed.</p>
-      </a>
+    <div class="section-head">
+      <h2>
+        Build it <em>both ways.</em>
+      </h2>
+      <a href="/tutorials/">All tutorials →</a>
+    </div>
+    <p>
+      Each project pairs a Floe module with a TypeScript implementation. Run both with the same
+      inputs.
+    </p>
+    <div class="paths">
+      {projects.map(([number, kind, title, description, id]) => (
+        <a href={`/tutorials/${id}/`}>
+          <span class="eyebrow">
+            {number} / {kind}
+          </span>
+          <h3>{title} ↗</h3>
+          <p>{description}</p>
+        </a>
+      ))}
     </div>
   </section>
-  <footer class="wrap">
-    <p>
-      Experimental, independent fork of{" "}
-      <a href="https://github.com/floeorg/floe">Floe by floeorg</a> (MIT). Private source, public
-      binaries. Not affiliated with the original project.
-    </p>
+  <section class="wrap split integration">
     <div>
-      <a href={releases}>Downloads ↗︎</a>
-      <a href="/reference/cli/">CLI</a>
-      <a href="/llms.txt">LLMs</a>
-      <a href="/llms-full.txt">Full text</a>
+      <h2>
+        Already writing
+        <br />
+        <em>TypeScript?</em>
+      </h2>
+    </div>
+    <div>
+      <p>
+        Move one decision into a <code>.fl</code> file. Import the built module from your existing
+        app. Keep your framework, npm packages and test runner. There’s no Floe runtime to ship.
+      </p>
+      <a href="/tutorials/migration/">Migrate one module →</a>
+      <a href="/projects/interop/">TypeScript and npm →</a>
+      <a href="/projects/editor/">Set up your editor →</a>
+    </div>
+  </section>
+  <footer>
+    <div class="wrap">
+      <p>
+        Floe is an experimental, independent fork of{" "}
+        <a href="https://github.com/floeorg/floe">Floe by floeorg</a> (MIT). Private source, public
+        binaries. Not affiliated with the original project.
+      </p>
+      <nav aria-label="Resources">
+        <a href={releases}>Downloads ↗</a>
+        <a href="/reference/cli/">CLI</a>
+        <a href="/llms.txt">LLMs</a>
+        <a href="/llms-full.txt">Full text</a>
+      </nav>
     </div>
   </footer>
 </div>

@@ -1,0 +1,109 @@
+---
+import { getCollection, render, type CollectionEntry } from "astro:content";
+import Layout from "../Layout.astro";
+import Chapters from "../Chapters.astro";
+import Landscape from "../Landscape.astro";
+export async function getStaticPaths() {
+  const docs = await getCollection("docs");
+  return docs.map((entry) => ({ params: { slug: entry.id }, props: { entry, docs } }));
+}
+interface Props {
+  entry: CollectionEntry<"docs">;
+  docs: CollectionEntry<"docs">[];
+}
+const { entry, docs } = Astro.props;
+const { Content, headings } = await render(entry);
+const groups = [
+  { name: "Orientation", ids: ["why", "start", "projects/editor"] },
+  { name: "Language", ids: ["language/tour", "language/data", "language/errors"] },
+  {
+    name: "Projects",
+    ids: [
+      "tutorials",
+      "tutorials/readings",
+      "tutorials/checkout",
+      "tutorials/backend",
+      "tutorials/cookbook",
+      "tutorials/migration",
+    ],
+  },
+  { name: "Integration", ids: ["projects/modules", "projects/interop"] },
+  { name: "Reference", ids: ["reference/cli", "reference/config"] },
+];
+const order = groups.flatMap((group) => group.ids);
+const title = (id: string) => docs.find((doc) => doc.id === id)!.data.title;
+const index = order.indexOf(entry.id);
+const section = groups.find((group) => group.ids.includes(entry.id))!.name;
+const project = entry.id.startsWith("tutorials/");
+const toc = headings.filter((h) => h.depth === 2);
+---
+
+<Layout title={entry.data.title} description={entry.data.description}>
+  <div class:list={["reader", { project }]}>
+    <aside class="contents" data-pagefind-ignore>
+      <details open id="sections">
+        <summary>Browse guides</summary>
+        <nav aria-label="Guide chapters">
+          <a class="tour-link" href="/tour/">
+            Interactive tour →
+          </a>
+          {groups.map((group) => (
+            <div>
+              <h2>{group.name}</h2>
+              {group.ids.map((id) => (
+                <a href={`/${id}/`} aria-current={id === entry.id ? "page" : undefined}>
+                  {title(id)}
+                </a>
+              ))}
+            </div>
+          ))}
+          <a href="/library/">Standard library ↗</a>
+        </nav>
+      </details>
+    </aside>
+    <article>
+      <Landscape
+        label={section}
+        title={entry.data.title}
+        region={section === "Projects" ? "lake" : section === "Language" ? "summit" : "forest"}
+        compact
+      />
+      <div class="prose">
+        {entry.id === "language/tour" && (
+          <a class="trail" href="/tour/">
+            Prefer to learn by editing? Take the interactive tour →
+          </a>
+        )}
+        {project ? (
+          <Chapters slug={entry.id} source={entry.body ?? ""}>
+            <Content />
+          </Chapters>
+        ) : (
+          <Content />
+        )}
+      </div>
+      <nav class="pager" aria-label="Reading order" data-pagefind-ignore>
+        {index > 0 && <a href={`/${order[index - 1]}/`}>← {title(order[index - 1])}</a>}
+        {index < order.length - 1 ? (
+          <a href={`/${order[index + 1]}/`}>{title(order[index + 1])} →</a>
+        ) : (
+          <a href="/library/">Standard library →</a>
+        )}
+      </nav>
+    </article>
+    {!project && (
+      <aside class="outline" data-pagefind-ignore>
+        <h2>On this page</h2>
+        {toc.map((h) => (
+          <a href={`#${h.slug}`}>{h.text}</a>
+        ))}
+        <a class="trail" href="/playground/">
+          Open playground ↗
+        </a>
+      </aside>
+    )}
+  </div>
+  <script>
+    import "../reading";
+  </script>
+</Layout>

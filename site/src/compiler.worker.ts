@@ -8,11 +8,15 @@ export interface Preview {
 
 const ready = init();
 self.onmessage = async ({ data }: MessageEvent<{ id: number; source: string }>) => {
-  await ready;
-  const result: Preview = compile(data.source);
-  // The CLI's inline source map contains the entire input on one long line.
-  result.output = result.output.replace(/^\/\/# sourceMappingURL=data:.*$/m, "").trimEnd();
-  self.postMessage({ id: data.id, result });
+  try {
+    await ready;
+    const result: Preview = compile(data.source);
+    // The CLI's inline source map contains the entire input on one long line.
+    result.output = result.output.replace(/^\/\/# sourceMappingURL=data:.*$/m, "").trimEnd();
+    self.postMessage({ id: data.id, result });
+  } catch {
+    self.postMessage({ id: data.id, error: true });
+  }
 };
 self.onunhandledrejection = (event) => {
   event.preventDefault();

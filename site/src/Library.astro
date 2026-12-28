@@ -1,0 +1,505 @@
+---
+import Code from "./Code.astro";
+import api from "../.compiler/api.json";
+import examples from "../.compiler/examples.json";
+
+const modules = [...new Set(api.map((entry) => entry.module))].sort();
+const summaries: Record<string, string> = {
+  Array:
+    "Transform collections without mutating your inputs. Safe lookups return Option, not a sentinel index.",
+  Bool: "Branch with a value and a lazy callback.",
+  Console: "The host console, with variadic logging and labeled timers.",
+  Date: "JavaScript Date values. Calendar accessors use local time; ISO formatting uses UTC.",
+  Http: "Fetch and read responses with Promise<Result<…>>. Network failures are values; HTTP status codes still need checking.",
+  JSON: "JSON serialization and parsing. Parsing catches syntax errors, not mismatches with an inferred type.",
+  Map: "Typed key–value collections. Updates return new maps; keys use JavaScript Map equality.",
+  Math: "JavaScript's numerical functions, in a pipe-friendly surface. Angles are measured in radians.",
+  Number: "Parse, constrain, inspect, and format numbers.",
+  Option:
+    "Represent absence explicitly. Some carries a value; None compiles to undefined, not null.",
+  Pipe: "Observe a value in a pipeline without changing what flows through it.",
+  Promise:
+    "Work with the host's promises. Await infers an async enclosing function; rejected promises still reject unless handled.",
+  Record:
+    "Read string-keyed dictionaries. Record<K, V> is distinct from a structural record such as { name: string }.",
+  RegExp:
+    "Compile patterns safely, then work with native RegExp values. Global and sticky patterns remain stateful.",
+  Result:
+    "Make recoverable errors part of the type: Ok(value) or Err(error). Transform either side without throwing.",
+  Set: "Typed unique collections with immutable updates. Membership uses JavaScript Set equality, not structural equality.",
+  String: "Trim, split, transform, and search text using JavaScript string semantics.",
+  URL: "Parse absolute URLs without throwing. Successful values are native URL objects, ready for TypeScript interop.",
+  URLSearchParams:
+    "Read query strings, including repeated keys. Constructors accept arbitrary input; lookups return Option.",
+};
+---
+
+<section class="library" data-library aria-label="Standard library reference">
+  <div class="library-intro">
+    <p>
+      <strong>
+        {api.length} functions · {modules.length} modules
+      </strong>
+      <br />
+      Compiler built-ins. Ordinary TypeScript output. No Floe runtime.
+    </p>
+    <a href="#library-guide">
+      How to read a signature <span aria-hidden="true">↘</span>
+    </a>
+  </div>
+  <div class="library-controls">
+    <label class="search-label" for="library-search">
+      Find your next building block
+    </label>
+    <div class="search-row">
+      <input
+        id="library-search"
+        type="search"
+        placeholder="Search functions, types, or descriptions…"
+        autocomplete="off"
+        aria-controls="library-results"
+      />
+      <button type="button" data-library-reset>
+        Clear filters
+      </button>
+    </div>
+    <fieldset class="modules">
+      <legend>Filter by module</legend>
+      <div class="module-buttons">
+        <button type="button" data-library-module="" aria-pressed="true">
+          All <span>{api.length}</span>
+        </button>
+        {modules.map((module) => (
+          <button type="button" data-library-module={module} aria-pressed="false">
+            {module} <span>{api.filter((entry) => entry.module === module).length}</span>
+          </button>
+        ))}
+      </div>
+    </fieldset>
+    <p class="result-count" data-library-count role="status" aria-live="polite">
+      Showing all {api.length} functions
+    </p>
+  </div>
+  <noscript>
+    <p>
+      All signatures and examples are available below. Enable JavaScript for filtering and isolated
+      example execution.
+    </p>
+  </noscript>
+  <aside class="signature-guide" id="library-guide">
+    <h2>One signature, two ways to call it</h2>
+    <code>Array.map(Array&lt;T&gt;, (T) -&gt; U) -&gt; Array&lt;U&gt;</code>
+    <p>
+      Arguments are ordered; the receiver comes first. <code>T</code>, <code>U</code>, and{" "}
+      <code>V</code> are inferred type variables. <code>()</code> is unit. The arrow after the
+      closing parenthesis is the return type.
+    </p>
+    <div class="call-styles">
+      <code>Array.map(values, (n) =&gt; n * 2)</code>
+      <code>values |&gt; Array.map((n) =&gt; n * 2)</code>
+    </div>
+    <p>
+      Examples below were compiled and executed with Floe {examples[0].compiler}. “Run example”
+      executes that compiler-produced JavaScript in a sandbox without network access. The TypeScript
+      tab shows the real compiler output.
+    </p>
+  </aside>
+  <div id="library-results">
+    {modules.map((module) => {
+      const entries = api.filter((entry) => entry.module === module);
+      const example = examples.find((item) => item.module === module)!;
+      return (
+        <section
+          class="library-module"
+          data-module-section={module}
+          aria-labelledby={`module-${module}`}
+        >
+          <header class="module-heading">
+            <div>
+              <p class="eyebrow">Module / {entries.length} functions</p>
+              <h2 id={`module-${module}`}>
+                <a href={`#module-${module}`}>
+                  {module}
+                  <span aria-hidden="true"> ↗</span>
+                </a>
+              </h2>
+            </div>
+            <p>{summaries[module]}</p>
+          </header>
+          <details class="example" data-library-example={module}>
+            <summary>
+              <span class="example-kicker">Try it</span> {example.title}
+            </summary>
+            <div class="example-content">
+              <Code lang="floe" code={example.source} />
+              {example.fixture && (
+                <p class="fixture-note">
+                  Called with{" "}
+                  <code>
+                    {example.fixture === "response"
+                      ? 'new Response("A local response")'
+                      : "{ tea: 4, coffee: 6 }"}
+                  </code>{" "}
+                  from JavaScript.
+                </p>
+              )}
+              <div class="example-actions">
+                <button type="button" data-library-run={module}>
+                  Run example <span aria-hidden="true">↗</span>
+                </button>
+                <span>
+                  Expected result: <code>{example.expected}</code>
+                </span>
+              </div>
+              <output class="example-output" data-library-output aria-live="polite">
+                Ready to run locally.
+              </output>
+              <details class="compiled">
+                <summary>View compiler-emitted TypeScript</summary>
+                <Code lang="ts" code={example.typescript} />
+              </details>
+            </div>
+          </details>
+          <div class="function-list">
+            {entries.map((entry) => (
+              <article
+                class="function"
+                id={`${entry.module}.${entry.name}`}
+                data-library-function
+                data-search={`${entry.signature} ${entry.description}`.toLowerCase()}
+              >
+                <h3>
+                  <a href={`#${entry.module}.${entry.name}`}>
+                    {entry.name}
+                    <span aria-hidden="true"> #</span>
+                  </a>
+                </h3>
+                <pre class="signature"><code>{entry.signature}</code></pre>
+                <p>{entry.description}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+      );
+    })}
+  </div>
+  <div class="no-results" data-library-empty hidden>
+    <h2>No matching functions</h2>
+    <p>Try a shorter query, another module, or clear the filters.</p>
+    <button type="button" data-library-reset>
+      Show all functions
+    </button>
+  </div>
+  <p class="source-note">
+    Signatures come from <code>crates/floe-core/src/stdlib</code>, the compiler's own registry.
+    Collection callbacks, safe lookups, and return types match the registered API.
+  </p>
+</section>
+
+<script>
+  import "./library/client";
+</script>
+
+<style>
+  .library {
+    max-width: 1184px;
+    margin-inline: auto;
+    color: var(--sl-color-text, var(--ink));
+  }
+  .library [hidden] {
+    display: none !important;
+  }
+  .library-intro {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1.5rem;
+    border-block: 1px solid var(--line);
+    padding-block: 1.35rem;
+    margin-bottom: 2rem;
+  }
+  .library-intro p {
+    margin: 0;
+    line-height: 1.8;
+  }
+  .library a {
+    color: inherit;
+    text-underline-offset: 0.22em;
+  }
+  .library-intro a {
+    font-size: 0.85rem;
+    white-space: nowrap;
+  }
+  .library-controls {
+    padding: clamp(1.25rem, 3vw, 2rem);
+    background: var(--wash);
+    border: 1px solid var(--line);
+  }
+  .search-label {
+    display: block;
+    font-family: var(--book);
+    font-size: 1.55rem;
+    margin-bottom: 1rem;
+  }
+  .search-row {
+    display: flex;
+    gap: 0.75rem;
+  }
+  input {
+    min-width: 0;
+    flex: 1;
+    border: 1px solid var(--line);
+    border-radius: 0;
+    padding: 1rem;
+    background: var(--sl-color-bg, var(--paper));
+    color: inherit;
+    font: inherit;
+  }
+  button {
+    border: 1px solid var(--line);
+    background: var(--sl-color-bg, var(--paper));
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    padding: 0.65rem 0.85rem;
+  }
+  button:hover {
+    border-color: var(--ice);
+  }
+  :is(button, input, summary, a):focus-visible {
+    outline: 2px solid var(--ice);
+    outline-offset: 4px;
+  }
+  .modules {
+    margin: 1.4rem 0 0;
+    padding: 0;
+    border: 0;
+  }
+  legend {
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+    margin-bottom: 0.65rem;
+  }
+  .module-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+  .module-buttons button {
+    font-family: var(--sl-font-mono);
+    font-size: 0.73rem;
+    padding: 0.5rem 0.65rem;
+  }
+  .module-buttons button[aria-pressed="true"] {
+    background: var(--ink);
+    color: var(--paper);
+    border-color: var(--ink);
+  }
+  .module-buttons span {
+    opacity: 0.6;
+    margin-left: 0.35rem;
+    font-size: 0.65rem;
+  }
+  .result-count {
+    margin: 1.15rem 0 0;
+    font-size: 0.8rem;
+  }
+  .signature-guide {
+    border-left: 3px solid var(--ice);
+    margin-block: 2rem 3.5rem;
+    padding: 0.25rem 1.5rem;
+    max-width: 78ch;
+  }
+  .signature-guide h2 {
+    font-family: var(--book);
+    font-size: 1.5rem;
+    font-weight: 450;
+    margin: 0 0 0.85rem;
+  }
+  .signature-guide p {
+    font-size: 0.85rem;
+    line-height: 1.8;
+  }
+  code {
+    font-family: var(--sl-font-mono);
+    font-size: 0.82em;
+  }
+  .signature-guide > code {
+    display: block;
+    overflow-x: auto;
+    padding-block: 0.4rem;
+  }
+  .call-styles {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.5rem;
+  }
+  .call-styles code {
+    background: var(--wash);
+    padding: 0.55rem 0.7rem;
+  }
+  .library-module {
+    margin-block: 3.5rem;
+    scroll-margin-top: 6rem;
+  }
+  .module-heading {
+    display: grid;
+    grid-template-columns: 1fr 1.25fr;
+    gap: 2rem;
+    align-items: end;
+    padding-bottom: 1.25rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .eyebrow {
+    font-size: 0.68rem;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    margin: 0 0 0.5rem;
+  }
+  .module-heading h2 {
+    font-family: var(--book);
+    font-weight: 450;
+    font-size: clamp(2rem, 4vw, 3rem);
+    margin: 0;
+    overflow-wrap: anywhere;
+    scroll-margin-top: 6rem;
+  }
+  .module-heading a {
+    text-decoration: none;
+  }
+  .module-heading h2 span {
+    font-size: 0.6em;
+    opacity: 0.35;
+  }
+  .module-heading > p {
+    font-size: 0.9rem;
+    line-height: 1.8;
+    margin: 0;
+  }
+  .example {
+    border: 1px solid var(--line);
+    background: var(--wash);
+    margin-block: 1.25rem;
+  }
+  summary {
+    cursor: pointer;
+    padding: 1rem 1.2rem;
+    font-size: 0.85rem;
+  }
+  .example-kicker {
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    font-size: 0.68rem;
+    margin-inline: 0.5rem 1rem;
+  }
+  .example-content {
+    border-top: 1px solid var(--line);
+    padding: 1.25rem;
+  }
+  pre {
+    margin: 0;
+    overflow-x: auto;
+    line-height: 1.8;
+    tab-size: 4;
+  }
+  pre code {
+    font-size: 0.78rem;
+  }
+  .example-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin-top: 1rem;
+  }
+  .example-actions button {
+    background: var(--ink);
+    color: var(--paper);
+  }
+  .example-actions > span,
+  .fixture-note {
+    font-size: 0.78rem;
+  }
+  .example-output {
+    display: block;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    margin-top: 1rem;
+    padding: 1rem;
+    border: 1px solid var(--line);
+    background: var(--sl-color-bg, var(--paper));
+    font-family: var(--sl-font-mono);
+    font-size: 0.75rem;
+  }
+  .compiled {
+    margin-top: 1rem;
+  }
+  .compiled summary {
+    padding: 0.5rem 0;
+    font-size: 0.75rem;
+  }
+  .compiled pre {
+    padding-top: 1rem;
+  }
+  .function {
+    padding: 1.5rem 0;
+    border-bottom: 1px solid var(--line);
+    scroll-margin-top: 6rem;
+  }
+  .function h3 {
+    font-family: var(--sl-font-mono);
+    font-size: 1rem;
+    font-weight: 500;
+    margin: 0 0 0.6rem;
+  }
+  .function h3 a {
+    text-decoration: none;
+  }
+  .function h3 span {
+    opacity: 0.35;
+  }
+  .signature {
+    background: var(--wash);
+    padding: 0.7rem 0.9rem;
+  }
+  .function p {
+    font-size: 0.85rem;
+    line-height: 1.8;
+    margin: 0.7rem 0 0;
+    max-width: 85ch;
+  }
+  .no-results {
+    padding-block: 4rem;
+    text-align: center;
+  }
+  .source-note {
+    border-top: 1px solid var(--line);
+    padding-top: 1rem;
+    font-size: 0.75rem;
+    line-height: 1.8;
+  }
+  @media (max-width: 680px) {
+    .library-intro,
+    .search-row {
+      align-items: stretch;
+      flex-direction: column;
+    }
+    .module-heading {
+      grid-template-columns: 1fr;
+      gap: 1rem;
+    }
+    .library-controls {
+      padding: 1rem;
+    }
+    .signature-guide {
+      padding-left: 1rem;
+    }
+    .module-buttons button {
+      min-height: 2.5rem;
+    }
+    .example-content {
+      padding: 1rem;
+    }
+  }
+</style>

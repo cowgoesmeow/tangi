@@ -1,82 +1,66 @@
-import { minimalSetup } from "codemirror";
-import { EditorState } from "@codemirror/state";
 import { EditorView, lineNumbers, highlightActiveLine } from "@codemirror/view";
-import {
-  StreamLanguage,
-  HighlightStyle,
-  syntaxHighlighting,
-  bracketMatching,
-} from "@codemirror/language";
-import { javascript } from "@codemirror/lang-javascript";
-import { tags } from "@lezer/highlight";
+import { sourceExtensions, outputExtensions } from "./editors";
 import { demos } from "./demos";
 import type { Preview } from "./compiler.worker";
 
-const floe = StreamLanguage.define({
-  token(stream) {
-    if (stream.eatSpace()) return null;
-    if (stream.match(/^\/\/.*/)) return "comment";
-    if (stream.match(/^(?:"(?:\\.|[^"\\])*"?|`(?:\\.|[^`\\])*`?)/)) return "string";
-    if (
-      stream.match(
-        /^(?:export|import|from|trusted|type|fn|const|let|match|when|if|else|for|async|await|test|assert|true|false)\b/,
-      )
-    )
-      return "keyword";
-    if (stream.match(/^[A-Z]\w*/)) return "typeName";
-    if (stream.match(/^\d+(?:\.\d+)?/)) return "number";
-    if (stream.match(/^(?:\|>|->|=>|\?)/)) return "operator";
-    if (!stream.match(/^\w+/)) stream.next();
-    return null;
-  },
-});
-const colors = HighlightStyle.define([
-  { tag: tags.keyword, color: "light-dark(#6935aa,#cfadff)" },
-  { tag: tags.typeName, color: "light-dark(#00675e,#59e2ce)" },
-  { tag: tags.string, color: "light-dark(#276629,#a7df91)" },
-  { tag: tags.number, color: "light-dark(#9b2652,#ffa7d4)" },
-  { tag: tags.operator, color: "var(--ice)" },
-  { tag: tags.comment, color: "light-dark(#516479,#a2b3c9)" },
-]);
-const sample = document.querySelector<HTMLSelectElement>("#sample")!;
-const status = document.querySelector<HTMLElement>("#status")!;
-const messages = document.querySelector<HTMLElement>("#messages")!;
-const notice = document.querySelector<HTMLElement>("#notice")!;
-const copy = document.querySelector<HTMLButtonElement>("#copy")!;
+const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const root = element("workbench");
+const sample = element<HTMLSelectElement>("sample");
+const status = element("status");
+const messages = element("messages");
+const notice = element("notice");
+const copy = element<HTMLButtonElement>("copy");
+const downloadOutput = element<HTMLButtonElement>("download-output");
+const recover = element<HTMLButtonElement>("recover");
+const diagnosticsPanel = element<HTMLDetailsElement>("diagnostics");
+const storageKey = "floe-workbench-draft-v1";
 const example = new URLSearchParams(location.search).get("example");
-sample.value = (demos.find((d) => d.file === example) ?? demos[0]).file;
-const selected = () => demos[sample.selectedIndex].source;
-function initialSource() {
-  if (!location.hash) return selected();
-  try {
-    return decodeURIComponent(atob(location.hash.slice(1)));
-  } catch {
-    notice.textContent = "Invalid share link. Showing the example instead.";
-    return selected();
-  }
+sample.value = (demos.find((d) => d.file === example) ?? demos[0]!).file;
+let draft: string | null = null;
+try {
+  draft = localStorage.getItem(storageKey);
+} catch {
+  /* Storage is optional. */
 }
-const common = [minimalSetup, lineNumbers(), syntaxHighlighting(colors)];
+function initialSource() {
+  if (location.hash) {
+    try {
+      return decodeURIComponent(atob(location.hash.slice(1)));
+    } catch {
+      notice.textContent = "Invalid share link. Showing the example instead.";
+      return demos.find((d) => d.file === sample.value)!.source;
+    }
+  }
+  if (!example && draft !== null) {
+    notice.textContent = "Recovered your last local draft.";
+    return draft;
+  }
+  return demos.find((d) => d.file === sample.value)!.source;
+}
+const initial = initialSource();
+recover.hidden = draft === null || draft === initial;
 const output = new EditorView({
-  parent: document.querySelector("#output")!,
+  parent: element("output"),
   extensions: [
-    common,
-    javascript({ typescript: true, jsx: true }),
-    EditorState.readOnly.of(true),
-    EditorView.editable.of(false),
+    lineNumbers(),
+    outputExtensions,
     EditorView.contentAttributes.of({ "aria-label": "Generated TypeScript", tabindex: "0" }),
   ],
 });
 const source = new EditorView({
-  parent: document.querySelector("#source")!,
-  doc: initialSource(),
+  parent: element("source"),
+  doc: initial,
   extensions: [
-    common,
-    floe,
-    bracketMatching(),
+    lineNumbers(),
+    sourceExtensions,
     highlightActiveLine(),
-    EditorState.tabSize.of(4),
     EditorView.contentAttributes.of({ "aria-label": "Floe source", spellcheck: "false" }),
     EditorView.updateListener.of((update) => {
+      if (update.selectionSet || update.docChanged) {
+        const head = update.state.selection.main.head;
+        const line = update.state.doc.lineAt(head);
+        element("cursor").textContent = `Ln ${line.number}, Col ${head - line.from + 1}`;
+      }
       if (update.docChanged) {
         notice.textContent = "";
         schedule();
@@ -94,50 +78,116 @@ function replace(view: EditorView, insert: string) {
 let id = 0;
 let debounce: number;
 let worker: Worker | undefined;
+let compiledSource = "";
 function unavailable() {
   worker?.terminate();
   worker = undefined;
-  status.textContent = "Compiler unavailable. Edit to retry or reload the page.";
+  status.textContent = "Compiler unavailable. Edit to retry or reload.";
+  status.dataset.state = "error";
+  copy.disabled = downloadOutput.disabled = true;
   replace(output, "");
+}
+function setPanel(panel: "source" | "output") {
+  root.dataset.panel = panel;
+  element("tab-source").setAttribute("aria-pressed", String(panel === "source"));
+  element("tab-output").setAttribute("aria-pressed", String(panel === "output"));
+  requestAnimationFrame(() => {
+    source.requestMeasure();
+    output.requestMeasure();
+  });
+}
+function renderDiagnostics(diagnostics: Preview["diagnostics"]) {
+  messages.replaceChildren();
+  element("diagnostic-count").textContent = String(diagnostics.length);
+  diagnosticsPanel.open = diagnostics.length > 0;
+  if (!diagnostics.length) {
+    const empty = document.createElement("p");
+    empty.textContent = "No diagnostics. Looking good.";
+    messages.append(empty);
+  }
+  for (const diagnostic of diagnostics) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = `${diagnostic.line}:${diagnostic.column} · ${diagnostic.code || diagnostic.severity} — ${diagnostic.message}`;
+    button.title = "Jump to this diagnostic";
+    button.onclick = () => {
+      if (source.state.doc.toString() !== compiledSource) return;
+      const line = source.state.doc.line(
+        Math.min(source.state.doc.lines, Math.max(1, diagnostic.line)),
+      );
+      const anchor = Math.min(line.to, line.from + Math.max(0, diagnostic.column - 1));
+      setPanel("source");
+      source.dispatch({
+        selection: { anchor },
+        effects: EditorView.scrollIntoView(anchor, { y: "center" }),
+      });
+      source.focus();
+    };
+    messages.append(button);
+  }
 }
 function schedule() {
   const revision = ++id;
-  copy.disabled = true;
-  messages.textContent = "";
-  if (worker) status.textContent = "Checking…";
+  copy.disabled = downloadOutput.disabled = true;
+  messages.replaceChildren();
+  element("diagnostic-count").textContent = "…";
+  status.textContent = worker ? "Compiling…" : "Loading compiler…";
+  status.dataset.state = "pending";
   window.clearTimeout(debounce);
   debounce = window.setTimeout(() => {
-    if (!worker) {
-      worker = new Worker(new URL("./compiler.worker.ts", import.meta.url), { type: "module" });
-      worker.onerror = unavailable;
-      worker.onmessage = ({
-        data,
-      }: MessageEvent<{ id: number; result: Preview; error?: boolean }>) => {
-        if (data.error) return unavailable();
-        if (data.id !== id) return;
-        const { output: code, diagnostics, success } = data.result;
-        replace(output, code);
-        copy.disabled = !code;
-        status.textContent = success
-          ? diagnostics.length
-            ? "Compiled with diagnostics"
-            : "Compiled successfully"
-          : "Check your code";
-        messages.textContent = diagnostics
-          .map((d) => `${d.line}:${d.column} · ${d.code || d.severity} — ${d.message}`)
-          .join("\n");
-      };
+    const text = source.state.doc.toString();
+    try {
+      localStorage.setItem(storageKey, text);
+    } catch {
+      notice.textContent = "Local saving is unavailable. Share or download to keep your work.";
     }
-    worker.postMessage({ id: revision, source: source.state.doc.toString() });
+    try {
+      if (!worker) {
+        worker = new Worker(new URL("./compiler.worker.ts", import.meta.url), { type: "module" });
+        worker.onerror = unavailable;
+        worker.onmessage = ({
+          data,
+        }: MessageEvent<{ id: number; result: Preview; error?: boolean }>) => {
+          if (data.id !== undefined && data.id !== id) return;
+          if (data.error) return unavailable();
+          compiledSource = source.state.doc.toString();
+          const { output: code, diagnostics, success } = data.result;
+          replace(output, code);
+          copy.disabled = downloadOutput.disabled = !code;
+          status.dataset.state = success ? "success" : "error";
+          status.textContent = success
+            ? diagnostics.length
+              ? "Compiled with diagnostics"
+              : "Compiled successfully"
+            : "Check your code";
+          renderDiagnostics(diagnostics);
+        };
+      }
+      worker.postMessage({ id: revision, source: text });
+    } catch {
+      unavailable();
+    }
   }, 180);
 }
 schedule();
 function reset() {
-  history.replaceState(null, "", `?example=${sample.value}`);
-  replace(source, selected());
+  const url = new URL(location.href);
+  url.searchParams.set("example", sample.value);
+  url.hash = "";
+  history.replaceState(null, "", url);
+  const text = demos.find((d) => d.file === sample.value)!.source;
+  if (source.state.doc.toString() === text) schedule();
+  else replace(source, text);
+  notice.textContent = "Example restored.";
 }
 sample.onchange = reset;
-document.querySelector("#reset")!.addEventListener("click", reset);
+element("reset").onclick = reset;
+recover.onclick = () => {
+  if (draft === null) return;
+  replace(source, draft);
+  recover.hidden = true;
+  notice.textContent = "Previous local draft recovered.";
+};
 async function clipboard(text: string, label: string) {
   try {
     await navigator.clipboard.writeText(text);
@@ -146,13 +196,66 @@ async function clipboard(text: string, label: string) {
     notice.textContent =
       label === "Link"
         ? "Copy the link from the address bar."
-        : "Select the output and copy it manually.";
+        : "Select the code and copy it manually.";
   }
 }
-copy.onclick = () => clipboard(output.state.doc.toString(), "Output");
-document.querySelector("#share")!.addEventListener("click", () => {
+copy.onclick = () => void clipboard(output.state.doc.toString(), "Output");
+element("copy-source").onclick = () => void clipboard(source.state.doc.toString(), "Source");
+function share() {
   const url = new URL(location.href);
   url.hash = btoa(encodeURIComponent(source.state.doc.toString()));
   history.replaceState(null, "", url);
   void clipboard(url.href, "Link");
+}
+element("share").onclick = share;
+function download(text: string, filename: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  notice.textContent = `Downloaded ${filename}.`;
+}
+element("download-source").onclick = () => download(source.state.doc.toString(), "main.fl");
+downloadOutput.onclick = () => download(output.state.doc.toString(), "main.ts");
+element("tab-source").onclick = () => setPanel("source");
+element("tab-output").onclick = () => setPanel("output");
+element("split").oninput = (event) => {
+  root.style.setProperty("--split", `${(event.target as HTMLInputElement).value}%`);
+  source.requestMeasure();
+  output.requestMeasure();
+};
+element("layout").onclick = () => {
+  const stacked = root.dataset.layout !== "stack";
+  root.dataset.layout = stacked ? "stack" : "split";
+  element("layout").textContent = stacked ? "Split panels" : "Stack panels";
+  element("layout").setAttribute("aria-pressed", String(stacked));
+  source.requestMeasure();
+  output.requestMeasure();
+};
+function focusMode(enabled: boolean) {
+  root.dataset.focus = String(enabled);
+  element("focus").textContent = enabled ? "Exit focus" : "Focus mode";
+  element("focus").setAttribute("aria-pressed", String(enabled));
+  source.requestMeasure();
+  output.requestMeasure();
+}
+element("focus").onclick = () => focusMode(root.dataset.focus !== "true");
+document.addEventListener("keydown", (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "s") {
+    event.preventDefault();
+    share();
+  }
+  if (event.key === "Escape" && root.dataset.focus === "true") {
+    focusMode(false);
+    element("focus").focus();
+  }
+});
+window.addEventListener("pagehide", () => {
+  try {
+    localStorage.setItem(storageKey, source.state.doc.toString());
+  } catch {
+    /* Storage is optional. */
+  }
 });

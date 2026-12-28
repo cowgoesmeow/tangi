@@ -1,0 +1,179 @@
+.studio > nav {
+  display: flex;
+  align-items: center;
+  gap: 1.55rem;
+  overflow: auto;
+  white-space: nowrap;
+  scrollbar-width: thin;
+  margin-block: 1.8rem;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.94rem;
+}
+.studio > nav a {
+  text-decoration: none;
+  padding: 0.75rem 0.12rem;
+  color: var(--sl-color-text);
+  border-bottom: 3px solid transparent;
+}
+.studio > nav a[aria-current],
+.studio > nav a:hover {
+  color: var(--ice);
+  border-color: currentColor;
+}
+.studio > nav span {
+  font: 500 0.8rem var(--sl-font-mono);
+  padding-right: 0.55rem;
+}
+.lesson {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 6fr);
+  gap: clamp(1.75rem, 4vw, 4rem);
+  align-items: start;
+}
+.brief h2,
+.history h2 {
+  font: 520 2rem/1.2 var(--book);
+}
+.brief h3 {
+  margin-block: 1.7rem 0.75rem;
+  font-size: 1rem;
+}
+.brief p {
+  margin-block: 1.3rem;
+}
+.brief p:first-child {
+  margin-top: 0;
+}
+.expected {
+  border-left: 2px solid var(--line);
+  padding-left: 1rem;
+  font-size: 0.88rem;
+  overflow-wrap: anywhere;
+}
+.expected code {
+  color: var(--ink);
+}
+.live {
+  width: 100%;
+  min-width: 0;
+  align-self: start;
+}
+.snippet {
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 0.865rem;
+  overflow: hidden;
+}
+.brief .snippet {
+  border: 1px solid var(--line);
+  border-radius: 0.65rem;
+}
+.snippet .cm-editor .cm-scroller {
+  font-family: var(--sl-font-mono);
+  line-height: 1.75;
+  max-height: min(65vh, 36rem);
+  overscroll-behavior-x: contain;
+}
+.snippet .cm-content {
+  padding: 1rem;
+}
+.snippet .cm-editor.cm-focused {
+  outline: 2px solid var(--ice);
+  outline-offset: -2px;
+}
+.snippet .cm-cursor {
+  border-left-color: var(--ink);
+}
+.snippet .cm-selectionBackground {
+  background: var(--line) !important;
+}
+.live-bar {
+  flex-wrap: wrap;
+  gap: 0.45rem 1rem;
+}
+.live-bar strong {
+  margin: 0 auto 0 0;
+}
+.live-bar[role] {
+  border-top: 1px solid var(--line);
+  font-family: var(--sl-font);
+  font-size: 0.85rem;
+}
+.live-bar button[aria-pressed="true"] {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 0.35em;
+}
+.verdict {
+  padding: 0.75rem 1rem;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--ice);
+  background: var(--wash);
+  overflow-wrap: anywhere;
+}
+.verdict div {
+  white-space: pre-wrap;
+  font: 500 0.8rem/1.6 var(--sl-font-mono);
+  margin-top: 0.5rem;
+}
+.verdict[data-error="true"] {
+  color: #a03915;
+  background: #ffede1;
+}
+[data-theme="dark"] .verdict[data-error="true"] {
+  color: #ffcca4;
+  background: #381f29;
+}
+.landing .exercise h2 {
+  margin-bottom: 1.4rem;
+}
+.history {
+  max-width: 52rem;
+  margin: 3rem auto;
+}
+.history section {
+  position: relative;
+  padding: 0 0 3rem 2rem;
+  border-left: 1px solid var(--line);
+}
+.history section:before {
+  content: "";
+  position: absolute;
+  top: 0.3rem;
+  left: -0.38rem;
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 100%;
+  background: var(--ice);
+}
+.history p {
+  margin-block: 1rem;
+}
+.history time {
+  font: 500 0.8rem var(--sl-font-mono);
+}
+.history nav {
+  display: flex;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+  margin-bottom: 2rem;
+}
+@media (max-width: 53rem) {
+  .lesson {
+    display: block;
+  }
+  .live {
+    margin-top: 1.5rem;
+  }
+  .snippet,
+  .live pre {
+    font-size: 0.79rem;
+  }
+  .studio > nav {
+    margin-block: 1rem;
+  }
+  .history section {
+    padding-left: 1rem;
+  }
+}

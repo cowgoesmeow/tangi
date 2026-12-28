@@ -1,0 +1,179 @@
+export interface LibraryExample {
+  module: string;
+  title: string;
+  source: string;
+  expected: string;
+  fixture?: "response" | "record";
+}
+
+// Only these reviewed programs are compiled/executed. The reference has no code-input evaluator.
+export const examples: LibraryExample[] = [
+  {
+    module: "Array",
+    title: "Transform, filter, and total",
+    source: `export fn sample(): number {
+    const doubled = Array.map([1, 2, 3, 4], (n) => n * 2)
+    Array.sum(Array.filter(doubled, (n) => n > 4))
+}`,
+    expected: "14",
+  },
+  {
+    module: "Bool",
+    title: "Compute a branch lazily",
+    source: `export fn sample(): string {
+    Bool.guard(true, "closed", () => "open")
+}`,
+    expected: "open",
+  },
+  {
+    module: "Console",
+    title: "Print a diagnostic",
+    source: `export fn sample(): string {
+    Console.log("Hello from Floe")
+    "logged"
+}`,
+    expected: "logged",
+  },
+  {
+    module: "Date",
+    title: "Format the Unix epoch",
+    source: `export fn sample(): string {
+    Date.toIso(Date.fromMillis(0))
+}`,
+    expected: "1970-01-01T00:00:00.000Z",
+  },
+  {
+    module: "Http",
+    title: "Read a local Response — no network",
+    source: `export fn sample(response: Response) {
+    const body = Promise.await(Http.text(response))
+    Result.unwrapOr(body, "unreadable")
+}`,
+    fixture: "response",
+    expected: "A local response",
+  },
+  {
+    module: "JSON",
+    title: "Serialize an ordinary array",
+    source: `export fn sample(): string {
+    JSON.stringify([1, 2, 3])
+}`,
+    expected: "[1,2,3]",
+  },
+  {
+    module: "Map",
+    title: "Look up a map entry safely",
+    source: `export fn sample(): number {
+    const prices = Map.fromArray([("tea", 4), ("coffee", 6)])
+    Option.unwrapOr(Map.get(prices, "tea"), 0)
+}`,
+    expected: "4",
+  },
+  {
+    module: "Math",
+    title: "Compute a hypotenuse",
+    source: `export fn sample(): number {
+    Math.sqrt(Math.pow(3, 2) + Math.pow(4, 2))
+}`,
+    expected: "5",
+  },
+  {
+    module: "Number",
+    title: "Parse and constrain a value",
+    source: `export fn sample(): number {
+    const parsed = Number.parse("120")
+    Number.clamp(Result.unwrapOr(parsed, 0), 0, 100)
+}`,
+    expected: "100",
+  },
+  {
+    module: "Option",
+    title: "Provide a missing-value fallback",
+    source: `export fn sample(): string {
+    const first = Array.head(["fjord", "forest"])
+    Option.unwrapOr(Option.map(first, (s) => String.toUpperCase(s)), "EMPTY")
+}`,
+    expected: "FJORD",
+  },
+  {
+    module: "Pipe",
+    title: "Inspect without changing a value",
+    source: `export fn sample(): number {
+    Pipe.tap(42, (value) => Console.log(value))
+}`,
+    expected: "42",
+  },
+  {
+    module: "Promise",
+    title: "Await a fulfilled promise",
+    source: `export fn sample() {
+    Promise.await(Promise.resolve(42))
+}`,
+    expected: "42",
+  },
+  {
+    module: "Record",
+    title: "Read a record's own keys",
+    source: `export fn sample(prices: Record<string, number>): number {
+    Record.size(prices)
+}`,
+    fixture: "record",
+    expected: "2",
+  },
+  {
+    module: "RegExp",
+    title: "Compile and test a pattern safely",
+    source: `export fn sample(): boolean {
+    match RegExp.compile("^floe$", "i") {
+        Ok(pattern) -> RegExp.test(pattern, "FLOE"),
+        Err(_) -> false,
+    }
+}`,
+    expected: "true",
+  },
+  {
+    module: "Result",
+    title: "Recover from a parse failure",
+    source: `export fn sample(): number {
+    const parsed = Number.parse("not a number")
+    Result.unwrapOr(parsed, 10)
+}`,
+    expected: "10",
+  },
+  {
+    module: "Set",
+    title: "Deduplicate values",
+    source: `export fn sample(): number {
+    Set.size(Set.fromArray([1, 1, 2, 3, 3]))
+}`,
+    expected: "3",
+  },
+  {
+    module: "String",
+    title: "Normalize a label",
+    source: `export fn sample(): string {
+    String.toLowerCase(String.trim("  North Sea  "))
+}`,
+    expected: "north sea",
+  },
+  {
+    module: "URL",
+    title: "Read a URL's hostname",
+    source: `export fn sample(): string {
+    match URL.parse("https://example.com/library?q=floe") {
+        Ok(url) -> URL.hostname(url),
+        Err(_) -> "invalid URL",
+    }
+}`,
+    expected: "example.com",
+  },
+  {
+    module: "URLSearchParams",
+    title: "Preserve repeated query values",
+    source: `export fn sample(): string {
+    const query = URLSearchParams.parse("tag=ice&tag=sea")
+    Array.join(URLSearchParams.getAll(query, "tag"), ", ")
+}`,
+    expected: "ice, sea",
+  },
+];
