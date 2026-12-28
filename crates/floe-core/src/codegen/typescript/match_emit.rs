@@ -22,12 +22,18 @@ impl<'a> TypeScriptGenerator<'a> {
     ) -> Document {
         // A switch preserves strict equality and order only for unguarded
         // literals, optionally followed by an irrefutable default.
-        let switch = !arms.is_empty() && arms.iter().enumerate().all(|(index, arm)| {
-            arm.guard.is_none() && (matches!(arm.pattern.kind, PatternKind::Literal(_))
-                || (index + 1 == arms.len()
-                    && matches!(arm.pattern.kind, PatternKind::Wildcard)))
-        });
-        let capture = self.ctx.lowering.matches.plan(subject.id)
+        let switch = !arms.is_empty()
+            && arms.iter().enumerate().all(|(index, arm)| {
+                arm.guard.is_none()
+                    && (matches!(arm.pattern.kind, PatternKind::Literal(_))
+                        || (index + 1 == arms.len()
+                            && matches!(arm.pattern.kind, PatternKind::Wildcard)))
+            });
+        let capture = self
+            .ctx
+            .lowering
+            .matches
+            .plan(subject.id)
             .is_some_and(|plan| plan.subject.is_some());
         let mut docs = Vec::new();
         let reference;
@@ -39,17 +45,27 @@ impl<'a> TypeScriptGenerator<'a> {
                 pretty::str("; "),
             ]);
             reference = TypedExpr::synthetic_with_type(
-                ExprKind::Identifier(name), subject.ty.clone(), subject.span,
+                ExprKind::Identifier(name),
+                subject.ty.clone(),
+                subject.span,
             );
             &reference
         } else {
             subject
         };
         if switch {
-            docs.extend([pretty::str("switch ("), self.emit_expr(subject), pretty::str(") { ")]);
+            docs.extend([
+                pretty::str("switch ("),
+                self.emit_expr(subject),
+                pretty::str(") { "),
+            ]);
             for arm in arms {
                 if let PatternKind::Literal(literal) = &arm.pattern.kind {
-                    docs.extend([pretty::str("case "), self.emit_literal_pattern(literal), pretty::str(": ")]);
+                    docs.extend([
+                        pretty::str("case "),
+                        self.emit_literal_pattern(literal),
+                        pretty::str(": "),
+                    ]);
                 } else {
                     docs.push(pretty::str("default: "));
                 }
@@ -61,9 +77,18 @@ impl<'a> TypeScriptGenerator<'a> {
             for arm in arms {
                 let mut bindings = Vec::new();
                 let mut captures = Vec::new();
-                let condition = self.emit_pattern_condition(subject, &arm.pattern, &mut bindings, &mut captures);
+                let condition = self.emit_pattern_condition(
+                    subject,
+                    &arm.pattern,
+                    &mut bindings,
+                    &mut captures,
+                );
                 collect_bindings_inner(
-                    &self.emit_expr_string(subject), &subject.ty, &arm.pattern, self.ctx, &mut bindings,
+                    &self.emit_expr_string(subject),
+                    &subject.ty,
+                    &arm.pattern,
+                    self.ctx,
+                    &mut bindings,
                 );
                 // Keep condition temporaries outside the binding scope: an arm
                 // may bind the subject's own name without a temporal dead zone.
@@ -73,7 +98,10 @@ impl<'a> TypeScriptGenerator<'a> {
                         docs.push(pretty::str(format!("let {capture}: string[] | null; ")));
                     }
                 }
-                let irrefutable = matches!(arm.pattern.kind, PatternKind::Wildcard | PatternKind::Binding(_));
+                let irrefutable = matches!(
+                    arm.pattern.kind,
+                    PatternKind::Wildcard | PatternKind::Binding(_)
+                );
                 if irrefutable {
                     docs.push(pretty::str("{ "));
                 } else {
@@ -83,7 +111,11 @@ impl<'a> TypeScriptGenerator<'a> {
                     docs.push(pretty::str(format!("const {name} = {access}; ")));
                 }
                 if let Some(guard) = &arm.guard {
-                    docs.extend([pretty::str("if ("), self.emit_expr(guard), pretty::str(") { ")]);
+                    docs.extend([
+                        pretty::str("if ("),
+                        self.emit_expr(guard),
+                        pretty::str(") { "),
+                    ]);
                 }
                 docs.push(self.emit_to(&arm.body, super::control_flow::Destination::Return));
                 if arm.guard.is_some() {
@@ -95,9 +127,13 @@ impl<'a> TypeScriptGenerator<'a> {
                 }
             }
         }
-        if !arms.last().is_some_and(|arm| arm.guard.is_none()
-            && matches!(arm.pattern.kind, PatternKind::Wildcard | PatternKind::Binding(_)))
-        {
+        if !arms.last().is_some_and(|arm| {
+            arm.guard.is_none()
+                && matches!(
+                    arm.pattern.kind,
+                    PatternKind::Wildcard | PatternKind::Binding(_)
+                )
+        }) {
             docs.push(self.match_failure("non-exhaustive match"));
         }
         pretty::concat(docs)
@@ -123,7 +159,12 @@ impl<'a> TypeScriptGenerator<'a> {
         pretty::str(out)
     }
 
-    pub(super) fn emit_match(&mut self, subject: &TypedExpr, arms: &[TypedMatchArm], jsx_root: bool) -> Document {
+    pub(super) fn emit_match(
+        &mut self,
+        subject: &TypedExpr,
+        arms: &[TypedMatchArm],
+        jsx_root: bool,
+    ) -> Document {
         // Projection lowering creates one synthetic irrefutable binding. Keep
         // its value and all stage arguments in the enclosing await context:
         // an async IIFE would assimilate a promise returned by the stage.
@@ -133,7 +174,8 @@ impl<'a> TypeScriptGenerator<'a> {
             && let PatternKind::Binding(name) = &arm.pattern.kind
         {
             let subject = self.emit_expr(subject);
-            let body = self.emit_expression_capture(name, subject, |this| this.emit_expr(&arm.body));
+            let body =
+                self.emit_expression_capture(name, subject, |this| this.emit_expr(&arm.body));
             return Self::capture_at(body, jsx_root);
         }
         let plan = self.ctx.lowering.matches.plan(subject.id);
@@ -325,9 +367,17 @@ impl<'a> TypeScriptGenerator<'a> {
         let mut bindings = Vec::new();
         let mut captures = Vec::new();
         let condition = self.emit_pattern_condition(subject, pattern, &mut bindings, &mut captures);
-        self.projection_bindings.extend(captures.into_iter().map(|name| format!("{name}: string[] | null")));
+        self.projection_bindings.extend(
+            captures
+                .into_iter()
+                .map(|name| format!("{name}: string[] | null")),
+        );
         collect_bindings_inner(
-            &self.emit_expr_string(subject), &subject.ty, pattern, self.ctx, &mut bindings,
+            &self.emit_expr_string(subject),
+            &subject.ty,
+            pattern,
+            self.ctx,
+            &mut bindings,
         );
         (condition, bindings)
     }
@@ -370,6 +420,8 @@ impl<'a> TypeScriptGenerator<'a> {
                 pretty::str(")"),
             ]),
             PatternKind::Variant { name, fields } => {
+                let qualified_name = name;
+                let name = name.rsplit('.').next().unwrap_or(name);
                 let subj_str = self.emit_expr_string(subject);
                 let mut docs = vec![pretty::str(type_layout::variant_discriminant_for(
                     &subject.ty,
@@ -380,7 +432,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 let field_names = self
                     .ctx
                     .variant_info
-                    .get(name.as_str())
+                    .get(qualified_name.as_str())
                     .map(|(_, names)| names.clone());
                 let total = fields.len();
                 for (i, field_name, field_pat) in fields.entries() {
@@ -406,28 +458,40 @@ impl<'a> TypeScriptGenerator<'a> {
                         ExprKind::Identifier(field_access),
                         subject.span,
                     );
-                    field_expr.ty = project_pattern_type(self.ctx, &subject.ty, Some(name), field_name, i).into();
-                    docs.push(self.emit_pattern_condition(&field_expr, field_pat, bindings, captures));
+                    field_expr.ty =
+                        project_pattern_type(self.ctx, &subject.ty, Some(name), field_name, i)
+                            .into();
+                    docs.push(self.emit_pattern_condition(
+                        &field_expr,
+                        field_pat,
+                        bindings,
+                        captures,
+                    ));
                 }
                 pretty::concat(docs)
             }
             PatternKind::Record { fields } => {
                 let subj_str = self.emit_expr_string(subject);
                 let ctx = self.ctx;
-                let items = fields
-                    .iter()
-                    .map(|(name, pat)| (format!("{subj_str}.{name}"), pat,
-                        project_pattern_type(ctx, &subject.ty, None, Some(name), 0)));
+                let items = fields.iter().map(|(name, pat)| {
+                    (
+                        format!("{subj_str}.{name}"),
+                        pat,
+                        project_pattern_type(ctx, &subject.ty, None, Some(name), 0),
+                    )
+                });
                 self.emit_field_pattern_conditions(subject.span, items, bindings, captures)
             }
             PatternKind::Tuple(patterns) => {
                 let subj_str = self.emit_expr_string(subject);
                 let ctx = self.ctx;
-                let items = patterns
-                    .iter()
-                    .enumerate()
-                    .map(|(i, pat)| (format!("{subj_str}[{i}]"), pat,
-                        project_pattern_type(ctx, &subject.ty, None, None, i)));
+                let items = patterns.iter().enumerate().map(|(i, pat)| {
+                    (
+                        format!("{subj_str}[{i}]"),
+                        pat,
+                        project_pattern_type(ctx, &subject.ty, None, None, i),
+                    )
+                });
                 self.emit_field_pattern_conditions(subject.span, items, bindings, captures)
             }
             PatternKind::StringPattern { segments } => {
@@ -459,12 +523,7 @@ impl<'a> TypeScriptGenerator<'a> {
                         elements.len()
                     )));
                     self.append_array_element_conditions(
-                        elements,
-                        &subj_str,
-                        subject,
-                        bindings,
-                        &mut docs,
-                        captures,
+                        elements, &subj_str, subject, bindings, &mut docs, captures,
                     );
                 }
                 pretty::concat(docs)
@@ -554,8 +613,10 @@ impl<'a> TypeScriptGenerator<'a> {
                 continue;
             }
             docs.push(pretty::str(" && "));
-            let mut elem_expr =
-                TypedExpr::synthetic_typed(ExprKind::Identifier(format!("{subj_str}[{i}]")), subject.span);
+            let mut elem_expr = TypedExpr::synthetic_typed(
+                ExprKind::Identifier(format!("{subj_str}[{i}]")),
+                subject.span,
+            );
             elem_expr.ty = project_pattern_type(self.ctx, &subject.ty, None, None, i).into();
             docs.push(self.emit_pattern_condition(&elem_expr, pat, bindings, captures));
         }
@@ -623,7 +684,12 @@ fn collect_bindings_inner(
             bindings.push((name.clone(), subject_str.to_string()));
         }
         PatternKind::Variant { name, fields } => {
-            let field_names = ctx.variant_info.get(name.as_str()).map(|(_, names)| names);
+            let qualified_name = name;
+            let name = name.rsplit('.').next().unwrap_or(name);
+            let field_names = ctx
+                .variant_info
+                .get(qualified_name.as_str())
+                .map(|(_, names)| names);
             let total = fields.len();
             for (i, field_name, field_pat) in fields.entries() {
                 let field_access = match field_name {
@@ -649,19 +715,37 @@ fn collect_bindings_inner(
         PatternKind::Record { fields } => {
             for (name, pat) in fields {
                 let field_access = format!("{subject_str}.{name}");
-                collect_bindings_inner(&field_access, &project_pattern_type(ctx, subject_ty, None, Some(name), 0), pat, ctx, bindings);
+                collect_bindings_inner(
+                    &field_access,
+                    &project_pattern_type(ctx, subject_ty, None, Some(name), 0),
+                    pat,
+                    ctx,
+                    bindings,
+                );
             }
         }
         PatternKind::Tuple(patterns) => {
             for (i, pat) in patterns.iter().enumerate() {
                 let elem_access = format!("{subject_str}[{i}]");
-                collect_bindings_inner(&elem_access, &project_pattern_type(ctx, subject_ty, None, None, i), pat, ctx, bindings);
+                collect_bindings_inner(
+                    &elem_access,
+                    &project_pattern_type(ctx, subject_ty, None, None, i),
+                    pat,
+                    ctx,
+                    bindings,
+                );
             }
         }
         PatternKind::Array { elements, rest } => {
             for (i, pat) in elements.iter().enumerate() {
                 let elem_access = format!("{subject_str}[{i}]");
-                collect_bindings_inner(&elem_access, &project_pattern_type(ctx, subject_ty, None, None, i), pat, ctx, bindings);
+                collect_bindings_inner(
+                    &elem_access,
+                    &project_pattern_type(ctx, subject_ty, None, None, i),
+                    pat,
+                    ctx,
+                    bindings,
+                );
             }
             if let Some(name) = rest
                 && name != "_"
@@ -671,8 +755,10 @@ fn collect_bindings_inner(
             }
         }
         // String captures were bound while rendering the condition.
-        PatternKind::StringPattern { .. } | PatternKind::Wildcard
-        | PatternKind::Literal(_) | PatternKind::Range { .. } => {}
+        PatternKind::StringPattern { .. }
+        | PatternKind::Wildcard
+        | PatternKind::Literal(_)
+        | PatternKind::Range { .. } => {}
     }
 }
 
@@ -698,34 +784,53 @@ pub(super) fn project_pattern_type(
             if let Some(variant) = variant
                 && let Some(crate::parser::ast::TypeDef::Union(variants)) = ctx.type_defs.get(name)
             {
-                return variants.iter().find(|item| item.name == variant)
+                return variants
+                    .iter()
+                    .find(|item| item.name == variant)
                     .and_then(|item| {
-                        field.map_or_else(|| item.fields.get(index), |name| item.fields.iter().find(|item| item.name.as_deref() == Some(name)))
+                        field.map_or_else(
+                            || item.fields.get(index),
+                            |name| {
+                                item.fields
+                                    .iter()
+                                    .find(|item| item.name.as_deref() == Some(name))
+                            },
+                        )
                     })
-                    .map_or(Type::Unknown, |item| ctx.pattern_field_type(subject, &item.type_ann));
+                    .map_or(Type::Unknown, |item| {
+                        ctx.pattern_field_type(subject, &item.type_ann)
+                    });
             }
             if let Some(field) = field {
                 return crate::record_resolution::fields_for_emission(name, |name| {
                     ctx.type_defs.get(name).map(|def| (Vec::new(), def.clone()))
-                }).and_then(|fields| fields.into_iter().find(|item| item.name == field))
-                    .map_or(Type::Unknown, |item| ctx.pattern_field_type(subject, &item.type_ann));
+                })
+                .and_then(|fields| fields.into_iter().find(|item| item.name == field))
+                .map_or(Type::Unknown, |item| {
+                    ctx.pattern_field_type(subject, &item.type_ann)
+                });
             }
             Type::Unknown
         }
-        Type::Record(fields) => field.and_then(|name| fields.iter().find(|(field, _)| field == name))
+        Type::Record(fields) => field
+            .and_then(|name| fields.iter().find(|(field, _)| field == name))
             .map_or(Type::Unknown, |(_, ty)| ty.clone()),
         Type::Tuple(items) => items.get(index).cloned().unwrap_or(Type::Unknown),
         Type::Array(inner) => (**inner).clone(),
         Type::Union { variants, .. } => variant
             .and_then(|name| variants.iter().find(|(variant, _)| variant == name))
             .and_then(|(_, fields)| {
-                let index = field.and_then(|field| {
-                    variant.and_then(|name| ctx.variant_info.get(name))
-                        .and_then(|(_, names)| names.iter().position(|name| name == field))
-                }).unwrap_or(index);
+                let index = field
+                    .and_then(|field| {
+                        variant
+                            .and_then(|name| ctx.variant_info.get(name))
+                            .and_then(|(_, names)| names.iter().position(|name| name == field))
+                    })
+                    .unwrap_or(index);
                 fields.get(index)
             })
-            .cloned().unwrap_or(Type::Unknown),
+            .cloned()
+            .unwrap_or(Type::Unknown),
         _ => Type::Unknown,
     }
 }

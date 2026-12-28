@@ -115,7 +115,7 @@ impl Coverage<'_> {
             let PatternKind::Variant { name: variant, fields: payload } = &pattern.kind else {
                 return false;
             };
-            variant == name && match payload {
+            variant.rsplit('.').next().unwrap_or(variant) == name && match payload {
                 crate::parser::ast::VariantPatternFields::Positional(patterns) => {
                     patterns.len() == fields.len() && patterns.iter().all(irrefutable)
                 }
@@ -133,7 +133,7 @@ impl Coverage<'_> {
                 let PatternKind::Variant { name: variant, fields } = &pattern.kind else {
                     return None;
                 };
-                if variant != name {
+                if variant.rsplit('.').next().unwrap_or(variant) != name {
                     return None;
                 }
                 match fields {
@@ -646,7 +646,7 @@ fn pattern_covers_value(
             let TupleSlotValue::Variant(value_name, values, names) = value else {
                 return false;
             };
-            if name != value_name {
+            if name.rsplit('.').next().unwrap_or(name) != value_name {
                 return false;
             }
             match fields {
