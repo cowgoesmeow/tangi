@@ -27,6 +27,11 @@ def test_pipe_constructor_insertion(lsp, request, tmp_path, values, name, probe)
     item = next(item for item in items if item['label'] == name)
     if name != 'fromArray':
         assert not any(i['label'] == 'fromArray' for i in items)
+        offered = {i['label'] for i in items}
+        if name == 'Set.fromArray':
+            assert 'Map.fromArray' not in offered
+        if name != 'URLSearchParams.fromArray':
+            assert 'URLSearchParams.fromArray' not in offered
     entry.write_text(prefix + item.get('insertText', name) + '\n')
     (tmp_path / 'package.json').write_text('{"type":"module"}')
     subprocess.run([cli, 'build', 'main.fl', '--emit', 'js', '--out-dir', 'out'], cwd=tmp_path, check=True)
