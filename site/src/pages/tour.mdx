@@ -1,0 +1,13 @@
+import Layout from "../Layout.astro";
+import Landscape from "../Landscape.astro";
+import Studio from "../Studio";
+
+<Layout title="Interactive tour">
+<Landscape title="Learn by changing things." label="Interactive tour" region="summit"/>
+<div class="wrap">
+
+Start with a checkout and end with a fallible calculation. Edit each example, then inspect the TypeScript or switch to the handwritten version. The browser compiler checks your changes without running them.
+
+<Studio client:load />
+</div>
+</Layout>
