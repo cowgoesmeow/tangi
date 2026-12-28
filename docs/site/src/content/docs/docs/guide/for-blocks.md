@@ -43,11 +43,11 @@ const message = user
   |> String.toUpperCase
 ```
 
-On a struct, `user.display()`, `User.display(user)` and `user |> display` select the same method. The receiver is evaluated once. A method doesn't define a free function: `display(user)` needs its own declaration. A callable field wins on dot calls. Use pipes for trait methods and extensions on primitives and collections.
+On a struct or enum, `user.display()`, `User.display(user)` and `user |> display` select the same method. The receiver is evaluated once. A method doesn't define a free function: `display(user)` needs its own declaration. A callable field wins on dot calls. Use pipes for trait methods and extensions on primitives and collections.
 
-## Generic structs and associated functions
+## Generic owners and associated functions
 
-An `impl` repeats the struct's type parameters. A method can add its own, like `U` below. Without `self`, a function belongs to the type: call `Box.new(21)`, not `box.new(21)`.
+An `impl` repeats the struct or enum's type parameters. A method can add its own, like `U` below. Without `self`, a function belongs to the type: call `Box.new(21)`, not `box.new(21)`.
 
 ```floe
 export struct Box<T> { value: T }
@@ -63,6 +63,25 @@ const answer = doubled.get()
 ```
 
 Floe calls standalone functions; instances are plain objects with no prototype changes. Export the struct and its methods to give TypeScript callers a value like `Box.get(box)` alongside the `Box<T>` type. Use `export fn` for individual methods or `export impl` for the whole block. Import the struct to use its exported methods; `import { for User }` imports extensions separately.
+
+Enums support the same inherent methods and associated functions. Qualify variants to distinguish enums that reuse a variant name:
+
+```floe
+export enum Status { Pending, Failed(string) }
+impl Status {
+    export fn isTerminal(self): boolean {
+        match self { Status.Pending -> false, Status.Failed(_) -> true }
+    }
+}
+
+const inspect = Status.isTerminal
+const failed = Status.Failed("Payment declined")
+const terminal = inspect(failed)
+```
+
+`Owner.method` is a first-class **unbound** function: its first argument remains `self`. Passing it to a callback or storing it does not bind an instance. Generic references specialize independently at each call; generic factory and method results can chain directly, such as `Box.new(20).map((n) => n + 1).get()`. Accessing `instance.method` without calling it does not create a bound function.
+
+An exported enum also provides TypeScript callers with an owner value containing its variants and public methods: `Status.Pending`, `Status.Failed("reason")`, and `Status.isTerminal(status)`. Internal methods are not properties of that public value.
 
 
 Impl blocks work with generic types:

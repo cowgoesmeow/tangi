@@ -256,3 +256,206 @@ export fn bad(user: User, company: Company): string {{ {expression} }}
         assert!(output.has_errors(), "accepted {expression}");
     }
 }
+
+#[test]
+fn enum_methods_factories_and_unbound_references_execute() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"
+export enum Status { Pending, Failed(string), }
+impl Status {
+    export fn isTerminal(self): boolean {
+        match self { Status.Pending -> false, Status.Failed(_) -> true }
+    }
+    fn fail(message: string): Status { Status.Failed(message) }
+}
+export fn run(): boolean {
+    const inspect = Status.isTerminal
+    inspect(Status.fail("failure")) && !Status.Pending.isTerminal()
+}
+"#;
+    let output = PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&dir.path().join("main.fl"), source.into());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    fs::write(dir.path().join("main.ts"), output.code).unwrap();
+    run_driver(
+        dir.path(),
+        r#"
+import { Status, run } from "./main.ts";
+if (!run() || Status.isTerminal(Status.Pending) || !Status.isTerminal(Status.Failed("failure"))) {
+    throw Error("enum method dispatch");
+}
+"#,
+    );
+}
+
+#[test]
+fn chained_generic_methods_and_unbound_references_specialize_independently() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"
+struct Box<T> { value: T }
+impl Box<T> {
+    fn new(value: T): Box<T> { Box { value } }
+    fn map<U>(self, f: (T) -> U): Box<U> { Box { value: f(self.value) } }
+    fn get(self): T { self.value }
+}
+fn read<T>(box: Box<T>, project: (Box<T>) -> T): T { project(box) }
+export fn run(): number {
+    const make = Box.new
+    const get = Box.get
+    const _text: string = get(make("text"))
+    const _flag: boolean = get(make(true))
+    const projected: number = read(make(42), get)
+    make(20).map((n) => n + 1).map((n) => n * 2).get() + projected
+}
+"#;
+    let output = PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&dir.path().join("main.fl"), source.into());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    fs::write(dir.path().join("main.ts"), output.code).unwrap();
+    run_driver(
+        dir.path(),
+        r#"
+import { run } from "./main.ts";
+if (run() !== 84) throw Error("generic method chain");
+"#,
+    );
+}
+
+#[test]
+fn qualified_variants_keep_their_owner_and_runtime_payload_layout() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"
+enum First { Empty, Payload(number), }
+enum Second { Empty, Payload(string), }
+fn first(value: First): number {
+    match value { First.Empty -> 0, First.Payload(n) -> n }
+}
+fn second(value: Second): string {
+    match value { Second.Empty -> "", Second.Payload(text) -> text }
+}
+export fn run(): boolean {
+    first(First.Payload(42)) == 42 && second(Second.Payload("right")) == "right"
+}
+"#;
+    let output = PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&dir.path().join("main.fl"), source.into());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    fs::write(dir.path().join("main.ts"), output.code).unwrap();
+    run_driver(
+        dir.path(),
+        r#"
+import { run } from "./main.ts";
+if (!run()) throw Error("qualified variants");
+"#,
+    );
+}
+
+#[test]
+fn qualified_patterns_and_constructors_reject_another_owner() {
+    for expression in [
+        "match value { Second.Empty -> 0, First.Payload(n) -> n }",
+        "match value { First.Empty -> 0, First.Payload(n) -> n } + First.Missing(1)",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let source = format!(
+            r#"
+enum First {{ Empty, Payload(number), }}
+enum Second {{ Empty, Payload(string), }}
+fn invalid(value: First): number {{ {expression} }}
+"#
+        );
+        let output = PackageCompiler::new(dir.path().to_owned())
+            .in_revision()
+            .compile_file(&dir.path().join("main.fl"), source);
+        assert!(output.has_errors(), "invalid qualified variant accepted");
+    }
+}
+
+#[test]
+fn unbound_method_references_keep_receiver_argument_requirements() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"
+struct Counter { value: number }
+impl Counter { fn plus(self, amount: number): number { self.value + amount } }
+fn invalid(): number {
+    const add = Counter.plus
+    add(2)
+}
+"#;
+    let output = PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&dir.path().join("main.fl"), source.into());
+    assert!(
+        output.has_errors(),
+        "unbound reference lost its receiver parameter"
+    );
+}
+
+#[test]
+fn explicit_barrels_forward_owner_namespaces_without_method_helpers() {
+    let dir = tempfile::tempdir().unwrap();
+    let dependency = r#"
+export struct User { name: string }
+impl User { export fn label(self): string { self.name } }
+export enum Status { Pending, Failed(string), }
+impl Status {
+    export fn terminal(self): boolean {
+        match self { Status.Pending -> false, Status.Failed(_) -> true }
+    }
+}
+"#;
+    let barrel = "export { User, Status } from \"./owner\"";
+    fs::write(dir.path().join("owner.fl"), dependency).unwrap();
+    fs::write(dir.path().join("barrel.fl"), barrel).unwrap();
+    let compiler = PackageCompiler::new(dir.path().to_owned()).in_revision();
+    for (name, source) in [("owner", dependency), ("barrel", barrel)] {
+        let output = compiler.compile_file(&dir.path().join(format!("{name}.fl")), source.into());
+        assert!(!output.has_errors(), "{:?}", output.diagnostics);
+        fs::write(dir.path().join(format!("{name}.ts")), output.code).unwrap();
+    }
+    run_driver(
+        dir.path(),
+        r#"
+import * as api from "./barrel.ts";
+if (Object.keys(api).sort().join(",") !== "Status,User") throw Error("barrel helpers leaked");
+if (api.User.label({ name: "Ada" }) !== "Ada" || !api.Status.terminal(api.Status.Failed("error"))) {
+    throw Error("barrel owner namespace");
+}
+"#,
+    );
+}
+
+#[test]
+fn generic_enum_factories_methods_and_payload_inference_chain() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"
+export enum Cell<T> { CellValue(T), }
+export impl Cell<T> {
+    fn make(value: T): Cell<T> { Cell.CellValue(value) }
+    fn get(self): T { match self { Cell.CellValue(value) -> value } }
+    fn map<U>(self, f: (T) -> U): Cell<U> {
+        match self { Cell.CellValue(value) -> Cell.CellValue(f(value)) }
+    }
+}
+export fn run(): number {
+    Cell.make(20).map((n) => n + 1).map((n) => n * 2).get()
+}
+"#;
+    let output = PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&dir.path().join("main.fl"), source.into());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    fs::write(dir.path().join("main.ts"), output.code).unwrap();
+    run_driver(
+        dir.path(),
+        r#"
+import { Cell, run } from "./main.ts";
+if (run() !== 42 || Cell.get(Cell.map(Cell.CellValue(21), n => n * 2)) !== 42) {
+    throw Error("generic enum chain");
+}
+"#,
+    );
+}

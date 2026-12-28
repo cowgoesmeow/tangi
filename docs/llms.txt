@@ -207,6 +207,8 @@ const answer = doubled.get()
 
 Floe calls standalone functions; instances are plain objects with no prototype changes. Export the struct and its methods to give TypeScript callers a value like `Box.get(box)` alongside the `Box<T>` type. Use `export fn` for individual methods or `export impl` for the whole block. Import the struct to use its exported methods; `import { for User }` imports extensions separately.
 
+Enums also accept inherent methods. Use `Status.Failed(reason)` in construction and patterns to distinguish owners that share a variant name. Pass `Box.get` as an unbound function that takes the receiver first, not `box.get`. A chained generic method specializes against each intermediate receiver. Async methods return promises, just like async functions. In TypeScript, explicit method type arguments precede owner parameters: `Box.map<number, string>(textBox, text => text.length)`.
+
 ## Types
 
 Floe separates structural aliases from nominal data:
