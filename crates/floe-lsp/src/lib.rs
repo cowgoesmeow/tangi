@@ -469,8 +469,9 @@ struct Project {
     epoch: std::sync::atomic::AtomicU64,
     invalidate: std::sync::atomic::AtomicBool,
     logged: std::sync::atomic::AtomicBool,
-    #[cfg(test)]
     analyses: std::sync::atomic::AtomicUsize,
+    publications: std::sync::atomic::AtomicUsize,
+    active_workers: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
     after_acquire: Mutex<
         Option<(
@@ -767,6 +768,57 @@ impl AmbientFingerprint {
 }
 
 impl FloeLsp {
+    async fn live_state(&self, _: ()) -> tower_lsp::jsonrpc::Result<serde_json::Value> {
+        use std::sync::atomic::Ordering::Relaxed;
+        let projects = self.projects.lock().await;
+        let inputs = self.inputs.lock().await;
+        let documents = self.documents.read().await;
+        let mut roots = Vec::new();
+        for (root, project) in &projects.roots {
+            let dependency_paths = project.syntax.lock()
+                .map_err(|_| tower_lsp::jsonrpc::Error::internal_error())?.dependencies.len();
+            roots.push(serde_json::json!({
+                "liveTrees": documents.values().filter(|doc| doc.owner.as_ref()
+                    .is_some_and(|owner| Arc::ptr_eq(owner, project)) && doc.typed_program.is_some()).count(),
+                "textBytes": inputs.open.values().filter(|input| &input.root == root)
+                    .map(|input| input.source.len()).sum::<usize>(),
+                "symbolCount": documents.values().filter(|doc| doc.owner.as_ref()
+                    .is_some_and(|owner| Arc::ptr_eq(owner, project)))
+                    .map(|doc| doc.index.symbols.len()).sum::<usize>(),
+                "activeWorkers": project.active_workers.load(Relaxed),
+                "pendingWork": inputs.pending.keys().filter(|uri| inputs.open.get(*uri)
+                    .is_some_and(|input| &input.root == root)).count(),
+                "root": root,
+                "analyses": project.analyses.load(Relaxed),
+                "publications": project.publications.load(Relaxed),
+                "compilerBusy": project.analysis.try_lock().is_err(),
+                "dependencyPaths": dependency_paths,
+            }));
+        }
+        let mut source_allocations = HashMap::new();
+        for source in inputs.overlays.values().chain(documents.values().map(|doc| &doc.content)) {
+            source_allocations.insert(source.as_ptr(), source.len());
+        }
+        Ok(serde_json::json!({
+            "roots": roots,
+            "openDocuments": inputs.open.len(),
+            "publishedTrees": documents.values().filter(|doc| doc.typed_program.is_some()).count(),
+            "sourceBytes": source_allocations.values().sum::<usize>(),
+            "indexSymbols": documents.values().map(|doc| doc.index.symbols.len()).sum::<usize>(),
+            "pendingDocuments": inputs.pending.len(),
+            "analysisSnapshots": inputs.in_flight.len(),
+            "workspaceWorkers": 1 - self.snapshot_worker.available_permits(),
+        }))
+    }
+
+    async fn profile_state(&self) {
+        if std::env::var("FLOE_LSP_PROFILE").is_ok_and(|value| value == "1")
+            && let Ok(state) = self.live_state(()).await
+        {
+            eprintln!("FLOE_LSP_PROFILE {state}");
+        }
+    }
+
     fn new(client: Client) -> Self {
         Self {
             client,
@@ -1152,6 +1204,7 @@ impl FloeLsp {
         mut document: Document,
         diagnostics: Vec<Diagnostic>,
     ) -> Option<Arc<Project>> {
+        project.publications.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let retired = self
             .update_reverse_deps(uri, &document.dep_paths, project)
             .await;
@@ -1185,7 +1238,7 @@ impl FloeLsp {
         let cancellation = input.cancelled.clone();
         let (cache, result, overlays) = tokio::task::spawn_blocking(move || {
             let mut cache = cache;
-            #[cfg(test)]
+            input_project.active_workers.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             input_project
                 .analyses
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1209,6 +1262,7 @@ impl FloeLsp {
                 .as_ref()
                 .map(|(document, _)| Self::dependency_overlays(&overlays, &document.dep_paths))
                 .unwrap_or_default();
+            input_project.active_workers.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
             (cache, result, retained)
         })
         .await
@@ -1308,6 +1362,7 @@ impl FloeLsp {
                 .is_ok_and(|path| !floe_core::environment::is_config_file(&path))
             {
                 self.log_project_info(&input.root, &input.project).await;
+                self.profile_state().await;
             }
             return;
         }
@@ -1346,6 +1401,15 @@ impl FloeLsp {
                     matches!(ext.to_str(), Some("fl" | "ts" | "tsx" | "mts" | "cts"))
                 });
             let dependents = self.dependents_of(&change.uri).await;
+            let metadata_roots: HashSet<_> = if source {
+                HashSet::new()
+            } else {
+                projects.roots.keys().filter(|root| {
+                    floe_core::resolve::project_inputs(root).contains(&path)
+                        || (config_file && path.starts_with(root))
+                        || path.starts_with(root.join("node_modules"))
+                }).collect()
+            };
             for changed_files in inputs.in_flight.values_mut() {
                 changed_files.insert(path.clone());
             }
@@ -1358,8 +1422,11 @@ impl FloeLsp {
                         if dependents.contains(uri) {
                             affected.insert(uri.clone());
                         }
-                    } else {
-                        // Preserve the legacy cross-project foreign refresh.
+                    } else if metadata_roots.contains(&root)
+                        || dependents.contains(uri)
+                        || (source && path.starts_with(root))
+                        || uri == &change.uri
+                    {
                         affected.insert(uri.clone());
                         refresh.insert(root.clone());
                         if !changed || !source {
@@ -1368,7 +1435,9 @@ impl FloeLsp {
                     }
                     continue;
                 }
-                let metadata = !source;
+                // Unrelated JSON writes are not configuration changes. Inherited
+                // configs and workspace manifests may live outside this root.
+                let metadata = metadata_roots.contains(&root);
                 let explicit = match (config, uri.to_file_path()) {
                     (Some(Ok(Some(config))), Ok(document_path)) => {
                         config.select(&document_path).is_ok_and(|selected| {
@@ -1561,7 +1630,12 @@ impl FloeLsp {
         if let Some(owner) = owner {
             // Discovery is not a document owner. Repopulate descriptors lazily
             // after close, without rechecking the remaining open documents.
-            *owner.local_exports.lock().expect("local export cache poisoned") = Default::default();
+            let mut exports = match owner.local_exports.lock() {
+                Ok(exports) => exports,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            *exports = Default::default();
+            drop(exports);
             owner.prune_idle_syntax();
         }
         {
@@ -1573,6 +1647,7 @@ impl FloeLsp {
             compact_dependency_map(&mut projects.roots);
         }
         self.recheck(dependents).await;
+        self.profile_state().await;
     }
 
     /// Convert Floe diagnostics to LSP diagnostics.
@@ -1898,7 +1973,13 @@ pub async fn run_lsp() -> std::io::Result<()> {
     let stdin = tokio::io::stdin();
     let stdout = tokio::io::stdout();
 
-    let (service, socket) = LspService::new(FloeLsp::new);
+    let builder = LspService::build(FloeLsp::new);
+    let builder = if std::env::var("FLOE_LSP_PROFILE").is_ok_and(|value| value == "1") {
+        builder.custom_method("floe/liveState", FloeLsp::live_state)
+    } else {
+        builder
+    };
+    let (service, socket) = builder.finish();
     let shutdown = Arc::clone(&service.inner().shutdown);
     // tower-lsp stops accepting requests on exit, but its transport still
     // waits for stdin EOF. Neovim keeps that pipe open until we exit.
