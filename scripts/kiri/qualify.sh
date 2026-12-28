@@ -38,7 +38,6 @@ compile_version() {
   local cli=("${runner[@]}" "$bin")
   [[ $("${cli[@]}" --version | tr -d '\r') == "floe $release" ]]
   if [[ $output == upgrade/dist ]]; then
-    "${cli[@]}" migrate --from-035 "source files" --dry-run
     "${cli[@]}" migrate --from-035 "source files"
   fi
   if [[ $release != 0.21.* ]]; then
@@ -68,9 +67,11 @@ mv src "source files"
 install_version "$4" "$previous"
 compile_version "$previous" install/dist
 install_version "$archives" "$version"
-cp -R "source files" original
+mv "source files" original
+cp -R original "source files"
 compile_version "$version" upgrade/dist
-cp original/*.fl "source files/"
+rm -rf "source files"
+cp -R original "source files"
 compile_version "$previous" rollback/dist
 for stem in index sample; do
   for suffix in js d.ts; do cmp "install/dist/$stem.$suffix" "rollback/dist/$stem.$suffix"; done
