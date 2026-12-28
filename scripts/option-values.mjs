@@ -23,7 +23,7 @@ try {
   assert.equal(generic.status, 1);
   assert.match(generic.stderr, /cannot distinguish a present value from absence/);
   for (const [kind, expression] of Object.entries(variants)) {
-    write(kind + '.fl', names.map(name => 'export fn ' + name + '(xs: Array<Option<number | null>>): Array<number | null> { ' + expression + ' }').join('\n'));
+    write(kind + '.fl', names.map(name => 'export fn ' + name + '(xs: Array<Option<number | null>>): Array<number | null> { ' + expression + ' }').join('\n') + '\nexport fn once(get: () -> Array<Option<number | null>>): Array<number | null> { ' + expression.replace('xs', 'get()') + ' }');
     execFileSync(compiler, ['build', kind + '.fl', '--emit', 'js', '--out-dir', kind], { cwd: root });
   }
   write('native.ts', native + '\n' + names.map(name => 'export function ' + name + '<T>(xs:(T|undefined)[]): T[] { return values(xs) }').join('\n'));
@@ -50,6 +50,15 @@ try {
     const custom = [1, undefined, 2];
     custom[Symbol.iterator] = function* () { trace.push('iterate'); yield 3; };
     const iterated = call0(custom);
+    assert.deepEqual(iterated, [3]);
+    assert.deepEqual(trace, ['iterate']);
+    if (kind !== 'native') {
+      const { once } = await import(pathToFileURL(join(root, module)));
+      let calls = 0;
+      assert.deepEqual(once(() => { calls++; return custom; }), [3]);
+      assert.equal(calls, 1);
+      assert.deepEqual(trace, ['iterate', 'iterate']);
+    }
     const xs = Array.from({length: 256}, (_, n) => n % 3 ? n : undefined);
     const samples = [];
     for (let round = 0; round < 9; round++) {
