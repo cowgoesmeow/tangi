@@ -71,6 +71,18 @@ Six previous-release self-pairs set the limits before comparison. The first six 
 | generated strings ms | 0.75 (0.74–0.8) | 0.76 (0.74–0.82) | 1.010 | 1.200 | Pass |
 | generated bundle bytes | 723 (723–723) | 723 (723–723) | 1.000 | 1.000 | Pass |
 
+### Startup and runtime
+
+A second independent six-pair comparison passed all sixteen limits. The compiled eight-workload ESM bundle was 723 bytes versus 660 for handwritten TypeScript. In twelve rotating fresh processes per variant, the separate startup fixture produced these medians (ranges). The process column includes launching Node. Each run required the sequence source → make → 1 → 2 → 3 and result [2, 6].
+
+| Variant | Bytes | Import ms | First call ms | Process ms |
+|---|---:|---:|---:|---:|
+| host | 113 | 0.2593 (0.2438–0.2879) | 0.0505 (0.0479–0.0541) | 19.9901 (18.1211–24.59) |
+| floe 0.36.0-privfloe.2 | 135 | 0.2613 (0.2479–0.2895) | 0.0535 (0.0518–0.059) | 19.4 (17.764–22.0728) |
+| floe 0.37.0-privfloe.1 | 135 | 0.2627 (0.2456–0.2722) | 0.0537 (0.052–0.0594) | 20.0856 (18.0688–25.3318) |
+
+The 0.37 Option.values experiment reproduced the 0.36 size and evaluation traces. Template, composition and shared helper medians were 2.51, 2.45 and 2.46 ms within this run. These unpaired observations do not support replacing the intrinsic. All three shake out completely when unused.
+
 ## 0.36 qualification
 
 Compared the stripped Linux x64 candidate from compiler revision `0dfa512f` with the installed 0.35.0-privfloe.1 release on CPUs 0 and 1 (Bun 1.5.0). Six alternating pairs per run. A separate six-pair 0.35 versus 0.35 control set the scale limits before comparison. All nine fast budgets and all sixteen calibrated checks passed. These are local observations, not speedup claims.
