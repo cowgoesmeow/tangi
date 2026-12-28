@@ -1107,6 +1107,12 @@ fn emit_typescript_sources(
         .map_err(anyhow::Error::msg)
 }
 
+fn helper_outputs(helpers: bool) -> Result<Files> {
+    let mut outputs = Files::new();
+    crate::helpers::emit(helpers, &mut outputs)?;
+    Ok(outputs)
+}
+
 fn artifacts_with_selection<'cache>(
     cwd: &Path,
     inputs: Vec<SourceInput<'_>>,
@@ -1122,9 +1128,7 @@ fn artifacts_with_selection<'cache>(
     }
     let helpers = mode == Emit::Js && crate::helpers::enabled_at(cwd)?;
     if inputs.is_empty() {
-        let mut outputs = Files::new();
-        crate::helpers::emit(helpers, &mut outputs)?;
-        return Ok(Cow::Owned(outputs));
+        return helper_outputs(helpers).map(Cow::Owned);
     }
     // JS deployment also produces declarations, which need type-only dependencies.
     let traverse = (mode == Emit::Js).then_some(Requests::All);

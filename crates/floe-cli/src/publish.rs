@@ -882,6 +882,23 @@ fn create_output_parents(target: &Path, directories: &mut Vec<PathBuf>) -> Resul
     Ok(())
 }
 
+fn validate_affected(
+    root: &Path,
+    old: &BTreeMap<PathBuf, Entry>,
+    affected: &[PathBuf],
+) -> Result<()> {
+    // Validate the entire affected set before taking backups: a stale manifest
+    // must not cause rollback to restore files that were never ours to mutate.
+    // Stale and newly emitted names are disjoint by construction.
+    let mut inspection = Inspection::default();
+    for path in affected {
+        let target = root.join(path);
+        inspection.inspect(&target)?;
+        validate_contents(&target, old.get(path))?;
+    }
+    Ok(())
+}
+
 fn publish_prepared(
     root: &Path,
     old: &BTreeMap<PathBuf, Entry>,
@@ -921,15 +938,7 @@ fn publish_prepared(
         .chain(changed.iter().map(|(path, _)| *path))
         .cloned()
         .collect();
-    // Validate the entire affected set before taking backups: a stale manifest
-    // must not cause rollback to restore files that were never ours to mutate.
-    // Stale and newly emitted names are disjoint by construction.
-    let mut inspection = Inspection::default();
-    for path in &affected {
-        let target = root.join(path);
-        inspection.inspect(&target)?;
-        validate_contents(&target, old.get(path))?;
-    }
+    validate_affected(root, old, &affected)?;
     let recovery = Recovery::prepare(root, old, manifest, &affected, next)?;
     recovery.stage(staging.path())?;
     // Disable automatic deletion only once the recovery record is complete.
