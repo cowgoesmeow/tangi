@@ -10,6 +10,15 @@ fn assert_fmt(input: &str, expected: &str) {
 }
 
 #[test]
+fn quoted_object_keys_preserve_spelling_and_roundtrip() {
+    let source = r#"const headers={"Content-Type":"application/json","escaped\"key":42}"#;
+    let expected = r#"const headers = { "Content-Type": "application/json", "escaped\"key": 42 }"#;
+    assert_fmt(source, expected);
+    let formatted = format(source).expect("quoted keys format");
+    assert_eq!(format(&formatted).as_deref(), Some(formatted.as_str()));
+}
+
+#[test]
 fn nullable_types_and_null_patterns_format_and_roundtrip() {
     assert_fmt("const x=null", "const x = null");
     assert_fmt("type Maybe<T> =Array<T|null>|null",

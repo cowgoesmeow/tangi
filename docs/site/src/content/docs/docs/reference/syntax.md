@@ -255,6 +255,19 @@ expr |> match {
 
 Patterns: literals (`42`, `"hello"`, `true`), ranges (`1..10`), variants (`Ok(x)`), records (`{ x, y }`), string patterns (`"/users/{id}"`), bindings (`x`), wildcard (`_`), array patterns (`[first, ..rest]`).
 
+### Object literals
+
+Object literal keys can be identifiers or quoted strings. Quote names containing
+punctuation, spaces, or other characters that cannot occur in an identifier:
+
+```floe
+const headers = { "Content-Type": "application/json", "X-Request-ID": "request-1" }
+```
+
+Quoted keys require an explicit value after `:`; identifier shorthand remains
+available as `{ name }`. String escapes in keys have the same meaning as in
+ordinary strings.
+
 ### Function Call
 
 ```floe

@@ -1,4 +1,9 @@
 {
+  "Quoted Object Field": {
+    "prefix": "qfield",
+    "body": ["\"${1:Content-Type}\": ${2:\"application/json\"}$0"],
+    "description": "Object field with a quoted key"
+  },
   "Function Declaration": {
     "prefix": "fn",
     "body": [

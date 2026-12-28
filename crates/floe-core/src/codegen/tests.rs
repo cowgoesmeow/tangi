@@ -38,6 +38,17 @@ fn emit_typed(input: &str) -> String {
 }
 
 #[test]
+fn quoted_object_keys_emit_escaped_own_properties() {
+    let output = emit_typed(
+        r#"const headers = { "Content-Type": "application/json", "escaped\"key": 42, "__proto__": "safe", "": true }"#,
+    );
+    assert!(output.contains(r#""Content-Type": "application/json""#), "{output}");
+    assert!(output.contains(r#""escaped\"key": 42"#), "{output}");
+    assert!(output.contains(r#"["__proto__"]: "safe""#), "{output}");
+    assert!(output.contains(r#""": true"#), "{output}");
+}
+
+#[test]
 fn match_operands_preserve_precedence_on_bun_and_node() {
     let output = emit_typed(
         r#"

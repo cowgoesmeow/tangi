@@ -28,6 +28,20 @@ fn first_expr(input: &str) -> ExprKind {
 }
 
 #[test]
+fn quoted_object_keys_decode_without_becoming_values() {
+    let ExprKind::Object(fields) =
+        first_expr(r#"{ "Content-Type": "application/json", "escaped\"key": 42, normal: true }"#)
+    else {
+        panic!("expected object");
+    };
+    assert_eq!(fields[0].0, "Content-Type");
+    assert_eq!(fields[0].1.kind, ExprKind::String("application/json".into()));
+    assert_eq!(fields[1].0, "escaped\"key");
+    assert_eq!(fields[2].0, "normal");
+    assert!(parse(r#"{ "Content-Type" }"#).is_err());
+}
+
+#[test]
 fn null_literal_and_pattern() {
     assert_eq!(first_expr("null"), ExprKind::Null);
     let ExprKind::Match { arms, .. } = first_expr("match value { null -> null, _ -> 1 }") else {

@@ -583,7 +583,10 @@ module.exports = grammar({
 
     tuple_expression: ($) => seq("(", $._expression, ",", commaSep1($._expression), optional(","), ")"),
 
-    object_literal: ($) => seq("{", commaSep1($.brace_construct_field), optional(","), "}"),
+    object_literal: ($) => seq("{", commaSep1(choice(
+      $.brace_construct_field,
+      seq(field("name", $.string), ":", field("value", $._expression)),
+    )), optional(","), "}"),
 
     unit_value: ($) => prec(2, seq("(", ")")),
 

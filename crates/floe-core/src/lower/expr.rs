@@ -560,8 +560,18 @@ impl Lowerer<'_> {
                 let mut fields = Vec::new();
                 for child in node.children() {
                     if child.kind() == SyntaxKind::OBJECT_FIELD {
-                        let idents = self.collect_idents(&child);
-                        if let Some(key) = idents.first() {
+                        let key = child.children_with_tokens().find_map(|element| {
+                            let token = element.into_token()?;
+                            if token.kind().is_trivia() {
+                                return None;
+                            }
+                            Some(if token.kind() == SyntaxKind::STRING {
+                                self.unquote_string(token.text())
+                            } else {
+                                token.text().to_string()
+                            })
+                        });
+                        if let Some(key) = key {
                             let value =
                                 self.lower_object_field_value(&child).unwrap_or_else(|| {
                                     // Shorthand: { name } means { name: name }
@@ -570,7 +580,7 @@ impl Lowerer<'_> {
                                         self.node_span(&child),
                                     )
                                 });
-                            fields.push((key.clone(), value));
+                            fields.push((key, value));
                         }
                     }
                 }
