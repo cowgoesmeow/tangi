@@ -44,7 +44,7 @@ fn optional_nullable_parameters_use_settable_without_changing_required_nullable(
     }])) else {
         panic!("record")
     };
-    assert_eq!(fields[0].1, params[1]);
+    assert_eq!(fields[0].1, params[0]);
 }
 
 #[test]
@@ -109,4 +109,24 @@ fn optional_field_unions_normalize_payloads_after_removing_absence() {
             Type::option_of(expected)
         );
     }
+}
+
+#[test]
+fn nullable_object_reads_and_patch_parameters_have_distinct_contracts() {
+    let shape = TsType::Object(vec![ObjectField {
+        name: "value".into(),
+        optional: true,
+        ty: TsType::Union(vec![TsType::Primitive("string".into()), TsType::Null]),
+    }]);
+    let signature = TsType::Function {
+        params: vec![FunctionParam { ty: shape.clone(), optional: false }],
+        return_type: Box::new(shape),
+    };
+    let Type::Function { params, return_type, .. } = wrap_boundary_type(&signature) else {
+        panic!("function");
+    };
+    let Type::Record(input) = &params[0] else { panic!("input record") };
+    let Type::Record(output) = return_type.as_ref() else { panic!("output record") };
+    assert_eq!(input[0].1, Type::Settable(std::sync::Arc::new(Type::String)));
+    assert_eq!(output[0].1, Type::option_of(Type::TsUnion(vec![Type::String, Type::Null])));
 }

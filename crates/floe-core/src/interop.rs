@@ -16,6 +16,8 @@ pub mod native;
 pub mod package_exports;
 pub mod packages;
 mod ts_types;
+mod required_presence;
+pub(crate) use required_presence::missing_required_fields;
 pub mod tsrs;
 mod wrapper;
 

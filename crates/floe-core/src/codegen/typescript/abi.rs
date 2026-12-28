@@ -239,6 +239,9 @@ pub(super) fn convert_with_source(
                         } else {
                             payload
                         };
+                        if !outbound {
+                            return format!("...(($field => $field === undefined ? (Object.hasOwn($object, {key}) ? {{ [{key}]: undefined }} : {{}}) : {{ [{key}]: {present} }})({field}))");
+                        }
                         format!("...(($field => $field {absent} ? {{}} : {{ [{key}]: {present} }})({field}))")
                     })
                     .collect::<Vec<_>>()

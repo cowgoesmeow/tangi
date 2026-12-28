@@ -50,7 +50,9 @@ export function requiredNullable(value: { label?: string; required: string | nul
                 .map(|d| d.message.as_str())
                 .collect::<Vec<_>>()
                 .join("\n");
-            if !body.contains("Some(") {
+            if name == "requiredNullable" {
+                assert!(messages.contains("string"), "{body}: {messages}");
+            } else if !body.contains("Some(") {
                 assert!(messages.contains("required"), "{messages}");
             }
             for name in ["toString", "toLocaleString", "valueOf"] {

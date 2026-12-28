@@ -57,6 +57,9 @@ Object.defineProperty(inboundTuple, '0', { get() { positions[0]++; return { get 
 Object.defineProperty(inboundTuple, '1', { get() { positions[1]++; return { get enabled() { fields[2]++; return false; }, get note() { fields[3]++; return ''; } }; } });
 const received: [{ label?: string | null | undefined; count?: number | null | undefined }, { enabled?: boolean | null | undefined; note?: string | null | undefined }] = inbound(inboundTuple);
 if (positions.some(n => n !== 1) || fields.some(n => n !== 1) || received[0].count !== 0 || received[1].enabled !== false) throw Error('inbound effects');
+if (!Object.hasOwn(received[0], 'label') || received[0].label !== undefined) throw Error('explicit undefined read lost its key');
+const omitted = inbound([{}, {}]);
+if (Object.hasOwn(omitted[0], 'label') || Object.hasOwn(omitted[1], 'note')) throw Error('omitted read acquired a key');
 "#,
     );
     let dir = tempfile::tempdir().unwrap();
