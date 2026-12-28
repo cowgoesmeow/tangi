@@ -205,6 +205,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 }
                 docs.push(pretty::str(" => "));
                 if matches!(body.kind, ExprKind::Block(_))
+                    || super::control_flow::needs_statements(body)
                     || crate::lowering::returns::needs_plan(body)
                 {
                     docs.push(self.emit_block_expr_with_return(body));

@@ -16,7 +16,7 @@ pub(super) enum Destination<'a> {
 }
 
 
-fn needs_statements(expr: &TypedExpr) -> bool {
+pub(super) fn needs_statements(expr: &TypedExpr) -> bool {
     match &expr.kind {
         ExprKind::Grouped(inner) => needs_statements(inner),
         ExprKind::Block(items) => match items.as_slice() {

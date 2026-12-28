@@ -370,13 +370,23 @@ impl Builder<'_> {
     }
 }
 
-/// Async matches need statement control flow rather than an async IIFE,
+/// Async branches need statement control flow rather than an async IIFE,
 /// which would add suspension points and assimilate promise-valued arms.
 pub(crate) fn needs_plan(expr: &TypedExpr) -> bool {
     contains_control_flow(expr, |value| {
         matches!(value.kind, ExprKind::Unwrap(_))
             || matches!(value.kind, ExprKind::Match { .. })
                 && crate::checker::body_has_promise_await(value)
+            || match &value.kind {
+                ExprKind::If { branches, otherwise } => {
+                    let async_block = |body: &TypedExpr| {
+                        matches!(&body.kind, ExprKind::Block(items) if items.len() > 1)
+                            && crate::checker::body_has_promise_await(body)
+                    };
+                    branches.iter().any(|b| async_block(&b.body)) || async_block(otherwise)
+                }
+                _ => false,
+            }
     })
 }
 

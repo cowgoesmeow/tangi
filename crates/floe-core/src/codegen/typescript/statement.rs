@@ -1365,7 +1365,9 @@ impl TypeScriptGenerator<'_> {
                         pretty::line(),
                     ]);
                 }
-                docs.push(self.emit_return_tail_plan(otherwise));
+                docs.push(Self::function_block(None, pretty::concat([
+                    pretty::line(), self.emit_return_tail_plan(otherwise),
+                ])));
             }
             Some(Step::Match { subject, arms, .. }) => {
                 for arm in arms {

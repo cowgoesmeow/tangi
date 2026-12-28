@@ -3,6 +3,31 @@
 use floe_core::build::PackageCompiler;
 use std::{fs, process::Command};
 
+#[test]
+fn async_branch_values_reach_the_consumer_before_promise_adoption() {
+    let code = execute(r#"
+export async fn inspect(flag: boolean, gate: Promise<number>, before: () -> number, work: (number) -> Promise<number>, accept: (number, Promise<number>) -> boolean): boolean {
+    accept(before(), if flag {
+        const n = gate |> await
+        work(n)
+    } else { work(0) })
+}
+"#, r#"
+const calls = [];
+const result = Promise.resolve(7);
+const before = () => { calls.push('before'); return 3 };
+const work = n => { calls.push(n); return result };
+const accept = (x, promise) => x === 3 && promise === result;
+if (!await inspect(true, Promise.resolve(5), before, work, accept)) throw Error('adopted promise');
+if (!await inspect(false, Promise.resolve(8), before, work, accept)) throw Error('fallback');
+const sentinel = Error('rejection');
+try { await inspect(true, Promise.reject(sentinel), before, work, accept); throw Error('missing'); }
+catch (err) { if (err !== sentinel) throw err; }
+if (calls.join() !== 'before,5,before,0,before') throw Error(calls.join());
+"#);
+    assert!(!code.contains("async () =>"), "{code}");
+}
+
 fn execute(source: &str, driver: &str) -> String {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
