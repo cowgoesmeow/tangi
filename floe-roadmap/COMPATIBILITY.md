@@ -333,3 +333,18 @@ The todo, store and Hono examples passed formatting, checking, generation and th
 The 0.37 site build used its local WASM compiler. It executed one example for each of the 19 library modules, checked all 223 registry entries, and verified 27 guide examples and six homepage examples. The candidate install instructions name an unpublished version until promotion.
 
 The staged adoption gate ran all four projects: new and existing React and TanStack applications. The browser exercised the workflow, preserved state across a component edit, picked up a domain edit, reset after a hook change, showed the intentional error and recovered without a document reload. Configured browser applications execute their built domain module; existing applications also exercise Bun preload. The compiler-free runtime and mixed-language map checks passed. The mise walkthrough took six manual steps for the application and ten for the library; rollback restored the compiler, lockfile, API and artifacts after rejecting a breaking caller.
+
+### 0.37 staged matrix
+
+The reviewed candidate (source `97446ac7`, final pins `d89cd9fe`) produced identical SHA-256 manifests from the working directory and an independent source copy with its own native and Kiri build directories. The release allowlist, archive contents, VSIX, and archive and executable pins passed verification. These are staged artifacts, not publication evidence.
+
+| Asset | SHA-256 |
+|---|---|
+| floe-linux-arm64.tar.gz | `667d61a8dc3217e31f0a2c920721e2d778a75ad5b7aa768a79c3d68457e0a985` |
+| floe-linux-x64.tar.gz | `f9c261912788014c9e61bd654e6058ebb1f11d1635e30c4f5e077f0ba174b0da` |
+| floe-vscode-0.37.0-privfloe.1.vsix | `21fa485991181c24db106fa93fc227067e6402ff8f05f559ea510fd6b42c62ea` |
+| floe-windows-x64.zip | `4ecd54654fe7b0ef92178446dc4ea79884f4a57971c99f6083d0acf16d0705fb` |
+
+Native Linux x64 passed staged mise install, upgrade and rollback (0.36.0-privfloe.2 → 0.37.0-privfloe.1 → 0.36.0-privfloe.2), including failed-build preservation and repair at each stage. The compatibility suite checked all three platforms against frozen applications and declarations with Node and Bun consumers. Linux ARM64 used QEMU and Windows x64 used Wine inside Kiri. Neither substitutes for the native machines required by #439.
+
+The installed Neovim payload passed completion, commands, parser, opt-out, restart, upgrade, rollback and restoration. The packaged VSIX passed a fresh profile and 0.36.101 → 0.37.1 → 0.36.101, with diagnostics, formatting, completion and restart. The two editor releases use different version numbering from the compiler.
