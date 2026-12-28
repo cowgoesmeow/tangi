@@ -15,6 +15,9 @@ export function inspect(value: { label?: string; clear?: string | null }): strin
 export function restStates(...values: { clear: string | null | undefined }[]): string {
   return values.map(({clear}) => String(clear)).join('|');
 }
+export function prefixed(prefix?: string, ...values: { clear: string | null | undefined }[]): string {
+  return `${prefix ?? "default"}:${restStates(...values)}`;
+}
 export function required(input: { clear: string | null | undefined }): { clear: string | null | undefined } {
   if (!Object.hasOwn(input, 'clear')) throw Error('required key omitted');
   return input;
@@ -41,7 +44,7 @@ export const nullableRecord: Record<string, number | boolean | string | null | u
   { absent: undefined, clear: null, enabled: false, count: 0, text: '' };
 "#).unwrap();
     let source = r#"
-import trusted { inspect, nested, read, required, restStates, flags, readFlags, boundaryRecord, nullableRecord } from "./foreign"
+import trusted { inspect, nested, read, required, restStates, prefixed, flags, readFlags, boundaryRecord, nullableRecord } from "./foreign"
 typealias Input = { label: Option<string>, clear: Settable<string> }
 type Label = { label: Option<string> }
 type Required = { clear: Settable<string> }
@@ -60,6 +63,8 @@ export fn roundTrip(value: Required): Settable<string> { required(value).clear }
 type Legacy = { clear: Option<string> }
 export fn legacy(value: Legacy): Settable<string> { required(value).clear }
 export fn mixed(left: Legacy, right: Required): string { restStates(left, right) }
+export fn prefix(value: Required): string { prefixed(Some("set"), value) }
+export fn empty(): string { prefixed() }
 export fn relay(value: Input): string { inspect(value) }
 export fn relayNested(values: Array<Label>): string { nested(values) }
 export fn readBack(): Input {
@@ -77,9 +82,15 @@ export fn readRequiredBack(): Input {
         .in_revision()
         .compile_file(&root.join("main.fl"), source.into());
     assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+    let mixed = compiled.code.split("export function mixed").nth(1).unwrap();
+    insta::assert_snapshot!(
+        "rest_argument_conversion",
+        mixed.split("\n}").next().unwrap()
+    );
     fs::write(root.join("main.ts"), compiled.code).unwrap();
     fs::write(root.join("consumer.ts"), r#"
 import { relay, relayNested, readBack, readMissingBack, readRequiredBack, roundTrip, legacy, mixed, relayFlags, flagsBack, optionalFlagsBack, recordPresent, recordLookup, recordKeys, nullablePresent } from './main.ts';
+import { prefix, empty } from './main.ts';
 function equal(actual: string, expected: string) {
   if (actual !== expected) throw Error(`${actual} !== ${expected}`);
 }
@@ -90,6 +101,8 @@ const input = { label: null, clear: undefined };
 equal(relay(input), '{}');
 if (!Object.hasOwn(input, 'label') || input.label !== null || !Object.hasOwn(input, 'clear')) throw Error('mutated input');
 equal(mixed({ clear: null }, { clear: null }), 'undefined|null');
+equal(prefix({ clear: null }), 'set:null');
+equal(empty(), 'default:');
 for (const clear of [undefined, null, '', 'set']) {
   let reads = 0;
   const received = roundTrip({ get clear() { reads++; return clear; } });
@@ -145,6 +158,7 @@ relayFlags({});
         .args([
             "--strict",
             "--exactOptionalPropertyTypes",
+            "--noUncheckedIndexedAccess",
             "--noEmit",
             "--skipLibCheck",
             "--target",
