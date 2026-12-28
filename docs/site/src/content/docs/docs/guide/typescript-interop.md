@@ -57,6 +57,31 @@ not need to be representable in Floe; parameters you declare still do. Argument
 and callback mismatches point at the offending expression and retain TypeScript's
 expected-type details.
 
+Context also flows into callbacks nested in object arguments. For example, a
+TypeScript SDK can declare:
+
+```typescript
+export function transform<T, U>(
+  values: T[],
+  options: { map: (value: T) => U },
+): U[] {
+  return values.map(options.map);
+}
+```
+
+The Floe caller does not need to annotate the callback parameter or its result:
+
+```floe
+import trusted { transform } from "@app/sdk"
+
+export fn lengths(values: Array<string>) {
+  transform(values, { map: (value) => value.length })
+}
+```
+
+Here `value` is a string and `lengths` returns `Array<number>`. Accessing an
+unknown callback field is a checking error, not an unchecked JavaScript access.
+
 Explicitly annotated intermediate bindings participate in the same native
 checks as direct calls. Generic results, conditional return types and mapped
 records are evaluated from the installed TypeScript declarations, not approximated
