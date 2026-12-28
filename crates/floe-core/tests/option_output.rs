@@ -99,3 +99,22 @@ if (booleanFactory(() => false, make) !== 7 || log.join() !== 'factory') throw E
 if (mutableDefault() !== 4) throw Error('mutable default');
 "#);
 }
+
+#[test]
+fn optimized_boolean_guards_keep_expression_and_condition_grouping() {
+    run(r#"
+export fn arithmetic(next: () -> boolean, fallback: () -> number): number {
+    Bool.guard(next(), 7, fallback) + 1
+}
+export fn condition(first: () -> boolean, second: () -> boolean, fallback: () -> number): number {
+    Bool.guard(first() || second(), 7, fallback) * 2
+}
+"#, r#"
+let calls = 0;
+const fallback = () => { calls++; return 11; };
+if (arithmetic(() => true, fallback) !== 12 || calls !== 1) throw Error('true arithmetic grouping');
+if (arithmetic(() => false, fallback) !== 8 || calls !== 1) throw Error('false arithmetic grouping');
+if (condition(() => true, () => { throw Error('eager condition'); }, fallback) !== 22 || calls !== 2) throw Error('true condition grouping');
+if (condition(() => false, () => false, fallback) !== 14 || calls !== 2) throw Error('false condition grouping');
+"#);
+}

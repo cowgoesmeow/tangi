@@ -306,6 +306,9 @@ impl TypeScriptGenerator<'_> {
         let boolean_guard = !partial
             && dispatch.is_some_and(|d| d.receiver == "Bool" && d.method == "guard")
             && plan.slots.iter().skip(1).copied().all(inert);
+        if dispatch.is_some_and(|d| d.receiver == "Bool" && d.method == "guard") {
+            template = Some("(($0) ? ($2)() : ($1))");
+        }
         let bindings = if !partial
             && !plan.bindings.is_empty()
             && (coalesce || boolean_guard
@@ -317,6 +320,33 @@ impl TypeScriptGenerator<'_> {
             &[][..]
         } else {
             plan.bindings.as_slice()
+        };
+        // A collect-local read is also an eager readiness check. Keeping it
+        // inside a partial's body would make dependent closures appear ready
+        // before their inputs succeeded. Retain the original capture boundary
+        // while a collect dependency environment is active.
+        let collect_bindings;
+        let bindings = if partial
+            && !self.collect_reads.is_empty()
+            && matches!(plan.target, Target::Direct | Target::Static)
+        {
+            collect_bindings = std::iter::once(Input::Callee)
+                .chain(args.iter().enumerate().filter_map(|(i, arg)| {
+                    (!matches!(
+                        value(arg).kind,
+                        ExprKind::Placeholder
+                            | ExprKind::Number(_)
+                            | ExprKind::String(_)
+                            | ExprKind::Bool(_)
+                            | ExprKind::Null
+                            | ExprKind::Unit
+                    ))
+                    .then_some(Input::Argument(i))
+                }))
+                .collect::<Vec<_>>();
+            collect_bindings.as_slice()
+        } else {
+            bindings
         };
         // Direct partials need precise hole annotations. If the checked type
         // cannot be named here, retain the callee and recover its parameter

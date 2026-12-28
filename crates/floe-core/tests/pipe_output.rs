@@ -187,3 +187,24 @@ if (leadingImport() !== 23) throw Error('pipe before live leading read');
     let result = Command::new("bun").arg(driver).output().expect("Bun required");
     assert!(result.status.success(), "{}\n{}", String::from_utf8_lossy(&result.stderr), compiled.code);
 }
+
+#[test]
+fn partials_in_collect_eagerly_check_all_captured_dependencies() {
+    run(r#"
+fn pair(first: number, second: number): number { first * 10 + second }
+export fn gathered(next: () -> Result<number, string>, effect: ((number) -> number) -> ()): Result<number, Array<string>> {
+    collect {
+        const value = next()?
+        const bound = pair(value, _)
+        effect(bound)
+        0
+    }
+}
+"#, r#"
+let effects = 0;
+const failure = gathered(() => ({ ok: false, error: 'failed' }), () => { effects++; throw Error('dependent effect ran'); });
+if (failure.ok || failure.error.length !== 1 || failure.error[0] !== 'failed' || effects !== 0) throw Error('failed dependency');
+const success = gathered(() => ({ ok: true, value: 2 }), bound => { effects++; if (bound(3) !== 23) throw Error('captured input'); });
+if (!success.ok || success.value !== 0 || effects !== 1) throw Error('successful dependency');
+"#);
+}
