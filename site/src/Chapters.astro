@@ -1,0 +1,458 @@
+---
+import { projects } from "./chapters/projects";
+interface Props {
+  slug: string;
+  source: string;
+}
+const { slug, source } = Astro.props;
+const exercises = projects[slug.split("/").pop() ?? ""];
+const html = await Astro.slots.render("default");
+// Split only rendered top-level Markdown headings; keep their original IDs and markup.
+const parts = html.split(/(?=<h2(?:\s|>))/);
+const intro = parts.shift() ?? "";
+const chapters = parts.map((body, index) => {
+  const heading = body.match(/^<h2\b[^>]*id="([^"]+)"[^>]*>([\s\S]*?)<\/h2>/);
+  return {
+    body,
+    id: heading?.[1] ?? `chapter-${index + 1}`,
+    title: (heading?.[2] ?? `Chapter ${index + 1}`)
+      .replace(/<[^>]*>/g, "")
+      .replace(/^\d+\.\s+/, "")
+      .replace(/&amp;/g, "&"),
+    exercise: exercises?.[index],
+  };
+});
+// Read file contents directly from the authored fences, never a second hand-maintained example.
+const sourceSections: string[] = [];
+let inFence = false;
+let section = -1;
+for (const line of source.split("\n")) {
+  if (line.startsWith("```")) inFence = !inFence;
+  if (!inFence && line.startsWith("## ")) {
+    section++;
+    sourceSections[section] = "";
+  }
+  if (section >= 0) sourceSections[section] += `${line}\n`;
+}
+const files = new Map<string, { name: string; code: string }>();
+const snapshots = chapters.map((_, index) => {
+  for (const match of (sourceSections[index] ?? "").matchAll(
+    /^```\w+\s+title="([^"]+)"[^\n]*\n([\s\S]*?)^```/gm,
+  )) {
+    const name = match[1]!;
+    const path = name.endsWith(".fl") || name === "boundary.ts" ? `src/${name}` : name;
+    files.set(path, { name: path, code: match[2]!.replace(/\n$/, "") });
+  }
+  return [...files.values()];
+});
+---
+
+{!exercises || !chapters.length ? (
+  <Fragment set:html={html} />
+) : (
+  <floe-chapters data-slug={slug}>
+    <div class="chapter-intro" set:html={intro} />
+    <nav id="tutorial-checkpoints" class="chapter-map" aria-label="Tutorial chapters">
+      <div class="map-heading">
+        <span class="eyebrow">Build it, one boundary at a time</span>
+        <span class="progress" aria-live="polite">
+          0 / {chapters.length} checkpoints
+        </span>
+      </div>
+      <ol>
+        {chapters.map((chapter, i) => (
+          <li>
+            <a href={`#${chapter.id}`} data-step-link={i}>
+              <span class="step-number" aria-hidden="true">
+                {String(i + 1).padStart(2, "0")}
+              </span>
+              <span>{chapter.title}</span>
+              <span class="step-status" aria-label="Not completed">
+                ○
+              </span>
+            </a>
+          </li>
+        ))}
+      </ol>
+      <button class="focus-toggle" type="button" aria-pressed="false" hidden>
+        Read one chapter at a time
+      </button>
+      <p class="map-note">
+        Each chapter stands on its own. Source files accumulate as you go; checkpoints are a
+        self-check, not an automated test.
+      </p>
+    </nav>
+    {chapters.map((chapter, index) => (
+      <section
+        class="chapter"
+        data-chapter={index}
+        aria-label={`Chapter ${index + 1}: ${chapter.title}`}
+      >
+        <p class="chapter-kicker">
+          Chapter {String(index + 1).padStart(2, "0")} / {String(chapters.length).padStart(2, "0")}
+        </p>
+        <div class="chapter-content" set:html={chapter.body} />
+        {snapshots[index]!.length > 0 && (
+          <details class="source-files">
+            <summary>
+              Project files · through chapter {index + 1} <span>({snapshots[index]!.length})</span>
+            </summary>
+            <p>
+              Complete authored files available at this point. TypeScript domain files are
+              alternatives to the Floe implementation, not additional files you must install. Setup
+              and commands remain in the chapter above.
+            </p>
+            {snapshots[index]!.map((file) => (
+              <details class="source-file">
+                <summary>
+                  <code>{file.name}</code>
+                </summary>
+                <a
+                  class="download"
+                  href={`data:text/plain;charset=utf-8,${encodeURIComponent(file.code + "\n")}`}
+                  download={file.name.split("/").pop()}
+                >
+                  Download {file.name}
+                </a>
+                <pre><code>{file.code}</code></pre>
+              </details>
+            ))}
+          </details>
+        )}
+        {chapter.exercise && (
+          <aside class="exercise" aria-label={`Chapter ${index + 1} exercise`}>
+            <span class="eyebrow">Your turn</span>
+            <p class="exercise-task">{chapter.exercise.task}</p>
+            <details>
+              <summary>Need a nudge?</summary>
+              <p>{chapter.exercise.hint}</p>
+            </details>
+            <div class="checkpoint">
+              <strong>Checkpoint</strong>
+              <p>{chapter.exercise.checkpoint}</p>
+              <label>
+                <input type="checkbox" data-checkpoint={index} /> I verified this in my own project
+              </label>
+            </div>
+          </aside>
+        )}
+        <nav class="chapter-pagination" aria-label={`Chapter ${index + 1} navigation`}>
+          {index > 0 ? (
+            <a href={`#${chapters[index - 1]!.id}`} data-step-link={index - 1}>
+              ← Previous chapter
+            </a>
+          ) : (
+            <span>Start here</span>
+          )}
+          {index < chapters.length - 1 ? (
+            <a href={`#${chapters[index + 1]!.id}`} data-step-link={index + 1}>
+              Next chapter →
+            </a>
+          ) : (
+            <a href="#tutorial-checkpoints">Review checkpoints ↑</a>
+          )}
+        </nav>
+      </section>
+    ))}
+    <p class="save-note">
+      Checkpoints are saved only in this browser when local storage is available. You can uncheck
+      them to start again.
+    </p>
+  </floe-chapters>
+)}
+
+<script>
+  class FloeChapters extends HTMLElement {
+    connectedCallback() {
+      if (this.dataset.ready) return;
+      this.dataset.ready = "true";
+      const sections = [...this.querySelectorAll<HTMLElement>("[data-chapter]")];
+      const checks = [...this.querySelectorAll<HTMLInputElement>("[data-checkpoint]")];
+      const toggle = this.querySelector<HTMLButtonElement>(".focus-toggle")!;
+      const progress = this.querySelector<HTMLElement>(".progress")!;
+      const map = this.querySelector<HTMLElement>(".chapter-map")!;
+      map.id = "tutorial-checkpoints";
+      const key = `floe:chapters:v1:${this.dataset.slug}`;
+      let focused = false;
+      let active = 0;
+      const display = () => {
+        sections.forEach((section, index) => {
+          section.hidden = focused && index !== active;
+        });
+        this.querySelectorAll<HTMLAnchorElement>(".chapter-map [data-step-link]").forEach(
+          (link, index) => {
+            if (index === active) link.setAttribute("aria-current", "step");
+            else link.removeAttribute("aria-current");
+          },
+        );
+      };
+      const followHash = () => {
+        const raw = location.hash.slice(1);
+        let id = raw;
+        try {
+          id = decodeURIComponent(raw);
+        } catch {
+          /* Keep malformed anchors harmless. */
+        }
+        const target = document.getElementById(id);
+        const index = sections.findIndex((section) => target && section.contains(target));
+        if (index >= 0) {
+          active = index;
+          display();
+          if (focused) target?.scrollIntoView();
+        } else if (target === map && focused) {
+          focused = false;
+          toggle.setAttribute("aria-pressed", "false");
+          toggle.textContent = "Read one chapter at a time";
+          display();
+        }
+      };
+      const update = () => {
+        progress.textContent = `${checks.filter((check) => check.checked).length} / ${sections.length} checkpoints`;
+        checks.forEach((check, index) => {
+          const status = this.querySelector(`[data-step-link="${index}"] .step-status`);
+          if (status) {
+            status.textContent = check.checked ? "✓" : "○";
+            status.setAttribute("aria-label", check.checked ? "Completed" : "Not completed");
+          }
+        });
+      };
+      try {
+        const saved: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
+        if (Array.isArray(saved))
+          checks.forEach((check, index) => {
+            check.checked = saved[index] === true;
+          });
+      } catch {
+        /* Reading and checkpoints still work without storage. */
+      }
+      checks.forEach((check) =>
+        check.addEventListener("change", () => {
+          update();
+          try {
+            localStorage.setItem(key, JSON.stringify(checks.map((item) => item.checked)));
+          } catch {
+            /* Storage is optional. */
+          }
+        }),
+      );
+      toggle.hidden = false;
+      toggle.addEventListener("click", () => {
+        focused = !focused;
+        toggle.setAttribute("aria-pressed", String(focused));
+        toggle.textContent = focused ? "Show every chapter" : "Read one chapter at a time";
+        display();
+      });
+      this.addEventListener("click", (event) => {
+        const link = (event.target as Element).closest<HTMLAnchorElement>("[data-step-link]");
+        if (
+          !link ||
+          (event as MouseEvent).metaKey ||
+          (event as MouseEvent).ctrlKey ||
+          (event as MouseEvent).shiftKey ||
+          (event as MouseEvent).altKey
+        )
+          return;
+        active = Number(link.dataset.stepLink);
+        display();
+      });
+      window.addEventListener("hashchange", followHash, { signal: this.controller.signal });
+      update();
+      display();
+      followHash();
+    }
+    private controller = new AbortController();
+    disconnectedCallback() {
+      this.controller.abort();
+    }
+  }
+  if (!customElements.get("floe-chapters")) customElements.define("floe-chapters", FloeChapters);
+</script>
+
+<style>
+  floe-chapters {
+    display: block;
+    min-width: 0;
+  }
+  .chapter-map {
+    margin: 2rem 0 3rem;
+    padding: 1.4rem;
+    border: 1px solid var(--line);
+    background: var(--wash);
+    border-radius: 12px;
+  }
+  .map-heading {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem 1rem;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+  .eyebrow,
+  .chapter-kicker {
+    font: 600 0.7rem var(--sl-font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: var(--ink);
+  }
+  .progress {
+    font-size: 0.78rem;
+    color: var(--sl-color-text);
+  }
+  .chapter-map ol {
+    list-style: none;
+    margin: 1rem 0;
+    padding: 0;
+  }
+  .chapter-map li + li {
+    border-top: 1px solid var(--line);
+  }
+  .chapter-map a {
+    display: flex;
+    gap: 0.85rem;
+    align-items: baseline;
+    padding: 0.7rem 0.2rem;
+    text-decoration: none;
+    color: var(--sl-color-text);
+    font-size: 0.9rem;
+  }
+  .chapter-map a[aria-current] {
+    color: var(--ink);
+    font-weight: 650;
+  }
+  .step-number {
+    font: 0.75rem var(--sl-font-mono);
+    opacity: 0.7;
+  }
+  .step-status {
+    margin-left: auto;
+  }
+  .map-note,
+  .save-note,
+  .source-files > p {
+    font-size: 0.8rem;
+    line-height: 1.6;
+    opacity: 0.8;
+  }
+  .focus-toggle {
+    font: inherit;
+    font-size: 0.8rem;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: var(--paper);
+    color: var(--sl-color-text);
+    padding: 0.5rem 0.75rem;
+    cursor: pointer;
+  }
+  .chapter {
+    margin: 3rem 0;
+    min-width: 0;
+  }
+  .chapter[hidden],
+  [hidden] {
+    display: none !important;
+  }
+  .chapter-kicker {
+    margin-bottom: 0.5rem;
+  }
+  .chapter-content :global(h2) {
+    scroll-margin-top: 6rem;
+  }
+  .source-files {
+    margin: 2rem 0;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    padding: 1rem;
+  }
+  summary {
+    cursor: pointer;
+    font-size: 0.88rem;
+    font-weight: 600;
+  }
+  .source-file {
+    border-top: 1px solid var(--line);
+    margin-top: 0.8rem;
+    padding-top: 0.8rem;
+  }
+  .source-file pre {
+    max-height: 28rem;
+    overflow: auto;
+    white-space: pre;
+  }
+  .download {
+    display: inline-block;
+    font-size: 0.75rem;
+    margin-top: 0.6rem;
+  }
+  .exercise {
+    padding: 1.4rem;
+    background: var(--wash);
+    border-left: 3px solid var(--ink);
+    border-radius: 0 8px 8px 0;
+  }
+  .exercise-task {
+    font-size: 1.05rem;
+    line-height: 1.65;
+  }
+  .exercise details p,
+  .checkpoint p {
+    font-size: 0.9rem;
+    line-height: 1.65;
+  }
+  .checkpoint {
+    border-top: 1px solid var(--line);
+    margin-top: 1.3rem;
+    padding-top: 1.1rem;
+  }
+  .checkpoint strong {
+    font-family: var(--book);
+    font-size: 1.25rem;
+    font-weight: 500;
+  }
+  .checkpoint label {
+    display: flex;
+    align-items: baseline;
+    gap: 0.6rem;
+    font-size: 0.8rem;
+    cursor: pointer;
+  }
+  input {
+    accent-color: var(--ink);
+  }
+  .chapter-pagination {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-top: 1.5rem;
+    font-size: 0.8rem;
+  }
+  .chapter-pagination span {
+    opacity: 0.6;
+  }
+  a:focus-visible,
+  button:focus-visible,
+  summary:focus-visible,
+  input:focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 4px;
+  }
+  @media (max-width: 540px) {
+    .chapter-map,
+    .exercise {
+      padding: 1rem;
+    }
+    .chapter-map a {
+      font-size: 0.82rem;
+    }
+  }
+  @media print {
+    .chapter[hidden] {
+      display: block !important;
+    }
+    .focus-toggle,
+    .chapter-pagination,
+    .save-note {
+      display: none !important;
+    }
+  }
+</style>

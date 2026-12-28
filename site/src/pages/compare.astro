@@ -1,0 +1,16 @@
+---
+import Layout from "../Layout.astro";
+import Landscape from "../Landscape.astro";
+import Studio from "../Studio";
+---
+
+<Layout title="Compare TypeScript and Floe">
+  <Landscape title="One module, three views." label="Migration lab" region="lake" />
+  <div class="wrap">
+    <p>
+      Start with handwritten TypeScript, edit its Floe equivalent and inspect the real compiler
+      output. Only the generated code changes as you type.
+    </p>
+    <Studio client:load compare />
+  </div>
+</Layout>

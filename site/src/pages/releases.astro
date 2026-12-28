@@ -1,0 +1,32 @@
+---
+import Layout from "../Layout.astro";
+import Landscape from "../Landscape.astro";
+import { releases } from "../releases";
+const archive = "https://github.com/cowgoesmeow/floe-releases/releases";
+---
+
+<Layout title="Release notes">
+  <Landscape title="Release notes" label="The independent fork" region="summit" />
+  <div class="wrap history">
+    <p>
+      Highlights by minor version. Each download link goes to the latest public build for that
+      series. <a href="/start/">Install or upgrade →</a>
+    </p>
+    <nav aria-label="Jump to version">
+      {releases.map(({ tag }) => (
+        <a href={"#" + tag}>{tag.split("-")[0]}</a>
+      ))}
+    </nav>
+    {releases.map(({ tag, date, name, text }) => (
+      <section id={tag}>
+        <time datetime={date}>{date}</time>
+        <h2>
+          {tag.split("-")[0]} · {name}
+        </h2>
+        <p>{text}</p>
+        <a href={archive + "/tag/" + tag}>Download {tag} ↗</a>
+      </section>
+    ))}
+    <a href={archive}>All builds and checksums ↗</a>
+  </div>
+</Layout>
