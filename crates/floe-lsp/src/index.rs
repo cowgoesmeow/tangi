@@ -183,7 +183,7 @@ impl SymbolIndex {
                 }
             }
         }
-        // Only named structs support method calls. Other extensions remain
+        // Named structs and enums support method calls. Other extensions remain
         // regular functions for pipe completion, including those on primitives.
         if !self
             .symbols
@@ -203,11 +203,36 @@ impl SymbolIndex {
                 }
                 _ => None,
             });
-        let imported = resolved_imports
-            .values()
-            .flat_map(|module| &module.type_decls)
-            .filter(|decl| matches!(decl.def, TypeDef::Record(_) | TypeDef::Union(_)))
-            .map(|decl| decl.name.as_str());
+        let imported = resolved_imports.values().flat_map(|module| {
+            let declarations: HashMap<_, _> = module
+                .type_decls
+                .iter()
+                .map(|decl| (decl.name.as_str(), &decl.def))
+                .collect();
+            module.type_decls.iter().filter_map(move |decl| {
+                let mut definition = &decl.def;
+                // Nominal imports keep their public name as a scoped alias.
+                // Resolve only within this module, never a colliding import.
+                for _ in 0..=declarations.len() {
+                    match definition {
+                        TypeDef::Record(_) | TypeDef::Union(_) => {
+                            return Some(decl.name.as_str());
+                        }
+                        TypeDef::Alias(alias) => {
+                            let TypeExprKind::Named { name, .. } = &alias.kind else {
+                                return None;
+                            };
+                            if !name.contains("::") {
+                                return None;
+                            }
+                            definition = declarations.get(name.as_str()).copied()?;
+                        }
+                        TypeDef::StringLiteralUnion(_) => return None,
+                    }
+                }
+                None
+            })
+        });
         let owners: std::collections::HashSet<_> = local.chain(imported).collect();
         for symbol in &mut self.symbols {
             if symbol.kind == SymbolKind::FUNCTION

@@ -52,3 +52,19 @@ def test_internal_imported_methods_are_hidden_across_packages(lsp, tmp_path):
     open_doc(lsp, uri, source)
     labels = completion_labels(lsp.completion(uri, 2, 5))
     assert 'publicName' in labels and 'secret' not in labels, labels
+
+
+def test_imported_enum_method_completion_retains_scoped_owner(lsp, tmp_path):
+    module = tmp_path / 'state.fl'
+    module.write_text('''export enum State { Ready, Waiting(number) }
+export impl State {
+    fn ready(self): boolean { match self { State.Ready -> true, State.Waiting(_) -> false } }
+    fn initial(): State { State.Ready }
+}
+''')
+    uri = (tmp_path / 'main.fl').as_uri()
+    source = 'import { State } from "./state"\nconst state = State.initial()\nconst result = state.ready()\n'
+    assert not open_doc(lsp, uri, source).errors
+    open_doc(lsp, uri, source + 'state.')
+    labels = completion_labels(lsp.completion(uri, 3, 6))
+    assert 'ready' in labels and 'initial' not in labels, labels
