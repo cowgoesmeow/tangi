@@ -10,6 +10,7 @@ mod refactor;
 mod rename;
 mod resolution;
 mod stdlib_hover;
+mod watch;
 
 #[cfg(test)]
 mod tests {
@@ -299,6 +300,7 @@ struct Document {
     /// imports. Used to maintain the reverse-dependency index so edits
     /// to an imported file re-check the files that depend on it.
     dep_paths: HashSet<PathBuf>,
+    linked_roots: HashSet<PathBuf>,
 }
 
 impl Document {
@@ -1026,6 +1028,7 @@ impl FloeLsp {
         let action_diagnostics = code_actions::diagnostic_keys(&diagnostics);
         let type_map = analysed.name_types;
         let references = analysed.references;
+        let linked_roots = watch::linked_package_roots(uri, &typed_program);
         let typed_program = Some(typed_program);
 
         Some((
@@ -1046,6 +1049,7 @@ impl FloeLsp {
                 members: analysed.members.into(),
                 references,
                 dep_paths,
+                linked_roots,
             },
             diagnostics,
         ))
@@ -1396,7 +1400,9 @@ impl FloeLsp {
                 input.project.finish_analysis(cache, true);
                 return;
             };
-            let dependency_changed = inputs.dependencies_changed(&document, &overlays, &changed);
+            let dependency_changed = inputs.dependencies_changed(&document, &overlays, &changed)
+                || changed.iter().any(|path| document.linked_roots.iter()
+                    .any(|package| path.starts_with(package)));
             let configuration_changed = cache.as_ref().is_some_and(|(stamp, _)| {
                 stamp.inputs.iter().any(|(path, _)| changed.contains(path))
             });
@@ -1444,22 +1450,15 @@ impl FloeLsp {
         // Reading reverse edges and marking in-flight work must be atomic
         // with publishing a new document and its first dependency set.
         let mut inputs = self.inputs.lock().await;
+        let documents = self.documents.read().await;
         for change in changes {
-            if change.uri.path().contains("/.floe/") || change.uri.path().contains("/.floe-") {
-                continue;
-            }
-            let Ok(path) = change.uri.to_file_path() else {
-                continue;
-            };
-            let path = path.canonicalize().unwrap_or(path);
-            let changed = change.typ == tower_lsp::lsp_types::FileChangeType::CHANGED;
-            let config_file = floe_core::environment::is_config_file(&path);
-            let floe = !config_file && path.extension().is_some_and(|ext| ext == "fl");
-            let source = !config_file
-                && path.extension().is_some_and(|ext| {
-                    matches!(ext.to_str(), Some("fl" | "ts" | "tsx" | "mts" | "cts"))
-                });
-            let dependents = self.dependents_of(&change.uri).await;
+            let Some(watch::Source { uri: changed_uri, path, changed, kind }) =
+                watch::Source::new(change)
+            else { continue };
+            let config_file = kind == watch::Kind::Config;
+            let floe = kind == watch::Kind::Floe;
+            let source = kind.is_source();
+            let dependents = self.dependents_of(&changed_uri).await;
             let metadata_roots: HashSet<_> = if source {
                 HashSet::new()
             } else {
@@ -1476,7 +1475,7 @@ impl FloeLsp {
                     if inputs.open.iter().any(|(uri, input)| {
                         Arc::ptr_eq(project, &input.project)
                             && completion::workspace::ProviderScope::new(uri, Some(project))
-                                .contains(&change.uri, Some(project))
+                                .contains(&changed_uri, Some(project))
                     }) {
                         project.completion_epoch.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     }
@@ -1489,15 +1488,19 @@ impl FloeLsp {
                 let root = &input.root;
                 let config = configs.get(root);
                 let configured = !matches!(config, Some(Ok(None)) | None);
+                let linked = documents.get(uri).is_some_and(|doc| {
+                    doc.linked_roots.iter().any(|package| path.starts_with(package))
+                });
                 if !configured {
                     if changed && floe {
-                        if dependents.contains(uri) {
+                        if dependents.contains(uri) || linked {
                             affected.insert(uri.clone());
                         }
                     } else if metadata_roots.contains(&root)
                         || dependents.contains(uri)
+                        || linked
                         || (source && path.starts_with(root))
-                        || uri == &change.uri
+                        || uri == &changed_uri
                     {
                         affected.insert(uri.clone());
                         refresh.insert(root.clone());
@@ -1510,35 +1513,13 @@ impl FloeLsp {
                 // Unrelated JSON writes are not configuration changes. Inherited
                 // configs and workspace manifests may live outside this root.
                 let metadata = metadata_roots.contains(&root);
-                let explicit = match (config, uri.to_file_path()) {
-                    (Some(Ok(Some(config))), Ok(document_path)) => {
-                        config.select(&document_path).is_ok_and(|selected| {
-                            selected.iter().any(|environment| {
-                                environment
-                                    .types
-                                    .iter()
-                                    .any(|entry| Path::new(entry) == path)
-                            })
-                        })
-                    }
-                    _ => false,
-                };
-                let direct = uri == &change.uri || dependents.contains(uri);
-                let structural = !changed
-                    && match (config, uri.to_file_path()) {
-                        (Some(Ok(Some(config))), Ok(document_path)) => {
-                            match (config.select(&path), config.select(&document_path)) {
-                                (Ok(changed), Ok(selected)) => changed.iter().any(|target| {
-                                    selected.iter().any(|other| target.name == other.name)
-                                }),
-                                _ => true,
-                            }
-                        }
-                        _ => true,
-                    };
+                let (explicit, structural) = watch::configured_scope(
+                    config.and_then(|config| config.as_ref().ok()).and_then(Option::as_ref),
+                    uri, &path, changed);
+                let direct = uri == &changed_uri || dependents.contains(uri) || linked;
                 if metadata || explicit || direct || structural {
                     affected.insert(uri.clone());
-                    if !floe || !changed || metadata || explicit {
+                    if !floe || !changed || metadata || explicit || linked {
                         refresh.insert(root.clone());
                         if !changed || metadata {
                             reset.insert(root.clone());
@@ -1784,15 +1765,12 @@ impl FloeLsp {
             .collect()
     }
 
-    /// Generate pipe-aware completions.
-    /// Only shows functions (not keywords/types/consts), ranked by first-param compatibility.
-    fn pipe_completions(
-        stdlib: &floe_core::stdlib::StdlibRegistry,
+    fn local_pipe_items(
         docs: &HashMap<Url, Document>,
         current_uri: &Url,
         prefix: &str,
         piped_type: Option<&str>,
-    ) -> Vec<CompletionItem> {
+    ) -> (Vec<CompletionItem>, Vec<CompletionItem>) {
         let mut matched: Vec<CompletionItem> = Vec::new();
         let mut unmatched: Vec<CompletionItem> = Vec::new();
 
@@ -1841,6 +1819,19 @@ impl FloeLsp {
                 }
             }
         }
+        (matched, unmatched)
+    }
+
+    /// Generate pipe-aware completions.
+    /// Only shows functions (not keywords/types/consts), ranked by first-param compatibility.
+    fn pipe_completions(
+        stdlib: &floe_core::stdlib::StdlibRegistry,
+        docs: &HashMap<Url, Document>,
+        current_uri: &Url,
+        prefix: &str,
+        piped_type: Option<&str>,
+    ) -> Vec<CompletionItem> {
+        let (mut matched, mut unmatched) = Self::local_pipe_items(docs, current_uri, prefix, piped_type);
 
         // Bare dispatch prefers the receiver module, then the first global match.
         // If only the latter exists, spell out competing constructors so accepting

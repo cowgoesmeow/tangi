@@ -5691,3 +5691,47 @@ async fn review_rename_ignores_discarded_watcher_events_during_snapshot_wait() {
     assert_eq!(changes[&uri].len(), 2);
     transport.abort();
 }
+
+#[tokio::test]
+async fn review_local_completions_do_not_wait_for_unimported_provider() {
+    use tower_lsp::LanguageServer;
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (directory, uri) = scheduling_project();
+    let provider = Url::from_file_path(directory.path().join("provider.fl")).unwrap();
+    server.edit_document(provider.clone(), "export const sibling = 1", 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    server.edit_document(uri.clone(), "Array.ma", 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    let project = server.inputs.lock().await.open[&provider].project.clone();
+    for (index, (source, expected)) in [
+        ("Array.ma", "map"),
+        ("struct Point { x: number }\nconst value: Point = { x: 1 }\nvalue.", "x"),
+    ].into_iter().enumerate() {
+        server.edit_document(uri.clone(), source, index as i32 + 2, false).await;
+        scheduling_diagnostic(&mut wire).await;
+        let (reached, resume) = scheduling_pause(&project).await;
+        let editing = {
+            let server = server.clone();
+            let provider = provider.clone();
+            tokio::spawn(async move {
+                server.edit_document(provider, format!("export const sibling = {}", index + 2),
+                    index as i32 + 2, false).await;
+            })
+        };
+        reached.await.unwrap();
+        let response = tokio::time::timeout(std::time::Duration::from_secs(2),
+            server.completion(serde_json::from_value(serde_json::json!({
+                "textDocument": {"uri": uri},
+                "position": offset_to_position(source, source.len())
+            })).unwrap())).await.expect("local completion waited for an unimported provider")
+            .unwrap().unwrap();
+        let tower_lsp::lsp_types::CompletionResponse::Array(items) = response else {
+            panic!("expected completion array");
+        };
+        assert!(items.iter().any(|item| item.label == expected), "{items:?}");
+        resume.send(()).unwrap();
+        editing.await.unwrap();
+        scheduling_diagnostic(&mut wire).await;
+    }
+    transport.abort();
+}
