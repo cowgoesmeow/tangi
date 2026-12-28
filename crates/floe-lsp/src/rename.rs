@@ -104,8 +104,12 @@ impl FloeLsp {
                     let trimmed = tail.trim_start();
                     if trimmed.starts_with(':') {
                         end + tail.len() - trimmed.len() + 1
-                    } else { end }
-                } else { end };
+                    } else {
+                        end
+                    }
+                } else {
+                    end
+                };
                 changes.entry(site_uri.clone()).or_default().push(TextEdit {
                     range: offset_to_range(source, start, edit_end),
                     new_text: if shorthand {
@@ -119,15 +123,27 @@ impl FloeLsp {
         // The tracker records binding identities, not lexical scope extents.
         // Without proof that an existing spelling is outside every affected
         // scope, refuse the operation instead of silently capturing it.
-        if changes.keys().any(|uri| {
-            let doc = &docs[uri];
-            contains_name(doc, &params.new_name)
-                && changes[uri].iter().any(|edit| {
-                    let start = position_to_offset(&doc.content, edit.range.start);
-                    let end = position_to_offset(&doc.content, edit.range.end);
-                    doc.content.get(start..end) != Some(params.new_name.as_str())
-                })
-        }) {
+        let method = doc.index.symbols.iter().find(|symbol| {
+            symbol.owner_type.is_some()
+                && symbol.start == def_span.start
+                && symbol.end == def_span.end
+        });
+        let collision = if let Some(method) = method {
+            doc.index.symbols.iter().any(|symbol| {
+                symbol.owner_type == method.owner_type && symbol.name == params.new_name
+            })
+        } else {
+            changes.keys().any(|uri| {
+                let doc = &docs[uri];
+                contains_name(doc, &params.new_name)
+                    && changes[uri].iter().any(|edit| {
+                        let start = position_to_offset(&doc.content, edit.range.start);
+                        let end = position_to_offset(&doc.content, edit.range.end);
+                        doc.content.get(start..end) != Some(params.new_name.as_str())
+                    })
+            })
+        };
+        if collision {
             return Err(Error::invalid_params(format!(
                 "`{}` already occurs in an affected document",
                 params.new_name
@@ -150,9 +166,11 @@ impl FloeLsp {
 /// Use syntax to distinguish `{ key }` from `{ key: key }`, then let the
 /// reference tracker decide which binding (including shadows) is renamed.
 fn object_shorthand_sites(doc: &Document) -> HashSet<(usize, usize)> {
-    doc.typed_program.as_ref().map_or_else(HashSet::new, |program| {
-        shorthand_sites(&doc.content, program)
-    })
+    doc.typed_program
+        .as_ref()
+        .map_or_else(HashSet::new, |program| {
+            shorthand_sites(&doc.content, program)
+        })
 }
 
 fn shorthand_sites(
@@ -163,7 +181,9 @@ fn shorthand_sites(
         Lexer,
         token::{TemplatePart, Token, TokenKind},
     };
-    use floe_core::parser::ast::{Arg, ExprKind, Pattern, PatternKind, TypedExpr, VariantPatternFields};
+    use floe_core::parser::ast::{
+        Arg, ExprKind, Pattern, PatternKind, TypedExpr, VariantPatternFields,
+    };
 
     let mut sites = HashSet::new();
     let tokens = Lexer::new(source).tokenize();
@@ -186,10 +206,18 @@ fn shorthand_sites(
     }
     let mut after_colon = HashSet::new();
     collect_after_colon(&tokens, &mut after_colon);
-    fn pattern_sites(pattern: &Pattern, source: &str, after_colon: &HashSet<usize>, sites: &mut HashSet<(usize, usize)>) {
+    fn pattern_sites(
+        pattern: &Pattern,
+        source: &str,
+        after_colon: &HashSet<usize>,
+        sites: &mut HashSet<(usize, usize)>,
+    ) {
         match &pattern.kind {
             PatternKind::Record { fields }
-            | PatternKind::Variant { fields: VariantPatternFields::Named(fields), .. } => {
+            | PatternKind::Variant {
+                fields: VariantPatternFields::Named(fields),
+                ..
+            } => {
                 for (key, value) in fields {
                     if source.get(value.span.start..value.span.end) == Some(key.as_str())
                         && !after_colon.contains(&value.span.start)
@@ -200,8 +228,13 @@ fn shorthand_sites(
                 }
             }
             PatternKind::Tuple(fields)
-            | PatternKind::Array { elements: fields, .. }
-            | PatternKind::Variant { fields: VariantPatternFields::Positional(fields), .. } => {
+            | PatternKind::Array {
+                elements: fields, ..
+            }
+            | PatternKind::Variant {
+                fields: VariantPatternFields::Positional(fields),
+                ..
+            } => {
                 for value in fields {
                     pattern_sites(value, source, after_colon, sites);
                 }
@@ -211,9 +244,7 @@ fn shorthand_sites(
     }
     floe_core::walk::walk_program(program, &mut |expr: &TypedExpr| {
         let mut field = |key: &str, start: usize, end: usize| {
-            if source.get(start..end) == Some(key)
-                && !after_colon.contains(&start)
-            {
+            if source.get(start..end) == Some(key) && !after_colon.contains(&start) {
                 sites.insert((start, end));
             }
         };
@@ -227,7 +258,11 @@ fn shorthand_sites(
                 for arg in args {
                     if let Arg::Named { label, value } = arg {
                         let text = source.get(value.span.start..value.span.end).unwrap_or("");
-                        if text.trim_end().strip_suffix(':').is_some_and(|text| text.trim_end() == label) {
+                        if text
+                            .trim_end()
+                            .strip_suffix(':')
+                            .is_some_and(|text| text.trim_end() == label)
+                        {
                             field(label, value.span.start, value.span.start + label.len());
                         } else {
                             field(label, value.span.start, value.span.end);
@@ -253,6 +288,22 @@ fn reference_spelling(source: &str) -> &str {
 
 /// Resolve tracker uses or the exact declaration name token.
 pub(super) fn resolve_def_span(doc: &Document, offset: usize, word: &str) -> Option<Span> {
+    if let Some(method) = doc.method_at_offset(offset) {
+        return Some(Span::new(method.start, method.end, 0, 0));
+    }
+    if let Some(method) = doc.index.symbols.iter().find(|symbol| {
+        symbol.owner_type.is_some()
+            && symbol.import_source.is_none()
+            && name_range_in_def(
+                &doc.content,
+                Span::new(symbol.start, symbol.end, 0, 0),
+                word,
+            )
+            .is_some_and(|(start, end)| start <= offset && offset <= end)
+            && symbol.name == word
+    }) {
+        return Some(Span::new(method.start, method.end, 0, 0));
+    }
     if let Some(span) = doc.references.definition_at_offset(offset)
         && doc.references.find_references(span).iter().any(|site| {
             (site.start..=site.end).contains(&offset)
@@ -287,26 +338,32 @@ pub(super) fn resolve_def_span(doc: &Document, offset: usize, word: &str) -> Opt
 
 fn name_range_in_def(source: &str, def_span: Span, name: &str) -> Option<(usize, usize)> {
     let text = source.get(def_span.start..def_span.end.min(source.len()))?;
-    let mut lexer = floe_core::lexer::Lexer::new(text);
-    loop {
-        let token = lexer.next_token();
-        if token.kind == floe_core::lexer::token::TokenKind::Eof {
-            return None;
-        }
-        if &text[token.span.start..token.span.end] == name {
-            return Some((
-                def_span.start + token.span.start,
-                def_span.start + token.span.end,
-            ));
-        }
+    let tokens = floe_core::lexer::Lexer::new(text).tokenize();
+    if let Some(pair) = tokens.windows(2).find(|pair| {
+        pair[0].kind == floe_core::lexer::token::TokenKind::Fn
+            && text.get(pair[1].span.start..pair[1].span.end) == Some(name)
+    }) {
+        return Some((
+            def_span.start + pair[1].span.start,
+            def_span.start + pair[1].span.end,
+        ));
     }
+    let token = tokens
+        .iter()
+        .find(|token| text.get(token.span.start..token.span.end) == Some(name))?;
+    Some((
+        def_span.start + token.span.start,
+        def_span.start + token.span.end,
+    ))
 }
 
 fn import_at(doc: &Document, span: Span) -> Option<&super::index::Symbol> {
-    doc.index
-        .symbols
-        .iter()
-        .find(|s| s.import_source.is_some() && s.start == span.start && s.end == span.end)
+    doc.index.symbols.iter().find(|s| {
+        s.owner_type.is_none()
+            && s.import_source.is_some()
+            && s.start == span.start
+            && s.end == span.end
+    })
 }
 
 fn import_target<'a>(
@@ -431,6 +488,14 @@ pub(super) fn for_each_symbol_site<F>(
 ) where
     F: FnMut(&Url, &str, usize, usize),
 {
+    if let Some(method) = docs[origin_uri].index.symbols.iter().find(|symbol| {
+        symbol.owner_type.is_some()
+            && symbol.start == origin_span.start
+            && symbol.end == origin_span.end
+    }) {
+        for_each_method_site(docs, origin_uri, method, include_decl, &mut visit);
+        return;
+    }
     let origin = &docs[origin_uri];
     let target = import_at(origin, origin_span)
         .filter(|sym| {
@@ -510,6 +575,61 @@ pub(super) fn for_each_symbol_site<F>(
     }
     for (uri, start, end) in export_sites {
         visit(&uri, &docs[&uri].content, start, end);
+    }
+}
+
+fn method_identity(
+    docs: &HashMap<Url, Document>,
+    uri: &Url,
+    method: &super::index::Symbol,
+) -> Option<(Url, String, String)> {
+    let target = match &method.import_source {
+        Some(source) => {
+            Url::from_file_path(FloeLsp::resolve_editor_import(docs, uri, source)?).ok()?
+        }
+        None => uri.clone(),
+    };
+    Some((target, method.owner_type.clone()?, method.name.clone()))
+}
+
+fn for_each_method_site(
+    docs: &HashMap<Url, Document>,
+    uri: &Url,
+    method: &super::index::Symbol,
+    include_decl: bool,
+    visit: &mut impl FnMut(&Url, &str, usize, usize),
+) {
+    let Some(identity) = method_identity(docs, uri, method) else {
+        return;
+    };
+    for (site_uri, doc) in docs {
+        if include_decl && site_uri == &identity.0 {
+            for declaration in &doc.index.symbols {
+                if declaration.import_source.is_none()
+                    && declaration.owner_type.as_ref() == Some(&identity.1)
+                    && declaration.name == identity.2
+                    && let Some((start, end)) = name_range_in_def(
+                        &doc.content,
+                        Span::new(declaration.start, declaration.end, 0, 0),
+                        &identity.2,
+                    )
+                {
+                    visit(site_uri, &doc.content, start, end);
+                }
+            }
+        }
+        // Tokenization excludes strings/comments; typed receiver resolution
+        // distinguishes same-spelled methods, fields and lexical functions.
+        for token in floe_core::lexer::Lexer::new(&doc.content).tokenize() {
+            if doc.content.get(token.span.start..token.span.end) != Some(identity.2.as_str()) {
+                continue;
+            }
+            if let Some(candidate) = doc.method_at_offset(token.span.start)
+                && method_identity(docs, site_uri, candidate).as_ref() == Some(&identity)
+            {
+                visit(site_uri, &doc.content, token.span.start, token.span.end);
+            }
+        }
     }
 }
 
@@ -620,9 +740,12 @@ mod tests {
             "const colon = Quote { bags: }\n",
             "export fn count(x: Shipment) { match x { Packed { bags } -> bags, Empty -> 0 } }\n",
         );
-        let program = floe_core::parser::Parser::new(source).parse_program().unwrap();
+        let program = floe_core::parser::Parser::new(source)
+            .parse_program()
+            .unwrap();
         let analysed = floe_core::analyse::analyse_parsed(
-            program, floe_core::analyse::ModuleInputs::default(),
+            program,
+            floe_core::analyse::ModuleInputs::default(),
         );
         let sites = shorthand_sites(source, &analysed.program);
         for label in ["Quote { ", "Packed { "] {

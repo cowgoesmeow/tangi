@@ -176,8 +176,8 @@ impl SymbolIndex {
                         func,
                         &block.type_name,
                         block.trait_name.is_none(),
-                        0,
-                        0,
+                        block.span.start,
+                        func.body.span.end,
                         Some(source.clone()),
                     ));
                 }
@@ -185,19 +185,36 @@ impl SymbolIndex {
         }
         // Only named structs support method calls. Other extensions remain
         // regular functions for pipe completion, including those on primitives.
-        if !self.symbols.iter().any(|s| s.kind == SymbolKind::FUNCTION && s.owner_type.is_some()) {
+        if !self
+            .symbols
+            .iter()
+            .any(|s| s.kind == SymbolKind::FUNCTION && s.owner_type.is_some())
+        {
             return;
         }
-        let local = typed_program.items.iter().filter_map(|item| match &item.kind {
-            ItemKind::TypeDecl(decl) if matches!(decl.def, TypeDef::Record(_)) => Some(decl.name.as_str()),
-            _ => None,
-        });
-        let imported = resolved_imports.values().flat_map(|module| &module.type_decls)
-            .filter(|decl| matches!(decl.def, TypeDef::Record(_))).map(|decl| decl.name.as_str());
+        let local = typed_program
+            .items
+            .iter()
+            .filter_map(|item| match &item.kind {
+                ItemKind::TypeDecl(decl)
+                    if matches!(decl.def, TypeDef::Record(_) | TypeDef::Union(_)) =>
+                {
+                    Some(decl.name.as_str())
+                }
+                _ => None,
+            });
+        let imported = resolved_imports
+            .values()
+            .flat_map(|module| &module.type_decls)
+            .filter(|decl| matches!(decl.def, TypeDef::Record(_) | TypeDef::Union(_)))
+            .map(|decl| decl.name.as_str());
         let owners: std::collections::HashSet<_> = local.chain(imported).collect();
         for symbol in &mut self.symbols {
             if symbol.kind == SymbolKind::FUNCTION
-                && symbol.owner_type.as_deref().is_some_and(|name| !owners.contains(name))
+                && symbol
+                    .owner_type
+                    .as_deref()
+                    .is_some_and(|name| !owners.contains(name))
             {
                 symbol.owner_type = None;
             }
@@ -221,7 +238,10 @@ impl SymbolIndex {
     pub(super) fn completions_at(&self, offset: usize) -> Vec<&Symbol> {
         let mut visible: HashMap<&str, (&Symbol, usize)> = HashMap::new();
         for symbol in &self.symbols {
-            if symbol.kind == SymbolKind::PROPERTY || symbol.owner_type.is_some() || symbol.detail.starts_with("(pattern)") {
+            if symbol.kind == SymbolKind::PROPERTY
+                || symbol.owner_type.is_some()
+                || symbol.detail.starts_with("(pattern)")
+            {
                 continue;
             }
             let scope = self
@@ -319,7 +339,13 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                     ),
                     ConstBinding::Tuple(names) => format!("({})", names.join(", ")),
                 };
-                let vis = if decl.exported { "export " } else { "" };
+                let vis = if decl.internal {
+                    "internal "
+                } else if decl.exported {
+                    "export "
+                } else {
+                    ""
+                };
                 let type_ann = decl
                     .type_ann
                     .as_ref()
@@ -386,7 +412,13 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                 collect_expr(&decl.value, symbols);
             }
             ItemKind::Function(decl) => {
-                let vis = if decl.exported { "export " } else { "" };
+                let vis = if decl.internal {
+                    "internal "
+                } else if decl.exported {
+                    "export "
+                } else {
+                    ""
+                };
                 let async_kw = if decl.async_fn { "async " } else { "" };
                 let params: Vec<String> = decl.params.iter().map(format_param).collect();
                 let ret = decl
@@ -438,7 +470,13 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                 collect_expr(&decl.body, symbols);
             }
             ItemKind::TypeDecl(decl) => {
-                let vis = if decl.exported { "export " } else { "" };
+                let vis = if decl.internal {
+                    "internal "
+                } else if decl.exported {
+                    "export "
+                } else {
+                    ""
+                };
                 let opaque = if decl.opaque { "opaque " } else { "" };
                 let type_params = if decl.type_params.is_empty() {
                     String::new()
@@ -641,7 +679,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                         &block.type_name,
                         block.trait_name.is_none(),
                         block.span.start,
-                        block.span.end,
+                        func.body.span.end,
                         None,
                     ));
 
@@ -670,7 +708,13 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                 }
             }
             ItemKind::TraitDecl(decl) => {
-                let vis = if decl.exported { "export " } else { "" };
+                let vis = if decl.internal {
+                    "internal "
+                } else if decl.exported {
+                    "export "
+                } else {
+                    ""
+                };
                 symbols.push(Symbol {
                     name: decl.name.clone(),
                     kind: SymbolKind::INTERFACE,
