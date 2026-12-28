@@ -31,6 +31,7 @@ module.exports = grammar({
     [$.null, $.keyword_property],
     [$.keyword_property, $.return_statement],
     [$.function_type_param, $.tuple_type],
+    [$.function_type_param, $.grouped_type],
     [$.expression_statement, $.binary_expression],
     [$.expression_statement, $.call_expression],
     [$.expression_statement, $.tagged_template_expression],
@@ -360,11 +361,14 @@ module.exports = grammar({
         $.unit_type,
         $.array_type,
         $.tuple_type,
+        $.grouped_type,
         $.record_type,
         $.nullable_type,
       ),
 
     nullable_type: ($) => prec.left(1, seq($._type_expression, "|", "null")),
+
+    grouped_type: ($) => seq("(", $._type_expression, ")"),
 
     qualified_type: ($) =>
       seq($.type_identifier, ".", $.type_identifier),

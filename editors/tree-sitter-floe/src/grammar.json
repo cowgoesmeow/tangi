@@ -1571,6 +1571,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "grouped_type"
+        },
+        {
+          "type": "SYMBOL",
           "name": "record_type"
         },
         {
@@ -1599,6 +1603,23 @@
           }
         ]
       }
+    },
+    "grouped_type": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "("
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_type_expression"
+        },
+        {
+          "type": "STRING",
+          "value": ")"
+        }
+      ]
     },
     "qualified_type": {
       "type": "SEQ",
@@ -5633,6 +5654,10 @@
     [
       "function_type_param",
       "tuple_type"
+    ],
+    [
+      "function_type_param",
+      "grouped_type"
     ],
     [
       "expression_statement",
