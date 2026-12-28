@@ -100,6 +100,30 @@ A private edit read 1,000 sources, checked and emitted one, and wrote two files.
 
 All four stretch goals remain open. Proposed disposition, pending approval: preserve atomic recovery, ownership validation and complete native diagnostics rather than skipping checks. Revisit with a persistent native project or a safe receipt for configured projects, or if repeat exceeds 25 ms, watch 175 ms, first build 350 ms or warm check 5 ms in two comparable runs. These are investigation triggers, not replacement targets.
 
+### Editor stretch targets
+
+The full scale runs use 1,800 functions per document. Dependency latency is the median session maximum over 120 dependency changes. The separate burst rows use ten alternating 80-edit sessions per binary per run. Values are medians (ranges).
+
+| Workload | 0.36 A | 0.37 A | 0.36 B | 0.37 B | Target |
+|---|---:|---:|---:|---:|---:|
+| 64 buffers, peak MiB | 534.19 (530.55–539.55) | 531.68 (518.86–537.2) | 531.62 (527.41–544.77) | 534.2 (522.13–539.91) | <400 |
+| Worst dependency edit ms | 80.61 (77.94–85.85) | 80.97 (78.23–88.02) | 80.66 (78.22–86.32) | 79.37 (78.17–82.72) | <60 |
+| Burst peak MiB | 57.58 (50.35–63.21) | 59.59 (54.66–71.96) | 56.8 (51.13–63.98) | 60.09 (57.2–70.29) | <50 |
+| Churn peak MiB | 152.47 (147–157) | 152.58 (150.32–155.97) | 150.19 (146.77–186.38) | 152.39 (145.95–171.29) | <90 |
+| Worst burst edit ms | 35.48 (31.27–61.01) | 35.27 (31.26–62.89) | 34.84 (25.97–48.88) | 34.18 (26.16–37.84) | — |
+
+The smaller lifecycle probe used 120 functions per file and four close/reopen cycles with 16 edits each. It timed correct, version-matched final diagnostics while changing a TypeScript dependency and an unrelated package manifest. Columns show session peak MiB / median idle MiB / median final diagnostic ms. Only the candidate exposes live counters.
+
+| Buffers | 0.36 | 0.37 |
+|---|---:|---:|
+| 1 | 75.96 / 57.83 / 31.26 | 55.72 / 44.32 / 10.88 |
+| 16 | 82.43 / 61.12 / 40.69 | 78.81 / 57.09 / 14.25 |
+| 64 | 116.06 / 96.87 / 38.87 | 101.78 / 87.93 / 12.68 |
+
+At 64 buffers the target root had 64 trees, about 344 KB of text, 15,489 symbols, 68 analyses and 66 publications per cycle when the final answer arrived. Another 62 documents were pending. After close and 250 ms idle, every sample retained only the independent 20-byte document, one tree and one symbol, with zero pending documents, analysis snapshots or workspace workers. RSS did not fall to zero. The counters rule out retaining that open-root index in these cycles; they cannot identify every native allocation.
+
+All four stretch goals remain open. Proposed disposition, pending approval: keep dependency freshness and current cross-file features rather than evict open indexes or return obsolete results. Revisit with per-root retained-heap attribution, any post-close growth in live roots or workers, or two comparable runs above 550 MiB for open documents, 165 MiB for churn, 65 MiB for bursts or 90 ms for dependency edits. Do not treat faster small-fixture diagnostics as closing the full-scale targets.
+
 ## 0.36 qualification
 
 Compared the stripped Linux x64 candidate from compiler revision `0dfa512f` with the installed 0.35.0-privfloe.1 release on CPUs 0 and 1 (Bun 1.5.0). Six alternating pairs per run. A separate six-pair 0.35 versus 0.35 control set the scale limits before comparison. All nine fast budgets and all sixteen calibrated checks passed. These are local observations, not speedup claims.

@@ -54,7 +54,7 @@ Admit additions for a broken contract or the same nontrivial need in two applica
 - [x] 33. Reject obsolete formatting, quick fixes and late task results; exercise out-of-order responses and changed document versions.
 - [x] 34. Verify actual Neovim attachment, parser, completion and tasks for standalone files, wrappers, sibling changes and different pins. Require one owning client.
 - [x] 35. Repeat the workflow in VS Code with a fresh and upgraded VSIX profile. Verify restart and rollback.
-- [ ] 36. Report peak RSS, dependency churn, burst and worst-edit results against the same target policy as P. Record residual costs and reopening triggers.
+- [x] 36. Report peak RSS, dependency churn, burst and worst-edit results against the same target policy as P. Record residual costs and reopening triggers.
 
 ## A — [Adoption and recovery](README.md#a--prove-adoption-and-recovery)
 
@@ -70,7 +70,7 @@ Admit additions for a broken contract or the same nontrivial need in two applica
 
 - [x] 44. Finalize version references, migration notes, generated docs, site playground and release notes. Check every example against the candidate.
 - [x] 45. Run the [candidate gates](../.claude/skills/floe-release/references/candidate.md) on the combined head: compiler, LSP, grammars, editors, packages, browsers, examples and mixed consumers.
-- [ ] 46. Run all nine fast and 16 calibrated budgets on stripped binaries against 0.36. Retain raw results and first failures. Require two comparable runs for stretch claims and explicit disposition of misses.
+- [x] 46. Run all nine fast and 16 calibrated budgets on stripped binaries against 0.36. Retain raw results and first failures. Require two comparable runs for stretch claims and explicit disposition of misses.
 - [x] 47. Verify all three archives, VSIX pins, compatibility and rollback. Compare locally packaged and clean-source hashes before tagging.
 - [ ] 48. Review the exact integrated head independently, resolve findings and reverify. Report evidence by milestone, unresolved external dependencies and upgrade risks. Stop for explicit release approval.
 
