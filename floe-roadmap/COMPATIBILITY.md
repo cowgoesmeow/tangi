@@ -318,7 +318,7 @@ This is not RC1 approval. The emulated runs provide no native ARM64 or Windows h
 
 ### 0.37 external evidence
 
-The candidate host is native Linux x64. No current ARM64 or Windows host has been assigned to this candidate. Older ARM results cannot qualify new binaries. Keep [#439](https://github.com/cowgoesmeow/privfloe/issues/439) open and identify guest runs as QEMU or Wine. Published downloads are a post-approval check.
+Native Linux x64 and ARM64 passed the staged rehearsal. Keep [#439](https://github.com/cowgoesmeow/privfloe/issues/439) open for native Windows x64. Published downloads are a post-approval check.
 
 No production owner or deployment authorization is recorded on [#440](https://github.com/cowgoesmeow/privfloe/issues/440). Disposable copies of floe-test and wavelength-floe are the limit of current access. An application owner must approve a target and rollback window before any real traffic is used.
 
@@ -345,6 +345,8 @@ The reviewed candidate (source `97446ac7`, final pins `d89cd9fe`) produced ident
 | floe-vscode-0.37.0-privfloe.1.vsix | `21fa485991181c24db106fa93fc227067e6402ff8f05f559ea510fd6b42c62ea` |
 | floe-windows-x64.zip | `4ecd54654fe7b0ef92178446dc4ea79884f4a57971c99f6083d0acf16d0705fb` |
 
-Native Linux x64 passed staged mise install, upgrade and rollback (0.36.0-privfloe.2 → 0.37.0-privfloe.1 → 0.36.0-privfloe.2), including failed-build preservation and repair at each stage. The compatibility suite checked all three platforms against frozen applications and declarations with Node and Bun consumers. Linux ARM64 used QEMU and Windows x64 used Wine inside Kiri. Neither substitutes for the native machines required by #439.
+Native Linux x64 and Linux ARM64 passed staged mise install, upgrade and rollback (0.36.0-privfloe.2 → 0.37.0-privfloe.1 → 0.36.0-privfloe.2). The ARM64 run used Linux 7.0.0-1015-oracle aarch64, glibc 2.43, mise 2026.12.16, Node 26.15.1 and Bun 1.5.0. At each step the checked program returned 42, a broken edit preserved the previous output byte for byte, and a repaired build returned 63 before restoring 42.
+
+Separately, the compatibility suite checked all three platforms against frozen applications and declarations with Node and Bun consumers. Those Kiri runs used QEMU for ARM64 and Wine for Windows x64; Wine does not qualify as native Windows evidence.
 
 The installed Neovim payload passed completion, commands, parser, opt-out, restart, upgrade, rollback and restoration. The packaged VSIX passed a fresh profile and 0.36.101 → 0.37.1 → 0.36.101, with diagnostics, formatting, completion and restart. The two editor releases use different version numbering from the compiler.

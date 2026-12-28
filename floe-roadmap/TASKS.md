@@ -63,7 +63,7 @@ Admit additions for a broken contract or the same nontrivial need in two applica
 - [x] 39. Debug a mixed-language failure through source maps and stack traces. Build in isolation and run the deployed artifact without compiler or producer source.
 - [x] 40. Rehearse a breaking edit and compatible upgrade. Restore the previous compiler, lockfile, API snapshot and artifact and assert actual application behavior.
 - [x] 41. Run playground, example apps and authorized disposable consumer rehearsals. Record supported combinations and limits, including existing framework and napi-rs ownership.
-- [ ] 42. **Blocked on native ARM64 and Windows hosts.** For [#439](https://github.com/cowgoesmeow/privfloe/issues/439), capture staged native Linux x64, Linux ARM64 and Windows x64 install, upgrade and rollback. Record Kiri results separately; repeat published downloads only after release approval and publication.
+- [ ] 42. **Blocked on a native Windows x64 host.** For [#439](https://github.com/cowgoesmeow/privfloe/issues/439), staged native Linux x64 and ARM64 passed install, upgrade and rollback. Complete Windows x64 separately from Kiri; repeat published downloads only after release approval and publication.
 - [ ] 43. **Blocked on a production owner and explicit authorization.** For [#440](https://github.com/cowgoesmeow/privfloe/issues/440), agree owner, success criteria, stop conditions and rollback before any authorized production rehearsal. Record real results separately from disposable tests.
 
 ## One integrated qualification
@@ -83,7 +83,7 @@ Independent review of `51f24c1b` found five issues. The reviewer rechecked all f
 - **Library:** the strict boundary and snapshot run passed 55 tests. Untyped JSON parsing yields unknown; an explicit parse type is an assertion, not input validation. Check downstream assumptions about callback results and optional values.
 - **Build:** semantic checks, publication recovery, watch comparisons and strict emitted-body checks passed. Configured repeats may still perform full semantic work. See [measurements](BASELINE.md#037-qualification) for the initial timing miss and longer pass.
 - **Editors:** 736 Python LSP tests, 237 server unit tests, four protocol checks and 32 VS Code checks passed. Installed profiles passed upgrade and rollback. Stale requests may need a fresh response after an edit.
-- **Adoption:** [staged assets and consumers](COMPATIBILITY.md#037-staged-matrix) passed locally. The two remaining unchecked tasks need external participants. Neither native ARM64 and Windows signoff nor a production rollout is implied.
+- **Adoption:** [staged assets and consumers](COMPATIBILITY.md#037-staged-matrix) passed, including native Linux x64 and ARM64. Native Windows x64 and an authorized production rehearsal remain outstanding.
 
 The 25 regression budgets passed; all eight stretch goals remain open. Accepting residual costs, merging and publishing require explicit approval.
 
