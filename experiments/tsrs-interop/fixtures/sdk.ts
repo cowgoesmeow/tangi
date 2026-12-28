@@ -12,7 +12,10 @@ export function build(dir: string, sdk: string, tsc = ["-p", "."]) {
   execFileSync(cli, ["check", "main.fl"], options);
   execFileSync(cli, ["build", "main.fl"], options);
   copyFileSync(sdk, ".floe/" + sdk);
-  execFileSync(process.execPath, ["../../node_modules/typescript/bin/tsc", ...tsc], options);
+  for (const compiler of ["typescript-5-9", "typescript-6", "typescript"]) {
+    execFileSync(process.execPath, [`../../node_modules/${compiler}/bin/tsc`, ...tsc,
+      "--exactOptionalPropertyTypes", "--noUncheckedIndexedAccess"], options);
+  }
 }
 
 export function reject(cases: [string, string, string?, number?][]) {

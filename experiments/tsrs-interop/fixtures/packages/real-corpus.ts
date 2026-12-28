@@ -24,7 +24,9 @@ import { createElement } from "react";
 const people = sqliteTable("people", { id: integer("id").primaryKey(), name: text("name").notNull() });
 export function tableName(): string { return getTableName(people); }
 export function predicate(id: number) {
-  return new SQLiteSyncDialect().sqlToQuery(eq(people.id, id)).params[0] as number;
+  const [parameter] = new SQLiteSyncDialect().sqlToQuery(eq(people.id, id)).params;
+  if (typeof parameter !== "number") throw new TypeError("expected a numeric SQL parameter");
+  return parameter;
 }
 export function render(value: string): string { return renderToStaticMarkup(createElement("strong", {}, value)); }
 export function queryKey(id: number): string { return hashKey(["person", id]); }
@@ -133,7 +135,8 @@ const badDirect: string = api.directOptions()!({ id: 7, name: "Ada" });
     writeFileSync(join(workspace, "negative.json"), JSON.stringify({ compilerOptions, files: ["invalid.ts", "sdk.ts"] }));
     for (const compiler of ["typescript-5-9", "typescript-6", "typescript"]) {
       const diagnostics = run(process.execPath, [join(dependencies, compiler, "bin/tsc"), "-p", "negative.json"], 2);
-      assert(diagnostics.includes("invalid.ts("), diagnostics);
+      const code = call.includes("person.missing") ? "TS2339" : "TS2345";
+      assert(diagnostics.includes(`invalid.ts(2,`) && diagnostics.includes(`error ${code}:`), diagnostics);
     }
   }
   // The generated module path is selected by the disposable workspace at runtime.
