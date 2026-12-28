@@ -26,6 +26,11 @@ export function submit(input: Labels): string { return input.label; }
 export function submitLabel(label: string, extra: string): string {
   return submit({ label, extra });
 }
+interface Detail { n: number }
+export type Session = { detail: Detail; ids: readonly number[] } & { note?: string };
+const singleton: Session = { detail: { n: 1 }, ids: [7] };
+export function current(): Session { return singleton; }
+export function isCurrent(value: Session): boolean { return value === singleton; }
 export function read(input: { readonly [key: string]: number }): number { return input.zero ?? -1; }
 export function readText(input: { readonly [key: string]: string }): string { return input.zero ?? ''; }
 export const numeric: { [key: number]: number } = { 0: 0 };
@@ -239,6 +244,40 @@ if (false) {
   readText(dictionary);
   // @ts-expect-error Checked index lookup still carries absence.
   const required: number = lookup('missing');
+}
+"#,
+    );
+}
+
+#[test]
+fn aliased_intersections_preserve_sdk_identity_and_private_member_types() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("foreign.ts"), FOREIGN).unwrap();
+    let compiled = compile(
+        root,
+        r#"
+import trusted { current, isCurrent } from "./foreign"
+const load = current
+const same = isCurrent
+export fn session() { load() }
+export fn retained(): boolean { same(load()) }
+"#,
+    );
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+    fs::write(root.join("main.ts"), compiled.code).unwrap();
+    strict_and_runtime(
+        root,
+        r#"
+import { session, retained } from './main.ts';
+import { current } from './foreign.ts';
+const n: number = session().detail.n;
+if (!retained() || session() !== current() || n !== 1) throw Error('SDK identity changed');
+if (false) {
+  // @ts-expect-error The SDK returns a readonly collection.
+  session().ids.push(2);
+  // @ts-expect-error A private member type must not widen to any.
+  const text: string = session().detail.n;
 }
 "#,
     );

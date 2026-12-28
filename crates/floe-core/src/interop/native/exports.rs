@@ -400,17 +400,22 @@ impl<'a> View<'a> {
                 ],
             };
         }
-        // A structural intersection can name private records that the caller
-        // never imported. Preserve its complete parameter shape instead of an
-        // unbound alias. Primitive intersections (notably string brands) must
-        // retain their nominal identity.
-        if indexes.is_empty()
+        // A closed intersection needs structural checking even if its alias
+        // is private. Keep its nominal ABI: re-creating the object to convert
+        // optional fields would change SDK identity and expose private names.
+        if depth > 0
+            && let Some(n) = name
+            && indexes.is_empty()
             && t.flags().intersects(F::Intersection)
             && t.types()
                 .iter()
                 .all(|part| part.flags().intersects(F::Object))
+            && let TsType::Object(fields) = self.object_fields(t, name, depth)
         {
-            return self.object_fields(t, None, depth);
+            return TsType::NamedIntersection {
+                name: n.into(),
+                fields,
+            };
         }
         if depth > 0
             && let Some(n) = name
@@ -505,7 +510,7 @@ fn map_argument_preserves_representation(ty: &TsType) -> bool {
         TsType::Primitive(name) => {
             matches!(name.as_str(), "string" | "number" | "boolean" | "void")
         }
-        TsType::Named(_) | TsType::StringLiteral(_) => true,
+        TsType::Named(_) | TsType::NamedIntersection { .. } | TsType::StringLiteral(_) => true,
     }
 }
 

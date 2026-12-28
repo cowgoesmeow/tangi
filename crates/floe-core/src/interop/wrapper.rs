@@ -103,7 +103,7 @@ pub fn wrap_boundary_type(ts_type: &TsType) -> Type {
         TsType::Array(inner) => Type::Array(Arc::new(wrap_boundary_type(inner))),
         TsType::Rest(inner) => wrap_boundary_type(inner),
 
-        TsType::Object(fields) => {
+        TsType::Object(fields) | TsType::NamedIntersection { fields, .. } => {
             let mut wrapped: Vec<(String, Type)> = fields
                 .iter()
                 .map(|f| {
