@@ -894,16 +894,7 @@ impl<'a> TypeScriptGenerator<'a> {
     fn emit_function_body(&mut self, expr: &TypedExpr, returns: bool) -> Document {
         let (declarations, contents) = self.in_projection_scope(|this| {
             if returns && let Some(plan) = this.ctx.lowering.returns.plan(expr) {
-                let statements = this.emit_return_plan(&plan);
-                let value = this.emit_to(&plan.value, Destination::Expression);
-                return pretty::concat([
-                    pretty::line(),
-                    statements,
-                    pretty::line(),
-                    pretty::str("return "),
-                    value,
-                    pretty::str(";"),
-                ]);
+                return pretty::concat([pretty::line(), this.emit_return_tail_plan(&plan)]);
             }
             let dest = if returns { Destination::Return } else { Destination::Discard };
             match &expr.kind {
