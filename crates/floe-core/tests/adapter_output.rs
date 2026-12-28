@@ -96,7 +96,7 @@ if (optional(undefined, undefined) !== 7 || optional(undefined, 4) !== 9 || opti
 if (later(undefined) !== settled || await later(undefined) !== null) throw Error('promise identity or payload');
 if (Object.hasOwn(patchValue({ value: undefined }), 'value') || patchValue({ value: null }).value !== null || patchValue({ value: 0 }).value !== 0) throw Error('optional writes');
 const result = readValue();
-if (result !== returned) throw Error('inbound object identity');
+if (!Object.is(result, returned)) throw Error('inbound object identity');
 if (!Object.hasOwn(result, 'value') || result.value !== undefined) throw Error('explicit own undefined');
 const nested = nestedRead();
 if (Number(reads) !== 0) throw Error('eager nested getter');
