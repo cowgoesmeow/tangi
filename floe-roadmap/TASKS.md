@@ -6,45 +6,45 @@ Foundation: structural type aliases, nominal structs and enums, inherent impls, 
 
 ## Data model
 
-- [ ] 1. Enum methods and associated functions
-- [ ] 2. Qualified enum constructors and patterns
-- [ ] 3. Package visibility, per-method overrides, trait contracts and explicit public entry points
-- [ ] 4. Inference across chained generic calls
-- [ ] 5. First-class unbound method references
-- [ ] 6. Assess derive against repeated application needs
+- [x] 1. Enum methods and associated functions
+- [x] 2. Qualified enum constructors and patterns
+- [x] 3. Package visibility, per-method overrides, trait contracts and explicit public entry points
+- [x] 4. Inference across chained generic calls
+- [x] 5. First-class unbound method references
+- [x] 6. Assess derive against repeated application needs
 
 ## Application ergonomics
 
-- [ ] 7. Record shorthand and update audit
-- [ ] 8. Destructure parameters and callbacks
-- [ ] 9. Guard clauses and early returns
-- [ ] 10. Empty collection, callback and constructor inference
-- [ ] 11. Async Result composition
-- [ ] 12. Evaluate local pattern bindings
+- [x] 7. Record shorthand and update audit
+- [x] 8. Destructure parameters and callbacks
+- [x] 9. Guard clauses and early returns
+- [x] 10. Empty collection, callback and constructor inference
+- [x] 11. Async Result composition
+- [x] 12. Evaluate local pattern bindings
 
 ## TypeScript boundaries
 
-- [ ] 13. Audit emitted TypeScript for new declarations
-- [ ] 14. Cross-package nominal identity
-- [ ] 15. Generic methods in packed packages
-- [ ] 16. Contextual callback and object inference
-- [ ] 17. Readable stable public declarations
+- [x] 13. Audit emitted TypeScript for new declarations
+- [x] 14. Cross-package nominal identity
+- [x] 15. Generic methods in packed packages
+- [x] 16. Contextual callback and object inference
+- [x] 17. Readable stable public declarations
 
 ## Editors and migration
 
-- [ ] 18. Receiver-aware rename and references
-- [ ] 19. Method and declaration code actions
-- [ ] 20. Migrate resolvable method calls
-- [ ] 21. Generic diagnostics and inferred types
-- [ ] 22. Neovim, VS Code and playground parity
+- [x] 18. Receiver-aware rename and references
+- [x] 19. Method and declaration code actions
+- [x] 20. Migrate resolvable method calls
+- [x] 21. Generic diagnostics and inferred types
+- [x] 22. Neovim, VS Code and playground parity
 
 ## Adoption and qualification
 
-- [ ] 23. Checkout application comparison
-- [ ] 24. Async confirmation and side-effect traces
-- [ ] 25. Generic readings CLI
-- [ ] 26. Mixed-language playground migration and tests
-- [ ] 27. Rehearse migration on a disposable wavelength-floe copy
+- [x] 23. Checkout application comparison
+- [x] 24. Async confirmation and side-effect traces
+- [x] 25. Generic readings CLI
+- [x] 26. Mixed-language playground migration and tests
+- [x] 27. Rehearse migration on a disposable wavelength-floe copy
 - [ ] 28. Compare CLI, editor and generated code against 0.35
 - [ ] 29. Independent task reviews, integrated review and local release qualification
 

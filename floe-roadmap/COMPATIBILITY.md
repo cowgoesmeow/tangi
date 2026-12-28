@@ -1,6 +1,6 @@
 # What a 1.0 freeze would cover
 
-0.35 compares against `0.34.0-privfloe.1`. The 1.0 rehearsals below are historical; development continues on 0.x. The freeze starts only after the [RC blockers](#rc-blockers) are cleared. Review changes against the last published compiler, even if current examples still build.
+0.36 compares against `0.35.0-privfloe.1`. The 1.0 rehearsals below are historical; development continues on 0.x. The freeze starts only after the [RC blockers](#rc-blockers) are cleared. Review changes against the last published compiler, even if current examples still build.
 
 | Surface | Keep compatible | Outside the promise |
 |---|---|---|
@@ -20,6 +20,12 @@ The [0.27 client](../tests/compatibility/0.27/consumer.mts) runs the earlier con
 For each change, record whether existing valid source still checks, emitted values and effects still agree, and strict callers still compile. Treat an intentional rejection of invalid input separately: keep a negative regression and explain the correction. A dependency on new syntax or a new export requires rolling the consumer back with its compiler. No change to the standard library, layout or configuration defaults is implicit in a major version number.
 
 The [0.13 client](../tests/compatibility/0.13/consumer.mts) consumes the frozen 0.12 library through its package exports. Run `node scripts/verify-contracts.mjs /absolute/candidate/floe /absolute/previous/floe` on Linux. It keeps the same project and caches through install, upgrade and rollback, checks the public API in both directions and compiles the strict client each time. Each stage changes and restores an implementation without changing the source length or public API, checks successful and failed timing reports, compares every published file after a broken edit, runs the client with Bun, repairs the source and reruns it with Node. The single-binary form checks one stage during `bun run verify`. CLI helper tests also cover opt-out, collisions and variant exhaustiveness.
+
+## 0.36 nominal data and package visibility
+
+This is a source migration. Save a clean 0.35 checkout, its lockfile and editor before upgrading. Run `floe migrate` with the 0.35 syntax migration described in the [language guide](../site/src/content/docs/language/data.md), inspect the diff, and resolve ambiguous calls manually. Test each package from both sides of its public entry point: use `internal` for package-only helpers, and export only the methods the consumer needs. Rebuild JavaScript and declarations together. Test the consumer against those artifacts before switching its pin.
+
+For rollback, restore the original sources, lockfile, compiler and editor together. Reinstall the 0.35 Neovim integration with that compiler, rebuild and rerun the same consumer checks. Do not mix migrated source with a 0.35 compiler.
 
 ## 0.35 absence and migration contract
 
