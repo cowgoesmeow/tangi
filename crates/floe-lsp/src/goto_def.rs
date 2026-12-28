@@ -103,6 +103,18 @@ pub(super) fn imported_name<'a>(sym: &'a super::index::Symbol, source: &'a str) 
 }
 
 impl FloeLsp {
+    pub(super) fn method_source_path(
+        docs: &std::collections::HashMap<Url, Document>,
+        uri: &Url,
+        source: &str,
+    ) -> Option<std::path::PathBuf> {
+        let origin = std::path::Path::new(source);
+        if origin.is_absolute() {
+            return Some(origin.to_owned());
+        }
+        Self::resolve_editor_import(docs, uri, source)
+    }
+
     fn imported_method_location(
         docs: &std::collections::HashMap<Url, Document>,
         uri: &Url,
@@ -110,7 +122,7 @@ impl FloeLsp {
         owner: &str,
         word: &str,
     ) -> Option<Location> {
-        let path = Self::resolve_editor_import(docs, uri, specifier)?;
+        let path = Self::method_source_path(docs, uri, specifier)?;
         let target_uri = Url::from_file_path(&path).ok()?;
         let disk;
         let source = if let Some(doc) = docs.get(&target_uri) {

@@ -1,6 +1,6 @@
 """Task 18: method identity follows its receiver, never its spelling alone."""
 
-from .conftest import URI, open_doc, result_list
+from .conftest import URI, def_locations, open_doc, result_list
 from .test_code_actions import apply_action
 from .test_rename import lsp
 
@@ -53,6 +53,22 @@ def test_imported_receiver_references(lsp, tmp_path):
     assert {(item["uri"], item["range"]["start"]["line"]) for item in locations} == {
         (module.as_uri(), 1), (uri, 2), (uri, 3), (uri, 4),
     }
+
+
+def test_barrel_method_navigation_and_rename(lsp, tmp_path):
+    owner = tmp_path / 'user.fl'
+    owner.write_text('export struct User { name: string }\nexport impl User { fn greet(self): string { self.name } }\n')
+    (tmp_path / 'barrel.fl').write_text('export { User } from "./user"')
+    (tmp_path / 'index.fl').write_text('export { User } from "./barrel"')
+    uri = (tmp_path / 'main.fl').as_uri()
+    source = 'import { User } from "./index"\nconst user = User { name: "Ada" }\nconst a = user.greet()\n'
+    open_doc(lsp, owner.as_uri(), owner.read_text())
+    assert not open_doc(lsp, uri, source).errors
+    locations = def_locations(lsp.goto_definition(uri, 2, 16))
+    assert locations and locations[0]['uri'] == owner.as_uri(), locations
+    rename = lsp.rename(owner.as_uri(), 1, 23, 'salute')
+    assert 'user.salute()' in apply_action(source, uri, {'edit': rename['result']})
+
 
 
 def test_record_property_is_not_reinterpreted_as_method(lsp):

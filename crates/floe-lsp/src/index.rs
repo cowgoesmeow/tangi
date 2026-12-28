@@ -178,7 +178,14 @@ impl SymbolIndex {
                         block.trait_name.is_none(),
                         block.span.start,
                         func.body.span.end,
-                        Some(source.clone()),
+                        Some(
+                            block
+                                .origin
+                                .as_deref()
+                                .and_then(std::path::Path::to_str)
+                                .unwrap_or(source)
+                                .to_owned(),
+                        ),
                     ));
                 }
             }

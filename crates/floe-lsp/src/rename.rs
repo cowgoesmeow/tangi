@@ -616,7 +616,7 @@ fn method_identity(
 ) -> Option<(Url, String, String)> {
     let target = match &method.import_source {
         Some(source) => {
-            Url::from_file_path(FloeLsp::resolve_editor_import(docs, uri, source)?).ok()?
+            Url::from_file_path(FloeLsp::method_source_path(docs, uri, source)?).ok()?
         }
         None => uri.clone(),
     };
