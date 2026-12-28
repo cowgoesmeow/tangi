@@ -163,7 +163,11 @@ pub enum ItemKind<T = ()> {
     /// `const x = expr` or `export const x = expr`
     Const(ConstDecl<T>),
     /// A statement, never an expression or a new binding.
-    Assign { name: String, target: Span, value: Expr<T> },
+    Assign {
+        name: String,
+        target: Span,
+        value: Expr<T>,
+    },
     /// `function f(...) { ... }` or `export function f(...) { ... }`
     Function(FunctionDecl<T>),
     /// `type T = ...` or `export type T = ...`
@@ -244,6 +248,8 @@ pub struct DefaultExportDecl {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ConstDecl<T = ()> {
     pub exported: bool,
+    /// Package-visible bindings are emitted between modules but are not public API.
+    pub internal: bool,
     pub mutable: bool,
     pub binding: ConstBinding,
     pub type_ann: Option<TypeExpr<T>>,
@@ -304,6 +310,8 @@ pub struct TypeParam {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FunctionDecl<T = ()> {
     pub exported: bool,
+    /// Package-visible bindings are emitted between modules but are not public API.
+    pub internal: bool,
     pub async_fn: bool,
     pub name: String,
     pub type_params: Vec<TypeParam>,
@@ -342,6 +350,8 @@ pub enum ParamDestructure {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TypeDecl<T = ()> {
     pub exported: bool,
+    /// Package-visible bindings are emitted between modules but are not public API.
+    pub internal: bool,
     pub opaque: bool,
     pub name: String,
     pub type_params: Vec<String>,
@@ -454,6 +464,8 @@ pub struct VariantField<T = ()> {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TraitDecl<T = ()> {
     pub exported: bool,
+    /// Package-visible bindings are emitted between modules but are not public API.
+    pub internal: bool,
     pub name: String,
     /// Methods declared in the trait (signatures and optional default bodies).
     pub methods: Vec<TraitMethod<T>>,

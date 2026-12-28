@@ -5,14 +5,16 @@ use super::Formatter;
 
 impl Formatter<'_> {
     pub(crate) fn fmt_item(&mut self, node: &SyntaxNode) -> Document {
-        let has_export = node.children_with_tokens().any(|t| {
-            t.as_token()
-                .is_some_and(|t| t.kind() == SyntaxKind::KW_EXPORT)
-        });
-
         let mut parts = Vec::new();
-        if has_export {
-            parts.push(pretty::str("export "));
+        for token in node
+            .children_with_tokens()
+            .filter_map(rowan::NodeOrToken::into_token)
+        {
+            match token.kind() {
+                SyntaxKind::KW_EXPORT => parts.push(pretty::str("export ")),
+                SyntaxKind::KW_INTERNAL => parts.push(pretty::str("internal ")),
+                _ => {}
+            }
         }
         for child in node.children() {
             parts.push(self.fmt_node(&child));
@@ -389,13 +391,15 @@ impl Formatter<'_> {
         }
         let nominal = self.has_token(node, SyntaxKind::KW_STRUCT)
             || self.has_token(node, SyntaxKind::KW_ENUM);
-        parts.push(pretty::str(if self.has_token(node, SyntaxKind::KW_STRUCT) {
-            "struct "
-        } else if self.has_token(node, SyntaxKind::KW_ENUM) {
-            "enum "
-        } else {
-            "type "
-        }));
+        parts.push(pretty::str(
+            if self.has_token(node, SyntaxKind::KW_STRUCT) {
+                "struct "
+            } else if self.has_token(node, SyntaxKind::KW_ENUM) {
+                "enum "
+            } else {
+                "type "
+            },
+        ));
 
         if let Some(name) = self.first_ident(node) {
             parts.push(pretty::str(name));
@@ -544,19 +548,23 @@ impl Formatter<'_> {
 
         parts.push(pretty::str(" {"));
 
-        let mut methods: Vec<(bool, SyntaxNode)> = Vec::new();
-        let mut next_is_export = false;
+        let mut methods = Vec::new();
+        let mut modifier = "";
         for child_or_tok in node.children_with_tokens() {
             if let Some(tok) = child_or_tok.as_token()
-                && tok.kind() == SyntaxKind::KW_EXPORT
+                && matches!(tok.kind(), SyntaxKind::KW_EXPORT | SyntaxKind::KW_INTERNAL)
             {
-                next_is_export = true;
+                modifier = if tok.kind() == SyntaxKind::KW_INTERNAL {
+                    "internal "
+                } else {
+                    "export "
+                };
             }
             if let Some(child) = child_or_tok.into_node()
                 && child.kind() == SyntaxKind::FUNCTION_DECL
             {
-                methods.push((next_is_export, child));
-                next_is_export = false;
+                methods.push((modifier, child));
+                modifier = "";
             }
         }
 
@@ -576,10 +584,10 @@ impl Formatter<'_> {
 
         parts.push(pretty::str(" {"));
 
-        let methods: Vec<(bool, SyntaxNode)> = node
+        let methods: Vec<(&'static str, SyntaxNode)> = node
             .children()
             .filter(|c| c.kind() == SyntaxKind::FUNCTION_DECL)
-            .map(|c| (false, c))
+            .map(|c| ("", c))
             .collect();
 
         parts.push(self.fmt_method_list(node, &methods));
@@ -587,10 +595,14 @@ impl Formatter<'_> {
         pretty::concat(parts)
     }
 
-    fn fmt_method_list(&mut self, node: &SyntaxNode, methods: &[(bool, SyntaxNode)]) -> Document {
+    fn fmt_method_list(
+        &mut self,
+        node: &SyntaxNode,
+        methods: &[(&'static str, SyntaxNode)],
+    ) -> Document {
         let mut inner = Vec::new();
         let mut prev = Self::body_start(node);
-        for (i, (exported, func)) in methods.iter().enumerate() {
+        for (i, (modifier, func)) in methods.iter().enumerate() {
             if i > 0 {
                 inner.push(pretty::line());
             }
@@ -598,9 +610,7 @@ impl Formatter<'_> {
             prev = Self::content_end(func);
             inner.push(pretty::line());
             let mut method_parts = Vec::new();
-            if *exported {
-                method_parts.push(pretty::str("export "));
-            }
+            method_parts.push(pretty::str(*modifier));
             method_parts.push(self.fmt_function(func));
             inner.push(pretty::concat(method_parts));
         }
@@ -635,12 +645,16 @@ impl Formatter<'_> {
     #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
     pub(crate) fn fmt_type_expr(&mut self, node: &SyntaxNode) -> Document {
         if self.has_token(node, SyntaxKind::VERT_BAR)
-        && let Some(payload) = node.children().find(|c| c.kind() == SyntaxKind::TYPE_EXPR) {
+            && let Some(payload) = node.children().find(|c| c.kind() == SyntaxKind::TYPE_EXPR)
+        {
             return pretty::concat(vec![self.fmt_type_expr(&payload), pretty::str(" | null")]);
         }
         if self.has_token(node, SyntaxKind::AMP) {
             let mut parts = Vec::new();
-            for child in node.children().filter(|child| child.kind() == SyntaxKind::TYPE_EXPR) {
+            for child in node
+                .children()
+                .filter(|child| child.kind() == SyntaxKind::TYPE_EXPR)
+            {
                 if !parts.is_empty() {
                     parts.push(pretty::str(" & "));
                 }

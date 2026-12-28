@@ -14,6 +14,29 @@ pub fn manifest(source: &Path) -> Option<PathBuf> {
         .find(|file| file.is_file())
 }
 
+/// A JS workspace root is not the package when a nested manifest exists.
+/// Canonicalization keeps symlinked workspace imports on the same boundary.
+pub fn same_package(a: &Path, b: &Path) -> bool {
+    package_boundary(a) == package_boundary(b)
+}
+
+pub(super) fn package_boundary(source: &Path) -> PathBuf {
+    let file = source.canonicalize().unwrap_or_else(|_| source.to_owned());
+    if let Some(manifest) = manifest(&file) {
+        return manifest;
+    }
+    let directory = file.parent().unwrap_or(&file);
+    for ancestor in directory.ancestors() {
+        for config in ["floe.jsonc", "floe.config.fl", "tsconfig.json"] {
+            let path = ancestor.join(config);
+            if path.is_file() {
+                return path;
+            }
+        }
+    }
+    directory.to_owned()
+}
+
 /// The nearest installed package shadows hoisted copies, even if its exports
 /// deny this subpath. Never search a second root after finding a package.
 pub fn resolve(base_dir: &Path, specifier: &str) -> Result<Option<PathBuf>, String> {

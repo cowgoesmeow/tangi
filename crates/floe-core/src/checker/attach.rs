@@ -164,6 +164,7 @@ impl Attacher<'_> {
     fn const_decl(&self, decl: ConstDecl<()>) -> ConstDecl<Arc<Type>> {
         ConstDecl {
             exported: decl.exported,
+            internal: decl.internal,
             mutable: decl.mutable,
             binding: decl.binding,
             type_ann: decl.type_ann.map(|t| self.type_expr(t)),
@@ -177,6 +178,7 @@ impl Attacher<'_> {
         }
         FunctionDecl {
             exported: decl.exported,
+            internal: decl.internal,
             async_fn: decl.async_fn || self.types.resolution.implicit_async.contains(&decl.body.id),
             name: decl.name,
             type_params: decl.type_params,
@@ -215,6 +217,7 @@ impl Attacher<'_> {
     fn type_decl(&self, decl: TypeDecl<()>) -> TypeDecl<Arc<Type>> {
         TypeDecl {
             exported: decl.exported,
+            internal: decl.internal,
             opaque: decl.opaque,
             name: decl.name,
             type_params: decl.type_params,
@@ -283,6 +286,7 @@ impl Attacher<'_> {
     fn trait_decl(&self, decl: TraitDecl<()>) -> TraitDecl<Arc<Type>> {
         TraitDecl {
             exported: decl.exported,
+            internal: decl.internal,
             name: decl.name,
             methods: decl
                 .methods
@@ -760,6 +764,7 @@ mod tests {
     fn attach_type_decl_shallow_preserves_structure() {
         let decl = TypeDecl::<()> {
             exported: true,
+            internal: false,
             opaque: false,
             name: "Point".to_string(),
             type_params: vec![],

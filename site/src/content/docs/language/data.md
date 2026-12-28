@@ -102,6 +102,27 @@ const answer = Box.get(doubled);
 
 Floe calls standalone functions; instances are plain objects with no prototype changes. Export the struct and its methods to give TypeScript callers a value like `Box.get(box)` alongside the `Box<T>` type. Use `export fn` for individual methods or `export impl` for the whole block. Import the struct to use its exported methods; `import { for User }` imports extensions separately.
 
+## Package visibility
+
+An unmarked declaration stays in its file. Use `internal` for another file in the same package and `export` for public API. The nearest package.json owns the file. Without one, use the Floe project root. Import internal bindings normally. A public signature or re-export cannot expose an internal declaration.
+
+```floe
+export struct Account { name: string }
+internal struct AccountRow { fullName: string }
+
+export impl Account {
+    fn display(self): string { self.name }
+    internal fn fromRow(row: AccountRow): Account {
+        Account { name: row.fullName }
+    }
+}
+```
+
+An inherent method defaults to its block's visibility. A method marked `export` or `internal` overrides that default but cannot exceed the owner's visibility. Put file-only methods in an unmarked block. Trait methods follow the trait contract.
+
+Publish a public entry module such as `export { Account } from "./account"` and point the package.json exports map at its emitted JavaScript and declarations. Do not expose implementation modules via wildcard subpaths: generated modules use ordinary JavaScript exports for internal calls. This is API encapsulation, not runtime secrecy.
+
+
 ## Project a field
 
 Inside a collection callback, `.active` reads the current element's field without naming the element.

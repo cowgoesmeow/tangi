@@ -8,10 +8,29 @@ impl<'src> CstParser<'src> {
     pub(super) fn parse_item(&mut self) {
         let checkpoint = self.builder.checkpoint();
 
-        // Handle export prefix
+        // Contextual so existing bindings and property names remain valid.
         let exported = self.at(&TokenKind::Export);
         if exported {
-            self.bump(); // export
+            self.bump();
+            self.eat_trivia();
+        } else if self.at_identifier("internal")
+            && matches!(
+                self.peek_nth_non_trivia_kind(1),
+                Some(
+                    TokenKind::Const
+                        | TokenKind::Let
+                        | TokenKind::Fn
+                        | TokenKind::Async
+                        | TokenKind::Opaque
+                        | TokenKind::Type
+                        | TokenKind::Struct
+                        | TokenKind::Enum
+                        | TokenKind::Impl
+                        | TokenKind::Trait
+                )
+            )
+        {
+            self.bump_remap(SyntaxKind::KW_INTERNAL);
             self.eat_trivia();
         }
 
@@ -856,8 +875,15 @@ impl<'src> CstParser<'src> {
             self.eat_trivia();
 
             while !self.at(&TokenKind::RightBrace) && !self.at_end() {
-                if self.at(&TokenKind::Export) {
-                    self.bump();
+                if self.at_identifier("internal") || self.at(&TokenKind::Export) {
+                    if has_trait {
+                        self.error("trait methods inherit visibility from the trait");
+                    }
+                    if self.at_identifier("internal") {
+                        self.bump_remap(SyntaxKind::KW_INTERNAL);
+                    } else {
+                        self.bump();
+                    }
                     self.eat_trivia();
                 }
                 if self.at(&TokenKind::Fn) || self.at(&TokenKind::Async) {

@@ -23,6 +23,7 @@ pub enum SyntaxKind {
     KW_LET,
     KW_FN,
     KW_EXPORT,
+    KW_INTERNAL,
     KW_IMPORT,
     KW_FROM,
     KW_RETURN,

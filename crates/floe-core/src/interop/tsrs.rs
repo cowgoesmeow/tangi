@@ -761,6 +761,7 @@ fn test() {
         let mut resolved = HashMap::new();
         let fetch_fn = FunctionDecl {
             exported: true,
+            internal: false,
             async_fn: false,
             name: "fetchProducts".to_string(),
             type_params: vec![],

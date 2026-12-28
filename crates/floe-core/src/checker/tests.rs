@@ -9,14 +9,19 @@ fn nullable_record_array_widening_keeps_inferred_variant_arguments_consistent() 
             "enum Pair<T> {{ Both(T, T), Empty }}
             const bad = Both({first}, {second})"
         ));
-        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error),
-            "{first}, {second}: {diagnostics:?}");
+        assert!(
+            diagnostics.iter().any(|d| d.severity == Severity::Error),
+            "{first}, {second}: {diagnostics:?}"
+        );
     }
     let diagnostics = check(
         "enum Pair<T> { Both(T, T), Empty }
         const valid: Pair<Array<number | null>> = Both([1], [1, null])",
     );
-    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    assert!(
+        !diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
 }
 
 #[test]
@@ -29,7 +34,10 @@ fn nullable_record_fields_allow_fresh_array_widening() {
         const generic = Generic { samples: [1], value: 2 }
         const nested = Nested { rows: [[1], []] }",
     );
-    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    assert!(
+        !diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
 }
 
 #[test]
@@ -47,8 +55,10 @@ fn nullable_record_array_widening_does_not_weaken_inferred_generic_evidence() {
                 "struct Pair<T> {{ first: T, second: T }}
                 fn bad<U>({parameters}) {{ Pair {{ {fields} }} }}"
             ));
-            assert!(diagnostics.iter().any(|d| d.severity == Severity::Error),
-                "{parameters}, {fields}: {diagnostics:?}");
+            assert!(
+                diagnostics.iter().any(|d| d.severity == Severity::Error),
+                "{parameters}, {fields}: {diagnostics:?}"
+            );
         }
     }
 }
@@ -59,25 +69,37 @@ fn nullable_array_joins_distinguish_constructor_holes_from_unknown() {
         let diagnostics = check(&format!(
             "fn f(): Array<Result<number, string>> {{ const xs = [{values}] xs }}"
         ));
-        assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{values}: {diagnostics:?}");
+        assert!(
+            !diagnostics.iter().any(|d| d.severity == Severity::Error),
+            "{values}: {diagnostics:?}"
+        );
     }
     for values in ["None, Some(1)", "Some(1), None"] {
         let diagnostics = check(&format!(
             "fn f(): Array<Option<number>> {{ const xs = [{values}] xs }}"
         ));
-        assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{values}: {diagnostics:?}");
+        assert!(
+            !diagnostics.iter().any(|d| d.severity == Severity::Error),
+            "{values}: {diagnostics:?}"
+        );
     }
     for values in ["Ok(x), Err(\"x\")", "Err(\"x\"), Ok(x)"] {
         let diagnostics = check(&format!(
             "fn f(x: unknown): Array<Result<number, string>> {{ const xs = [{values}] xs }}"
         ));
-        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{values}: {diagnostics:?}");
+        assert!(
+            diagnostics.iter().any(|d| d.severity == Severity::Error),
+            "{values}: {diagnostics:?}"
+        );
     }
     for values in ["Some(x), None", "None, Some(x)"] {
         let diagnostics = check(&format!(
             "fn f(x: unknown): Array<Option<number>> {{ const xs = [{values}] xs }}"
         ));
-        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{values}: {diagnostics:?}");
+        assert!(
+            diagnostics.iter().any(|d| d.severity == Severity::Error),
+            "{values}: {diagnostics:?}"
+        );
     }
 }
 
@@ -89,7 +111,10 @@ fn nullable_conversion_recognizes_normalized_null_only_aliases() {
         fn piped(x: Empty | null): Option<number> { x |> Option.fromNullable }
         fn alias(x: Empty): Option<number> { Option.fromNullable(x) }",
     );
-    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    assert!(
+        !diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
 }
 
 #[test]
@@ -108,10 +133,16 @@ fn nullable_pattern_subsumption_respects_array_lengths_and_guards() {
                 match xs {{ {earlier} -> 1, {current} -> 2, _ -> 0 }}
             }}"
         ));
-        assert_eq!(has_error_containing(&diagnostics, "unreachable null pattern"), redundant,
-            "{earlier}, {current}: {diagnostics:?}");
+        assert_eq!(
+            has_error_containing(&diagnostics, "unreachable null pattern"),
+            redundant,
+            "{earlier}, {current}: {diagnostics:?}"
+        );
         if !redundant {
-            assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+            assert!(
+                !diagnostics.iter().any(|d| d.severity == Severity::Error),
+                "{diagnostics:?}"
+            );
         }
     }
 }
@@ -129,8 +160,11 @@ fn nullable_pattern_subsumption_compares_literal_siblings() {
                     match x {{ ({first}, _) -> 1, ({next}, null) -> 2, _ -> 0 }}
                 }}"
             ));
-            assert_eq!(has_error_containing(&diagnostics, "unreachable null pattern"), redundant,
-                "{ty}, {next}: {diagnostics:?}");
+            assert_eq!(
+                has_error_containing(&diagnostics, "unreachable null pattern"),
+                redundant,
+                "{ty}, {next}: {diagnostics:?}"
+            );
         }
     }
 }
@@ -144,7 +178,10 @@ fn nullable_conversion_does_not_invent_bottom_for_unproven_inputs() {
         "fn convert<T>(x: T | null): Option<number> { x |> Option.fromNullable }",
     ] {
         let diagnostics = check(source);
-        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{source}: {diagnostics:?}");
+        assert!(
+            diagnostics.iter().any(|d| d.severity == Severity::Error),
+            "{source}: {diagnostics:?}"
+        );
     }
 }
 
@@ -158,13 +195,17 @@ fn nullable_nested_arrays_preserve_unknown_but_not_empty_evidence() {
                 row[0]
             }}"
         ));
-        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{rows}: {diagnostics:?}");
+        assert!(
+            diagnostics.iter().any(|d| d.severity == Severity::Error),
+            "{rows}: {diagnostics:?}"
+        );
     }
     for rows in ["[], [1]", "[1], []"] {
-        let diagnostics = check(&format!(
-            "fn f(): Array<Array<number>> {{ [{rows}] }}"
-        ));
-        assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{rows}: {diagnostics:?}");
+        let diagnostics = check(&format!("fn f(): Array<Array<number>> {{ [{rows}] }}"));
+        assert!(
+            !diagnostics.iter().any(|d| d.severity == Severity::Error),
+            "{rows}: {diagnostics:?}"
+        );
     }
 }
 
@@ -174,12 +215,18 @@ fn nullable_generic_null_evidence_does_not_hide_conflicting_arguments() {
         "fn choose<T>(x: T | null, y: T, z: T): T { y }
         const valid = choose(null, 1, 2)",
     );
-    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    assert!(
+        !diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
     let diagnostics = check(
         "fn choose<T>(x: T | null, y: T, z: T): T { y }
         const invalid = choose(null, 1, \"wrong\")",
     );
-    assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    assert!(
+        diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
 }
 
 #[test]
@@ -191,7 +238,10 @@ fn nullable_conversion_flattens_alias_payloads_in_both_call_forms() {
         fn empty(): Option<number> { Option.fromNullable(null) }
         fn emptyPipe(): Option<number> { null |> Option.fromNullable }",
     );
-    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    assert!(
+        !diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
 }
 
 #[test]
@@ -200,7 +250,10 @@ fn nullable_array_inference_keeps_genuine_unknown_elements() {
         let diagnostics = check(&format!(
             "fn invalid(x: unknown): Option<number> {{ const values = [{elements}] values[0] }}"
         ));
-        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{elements}: {diagnostics:?}");
+        assert!(
+            diagnostics.iter().any(|d| d.severity == Severity::Error),
+            "{elements}: {diagnostics:?}"
+        );
     }
 }
 
@@ -215,15 +268,24 @@ fn nullable_narrowing_preserves_nominal_members() {
             match x { null -> 0 value -> { const y: User = value y.id } }
         }",
     );
-    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    assert!(
+        !diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
 }
 
 #[test]
 fn nullable_unknown_subject_requires_an_unguarded_fallback() {
     let diagnostics = check("fn f(x: unknown): number { match x { null -> 1 } }");
-    assert!(has_error_containing(&diagnostics, "non-exhaustive match"), "{diagnostics:?}");
+    assert!(
+        has_error_containing(&diagnostics, "non-exhaustive match"),
+        "{diagnostics:?}"
+    );
     let diagnostics = check("fn f(x: unknown): number { match x { null -> 1 _ -> 0 } }");
-    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    assert!(
+        !diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
 }
 
 #[test]
@@ -233,7 +295,10 @@ fn nullable_patterns_detect_broader_payload_subsumption() {
         "enum State { Ready { value: number | null }, Empty }\nfn f(x: State): number { match x { Ready { value: _ } -> 1 Ready { value: null } -> 2 Empty -> 0 } }",
     ] {
         let diagnostics = check(source);
-        assert!(has_error_containing(&diagnostics, "unreachable null pattern"), "{diagnostics:?}");
+        assert!(
+            has_error_containing(&diagnostics, "unreachable null pattern"),
+            "{diagnostics:?}"
+        );
     }
 }
 
@@ -254,8 +319,10 @@ fn nullable_intersections_reject_constraints_that_would_be_discarded() {
             fn identity(value: {annotation}) {{ value }}"
         );
         let diagnostics = check(&source);
-        assert!(has_error_containing(&diagnostics, "nullable intersections are not supported"),
-            "{annotation}: {diagnostics:?}");
+        assert!(
+            has_error_containing(&diagnostics, "nullable intersections are not supported"),
+            "{annotation}: {diagnostics:?}"
+        );
     }
 }
 
@@ -268,7 +335,10 @@ fn intersecting_records_before_nullable_suffix_preserves_fields() {
             if value == null { 0 } else { value.a + value.b }
         }",
     );
-    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    assert!(
+        !diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
 }
 
 #[test]
@@ -283,13 +353,19 @@ fn nullable_narrowing_preserves_shadowing_and_mutable_declarations() {
             match x { null -> 0 _ -> { x = null 1 } }
         }",
     );
-    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    assert!(
+        !diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
     for source in [
         "fn f(): number { let x: number | null = 1 if x != null { x = null x + 1 } else { 0 } }",
         "fn f(): number { let x: number | null = 1 const reset = () => { x = null } if x != null { reset() x + 1 } else { 0 } }",
     ] {
         let diagnostics = check(source);
-        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+        assert!(
+            diagnostics.iter().any(|d| d.severity == Severity::Error),
+            "{diagnostics:?}"
+        );
     }
 }
 
@@ -303,7 +379,10 @@ fn nullable_named_payloads_and_nested_unions_narrow() {
             match x { Ready(null) -> 0 Ready(n) -> n + 1 Empty -> 2 }
         }",
     );
-    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    assert!(
+        !diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
 }
 
 #[test]
@@ -312,9 +391,15 @@ fn nullable_array_elements_preserve_null_evidence() {
         "fn index(): Option<number | null> { const xs = [1, null] xs[0] }
         const xs: Array<number | null> = [null, 1, null]",
     );
-    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    assert!(
+        !diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
     let diagnostics = check("const xs: Array<number> = [1, null]");
-    assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    assert!(
+        diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
 }
 
 #[test]
@@ -325,7 +410,10 @@ fn nullable_patterns_reject_unconstrained_and_redundant_cases() {
         "fn f(x: Option<number | null>): number { match x { Some(null) -> 1 Some(null) -> 2 Some(n) -> n None -> 0 } }",
     ] {
         let diagnostics = check(source);
-        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{source}: {diagnostics:?}");
+        assert!(
+            diagnostics.iter().any(|d| d.severity == Severity::Error),
+            "{source}: {diagnostics:?}"
+        );
     }
 }
 
@@ -334,9 +422,13 @@ fn foreign_required_undefined_capable_keys_cannot_be_omitted() {
     let fixture = tempfile::tempdir().unwrap();
     let declarations = fixture.path().join("required.d.ts");
     for payload in ["string | undefined", "string | null | undefined"] {
-        std::fs::write(&declarations, format!(
-            "export declare function accept(value: {{ id: number; key: {payload} }}): number;"
-        )).unwrap();
+        std::fs::write(
+            &declarations,
+            format!(
+                "export declare function accept(value: {{ id: number; key: {payload} }}): number;"
+            ),
+        )
+        .unwrap();
         let exports = crate::interop::parse_dts_exports(&declarations).unwrap();
         for body in [
             "accept({ id: 1 })",
@@ -347,8 +439,10 @@ fn foreign_required_undefined_capable_keys_cannot_be_omitted() {
             let program = Parser::new(&source).parse_program().unwrap();
             let imports = HashMap::from([("required".to_string(), exports.clone())]);
             let diagnostics = Checker::with_all_imports(HashMap::new(), imports).check(&program);
-            assert!(has_error_containing(&diagnostics, "missing required field(s): key"),
-                "{payload}, {body}: {diagnostics:?}");
+            assert!(
+                has_error_containing(&diagnostics, "missing required field(s): key"),
+                "{payload}, {body}: {diagnostics:?}"
+            );
         }
     }
 }
@@ -359,7 +453,10 @@ fn from_nullable_removes_null_from_direct_and_piped_payloads() {
         "fn direct(value: number | null): Option<number> { Option.fromNullable(value) }
         fn piped(value: number | null): Option<number> { value |> Option.fromNullable }",
     );
-    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    assert!(
+        !diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
 }
 
 #[test]
@@ -375,7 +472,10 @@ fn nullable_match_narrows_subject_and_remaining_binding() {
             if flag { 1 } else { null }
         }",
     );
-    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    assert!(
+        !diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
 }
 
 #[test]
@@ -391,12 +491,20 @@ fn nullable_values_remain_distinct_from_option_absence() {
         const present: Option<number | null> = Some(null)
         const absent: Option<number | null> = None",
     );
-    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    assert!(
+        !diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
 }
 
 #[test]
 fn nullable_conditions_narrow_both_sides_without_leaking() {
-    for condition in ["value == null", "null == value", "value != null", "null != value"] {
+    for condition in [
+        "value == null",
+        "null == value",
+        "value != null",
+        "null != value",
+    ] {
         let body = if condition.contains("!=") {
             "if CONDITION { value + 1 } else { 0 }"
         } else {
@@ -406,7 +514,10 @@ fn nullable_conditions_narrow_both_sides_without_leaking() {
             "fn increment(value: number | null): number {{ {} }}",
             body.replace("CONDITION", condition),
         ));
-        assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{condition}: {diagnostics:?}");
+        assert!(
+            !diagnostics.iter().any(|d| d.severity == Severity::Error),
+            "{condition}: {diagnostics:?}"
+        );
     }
     let diagnostics = check(
         "fn increment(value: number | null) {
@@ -414,7 +525,10 @@ fn nullable_conditions_narrow_both_sides_without_leaking() {
             value + 1
         }",
     );
-    assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    assert!(
+        diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
 }
 
 #[test]
@@ -424,7 +538,10 @@ fn nullable_patterns_require_null_coverage() {
         "fn f(value: number | null) { match value { null -> 0 } }",
     ] {
         let diagnostics = check(source);
-        assert!(has_error_containing(&diagnostics, "non-exhaustive match"), "{diagnostics:?}");
+        assert!(
+            has_error_containing(&diagnostics, "non-exhaustive match"),
+            "{diagnostics:?}"
+        );
     }
 }
 
@@ -438,7 +555,10 @@ fn nullable_erasure_rejects_only_colliding_payloads() {
         "const bad: Option<number> = Some(null)",
     ] {
         let diagnostics = check(source);
-        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{source}: {diagnostics:?}");
+        assert!(
+            diagnostics.iter().any(|d| d.severity == Severity::Error),
+            "{source}: {diagnostics:?}"
+        );
     }
 }
 
@@ -466,15 +586,20 @@ fn collect_rejects_incompatible_rigid_generic_errors() {
             }}"
         );
         let diagnostics = check(&source);
-        assert!(has_error_containing(&diagnostics, "collect has incompatible error types"),
-            "{first} vs {second}: {diagnostics:?}");
+        assert!(
+            has_error_containing(&diagnostics, "collect has incompatible error types"),
+            "{first} vs {second}: {diagnostics:?}"
+        );
     }
     let literal_pair = check(
         "fn gather<E>(a: Result<number, (\"a\", E)>, b: Result<number, (\"b\", E)>) {
             collect { const first = a? b? }
         }",
     );
-    assert!(!has_error_containing(&literal_pair, "collect has incompatible error types"), "{literal_pair:?}");
+    assert!(
+        !has_error_containing(&literal_pair, "collect has incompatible error types"),
+        "{literal_pair:?}"
+    );
     for error in ["E", "Array<E>", "(number, E)", "Map<string, E>"] {
         let source = format!(
             "fn gather<E>(a: Result<number, {error}>, b: Result<number, {error}>): Result<number, Array<{error}>> {{
@@ -482,7 +607,10 @@ fn collect_rejects_incompatible_rigid_generic_errors() {
             }}"
         );
         let diagnostics = check(&source);
-        assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+        assert!(
+            !diagnostics.iter().any(|d| d.severity == Severity::Error),
+            "{diagnostics:?}"
+        );
     }
 }
 
@@ -493,7 +621,10 @@ fn collect_pins_inferred_errors_before_comparing_later_errors() {
             collect { const first = Ok(1)? const second = a? b? }
         }",
     );
-    assert!(has_error_containing(&diagnostics, "collect has incompatible error types"), "{diagnostics:?}");
+    assert!(
+        has_error_containing(&diagnostics, "collect has incompatible error types"),
+        "{diagnostics:?}"
+    );
 }
 
 #[test]
@@ -508,14 +639,20 @@ fn tuple_patterns_reject_concrete_non_tuples_recursively() {
         let diagnostics = check(&format!(
             "fn invalid(value: {parameter}) {{ match value {{ {pattern} -> 0, _ -> 0 }} }}"
         ));
-        assert!(has_error_containing(&diagnostics, "tuple pattern used on non-tuple"), "{parameter}: {diagnostics:?}");
+        assert!(
+            has_error_containing(&diagnostics, "tuple pattern used on non-tuple"),
+            "{parameter}: {diagnostics:?}"
+        );
     }
     let diagnostics = check(
         "type Pair = (number, string)
          fn valid(value: Pair): number { match value { (a, b) -> a } }
          fn recover(value) { match value { (a, b) -> a } }",
     );
-    assert!(!has_error_containing(&diagnostics, "tuple pattern used on non-tuple"), "{diagnostics:?}");
+    assert!(
+        !has_error_containing(&diagnostics, "tuple pattern used on non-tuple"),
+        "{diagnostics:?}"
+    );
 }
 
 #[test]
@@ -524,22 +661,32 @@ fn match_guards_require_boolean_and_infer_parameters() {
         let diagnostics = check(&format!(
             "fn invalid() {{ match 1 {{ value when {guard} -> value, _ -> 0 }} }}"
         ));
-        assert!(has_error_containing(&diagnostics, "match guard must be boolean"), "{guard}: {diagnostics:?}");
+        assert!(
+            has_error_containing(&diagnostics, "match guard must be boolean"),
+            "{guard}: {diagnostics:?}"
+        );
     }
     let diagnostics = check(
         "fn valid(flag): number { match 1 { value when flag -> value, _ -> 0 } }
          const bad = valid(1)",
     );
-    assert!(has_error(&diagnostics, ErrorCode::TypeMismatch), "{diagnostics:?}");
+    assert!(
+        has_error(&diagnostics, ErrorCode::TypeMismatch),
+        "{diagnostics:?}"
+    );
     let diagnostics = check(
         "fn valid(flag: boolean): number { match 1 { value when flag && value > 0 -> value, _ -> 0 } }",
     );
-    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    assert!(
+        !diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
 }
 
 #[test]
 fn literal_union_function_returns() {
-    let diagnostics = check(r#"
+    let diagnostics = check(
+        r#"
 type Field = OneOf<"img_url", "background_img_url">
 type Key = OneOf<"imgUrl", "backgroundImgUrl">
 export fn imageKey(field: Field): Key {
@@ -558,19 +705,32 @@ export fn widened(flag: boolean, value: string): string {
     if flag { "imgUrl" } else { value }
 }
 export fn plain(): string { "ordinary" }
-"#);
-    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+"#,
+    );
+    assert!(
+        !diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
 }
 
 #[test]
 fn literal_union_function_returns_reject_wrong_and_wide_strings() {
-    for body in [r#""wrong""#, "value", r#"if flag { "imgUrl" } else { "wrong" }"#] {
-        let source = format!(r#"
+    for body in [
+        r#""wrong""#,
+        "value",
+        r#"if flag { "imgUrl" } else { "wrong" }"#,
+    ] {
+        let source = format!(
+            r#"
 type Key = OneOf<"imgUrl", "backgroundImgUrl">
 export fn invalid(value: string, flag: boolean): Key {{ {body} }}
-"#);
+"#
+        );
         let diagnostics = check(&source);
-        assert!(has_error(&diagnostics, ErrorCode::TypeMismatch), "{diagnostics:?}");
+        assert!(
+            has_error(&diagnostics, ErrorCode::TypeMismatch),
+            "{diagnostics:?}"
+        );
     }
 }
 
@@ -582,40 +742,71 @@ fn literal_union_function_returns_reject_invalid_partial_and_piped_literals() {
         r#""wrong" |> select(_, true)"#,
         r#""wrong" |> single"#,
     ] {
-        let source = format!(r#"
+        let source = format!(
+            r#"
 type Key = OneOf<"a", "b">
 fn single(key: Key): Key {{ key }}
 fn select(key: Key, flag: boolean): Key {{ if flag {{ key }} else {{ "b" }} }}
 export fn invalid() {{ {expression} }}
-"#);
-        assert!(has_error(&check(&source), ErrorCode::TypeMismatch), "{expression}");
+"#
+        );
+        assert!(
+            has_error(&check(&source), ErrorCode::TypeMismatch),
+            "{expression}"
+        );
     }
 }
 
 #[test]
 fn literal_union_function_returns_are_visible_to_editor() {
-    let program = Parser::new(r#"export fn key(flag: boolean) {
+    let program = Parser::new(
+        r#"export fn key(flag: boolean) {
         if flag { "imgUrl" } else { "backgroundImgUrl" }
-    }"#).parse_program().unwrap();
+    }"#,
+    )
+    .parse_program()
+    .unwrap();
     let (diagnostics, names, _, _) = Checker::new().check_with_types(&program);
-    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    assert!(
+        !diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
     let signature = &names["key"];
-    assert!(signature.contains("\"imgUrl\"") && signature.contains("\"backgroundImgUrl\""), "{signature}");
+    assert!(
+        signature.contains("\"imgUrl\"") && signature.contains("\"backgroundImgUrl\""),
+        "{signature}"
+    );
 }
 
 #[test]
 fn inference_conflict_reports_call_constraint_location() {
-    let contextual = check(r#"fn f<T>(cb: (T) -> T, x: T, y: T): T { cb(x) }
-const bad = f((v) => v, 1, "wrong")"#);
-    assert!(contextual.iter().any(|d| d.message.contains("argument 3")
-        && d.help.as_deref().is_some_and(|h| h.contains("argument 2 at 2:"))), "{contextual:?}");
+    let contextual = check(
+        r#"fn f<T>(cb: (T) -> T, x: T, y: T): T { cb(x) }
+const bad = f((v) => v, 1, "wrong")"#,
+    );
+    assert!(
+        contextual.iter().any(|d| d.message.contains("argument 3")
+            && d.help
+                .as_deref()
+                .is_some_and(|h| h.contains("argument 2 at 2:"))),
+        "{contextual:?}"
+    );
     for (signature, arguments) in [
-        ("fn same<T>(first: T, second: T): T { first }", "1, \"wrong\""),
-        ("fn same<T>(first: Array<T>, second: Array<T>): Array<T> { first }", "[1], [\"wrong\"]"),
+        (
+            "fn same<T>(first: T, second: T): T { first }",
+            "1, \"wrong\"",
+        ),
+        (
+            "fn same<T>(first: Array<T>, second: Array<T>): Array<T> { first }",
+            "[1], [\"wrong\"]",
+        ),
     ] {
         let source = format!("{signature}\nconst bad = same({arguments})");
         let diagnostics = check(&source);
-        let error = diagnostics.iter().find(|d| d.message.contains("argument 2")).expect("conflicting argument");
+        let error = diagnostics
+            .iter()
+            .find(|d| d.message.contains("argument 2"))
+            .expect("conflicting argument");
         let help = error.help.as_deref().expect("constraint help");
         assert!(help.contains("argument 1 at 2:"), "{diagnostics:?}");
         assert!(help.contains("number"), "{diagnostics:?}");
@@ -629,7 +820,10 @@ fn inference_conflict_reports_record_constraint_not_empty_evidence() {
         "struct Row<T> { empty: Array<T>, first: T, second: T }\n\
          const bad = Row { empty: [], first: 1, second: \"wrong\" }",
     );
-    let error = diagnostics.iter().find(|d| d.message.contains("field `second`")).expect("conflicting field");
+    let error = diagnostics
+        .iter()
+        .find(|d| d.message.contains("field `second`"))
+        .expect("conflicting field");
     let help = error.help.as_deref().expect("constraint help");
     assert!(help.contains("type parameter `T`"), "{diagnostics:?}");
     assert!(help.contains("field `first` at 2:"), "{diagnostics:?}");
@@ -643,8 +837,14 @@ fn inference_conflict_does_not_invent_unrelated_call_origins() {
         "fn distinct<T>(first: T, second: number): T { first }\n\
          const bad = distinct(1, \"wrong\")",
     );
-    let error = diagnostics.iter().find(|d| d.message.contains("argument 2")).expect("bad concrete argument");
-    assert!(!error.help.as_deref().unwrap_or("").contains("constrains"), "{diagnostics:?}");
+    let error = diagnostics
+        .iter()
+        .find(|d| d.message.contains("argument 2"))
+        .expect("bad concrete argument");
+    assert!(
+        !error.help.as_deref().unwrap_or("").contains("constrains"),
+        "{diagnostics:?}"
+    );
 }
 
 #[test]
@@ -653,8 +853,14 @@ fn inference_conflict_ignores_unrelated_tuple_component() {
         "fn mixed<T>(first: T, second: (T, number)): T { first }\n\
          const bad = mixed(1, (2, \"wrong\"))",
     );
-    let error = diagnostics.iter().find(|d| d.message.contains("argument 2")).expect("bad concrete tuple component");
-    assert!(!error.help.as_deref().unwrap_or("").contains("constrains"), "{diagnostics:?}");
+    let error = diagnostics
+        .iter()
+        .find(|d| d.message.contains("argument 2"))
+        .expect("bad concrete tuple component");
+    assert!(
+        !error.help.as_deref().unwrap_or("").contains("constrains"),
+        "{diagnostics:?}"
+    );
 }
 
 #[test]
@@ -670,7 +876,10 @@ fn inference_conflict_record_spread_reports_real_constraint() {
         .find(|d| d.message.contains("field `first`"))
         .unwrap_or_else(|| panic!("conflicting spread field: {diagnostics:?}"));
     let help = error.help.as_deref().expect("constraint help");
-    assert!(help.contains("field `second` from spread at 4:32"), "{diagnostics:?}");
+    assert!(
+        help.contains("field `second` from spread at 4:32"),
+        "{diagnostics:?}"
+    );
     assert!(help.contains("string"), "{diagnostics:?}");
 }
 
@@ -761,8 +970,7 @@ export fn partialNickname(customer: Partial<CustomerRow>): Option<string | null>
                 "{utility}<{key}>: {diagnostics:?}"
             );
         }
-        let generic_source_and_key =
-            format!("{source}\ntype Selected<T, K> = {utility}<T, K>\n");
+        let generic_source_and_key = format!("{source}\ntype Selected<T, K> = {utility}<T, K>\n");
         let diagnostics = run(&generic_source_and_key);
         assert!(
             has_error_containing(&diagnostics, "unconstrained generic keys"),
@@ -883,7 +1091,10 @@ fn reassignment_respects_lexical_bindings_and_types() {
         "fn f(x: Option<number>) { match x { Some(n) -> { n = 2 }, None -> () } }",
     ] {
         let diagnostics = check(source);
-        assert!(has_error(&diagnostics, ErrorCode::InvalidAssignment), "{source}: {diagnostics:?}");
+        assert!(
+            has_error(&diagnostics, ErrorCode::InvalidAssignment),
+            "{source}: {diagnostics:?}"
+        );
     }
     let bad = check("fn f() { let n = 1\nn = false\nn }");
     assert!(has_error(&bad, ErrorCode::TypeMismatch), "{bad:?}");
@@ -1010,10 +1221,9 @@ fn indexing_representable_payloads_and_fixed_tuples_remains_valid() {
 }
 
 fn check_imported_identity(source: &str) -> Vec<Diagnostic> {
-    let imported =
-        Parser::new("export fn identity<Element>(value: Element): Element { value }")
-            .parse_program()
-            .expect("import should parse");
+    let imported = Parser::new("export fn identity<Element>(value: Element): Element { value }")
+        .parse_program()
+        .expect("import should parse");
     let mut resolved = ResolvedImports::default();
     for item in imported.items {
         if let ItemKind::Function(func) = item.kind {
@@ -1069,8 +1279,7 @@ export fn number_value(): number { first<number>(1) }
     let diagnostics = check_imported_identity(&valid);
     assert!(error_messages(&diagnostics).is_empty(), "{diagnostics:?}");
 
-    let invalid =
-        format!("{prefix}\nexport fn string_value(): string {{ second<string>(1) }}");
+    let invalid = format!("{prefix}\nexport fn string_value(): string {{ second<string>(1) }}");
     let diagnostics = check_imported_identity(&invalid);
     assert!(
         has_error(&diagnostics, ErrorCode::TypeMismatch),
@@ -1397,18 +1606,32 @@ const _password = Password("abc")
 const _secret = Secret { value: "abc" }
 "#,
     );
-    assert!(!has_error(&diags, ErrorCode::OpaqueConstruction), "{diags:?}");
+    assert!(
+        !has_error(&diags, ErrorCode::OpaqueConstruction),
+        "{diags:?}"
+    );
 }
 
 #[test]
 fn operators_reject_invalid_concrete_operands() {
     for expression in [
-        "true + false", "true - false", "true * false", "true / false",
-        "true % false", "true < false", "true <= false", "true > false",
-        "true >= false", r#"1 < "two""#, r#""one" - "two""#,
+        "true + false",
+        "true - false",
+        "true * false",
+        "true / false",
+        "true % false",
+        "true < false",
+        "true <= false",
+        "true > false",
+        "true >= false",
+        r#"1 < "two""#,
+        r#""one" - "two""#,
     ] {
         let diags = check(&format!("const _result = {expression}"));
-        assert!(has_error(&diags, ErrorCode::TypeMismatch), "{expression}: {diags:?}");
+        assert!(
+            has_error(&diags, ErrorCode::TypeMismatch),
+            "{expression}: {diags:?}"
+        );
     }
 }
 
@@ -1833,28 +2056,40 @@ fn _useNext(next: Next): () {
 
 #[test]
 fn payload_guidance_requires_a_compatible_inner_type() {
-    for (wrapper, helper) in [("Option<number>", "Option.unwrapOr"), ("Result<number, string>", "Result.unwrapOr")] {
+    for (wrapper, helper) in [
+        ("Option<number>", "Option.unwrapOr"),
+        ("Result<number, string>", "Result.unwrapOr"),
+    ] {
         let errors = check(&format!("export fn value(x: {wrapper}): number {{ x }}"));
         assert!(has_error_containing(&errors, helper), "{errors:?}");
         let unrelated = check(&format!("export fn value(x: {wrapper}): boolean {{ x }}"));
-        assert!(has_error_containing(&unrelated, "expected return type `boolean`"), "{unrelated:?}");
+        assert!(
+            has_error_containing(&unrelated, "expected return type `boolean`"),
+            "{unrelated:?}"
+        );
         assert!(!has_error_containing(&unrelated, helper), "{unrelated:?}");
     }
 }
 
 #[test]
 fn promise_return_contracts_preserve_forwarding_and_payload_checks() {
-    let diagnostics = check(r#"
+    let diagnostics = check(
+        r#"
 export fn forward(value: Promise<number>): Promise<number> { value }
 export fn implicit(): Promise<number> { 1 }
 export async fn awaited(value: Promise<number>): number { value |> await }
-"#);
-    assert!(error_messages(&diagnostics).is_empty(), "{diagnostics:?}");
-    let diagnostics = check(
-        "export fn wrong(value: Promise<string>): Promise<number> { value }",
+"#,
     );
-    assert!(has_error(&diagnostics, ErrorCode::TypeMismatch), "{diagnostics:?}");
-    assert!(!has_error_containing(&diagnostics, "did you forget"), "{diagnostics:?}");
+    assert!(error_messages(&diagnostics).is_empty(), "{diagnostics:?}");
+    let diagnostics = check("export fn wrong(value: Promise<string>): Promise<number> { value }");
+    assert!(
+        has_error(&diagnostics, ErrorCode::TypeMismatch),
+        "{diagnostics:?}"
+    );
+    assert!(
+        !has_error_containing(&diagnostics, "did you forget"),
+        "{diagnostics:?}"
+    );
 }
 
 #[test]
@@ -1909,7 +2144,8 @@ const _t = Todo(id: "1", text: "hello", done: false)
 
 #[test]
 fn record_fields_suggest_only_open_slots_and_in_scope_shorthand() {
-    let source = "struct User { name: string, age: number }\nfn make(name: string) { User { nmae: name } }";
+    let source =
+        "struct User { name: string, age: number }\nfn make(name: string) { User { nmae: name } }";
     let diags = check(source);
     let helps = diags
         .iter()
@@ -2761,6 +2997,7 @@ fn duplicate_import_floe_resolved_same_name_errors() {
 
     let make_type_decl = |name: &str| TypeDecl {
         exported: true,
+        internal: false,
         opaque: false,
         name: name.to_string(),
         type_params: vec![],
@@ -4479,6 +4716,7 @@ fn resolved_module_with_display_trait() -> ResolvedImports {
     let mut resolved = ResolvedImports::default();
     resolved.trait_decls.push(TraitDecl {
         exported: true,
+        internal: false,
         name: "Display".to_string(),
         methods: vec![TraitMethod {
             name: "display".to_string(),
@@ -4504,6 +4742,7 @@ fn resolved_module_with_display_trait() -> ResolvedImports {
     });
     resolved.type_decls.push(TypeDecl {
         exported: true,
+        internal: false,
         opaque: false,
         name: "User".to_string(),
         type_params: vec![],
@@ -5260,6 +5499,7 @@ fn cross_file_spread_resolved_via_imports() {
             })),
         ]),
         exported: true,
+        internal: false,
         opaque: false,
         type_params: vec![],
     };
@@ -5301,14 +5541,20 @@ fn collect_unifies_every_error_and_isolates_nested_blocks() {
         let diagnostics = check(&format!(
             "fn gather(a: Result<number, string>, b: Result<number, number>) {{ collect {{ {body} }} }}"
         ));
-        assert!(has_error_containing(&diagnostics, "collect has incompatible error types"), "{diagnostics:?}");
+        assert!(
+            has_error_containing(&diagnostics, "collect has incompatible error types"),
+            "{diagnostics:?}"
+        );
     }
     let diagnostics = check(
         "fn gather(a: Result<number, string>, b: Result<number, number>): Result<number, Array<string>> {
             collect { const x = a? const inner = collect { b? } a? }
         }",
     );
-    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    assert!(
+        !diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
 }
 
 #[test]
@@ -5338,10 +5584,18 @@ fn f(): Result<number, Array<string>> {
 
 #[test]
 fn collect_question_on_non_result_still_errors() {
-    let nested = check("fn outer() { collect { fn inner(x: Option<number>): Option<number> { Some(x?) } inner(Some(1)) } }");
-    assert!(!has_error(&nested, ErrorCode::InvalidTryOperator), "{nested:?}");
+    let nested = check(
+        "fn outer() { collect { fn inner(x: Option<number>): Option<number> { Some(x?) } inner(Some(1)) } }",
+    );
+    assert!(
+        !has_error(&nested, ErrorCode::InvalidTryOperator),
+        "{nested:?}"
+    );
     let option = check("fn gather(a: Option<number>) { let n = 0 collect { n = a? n } }");
-    assert!(has_error(&option, ErrorCode::InvalidTryOperator), "{option:?}");
+    assert!(
+        has_error(&option, ErrorCode::InvalidTryOperator),
+        "{option:?}"
+    );
     let diags = check(
         r#"
 fn f(): Result<number, Array<string>> {
@@ -5963,13 +6217,21 @@ fn partial_application_checks_captured_callback_bodies() {
             "fn apply(n: number, f: (number) -> string): string {{ f(n) }}\n\
              export const captured = apply(_, {callback})"
         ));
-        assert!(has_error_containing(&diagnostics, expected), "{diagnostics:?}");
+        assert!(
+            has_error_containing(&diagnostics, expected),
+            "{diagnostics:?}"
+        );
     }
-    let diagnostics = check(r#"
+    let diagnostics = check(
+        r#"
 const positive = Array.count(_, (n) => n > 0)
 export const invalid = positive(["wrong"])
-"#);
-    assert!(has_error(&diagnostics, ErrorCode::TypeMismatch), "{diagnostics:?}");
+"#,
+    );
+    assert!(
+        has_error(&diagnostics, ErrorCode::TypeMismatch),
+        "{diagnostics:?}"
+    );
 }
 
 #[test]
@@ -6422,6 +6684,7 @@ fn for_block_same_fn_name_different_types_no_conflict() {
     // Simulate: type Accent { id: number }
     resolved.type_decls.push(TypeDecl {
         exported: true,
+        internal: false,
         opaque: false,
         name: "Accent".to_string(),
         type_params: vec![],
@@ -6456,6 +6719,7 @@ fn for_block_same_fn_name_different_types_no_conflict() {
         trait_name_span: None,
         functions: vec![FunctionDecl {
             exported: true,
+            internal: false,
             async_fn: false,
             name: "fromRow".to_string(),
             type_params: vec![],
@@ -7982,7 +8246,10 @@ const u = User { name: "Ryan" }
 const _g = u.greet()
 "#,
     );
-    assert!(!diags.iter().any(|d| d.severity == Severity::Error), "{diags:?}");
+    assert!(
+        !diags.iter().any(|d| d.severity == Severity::Error),
+        "{diags:?}"
+    );
 }
 
 #[test]
@@ -8003,7 +8270,10 @@ fn convert(row: AccentRow): Accent {
 }
 "#,
     );
-    assert!(!diags.iter().any(|d| d.severity == Severity::Error), "{diags:?}");
+    assert!(
+        !diags.iter().any(|d| d.severity == Severity::Error),
+        "{diags:?}"
+    );
 }
 
 #[test]
@@ -8024,7 +8294,10 @@ fn convertAll(rows: Array<AccentRow>): Array<Accent> {
 }
 "#,
     );
-    assert!(!diags.iter().any(|d| d.severity == Severity::Error), "{diags:?}");
+    assert!(
+        !diags.iter().any(|d| d.severity == Severity::Error),
+        "{diags:?}"
+    );
 }
 
 #[test]
@@ -8897,6 +9170,7 @@ fn named_import_not_in_resolved_fl_module_errors() {
     let mut resolved = ResolvedImports::default();
     resolved.type_decls.push(TypeDecl {
         exported: true,
+        internal: false,
         opaque: false,
         name: "User".to_string(),
         type_params: vec![],
@@ -9643,6 +9917,7 @@ fn createItem(db: Database, input: CreateItemInput): Promise<Array<string>> {
     // Database is defined as a type alias in a .fl module
     let database_type_decl = TypeDecl {
         exported: true,
+        internal: false,
         opaque: false,
         name: "Database".to_string(),
         type_params: vec![],
@@ -11649,9 +11924,7 @@ mod parse_finite_targets {
             "type Target = Map<string, number>",
         ] {
             for body in ["parse<Target>(raw)", "raw |> parse<Target>"] {
-                let diagnostics = check(&format!(
-                    "{target}\nfn decode(raw: unknown) {{ {body} }}"
-                ));
+                let diagnostics = check(&format!("{target}\nfn decode(raw: unknown) {{ {body} }}"));
                 assert!(
                     has_error(&diagnostics, ErrorCode::UnvalidatableParseType),
                     "{target}: {body}: {:?}",

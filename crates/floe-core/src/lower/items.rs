@@ -67,7 +67,8 @@ impl Lowerer<'_> {
                 }
                 SyntaxKind::IMPL_BLOCK => {
                     let exported = self.has_keyword(node, SyntaxKind::KW_EXPORT);
-                    let block = self.lower_impl_block(&child, exported)?;
+                    let internal = self.has_keyword(node, SyntaxKind::KW_INTERNAL);
+                    let block = self.lower_impl_block(&child, exported || internal, internal)?;
                     return Some(Item {
                         kind: ItemKind::ForBlock(block),
                         span,
@@ -271,7 +272,8 @@ impl Lowerer<'_> {
         let value = self.lower_expr_after_eq(node);
 
         Some(ConstDecl {
-            exported,
+            internal: self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
+            exported: exported || self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
             mutable: self.has_keyword(node, SyntaxKind::KW_LET),
             binding: binding?,
             type_ann,
@@ -316,7 +318,8 @@ impl Lowerer<'_> {
         }
 
         Some(FunctionDecl {
-            exported,
+            internal: self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
+            exported: exported || self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
             async_fn: self.has_keyword(node, SyntaxKind::KW_ASYNC),
             name,
             type_params,
@@ -409,7 +412,8 @@ impl Lowerer<'_> {
         }
 
         Some(TypeDecl {
-            exported,
+            internal: self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
+            exported: exported || self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
             opaque,
             name,
             type_params,
@@ -429,7 +433,9 @@ impl Lowerer<'_> {
         };
         let span = self.node_span(record_node);
         for entry in &entries {
-            if let RecordEntry::Field(field) = entry && let Some(default) = &field.default {
+            if let RecordEntry::Field(field) = entry
+                && let Some(default) = &field.default
+            {
                 self.errors.push(crate::parser::ParseError {
                     message: "field defaults require a struct declaration".into(),
                     span: default.span,
@@ -485,20 +491,28 @@ impl Lowerer<'_> {
     }
 
     /// Only trait implementations carry a direct trait identifier.
-    fn lower_impl_block(&mut self, node: &SyntaxNode, item_exported: bool) -> Option<ForBlock> {
+    fn lower_impl_block(
+        &mut self,
+        node: &SyntaxNode,
+        item_exported: bool,
+        item_internal: bool,
+    ) -> Option<ForBlock> {
         let span = self.node_span(node);
 
         let mut trait_name = None;
         let mut trait_name_span = None;
         let mut type_name = None;
         let mut functions = Vec::new();
-        let mut next_exported = false;
+        let mut modifier = None;
 
         for child_or_token in node.children_with_tokens() {
             match child_or_token {
                 rowan::NodeOrToken::Token(token) => {
-                    if token.kind() == SyntaxKind::KW_EXPORT {
-                        next_exported = true;
+                    if matches!(
+                        token.kind(),
+                        SyntaxKind::KW_EXPORT | SyntaxKind::KW_INTERNAL
+                    ) {
+                        modifier = Some(token.kind() == SyntaxKind::KW_INTERNAL);
                     } else if trait_name.is_none() && token.kind() == SyntaxKind::IDENT {
                         trait_name = Some(token.text().to_string());
                         trait_name_span = Some(self.token_span(&token));
@@ -510,10 +524,11 @@ impl Lowerer<'_> {
                     }
                     SyntaxKind::FUNCTION_DECL => {
                         if let Some(mut decl) = self.lower_for_block_function(&child) {
-                            decl.exported = next_exported || item_exported;
+                            decl.exported = modifier.is_some() || item_exported;
+                            decl.internal = modifier.unwrap_or(item_internal);
                             functions.push(decl);
                         }
-                        next_exported = false;
+                        modifier = None;
                     }
                     _ => {}
                 },
@@ -547,7 +562,8 @@ impl Lowerer<'_> {
         }
 
         Some(TraitDecl {
-            exported,
+            internal: self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
+            exported: exported || self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
             name,
             methods,
             span,
@@ -621,6 +637,7 @@ impl Lowerer<'_> {
 
         Some(FunctionDecl {
             exported: false,
+            internal: false,
             async_fn: self.has_keyword(node, SyntaxKind::KW_ASYNC),
             name,
             type_params: self.collect_type_params(node),

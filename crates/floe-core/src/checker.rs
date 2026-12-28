@@ -23,6 +23,7 @@ mod type_resolve;
 mod type_var;
 mod types;
 mod unify;
+mod visibility;
 
 pub use attach::{
     attach_trait_decl_shallow, attach_type_decl_shallow, attach_types, lower_to_typed,
@@ -1214,7 +1215,8 @@ impl Checker {
         for item in &program.items {
             if let ItemKind::ForBlock(block) = &item.kind {
                 if !self.register_struct_impl(block, false) {
-                    self.local_names.extend(block.functions.iter().map(|func| func.name.clone()));
+                    self.local_names
+                        .extend(block.functions.iter().map(|func| func.name.clone()));
                 }
             }
         }
@@ -1271,6 +1273,7 @@ impl Checker {
             }
         }
 
+        self.check_visibility(program);
         self.problems.sort();
         (
             self.problems.take(),

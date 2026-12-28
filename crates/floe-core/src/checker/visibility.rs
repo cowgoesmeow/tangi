@@ -1,0 +1,195 @@
+//! Check API reachability before a declaration file can publish a hidden binding.
+use std::collections::{HashMap, HashSet};
+
+use super::{Checker, ErrorCode, Type, type_any_nested};
+use crate::parser::ast::{ConstBinding, FunctionDecl, ItemKind, Program};
+use crate::resolve::{collect_fn_type_names, collect_type_decl_type_names, collect_type_names};
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Access {
+    File,
+    Package,
+    Public,
+}
+
+impl Access {
+    fn of(exported: bool, internal: bool) -> Self {
+        if internal {
+            Self::Package
+        } else if exported {
+            Self::Public
+        } else {
+            Self::File
+        }
+    }
+}
+
+impl Checker {
+    pub(super) fn check_visibility(&mut self, program: &Program) {
+        let mut owners = HashMap::new();
+        let mut hidden = HashSet::new();
+        for item in &program.items {
+            match &item.kind {
+                ItemKind::TypeDecl(d) => {
+                    owners.insert(d.name.as_str(), Access::of(d.exported, d.internal));
+                    if d.internal {
+                        hidden.insert(d.name.as_str());
+                    }
+                }
+                ItemKind::TraitDecl(d) if d.internal => {
+                    hidden.insert(d.name.as_str());
+                }
+                ItemKind::Function(d) if d.internal => {
+                    hidden.insert(d.name.as_str());
+                }
+                ItemKind::Const(d) if d.internal => match &d.binding {
+                    ConstBinding::Name(n) => {
+                        hidden.insert(n.as_str());
+                    }
+                    ConstBinding::Object(fields) => {
+                        hidden.extend(fields.iter().map(|f| f.bound_name()))
+                    }
+                    ConstBinding::Tuple(names) => hidden.extend(names.iter().map(String::as_str)),
+                },
+                ItemKind::Import(d) => {
+                    if let Some(module) = self.resolved_imports.get(&d.source) {
+                        for spec in &d.specifiers {
+                            if module.internal_names.contains(&spec.name) {
+                                let local = spec.alias.as_ref().unwrap_or(&spec.name).as_str();
+                                owners.insert(local, Access::Package);
+                                hidden.insert(local);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        for item in &program.items {
+            match &item.kind {
+                ItemKind::ForBlock(b) if b.trait_name.is_none() => {
+                    let Some(owner) = b.type_name.base_name() else {
+                        continue;
+                    };
+                    let access = owners
+                        .get(owner.as_str())
+                        .copied()
+                        .unwrap_or(Access::Public);
+                    for f in &b.functions {
+                        if Access::of(f.exported, f.internal) > access {
+                            self.emit_error_with_help(
+                                format!("method `{}` is more visible than `{owner}`", f.name),
+                                item.span,
+                                ErrorCode::ExportNotFound,
+                                "the owner is less visible",
+                                "reduce method visibility or expose the owner",
+                            );
+                        } else if !hidden.is_empty() && f.exported && !f.internal {
+                            self.check_function_surface(f, &hidden, item.span);
+                        }
+                    }
+                }
+                ItemKind::ReExport(d) => {
+                    for spec in &d.specifiers {
+                        if self
+                            .resolved_imports
+                            .get(&d.source)
+                            .is_some_and(|m| m.internal_names.contains(&spec.name))
+                        {
+                            self.hidden_api(&spec.name, spec.span);
+                        }
+                    }
+                }
+                _ if hidden.is_empty() => {}
+                ItemKind::DefaultExport(d) if hidden.contains(d.name.as_str()) => {
+                    self.hidden_api(&d.name, d.name_span)
+                }
+                ItemKind::Function(d) if d.exported && !d.internal => {
+                    self.check_function_surface(d, &hidden, item.span)
+                }
+                ItemKind::Const(d) if d.exported && !d.internal => {
+                    let mut refs = HashSet::new();
+                    if let Some(ty) = &d.type_ann {
+                        collect_type_names(ty, &mut refs);
+                    } else {
+                        self.inferred_hidden(d.value.id, &hidden, &mut refs);
+                    }
+                    self.check_hidden(&refs, &hidden, item.span);
+                }
+                ItemKind::TypeDecl(d) if d.exported && !d.internal => {
+                    let mut refs = HashSet::new();
+                    collect_type_decl_type_names(d, &mut refs);
+                    refs.retain(|n| !d.type_params.contains(n));
+                    self.check_hidden(&refs, &hidden, item.span);
+                }
+                ItemKind::TraitDecl(d) if d.exported && !d.internal => {
+                    let mut refs = HashSet::new();
+                    for m in &d.methods {
+                        for ty in m
+                            .params
+                            .iter()
+                            .filter_map(|p| p.type_ann.as_ref())
+                            .chain(&m.return_type)
+                        {
+                            collect_type_names(ty, &mut refs);
+                        }
+                    }
+                    self.check_hidden(&refs, &hidden, item.span);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn check_function_surface(
+        &mut self,
+        f: &FunctionDecl,
+        hidden: &HashSet<&str>,
+        span: super::Span,
+    ) {
+        let mut refs = HashSet::new();
+        collect_fn_type_names(f, &mut refs);
+        for param in &f.type_params {
+            refs.remove(&param.name);
+            refs.extend(param.bounds.iter().cloned());
+        }
+        if f.return_type.is_none() {
+            self.inferred_hidden(f.body.id, hidden, &mut refs);
+        }
+        self.check_hidden(&refs, hidden, span);
+    }
+
+    fn inferred_hidden(
+        &self,
+        id: super::ExprId,
+        hidden: &HashSet<&str>,
+        refs: &mut HashSet<String>,
+    ) {
+        if let Some(ty) = self.expr_types.get(&id) {
+            for &name in hidden {
+                if type_any_nested(
+                    ty,
+                    &|t| matches!(t, Type::Named(n) | Type::Applied {name:n,..} | Type::Union {name:n,..} | Type::Opaque {name:n,..} if n == name),
+                ) {
+                    refs.insert(name.to_owned());
+                }
+            }
+        }
+    }
+
+    fn check_hidden(&mut self, refs: &HashSet<String>, hidden: &HashSet<&str>, span: super::Span) {
+        if let Some(name) = refs.iter().filter(|n| hidden.contains(n.as_str())).min() {
+            self.hidden_api(name, span);
+        }
+    }
+
+    fn hidden_api(&mut self, name: &str, span: super::Span) {
+        self.emit_error_with_help(
+            format!("public API exposes internal binding `{name}`"),
+            span,
+            ErrorCode::ExportNotFound,
+            "only visible inside this package",
+            "use a public type or mark this declaration as internal",
+        );
+    }
+}

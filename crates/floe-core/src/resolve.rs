@@ -554,6 +554,9 @@ pub(crate) struct ProbeTypeScope {
 /// Symbols exported from a resolved module.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ResolvedImports {
+    /// Unqualified bindings that may not be forwarded through a public barrel.
+    #[serde(default)]
+    pub internal_names: HashSet<String>,
     /// Stable source keys, not checker arena indices. Includes transitive declarations.
     pub origins: HashMap<String, (PathBuf, crate::lexer::span::Span)>,
     /// Exported type declarations: name -> TypeDecl
@@ -594,6 +597,43 @@ pub struct ResolvedImports {
 }
 
 impl ResolvedImports {
+    fn restrict_to_package(&mut self, importer: &Path, producer: &Path, graph: &mut ImportGraph) {
+        if self.internal_names.is_empty()
+            && !self
+                .for_blocks
+                .iter()
+                .chain(&self.inherited_impls)
+                .any(|b| b.functions.iter().any(|f| f.internal))
+            && !self.type_decls.iter().any(|d| d.internal)
+            && !self.trait_decls.iter().any(|d| d.internal)
+        {
+            return;
+        }
+        let owner = workspace::package_boundary(producer);
+        let consumer = workspace::package_boundary(importer);
+        let allowed = owner == consumer;
+        graph
+            .dependencies
+            .extend([owner, consumer].into_iter().filter(|p| p.is_file()));
+        if allowed {
+            return;
+        }
+        let names = &self.internal_names;
+        self.type_decls.retain(|d| !d.internal);
+        self.trait_decls.retain(|d| !d.internal);
+        self.record_bindings.retain(|_, d| !d.internal);
+        self.record_factories.retain(|n, _| !names.contains(n));
+        self.function_decls.retain(|d| !names.contains(&d.name));
+        self.const_names.retain(|n| !names.contains(n));
+        self.const_annotations.retain(|n, _| !names.contains(n));
+        for blocks in [&mut self.for_blocks, &mut self.inherited_impls] {
+            blocks.retain_mut(|block| {
+                block.functions.retain(|f| !f.internal);
+                !block.functions.is_empty()
+            });
+        }
+    }
+
     /// Semantic receiver identity, while the written name remains the emitted prefix.
     pub(crate) fn receiver_identity<'a>(&'a self, written: &'a str) -> &'a str {
         self.type_decls
@@ -1120,14 +1160,16 @@ fn resolve_single_import<'a>(
             return Some(ResolvedImports::default());
         }
         let producer = graph.producer_paths(&path, importer);
-        Some(resolve_from_source(
+        let mut resolved = resolve_from_source(
             &path,
             &parsed,
             graph,
             producer.as_ref().unwrap_or(tsconfig_paths),
             cache,
             overlay,
-        ))
+        );
+        resolved.restrict_to_package(importer, &path, graph);
+        Some(resolved)
     })();
     if result.is_none()
         && let Some(cache) = cache.as_deref_mut()
@@ -1136,6 +1178,25 @@ fn resolve_single_import<'a>(
     }
     graph.active.remove(&path);
     result
+}
+
+// A literal's primitive contract needs neither a checker pass nor the producer's type scope.
+fn literal_contract(expr: &crate::parser::ast::Expr) -> Option<TypeExpr> {
+    use crate::parser::ast::ExprKind;
+    let name = match &expr.kind {
+        ExprKind::String(_) | ExprKind::TemplateLiteral(_) => "string",
+        ExprKind::Bool(_) => "boolean",
+        ExprKind::Number(_) => "number",
+        _ => return None,
+    };
+    Some(TypeExpr {
+        kind: TypeExprKind::Named {
+            name: name.into(),
+            type_args: vec![],
+            bounds: vec![],
+        },
+        span: expr.span,
+    })
 }
 
 // A conservative demand filter, not an inference rule. Numeric/boolean
@@ -1215,27 +1276,46 @@ fn resolve_from_source<'a>(
                     }
                     continue;
                 }
-                (&decl.source, decl.specifiers.iter().map(|spec|
-                    (&spec.name, spec.alias.as_ref().unwrap_or(&spec.name))
-                ).collect::<Vec<_>>())
+                (
+                    &decl.source,
+                    decl.specifiers
+                        .iter()
+                        .map(|spec| (&spec.name, spec.alias.as_ref().unwrap_or(&spec.name)))
+                        .collect::<Vec<_>>(),
+                )
             }
-            ItemKind::ReExport(decl) => (&decl.source, decl.specifiers.iter().map(|spec|
-                (&spec.name, spec.alias.as_ref().unwrap_or(&spec.name))
-            ).collect::<Vec<_>>()),
+            ItemKind::ReExport(decl) => (
+                &decl.source,
+                decl.specifiers
+                    .iter()
+                    .map(|spec| (&spec.name, spec.alias.as_ref().unwrap_or(&spec.name)))
+                    .collect::<Vec<_>>(),
+            ),
             _ => continue,
         };
-        let Some(module) = transitive.get(source) else { continue };
+        let Some(module) = transitive.get(source) else {
+            continue;
+        };
         for (exported, local) in specifiers {
-            if let Some(decl) = module.record_bindings.get(exported).or_else(||
-                module.type_decls.iter().rev().find(|decl| decl.exported && decl.name == *exported)
-            ) {
+            if let Some(decl) = module.record_bindings.get(exported).or_else(|| {
+                module
+                    .type_decls
+                    .iter()
+                    .rev()
+                    .find(|decl| decl.exported && decl.name == *exported)
+            }) {
                 probe_scope.type_bindings.push((
-                    local.clone(), module.probe_module.clone(), exported.clone(), decl.type_params.clone(),
+                    local.clone(),
+                    module.probe_module.clone(),
+                    exported.clone(),
+                    decl.type_params.clone(),
                 ));
             }
         }
     }
-    imports.probe_scopes.insert(resolved_path.to_owned(), probe_scope);
+    imports
+        .probe_scopes
+        .insert(resolved_path.to_owned(), probe_scope);
     let mut factories = HashMap::new();
     for item in &program.items {
         match &item.kind {
@@ -1268,6 +1348,9 @@ fn resolve_from_source<'a>(
             continue;
         };
         for spec in &decl.specifiers {
+            if module.internal_names.contains(&spec.name) {
+                continue;
+            }
             let name = spec.alias.as_ref().unwrap_or(&spec.name);
             if let Some(declaration) = module.record_bindings.get(&spec.name).or_else(|| {
                 module
@@ -1516,6 +1599,25 @@ fn resolve_from_source<'a>(
     for item in &program.items {
         if let ItemKind::ForBlock(block) = &item.kind {
             let mut exported_block = block.clone();
+            if let Some(name) = &block.trait_name {
+                // The contract, not the spelling on an implementation, controls access.
+                let contract = program
+                    .items
+                    .iter()
+                    .find_map(|item| match &item.kind {
+                        ItemKind::TraitDecl(t) if &t.name == name => Some(t),
+                        _ => None,
+                    })
+                    .or_else(|| imports.trait_decls.iter().find(|t| &t.name == name));
+                if let Some(contract) = contract {
+                    if !contract.exported {
+                        continue;
+                    }
+                    for method in &mut exported_block.functions {
+                        method.internal = contract.internal;
+                    }
+                }
+            }
             exported_block.functions.retain(|f| block.exports(f));
             if !exported_block.functions.is_empty() {
                 exported_block.origin = Some(resolved_path.to_owned());
@@ -1563,6 +1665,16 @@ fn resolve_from_source<'a>(
             _ => None,
         };
         if let Some(name) = name {
+            let internal = match &item.kind {
+                ItemKind::Function(d) => d.internal,
+                ItemKind::TypeDecl(d) => d.internal,
+                ItemKind::TraitDecl(d) => d.internal,
+                ItemKind::Const(d) => d.internal,
+                _ => false,
+            };
+            if internal {
+                imports.internal_names.insert(name.clone());
+            }
             imports
                 .origins
                 .insert(name.clone(), (resolved_path.to_owned(), item.span));
@@ -1645,6 +1757,8 @@ fn resolve_from_source<'a>(
                         imports
                             .const_annotations
                             .insert(name.clone(), annotation.clone());
+                    } else if let Some(ty) = literal_contract(&decl.value) {
+                        imports.const_annotations.insert(name.clone(), ty);
                     }
                 }
             }
@@ -1993,7 +2107,7 @@ pub(crate) fn collect_type_decl_type_names(decl: &TypeDecl, names: &mut HashSet<
     }
 }
 
-fn collect_fn_type_names(func: &FunctionDecl, names: &mut HashSet<String>) {
+pub(crate) fn collect_fn_type_names(func: &FunctionDecl, names: &mut HashSet<String>) {
     for param in &func.params {
         if let Some(type_ann) = &param.type_ann {
             collect_type_names(type_ann, names);
@@ -2005,7 +2119,7 @@ fn collect_fn_type_names(func: &FunctionDecl, names: &mut HashSet<String>) {
 }
 
 /// Recursively collect named type references from a type expression.
-fn collect_type_names(type_expr: &TypeExpr, names: &mut HashSet<String>) {
+pub(crate) fn collect_type_names(type_expr: &TypeExpr, names: &mut HashSet<String>) {
     match &type_expr.kind {
         TypeExprKind::Named {
             name, type_args, ..
