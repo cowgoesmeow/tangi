@@ -1,0 +1,53 @@
+// Opt-in external rehearsal. Uses an already staged, checksummed native installation.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const [version, installation] = process.argv.slice(2);
+assert(version, "usage: bun scripts/verify-adoption-mise.ts <version> [staged-install-directory]");
+const root = mkdtempSync(join(tmpdir(), "floe-mise-adoption-"));
+const env = { ...process.env };
+for (const key of Object.keys(env)) if (key.startsWith("MISE_")) delete env[key];
+for (const name of ["DATA", "CACHE", "CONFIG", "STATE"]) env[`MISE_${name}_DIR`] = join(root, name);
+const run = (cwd: string, command: string, ...args: string[]) => execFileSync(command, args, { cwd, env, encoding: "utf8" }).trim();
+const spec = `github:cowgoesmeow/floe-releases@${version}`;
+if (installation) run(root, "mise", "link", spec, resolve(installation));
+else run(root, "mise", "install", spec);
+const floe = (cwd: string, ...args: string[]) => run(cwd, "mise", "exec", spec, "--", "floe", ...args);
+assert.equal(floe(root, "--version"), `floe ${version}`);
+for (const kind of ["application", "library"]) {
+  const dir = join(root, kind);
+  mkdirSync(join(dir, "src"), { recursive: true });
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: `@local/${kind}`, version: "1.0.0", type: "module", private: true, devDependencies: { typescript: "6.0.3" } }));
+  writeFileSync(join(dir, "src/existing.ts"), "export const existing = 21;\n");
+  const before = readFileSync(join(dir, "src/existing.ts"), "utf8");
+  writeFileSync(join(dir, "src/added.fl"), "export fn twice(n: number): number { n * 2 }\n");
+  floe(dir, "add", "imports");
+  run(dir, "bun", "install");
+  floe(dir, "build");
+  writeFileSync(join(dir, "consumer.ts"), 'import { twice } from "#floe/added"; import { existing } from "./src/existing.ts"; const answer: number = twice(existing); if (answer !== 42) throw Error(String(answer)); console.log(answer);\n');
+  run(dir, "bun", "x", "tsc", "--strict", "--module", "NodeNext", "--allowImportingTsExtensions", "--noEmit", "consumer.ts");
+  assert.equal(run(dir, "node", "--experimental-strip-types", "consumer.ts"), "42");
+  assert.equal(readFileSync(join(dir, "src/existing.ts"), "utf8"), before);
+  console.log(JSON.stringify({ kind, manualSteps: 5, steps: ["add module", "floe add imports", "bun install", "floe build", "import public alias"], outputOwner: join(dir, "dist"), cacheOwner: root }));
+  if (kind === "library") {
+    const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+    manifest.files = ["dist"];
+    // The alias is authoritative for the generated output layout.
+    const mapping = manifest.imports["#floe/*"];
+    const target = typeof mapping === "string" ? mapping : mapping.default;
+    manifest.exports = { ".": { types: target.replace("*", "added").replace(/\.js$/, ".d.ts"), import: target.replace("*", "added") } };
+    writeFileSync(join(dir, "package.json"), JSON.stringify(manifest));
+    run(dir, "bun", "pm", "pack", "--filename", join(root, "library.tgz"));
+    const consumer = join(root, "external-library-consumer");
+    mkdirSync(consumer);
+    writeFileSync(join(consumer, "package.json"), JSON.stringify({ type: "module", dependencies: { "@local/library": "file:../library.tgz" }, devDependencies: { typescript: "6.0.3" } }));
+    writeFileSync(join(consumer, "app.ts"), 'import { twice } from "@local/library"; const n: number = twice(21); if (n !== 42) throw Error(String(n)); console.log(n);');
+    run(consumer, "bun", "install");
+    run(consumer, "bun", "x", "tsc", "--strict", "--module", "NodeNext", "--noEmit", "app.ts");
+    assert.equal(run(consumer, "node", "--experimental-strip-types", "app.ts"), "42");
+  }
+}
+console.log(`Retained isolated mise rehearsal: ${root}; ${installation ? "staged link is not published-install evidence" : "published mise installation"}`);
