@@ -417,6 +417,15 @@ impl<'a> View<'a> {
                 fields,
             };
         }
+        // Object aliases still carry required-key presence at call boundaries.
+        // Keep their nominal wire name while exposing structural field metadata.
+        if depth > 0
+            && let Some(n) = name
+            && t.symbol().is_some_and(|symbol| symbol.flags().intersects(SymbolFlags::TypeLiteral))
+            && let TsType::Object(fields) = self.object_fields(t, name, depth)
+        {
+            return TsType::NamedIntersection { name: n.into(), fields };
+        }
         if depth > 0
             && let Some(n) = name
         {

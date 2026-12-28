@@ -314,7 +314,10 @@ impl Checker {
                 return self.types_compatible(expected, actual);
             }
             return if actual.is_option() {
-                self.types_compatible(&Type::option_of((**inner).clone()), actual)
+                self.types_compatible(
+                    &Type::option_of(Type::TsUnion(vec![(**inner).clone(), Type::Null])),
+                    actual,
+                )
             } else {
                 self.types_compatible(inner, actual)
             };
