@@ -13264,3 +13264,25 @@ const _number: number = identity(user) |> _.name
         "{errors:?}"
     );
 }
+
+#[test]
+fn lifted_chains_infer_the_selected_payload_without_changing_array_scheduling() {
+    let diagnostics = check(r#"
+async fn label(n: number): string { `n=${n}` }
+fn size(s: string): number { s.length }
+export fn mixed(r: Result<number, string>): Promise<Result<string, string>> {
+    r |> Result.map(label) |> Result.map(size) |> Result.map(label)
+}
+export fn dotted(r: Result<number, string>): Promise<Result<string, string>> { r.map(label).map(size).map(label) }
+export fn direct(o: Option<number>): Promise<Option<number>> { Option.map(Option.map(o, label), size) }
+export fn sync(r: Result<string, number>): Result<number, number> { r.map(size) }
+export fn explicit(p: Promise<number>): Result<Promise<number>, string> { Ok(p) }
+export fn array(xs: Array<number>): Array<Promise<string>> { xs |> Array.map(label) }
+"#);
+    assert!(diagnostics.iter().all(|d| d.severity != Severity::Error), "{diagnostics:?}");
+    for result in ["Result<Promise<string>, string>", "Result<string, string>", "Promise<Result<number, string>>"] {
+        let diagnostics = check(&format!("async fn label(n: number): string {{ \"ok\" }}
+export fn bad(r: Result<number, string>): {result} {{ r |> Result.map(label) }}"));
+        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{result}");
+    }
+}

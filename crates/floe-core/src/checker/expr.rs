@@ -1,4 +1,5 @@
 use super::inferred_signature::InputRequirement;
+use super::dispatch::Lift;
 use std::sync::Arc;
 
 use super::{
@@ -119,7 +120,7 @@ impl Checker {
         let ty = self.check_expr_inner(expr, pipe_array_literal);
         if self.problems.error_count() == error_count
             && matches!(expr.kind, ExprKind::Call { .. } | ExprKind::Pipe { .. })
-            && let Some(inner) = ty.option_inner()
+            && let Some(inner) = (match &ty { Type::Promise(t) => t.option_inner(), _ => ty.option_inner() })
             && !inner.is_undetermined()
         {
             self.check_erased_payload(type_layout::TYPE_OPTION, inner, expr.span);
@@ -238,7 +239,7 @@ impl Checker {
                 let is_untrusted =
                     self.is_untrusted_call(callee) || self.is_callee_on_untrusted_foreign(callee);
                 let piped = self.ctx.pipe_input_type.is_some();
-                let ret = self.check_call(callee, type_args, args, expr.span, pipe_array_literal);
+                let ret = self.check_call(callee, type_args, args, expr, pipe_array_literal);
                 // A partial captures a callable; its effect belongs to the later
                 // invocation, not to creation of the closure.
                 if !piped
@@ -1718,19 +1719,20 @@ impl Checker {
         callee: &Expr,
         type_args: &[TypeExpr],
         args: &[Arg],
-        span: Span,
+        call: &Expr,
         pipe_array_literal: bool,
     ) -> Type {
+        let span = call.span;
         // Select an inherent method only after resolving the nominal owner. A
         // callable field takes precedence; extension and native calls stay ordinary.
         let mut receiver = None;
         let mut selected = None;
         if let ExprKind::Member { object, field } = &callee.kind
-            && self.struct_methods.contains_key(field)
+            && (self.struct_methods.contains_key(field) || Lift::supports("Result", field))
             && !matches!(&object.kind, ExprKind::Identifier(name) if self.stdlib.lookup(name, field).is_some() || self.is_trait(name))
         {
             if let ExprKind::Identifier(owner) = &object.kind
-                && let Some(method) = self.struct_methods[field].get(owner).cloned()
+                && let Some(method) = self.struct_methods.get(field).and_then(|methods| methods.get(owner)).cloned()
                 && !self.env.has_local_binding(owner)
             {
                 self.unused.used_names.insert(owner.clone());
@@ -1740,10 +1742,25 @@ impl Checker {
                 selected = Some(method);
             } else {
                 let obj_ty = super::type_var::resolve(&self.check_expr_with_expected(object, None));
+                if self.ctx.pipe_input_type.is_none()
+                    && let Some(module) = Lift::receiver(&obj_ty, field)
+                    && let Some(function) = self.stdlib.lookup(module, field).cloned()
+                {
+                    self.record_dispatch(callee.id, module, field, callee.span, true, None);
+                    self.expr_types.resolution_mut().dispatch.get_mut(&callee.id)
+                        .expect("checked method").receiver_argument = true;
+                    if args.iter().any(is_hole) {
+                        self.emit_error("missing mapping callback", span, ErrorCode::TypeMismatch,
+                            "use the qualified function for partial application");
+                        return Type::Error;
+                    }
+                    return self.validate_stdlib_pipe_call(&function, &format!("{module}.{field}"), &obj_ty, call);
+                }
                 if let Type::Named(owner)
                 | Type::Applied { name: owner, .. }
                 | Type::Union { name: owner, .. } = &obj_ty
-                    && let Some((owner, method)) = self.struct_methods[field]
+                    && let Some(methods) = self.struct_methods.get(field)
+                    && let Some((owner, method)) = methods
                         .get_key_value(self.method_owners.get(owner).unwrap_or(owner))
                         .map(|(key, method)| (key.clone(), method.clone()))
                     && method.takes_self()
@@ -1837,6 +1854,8 @@ impl Checker {
             let expected_param_count = stdlib_params_src.len();
             let variadic = stdlib_fn.is_variadic();
             let display = format!("{module}.{field}");
+            let liftable = Lift::supports(module, field);
+            let mut lift = Lift::default();
             self.record_dispatch(callee.id, module, field, callee.span, true, None);
             self.unused.used_names.insert(module.clone());
 
@@ -1860,6 +1879,7 @@ impl Checker {
                 let (Arg::Positional(e) | Arg::Named { value: e, .. }) = arg;
                 if !is_hole(arg) && !matches!(e.kind, ExprKind::Arrow { .. }) {
                     let actual_ty = self.check_stdlib_value(e, inst_params.get(i));
+                    let actual_ty = if liftable { lift.argument(i, actual_ty) } else { actual_ty };
                     if let Some(param_ty) = inst_params.get(i) {
                         self.unify_stdlib_argument(param_ty, &actual_ty);
                     }
@@ -1895,6 +1915,7 @@ impl Checker {
                         self.ctx.lambda_param_hints = params.iter().map(|p| p.resolved()).collect();
                     }
                     let actual_ty = self.check_stdlib_value(e, inst_params.get(i));
+                    let actual_ty = if liftable { lift.argument(i, actual_ty) } else { actual_ty };
                     if partial {
                         self.expr_types.resolution_mut().callback_hints.insert(e.id);
                         if let Type::Function { params, .. } = &actual_ty
@@ -1945,13 +1966,14 @@ impl Checker {
                 return Type::Function {
                     required_params: params.len(),
                     params,
-                    return_type: Arc::new(inst_ret.deep_resolved()),
+                    return_type: Arc::new(self.lifted_result(callee.id, lift, inst_ret.deep_resolved())),
                 };
             }
             let null_only = non_arrow_args.first().is_some_and(|(_, ty, _)| {
                 matches!(self.normalize_nullable_type(ty, 0), Type::Null)
             });
-            return self.resolve_stdlib_return(&display, &inst_ret, null_only, span);
+            let result = self.resolve_stdlib_return(&display, &inst_ret, null_only, span);
+            return self.lifted_result(callee.id, lift, result);
         }
 
         // Save pipe context before checking callee (which would consume it)
@@ -4756,7 +4778,7 @@ impl Checker {
             return if matches!(right.kind, ExprKind::Call { .. }) {
                 self.check_expr_with_pipe_literal(right, array_literal)
             } else {
-                self.check_call(right, &[], &[], right.span, array_literal)
+                self.check_call(right, &[], &[], right, array_literal)
             };
         }
         // Qualified for-block call: `row |> AccentRow.toModel` or `row |> AccentRow.toModel(args)`
@@ -4803,7 +4825,7 @@ impl Checker {
         {
             // Type-directed: the piped type names the module, so
             // `[1, 2] |> reverse` is `Array.reverse`.
-            if let Some(m) = type_layout::type_to_stdlib_module(left_ty)
+            if let Some(m) = Lift::receiver(left_ty, name).or_else(|| type_layout::type_to_stdlib_module(left_ty))
                 && let Some(stdlib_fn) = self.stdlib.lookup(m, name).cloned()
             {
                 self.unused.used_names.insert(name.to_string());
@@ -5301,6 +5323,14 @@ impl Checker {
 
         // Explicit holes replace their slots; only an implicit pipe adds a slot.
         let prefix = usize::from(!call_args.iter().any(is_hole));
+        let liftable = Lift::supports(stdlib_fn.module, stdlib_fn.name);
+        let mut lift = Lift::default();
+        let normalized;
+        let left_ty = if liftable {
+            let slot = call_args.iter().position(is_hole).unwrap_or(0);
+            normalized = lift.argument(slot, left_ty.resolved());
+            &normalized
+        } else { left_ty };
         if prefix == 1
             && let Some(first_param) = inst_params.first()
         {
@@ -5331,6 +5361,7 @@ impl Checker {
                     self.ctx.lambda_param_hints = params.iter().map(|p| p.resolved()).collect();
                 }
                 let actual_ty = self.check_stdlib_value(e, inst_param);
+                let actual_ty = if liftable { lift.argument(i + prefix, actual_ty) } else { actual_ty };
                 self.ctx.lambda_param_hints.clear();
                 if let Some(p) = inst_param {
                     self.unify_stdlib_argument(p, &actual_ty);
@@ -5369,6 +5400,13 @@ impl Checker {
         let null_only = matches!(self.normalize_nullable_type(left_ty, 0), Type::Null);
         let resolved_ret =
             self.resolve_stdlib_return(display_name, &inst_ret, null_only, right.span);
+        if lift.input || lift.callback {
+            let id = match &right.kind {
+                ExprKind::Call { callee, .. } => callee.id,
+                _ => right.id,
+            };
+            return self.lifted_result(id, lift, resolved_ret);
+        }
         match (&resolved_ret, left_ty) {
             (_, Type::Foreign { .. }) if matches!(resolved_ret, Type::Var(_)) => left_ty.clone(),
             _ if left_ty.is_result()
