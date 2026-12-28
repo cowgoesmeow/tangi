@@ -33,13 +33,26 @@ fn exact_optional_bound_writes_preserve_required_and_nullable_fields() {
     fs::write(dir.path().join("tsconfig.json"), r#"{"compilerOptions":{"strict":true,"exactOptionalPropertyTypes":true,"types":[]}}"#).unwrap();
     fs::write(dir.path().join("sdk.ts"), r#"
 export function send(input: { label?: string; clear?: string | null; key: number | undefined }): boolean { return 'key' in input; }
+export function consume(value: boolean): boolean { return value; }
 "#).unwrap();
     for (field, valid) in [("Option<string>", true), ("Option<number>", false), ("Option<string | null>", false)] {
-        let source = format!(r#"import trusted {{ send }} from "./sdk"
+        for (parameters, expression) in [
+            ("input: Input", "send(input)"),
+            ("input: Input", "send((input))"),
+            ("wrapper: Wrapper", "send(wrapper.input)"),
+            ("input: Input", "consume(send(input))"),
+            ("wrapper: Wrapper", "consume(send((wrapper.input)))"),
+            ("input: Input", "consume(send(input) && send((input)))"),
+        ] {
+            let imports = if expression.contains("consume") { "send, consume" } else { "send" };
+            let wrapper = if parameters.contains("Wrapper") { "type Wrapper = { input: Input }" } else { "" };
+            let source = format!(r#"import trusted {{ {imports} }} from "./sdk"
 type Input = {{ label: {field}, clear: Settable<string>, key: Option<number> }}
-export fn pass(input: Input): boolean {{ send(input) }}"#);
-        let result = check(dir.path(), &source);
-        assert_eq!(result.diagnostics.is_empty(), valid, "{field}: {:?}", result.diagnostics);
+{wrapper}
+export fn pass({parameters}): boolean {{ {expression} }}"#);
+            let result = check(dir.path(), &source);
+            assert_eq!(result.diagnostics.is_empty(), valid, "{field}, {expression}: {:?}", result.diagnostics);
+        }
     }
 }
 
@@ -1783,4 +1796,42 @@ fn private_record_intersections_preserve_every_parameter_field() {
             analysed.diagnostics
         );
     }
+}
+
+#[test]
+fn exact_optional_nested_writes_evaluate_arguments_once() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("tsconfig.json"), r#"{"compilerOptions":{"strict":true,"exactOptionalPropertyTypes":true,"types":[]}}"#).unwrap();
+    fs::write(dir.path().join("sdk.ts"), r#"
+export const calls = { send: 0, consume: 0 };
+export function send(input: { label?: string; key: number | undefined }): boolean {
+  calls.send++;
+  if (Object.hasOwn(input, 'label') || !Object.hasOwn(input, 'key')) throw Error('wrong key presence');
+  return true;
+}
+export function consume(value: boolean): boolean { calls.consume++; return value; }
+"#).unwrap();
+    let source = r#"
+import trusted { send, consume } from "./sdk"
+type Input = { label: Option<string>, key: Option<number> }
+type Wrapper = { input: Input }
+export fn pass(wrapper: Wrapper): boolean { consume(send((wrapper.input))) }
+"#;
+    let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&dir.path().join("main.fl"), source.into());
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+    fs::write(dir.path().join("main.ts"), compiled.code).unwrap();
+    fs::write(dir.path().join("consumer.ts"), r#"
+import { pass } from './main';
+import { calls } from './sdk';
+let reads = 0, fields = 0;
+const result = pass({ get input() {
+  reads++;
+  return { get label() { fields++; return undefined; }, get key() { fields++; return undefined; } };
+} });
+if (!result || reads !== 1 || fields !== 2 || calls.send !== 1 || calls.consume !== 1) throw Error('repeated evaluation');
+"#).unwrap();
+    let run = std::process::Command::new("bun").arg(dir.path().join("consumer.ts")).output().unwrap();
+    assert!(run.status.success(), "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
 }

@@ -60,7 +60,7 @@ pub(super) fn render(
     nested: &mut HashMap<ExprId, usize>,
     regions: &mut Vec<(Range<usize>, Span)>,
 ) -> Option<()> {
-    render_variants(out, expr, scope, nested, regions, &[])
+    render_variants(out, expr, scope, nested, regions, &[], &mut HashMap::new())
 }
 
 pub(super) fn render_variants(
@@ -70,19 +70,19 @@ pub(super) fn render_variants(
     nested: &mut HashMap<ExprId, usize>,
     regions: &mut Vec<(Range<usize>, Span)>,
     unit_variants: &[&str],
+    bound_args: &mut HashMap<ExprId, Range<usize>>,
 ) -> Option<()> {
     let start = out.len();
     match &expr.kind {
         ExprKind::Unwrap(inner) => {
-            render_variants(out, inner, scope, nested, regions, unit_variants)?
+            render_variants(out, inner, scope, nested, regions, unit_variants, bound_args)?
         }
         ExprKind::Grouped(inner) => {
             out.push('(');
-            render_variants(out, inner, scope, nested, regions, unit_variants)?;
+            render_variants(out, inner, scope, nested, regions, unit_variants, bound_args)?;
             out.push(')');
         }
         ExprKind::Identifier(name) if scope.contains(&name.as_str()) => out.push_str(name),
-        // The boundary planner selects null only when undefined is rejected.
         ExprKind::Identifier(name) if name == crate::type_layout::VARIANT_NONE => {
             out.push_str("undefined")
         }
@@ -107,7 +107,7 @@ pub(super) fn render_variants(
                 ExprKind::Call {
                     callee, type_args, ..
                 } => {
-                    render_variants(out, callee, scope, nested, regions, unit_variants)?;
+                    render_variants(out, callee, scope, nested, regions, unit_variants, bound_args)?;
                     render_type_args(out, type_args);
                 }
                 ExprKind::Construct { type_name, .. } if scope.contains(&type_name.as_str()) => {
@@ -119,7 +119,7 @@ pub(super) fn render_variants(
                     let [Arg::Positional(value)] = args.as_slice() else {
                         return None;
                     };
-                    return render_variants(out, value, scope, nested, regions, unit_variants);
+                    return render_variants(out, value, scope, nested, regions, unit_variants, bound_args);
                 }
                 _ => return None,
             }
@@ -129,7 +129,7 @@ pub(super) fn render_variants(
                     return None;
                 };
                 // Recursive rendering records the most specific source origin.
-                render_variants(out, arg, scope, nested, regions, unit_variants)?;
+                render_argument(out, arg, scope, nested, regions, unit_variants, bound_args)?;
                 out.push(',');
             }
             out.push(')');
@@ -140,37 +140,57 @@ pub(super) fn render_variants(
         ExprKind::String(s) => out.push_str(&serde_json::to_string(s).ok()?),
         ExprKind::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         ExprKind::Member { object, field } => {
-            render_variants(out, object, scope, nested, regions, unit_variants)?;
+            render_variants(out, object, scope, nested, regions, unit_variants, bound_args)?;
             out.push('.');
             out.push_str(field);
         }
         ExprKind::Binary { left, op, right } => {
             out.push('(');
-            render_variants(out, left, scope, nested, regions, unit_variants)?;
+            render_variants(out, left, scope, nested, regions, unit_variants, bound_args)?;
             write!(out, " {} ", crate::codegen::binop_str(*op)).ok()?;
-            render_variants(out, right, scope, nested, regions, unit_variants)?;
+            render_variants(out, right, scope, nested, regions, unit_variants, bound_args)?;
             out.push(')');
         }
         ExprKind::Array(elements) => {
             out.push('[');
             for e in elements {
-                render_variants(out, e, scope, nested, regions, unit_variants)?;
+                render_variants(out, e, scope, nested, regions, unit_variants, bound_args)?;
                 out.push(',');
             }
             out.push(']');
         }
         ExprKind::Object(fields) => {
-            render_object(out, fields, scope, nested, regions, unit_variants)?;
+            render_object(out, fields, scope, nested, regions, unit_variants, bound_args)?;
         }
         ExprKind::Arrow {
             async_fn: false,
             params,
             body,
         } => {
-            render_callback(out, params, body, scope, nested, regions, unit_variants)?;
+            render_callback(out, params, body, scope, nested, regions, unit_variants, bound_args)?;
         }
         _ => return None,
     }
+    regions.push((start..out.len(), expr.span));
+    Some(())
+}
+
+/// Reserve a fixed-width wrapper slot for every argument, including arguments
+/// rendered inside nested calls. Retries change typing without re-evaluation.
+pub(super) fn render_argument(
+    out: &mut String,
+    expr: &Expr,
+    scope: &[&str],
+    nested: &mut HashMap<ExprId, usize>,
+    regions: &mut Vec<(Range<usize>, Span)>,
+    unit_variants: &[&str],
+    bound_args: &mut HashMap<ExprId, Range<usize>>,
+) -> Option<()> {
+    let start = out.len();
+    out.push_str("             "); // $w + u32 + (
+    render_variants(out, expr, scope, nested, regions, unit_variants, bound_args)?;
+    out.push(' ');
+    bound_args.insert(expr.id, start..out.len());
     regions.push((start..out.len(), expr.span));
     Some(())
 }
@@ -189,12 +209,13 @@ fn render_object(
     nested: &mut HashMap<ExprId, usize>,
     regions: &mut Vec<(Range<usize>, Span)>,
     unit_variants: &[&str],
+    bound_args: &mut HashMap<ExprId, Range<usize>>,
 ) -> Option<()> {
     out.push('{');
     for (key, e) in fields {
         let start = out.len();
         write!(out, "{}:", serde_json::to_string(key).ok()?).ok()?;
-        render_variants(out, e, scope, nested, regions, unit_variants)?;
+        render_variants(out, e, scope, nested, regions, unit_variants, bound_args)?;
         // Only None needs a second range for optional-key omission.
         // Other key diagnostics belong to the object, not its value.
         let e = ungrouped(e);
@@ -216,6 +237,7 @@ fn render_callback(
     nested: &mut HashMap<ExprId, usize>,
     regions: &mut Vec<(Range<usize>, Span)>,
     unit_variants: &[&str],
+    bound_args: &mut HashMap<ExprId, Range<usize>>,
 ) -> Option<()> {
     let mut inner = scope.to_vec();
     out.push('(');
@@ -234,7 +256,7 @@ fn render_callback(
     // Keep contextual return typing: a temporary widens discriminant literals
     // before overload selection and generic inference can use the callback.
     out.push_str(")=>(");
-    render_variants(out, body, &inner, nested, regions, unit_variants)?;
+    render_variants(out, body, &inner, nested, regions, unit_variants, bound_args)?;
     out.push(')');
     Some(())
 }

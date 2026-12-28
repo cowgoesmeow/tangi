@@ -20,6 +20,7 @@ export function readNullable(): NullableRequired { return { id: 1, value: null }
 export function readOptionalNullable(): { id: number; value?: number | null } { return { id: 1, value: null }; }
 export function array(input: NullableRequired[]): boolean { return input.every(item => Object.hasOwn(item, 'value')); }
 export const api = { accept: required, acceptNullable: nullable };
+export function optionalChild(input: { child: NullableRequired | undefined }): boolean { return input.child === undefined || Object.hasOwn(input.child, 'value'); }
 "#).unwrap();
     dir
 }
@@ -45,8 +46,11 @@ fn required_undefined_capable_foreign_keys_cannot_be_omitted() {
         ("nullable(readNullable())", true),
         ("optionalNullable(readOptionalNullable())", true),
         ("const input = readOptionalNullable()\noptionalNullable(input)", true),
+        ("optionalChild({ child: Some({ id: 1 }) })", false),
+        ("optionalChild({ child: Some({ id: 1, value: None }) })", true),
+        ("optionalChild({ child: None })", true),
     ] {
-        let imports = ["required", "nullable", "optional", "optionalNullable", "nested", "rest", "readRequired", "readNullable", "readOptionalNullable"]
+        let imports = ["required", "nullable", "optional", "optionalNullable", "nested", "rest", "readRequired", "readNullable", "readOptionalNullable", "optionalChild"]
             .into_iter()
             .filter(|name| body.contains(&format!("{name}(")))
             .collect::<Vec<_>>()

@@ -17,7 +17,7 @@ use crate::walk::walk_item;
 
 use super::TsrsResult;
 use super::probe_gen::{type_decl_with_variants_to_ts, type_expr_to_ts, unambiguous_variants};
-use super::render::{render, render_type_args};
+use super::render::{render_type_args, render_variants as render};
 
 #[derive(Clone, Copy)]
 struct NamedBinding<'a> {
@@ -319,22 +319,15 @@ impl<'a> Plan<'a> {
                 continue;
             }
             let offset = self.source.len();
-            let bound = matches!(&arg.kind, ExprKind::Identifier(name) if scope.contains(&name.as_str()));
-            if bound {
-                self.source.push_str("             "); // $w + u32 + (
-            }
-            super::render::render_variants(
+            super::render::render_argument(
                 &mut self.source,
                 arg,
                 scope,
                 &mut self.nested,
                 &mut self.regions,
                 &self.unit_variants,
+                &mut self.bound_args,
             )?;
-            if bound {
-                self.source.push(' ');
-                self.bound_args.insert(arg.id, offset..self.source.len());
-            }
             self.regions.push((offset..self.source.len(), arg.span));
             self.source.push(',');
         }
@@ -471,6 +464,7 @@ impl<'a> Plan<'a> {
             self.source.truncate(start);
             self.regions.truncate(regions);
             self.nested.retain(|_, end| *end <= start);
+            self.bound_args.retain(|_, range| range.end <= start);
         }
         result
     }
@@ -519,6 +513,8 @@ impl<'a> Plan<'a> {
                     scope,
                     &mut self.nested,
                     &mut self.regions,
+                    &self.unit_variants,
+                    &mut self.bound_args,
                 )?;
                 render_type_args(&mut self.source, type_args);
                 args
@@ -932,6 +928,7 @@ impl<'a> Plan<'a> {
         source: &str,
     ) -> Option<String> {
         let mut adjusted = None;
+        let mut adapted = HashSet::new();
         for problem in problems.iter().filter(|p| matches!(p.code, 2379 | 2769)) {
             for call in &self.calls {
                 for (slot, arg) in call.args.iter().enumerate() {
@@ -944,7 +941,7 @@ impl<'a> Plan<'a> {
                     let keys: Vec<_> = fields.iter().filter(|f| f.optional).map(|f| {
                         serde_json::to_string(&f.name).expect("field names are strings")
                     }).collect();
-                    if keys.is_empty() { continue; }
+                    if keys.is_empty() || !adapted.insert(arg.id) { continue; }
                     let out = adjusted.get_or_insert_with(|| source.to_owned());
                     let prefix = format!("$w{}(", arg.id.0);
                     out.replace_range(range.start..range.start + prefix.len(), &prefix);
