@@ -928,3 +928,17 @@ On the same host, generate one `main.fl` with one `export let xN = N + 1` per li
 | 1,200 | 118.36 | 77.03 |
 
 The improvement grows with file size. This does not isolate lowering or establish linear scaling for the entire compiler.
+
+## 0.37 control and library experiment
+
+Linux x64, Core Ultra 9 285H, affinity 0–15, Rust 1.100.1, Bun 1.4.5, Node 26.15.1, mise 2026.12.20. The published 0.36.0-privfloe.2 x64 archive matched its checksum and the extracted executable matched the installed binary byte for byte.
+
+Run `node scripts/option-values.mjs /path/to/floe`. The generic `Array<Option<T>>` wrapper is rejected: unconstrained T can itself encode absence. For a fair runtime comparison both Floe versions specialize to nullable numbers. Strict consumers accept null and reject assigning numeric results to strings. These are exploratory medians over eight 1,048,576-element batches, not thresholds.
+
+| 0.36 implementation | Unused / one / eight exports, minified bytes | Median ms |
+|---|---:|---:|
+| Option.values template | 0 / 109 / 809 | 1.87 |
+| Floe Array.filterMap composition | 0 / 102 / 753 | 1.86 |
+| Shared generic TS helper | 0 / 115 / 374 | 1.98 |
+
+All three read an indexed getter once and respect a custom iterator. The composition still bootstraps through a compiler primitive and cannot express the general public signature. Sharing pays for repeated sites, but adds bytes for one. Keep the intrinsic unless actual use justifies sharing; the timing differences alone are inconclusive.
