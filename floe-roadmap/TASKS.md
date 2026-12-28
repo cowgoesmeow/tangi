@@ -46,7 +46,17 @@ Foundation: structural type aliases, nominal structs and enums, inherent impls, 
 - [x] 26. Mixed-language playground migration and tests
 - [x] 27. Rehearse migration on a disposable wavelength-floe copy
 - [x] 28. [Compare CLI, editor and generated code against 0.35](BASELINE.md#036-qualification)
-- [ ] 29. Independent task reviews, integrated review and local release qualification
+- [x] 29. Independent task reviews, integrated review and local release qualification
+
+## Candidate evidence
+
+[Draft #526](https://github.com/cowgoesmeow/privfloe/pull/526) targets dev. Independent reviewers checked the task ranges and integrated compiler. The final fixes prevent opaque constructor exports and local capture of forwarded method calls. Both passed strict TypeScript and Node regressions and independent re-review.
+
+- Compiler `0dfa512f`: `bun run verify` passed (681 Rust test executions plus editor, contract and application checks). All 725 LSP cases, 90 grammar cases and 79 foreign, npm and codegen corpus cases passed. Production Clippy passed; repository-wide formatting and test-target lint debt remain outside that gate.
+- The installed Neovim integration completed, navigated and ran tasks. VSIX 0.36.1 passed clean installation and same-profile upgrade with the archive pins in `b7610ffe`.
+- Disposable floe-test passed its Floe test and 18 integration tests. A disposable wavelength-floe copy passed install, upgrade, mixed use and rollback. The originals were not upgraded.
+- Archive and binary checksums, clean mise installs, strict declarations, Node/Bun consumers and rollback passed for Linux x64, Linux ARM64 (QEMU) and Windows x64 (Wine). Emulation does not qualify native hosts. Post-publication downloads remain a separate check.
+- The [upgrade guide](../site/src/content/docs/start.md#upgrade-from-035) and examples built locally. The site, CLI and extension await release approval.
 
 ## Decisions and acceptance
 
