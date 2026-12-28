@@ -75,6 +75,23 @@ for (const [method, path, status, body] of [
 
 This test checks status and body, including negative cases, not just whether the module loads. The [cookbook](/tutorials/cookbook/) covers async errors at a separate dependency boundary.
 
+## Preserve ordered asynchronous effects
+
+An account confirmation has a different boundary: lookup must finish before saving, and an absent account must not trigger a write. Save this as `src/confirm.fl`:
+
+```floe
+export async fn confirm(
+    lookup: () -> Promise<Option<number>>,
+    save: (number) -> Promise<Option<string>>,
+): Result<string, string> {
+    const id = lookup() |> Promise.await |> Option.toResult("missing account")?
+    save(id) |> Promise.await |> Option.toResult("expired")
+}
+```
+
+`?` propagates the first domain error before invoking `save`. A present account ID of `0` and a present empty receipt are valid; absence is `undefined`, not a truthiness test. Promise rejection remains rejection: this function does not disguise a database outage as “missing account”. Keep exception handling in the transport adapter if it needs to turn that rejection into HTTP 500. No async propagation syntax is needed beyond `Promise.await` and `?`.
+
+
 ## Serve it
 
 Create `server.ts` at the project root:
