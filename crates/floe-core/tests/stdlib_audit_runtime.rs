@@ -335,7 +335,7 @@ fn stdlib_filter_map_calls_are_isolated_between_script_files() {
 #[test]
 fn stdlib_filter_map_preserves_composed_nullable_types_and_null_checking_modes() {
     let source = r#"
-typealias Mapper = (number) -> Option<number>
+typealias Mapper = (number) -> Option<number | null>
 typealias Exclude = number
 export const shadowedUtility: Exclude = 7
 export const emptyLiteral = Array.filterMap([], (n) => Some(1))
@@ -412,6 +412,94 @@ waiting.then(result => {
     ] {
         run_many_with_options(&[source], driver, options);
     }
+}
+
+#[test]
+fn stdlib_options_preserve_null_and_only_omit_undefined() {
+    strict_run(
+        r#"
+typealias Value = number | null
+export fn mapped(x: Option<Value>) { Option.map(x, (v) => v) }
+export fn flatMapped(x: Option<Value>) { Option.flatMap(x, (v) => Some(v)) }
+export fn fallback(x: Option<Value>) { Option.unwrapOr(x, 9) }
+export fn lazyFallback(x: Option<Value>, f: () -> Value) { Option.unwrapOrElse(x, f) }
+export fn some(x: Option<Value>) { Option.isSome(x) }
+export fn none(x: Option<Value>) { Option.isNone(x) }
+export fn result(x: Option<Value>) { Option.toResult(x, "missing") }
+export fn lazyResult(x: Option<Value>, f: () -> string) { Option.toResultElse(x, f) }
+export fn filtered(x: Option<Value>) { Option.filter(x, (v) => true) }
+export fn rejected(x: Option<Value>) { Option.filter(x, (v) => false) }
+export fn alternative(x: Option<Value>) { Option.or(x, Some(9)) }
+export fn lazyAlternative(x: Option<Value>, f: () -> Option<Value>) { Option.orElse(x, f) }
+export fn mapOr(x: Option<Value>) { Option.mapOr(x, 9, (v) => v) }
+export fn guard(x: Option<Value>) { Option.guard(x, 9, (v) => v) }
+export fn zipped(x: Option<Value>, y: Option<Value>) { Option.zip(x, y) }
+export fn inspected(x: Option<Value>, f: (Value) -> ()) { Option.inspect(x, f) }
+export fn error(x: Option<Value>) { Option.toErr(x) }
+export fn all(xs: Array<Option<Value>>) { Option.all(xs) }
+export fn any(xs: Array<Option<Value>>) { Option.any(xs) }
+export fn values(xs: Array<Option<Value>>) { Option.values(xs) }
+export fn find(xs: Array<Option<Value>>) { Array.findMap(xs, (v) => v) }
+export fn collect(xs: Array<Option<Value>>) { Array.filterMap(xs, (v) => v) }
+export fn head(xs: Array<Value>) { Array.head(xs) }
+export fn at(xs: Array<Value>, i: number) { Array.at(xs, i) }
+export fn fromNullable(x: number | null): Option<number> { Option.fromNullable(x) }
+export fn toNullable(x: Option<number>): number | null { Option.toNullable(x) }
+export fn lookupMap(xs: Map<string, Value>, key: string) { Map.get(xs, key) }
+export fn lookupRecord(xs: Record<string, Value>, key: string) { Record.get(xs, key) }
+export const constructed = Some(null)
+"#,
+        r#"
+assert(constructed === null);
+for (const f of [mapped, flatMapped, filtered]) {
+    assert(f(null) === null);
+    assert(f(undefined) === undefined);
+    assert(f(0) === 0);
+}
+for (const f of [fallback, alternative, mapOr, guard]) {
+    assert(f(null) === null);
+    assert(f(undefined) === 9);
+}
+assert(some(null) && !none(null) && !some(undefined) && none(undefined));
+assert(rejected(null) === undefined);
+equal(result(null), { ok: true, value: null });
+equal(result(undefined), { ok: false, error: "missing" });
+equal(error(null), { ok: false, error: null });
+equal(error(undefined), { ok: true });
+let calls = 0;
+const fallbackFn = () => { calls++; return 9; };
+assert(lazyFallback(null, fallbackFn) === null && calls === 0);
+assert(lazyFallback(undefined, fallbackFn) === 9 && calls === 1);
+assert(lazyAlternative(null, fallbackFn) === null && calls === 1);
+assert(lazyAlternative(undefined, fallbackFn) === 9 && calls === 2);
+equal(lazyResult(null, () => { throw Error("unexpected fallback"); }), { ok: true, value: null });
+equal(lazyResult(undefined, () => "missing"), { ok: false, error: "missing" });
+let inspectedValue: unknown = 1;
+assert(inspected(null, v => { inspectedValue = v; }) === null && inspectedValue === null);
+inspected(undefined, () => { throw Error("unexpected inspect"); });
+equal(zipped(null, 0), [null, 0]);
+assert(zipped(null, undefined) === undefined);
+equal(all([null, 0]), [null, 0]);
+assert(all([null, undefined]) === undefined);
+equal(all([]), []);
+assert(any([undefined, null, 0]) === null);
+assert(any([]) === undefined);
+equal(values([undefined, null, 0]), [null, 0]);
+assert(find([undefined, null, 0]) === null);
+assert(find([]) === undefined);
+equal(collect([undefined, null, 0]), [null, 0]);
+assert(head([null]) === null && at([null], 0) === null);
+assert(head([]) === undefined && at([], 0) === undefined);
+assert(lookupMap(new Map([["present", null]]), "present") === null);
+assert(lookupMap(new Map([["present", null]]), "missing") === undefined);
+assert(lookupRecord({ present: null }, "present") === null);
+assert(lookupRecord({ present: null }, "missing") === undefined);
+assert(lookupRecord({}, "toString") === undefined);
+assert(fromNullable(null) === undefined && fromNullable(0) === 0);
+const nullable: number | null = toNullable(undefined);
+assert(nullable === null && toNullable(0) === 0);
+"#,
+    );
 }
 
 #[test]
