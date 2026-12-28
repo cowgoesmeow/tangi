@@ -34,6 +34,10 @@ bun run qualify:performance compare PREVIOUS CANDIDATE controls.json > qualifica
 
 Six alternating pairs cover the first and repeat builds of 1,000 files, a shared dependency watch edit, editor latency and peak RSS with many open documents and dependency churn, and eight generated workloads plus bundle size. Each workload uses the median candidate/control ratio. Its limit is the largest symmetric variation in the control pairs, capped at 1.20. Missing observations or an obsolete calibration fail the run. Schema 2 uses 15 rounds of 32,768 calls per generated workload.
 
+## 0.36 qualification
+
+Use the released 0.35.0-privfloe.1 Linux archive as the control. Keep its input in 0.35 syntax and verify equivalent results after migrating the candidate fixtures. Compare application edits separately from runtime measurements. Retain the calibration and raw paired observations.
+
 ## 0.35 qualification
 
 ### Generated JavaScript
