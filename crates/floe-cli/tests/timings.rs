@@ -116,3 +116,47 @@ fn cache_attribution_distinguishes_standalone_hits_from_configured_builds() {
     assert!((accounted - configured["total_ms"].as_f64().unwrap()).abs() < 0.000001);
 }
 
+fn output_snapshot(root: &std::path::Path, names: &[&str]) -> Vec<(Vec<u8>, std::time::SystemTime)> {
+    names.iter().map(|name| {
+        let path = root.join(name);
+        (std::fs::read(&path).unwrap(), std::fs::metadata(path).unwrap().modified().unwrap())
+    }).collect()
+}
+
+#[test]
+fn unchanged_builds_and_warm_checks_preserve_contents_and_modification_times() {
+    use std::fs;
+    for mode in ["ts", "js"] {
+        for configured in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            fs::create_dir(root.join("src")).unwrap();
+            fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
+            fs::write(root.join("src/main.fl"), "export fn value(): number { 1 }\n").unwrap();
+            if configured {
+                fs::write(root.join("floe.jsonc"), r#"{"runtime":"es"}"#).unwrap();
+            }
+            let build = || {
+                let output = Command::new(env!("CARGO_BIN_EXE_floe")).current_dir(root)
+                    .args(["build", "src", "--emit", mode, "--out-dir", "dist"]).output().unwrap();
+                assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            };
+            build();
+            let names: &[&str] = if mode == "js" {
+                &["main.js", "main.d.ts", "main.js.map", ".floe-manifest.json"]
+            } else {
+                &["src/main.ts", "src/main.d.fl.ts", ".floe-manifest.json"]
+            };
+            let before = output_snapshot(&root.join("dist"), names);
+            build();
+            assert_eq!(before, output_snapshot(&root.join("dist"), names), "{mode}, configured={configured}");
+            for _ in 0..2 {
+                let checked = Command::new(env!("CARGO_BIN_EXE_floe")).current_dir(root)
+                    .args(["check", "src"]).output().unwrap();
+                assert!(checked.status.success(), "{}", String::from_utf8_lossy(&checked.stderr));
+                assert_eq!(before, output_snapshot(&root.join("dist"), names));
+            }
+        }
+    }
+}
+
