@@ -261,23 +261,50 @@ impl TypeScriptGenerator<'_> {
             Input::Argument(i) => crate::lowering::stable_operand(&ctx.resolution, value(&args[i])),
             _ => false,
         };
+        let inert = |input: Input| {
+            stable(input)
+                || match input {
+                    Input::Pipe => pipe,
+                    Input::Argument(i) => Some(value(&args[i])),
+                    _ => None,
+                }
+                .is_some_and(|expr| matches!(expr.kind, ExprKind::Arrow { .. }))
+        };
         let dispatch = intrinsic.map(|_| &ctx.resolution.dispatch[&callee.id]);
-        // Coalescing evaluates the option once. Skip the eager fallback read
-        // only when it cannot call, throw, allocate, or observe a mutation.
+        let lazy_fallback = dispatch.is_some_and(|d| {
+            d.receiver == "Option" && matches!(d.method.as_str(), "unwrapOrElse" | "orElse")
+        });
+        // A callback literal may be created in the absent branch, but callback
+        // factories must still run eagerly, even when the option is present.
         let coalesce = !partial
-            && dispatch.is_some_and(|d| d.receiver == "Option" && d.method == "unwrapOr")
-            && plan.slots.get(1).copied().is_some_and(stable)
+            && dispatch.is_some_and(|d| {
+                d.receiver == "Option"
+                    && matches!(d.method.as_str(), "unwrapOr" | "unwrapOrElse" | "or" | "orElse")
+            })
+            && plan.slots.get(1).copied().is_some_and(|input| {
+                if lazy_fallback { inert(input) } else { stable(input) }
+            })
             && plan.slots.first().is_some_and(|input| match input {
                 Input::Pipe => pipe.is_some_and(|expr| self.coalescible_operand(expr)),
                 Input::Argument(i) => self.coalescible_operand(value(&args[*i])),
                 _ => false,
             });
         if coalesce {
-            template = Some("(($0) ?? ($1))");
+            template = Some(if lazy_fallback {
+                "(($0) ?? ($1)())"
+            } else {
+                "(($0) ?? ($1))"
+            });
         }
+        // Bool.guard reads its condition exactly once before branching. Only
+        // inert defaults/callbacks can move into the branch; eager factories
+        // and mutable reads retain the invocation's ordered captures.
+        let boolean_guard = !partial
+            && dispatch.is_some_and(|d| d.receiver == "Bool" && d.method == "guard")
+            && plan.slots.iter().skip(1).copied().all(inert);
         let bindings = if !partial
             && !plan.bindings.is_empty()
-            && (coalesce
+            && (coalesce || boolean_guard
                 || ((pipe.is_none()
                     || (plan.slots.first() == Some(&Input::Pipe)
                         && !plan.slots[1..].contains(&Input::Pipe)))
