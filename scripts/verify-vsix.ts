@@ -48,12 +48,32 @@ try {
     const compiler = published("floe", "44472d4d4871a705e088deedaa965d5e24645ba7beffc48500801073461dcba1", process.env.PREVIOUS_FLOE ?? join(work, "floe"));
     const control = { profile: "upgrade", file, version, compiler };
     stages.push(control, { ...stages[0], profile: "upgrade" }, control);
+    for (const key of Object.keys(process.env)) if (key.startsWith("MISE_")) delete process.env[key];
+    for (const name of ["DATA", "CACHE", "CONFIG", "STATE"]) process.env["MISE_" + name + "_DIR"] = join(work, name);
+    process.env.FLOE_PIN_LOG = join(work, "pinned.log");
+    writeFileSync(process.env.FLOE_PIN_LOG, "");
+    for (const stage of [control, stages[0]]) {
+      const dir = join(work, stage.version);
+      mkdirSync(join(dir, "bin"), { recursive: true });
+      writeFileSync(join(dir, "bin/floe"), `#!/bin/sh
+printf '%s %s %s\\n' '${stage.version}' "$1" "$PWD" >> "$FLOE_PIN_LOG"
+exec "${stage.compiler}" "$@"
+`, { mode: 0o755 });
+      execFileSync("mise", ["link", "github:cowgoesmeow/floe-releases@" + stage.version, dir], {cwd: work});
+    }
   }
   const bin = join(work, "bin");
   mkdirSync(bin);
   const started = join(work, "started");
   writeFileSync(join(bin, "floe"), `#!/bin/sh
 if [ "$1" = lsp ]; then "$FLOE_TEST_CLI" --version >> "$FLOE_TEST_STARTED"; fi
+if [ "$1" = check ] && [ -f .hold ]; then
+  "$FLOE_TEST_CLI" "$@"
+  status=$?
+  touch .finished
+  for n in $(seq 1 200); do [ -f .hold ] || exit "$status"; sleep 0.05; done
+  exit 70
+fi
 exec "$FLOE_TEST_CLI" "$@"
 `, { mode: 0o755 });
   for (const stage of stages) {
@@ -63,11 +83,17 @@ exec "$FLOE_TEST_CLI" "$@"
     rmSync(started, { force: true });
     writeFileSync(join(work, profile, "profile/User/settings.json"), JSON.stringify({ "extensions.autoUpdate": false, "extensions.autoCheckUpdates": false, "update.mode": "none", "telemetry.telemetryLevel": "off", "security.workspace.trust.enabled": false }));
     run(["--install-extension", file, "--force"]);
+    rmSync(join(work, "project"), { recursive: true, force: true });
+    mkdirSync(join(work, "project"));
     writeFileSync(join(work, "project/main.fl"), 'fn greeting( name:string):string{ name }\nconst broken: number = "wrong"\ngre\n');
     const result = join(work, "result.json");
     rmSync(result, { force: true });
-    const output = run([join(work, "project"), "--wait", "--verbose", "--extensionDevelopmentPath", join(work, "driver"), "--extensionTestsPath", join(work, "driver/smoke.cjs")], { ...process.env, PATH: `${bin}:${process.env.PATH}`, FLOE_TEST_CLI: compiler, FLOE_TEST_STARTED: started, FLOE_SMOKE_MODULES: resolve(code, "../../resources/app/node_modules"), FLOE_SMOKE_PROJECT: join(work, "project"), FLOE_SMOKE_RESULT: result, FLOE_SMOKE_VERSION: editorVersion(version) });
-    if (!existsSync(result)) console.error(output);
+    const output = run([join(work, "project"), "--wait", "--verbose", "--extensionDevelopmentPath", join(work, "driver"), "--extensionTestsPath", join(work, "driver/smoke.cjs")], { ...process.env, PATH: `${bin}:${process.env.PATH}`, FLOE_TEST_CLI: compiler, FLOE_SMOKE_CANDIDATE: version === release && stages.length > 1 ? JSON.stringify([stages[1].version, release]) : "", FLOE_TEST_STARTED: started, FLOE_SMOKE_MODULES: resolve(code, "../../resources/app/node_modules"), FLOE_SMOKE_PROJECT: join(work, "project"), FLOE_SMOKE_RESULT: result, FLOE_SMOKE_VERSION: editorVersion(version) });
+    if (!existsSync(result)) {
+      console.error(output);
+      if (process.env.FLOE_PIN_LOG) console.error(readFileSync(process.env.FLOE_PIN_LOG, 'utf8'));
+      console.error("Failed editor stage:", profile, version);
+    }
     assert(existsSync(result), "Editor smoke did not complete");
     if (!process.env.FLOE_SMOKE_TASKS_ONLY) assert.deepEqual([...new Set(readFileSync(started, "utf8").trim().split("\n"))], ["floe " + version]);
     console.log(readFileSync(result, "utf8"));
