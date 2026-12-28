@@ -83,10 +83,7 @@ impl<'src> CstParser<'src> {
             self.parse_record_fields();
         }
         // String literal type (e.g. ComponentProps<"div">)
-        else if self.at(&TokenKind::String(String::new())) {
-            self.bump();
-        }
-        else if self.at(&TokenKind::Null) {
+        else if self.at(&TokenKind::String(String::new())) || self.at(&TokenKind::Null) {
             self.bump();
         }
         // typeof <ident> or typeof Module.value

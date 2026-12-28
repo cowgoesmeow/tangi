@@ -1338,9 +1338,8 @@ impl TypeScriptGenerator<'_> {
         let outer_context =
             std::mem::replace(&mut self.capture_context, CaptureContext::ControlFlow);
         let tail = plan.steps.last().filter(|step| {
-            let name = match step {
-                Step::If { name, .. } | Step::Match { name, .. } | Step::Scope { name, .. } => name,
-                _ => return false,
+            let (Step::If { name, .. } | Step::Match { name, .. } | Step::Scope { name, .. }) = step else {
+                return false;
             };
             plan.value.id == crate::parser::ast::ExprId::SYNTHETIC
                 && matches!(&plan.value.kind, ExprKind::Identifier(value) if value == name)

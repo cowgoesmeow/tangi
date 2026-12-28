@@ -49,13 +49,12 @@ impl<'a> TypeScriptGenerator<'a> {
         // in a module-level declaration.
         // A shared declaration costs more than a short primitive check.
         if repeated && (active || checks.len() >= 256 || self.reserved_capture_names.contains("__v")) {
-            let name = match self.validation_helpers.get(&checks) {
-                Some(name) => name.clone(),
-                None => {
-                    let name = self.fresh_capture_name();
-                    self.validation_helpers.insert(checks, name.clone());
-                    name
-                }
+            let name = if let Some(name) = self.validation_helpers.get(&checks) {
+                name.clone()
+            } else {
+                let name = self.fresh_capture_name();
+                self.validation_helpers.insert(checks, name.clone());
+                name
             };
             return pretty::concat([
                 pretty::str(format!("{}{name}<{type_str}>(", if tail { "return " } else { "" })),
@@ -108,16 +107,10 @@ impl<'a> TypeScriptGenerator<'a> {
                 if !members.is_empty()
                     && members.iter().all(|m| matches!(m, Type::StringLiteral(_))) =>
             {
-                let values: Vec<_> = members
-                    .iter()
-                    .filter_map(|m| {
-                        if let Type::StringLiteral(value) = m {
-                            Some(value.clone())
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
+                let values: Vec<_> = members.iter().filter_map(|m| match m {
+                    Type::StringLiteral(value) => Some(value.clone()),
+                    _ => None,
+                }).collect();
                 Self::emit_literal_check(out, accessor, &values);
             }
             Type::Array(inner) => {

@@ -461,8 +461,7 @@ impl<'a> TypeScriptGenerator<'a> {
                     self.append_array_element_conditions(
                         elements,
                         &subj_str,
-                        subject.span,
-                        &subject.ty,
+                        subject,
                         bindings,
                         &mut docs,
                         captures,
@@ -545,8 +544,7 @@ impl<'a> TypeScriptGenerator<'a> {
         &mut self,
         elements: &[Pattern],
         subj_str: &str,
-        span: Span,
-        subject_ty: &Type,
+        subject: &TypedExpr,
         bindings: &mut Vec<(String, String)>,
         docs: &mut Vec<Document>,
         captures: &mut Vec<String>,
@@ -557,8 +555,8 @@ impl<'a> TypeScriptGenerator<'a> {
             }
             docs.push(pretty::str(" && "));
             let mut elem_expr =
-                TypedExpr::synthetic_typed(ExprKind::Identifier(format!("{subj_str}[{i}]")), span);
-            elem_expr.ty = project_pattern_type(self.ctx, subject_ty, None, None, i).into();
+                TypedExpr::synthetic_typed(ExprKind::Identifier(format!("{subj_str}[{i}]")), subject.span);
+            elem_expr.ty = project_pattern_type(self.ctx, &subject.ty, None, None, i).into();
             docs.push(self.emit_pattern_condition(&elem_expr, pat, bindings, captures));
         }
     }

@@ -266,8 +266,7 @@ impl<'a> TypeScriptGenerator<'a> {
             } => self.emit_mock(type_arg, overrides, &mut 0),
 
             ExprKind::Value(inner) => self.emit_expr(inner),
-            ExprKind::Clear => pretty::str("null"),
-            ExprKind::Null => pretty::str("null"),
+            ExprKind::Clear | ExprKind::Null => pretty::str("null"),
             ExprKind::Unchanged | ExprKind::Unit => pretty::str("undefined"),
             ExprKind::Todo => pretty::str(THROW_NOT_IMPLEMENTED),
             ExprKind::Unreachable => pretty::str(THROW_UNREACHABLE),

@@ -135,13 +135,8 @@ fn stable(hir: &Resolution, expr: &TypedExpr) -> bool {
 }
 
 impl Invocation {
-    pub fn lower(hir: &Resolution, stage: &TypedExpr, pipe: Option<&TypedExpr>) -> Self {
-        let (callee, args): (_, &[TypedArg]) = match &stage.kind {
-            ExprKind::Call { callee, args, .. } => (callee.as_ref(), args),
-            _ => (stage, &[]),
-        };
-        let call = hir.calls.get(&stage.id);
-        let target = if let Some(dispatch) = hir.dispatch.get(&callee.id) {
+    fn target(hir: &Resolution, stage: &TypedExpr, callee: &TypedExpr) -> Target {
+        if let Some(dispatch) = hir.dispatch.get(&callee.id) {
             if dispatch.stdlib {
                 Target::Intrinsic
             } else if dispatch.trait_name.is_some() {
@@ -153,12 +148,21 @@ impl Invocation {
         {
             Target::Parse
         } else {
-            match call.map(|call| call.boundary) {
+            match hir.calls.get(&stage.id).map(|call| call.boundary) {
                 Some(Boundary::Catch) => Target::Guarded { promise: false },
                 Some(Boundary::CatchPromise) => Target::Guarded { promise: true },
                 _ => Target::Direct,
             }
+        }
+    }
+
+    pub fn lower(hir: &Resolution, stage: &TypedExpr, pipe: Option<&TypedExpr>) -> Self {
+        let (callee, args): (_, &[TypedArg]) = match &stage.kind {
+            ExprKind::Call { callee, args, .. } => (callee.as_ref(), args),
+            _ => (stage, &[]),
         };
+        let call = hir.calls.get(&stage.id);
+        let target = Self::target(hir, stage, callee);
         let source = |i: usize| {
             if matches!(value(&args[i]).kind, ExprKind::Placeholder) {
                 if pipe.is_some() {
