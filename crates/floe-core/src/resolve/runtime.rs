@@ -48,13 +48,16 @@ pub(crate) fn enum_variants<'a>(
     use crate::parser::ast::TypeDef;
     let lookup = |name: &str| resolved.type_decls.iter().find(|ty| ty.name == name);
     let mut decl = lookup(name)?;
+    if decl.opaque {
+        return None;
+    }
     if let TypeDef::Alias(alias) = &decl.def
         && crate::record_resolution::is_scoped_alias(&decl.def)
     {
         decl = lookup(&alias.base_name()?)?;
     }
     match &decl.def {
-        TypeDef::Union(variants) => Some(variants),
+        TypeDef::Union(variants) if !decl.opaque => Some(variants),
         _ => None,
     }
 }

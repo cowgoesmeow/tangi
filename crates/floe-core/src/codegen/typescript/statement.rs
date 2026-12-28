@@ -56,6 +56,7 @@ impl<'a> TypeScriptGenerator<'a> {
     // ── Import ───────────────────────────────────────────────────
 
     fn emit_import(&mut self, decl: &ImportDecl) -> Document {
+        let mut helpers = Vec::new();
         if let Some(module) = self.ctx.resolved_imports.get(&decl.source) {
             let bare = decl.specifiers.is_empty()
                 && decl.for_specifiers.is_empty()
@@ -67,21 +68,22 @@ impl<'a> TypeScriptGenerator<'a> {
                 if block.trait_name.is_some() || !module.method_namespaces.contains(receiver) {
                     continue;
                 }
-                let local = decl
-                    .specifiers
-                    .iter()
-                    .find(|spec| spec.name == receiver)
-                    .map(|spec| spec.alias.as_deref().unwrap_or(&spec.name).to_owned())
-                    .or_else(|| {
-                        decl.for_specifiers
-                            .iter()
-                            .any(|spec| spec.type_name == receiver)
-                            .then(|| receiver.to_owned())
-                    })
-                    .or_else(|| bare.then(|| format!("__{receiver}")));
-                let Some(local) = local else {
+                if !bare
+                    && !decl.specifiers.iter().any(|spec| spec.name == receiver)
+                    && !decl
+                        .for_specifiers
+                        .iter()
+                        .any(|spec| spec.type_name == receiver)
+                {
                     continue;
-                };
+                }
+                // A parameter may have the same spelling as the imported type.
+                // Like default thunks, generated dispatch uses a non-Floe binding.
+                let local = format!("__floe_methods${receiver}");
+                let alias = format!("{receiver} as {local}");
+                if !helpers.contains(&alias) {
+                    helpers.push(alias);
+                }
                 for function in &block.functions {
                     self.import_aliases.insert(
                         for_block_fn_name(&block.type_name, &function.name),
@@ -94,31 +96,27 @@ impl<'a> TypeScriptGenerator<'a> {
         let Some(module) = self.ctx.resolved_imports.get(&decl.source) else {
             return source;
         };
-        let helpers: Vec<_> = decl
-            .specifiers
-            .iter()
-            .filter_map(|spec| {
-                let local = spec.alias.as_ref().unwrap_or(&spec.name);
-                let helper = crate::desugar::defaults_name(local);
-                let used = self.ctx.value_used_names.contains(&helper);
-                let binding = module.record_bindings.get(&spec.name).or_else(|| {
-                    module
-                        .type_decls
-                        .iter()
-                        .rev()
-                        .find(|decl| decl.exported && decl.name == spec.name)
-                })?;
-                if !used || !crate::desugar::has_runtime_defaults(binding, module) {
-                    return None;
-                }
-                let exported = crate::desugar::defaults_name(&spec.name);
-                Some(if exported == helper {
-                    helper
-                } else {
-                    format!("{exported} as {helper}")
-                })
+        helpers.extend(decl.specifiers.iter().filter_map(|spec| {
+            let local = spec.alias.as_ref().unwrap_or(&spec.name);
+            let helper = crate::desugar::defaults_name(local);
+            let used = self.ctx.value_used_names.contains(&helper);
+            let binding = module.record_bindings.get(&spec.name).or_else(|| {
+                module
+                    .type_decls
+                    .iter()
+                    .rev()
+                    .find(|decl| decl.exported && decl.name == spec.name)
+            })?;
+            if !used || !crate::desugar::has_runtime_defaults(binding, module) {
+                return None;
+            }
+            let exported = crate::desugar::defaults_name(&spec.name);
+            Some(if exported == helper {
+                helper
+            } else {
+                format!("{exported} as {helper}")
             })
-            .collect();
+        }));
         if helpers.is_empty() {
             return source;
         }
@@ -1181,7 +1179,7 @@ impl<'a> TypeScriptGenerator<'a> {
         docs.push(pretty::str(";"));
         let ctx = self.ctx;
         if decl.exported
-            && matches!(decl.def, TypeDef::Record(_))
+            && (matches!(decl.def, TypeDef::Record(_)) || decl.opaque)
             && let Some(methods) = ctx.public_methods.get(&decl.name)
         {
             docs.push(pretty::str(format!("\nexport const {}: {{", decl.name)));
@@ -1197,6 +1195,7 @@ impl<'a> TypeScriptGenerator<'a> {
             docs.push(pretty::str(" };"));
         }
         if decl.exported
+            && !decl.opaque
             && let TypeDef::Union(variants) = &decl.def
         {
             docs.push(pretty::str(format!("\nexport const {} = {{", decl.name)));

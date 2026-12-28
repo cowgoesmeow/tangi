@@ -819,7 +819,8 @@ fn floe_barrel_consumers_keep_public_inherent_methods() {
     fs::write(root.join("package.json"), r#"{"type":"commonjs"}"#).unwrap();
     fs::write(
         root.join("owner.fl"),
-        r#"export struct User { name: string }
+        r#"export opaque enum Secret<T> { SecretValue(T), NoSecret }
+export struct User { name: string }
 impl User {
     export fn label(self): string { self.name }
     fn implementation(self): string { self.name }
@@ -827,8 +828,16 @@ impl User {
 "#,
     )
     .unwrap();
-    fs::write(root.join("barrel.fl"), r#"export { User } from "./owner""#).unwrap();
-    fs::write(root.join("index.fl"), r#"export { User } from "./barrel""#).unwrap();
+    fs::write(
+        root.join("barrel.fl"),
+        r#"export { User, Secret } from "./owner""#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("index.fl"),
+        r#"export { User, Secret } from "./barrel""#,
+    )
+    .unwrap();
     fs::write(
         root.join("main.fl"),
         r#"import { User } from "./index"
@@ -837,6 +846,7 @@ export fn label(): string {
     user.label()
 }
 export fn qualified(): string { User.label(User { name: "Grace" }) }
+export fn shadow(User: string, user: User): string { user.label() }
 "#,
     )
     .unwrap();
@@ -845,9 +855,15 @@ export fn qualified(): string { User.label(User { name: "Grace" }) }
     }
     let stdout = run_checked(
         root,
-        "import { label, qualified } from './main';\n\
-         import * as barrel from './index';\n\
-         console.log(JSON.stringify([label(), qualified(), Object.keys(barrel.User)]));\n",
+        r#"import { label, qualified, shadow } from './main';
+         import * as barrel from './index';
+         import * as owner from './owner';
+         if ('Secret' in barrel || 'Secret' in owner) throw Error('opaque constructor leaked');
+         if (false) {
+           // @ts-expect-error opaque enums expose no factory
+           barrel.Secret.SecretValue('forged');
+         }
+         console.log(JSON.stringify([label(), qualified(), shadow('local', {name:'Lin'}), Object.keys(barrel.User)]));"#,
     );
-    assert_eq!(stdout.trim(), r#"["Ada","Grace",["label"]]"#);
+    assert_eq!(stdout.trim(), r#"["Ada","Grace","Lin",["label"]]"#);
 }
