@@ -2,6 +2,7 @@
 //! keyed by the original expression (the stage for pipes); operands index the
 //! source tree, so their spans and types survive permutation and capture.
 
+pub(crate) mod capture_names;
 pub(crate) mod matches;
 pub(crate) mod returns;
 
@@ -97,7 +98,10 @@ pub(crate) fn stable_operand(hir: &Resolution, expr: &TypedExpr) -> bool {
                 declaration.module == crate::hir::Module::Local
                     && declaration
                         .span
-                        .is_some_and(|span| !hir.imports.contains_key(&span))
+                        .is_some_and(|span| {
+                            !hir.imports.contains_key(&span)
+                                && !hir.mutable_bindings.contains(&span)
+                        })
             }),
         _ => false,
     }
@@ -109,18 +113,12 @@ fn stable(hir: &Resolution, expr: &TypedExpr) -> bool {
         expr.kind,
         ExprKind::Arrow { .. } | ExprKind::DotShorthand { .. } | ExprKind::Unit
     ) || match &expr.kind {
-        ExprKind::Identifier(_) => hir.references.get(&expr.id).is_none_or(|id| {
-            let decl = hir.declaration(*id);
-            match decl.module {
-                crate::hir::Module::Source(_) | crate::hir::Module::Prelude => true,
-                crate::hir::Module::Local => decl.span.is_none_or(|span| {
-                    hir.imports
-                        .get(&span)
-                        .is_none_or(|boundary| *boundary == Boundary::Native)
-                }),
-                crate::hir::Module::External(_) => false,
-            }
-        }),
+        ExprKind::Identifier(_) => {
+            stable_operand(hir, expr)
+                || hir.references.get(&expr.id).is_some_and(|id| {
+                    hir.declaration(*id).module == crate::hir::Module::Prelude
+                })
+        }
         _ => literal(expr),
     }
 }
@@ -190,7 +188,18 @@ impl Invocation {
             .is_sorted();
         let mut bindings = Vec::new();
         if let Some(left) = pipe {
-            let moved = slots.first() != Some(&Input::Pipe) || slots[1..].contains(&Input::Pipe);
+            // Moving a pipe past immutable leading reads does not change
+            // evaluation. Getters, live imports and mutable reads still require
+            // the pipe to run before evaluating the invocation.
+            let pipe_index = slots.iter().position(|slot| *slot == Input::Pipe);
+            let moved = pipe_index.is_none_or(|index| {
+                slots[index + 1..].contains(&Input::Pipe)
+                    || slots[..index].iter().any(|slot| match slot {
+                        Input::Argument(i) => !stable_operand(hir, value(&args[*i])),
+                        Input::Default => false,
+                        _ => true,
+                    })
+            });
             let dynamic =
                 matches!(target, Target::Direct | Target::Guarded { .. }) && !stable(hir, callee);
             if (dynamic || moved || reordered || target == Target::Intrinsic) && !stable(hir, left)
@@ -207,14 +216,19 @@ impl Invocation {
                 .iter()
                 .any(|arg| crate::checker::body_has_promise_await(value(arg)));
         if matches!(target, Target::Direct | Target::Guarded { .. })
-            && (partial || capture_call || (reordered && !stable(hir, callee)))
+            && ((partial && !stable_operand(hir, callee))
+                || capture_call
+                || (reordered && !stable(hir, callee)))
         {
             bindings.push(Input::Callee);
         }
         for (i, arg) in args.iter().enumerate() {
             let expr = value(arg);
             if !matches!(expr.kind, ExprKind::Placeholder)
-                && ((partial && !literal(expr))
+                && ((partial
+                    && !(matches!(target, Target::Direct | Target::Static)
+                        && stable_operand(hir, expr))
+                    && !literal(expr))
                     || ((reordered || capture_call || target == Target::Intrinsic)
                         && !stable(hir, expr)))
             {

@@ -8,7 +8,7 @@ use crate::parser::ast::{
 // Reserve the compiler's identifier namespace across the entire file, including
 // nested scopes. A capture can be hoisted above a local declaration or parameter.
 // Ordinary user names cannot collide with captures, so do not allocate for them.
-pub(super) fn reserved_names(program: &TypedProgram) -> HashSet<String> {
+pub(crate) fn reserved_names(program: &TypedProgram) -> HashSet<String> {
     let mut names = HashSet::new();
     for item in &program.items {
         item_bindings(item, &mut names);

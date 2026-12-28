@@ -539,7 +539,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 diagnostics: std::mem::take(&mut self.diagnostics),
             };
         }
-        self.reserved_capture_names = super::capture_names::reserved_names(program);
+        self.reserved_capture_names = crate::lowering::capture_names::reserved_names(program);
         // Emit TypeScript interfaces for all traits used as generic bounds
         let interface_doc = self.emit_trait_interfaces();
         let has_interfaces = !matches!(&interface_doc, Document::Vec(v) if v.is_empty());

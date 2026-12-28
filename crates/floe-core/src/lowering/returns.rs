@@ -8,6 +8,8 @@ use crate::parser::ast::{
 #[derive(Debug)]
 pub struct Returns {
     resolution: std::sync::Arc<crate::hir::Resolution>,
+    reserved_names: std::collections::HashSet<String>,
+    next: std::cell::Cell<usize>,
 }
 
 #[derive(Debug)]
@@ -67,6 +69,8 @@ impl Returns {
     pub fn new(program: &TypedProgram) -> Self {
         Self {
             resolution: program.resolution.clone(),
+            reserved_names: crate::lowering::capture_names::reserved_names(program),
+            next: std::cell::Cell::new(0),
         }
     }
 
@@ -75,7 +79,8 @@ impl Returns {
             return None;
         }
         let mut builder = Builder {
-            next: 0,
+            next: &self.next,
+            reserved_names: &self.reserved_names,
             resolution: &self.resolution,
         };
         Some(match &expr.kind {
@@ -86,15 +91,27 @@ impl Returns {
 }
 
 struct Builder<'a> {
-    next: usize,
+    next: &'a std::cell::Cell<usize>,
+    reserved_names: &'a std::collections::HashSet<String>,
     resolution: &'a crate::hir::Resolution,
 }
 
 impl Builder<'_> {
     fn name(&mut self) -> String {
-        let name = format!("$return{}", self.next);
-        self.next += 1;
-        name
+        loop {
+            let next = self.next.get();
+            self.next.set(next + 1);
+            let name = format!("$return{next}");
+            // Derived result bindings and control-flow labels share this
+            // namespace. Reserve them together before choosing the base.
+            if !self.reserved_names.contains(&name)
+                && !self.reserved_names.contains(&format!("{name}$result"))
+                && !self.reserved_names.contains(&format!("{name}$if"))
+                && !self.reserved_names.contains(&format!("{name}$match"))
+            {
+                return name;
+            }
+        }
     }
 
     fn reference(expr: &TypedExpr, name: String) -> TypedExpr {
