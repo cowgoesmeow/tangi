@@ -73,6 +73,9 @@ fn floe(root: &Path, source: &str, accepted: bool) {
         fs::write(root.join("main.d.fl.ts"), declarations).unwrap();
         fs::write(root.join("main.ts"), output.code).unwrap();
     } else {
+        let body = source.rfind("export fn ").unwrap();
+        let start = body + source[body..].find('{').unwrap() + 1;
+        let end = source.rfind('}').unwrap();
         assert!(
             output.diagnostics.iter().any(|d| {
                 d.severity == Severity::Error
@@ -81,8 +84,8 @@ fn floe(root: &Path, source: &str, accepted: bool) {
                         Some("TS2345" | "TS2741" | "E001" | "E008")
                     )
                     && d.span.start < d.span.end
-                    && d.span.start as usize >= source.find("fn ").unwrap()
-                    && (d.span.end as usize) <= source.len()
+                    && (d.span.start as usize) < end
+                    && (d.span.end as usize) > start
             }),
             "{:?}",
             output.diagnostics
@@ -304,22 +307,27 @@ import { success, failure, zero } from './main';
 if (success() !== 'ok' || failure() !== 'failed' || zero() !== 'zero') throw Error('native pattern payloads');
 "#,
     );
+    typescript(
+        root.path(),
+        r#"
+import { read } from './main.d.fl';
+const ok: string = read({ __tag: 'Ready', value: 'yes' });
+const failed: string = read({ __tag: 'Failed', value: 3 });
+// @ts-expect-error A Ready payload must be text.
+read({ __tag: 'Ready', value: 3 });
+// @ts-expect-error A Failed payload must be numeric.
+read({ __tag: 'Failed', value: 'wrong' });
+"#,
+        true,
+    );
     // Both constructors retain the payload relationship in Floe and in the
     // emitted strict TypeScript contract, rather than merely retaining a tag.
-    for (fl, ts) in [
-        ("Ready(3)", "{ __tag: 'Ready', value: 3 }"),
-        ("Failed(\"wrong\")", "{ __tag: 'Failed', value: 'wrong' }"),
-    ] {
+    for fl in ["Ready(3)", "Failed(\"wrong\")"] {
         floe(
             root.path(),
             &format!(
                 "type Reply = Ready(string) | Failed(number)\nfn read(value: Reply): string {{ match value {{ Ready(text) -> text, Failed(code) -> \"failed\" }} }}\nexport fn bad() {{ read({fl}) }}"
             ),
-            false,
-        );
-        typescript(
-            root.path(),
-            &format!("import {{ read }} from './main';\nread({ts});"),
             false,
         );
     }
