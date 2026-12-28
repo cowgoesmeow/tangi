@@ -1,0 +1,192 @@
+#![cfg(feature = "native")]
+
+use floe_core::build::PackageCompiler;
+use std::{fs, path::Path, process::Command};
+
+const FOREIGN: &str = r#"
+export function optional(): { label?: string } { return {}; }
+export function values(): readonly number[] { return [0, 4]; }
+export function pair(): readonly [string, number] { return ['zero', 0]; }
+export function mutableValues(): number[] { return Array.from(values()); }
+export function mutablePair(): [string, number] {
+  const [label, count] = pair();
+  return [label, count];
+}
+export function sum(values: readonly number[]): number { return values.reduce((a, b) => a + b, 0); }
+export function first(values: readonly [string, number]): string { return values[0]; }
+export const dictionary: { [key: string]: number } = { zero: 0 };
+export const mixed: { [key: string]: number; named: number } = { named: 1 };
+export const readonlyDictionary: { readonly [key: string]: number } = { zero: 0 };
+export const numeric: { [key: number]: number } = { 0: 0 };
+// A typed adapter, not a cast: copy only own keys and preserve missing lookups.
+export function dictionaryAdapter(): Record<string, number> {
+  const result: Record<string, number> = {};
+  for (const key of Object.keys(dictionary)) {
+    const value = dictionary[key];
+    if (value !== undefined) result[key] = value;
+  }
+  return result;
+}
+"#;
+
+fn compile(root: &Path, source: &str) -> floe_core::build::CompiledFile {
+    let path = root.join("main.fl");
+    fs::write(&path, source).unwrap();
+    PackageCompiler::new(root.to_owned())
+        .in_revision()
+        .compile_file(&path, source.into())
+}
+
+fn strict_and_runtime(root: &Path, consumer: &str) {
+    fs::write(root.join("consumer.ts"), consumer).unwrap();
+    let tsc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules/typescript/bin/tsc");
+    let output = Command::new("bun")
+        .arg(tsc)
+        .args([
+            "--strict",
+            "--exactOptionalPropertyTypes",
+            "--noUncheckedIndexedAccess",
+            "--noEmit",
+            "--skipLibCheck",
+            "--target",
+            "ES2022",
+            "--module",
+            "ESNext",
+            "--moduleResolution",
+            "bundler",
+            "--allowImportingTsExtensions",
+        ])
+        .arg(root.join("consumer.ts"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let output = Command::new("bun")
+        .arg(root.join("consumer.ts"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn optional_and_readonly_shapes_preserve_strict_consumer_contracts() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("foreign.ts"), FOREIGN).unwrap();
+    let compiled = compile(
+        root,
+        r#"
+import trusted { optional, values, pair, sum, first, dictionaryAdapter, mutableValues, mutablePair } from "./foreign"
+export fn label() { optional().label }
+export fn numbers() { values() }
+export fn tuple() { pair() }
+export fn copiedNumbers(): Array<number> { mutableValues() }
+export fn copiedTuple() { mutablePair() }
+export fn total(): number { sum([0, 4]) }
+export fn name(): string { first(("zero", 0)) }
+export fn lookup(key: string) { Record.get(dictionaryAdapter(), key) }
+"#,
+    );
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+    fs::write(root.join("main.ts"), compiled.code).unwrap();
+    strict_and_runtime(
+        root,
+        r#"
+import { label, numbers, tuple, total, name, lookup, copiedNumbers, copiedTuple } from './main.ts';
+import { optional, dictionary, sum, first } from './foreign.ts';
+const missing: string | null | undefined = label();
+const array: readonly number[] = numbers();
+const pair: readonly [string, number] = tuple();
+if (missing !== undefined || array[0] !== 0 || pair[0] !== 'zero' || pair[1] !== 0 || total() !== 4 || name() !== 'zero') throw Error('direct shapes changed');
+if (lookup('zero') !== 0 || lookup('missing') !== undefined || lookup('toString') !== undefined) throw Error('adapter missing or own-key semantics');
+const copied = copiedNumbers();
+copied.push(9);
+const copiedPair = copiedTuple();
+copiedPair[1] = 9;
+if (copied[2] !== 9 || copiedPair[1] !== 9 || numbers()[1] !== 4 || tuple()[1] !== 0) throw Error('copy adapter changed source');
+if (false) {
+  // @ts-expect-error Missing optional properties cannot be assumed present.
+  const required: string = label();
+  // @ts-expect-error Optional TS reads carry undefined too.
+  const foreignRequired: string = optional().label;
+  // @ts-expect-error Unchecked array access carries undefined.
+  const item: number = array[20];
+  // @ts-expect-error Unchecked dictionary access carries undefined.
+  const entry: number = dictionary['missing'];
+  // @ts-expect-error The adapter lookup is an Option, not a guaranteed value.
+  const adapted: number = lookup('missing');
+  // @ts-expect-error Imported readonly arrays remain readonly to TS consumers.
+  numbers().push(5);
+  // @ts-expect-error Imported readonly tuples remain readonly to TS consumers.
+  tuple()[1] = 2;
+  // @ts-expect-error Fixed tuples cannot be indexed beyond their arity.
+  pair[2];
+  // @ts-expect-error Arrays passed to readonly inputs still require numeric elements.
+  sum(['wrong']);
+  // @ts-expect-error Tuple argument order is checked.
+  first([0, 'wrong']);
+}
+"#,
+    );
+}
+
+#[test]
+fn unsafe_missing_property_and_shape_assumptions_are_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("foreign.ts"), FOREIGN).unwrap();
+    for source in [
+        "import trusted { optional } from \"./foreign\"\nexport fn bad(): string { optional().label }",
+        "import trusted { optional } from \"./foreign\"\nexport fn bad() { optional().missing }",
+        "import trusted { sum } from \"./foreign\"\nexport fn bad() { sum([\"wrong\"]) }",
+        "import trusted { first } from \"./foreign\"\nexport fn bad() { first((0, \"wrong\")) }",
+        "import trusted { dictionaryAdapter } from \"./foreign\"\nexport fn bad(key: string): number { Record.get(dictionaryAdapter(), key) }",
+        "import trusted { dictionary } from \"./foreign\"\nexport fn bad(key: string): number { Record.get(dictionary, key) }",
+        "import trusted { mixed } from \"./foreign\"\nexport fn bad(key: string) { Record.get(mixed, key) }",
+        "import trusted { readonlyDictionary } from \"./foreign\"\nexport fn bad(key: string) { Record.get(readonlyDictionary, key) }",
+        "import trusted { numeric } from \"./foreign\"\nexport fn bad(key: string) { Record.get(numeric, key) }",
+    ] {
+        let compiled = compile(root, source);
+        assert!(compiled.has_errors(), "accepted unsafe source: {source}");
+    }
+}
+
+#[test]
+fn pure_string_index_signatures_support_checked_record_lookup_directly() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("foreign.ts"), FOREIGN).unwrap();
+    let compiled = compile(
+        root,
+        r#"
+import trusted { dictionary } from "./foreign"
+export fn lookup(key: string) { Record.get(dictionary, key) }
+export fn present(key: string): boolean { Record.has(dictionary, key) }
+"#,
+    );
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+    fs::write(root.join("main.ts"), compiled.code).unwrap();
+    strict_and_runtime(
+        root,
+        r#"
+import { lookup, present } from './main.ts';
+if (lookup('zero') !== 0 || !present('zero')) throw Error('falsy entry lost');
+for (const key of ['missing', 'toString', '__proto__']) {
+  if (lookup(key) !== undefined || present(key)) throw Error('missing entry assumed present');
+}
+if (false) {
+  // @ts-expect-error Checked index lookup still carries absence.
+  const required: number = lookup('missing');
+}
+"#,
+    );
+}

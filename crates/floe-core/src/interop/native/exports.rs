@@ -377,6 +377,28 @@ impl<'a> View<'a> {
                 return_type: Box::new(self.project(ret, depth + 1)),
             };
         }
+        // Only anonymous, pure mutable string dictionaries have Record's
+        // contract. Preserve named references and mixed/readonly index shapes.
+        if name.is_none() {
+            let indexes = self.checker.get_index_infos_of_type_exported(t);
+            if indexes.len() == 1
+                && !indexes[0].is_readonly()
+                && indexes[0].key_type().flags() == F::String
+                && self.checker.get_properties_of_type_exported(t).is_empty()
+                && self
+                    .checker
+                    .get_signatures_of_type_exported(t, SignatureKind::Construct)
+                    .is_empty()
+            {
+                return TsType::Generic {
+                    name: "Record".into(),
+                    args: vec![
+                        TsType::Primitive("string".into()),
+                        self.project(indexes[0].value_type(), depth + 1),
+                    ],
+                };
+            }
+        }
         if depth > 0
             && let Some(n) = name
         {
