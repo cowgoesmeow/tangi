@@ -47,7 +47,7 @@ try {
     const floe = (...args) => run('mise', 'exec', spec, '--', 'floe', ...args);
     assert.equal(floe('--version'), `floe ${version}`);
     floe('check', 'main.fl');
-    const output = 'build';
+    const output = `build-${step}`;
     floe('build', '.', '--emit', 'js', '--out-dir', output);
     const execute = () => run(process.execPath, '-e', `import('./${output}/main.js').then(m => console.log(m.answer))`);
     assert.equal(execute(), '42');

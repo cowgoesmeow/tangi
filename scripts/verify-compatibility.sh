@@ -43,6 +43,7 @@ SUMS
 for platform in linux-x64 linux-arm64 windows-x64; do
   app=$work/$platform
   cp -R tests/compatibility/0.36 "$app"
+  cp -R tests/compatibility/0.12/src "$app/legacy"
   echo '{"type":"module","exports":{".":{"types":"./dist/index.d.ts","import":"./dist/index.js"}}}' > "$app/package.json"
   echo '{"runtime":"browser"}' > "$app/floe.jsonc"
   if [[ $platform == linux-x64 ]]; then
@@ -53,7 +54,8 @@ for platform in linux-x64 linux-arm64 windows-x64; do
       -v "$work/mise/bin:/tools:ro" -v "$archives:/archives:ro" -v "$app:/app" -w /app \
       -v "$PWD/scripts/kiri/qualify.sh:/qualify.sh:ro" "$image" bash /qualify.sh "$platform" "$version" /archives /previous "$previous"
   fi
-  api_cli=$(cd "$work/linux-x64/home" && HOME="$PWD" mise which --tool "http:floe@$version" floe)
+  api_cli=$(cd "$work/linux-x64/home" && env -i PATH="$PATH" HOME="$PWD" mise which --tool "http:floe@$version" floe)
+  [[ $("$api_cli" --version) == "floe $version" ]]
   for stage in install upgrade rollback; do
     cp "$app/consumer.mts" "$app/$stage/"
     cp "$app/package.json" "$app/$stage/"

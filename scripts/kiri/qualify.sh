@@ -44,6 +44,11 @@ compile_version() {
     for suffix in js js.map d.ts; do test -s "$output/$stem.$suffix"; done
   done
   if [[ $output == upgrade/dist ]]; then
+    # Conversion is one-way. Never apply it to the frozen current package.
+    "${cli[@]}" check legacy --fix
+    "${cli[@]}" migrate --from-035 legacy
+    grep -q 'struct Sample' legacy/sample.fl
+    "${cli[@]}" check legacy
     cp -R "$output" saved
     echo 'export const rejected: number = "wrong"' > "source files/rejected.fl"
     if "${cli[@]}" build "source files" --emit js --out-dir "$output" >failure.log 2>&1; then
