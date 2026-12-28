@@ -15,6 +15,7 @@ pub enum SyntaxKind {
     STRING,
     TEMPLATE_LITERAL,
     BOOL,
+    NULL,
 
     // Identifiers & keywords
     IDENT,
@@ -310,6 +311,7 @@ pub fn token_kind_to_syntax(kind: &TokenKind) -> SyntaxKind {
         TokenKind::TemplateLiteral(_) => SyntaxKind::TEMPLATE_LITERAL,
         TokenKind::NestingLimit | TokenKind::UnterminatedString => SyntaxKind::ERROR,
         TokenKind::Bool(_) => SyntaxKind::BOOL,
+        TokenKind::Null => SyntaxKind::NULL,
         TokenKind::Identifier(_) => SyntaxKind::IDENT,
         TokenKind::Const => SyntaxKind::KW_CONST,
         TokenKind::Let => SyntaxKind::KW_LET,

@@ -754,7 +754,7 @@ mod tests {
     #[test]
     fn builtins() {
         assert_eq!(
-            lex("Ok Err Some None true false"),
+            lex("Ok Err Some None true false null"),
             vec![
                 TokenKind::Identifier("Ok".to_string()),
                 TokenKind::Identifier("Err".to_string()),
@@ -762,6 +762,7 @@ mod tests {
                 TokenKind::Identifier("None".to_string()),
                 TokenKind::Bool(true),
                 TokenKind::Bool(false),
+                TokenKind::Null,
                 TokenKind::Eof,
             ]
         );
@@ -777,13 +778,12 @@ mod tests {
 
     #[test]
     fn banned_keywords() {
-        let tokens = lex("class throw null undefined any as enum function return");
+        let tokens = lex("class throw undefined any as enum function return");
         assert_eq!(
             tokens,
             vec![
                 TokenKind::Banned(BannedKeyword::Class),
                 TokenKind::Banned(BannedKeyword::Throw),
-                TokenKind::Banned(BannedKeyword::Null),
                 TokenKind::Banned(BannedKeyword::Undefined),
                 TokenKind::Banned(BannedKeyword::Any),
                 TokenKind::Banned(BannedKeyword::As),

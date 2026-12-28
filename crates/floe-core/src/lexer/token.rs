@@ -30,6 +30,8 @@ pub enum TokenKind {
     NestingLimit,
     /// `true` or `false`
     Bool(bool),
+    /// JavaScript null literal.
+    Null,
 
     // -- Identifiers & Keywords --
     /// Any identifier: variable names, type names, etc.
@@ -279,9 +281,8 @@ impl TokenKind {
     /// object-literal key, a member, a named argument, or a JSX attribute.
     /// Every word may, for the reason on `IdentRole`.
     ///
-    /// `true` and `false` are the exception, because Floe lexes them as
-    /// literals rather than as words. `{ true: 1 }` is legal JavaScript and
-    /// is not legal Floe.
+    /// `true`, `false`, and `null` are exceptions: Floe lexes them as
+    /// literals rather than words, so they cannot name properties.
     pub fn can_name_property(&self) -> bool {
         self.ident_role().is_some()
     }
@@ -324,7 +325,6 @@ pub enum TemplatePart {
 pub enum BannedKeyword {
     Class,
     Throw,
-    Null,
     Undefined,
     Any,
     As,
@@ -341,7 +341,6 @@ impl BannedKeyword {
         match self {
             Self::Class => "Use functions and types instead of classes",
             Self::Throw => "Return a `Result<T, E>` instead of throwing",
-            Self::Null => "Use `Option<T>` with `Some`/`None` instead of null",
             Self::Undefined => "Use `Option<T>` with `Some`/`None` instead of undefined",
             Self::Any => "Use a concrete type, generic, or `unknown` with narrowing",
             Self::As => "Use a type guard or `match` expression instead of type assertions",
@@ -359,7 +358,6 @@ impl BannedKeyword {
         match self {
             Self::Class => "class",
             Self::Throw => "throw",
-            Self::Null => "null",
             Self::Undefined => "undefined",
             Self::Any => "any",
             Self::As => "as",
@@ -399,6 +397,7 @@ pub fn lookup_keyword(word: &str) -> Option<TokenKind> {
         "async" => Some(TokenKind::Async),
         "true" => Some(TokenKind::Bool(true)),
         "false" => Some(TokenKind::Bool(false)),
+        "null" => Some(TokenKind::Null),
 
         // Built-in constructors
         "Value" => Some(TokenKind::Value),
@@ -414,7 +413,6 @@ pub fn lookup_keyword(word: &str) -> Option<TokenKind> {
         // Banned keywords
         "class" => Some(TokenKind::Banned(BannedKeyword::Class)),
         "throw" => Some(TokenKind::Banned(BannedKeyword::Throw)),
-        "null" => Some(TokenKind::Banned(BannedKeyword::Null)),
         "undefined" => Some(TokenKind::Banned(BannedKeyword::Undefined)),
         "any" => Some(TokenKind::Banned(BannedKeyword::Any)),
         "as" => Some(TokenKind::Banned(BannedKeyword::As)),
@@ -459,10 +457,7 @@ mod tests {
             lookup_keyword("class"),
             Some(TokenKind::Banned(BannedKeyword::Class))
         );
-        assert_eq!(
-            lookup_keyword("null"),
-            Some(TokenKind::Banned(BannedKeyword::Null))
-        );
+        assert_eq!(lookup_keyword("null"), Some(TokenKind::Null));
         assert_eq!(
             lookup_keyword("enum"),
             Some(TokenKind::Banned(BannedKeyword::Enum))
@@ -525,7 +520,6 @@ mod tests {
         for keyword in [
             BannedKeyword::Class,
             BannedKeyword::Throw,
-            BannedKeyword::Null,
             BannedKeyword::Undefined,
             BannedKeyword::Any,
             BannedKeyword::As,
@@ -634,7 +628,6 @@ mod tests {
             "const",
             "class",
             "throw",
-            "null",
             "undefined",
             "any",
             "as",
@@ -654,7 +647,6 @@ mod tests {
     #[test]
     fn banned_keyword_help_messages() {
         assert!(BannedKeyword::Throw.help_message().contains("Result"));
-        assert!(BannedKeyword::Null.help_message().contains("Option"));
         assert!(BannedKeyword::Enum.help_message().contains("type"));
     }
 }

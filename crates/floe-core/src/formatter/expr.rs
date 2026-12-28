@@ -380,7 +380,7 @@ impl Formatter<'_> {
             if let Some(tok) = t.as_token() {
                 match tok.kind() {
                     SyntaxKind::UNDERSCORE => return pretty::str("_"),
-                    SyntaxKind::BOOL | SyntaxKind::STRING | SyntaxKind::NUMBER => {
+                    SyntaxKind::BOOL | SyntaxKind::NULL | SyntaxKind::STRING | SyntaxKind::NUMBER => {
                         if self.has_token(node, SyntaxKind::DOT_DOT) {
                             let numbers: Vec<_> = node
                                 .children_with_tokens()

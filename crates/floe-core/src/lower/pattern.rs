@@ -101,6 +101,12 @@ impl Lowerer<'_> {
                             span,
                         });
                     }
+                    SyntaxKind::NULL => {
+                        return Some(Pattern {
+                            kind: PatternKind::Literal(LiteralPattern::Null),
+                            span,
+                        });
+                    }
                     SyntaxKind::BOOL => {
                         return Some(Pattern {
                             kind: PatternKind::Literal(LiteralPattern::Bool(
