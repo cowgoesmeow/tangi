@@ -160,3 +160,42 @@ fn unchanged_builds_and_warm_checks_preserve_contents_and_modification_times() {
     }
 }
 
+#[test]
+fn private_body_and_public_signature_edits_report_distinct_work_sets() {
+    use std::{collections::BTreeSet, fs, path::PathBuf};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
+    let dependency = root.join("src/dependency.fl");
+    let consumer = root.join("src/consumer.fl");
+    fs::write(&dependency, "export fn value(): number { 1 }\n").unwrap();
+    fs::write(&consumer, "import { value } from \"./dependency\"\nexport fn run(): number { value() }\n").unwrap();
+    build_profile(root);
+    let consumer_files = ["consumer.js", "consumer.d.ts", "consumer.js.map"];
+    let before = output_snapshot(&root.join("dist"), &consumer_files);
+    let paths = |profile: &serde_json::Value, work| -> BTreeSet<PathBuf> {
+        profile["paths"][work].as_array().into_iter().flatten()
+            .map(|path| PathBuf::from(path.as_str().unwrap())).collect()
+    };
+    fs::write(&dependency, "export fn value(): number { 2 }\n").unwrap();
+    let body = build_profile(root);
+    assert_eq!(paths(&body, "read"), BTreeSet::from([dependency.clone(), consumer.clone()]));
+    assert_eq!(paths(&body, "checked"), BTreeSet::from([dependency.clone()]));
+    assert_eq!(paths(&body, "emitted"), BTreeSet::from([dependency.clone()]));
+    assert_eq!(before, output_snapshot(&root.join("dist"), &consumer_files));
+    fs::write(&dependency, "export fn value(): string { \"new\" }\n").unwrap();
+    fs::write(&consumer, "import { value } from \"./dependency\"\nexport fn run(): string { value() }\n").unwrap();
+    let signature = build_profile(root);
+    let both = BTreeSet::from([dependency, consumer]);
+    assert_eq!(paths(&signature, "read"), both);
+    assert_eq!(paths(&signature, "checked"), both);
+    assert_eq!(paths(&signature, "emitted"), both);
+    assert_eq!(signature["counters"]["standalone_signature_rejected"], 1);
+    assert!(fs::read_to_string(root.join("dist/consumer.d.ts")).unwrap().contains("string"));
+    let run = Command::new("node").current_dir(root).args([
+        "--input-type=module", "-e", "import { run } from './dist/consumer.js'; console.log(run());"
+    ]).output().unwrap();
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "new");
+}
