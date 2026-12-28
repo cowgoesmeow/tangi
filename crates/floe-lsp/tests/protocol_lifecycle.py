@@ -46,7 +46,9 @@ class ProtocolLifecycle(unittest.TestCase):
             self.messages.put(error)
 
     def send(self, method, params, identifier=None):
-        message = {"jsonrpc": "2.0", "method": method, "params": params}
+        message = {"jsonrpc": "2.0", "method": method}
+        if params is not None:
+            message["params"] = params
         if identifier is not None:
             message["id"] = identifier
         data = json.dumps(message).encode()
@@ -99,17 +101,17 @@ class ProtocolLifecycle(unittest.TestCase):
 
     def test_burst_current_diagnostics_and_dependency_close(self):
         dependency = self.open("dep.fl", "export fn value(): number { 1 }\n")
-        consumer = self.open("main.fl", 'import { value } from "./dep"\nconst answer: number = value()\n')
+        consumer = self.open("main.fl", 'import { value } from "./dep"\nexport const answer: number = value()\n')
         for version in range(2, 20):
             self.change(dependency, version, 'export fn value(): string { "unsaved" }\n')
         self.diagnostics(dependency, 19)
-        self.assertTrue(self.diagnostics(consumer, 1))
+        self.assertTrue(any(d["severity"] == 1 for d in self.diagnostics(consumer, 1)))
         self.send("textDocument/didClose", {"textDocument": {"uri": dependency}})
         self.receive(lambda message: message.get("method") == "textDocument/publishDiagnostics"
                      and message["params"]["uri"] == consumer
                      and message["params"]["diagnostics"] == [])
         hover = self.request("textDocument/hover", {"textDocument": {"uri": consumer},
-                                                   "position": {"line": 1, "character": 24}})
+                                                   "position": {"line": 1, "character": 31}})
         self.assertIn("number", json.dumps(hover))
 
     def test_unimported_unsaved_provider_then_disk_on_close(self):
@@ -163,7 +165,7 @@ class ProtocolLifecycle(unittest.TestCase):
     def stop_server(self):
         try:
             self.request("shutdown", None)
-            self.send("exit", {})
+            self.send("exit", None)
             self.process.wait(timeout=5)
         finally:
             if self.process.poll() is None:
