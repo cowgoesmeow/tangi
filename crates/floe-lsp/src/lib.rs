@@ -319,24 +319,42 @@ impl Document {
             receiver = completion::pipe_receiver_type(self, offset)?;
             completion::base_type_name(&receiver)
         } else if let Some(name) = completion::identifier_before_dot(&self.content, offset) {
-            receiver = self.type_map.get(name).cloned().unwrap_or_else(|| name.to_owned());
+            receiver = self
+                .type_map
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| name.to_owned());
             completion::base_type_name(&receiver)
         } else {
             return None;
         };
-        if pipe && self.index.completions_at(offset).iter().any(|symbol| symbol.name == word) {
+        if pipe
+            && self
+                .index
+                .completions_at(offset)
+                .iter()
+                .any(|symbol| symbol.name == word)
+        {
             return None;
         }
-        let qualified = !pipe && completion::identifier_before_dot(&self.content, offset) == Some(owner);
-        if !pipe && !qualified && self.index.symbols.iter().any(|symbol|
-            symbol.kind == SymbolKind::PROPERTY && symbol.name == word
-                && symbol.owner_type.as_deref() == Some(owner)) {
+        let qualified =
+            !pipe && completion::identifier_before_dot(&self.content, offset) == Some(owner);
+        if !pipe
+            && !qualified
+            && self.index.symbols.iter().any(|symbol| {
+                symbol.kind == SymbolKind::PROPERTY
+                    && symbol.name == word
+                    && symbol.owner_type.as_deref() == Some(owner)
+            })
+        {
             return None;
         }
-        self.index.symbols.iter().find(|symbol| symbol.kind == SymbolKind::FUNCTION
-            && symbol.name == word
-            && symbol.owner_type.as_deref() == Some(owner)
-            && (qualified || symbol.has_receiver))
+        self.index.symbols.iter().find(|symbol| {
+            symbol.kind == SymbolKind::FUNCTION
+                && symbol.name == word
+                && symbol.owner_type.as_deref() == Some(owner)
+                && (qualified || symbol.has_receiver)
+        })
     }
 }
 
@@ -829,7 +847,8 @@ impl FloeLsp {
         imports: HashMap<String, floe_core::resolve::ResolvedImports>,
     ) -> HashMap<String, floe_core::parser::ast::TypeDecl> {
         use floe_core::parser::ast::TypeDef;
-        imports.into_values()
+        imports
+            .into_values()
             .flat_map(|imports| imports.type_decls)
             .filter(|decl| matches!(decl.def, TypeDef::Union(_) | TypeDef::Alias(_)))
             .map(|decl| (decl.name.clone(), decl))
@@ -931,11 +950,7 @@ impl FloeLsp {
         };
         let diagnostics = Self::convert_diagnostics(source, &combined);
         drop(combined);
-        let action_diagnostics = if full_parse_ok {
-            code_actions::diagnostic_keys(&diagnostics)
-        } else {
-            Box::default()
-        };
+        let action_diagnostics = code_actions::diagnostic_keys(&diagnostics);
         let type_map = analysed.name_types;
         let references = analysed.references;
         let typed_program = Some(typed_program);
@@ -1171,7 +1186,8 @@ impl FloeLsp {
             );
             // Only imported overlays can affect publication validation.
             // Release unrelated buffers before waiting for the input gate.
-            let retained = result.as_ref()
+            let retained = result
+                .as_ref()
                 .map(|(document, _)| Self::dependency_overlays(&overlays, &document.dep_paths))
                 .unwrap_or_default();
             (cache, result, retained)
@@ -1624,7 +1640,9 @@ impl FloeLsp {
                     continue;
                 }
                 let compatible = if let Some(owner) = sym.owner_type.as_deref() {
-                    if !sym.has_receiver || piped_type.map(completion::base_type_name) != Some(owner) {
+                    if !sym.has_receiver
+                        || piped_type.map(completion::base_type_name) != Some(owner)
+                    {
                         continue;
                     }
                     true
@@ -1644,7 +1662,6 @@ impl FloeLsp {
                     ..Default::default()
                 };
 
-
                 if compatible {
                     matched.push(item);
                 } else {
@@ -1652,7 +1669,6 @@ impl FloeLsp {
                 }
             }
         }
-
 
         // Add stdlib functions to pipe completions using bare names
         // (pipes use type-directed resolution: `|> map(...)` not `|> Array.map(...)`)
@@ -1663,9 +1679,11 @@ impl FloeLsp {
                 completion::is_pipe_compatible(&stdlib_hover::format_type(first), pt)
             })
         };
-        for f in functions.iter().filter(compatible_receiver).chain(
-            functions.iter().filter(|f| !compatible_receiver(f)),
-        ) {
+        for f in functions
+            .iter()
+            .filter(compatible_receiver)
+            .chain(functions.iter().filter(|f| !compatible_receiver(f)))
+        {
             if !prefix.is_empty() && !f.name.starts_with(prefix) {
                 continue;
             }
