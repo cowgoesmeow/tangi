@@ -944,3 +944,55 @@ fn shared_diamond_reexport_updates_both_packages_without_unrelated_writes() {
         }
     }
 }
+
+#[test]
+fn javascript_watch_replays_renames_deletions_dependencies_config_and_lockfiles() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
+    let main = root.join("src/main.fl");
+    let original = root.join("src/value.fl");
+    let renamed = root.join("src/renamed.fl");
+    fs::write(&main, "import { value } from \"./value\"\nexport fn run(): number { value() }\n").unwrap();
+    fs::write(&original, "export fn value(): number { 1 }\n").unwrap();
+    let watch = Watch::with_args(root, &["watch", "src", "--root-dir", ".", "--emit", "js", "--out-dir", "dist"]);
+    fs::rename(&original, &renamed).unwrap();
+    fs::write(&main, "import { value } from \"./renamed\"\nexport fn run(): number { value() }\n").unwrap();
+    watch.rebuilt();
+    assert_javascript_clean(root, "src", "dist");
+    for extension in ["js", "d.ts", "js.map"] {
+        assert!(!root.join("dist/src").join(format!("value.{extension}")).exists());
+    }
+    let before = javascript_tree(&root.join("dist"));
+    let manifest = fs::read(root.join("dist/.floe-manifest.json")).unwrap();
+    fs::remove_file(&renamed).unwrap();
+    watch.until("watch build failed");
+    watch.same_diagnostics(root, &["build", "src", "--root-dir", ".", "--emit", "js", "--out-dir", ".failed-clean"]);
+    assert_eq!(javascript_tree(&root.join("dist")), before);
+    assert_eq!(fs::read(root.join("dist/.floe-manifest.json")).unwrap(), manifest);
+    fs::write(&renamed, "export fn value(): number { 7 }\n").unwrap();
+    watch.rebuilt();
+    assert_javascript_clean(root, "src", "dist");
+    assert_eq!(run_javascript(root, "./dist/src/main.js"), "7");
+    let snapshot = || {
+        let files = javascript_tree(&root.join("dist"));
+        files.into_iter().map(|(name, bytes)| {
+            let modified = fs::metadata(root.join("dist").join(&name)).unwrap().modified().unwrap();
+            (name, bytes, modified)
+        }).collect::<Vec<_>>()
+    };
+    let recovered = snapshot();
+    for (name, text) in [
+        ("floe.jsonc", r#"{"runtime":"es"}"#),
+        ("bun.lock", "{}\n"),
+        ("package.json", r#"{"type":"module","private":true}"#),
+    ] {
+        fs::write(root.join(name), text).unwrap();
+        watch.rebuilt();
+        assert_javascript_clean(root, "src", "dist");
+        assert_eq!(snapshot(), recovered, "{name}");
+        assert_eq!(run_javascript(root, "./dist/src/main.js"), "7");
+    }
+}
