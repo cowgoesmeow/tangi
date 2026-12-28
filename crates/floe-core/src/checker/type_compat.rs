@@ -127,6 +127,7 @@ impl Checker {
             return true;
         }
         match (a, b) {
+            (Type::Null, _) | (_, Type::Null) => true,
             (Type::StringLiteral(_), Type::StringLiteral(_) | Type::String)
             | (Type::String, Type::StringLiteral(_)) => true,
             (a, b) if a.is_string_literal_union() && b.is_string_literal_union() => true,
@@ -177,6 +178,12 @@ impl Checker {
         match (a, b) {
             (Type::Unknown | Type::Error, _) => b.clone(),
             (_, Type::Unknown | Type::Error) => a.clone(),
+            (Type::Never, _) => b.clone(),
+            (_, Type::Never) => a.clone(),
+            (Type::Null, Type::Null) => Type::Null,
+            (Type::Null, other) | (other, Type::Null) if !matches!(other, Type::TsUnion(_)) => {
+                Type::TsUnion(vec![a.clone(), b.clone()])
+            }
             (Type::String, Type::StringLiteral(_)) | (Type::StringLiteral(_), Type::String) => {
                 Type::String
             }
@@ -303,6 +310,9 @@ impl Checker {
         // invalidating callers that already supply Option<T> or a bare T.
         // This is boundary-only: ordinary Settable values still require Value.
         if let Type::Settable(inner) = expected {
+            if actual.is_settable() {
+                return self.types_compatible(expected, actual);
+            }
             return if actual.is_option() {
                 self.types_compatible(&Type::option_of((**inner).clone()), actual)
             } else {
@@ -596,6 +606,7 @@ impl Checker {
             Type::Bool => matches!(actual, Type::Bool),
             Type::Unit => matches!(actual, Type::Unit),
             Type::Undefined => matches!(actual, Type::Undefined),
+            Type::Null => matches!(actual, Type::Null),
             Type::StringLiteral(s) => matches!(actual, Type::StringLiteral(t) if t == s),
 
             Type::Named(exp_name) => match actual {

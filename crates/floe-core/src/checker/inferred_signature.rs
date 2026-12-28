@@ -284,6 +284,7 @@ fn annotation(
         Type::String => named("string", &[])?,
         Type::Bool => named("boolean", &[])?,
         Type::Undefined => named("undefined", &[])?,
+        Type::Null => named("null", &[])?,
         Type::Unit => named(crate::type_layout::TYPE_UNIT, &[])?,
         Type::Never => named("never", &[])?,
         Type::Named(name) | Type::Opaque { name, .. } => named(name, &[])?,

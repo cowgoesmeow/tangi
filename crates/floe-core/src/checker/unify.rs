@@ -131,6 +131,7 @@ fn unify_slot(a: &Type, b: &Type, invariant: bool) -> Result<(), UnifyError> {
         | (Type::String, Type::StringLiteral(_))
         | (Type::Unit, Type::Unit)
         | (Type::Undefined, Type::Undefined)
+        | (Type::Null, Type::Null)
         | (Type::Foreign { .. }, _)
         | (_, Type::Foreign { .. }) => Ok(()),
 

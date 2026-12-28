@@ -77,6 +77,8 @@ pub enum Type {
     Bool,
     /// The undefined type (used for None)
     Undefined,
+    /// JavaScript null, distinct from undefined and Option absence.
+    Null,
     /// A named/user-defined type (locally defined in Floe)
     Named(String),
     /// A nominal generic application. Keeping arguments on references makes
@@ -447,6 +449,7 @@ impl Type {
                 | Type::Bool
                 | Type::Unit
                 | Type::Undefined
+                | Type::Null
                 | Type::StringLiteral(_)
         )
     }
@@ -504,6 +507,7 @@ impl PartialEq for Type {
             | (Type::String, Type::String)
             | (Type::Bool, Type::Bool)
             | (Type::Undefined, Type::Undefined)
+            | (Type::Null, Type::Null)
             | (Type::Unknown, Type::Unknown)
             | (Type::Error, Type::Error)
             | (Type::Unit, Type::Unit)

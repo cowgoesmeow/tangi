@@ -60,6 +60,7 @@ pub(super) fn charge_substituted_type_structure(
         | Type::String
         | Type::Bool
         | Type::Undefined
+        | Type::Null
         | Type::Named(_)
         | Type::StringLiteral(_)
         | Type::Unknown
@@ -263,7 +264,7 @@ impl Checker {
         }
     }
 
-    // Some and Value erase their constructor; a nullish payload loses its tag.
+    // Some erases to its payload; only undefined loses the presence tag.
     fn may_be_absent(&self, ty: &Type) -> bool {
         match ty {
             Type::Unit | Type::Undefined | Type::Settable(_) | Type::Unknown => true,
@@ -271,7 +272,7 @@ impl Checker {
                 type_var::TypeVar::Link { type_ } => self.may_be_absent(&type_),
                 _ => true,
             },
-            Type::Named(_) => self
+            Type::Named(_) | Type::Applied { .. } => self
                 .unfold_structural_alias(ty)
                 .is_some_and(|resolved| self.may_be_absent(&resolved)),
             Type::Opaque { base, .. } => self.may_be_absent(base),
@@ -281,13 +282,27 @@ impl Checker {
     }
 
     pub(super) fn check_erased_payload(&mut self, name: &str, inner: &Type, span: Span) {
-        if !self.registering_types && self.may_be_absent(inner) {
+        let null_collision = name == type_layout::TYPE_SETTABLE && self.may_be_null(inner);
+        if !self.registering_types && (self.may_be_absent(inner) || null_collision) {
             self.emit_error(
                 format!("`{name}<{inner}>` cannot distinguish a present value from absence"),
                 span,
                 ErrorCode::TypeMismatch,
                 "wrap the payload in a distinct record or variant",
             );
+        }
+    }
+
+    fn may_be_null(&self, ty: &Type) -> bool {
+        match ty.resolved() {
+            Type::Null | Type::Unknown | Type::Var(_) => true,
+            Type::TsUnion(types) => types.iter().any(|ty| self.may_be_null(ty)),
+            Type::Opaque { base, .. } => self.may_be_null(&base),
+            Type::Named(_) | Type::Applied { .. } => self
+                .unfold_structural_alias(ty)
+                .is_some_and(|resolved| self.may_be_null(&resolved)),
+            ty if ty.is_option() => ty.option_inner().is_some_and(|ty| self.may_be_null(ty)),
+            _ => false,
         }
     }
 
@@ -590,6 +605,7 @@ impl Checker {
             type_layout::TYPE_BOOLEAN => Type::Bool,
             type_layout::TYPE_UNIT => Type::Unit,
             type_layout::TYPE_UNDEFINED => Type::Undefined,
+            "null" => Type::Null,
             type_layout::TYPE_UNKNOWN => Type::Unknown,
             type_layout::TYPE_ERROR | type_layout::TYPE_RESPONSE => Type::Named(name.to_string()),
             _ => {

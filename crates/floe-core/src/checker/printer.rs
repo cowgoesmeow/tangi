@@ -49,6 +49,7 @@ pub(crate) fn fmt_type(
         Type::String => f.write_str("string"),
         Type::Bool => f.write_str("boolean"),
         Type::Undefined => f.write_str("undefined"),
+        Type::Null => f.write_str("null"),
         Type::Named(n) => f.write_str(crate::record_resolution::display_name(n)),
         Type::Applied { name, args } => {
             write!(f, "{}<", crate::record_resolution::display_name(name))?;

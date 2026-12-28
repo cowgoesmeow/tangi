@@ -7,6 +7,7 @@ use super::{
     TypeExprKind, UnaryOp, hydrator, interop, unify,
 };
 use crate::type_layout;
+use crate::parser::ast::{LiteralPattern, Pattern, PatternKind, VariantPatternFields};
 
 struct RecordFieldInput<'a> {
     name: String,
@@ -163,6 +164,7 @@ impl Checker {
                 Type::String
             }
             ExprKind::Bool(_) => Type::Bool,
+            ExprKind::Null => Type::Null,
             ExprKind::Identifier(name) => {
                 let declared = self.check_identifier(name, expr.span);
                 if !declared.is_result()
@@ -1073,16 +1075,29 @@ impl Checker {
     fn check_match(&mut self, subject: &Expr, arms: &[MatchArm], span: Span) -> Type {
         let subject_ty = self.check_expr_with_expected(subject, None);
         self.check_match_exhaustiveness(&subject_ty, arms, span);
+        let concrete = self.resolve_type_to_concrete(&subject_ty);
+        let mut remaining = if matches!(concrete, Type::TsUnion(_)) { concrete } else { subject_ty.clone() };
         let mut result_type: Option<Type> = None;
         for arm in arms {
             self.env.push_scope();
-            self.check_pattern(&arm.pattern, &subject_ty);
+            self.check_pattern(&arm.pattern, &remaining);
+            if let ExprKind::Identifier(name) = &subject.kind {
+                let narrowed = if matches!(arm.pattern.kind, PatternKind::Literal(LiteralPattern::Null)) {
+                    Type::Null
+                } else {
+                    remaining.clone()
+                };
+                self.env.define_with_span(name, narrowed, subject.span);
+            }
             // Type-check guard expression if present
             if let Some(guard) = &arm.guard {
                 self.check_boolean_condition(guard, "match guard");
             }
             let arm_type = self.check_literal_result(&arm.body);
             self.env.pop_scope();
+            if arm.guard.is_none() {
+                remaining = Self::exclude_null_pattern(&remaining, &arm.pattern);
+            }
 
             self.merge_branch_result(
                 &mut result_type,
@@ -1092,6 +1107,58 @@ impl Checker {
             );
         }
         result_type.unwrap_or(Type::Unit)
+    }
+
+    fn exclude_null_pattern(ty: &Type, pattern: &Pattern) -> Type {
+        match (&pattern.kind, ty) {
+            (PatternKind::Literal(LiteralPattern::Null), Type::Null) => Type::Never,
+            (PatternKind::Literal(LiteralPattern::Null), Type::TsUnion(members)) => {
+                Self::union_members(members.iter().filter(|ty| !matches!(ty, Type::Null)).cloned().collect())
+            }
+            (PatternKind::Variant { name, fields: VariantPatternFields::Positional(patterns) },
+                Type::Union { name: owner, variants }) if patterns.len() == 1 => {
+                Type::Union {
+                    name: owner.clone(),
+                    variants: variants.iter().map(|(variant, fields)| {
+                        if variant == name && fields.len() == 1 {
+                            (variant.clone(), vec![Self::exclude_null_pattern(&fields[0], &patterns[0])])
+                        } else {
+                            (variant.clone(), fields.clone())
+                        }
+                    }).collect(),
+                }
+            }
+            _ => ty.clone(),
+        }
+    }
+
+    fn union_members(mut members: Vec<Type>) -> Type {
+        match members.len() {
+            0 => Type::Never,
+            1 => members.pop().expect("single union member"),
+            _ => Type::TsUnion(members),
+        }
+    }
+
+    fn narrow_null_condition(&mut self, condition: &Expr, truth: bool) {
+        let ExprKind::Binary { left, op, right } = &condition.kind else { return };
+        if !matches!(op, BinOp::Eq | BinOp::NotEq) { return; }
+        let name = match (&left.kind, &right.kind) {
+            (ExprKind::Identifier(name), ExprKind::Null)
+            | (ExprKind::Null, ExprKind::Identifier(name)) => name,
+            _ => return,
+        };
+        let Some(ty) = self.env.lookup(name).cloned() else { return };
+        let ty = self.resolve_type_to_concrete(&ty);
+        let equal = truth == (*op == BinOp::Eq);
+        let narrowed = match ty {
+            Type::TsUnion(members) => Self::union_members(members.into_iter()
+                .filter(|ty| matches!(ty, Type::Null) == equal).collect()),
+            Type::Null if !equal => Type::Never,
+            ty if !equal => ty,
+            _ => Type::Null,
+        };
+        self.env.define_with_span(name, narrowed, condition.span);
     }
 
     fn merge_branch_result(
@@ -1155,15 +1222,19 @@ impl Checker {
     }
 
     fn check_if(&mut self, branches: &[crate::parser::ast::IfBranch], otherwise: &Expr) -> Type {
+        self.env.push_scope();
         let mut types = Vec::with_capacity(branches.len());
         for branch in branches {
             self.check_boolean_condition(&branch.condition, "if condition");
             self.env.push_scope();
+            self.narrow_null_condition(&branch.condition, true);
             types.push(self.check_literal_result(&branch.body));
             self.env.pop_scope();
+            self.narrow_null_condition(&branch.condition, false);
         }
         self.env.push_scope();
         let mut tail = self.check_literal_result(otherwise);
+        self.env.pop_scope();
         self.env.pop_scope();
         let result_span = |body: &Expr| {
             if let ExprKind::Block(items) = &body.kind
@@ -2464,7 +2535,8 @@ impl Checker {
             matches!(ty, Type::String | Type::StringLiteral(_)) || ty.is_string_literal_union()
         };
         let valid = match op {
-            BinOp::Eq | BinOp::NotEq => self.types_compatible(&left, &right),
+            BinOp::Eq | BinOp::NotEq => self.types_compatible(&left, &right)
+                || (matches!(left, Type::Null) && self.types_compatible(&right, &left)),
             BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq => {
                 (left.is_numeric() && right.is_numeric()) || (is_string(&left) && is_string(&right))
             }
@@ -5581,6 +5653,7 @@ pub fn simple_resolve_type_expr<T>(type_expr: &crate::parser::ast::TypeExpr<T>) 
                 type_layout::TYPE_BOOLEAN => Type::Bool,
                 type_layout::TYPE_UNIT => Type::Unit,
                 type_layout::TYPE_UNDEFINED => Type::Undefined,
+                "null" => Type::Null,
                 _ if !type_args.is_empty() => Type::Applied {
                     name: name.to_string(),
                     args: type_args.iter().map(simple_resolve_type_expr).collect(),

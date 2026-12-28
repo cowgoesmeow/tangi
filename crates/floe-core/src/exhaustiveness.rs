@@ -17,6 +17,7 @@ use crate::parser::ast::{LiteralPattern, MatchArm, Pattern, PatternKind};
 #[derive(Clone)]
 enum TupleSlotValue {
     Bool(bool),
+    Null,
     Variant(String, Vec<Self>, Option<std::sync::Arc<[String]>>),
     Tuple(Vec<Self>),
     Array(Vec<Self>),
@@ -191,6 +192,17 @@ impl Coverage<'_> {
         }
         let resolved = (self.resolve_named)(ty);
         match &resolved {
+            Type::Null => vec![TupleSlotValue::Null],
+            Type::TsUnion(members) => {
+                let mut values = Vec::new();
+                for member in members {
+                    values.extend(self.nested_values(member, patterns, depth + 1));
+                    if values.len() > 256 {
+                        return vec![TupleSlotValue::Unknown];
+                    }
+                }
+                values
+            }
             Type::Array(inner) => {
                 // Beyond the longest prefix, every rest pattern behaves identically.
                 // One extra length also witnesses the gap after all exact patterns.
@@ -370,6 +382,17 @@ pub fn check_match_exhaustiveness<T>(
     let mut diagnostics = Vec::new();
     let budget = CoverageBudget(Cell::new(16_384));
     let coverage = Coverage { resolve_named, field_names, budget: &budget };
+    if matches!(subject_ty, Type::Null | Type::TsUnion(_))
+        && !subject_ty.is_string_literal_union()
+        && !coverage.product_is_covered(subject_ty, arms)
+    {
+        diagnostics.push(
+            Diagnostic::error(format!("non-exhaustive match on `{subject_ty}`"), span)
+                .with_label("not all values covered")
+                .with_help("add the missing cases, or a `_ ->` catch-all")
+                .with_error_code(ErrorCode::NonExhaustiveMatch),
+        );
+    }
 
     // Union types: check all variants covered
     if let Type::Union { name, .. } = subject_ty {
@@ -552,6 +575,8 @@ fn finite_values_for_type(
     }
 
     match ty {
+        Type::Null => Some(vec![TupleSlotValue::Null]),
+        Type::StringLiteral(value) => Some(vec![TupleSlotValue::StringLiteral(value.clone())]),
         Type::Bool => Some(vec![
             TupleSlotValue::Bool(true),
             TupleSlotValue::Bool(false),
@@ -583,6 +608,7 @@ fn pattern_covers_value(
     }
     match &pattern.kind {
         PatternKind::Wildcard | PatternKind::Binding(_) => true,
+        PatternKind::Literal(LiteralPattern::Null) => matches!(value, TupleSlotValue::Null),
         PatternKind::Literal(LiteralPattern::Bool(b)) => {
             matches!(value, TupleSlotValue::Bool(v) if v == b)
         }
