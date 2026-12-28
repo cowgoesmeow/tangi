@@ -37,6 +37,7 @@ try {
     writeFileSync(join(dir, "src/existing.ts"), "export const existing = 21;\n");
     const before = readFileSync(join(dir, "src/existing.ts"), "utf8");
     writeFileSync(join(dir, "src/added.fl"), "export fn twice(n: number): number { n * 2 }\n");
+    floe(dir, "add", "imports", "--dry-run");
     floe(dir, "add", "imports");
     run(dir, "bun", "install");
     floe(dir, "build");
@@ -58,22 +59,9 @@ try {
     );
     assert.equal(run(dir, "node", "--experimental-strip-types", "consumer.ts"), "42");
     assert.equal(readFileSync(join(dir, "src/existing.ts"), "utf8"), before);
-    console.log(
-      JSON.stringify({
-        kind,
-        manualSteps: 5,
-        steps: [
-          "add module",
-          "floe add imports",
-          "bun install",
-          "floe build",
-          "import public alias",
-        ],
-        outputOwner: join(dir, "dist"),
-        cacheOwner: root,
-      }),
-    );
+    const steps = ["add module", "preview imports", "floe add imports", "bun install", "floe build", "import public alias"];
     if (kind === "library") {
+      steps.push("set files and exports", "pack library", "install tarball", "import package root");
       const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
       manifest.files = ["dist"];
       // The alias is authoritative for the generated output layout.
@@ -105,6 +93,7 @@ try {
       run(consumer, "bun", "x", "tsc", "--strict", "--module", "NodeNext", "--noEmit", "app.ts");
       assert.equal(run(consumer, "node", "--experimental-strip-types", "app.ts"), "42");
     }
+    console.log(JSON.stringify({ kind, manualSteps: steps.length, steps, outputOwner: join(dir, "dist"), cacheOwner: join(dir, ".floe"), installer: env.MISE_DATA_DIR }));
   }
   console.log(
     installation ? "Staged mise link, not a published install" : "Published mise installation",

@@ -22,23 +22,6 @@ try {
     cwd: producer,
     stdio: "inherit",
   });
-  execFileSync("bun", ["add", "--dev", "typescript@6.0.3"], { cwd: producer, stdio: "inherit" });
-  execFileSync(
-    "bun",
-    [
-      "x",
-      "tsc",
-      "--module",
-      "NodeNext",
-      "--target",
-      "ES2022",
-      "--sourceMap",
-      "--outDir",
-      "dist",
-      "src/foreign.ts",
-    ],
-    { cwd: producer, stdio: "inherit" },
-  );
   cpSync(join(producer, "dist"), deployed, { recursive: true });
   writeFileSync(join(deployed, "package.json"), '{"type":"module"}');
   writeFileSync(join(deployed, "debug.mjs"), 'import { invoke } from "./index.js"; invoke();\n');
