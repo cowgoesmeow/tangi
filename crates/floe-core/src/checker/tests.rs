@@ -3,6 +3,23 @@ use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
 #[test]
+fn nullable_record_array_widening_keeps_inferred_variant_arguments_consistent() {
+    for (first, second) in [("[1, null]", "[1]"), ("[1]", "[1, null]")] {
+        let diagnostics = check(&format!(
+            "type Pair<T> = Both(T, T) | Empty
+            const bad = Both({first}, {second})"
+        ));
+        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error),
+            "{first}, {second}: {diagnostics:?}");
+    }
+    let diagnostics = check(
+        "type Pair<T> = Both(T, T) | Empty
+        const valid: Pair<Array<number | null>> = Both([1], [1, null])",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
 fn nullable_record_fields_allow_fresh_array_widening() {
     let diagnostics = check(
         "type Data = { samples: Array<number | null>, values: Array<unknown> }

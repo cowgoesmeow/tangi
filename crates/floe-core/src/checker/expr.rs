@@ -2812,7 +2812,7 @@ impl Checker {
             let mut consistent_evidence = true;
             Self::visit_generic_evidence(template, &actual, params, &mut |name, evidence| {
                 consistent_evidence &= self.record_types_compatible(
-                    evidence, &substitutions[name].deep_resolved());
+                    evidence, &Self::finish_record_inference(&substitutions[name]));
             });
             if conflicts[index] || !consistent_evidence || !self.record_types_compatible(expected, &actual) {
                 let origin = if input.expr.is_none() {
@@ -3870,6 +3870,8 @@ impl Checker {
             })
             .collect();
         self.constrain_variant_from_context(owner, params, &substitutions);
+        let inferred_params = params.iter()
+            .filter(|name| substitutions[*name].is_unbound()).cloned().collect::<Vec<_>>();
         let mut positional = 0;
         let mut inputs = Vec::with_capacity(args.len());
         for arg in args {
@@ -3923,7 +3925,12 @@ impl Checker {
             let expected = Self::substitute_generics(template, &substitutions);
             let actual =
                 self.record_input_type(Some(expression), &actual, RecordInputPurpose::Validation);
-            if conflict || !self.record_types_compatible(&expected, &actual) {
+            let mut consistent_evidence = true;
+            Self::visit_generic_evidence(template, &actual, &inferred_params, &mut |name, evidence| {
+                consistent_evidence &= self.record_types_compatible(
+                    evidence, &Self::finish_record_inference(&substitutions[name]));
+            });
+            if conflict || !consistent_evidence || !self.record_types_compatible(&expected, &actual) {
                 let (message, label) = self.type_mismatch_detail(&expected, &actual);
                 self.emit_error(message, expression.span, ErrorCode::TypeMismatch, label);
             }
