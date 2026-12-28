@@ -264,21 +264,57 @@ impl Checker {
         }
     }
 
-    // Some erases to its payload; only undefined loses the presence tag.
-    fn may_be_absent(&self, ty: &Type) -> bool {
+    // Representation inspection deliberately includes opaque aliases, without
+    // making their underlying types available to ordinary assignability.
+    fn erased_collision(&self, ty: &Type, null: bool, active: &mut Vec<String>) -> bool {
+        if active.len() >= TYPE_STRUCTURE_DEPTH {
+            return true;
+        }
         match ty {
-            Type::Unit | Type::Undefined | Type::Settable(_) | Type::Unknown => true,
+            Type::Null => null,
+            Type::Unit | Type::Undefined | Type::Settable(_) => !null,
+            Type::Unknown => true,
             Type::Var(var) => match type_var::snapshot(var) {
-                type_var::TypeVar::Link { type_ } => self.may_be_absent(&type_),
+                type_var::TypeVar::Link { type_ } => self.erased_collision(&type_, null, active),
                 _ => true,
             },
-            Type::Named(_) | Type::Applied { .. } => self
-                .unfold_structural_alias(ty)
-                .is_some_and(|resolved| self.may_be_absent(&resolved)),
-            Type::Opaque { base, .. } => self.may_be_absent(base),
-            Type::TsUnion(types) => types.iter().any(|t| self.may_be_absent(t)),
-            _ => ty.is_option(),
+            Type::Named(name) | Type::Applied { name, .. } => {
+                let Some(info) = self.env.lookup_type(name) else {
+                    return false;
+                };
+                let super::TypeDef::Alias(alias) = &info.def else {
+                    return false;
+                };
+                if active.contains(name) {
+                    return false;
+                }
+                let resolved = expr::simple_resolve_type_expr(alias);
+                let resolved = if let Type::Applied { args, .. } = ty {
+                    type_var::substitute_params(&resolved, &info.type_params, args)
+                } else {
+                    resolved
+                };
+                active.push(name.clone());
+                let collision = self.erased_collision(&resolved, null, active);
+                active.pop();
+                collision
+            }
+            Type::Opaque { base, .. } => self.erased_collision(base, null, active),
+            Type::TsUnion(types) => types
+                .iter()
+                .any(|ty| self.erased_collision(ty, null, active)),
+            _ if ty.is_option() => {
+                !null
+                    || ty
+                        .option_inner()
+                        .is_some_and(|inner| self.erased_collision(inner, null, active))
+            }
+            _ => false,
         }
+    }
+
+    fn may_be_absent(&self, ty: &Type) -> bool {
+        self.erased_collision(ty, false, &mut Vec::new())
     }
 
     pub(super) fn check_erased_payload(&mut self, name: &str, inner: &Type, span: Span) {
@@ -294,15 +330,109 @@ impl Checker {
     }
 
     fn may_be_null(&self, ty: &Type) -> bool {
-        match ty.resolved() {
-            Type::Null | Type::Unknown | Type::Var(_) => true,
-            Type::TsUnion(types) => types.iter().any(|ty| self.may_be_null(ty)),
-            Type::Opaque { base, .. } => self.may_be_null(&base),
-            Type::Named(_) | Type::Applied { .. } => self
-                .unfold_structural_alias(ty)
-                .is_some_and(|resolved| self.may_be_null(&resolved)),
-            ty if ty.is_option() => ty.option_inner().is_some_and(|ty| self.may_be_null(ty)),
-            _ => false,
+        self.erased_collision(ty, true, &mut Vec::new())
+    }
+
+    fn check_specialized_erased_payloads(
+        &mut self,
+        ty: &Type,
+        span: Span,
+        active: &mut Vec<String>,
+        remaining: &mut usize,
+    ) {
+        let Some(next) = remaining.checked_sub(1) else {
+            self.type_expansion_error(span);
+            return;
+        };
+        *remaining = next;
+        if active.len() >= TYPE_STRUCTURE_DEPTH {
+            self.type_expansion_error(span);
+            return;
+        }
+        if ty.is_option()
+            && let Some(inner) = ty.option_inner()
+        {
+            self.check_erased_payload(type_layout::TYPE_OPTION, inner, span);
+        }
+        match ty {
+            Type::Named(name) | Type::Applied { name, .. } => {
+                if let Type::Applied { args, .. } = ty {
+                    for arg in args.iter() {
+                        self.check_specialized_erased_payloads(arg, span, active, remaining);
+                    }
+                }
+                if active.contains(name) {
+                    return;
+                }
+                let Some(info) = self.env.lookup_type(name).cloned() else {
+                    return;
+                };
+                active.push(name.clone());
+                let mut check = |expression: &TypeExpr| {
+                    let resolved = expr::simple_resolve_type_expr(expression);
+                    let resolved = if let Type::Applied { args, .. } = ty {
+                        type_var::substitute_params(&resolved, &info.type_params, args)
+                    } else {
+                        resolved
+                    };
+                    self.check_specialized_erased_payloads(&resolved, span, active, remaining);
+                };
+                match &info.def {
+                    super::TypeDef::Alias(alias) => check(alias),
+                    super::TypeDef::Record(entries) => {
+                        for field in entries.iter().filter_map(|entry| entry.as_field()) {
+                            check(&field.type_ann);
+                        }
+                    }
+                    super::TypeDef::Union(variants) => {
+                        for field in variants.iter().flat_map(|variant| &variant.fields) {
+                            check(&field.type_ann);
+                        }
+                    }
+                    _ => {}
+                }
+                active.pop();
+            }
+            Type::Settable(inner) => {
+                self.check_erased_payload(type_layout::TYPE_SETTABLE, inner, span);
+                self.check_specialized_erased_payloads(inner, span, active, remaining);
+            }
+            Type::Array(inner) | Type::Promise(inner) | Type::Opaque { base: inner, .. } => {
+                self.check_specialized_erased_payloads(inner, span, active, remaining);
+            }
+            Type::Tuple(types) | Type::TsUnion(types) => {
+                for ty in types {
+                    self.check_specialized_erased_payloads(ty, span, active, remaining);
+                }
+            }
+            Type::Record(fields) => {
+                for (_, ty) in fields {
+                    self.check_specialized_erased_payloads(ty, span, active, remaining);
+                }
+            }
+            Type::Union { variants, .. } => {
+                for ty in variants.iter().flat_map(|(_, fields)| fields) {
+                    self.check_specialized_erased_payloads(ty, span, active, remaining);
+                }
+            }
+            Type::Function {
+                params,
+                return_type,
+                ..
+            } => {
+                for ty in params {
+                    self.check_specialized_erased_payloads(ty, span, active, remaining);
+                }
+                self.check_specialized_erased_payloads(return_type, span, active, remaining);
+            }
+            Type::Set { element } => {
+                self.check_specialized_erased_payloads(element, span, active, remaining);
+            }
+            Type::Map { key, value } | Type::RecordMap { key, value } => {
+                self.check_specialized_erased_payloads(key, span, active, remaining);
+                self.check_specialized_erased_payloads(value, span, active, remaining);
+            }
+            _ => {}
         }
     }
 
@@ -577,10 +707,20 @@ impl Checker {
             && matches!(info.def, super::TypeDef::Union(_))
         {
             self.check_type_arg_arity(name, info.type_params.len(), type_args.len(), span);
-            return Type::Applied {
+            let applied = Type::Applied {
                 name: name.to_string(),
                 args: type_args.iter().map(|arg| self.resolve_type(arg)).collect(),
             };
+            if !self.registering_types {
+                let mut remaining = TYPE_STRUCTURE_BUDGET;
+                self.check_specialized_erased_payloads(
+                    &applied,
+                    span,
+                    &mut Vec::new(),
+                    &mut remaining,
+                );
+            }
+            return applied;
         }
         if let Some(builtin) = super::types::BuiltinGeneric::named(name) {
             self.check_type_arg_arity(name, builtin.arity(), type_args.len(), span);
@@ -670,6 +810,17 @@ impl Checker {
                     self.check_type_arg_arity(name, info.type_params.len(), type_args.len(), span);
                     let args: Vec<_> = type_args.iter().map(|arg| self.resolve_type(arg)).collect();
                     self.specialize_type_definition(name, info, args)
+                } else if !type_args.is_empty()
+                    && let Some(info) = self.env.lookup_type(name)
+                    && info.opaque
+                    && matches!(info.def, super::TypeDef::Alias(_))
+                {
+                    let expected = info.type_params.len();
+                    self.check_type_arg_arity(name, expected, type_args.len(), span);
+                    Type::Applied {
+                        name: name.to_string(),
+                        args: type_args.iter().map(|arg| self.resolve_type(arg)).collect(),
+                    }
                 } else if self.registering_types || self.env.lookup_type(name).is_some() {
                     Type::Named(name.to_string())
                 } else if name.contains('.') {

@@ -1,0 +1,164 @@
+use floe_core::{checker::Checker, diagnostic::Severity, parser::Parser};
+
+fn assert_checked(source: &str, collision: bool) {
+    let program = Parser::new(source).parse_program().expect(source);
+    let diagnostics = Checker::new().check(&program);
+    if collision {
+        assert!(
+            diagnostics.iter().any(|diagnostic| {
+                diagnostic.severity == Severity::Error
+                    && diagnostic.message.contains("cannot distinguish a present value from absence")
+            }),
+            "accepted ambiguous representation: {source}\n{diagnostics:?}"
+        );
+    } else {
+        assert!(
+            diagnostics.iter().all(|diagnostic| diagnostic.severity != Severity::Error),
+            "rejected distinct representation: {source}\n{diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn generic_union_annotations_validate_specialized_erased_fields() {
+    for (field, argument) in [
+        ("Settable<T>", "null"),
+        ("Settable<T>", "number | null"),
+        ("Option<T>", "undefined"),
+        ("Option<T>", "Option<number>"),
+        ("Array<{ value: Settable<T> }>", "null"),
+        ("() -> Option<T>", "undefined"),
+    ] {
+        assert_checked(
+            &format!(
+                "type Patch<T> = Change({field}) | Skip\nexport fn pass(x: Patch<{argument}>): Patch<{argument}> {{ x }}"
+            ),
+            true,
+        );
+    }
+}
+
+#[test]
+fn specialization_follows_nested_generic_aliases_and_unions() {
+    for argument in ["null", "number | null"] {
+        assert_checked(
+            &format!(
+                "typealias Payload<T> = Settable<T>\ntype Inner<T> = Change(Payload<T>) | Skip\ntype Outer<T> = Wrap(Inner<T>) | Empty\nexport fn pass(x: Outer<{argument}>): Outer<{argument}> {{ x }}"
+            ),
+            true,
+        );
+    }
+    assert_checked(
+        "type Node<T> = Next(Node<T>) | Leaf(Settable<T>)\nexport fn pass(x: Node<null>): Node<null> { x }",
+        true,
+    );
+}
+
+#[test]
+fn safe_generic_union_specializations_remain_valid() {
+    for (field, argument) in [
+        ("Settable<T>", "number"),
+        ("Option<T>", "null"),
+        ("Option<T>", "number | null"),
+        ("Settable<{ value: T }>", "null"),
+        ("Option<{ value: T }>", "undefined"),
+    ] {
+        assert_checked(
+            &format!(
+                "type Patch<T> = Change({field}) | Skip\nexport fn pass(x: Patch<{argument}>): Patch<{argument}> {{ x }}"
+            ),
+            false,
+        );
+    }
+    assert_checked(
+        "type Node<T> = Next(Node<T>) | Leaf(Option<T>)\nexport fn pass(x: Node<null>): Node<null> { x }",
+        false,
+    );
+}
+
+#[test]
+fn opaque_alias_representations_cannot_hide_erased_collisions() {
+    for (base, wrapper) in [
+        ("null", "Settable"),
+        ("number | null", "Settable"),
+        ("undefined", "Option"),
+        ("unit", "Option"),
+        ("Option<number>", "Option"),
+        ("Settable<number>", "Option"),
+    ] {
+        assert_checked(
+            &format!(
+                "opaque type Hidden = {base}\nexport fn pass(x: {wrapper}<Hidden>): {wrapper}<Hidden> {{ x }}"
+            ),
+            true,
+        );
+    }
+    assert_checked(
+        "opaque type Empty = null\nconst empty: Empty = null\nexport const bad = Value(empty)",
+        true,
+    );
+    assert_checked(
+        "opaque type Missing = undefined\nconst missing: Missing = undefined\nexport const bad = Some(missing)",
+        true,
+    );
+    assert_checked(
+        "opaque type Hidden<T> = T\nexport fn pass(x: Settable<Hidden<null>>): Settable<Hidden<null>> { x }",
+        true,
+    );
+    assert_checked(
+        "opaque type Hidden<T> = T\nexport fn pass(x: Option<Hidden<undefined>>): Option<Hidden<undefined>> { x }",
+        true,
+    );
+    assert_checked(
+        "opaque type Empty = null\nopaque type Hidden = Empty\ntype Patch<T> = Change(Settable<T>) | Skip\nexport fn pass(x: Patch<Hidden>): Patch<Hidden> { x }",
+        true,
+    );
+}
+
+#[test]
+fn opaque_aliases_preserve_safe_erased_payloads() {
+    for (base, wrapper) in [
+        ("null", "Option"),
+        ("number | null", "Option"),
+        ("number", "Settable"),
+        ("{ value: null }", "Settable"),
+        ("{ value: undefined }", "Option"),
+    ] {
+        assert_checked(
+            &format!(
+                "opaque type Hidden = {base}\nexport fn pass(x: {wrapper}<Hidden>): {wrapper}<Hidden> {{ x }}"
+            ),
+            false,
+        );
+    }
+    assert_checked(
+        "opaque type Hidden<T> = T\nexport fn pass(x: Option<Hidden<null>>): Option<Hidden<null>> { x }",
+        false,
+    );
+    assert_checked(
+        "opaque type Hidden<T> = { value: T }\nexport fn pass(x: Settable<Hidden<null>>): Settable<Hidden<null>> { x }",
+        false,
+    );
+    assert_checked(
+        "opaque type Empty = null\nconst empty: Empty = null\nexport const present = Some(empty)",
+        false,
+    );
+}
+
+#[test]
+fn generic_erasure_requires_a_proven_distinct_representation() {
+    for wrapper in ["Option", "Settable"] {
+        assert_checked(
+            &format!(
+                "type Patch<T> = Change({wrapper}<T>) | Skip\nexport fn pass<T>(x: Patch<T>): Patch<T> {{ x }}"
+            ),
+            true,
+        );
+        assert_checked(
+            &format!(
+                "type Patch<T> = Change({wrapper}<Array<T>>) | Skip\nexport fn pass<T>(x: Patch<T>): Patch<T> {{ x }}"
+            ),
+            false,
+        );
+    }
+}
