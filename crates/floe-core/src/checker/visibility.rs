@@ -112,13 +112,7 @@ impl Checker {
                                 "reduce method visibility or expose the owner",
                             );
                         } else if !hidden.is_empty() && f.exported && !f.internal {
-                            let owner_params = match &b.type_name.kind {
-                                crate::parser::ast::TypeExprKind::Named { type_args, .. } => {
-                                    type_args.as_slice()
-                                }
-                                _ => &[],
-                            };
-                            self.check_function_surface(f, owner_params, &hidden, item.span);
+                            self.check_function_surface(f, Some(&owner), &hidden, item.span);
                         }
                     }
                 }
@@ -140,7 +134,7 @@ impl Checker {
                 ItemKind::Function(d)
                     if !d.internal && (d.exported || default == Some(d.name.as_str())) =>
                 {
-                    self.check_function_surface(d, &[], &hidden, item.span)
+                    self.check_function_surface(d, None, &hidden, item.span)
                 }
                 ItemKind::Const(d)
                     if !d.internal
@@ -183,16 +177,23 @@ impl Checker {
     fn check_function_surface(
         &mut self,
         f: &FunctionDecl,
-        owner_params: &[crate::parser::ast::TypeExpr],
+        owner: Option<&str>,
         hidden: &HashSet<&str>,
         span: super::Span,
     ) {
         let mut refs = HashSet::new();
         collect_fn_type_names(f, &mut refs);
+        let owner_params = owner
+            .and_then(|name| self.env.lookup_type(name))
+            .filter(|info| {
+                matches!(
+                    info.def,
+                    super::TypeDef::Record(_) | super::TypeDef::Union(_)
+                )
+            })
+            .map_or(&[][..], |info| info.type_params.as_slice());
         for param in owner_params {
-            if let Some(name) = param.base_name() {
-                refs.remove(&name);
-            }
+            refs.remove(param);
         }
         for param in &f.type_params {
             refs.remove(&param.name);
