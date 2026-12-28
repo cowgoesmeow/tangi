@@ -30,12 +30,12 @@ Counts below are source counts, including blank lines; they do not measure gener
 
 | Surface | Before | After | Disposition |
 | --- | ---: | ---: | --- |
-| Store checkout source lines | 77 | 87 | Ten added lines include replacing two placeholder tests with behavior assertions and a concrete out-of-stock product fixture; code size is not the optimization target. |
+| Store checkout source lines | 77 | 110 | Formatted output includes two behavioral assertions and a concrete out-of-stock product fixture; code size is not the optimization target. |
 | Store contact validation matches | 2 | 0 | One predicate and one numeric length test now use `if`. |
 | Store stock full-result array constructions | 1 | 0 | `Array.find` returns only the first match. |
 | Tutorial terminal `Paid` action arms | 3 | 0 | One direct state result replaces the nested match; nonterminal action coverage remains. |
 | Confirmation source lines | 8 | 8 | No source rewrite justified. |
-| New generic readings source lines | absent | 37 | One reusable generic traversal plus temperature parsing/reporting. |
+| New generic readings source lines | absent | 39 | One reusable generic traversal plus temperature parsing/reporting. |
 | New deterministic consumer tests | 0 | 7 | Three confirmation tests, two readings tests and a CLI matrix on Bun and Node. |
 | Store placeholder assertions | 2 | 0 | Empty-cart error and ordered contact-error accumulation now assert actual values. |
 

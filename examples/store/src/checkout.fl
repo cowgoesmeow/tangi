@@ -1,4 +1,13 @@
-import { CartItem, Product, ProductId, ShippingInfo, ShippingUpdate, CheckoutError, OrderId, OrderStatus } from "./types"
+import {
+    CartItem,
+    Product,
+    ProductId,
+    ShippingInfo,
+    ShippingUpdate,
+    CheckoutError,
+    OrderId,
+    OrderStatus,
+} from "./types"
 import from "./product"
 
 // ── Validation helpers ─────────────────────────────────
@@ -69,19 +78,33 @@ export fn updateShippingExample(): ShippingUpdate {
 }
 
 test "empty cart fails validation" {
-    const shipping = ShippingInfo { name: "Ada", email: "ada@example.com", phone: "1234567", address: "Bay" }
+    const shipping = ShippingInfo {
+        name: "Ada",
+        email: "ada@example.com",
+        phone: "1234567",
+        address: "Bay",
+    }
     assert validateCheckout([], shipping) == Err([EmptyCart])
 }
 
 test "collect reports contact and stock errors in validation order" {
     const product = Product {
-        id: ProductId(1), title: "Sensor", description: "", category: "sensors",
-        price: 10, discountPercentage: 0, rating: 5, stock: 0,
-        tags: [], brand: "Bay", thumbnail: "", images: [],
+        id: ProductId(1),
+        title: "Sensor",
+        description: "",
+        category: "sensors",
+        price: 10,
+        discountPercentage: 0,
+        rating: 5,
+        stock: 0,
+        tags: [],
+        brand: "Bay",
+        thumbnail: "",
+        images: [],
     }
     const cart = [CartItem { product, quantity: 1 }]
     const shipping = ShippingInfo { name: "Ada", email: " bad ", phone: " 12 ", address: "Bay" }
-    assert validateCheckout(cart, shipping) == Err([
-        InvalidEmail("bad"), InvalidPhone("12"), OutOfStock(ProductId(1)),
-    ])
+    assert validateCheckout(cart, shipping) == Err(
+        [InvalidEmail("bad"), InvalidPhone("12"), OutOfStock(ProductId(1))],
+    )
 }

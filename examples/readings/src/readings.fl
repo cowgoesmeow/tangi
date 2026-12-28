@@ -14,6 +14,7 @@ fn parseReading(raw: string): Result<number, string> {
         Ok(number) -> Ok(number),
         Err(_) -> Err(`invalid number: "${raw}"`),
     }?
+
     if value >= -50 && value <= 60 {
         Ok(value)
     } else {
@@ -26,6 +27,7 @@ export fn summarize(inputs: Array<string>): Result<string, string> {
     const count = readings |> Array.length
     const average = ((readings |> Array.sum) / count) |> Number.toFixed(1)
     const warm = readings |> Array.count((value) => value >= 25)
+
     Ok(`Readings: ${count}; mean: ${average} C; at least 25 C: ${warm}`)
 }
 
