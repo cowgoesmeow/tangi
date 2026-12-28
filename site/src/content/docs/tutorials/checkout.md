@@ -212,7 +212,7 @@ To run the handwritten TypeScript alternative, save `checkout.ts` and change onl
 
 ## 4. See what happens when the model grows
 
-Try adding `Refunded(number)` to the Floe `Checkout` declaration, then run `bun run build` again. Both `transition` and `describe` have uncovered states: the build reports non-exhaustive matches. Decide which actions a refunded checkout accepts and how the UI displays it before implementing those arms. Adding an action variant requires revisiting the inner action matches for `Cart` and `Paying`; the terminal `Paid` policy intentionally rejects new actions too. Avoid a wildcard *state* arm: it would hide feedback when the state model grows.
+Try adding `Refunded(number)` to the Floe `Checkout` declaration, then run `bun run build` again. Both `transition` and `describe` have uncovered states: the build reports non-exhaustive matches. Decide which actions a refunded checkout accepts and how the UI displays it before implementing those arms. Adding an action variant requires revisiting the inner action matches for `Cart` and `Paying`; the terminal `Paid` policy intentionally rejects new actions too. Avoid a wildcard _state_ arm: it would hide feedback when the state model grows.
 
 In the TypeScript alternative, adding a corresponding union member makes the remaining value incompatible with `never` at the exhaustiveness checks when you type-check. The guarantee comes from the union and checking discipline, not from `switch` alone.
 

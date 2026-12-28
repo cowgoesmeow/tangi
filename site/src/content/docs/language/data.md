@@ -122,7 +122,6 @@ An inherent method defaults to its block's visibility. A method marked `export` 
 
 Publish a public entry module such as `export { Account } from "./account"` and point the package.json exports map at its emitted JavaScript and declarations. Do not expose implementation modules via wildcard subpaths: generated modules use ordinary JavaScript exports for internal calls. This is API encapsulation, not runtime secrecy.
 
-
 ## Project a field
 
 Inside a collection callback, `.active` reads the current element's field without naming the element.

@@ -91,7 +91,6 @@ export async fn confirm(
 
 `?` propagates the first domain error before invoking `save`. A present account ID of `0` and a present empty receipt are valid; absence is `undefined`, not a truthiness test. Promise rejection remains rejection: this function does not disguise a database outage as “missing account”. Keep exception handling in the transport adapter if it needs to turn that rejection into HTTP 500. No async propagation syntax is needed beyond `Promise.await` and `?`.
 
-
 ## Serve it
 
 Create `server.ts` at the project root:
