@@ -43,7 +43,7 @@ SUMS
 for platform in linux-x64 linux-arm64 windows-x64; do
   app=$work/$platform
   cp -R tests/compatibility/0.36 "$app"
-  echo '{"type":"module"}' > "$app/package.json"
+  echo '{"type":"module","exports":{".":{"types":"./dist/index.d.ts","import":"./dist/index.js"}}}' > "$app/package.json"
   echo '{"runtime":"browser"}' > "$app/floe.jsonc"
   if [[ $platform == linux-x64 ]]; then
     (cd "$app" && env -i PATH="$PATH" bash "$root/scripts/kiri/qualify.sh" "$platform" "$version" "$archives" "$work/previous" "$previous")
@@ -53,8 +53,12 @@ for platform in linux-x64 linux-arm64 windows-x64; do
       -v "$work/mise/bin:/tools:ro" -v "$archives:/archives:ro" -v "$app:/app" -w /app \
       -v "$PWD/scripts/kiri/qualify.sh:/qualify.sh:ro" "$image" bash /qualify.sh "$platform" "$version" /archives /previous "$previous"
   fi
+  api_cli=$(cd "$work/linux-x64/home" && HOME="$PWD" mise which --tool "http:floe@$version" floe)
   for stage in install upgrade rollback; do
     cp "$app/consumer.mts" "$app/$stage/"
+    cp "$app/package.json" "$app/$stage/"
+    ln -s "$root/node_modules" "$app/$stage/node_modules"
+    (cd "$app/$stage" && "$api_cli" api check "$app/api.json")
     node_modules/.bin/tsc --module nodenext --target es2022 --strict --exactOptionalPropertyTypes \
       --noUncheckedIndexedAccess "$app/$stage/consumer.mts"
     node "$app/$stage/consumer.mjs"
