@@ -143,7 +143,8 @@ const descriptions: Record<string, string> = {
   delete: "Send DELETE. Network exceptions become Err; HTTP error statuses remain Ok responses.",
   json: "Read a response as JSON, returning parsing failures as Err. The value is unknown until narrowed.",
   text: "Read a response as text, returning reading failures as Err.",
-  stringify: "Serialize a value with JSON.stringify semantics.",
+  stringify:
+    "Serialize a value. A missing top-level result is None. Native errors such as cycles still throw.",
   parse: "Parse input into a value; consult the return type for its failure representation.",
   empty: "Create an empty collection; its element types are inferred from context.",
   fromArray: "Create a collection from an array.",
@@ -198,7 +199,7 @@ const descriptions: Record<string, string> = {
   delay: "Resolve with unit after a delay in milliseconds.",
   compile: "Compile a regular expression and flags; invalid patterns become Err(ParseError).",
   test: "Test whether the regular expression matches the string; global/sticky expressions advance lastIndex.",
-  exec: "Return the first match and capture groups, or None; global/sticky expressions advance lastIndex.",
+  exec: "Return None for no match. Unmatched groups keep their position as None; empty captures are present. Global and sticky matches advance lastIndex.",
   source: "Read the regular expression's pattern source.",
   flags: "Read the regular expression's flags.",
   mapErr: "Transform the Err value, leaving Ok unchanged.",
@@ -265,7 +266,8 @@ const overrides: Record<string, string> = {
   "Option.filter": "Keep Some only if its value satisfies the predicate.",
   "Result.filter":
     "Keep Ok only if its value satisfies the predicate; otherwise return the supplied error.",
-  "Result.partition": "Return a tuple of all Ok values first and all Err values second.",
+  "Result.partition":
+    "Return a tuple of all Ok values first and all Err values second. Skip holes; visit inherited indices.",
   "Result.values": "Collect Ok values, discarding errors.",
   "Option.values": "Collect Some values, discarding None.",
   "Map.values": "Return map values in insertion order.",
