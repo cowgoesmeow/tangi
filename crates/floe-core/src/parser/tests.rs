@@ -94,6 +94,24 @@ fn nullable_grammar_rejects_nonnullable_unions_and_missing_operands() {
 }
 
 #[test]
+fn record_spreads_reject_operands_that_cannot_be_preserved() {
+    for operand in ["(A & B)", "A & B", "(A | null)", "A | null",
+        "{ field: string }", "(A, B)", "(A) -> B", "\"value\"", "null", "()"] {
+        for suffix in ["", " | null"] {
+            let source = format!("typealias Row = {{ ...{operand}, extra: string }}{suffix}");
+            let errors = parse(&source).expect_err(&source);
+            assert!(errors.iter().any(|error| error.message.contains("record spreads require a named type")),
+                "missing spread diagnostic for {source}: {errors:?}");
+        }
+    }
+    for operand in ["Base", "Base<string | null>", "typeof base", "(Base)", "((Base<string>))"] {
+        let ty = alias_type(&format!("typealias Row = {{ ...{operand} }} | null"));
+        assert!(matches!(&nullable_payload(&ty).kind,
+            TypeExprKind::Named { .. } | TypeExprKind::TypeOf(_)));
+    }
+}
+
+#[test]
 fn nullable_inline_records_preserve_spreads_and_empty_shapes() {
     let ty = alias_type("typealias Row = { ...Base<string>, extra: string } | null");
     let TypeExprKind::Intersection(parts) = &nullable_payload(&ty).kind else {

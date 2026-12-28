@@ -829,12 +829,59 @@ impl<'src> CstParser<'src> {
             self.builder.start_node(SyntaxKind::RECORD_SPREAD.into());
             self.bump(); // consume `...`
             self.eat_trivia();
+            let operand_start = self.pos;
             self.parse_type_expr();
+            if !self.record_spread_operand_is_named(operand_start, self.pos) {
+                self.error("record spreads require a named type or `typeof` value; use a named alias for compound types");
+            }
             self.builder.finish_node();
             return;
         }
 
         self.parse_record_field();
+    }
+
+    fn record_spread_operand_is_named(&self, mut start: usize, mut end: usize) -> bool {
+        // Parenthesized names lower to the same named type. Strip only parens
+        // around the whole operand, not function parameters or tuple elements.
+        loop {
+            while start < end && self.tokens[start].kind.is_trivia() {
+                start += 1;
+            }
+            while start < end && self.tokens[end - 1].kind.is_trivia() {
+                end -= 1;
+            }
+            if start == end {
+                return false;
+            }
+            if self.tokens[start].kind != TokenKind::LeftParen
+                || self.skip_balanced(start + 1, |kind| match kind {
+                    TokenKind::LeftParen => 1,
+                    TokenKind::RightParen => -1,
+                    _ => 0,
+                }) != end
+            {
+                break;
+            }
+            start += 1;
+            end -= 1;
+        }
+        let first = &self.tokens[start].kind;
+        if !first.can_bind() && *first != TokenKind::Typeof {
+            return false;
+        }
+        let mut depth = 0;
+        for token in &self.tokens[start..end] {
+            match token.kind {
+                TokenKind::LeftParen | TokenKind::LeftBracket | TokenKind::LeftBrace
+                | TokenKind::LessThan => depth += 1,
+                TokenKind::RightParen | TokenKind::RightBracket | TokenKind::RightBrace
+                | TokenKind::GreaterThan => depth -= 1,
+                TokenKind::Amp | TokenKind::VerticalBar | TokenKind::Comma if depth == 0 => return false,
+                _ => {}
+            }
+        }
+        true
     }
 
     fn parse_record_field(&mut self) {
