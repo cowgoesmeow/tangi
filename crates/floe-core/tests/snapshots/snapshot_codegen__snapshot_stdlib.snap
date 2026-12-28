@@ -92,9 +92,9 @@ const _res_to_opt = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => 
 
 const _res_or = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([{ ok: false as const, error: "fail" }, { ok: true as const, value: 42 }], ($arg0, $arg1) => ($arg0.ok ? $arg0 : $arg1));
 
-const _res_values = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[{ ok: true as const, value: 1 }, { ok: false as const, error: "x" }, { ok: true as const, value: 3 }]], ($arg0) => ((() => { const _a = $arg0; const _r = []; for (const _v of _a) { if (_v.ok) _r.push(_v.value); } return _r; })()));
+const _res_values = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[{ ok: true as const, value: 1 }, { ok: false as const, error: "x" }, { ok: true as const, value: 3 }]], ($arg0) => ((() => { const _a = $arg0; const _r = []; const _n = _a.length; for (let _i = 0; _i < _n; _i++) { if (!(_i in _a)) continue; const _v = _a[_i]; if (_v.ok) _r.push(_v.value); } return _r; })()));
 
-const _res_partition = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[{ ok: true as const, value: 1 }, { ok: false as const, error: "x" }, { ok: true as const, value: 3 }]], ($arg0) => ((() => { const _a = $arg0; const _ok = []; const _err = []; for (const _v of _a) { if (_v.ok) _ok.push(_v.value); else _err.push(_v.error); } return [_ok, _err] as const; })()));
+const _res_partition = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[{ ok: true as const, value: 1 }, { ok: false as const, error: "x" }, { ok: true as const, value: 3 }]], ($arg0) => ((() => { const _a = $arg0; const _ok = []; const _err = []; const _n = _a.length; for (let _i = 0; _i < _n; _i++) { if (!(_i in _a)) continue; const _v = _a[_i]; if (_v.ok) _ok.push(_v.value); else _err.push(_v.error); } return [_ok, _err] as const; })()));
 
 const _trimmed = "  hello  ".trim();
 

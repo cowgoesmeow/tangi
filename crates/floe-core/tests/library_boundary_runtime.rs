@@ -118,3 +118,50 @@ for (const stringify of [direct, piped, strict]) {
 "#);
 }
 
+#[test]
+fn result_sparse_visits_and_termination_are_consistent() {
+    strict_run(r#"
+export fn all(xs: Array<Result<number, string>>) { Result.all(xs) }
+export fn allPipe(xs: Array<Result<number, string>>) { xs |> Result.all }
+export fn any(xs: Array<Result<number, string>>) { Result.any(xs) }
+export fn anyPipe(xs: Array<Result<number, string>>) { xs |> Result.any }
+export fn values(xs: Array<Result<number, string>>) { Result.values(xs) }
+export fn valuesPipe(xs: Array<Result<number, string>>) { xs |> Result.values }
+export fn partition(xs: Array<Result<number, string>>) { Result.partition(xs) }
+export fn partitionPipe(xs: Array<Result<number, string>>) { xs |> Result.partition }
+export fn collect(xs: Array<Result<number, string>>) { Result.collect(xs) }
+export fn collectPipe(xs: Array<Result<number, string>>) { xs |> Result.collect }
+"#, r#"
+type R = { ok: true; value: number } | { ok: false; error: string };
+const cases: [(xs: R[]) => unknown, unknown, number[]][] = [
+    [all, {ok:false,error:'first'}, [1]], [allPipe, {ok:false,error:'first'}, [1]],
+    [any, {ok:true,value:0}, [1,2]], [anyPipe, {ok:true,value:0}, [1,2]],
+    [values, [0], [1,2,4]], [valuesPipe, [0], [1,2,4]],
+    [partition, [[0],['first','last']], [1,2,4]], [partitionPipe, [[0],['first','last']], [1,2,4]],
+    [collect, {ok:false,error:['first','last']}, [1,2,4]], [collectPipe, {ok:false,error:['first','last']}, [1,2,4]],
+];
+for (const [operation, expected, visits] of cases) {
+    const seen: number[] = [];
+    const xs: R[] = new Array(5);
+    const prototype = Object.create(Array.prototype);
+    Object.defineProperty(prototype, 2, { get() { seen.push(2); return {ok:true,value:0}; } });
+    Object.setPrototypeOf(xs, prototype);
+    Object.defineProperty(xs, 1, { get() { seen.push(1); return {ok:false,error:'first'}; } });
+    Object.defineProperty(xs, 4, { get() { seen.push(4); return {ok:false,error:'last'}; } });
+    equal(operation(xs), expected);
+    equal(seen, visits);
+    assert(!(0 in xs) && !(3 in xs));
+}
+const holes: R[] = new Array(3);
+equal(all(holes), {ok:true,value:[]});
+equal(any(holes), {ok:false,error:[]});
+equal(values(holes), []);
+equal(partition(holes), [[],[]]);
+equal(collect(holes), {ok:true,value:[]});
+for (const operation of [all, allPipe, collect, collectPipe]) {
+    const sparse: R[] = new Array(4); sparse[1] = {ok:true,value:0}; sparse[3] = {ok:true,value:2};
+    equal(operation(sparse), {ok:true,value:[0,2]});
+}
+"#);
+}
+
