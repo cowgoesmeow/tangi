@@ -197,10 +197,18 @@ impl TypeContext {
                     for func in &block.functions {
                         ctx.local_for_block_fn_names
                             .insert(for_block_fn_name(&block.type_name, &func.name));
-                        if func.exported && block.trait_name.is_none()
+                        if func.exported
+                            && !func.internal
+                            && block.trait_name.is_none()
                             && let Some(owner) = for_block_base_type_name(&block.type_name)
                         {
-                            ctx.public_methods.entry(owner.to_owned()).or_default().push((func.name.clone(), for_block_fn_name(&block.type_name, &func.name)));
+                            ctx.public_methods
+                                .entry(owner.to_owned())
+                                .or_default()
+                                .push((
+                                    func.name.clone(),
+                                    for_block_fn_name(&block.type_name, &func.name),
+                                ));
                         }
                     }
                     if let Some(trait_name) = &block.trait_name
@@ -314,7 +322,8 @@ impl TypeContext {
 
     fn register_decl_params(&mut self, name: &str, decl: &TypedTypeDecl) {
         if !decl.type_params.is_empty() {
-            self.decl_params.insert(name.to_owned(), decl.type_params.clone());
+            self.decl_params
+                .insert(name.to_owned(), decl.type_params.clone());
         } else {
             self.decl_params.remove(name);
         }
@@ -334,6 +343,10 @@ impl TypeContext {
                         })
                     })
                     .collect();
+                self.variant_info.insert(
+                    format!("{}.{}", decl.name, variant.name),
+                    (decl.name.clone(), field_names.clone()),
+                );
                 self.variant_info
                     .insert(variant.name.clone(), (decl.name.clone(), field_names));
             }
@@ -564,7 +577,11 @@ impl<'a> TypeScriptGenerator<'a> {
             .map(|item| self.emit_item(item))
             .collect();
         let mut prefix = Vec::new();
-        if (self.record_helper.is_some() || !self.validation_helpers.is_empty() || self.error_constructor.is_some() || self.filter_map_helper.is_some() || !self.projection_bindings.is_empty())
+        if (self.record_helper.is_some()
+            || !self.validation_helpers.is_empty()
+            || self.error_constructor.is_some()
+            || self.filter_map_helper.is_some()
+            || !self.projection_bindings.is_empty())
             && !program.items.iter().any(|item| match &item.kind {
                 ItemKind::Import(_) | ItemKind::ReExport(_) | ItemKind::DefaultExport(_) => true,
                 ItemKind::Const(decl) => decl.exported,
@@ -585,7 +602,10 @@ impl<'a> TypeScriptGenerator<'a> {
             prefix.push(pretty::str("\n\n"));
         }
         if let Some(name) = &self.record_helper {
-            prefix.push(pretty::str(super::abi::record_helper(name, self.ctx.local_names.contains("globalThis"))));
+            prefix.push(pretty::str(super::abi::record_helper(
+                name,
+                self.ctx.local_names.contains("globalThis"),
+            )));
         }
         if let Some(name) = &self.error_constructor {
             let constructor = if !self.ctx.local_names.contains("globalThis") {
@@ -598,7 +618,11 @@ impl<'a> TypeScriptGenerator<'a> {
             prefix.push(pretty::str(format!("const {name} = {constructor};\n\n")));
         }
         for (checks, name) in std::mem::take(&mut self.validation_helpers) {
-            let active = if checks.contains("__active.") { "const __active = new WeakSet<object>(); " } else { "" };
+            let active = if checks.contains("__active.") {
+                "const __active = new WeakSet<object>(); "
+            } else {
+                ""
+            };
             prefix.push(pretty::str(format!(
                 "function {name}<T>(__v: unknown) {{ {active}{checks}return {{ ok: true as const, value: __v as T }}; }}\n\n"
             )));
@@ -607,7 +631,9 @@ impl<'a> TypeScriptGenerator<'a> {
             prefix.push(deep_equal_doc());
         }
         if let Some(name) = &self.filter_map_helper {
-            prefix.push(pretty::str(FILTER_MAP_HELPER.replace("$floeFilterMap", name)));
+            prefix.push(pretty::str(
+                FILTER_MAP_HELPER.replace("$floeFilterMap", name),
+            ));
         }
         if has_interfaces {
             prefix.push(interface_doc);
@@ -649,7 +675,9 @@ impl<'a> TypeScriptGenerator<'a> {
             if self.error_constructor.is_none() {
                 self.error_constructor = Some(self.fresh_capture_name());
             }
-            self.error_constructor.as_deref().expect("allocated constructor alias")
+            self.error_constructor
+                .as_deref()
+                .expect("allocated constructor alias")
         } else {
             "globalThis.Error"
         };

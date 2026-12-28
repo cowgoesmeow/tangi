@@ -37,16 +37,17 @@ impl Checker {
         else {
             return false;
         };
-        let Some(info) = self.env.lookup_type(name) else {
+        let Some(info) = self.env.lookup_type(name).cloned() else {
             return false;
         };
-        if block.trait_name.is_some() || !matches!(info.def, TypeDef::Record(_)) {
+        if block.trait_name.is_some() || !matches!(info.def, TypeDef::Record(_) | TypeDef::Union(_))
+        {
             return false;
         }
         if type_args.len() != info.type_params.len() || !type_args.iter().zip(&info.type_params).all(|(arg, param)| {
             matches!(&arg.kind, TypeExprKind::Named { name, type_args, .. } if name == param && type_args.is_empty())
         }) {
-            self.emit_error(format!("impl must use the declared parameters of `{name}`"), block.span, ErrorCode::TypeMismatch, "use the same type parameters as the struct");
+            self.emit_error(format!("impl must use the declared parameters of `{name}`"), block.span, ErrorCode::TypeMismatch, "use the same type parameters as the owner");
             return true;
         }
         let outer = std::mem::take(&mut self.active_type_params);
@@ -57,6 +58,19 @@ impl Checker {
             .collect();
         let receiver = self.resolve_type(&block.type_name);
         for func in &block.functions {
+            if matches!(&info.def, TypeDef::Union(variants) if variants.iter().any(|variant| variant.name == func.name))
+            {
+                self.emit_error(
+                    format!(
+                        "method `{name}.{}` conflicts with an enum variant",
+                        func.name
+                    ),
+                    block.span,
+                    ErrorCode::DuplicateDefinition,
+                    "choose a method name distinct from the variants",
+                );
+                continue;
+            }
             if !imported {
                 self.validate_non_self_params_have_types(&func.params, "impl method", &func.name);
             }
@@ -107,6 +121,23 @@ impl Checker {
                         self.fresh_type_var()
                     }
                 });
+            let ret = if func.async_fn || super::body_has_promise_await(&func.body) {
+                if matches!(ret, Type::Promise(_)) {
+                    if func.async_fn && !imported {
+                        self.emit_error(
+                            format!("async method `{}` already implies Promise<T>", func.name),
+                            block.span,
+                            ErrorCode::TypeMismatch,
+                            "remove the redundant Promise wrapper",
+                        );
+                    }
+                    ret
+                } else {
+                    Type::Promise(Arc::new(ret))
+                }
+            } else {
+                ret
+            };
             // Explicit call arguments specialize the method first (map<U>);
             // trailing owner parameters are inferred from self or factory inputs.
             generics.rotate_left(owner_params.len());
@@ -134,7 +165,7 @@ impl Checker {
                     format!("duplicate method `{name}.{}`", func.name),
                     block.span,
                     ErrorCode::DuplicateDefinition,
-                    "already defined for this struct",
+                    "already defined for this type",
                 );
             }
         }
@@ -153,7 +184,7 @@ impl Checker {
             || !self
                 .env
                 .lookup_type(name)
-                .is_some_and(|info| matches!(info.def, TypeDef::Record(_)))
+                .is_some_and(|info| matches!(info.def, TypeDef::Record(_) | TypeDef::Union(_)))
         {
             return false;
         }

@@ -225,7 +225,10 @@ impl Checker {
                 );
             } else {
                 self.unused.mutable.insert(span, false);
-                self.expr_types.resolution_mut().unstable_bindings.insert(span);
+                self.expr_types
+                    .resolution_mut()
+                    .unstable_bindings
+                    .insert(span);
             }
         }
         // Resolve the type annotation first so we can use it for bidirectional inference
@@ -1014,6 +1017,25 @@ impl Checker {
         // duplicate impls.
         if let Some(ref trait_name) = block.trait_name {
             self.unused.used_names.insert(trait_name.clone());
+            if let Some(owner) = &type_name {
+                for func in &block.functions {
+                    if self
+                        .struct_methods
+                        .get(&func.name)
+                        .is_some_and(|methods| methods.contains_key(owner))
+                    {
+                        self.emit_error(
+                            format!(
+                                "trait method conflicts with inherent method `{owner}.{}`",
+                                func.name
+                            ),
+                            block.span,
+                            ErrorCode::DuplicateDefinition,
+                            "rename the inherent method",
+                        );
+                    }
+                }
+            }
 
             // Structural types (tuples, inline records, function types,
             // intersections) have no nominal anchor for coherence. Reject
@@ -1154,7 +1176,12 @@ impl Checker {
         }
     }
 
-    pub(super) fn check_method_body(&mut self, func: &FunctionDecl, param_types: &[Type], return_type: &Type) {
+    pub(super) fn check_method_body(
+        &mut self,
+        func: &FunctionDecl,
+        param_types: &[Type],
+        return_type: &Type,
+    ) {
         // Check the function body
         let prev_return_type = self.ctx.current_return_type.take();
         let outer_callback = self.ctx.callback.take();
@@ -1165,7 +1192,7 @@ impl Checker {
             _ => return_type.clone(),
         };
         self.ctx.current_return_type = Some(effective_return.clone());
-        self.ctx.expected_type = Some(effective_return);
+        self.ctx.expected_type = Some(effective_return.clone());
 
         self.env.push_scope();
 
@@ -1194,8 +1221,14 @@ impl Checker {
         }
 
         let body_type = self.check_expr(&func.body);
+        let body_type = match body_type {
+            Type::Promise(inner) if func.async_fn || super::body_has_promise_await(&func.body) => {
+                inner.as_ref().clone()
+            }
+            ty => ty,
+        };
         if func.return_type.is_none() {
-            let _ = super::unify::unify(return_type, &body_type);
+            let _ = super::unify::unify(&effective_return, &body_type);
         }
 
         if let Some(ref declared_return) = func.return_type {

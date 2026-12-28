@@ -283,6 +283,19 @@ impl<'a> TypeScriptGenerator<'a> {
                             .iter()
                             .any(|declaration| declaration.name == spec.name)
                         && !module.const_names.contains(&spec.name)
+                        && !module.type_decls.iter().any(|declaration| {
+                            declaration.name == spec.name
+                                && matches!(declaration.def, TypeDef::Union(_))
+                        })
+                        && !module.for_blocks.iter().any(|block| {
+                            block.trait_name.is_none()
+                                && for_block_base_type_name(&block.type_name)
+                                    == Some(spec.name.as_str())
+                                && block
+                                    .functions
+                                    .iter()
+                                    .any(|function| function.exported && !function.internal)
+                        })
                 })
             {
                 s.push_str("type ");
@@ -853,10 +866,19 @@ impl<'a> TypeScriptGenerator<'a> {
         docs.push(pretty::str("function "));
         docs.push(pretty::str(for_block_fn_name(for_type, &func.name)));
         let owner_params = for_type.base_name().and_then(|owner| {
-            matches!(self.ctx.type_defs.get(&owner), Some(TypeDef::Record(_))).then(|| self.ctx.decl_params.get(&owner)).flatten()
+            matches!(
+                self.ctx.type_defs.get(&owner),
+                Some(TypeDef::Record(_) | TypeDef::Union(_))
+            )
+            .then(|| self.ctx.decl_params.get(&owner))
+            .flatten()
         });
-        let params = func.type_params.iter().map(|p| p.name.as_str())
-            .chain(owner_params.into_iter().flatten().map(String::as_str)).collect::<Vec<_>>();
+        let params = func
+            .type_params
+            .iter()
+            .map(|p| p.name.as_str())
+            .chain(owner_params.into_iter().flatten().map(String::as_str))
+            .collect::<Vec<_>>();
         if !params.is_empty() {
             docs.push(pretty::str(format!("<{}>", params.join(", "))));
         }
@@ -1021,18 +1043,71 @@ impl<'a> TypeScriptGenerator<'a> {
 
         docs.push(pretty::str(";"));
         let ctx = self.ctx;
-        if decl.exported && matches!(decl.def, TypeDef::Record(_))
+        if decl.exported
+            && matches!(decl.def, TypeDef::Record(_))
             && let Some(methods) = ctx.public_methods.get(&decl.name)
         {
             docs.push(pretty::str(format!("\nexport const {}: {{", decl.name)));
             for (method, implementation) in methods {
-                docs.push(pretty::str(format!(" readonly {method}: typeof {implementation};")));
+                docs.push(pretty::str(format!(
+                    " readonly {method}: typeof {implementation};"
+                )));
             }
             docs.push(pretty::str(" } = {"));
             for (method, implementation) in methods {
                 docs.push(pretty::str(format!(" {method}: {implementation},")));
             }
             docs.push(pretty::str(" };"));
+        }
+        if decl.exported
+            && let TypeDef::Union(variants) = &decl.def
+        {
+            docs.push(pretty::str(format!("\nexport const {} = {{", decl.name)));
+            for variant in variants {
+                docs.push(pretty::str(format!("\n  {}: ", variant.name)));
+                if variant.fields.is_empty() {
+                    docs.push(pretty::str(format!(
+                        "{{ {TAG_FIELD}: \"{}\" }} as const,",
+                        variant.name
+                    )));
+                    continue;
+                }
+                if !decl.type_params.is_empty() {
+                    docs.push(pretty::str(format!("<{}>", decl.type_params.join(", "))));
+                }
+                docs.push(pretty::str("("));
+                for (index, field) in variant.fields.iter().enumerate() {
+                    if index > 0 {
+                        docs.push(pretty::str(", "));
+                    }
+                    docs.push(pretty::str(format!("arg{index}: ")));
+                    docs.push(self.emit_type_expr(&field.type_ann));
+                }
+                docs.push(pretty::str(format!("): {}", decl.name)));
+                if !decl.type_params.is_empty() {
+                    docs.push(pretty::str(format!("<{}>", decl.type_params.join(", "))));
+                }
+                docs.push(pretty::str(format!(
+                    " => ({{ {TAG_FIELD}: \"{}\"",
+                    variant.name
+                )));
+                for (index, field) in variant.fields.iter().enumerate() {
+                    let name = field.name.clone().unwrap_or_else(|| {
+                        type_layout::positional_field_name(index, variant.fields.len())
+                    });
+                    docs.push(pretty::str(format!(
+                        ", {}: arg{index}",
+                        super::expression::property_key(&name)
+                    )));
+                }
+                docs.push(pretty::str(" }),"));
+            }
+            if let Some(methods) = ctx.public_methods.get(&decl.name) {
+                for (method, implementation) in methods {
+                    docs.push(pretty::str(format!("\n  {method}: {implementation},")));
+                }
+            }
+            docs.push(pretty::str("\n};"));
         }
         if let Some(fields) = ctx.record_default_helpers.get(&decl.name) {
             docs.push(pretty::str(format!(
@@ -1045,7 +1120,10 @@ impl<'a> TypeScriptGenerator<'a> {
                 };
                 let (declarations, body) =
                     self.in_projection_scope(|generator| generator.emit_expr(value));
-                docs.push(pretty::str(format!("\n  {}: () => {{ ", super::expression::property_key(&field.name))));
+                docs.push(pretty::str(format!(
+                    "\n  {}: () => {{ ",
+                    super::expression::property_key(&field.name)
+                )));
                 if let Some(declarations) = declarations {
                     docs.push(declarations);
                 }
@@ -1359,7 +1437,9 @@ impl TypeScriptGenerator<'_> {
         let outer_context =
             std::mem::replace(&mut self.capture_context, CaptureContext::ControlFlow);
         let tail = plan.steps.last().filter(|step| {
-            let (Step::If { name, .. } | Step::Match { name, .. } | Step::Scope { name, .. }) = step else {
+            let (Step::If { name, .. } | Step::Match { name, .. } | Step::Scope { name, .. }) =
+                step
+            else {
                 return false;
             };
             plan.value.id == crate::parser::ast::ExprId::SYNTHETIC
@@ -1369,25 +1449,30 @@ impl TypeScriptGenerator<'_> {
         let mut docs = Vec::new();
         docs.push(self.emit_return_steps(&plan.steps[..prefix_len]));
         match tail {
-            Some(Step::If { branches, otherwise, .. }) => {
+            Some(Step::If {
+                branches,
+                otherwise,
+                ..
+            }) => {
                 for (condition, body) in branches {
                     docs.extend([
                         self.emit_return_plan(condition),
                         pretty::str("if ("),
                         self.emit_if_body(&condition.value),
                         pretty::str(") {"),
-                        pretty::nest(2, pretty::concat([
-                            pretty::line(),
-                            self.emit_return_tail_plan(body),
-                        ])),
+                        pretty::nest(
+                            2,
+                            pretty::concat([pretty::line(), self.emit_return_tail_plan(body)]),
+                        ),
                         pretty::line(),
                         pretty::str("}"),
                         pretty::line(),
                     ]);
                 }
-                docs.push(Self::function_block(None, pretty::concat([
-                    pretty::line(), self.emit_return_tail_plan(otherwise),
-                ])));
+                docs.push(Self::function_block(
+                    None,
+                    pretty::concat([pretty::line(), self.emit_return_tail_plan(otherwise)]),
+                ));
             }
             Some(Step::Match { subject, arms, .. }) => {
                 for arm in arms {
@@ -1405,17 +1490,24 @@ impl TypeScriptGenerator<'_> {
                             pretty::str("if ("),
                             self.emit_expr(&guard.value),
                             pretty::str(") {"),
-                            pretty::nest(2, pretty::concat([
-                                pretty::line(),
-                                self.emit_return_tail_plan(&arm.body),
-                            ])),
+                            pretty::nest(
+                                2,
+                                pretty::concat([
+                                    pretty::line(),
+                                    self.emit_return_tail_plan(&arm.body),
+                                ]),
+                            ),
                             pretty::line(),
                             pretty::str("}"),
                         ]);
                     } else {
                         body.push(self.emit_return_tail_plan(&arm.body));
                     }
-                    if matches!(arm.original.pattern.kind, crate::parser::ast::PatternKind::Wildcard | crate::parser::ast::PatternKind::Binding(_)) {
+                    if matches!(
+                        arm.original.pattern.kind,
+                        crate::parser::ast::PatternKind::Wildcard
+                            | crate::parser::ast::PatternKind::Binding(_)
+                    ) {
                         docs.push(pretty::str("{"));
                     } else {
                         docs.extend([pretty::str("if ("), condition, pretty::str(") {")]);
@@ -1427,25 +1519,27 @@ impl TypeScriptGenerator<'_> {
                         pretty::line(),
                     ]);
                 }
-                if !arms.last().is_some_and(|arm| arm.guard.is_none()
-                    && matches!(arm.original.pattern.kind, crate::parser::ast::PatternKind::Wildcard | crate::parser::ast::PatternKind::Binding(_)))
-                {
+                if !arms.last().is_some_and(|arm| {
+                    arm.guard.is_none()
+                        && matches!(
+                            arm.original.pattern.kind,
+                            crate::parser::ast::PatternKind::Wildcard
+                                | crate::parser::ast::PatternKind::Binding(_)
+                        )
+                }) {
                     docs.push(self.match_failure("Non-exhaustive match"));
                 }
             }
             Some(Step::Scope { body, .. }) => docs.extend([
                 pretty::str("{"),
-                pretty::nest(2, pretty::concat([
-                    pretty::line(),
-                    self.emit_return_tail_plan(body),
-                ])),
+                pretty::nest(
+                    2,
+                    pretty::concat([pretty::line(), self.emit_return_tail_plan(body)]),
+                ),
                 pretty::line(),
                 pretty::str("}"),
             ]),
-            _ => docs.push(self.emit_to(
-                &plan.value,
-                super::control_flow::Destination::Return,
-            )),
+            _ => docs.push(self.emit_to(&plan.value, super::control_flow::Destination::Return)),
         }
         self.capture_context = outer_context;
         pretty::concat(docs)
@@ -1465,14 +1559,24 @@ impl TypeScriptGenerator<'_> {
                 Step::Bind { name, value } => {
                     docs.push(self.emit_control_flow_capture(name, value));
                 }
-                Step::Callable { name, value, inputs } => {
+                Step::Callable {
+                    name,
+                    value,
+                    inputs,
+                } => {
                     docs.push(pretty::concat([
                         pretty::str(format!("const {name} = ")),
-                        self.emit_callable_inputs(None, value, &[], true, inputs.len(), &|slot| inputs[slot].as_deref()),
+                        self.emit_callable_inputs(None, value, &[], true, inputs.len(), &|slot| {
+                            inputs[slot].as_deref()
+                        }),
                         pretty::str(";"),
                     ]));
                 }
-                Step::Unwrap { name, value, binding } => {
+                Step::Unwrap {
+                    name,
+                    value,
+                    binding,
+                } => {
                     self.emit_unwrap(name, binding.as_deref().unwrap_or(name), value, &mut docs);
                 }
                 Step::Item(item) => docs.push(self.emit_item(item)),
@@ -1639,7 +1743,11 @@ impl TypeScriptGenerator<'_> {
                 body.push(pretty::str("}"));
             }
             arm_docs.push(pretty::line());
-            if matches!(arm.original.pattern.kind, crate::parser::ast::PatternKind::Wildcard | crate::parser::ast::PatternKind::Binding(_)) {
+            if matches!(
+                arm.original.pattern.kind,
+                crate::parser::ast::PatternKind::Wildcard
+                    | crate::parser::ast::PatternKind::Binding(_)
+            ) {
                 arm_docs.push(pretty::str("{"));
             } else {
                 arm_docs.extend([pretty::str("if ("), condition, pretty::str(") {")]);
@@ -1651,9 +1759,14 @@ impl TypeScriptGenerator<'_> {
             arm_docs.push(pretty::line());
             arm_docs.push(pretty::str("}"));
         }
-        if !arms.last().is_some_and(|arm| arm.guard.is_none()
-            && matches!(arm.original.pattern.kind, crate::parser::ast::PatternKind::Wildcard | crate::parser::ast::PatternKind::Binding(_)))
-        {
+        if !arms.last().is_some_and(|arm| {
+            arm.guard.is_none()
+                && matches!(
+                    arm.original.pattern.kind,
+                    crate::parser::ast::PatternKind::Wildcard
+                        | crate::parser::ast::PatternKind::Binding(_)
+                )
+        }) {
             arm_docs.push(pretty::line());
             arm_docs.push(self.match_failure("Non-exhaustive match"));
         }
