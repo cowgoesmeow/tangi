@@ -91,9 +91,9 @@ pub(super) fn render_variants(
             args,
             spread: None,
             ..
-        } if args.is_empty() && unit_variants.contains(&type_name.as_str()) => {
+        } if args.is_empty() && unit_variants.contains(&type_name.rsplit('.').next()?) => {
             let tag = crate::type_layout::TAG_FIELD;
-            let name = serde_json::to_string(type_name).ok()?;
+            let name = serde_json::to_string(type_name.rsplit('.').next()?).ok()?;
             write!(out, "{{ {tag}: {name} }}").ok()?;
         }
         ExprKind::Call { args, .. }
