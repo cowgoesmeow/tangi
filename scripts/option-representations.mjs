@@ -129,8 +129,37 @@ for (const a of [selective, tagged]) {
 const record = { present: undefined, nullable: null };
 check(Object.hasOwn(record, 'present') && !Object.hasOwn(record, 'missing'), 'presence differs from undefined value');
 check(!Object.hasOwn(JSON.parse(JSON.stringify(record)), 'present'), 'JSON loses record presence');
-const settable = { set: true, value: undefined };
-check(settable.set && raw.isNone(settable.value), 'Settable set(undefined) is not an Option None operation');
+// Erased Settable<T>: undefined = Unchanged, null = Clear, otherwise Value(T).
+// Its payload domain must exclude both sentinels, unlike Option's null-as-Some.
+const unchanged = undefined;
+const clear = null;
+const classifySettable = operation => operation === undefined ? 'Unchanged'
+  : operation === null ? 'Clear' : 'Value';
+const settableValue = value => {
+  if (value === undefined || value === null) {
+    throw new TypeError('Erased Settable Value payload collides with Unchanged/Clear');
+  }
+  return value;
+};
+const applySettable = (current, operation) => operation === undefined ? current : operation;
+check(classifySettable(unchanged) === 'Unchanged', 'erased Unchanged sentinel');
+check(classifySettable(clear) === 'Clear', 'erased Clear sentinel');
+check(classifySettable(settableValue(0)) === 'Value', 'falsy payload remains Value');
+check(applySettable(7, unchanged) === 7, 'Unchanged preserves existing value');
+check(applySettable(7, clear) === null, 'Clear removes existing value');
+check(applySettable(7, settableValue(false)) === false, 'Value replaces existing value');
+check(classifySettable(undefined) !== 'Value', 'unchecked Value(undefined) collides with Unchanged');
+check(classifySettable(null) !== 'Value', 'unchecked Value(null) collides with Clear');
+for (const ambiguous of [undefined, null]) {
+  assert.throws(() => settableValue(ambiguous), {
+    name: 'TypeError',
+    message: 'Erased Settable Value payload collides with Unchanged/Clear',
+  });
+  checks++;
+}
+check(!tagged.isNone(tagged.some(null)) && classifySettable(null) === 'Clear',
+  'Option null-as-Some is distinct from Settable Clear');
+console.log('Erased Settable: undefined=Unchanged, null=Clear, other payloads=Value; Value(undefined/null) must be rejected because both collide with operation sentinels.');
 console.log('Counterexamples: raw nesting collapses; local symbols fail duplicated packages; global symbols collide with generic payloads and cannot clone; JSON drops explicit undefined and record presence.');
 console.log('Property presence and Settable require independent operations, not Option predicates.');
 

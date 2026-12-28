@@ -58,7 +58,7 @@ export async fn asynchronous(load: () -> Promise<number>, mark: (string) -> numb
   const value = load() |> await
   mark("after") + match value { 1 -> mark("arm"), _ -> mark("other") }
 }
-export fn option(value: Option<number>, fallback: number): number { Option.unwrapOr(value, fallback) }
+export fn option(value: Option<${baseline ? 'number' : 'number | null'}>, fallback: number): ${baseline ? 'number' : 'number | null'} { Option.unwrapOr(value, fallback) }
 `;
 
 try {
@@ -134,7 +134,9 @@ try {
   }), ['load', 'get'], 2);
   await test('fallback getter exception identity', () => {
     const sentinel = {};
-    assert.throws(() => m.getters(() => 1, { get value() { throw sentinel; } }), e => e === sentinel);
+    assert.throws(() => m.getters(() => 1, {
+      get value() { throw sentinel; }, invoke: x => x,
+    }), e => e === sentinel);
   });
   for (const name of ['shortAnd', 'shortOr']) for (const left of [false, true]) {
     const skip = name === 'shortAnd' ? !left : left;
