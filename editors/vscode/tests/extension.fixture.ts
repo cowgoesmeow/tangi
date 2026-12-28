@@ -18,6 +18,7 @@ type Callback = (...args: unknown[]) => unknown;
 const listeners: Record<string, Callback> = {};
 const listen = (name: string) => (callback: Callback) => { listeners[name] = callback; return { dispose() {} }; };
 type Client = { id: string; disposed: boolean; server: { command: string }; options: { middleware: Middleware } };
+let transition: ((id: string, method: string, path: string) => void) | undefined;
 const clients: Client[] = [], watches: { disposed: boolean }[] = [], notices: string[] = [], outputs: string[] = [], published: unknown[][] = [];
 const pending: ((error: Error | null, stdout: string, stderr: string) => void)[] = [];
 let startGate: { root: string; promise: Promise<void> } | undefined;
@@ -53,7 +54,8 @@ const workspace = {
       return fallback;
     },
   }),
-  createFileSystemWatcher: () => { const watcher = { disposed: false, dispose() { this.disposed = true; } }; watches.push(watcher); return watcher; },
+  createFileSystemWatcher: () => { const watcher = { disposed: false, onDidCreate() {}, onDidChange() {}, onDidDelete() {}, dispose() { this.disposed = true; } }; watches.push(watcher); return watcher; },
+  onDidOpenTextDocument: listen('open'),
   onDidGrantWorkspaceTrust: listen('trust'), onDidChangeWorkspaceFolders: listen('folders'),
   onDidChangeConfiguration: listen('config'), onDidChangeTextDocument: listen('change'), onDidCloseTextDocument: listen('close'),
 };
@@ -66,6 +68,11 @@ mock.module('vscode', () => ({
 mock.module('vscode-languageclient/node', () => ({ State: { Running: 2, Starting: 1 }, LanguageClient: class {
   disposed = false; callback = (_event: { newState: number }) => {};
   constructor(public id: string, _name: string, public server: { command: string }, public options: { middleware: Middleware }) { clients.push(this); }
+  code2ProtocolConverter = {
+    asOpenTextDocumentParams: (doc: TextDocument) => doc.uri.fsPath,
+    asCloseTextDocumentParams: (doc: TextDocument) => doc.uri.fsPath,
+  };
+  async sendNotification(method: string, path: string) { transition?.(this.id, method, path); }
   onDidChangeState(callback: (event: { newState: number }) => void) { this.callback = callback; }
   getFeature(method: string) {
     assert.equal(method, 'textDocument/formatting');
@@ -260,6 +267,24 @@ await standalone.options.middleware.provideHover!(linkedDocument, {} as never, t
   () => assert.fail('consumer claimed a linked document feature'));
 standalone.options.middleware.handleDiagnostics!(linkedDocument.uri, [],
   () => assert.fail('consumer claimed linked document diagnostics'));
+const late = { ...external, uri: uri('/linked/late.fl') };
+documents.push(late);
+const received = (expected: string) => new Promise<void>((resolve, reject) => {
+  const deadline = setTimeout(() => reject(new Error('missing ' + expected)), 3000);
+  transition = (id, method, path) => {
+    if (id === standalone.id && method === 'textDocument/' + expected && path === late.uri.fsPath) {
+      clearTimeout(deadline);
+      resolve();
+    }
+  };
+  listeners.change({ document: external });
+});
+linkedInputs.set(late.uri.fsPath, 'export const x = 1');
+await received('didOpen');
+linkedInputs.delete(late.uri.fsPath);
+await received('didClose');
+transition = undefined;
+documents.pop();
 const externalTwo = { ...external, uri: uri('/another/main.fl') };
 window.activeTextEditor = { document: externalTwo };
 listeners.editor(window.activeTextEditor);
