@@ -172,11 +172,14 @@ impl SourceGraph<'_> {
         let original = |path: &Path| {
             self.originals
                 .get(path)
-                .cloned()
-                .unwrap_or_else(|| cwd.join(path))
+                .map(|path| Cow::Borrowed(path.as_path()))
+                .unwrap_or_else(|| Cow::Owned(cwd.join(path)))
         };
-        let mut affected = dirty.clone();
-        let mut pending: Vec<_> = dirty.iter().cloned().collect();
+        // All graph identities and dirty paths outlive traversal. Borrow them
+        // through the frontier as well as the final membership checks.
+        let mut affected: BTreeSet<Cow<'_, Path>> = dirty.iter()
+            .map(|path| Cow::Borrowed(path.as_path())).collect();
+        let mut pending: Vec<_> = affected.iter().cloned().collect();
         for (path, code) in &self.sources {
             if cache.sources.get(path).map(String::as_str) != Some(code.as_ref()) {
                 let path = original(path);
@@ -197,7 +200,7 @@ impl SourceGraph<'_> {
             }
         }
         while let Some(path) = pending.pop() {
-            if let Some(parents) = importers.get(path.as_path()) {
+            if let Some(parents) = importers.get(path.as_ref()) {
                 for parent in parents {
                     let parent = original(parent);
                     if affected.insert(parent.clone()) {
@@ -208,7 +211,7 @@ impl SourceGraph<'_> {
         }
         self.sources
             .keys()
-            .filter(|path| affected.contains(&original(path)))
+            .filter(|path| affected.contains(original(path).as_ref()))
             .cloned()
             .collect()
     }
