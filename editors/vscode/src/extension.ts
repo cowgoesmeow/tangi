@@ -5,7 +5,7 @@ import { discover, type Compiler } from "./discovery";
 import { bundledVersion, cachedCompiler, installCompiler } from "./install";
 import { contains, diagnostics, nearestTest, projectRoot, run } from "./tasks";
 import { projectMiddleware } from "./ownership";
-import { inputSnapshot, sameInputs } from "./inputs";
+import { ownerRoot, inputSnapshot, sameInputs } from "./inputs";
 
 const docs = "https://floe.cowgoesmoo.org";
 const { window, workspace, commands } = vscode;
@@ -99,7 +99,11 @@ export async function activate(context: vscode.ExtensionContext) {
     disposals.add(pending);
     void pending.then(() => disposals.delete(pending), () => disposals.delete(pending));
   }
-  function project(folder = activeFolder()) {
+  function owner(uri: vscode.Uri) {
+    const root = ownerRoot(uri.fsPath);
+    return { uri: vscode.Uri.file(root), name: root.split(/[\\/]/).pop() ?? root, index: 0 };
+  }
+  function project(folder = window.activeTextEditor ? owner(window.activeTextEditor.document.uri) : activeFolder()) {
     const key = folder?.uri.toString() ?? "";
     let value = projects.get(key);
     if (!value) {
@@ -126,7 +130,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
   function update(message: string) {
     state = message;
-    if (disposed || activeFolder()?.uri.toString() !== folder?.uri.toString()) return;
+    if (disposed || (window.activeTextEditor ? owner(window.activeTextEditor.document.uri).uri.toString() : activeFolder()?.uri.toString()) !== folder?.uri.toString()) return;
     status.text = compiler ? `Floe ${compiler.version.split("-")[0]}` : `Floe: ${message}`;
     status.tooltip = compiler
       ? `${compiler.version} · ${compiler.source}\n${compiler.path}\nLanguage server: ${state}`
@@ -239,10 +243,9 @@ export async function activate(context: vscode.ExtensionContext) {
         workspaceFolder: folder,
         middleware: projectMiddleware(
           uri => !closing && !disposed &&
-            workspace.getWorkspaceFolder(uri)?.uri.toString() === folder?.uri.toString(),
+            owner(uri).uri.toString() === folder?.uri.toString(),
           document => {
-            const owner = workspace.getWorkspaceFolder(document.uri);
-            const selected = projects.get(owner?.uri.toString() ?? "")?.client;
+            const selected = projects.get(owner(document.uri).uri.toString())?.client;
             if (!closing && selected && selected !== server)
               return selected.getFeature("textDocument/formatting").getProvider(document);
           },
@@ -333,14 +336,21 @@ export async function activate(context: vscode.ExtensionContext) {
     if (workspace.textDocuments.some(document => document.isDirty &&
       (document.isUntitled || contains(root, document.uri.fsPath) || inputs.has(document.uri.fsPath))))
       throw new Error(`Save modified project buffers before running ${kind}.`);
+    const owning = project(owner(editor.document.uri));
+    await owning.busy;
     const config = workspace.getConfiguration("floe", editor.document.uri);
     const requested = config.get<string>("compiler.version", "bundled");
     const version = requested === "bundled" ? bundledVersion : requested;
-    const selected = await discover({
+    let selected = await discover({
       cwd: root, version, exact: requested !== "bundled",
       serverPath: config.get("serverPath", ""), useMise: config.get("compiler.useMise", true),
       cached: () => cachedCompiler(storage, version),
     });
+    // Keep an unchanged server alive; pin changes restart only this owner.
+    if (selected && (owning.compiler?.path !== selected.path || owning.compiler?.version !== selected.version)) {
+      await owning.restart();
+      selected = owning.compiler;
+    }
     if (!selected) throw new Error("No matching project compiler. Install or select a compiler first.");
     const args: string[] = [kind];
     const [major, minor] = selected.version.split(".").map(Number);
@@ -468,8 +478,8 @@ export async function activate(context: vscode.ExtensionContext) {
       for (const value of projects.values()) void value.restart();
       for (const document of workspace.textDocuments) {
         if (document.languageId !== "floe") continue;
-        const owner = workspace.getWorkspaceFolder(document.uri);
-        if (owner && !projects.has(owner.uri.toString())) void project(owner).restart();
+        const selected = owner(document.uri);
+        if (!projects.has(selected.uri.toString())) void project(selected).restart();
       }
       showEditor(window.activeTextEditor);
     }),
@@ -479,9 +489,9 @@ export async function activate(context: vscode.ExtensionContext) {
         event.affectsConfiguration("floe.compiler")
       )
         for (const [key, value] of projects) {
-          const folder = workspace.workspaceFolders?.find(folder => folder.uri.toString() === key);
-          if (event.affectsConfiguration("floe.serverPath", folder?.uri) ||
-            event.affectsConfiguration("floe.compiler", folder?.uri)) void value.restart();
+          const scope = key ? vscode.Uri.parse(key) : undefined;
+          if (event.affectsConfiguration("floe.serverPath", scope) ||
+            event.affectsConfiguration("floe.compiler", scope)) void value.restart();
         }
     }),
   );

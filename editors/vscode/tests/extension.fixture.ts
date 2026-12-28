@@ -22,6 +22,7 @@ const clients: Client[] = [], watches: { disposed: boolean }[] = [], notices: st
 const pending: ((error: Error | null, stdout: string, stderr: string) => void)[] = [];
 let startGate: { root: string; promise: Promise<void> } | undefined;
 const discoveries: { cwd: string; version: string; useMise: boolean }[] = [];
+const taskExecutables: string[] = [];
 const status = { tooltip: '', show() {}, hide() {}, dispose() {} };
 const window = {
   activeTextEditor: { document: documents[0] }, createStatusBarItem: () => status,
@@ -39,6 +40,7 @@ const workspace = {
   getConfiguration: (_section: string, scope?: Uri) => ({
     get: <T>(key: string, fallback: T) => {
       if (scope?.fsPath === '/projects/b' && key === 'compiler.version') return '0.32.0-privfloe.2';
+      if (scope?.fsPath === '/another' && key === 'compiler.version') return '0.32.0-privfloe.2';
       if (scope?.fsPath === '/projects/b' && key === 'compiler.useMise') return false;
       return fallback;
     },
@@ -79,7 +81,8 @@ mock.module('../src/tasks', () => ({
   projectRoot: async (file: string) => file.slice(0, file.lastIndexOf('/')),
   contains: (root: string, file: string) => file.startsWith(root + '/'),
   diagnostics: () => [], nearestTest: () => undefined,
-  run: () => {
+  run: (executable: string) => {
+    taskExecutables.push(executable);
     const { promise, resolve, reject } = Promise.withResolvers<{ stdout: string; stderr: string }>();
     pending.push((error, stdout, stderr) => {
       if (error) reject(error);
@@ -90,6 +93,7 @@ mock.module('../src/tasks', () => ({
 }));
 const linkedInputs = new Map([['/linked/dependency.fl', 'const value = 1']]);
 mock.module('../src/inputs', () => ({
+  ownerRoot: (file: string) => workspace.getWorkspaceFolder(uri(file))?.uri.fsPath ?? file.slice(0, file.lastIndexOf('/')),
   inputSnapshot: () => new Map(linkedInputs),
   sameInputs: (a: Map<string, string>, b: Map<string, string>) => a.size === b.size && [...a].every(([key, value]) => b.get(key) === value),
 }));
@@ -153,6 +157,8 @@ pending[5](null, 'stale linked result', '');
 await linked;
 assert.deepEqual(outputs, ['new result', 'unrelated changes preserved']);
 
+assert(taskExecutables.every(executable => executable === clients.at(-1)!.server.command),
+  'task and owning server executable disagree');
 const nested = { name: 'nested', uri: uri('/projects/a/nested') };
 const nestedDocument = { ...documents[0], uri: uri(nested.uri.fsPath + '/main.fl') };
 documents.push(nestedDocument);
@@ -190,11 +196,21 @@ const external = { ...documents[0], uri: uri('/other/main.fl') };
 window.activeTextEditor = { document: external };
 listeners.editor(window.activeTextEditor);
 await handlers.get('floe.compilerInfo')!();
-const standalone = clients.find(client => client.id === 'floe:standalone');
+const standalone = clients.find(client => client.id === 'floe:/other');
 assert(standalone, 'external Floe document had no standalone client');
 await standalone.options.middleware.didOpen!(external as unknown as TextDocument, opened);
 await standalone.options.middleware.didOpen!(document, opened);
 assert.equal(calls, 5, 'standalone client should synchronize only the external document');
+const externalTwo = { ...external, uri: uri('/another/main.fl') };
+window.activeTextEditor = { document: externalTwo };
+listeners.editor(window.activeTextEditor);
+await handlers.get('floe.compilerInfo')!();
+const standaloneTwo = clients.find(client => client.id === 'floe:/another');
+assert(standaloneTwo && standaloneTwo !== standalone, 'standalone projects shared one compiler owner');
+assert.equal(standaloneTwo.server.command, '/another/floe');
+assert.equal(standalone.disposed, false, 'opening another standalone project disposed its sibling');
+assert(discoveries.some(options => options.cwd === '/another' && options.version === '0.32.0-privfloe.2'));
+assert(discoveries.some(options => options.cwd === '/other' && options.version === '0.32.0'));
 workspace.workspaceFolders = workspace.workspaceFolders.filter(folder => folder !== nested);
 listeners.folders({ removed: [nested], added: [] });
 let stopped = false;

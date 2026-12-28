@@ -1,6 +1,15 @@
 import { existsSync, readFileSync, readdirSync, realpathSync, lstatSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
+export function ownerRoot(file: string): string {
+  let fallback: string | undefined;
+  for (let dir = dirname(file); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, "package.json"))) return dir;
+    if (!fallback && existsSync(join(dir, "tsconfig.json"))) fallback = dir;
+    if (dirname(dir) === dir) return fallback ?? dirname(file);
+  }
+}
+
 // Snapshot the task's source set and its relative import closure, not every
 // sibling project. Reading bytes also catches atomic replacements and edits
 // whose size and timestamps happen to agree.
