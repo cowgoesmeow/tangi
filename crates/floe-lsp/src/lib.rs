@@ -1770,10 +1770,18 @@ impl FloeLsp {
             }
         }
 
-        // Add stdlib functions to pipe completions using bare names
-        // (pipes use type-directed resolution: `|> map(...)` not `|> Array.map(...)`)
+        // Bare dispatch prefers the receiver module, then the first global match.
+        // If only the latter exists, spell out competing constructors so accepting
+        // a suggestion never silently selects a different collection.
         let functions = stdlib.all_functions();
-        // Receiver-compatible overloads must win before bare-name deduplication.
+        let mut overloads = HashMap::new();
+        if let Some(receiver) = piped_type.map(completion::base_type_name) {
+            for f in functions.iter().filter(|f| f.name.starts_with(prefix)) {
+                let (count, owned) = overloads.entry(f.name).or_insert((0usize, false));
+                *count += 1;
+                *owned |= receiver.eq_ignore_ascii_case(f.module);
+            }
+        }
         let compatible_receiver = |f: &&floe_core::stdlib::StdlibFn| {
             piped_type.zip(f.params.first()).is_some_and(|(pt, first)| {
                 completion::is_pipe_compatible(&stdlib_hover::format_type(first), pt)
@@ -1799,7 +1807,10 @@ impl FloeLsp {
             let compatible = piped_type
                 .zip(first_param_str.as_deref())
                 .is_some_and(|(pt, fpt)| completion::is_pipe_compatible(fpt, pt));
-
+            let qualify = matches!(overloads.get(f.name), Some((2.., false)));
+            if qualify && !compatible {
+                continue;
+            }
             let sort_prefix = if compatible { "0" } else { "1" };
             let ret = stdlib_hover::format_type(&f.return_type);
             let detail = format!(
@@ -1808,13 +1819,18 @@ impl FloeLsp {
                 stdlib_hover::format_params(f),
                 ret
             );
-            let name = f.name.to_string();
+            let name = if qualify {
+                format!("{}.{}", f.module, f.name)
+            } else {
+                f.name.to_owned()
+            };
 
             let item = CompletionItem {
                 label: name.clone(),
                 kind: Some(CompletionItemKind::FUNCTION),
                 detail: Some(detail),
                 insert_text: Some(name),
+                filter_text: qualify.then(|| f.name.to_owned()),
                 insert_text_format: Some(InsertTextFormat::PLAIN_TEXT),
                 sort_text: Some(format!("{sort_prefix}2{}", f.name)),
                 ..Default::default()
