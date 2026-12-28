@@ -189,6 +189,28 @@ if (leadingImport() !== 23) throw Error('pipe before live leading read');
 }
 
 #[test]
+fn collect_guarded_local_callees_are_captured_before_partial_application() {
+    run(r#"
+export fn gathered(next: () -> Result<number, string>, effect: ((number) -> number) -> ()): Result<number, Array<string>> {
+    collect {
+        const value = next()?
+        fn add(a: number, b: number): number { value + a + b }
+        const bound = add(1, _)
+        effect(bound)
+        0
+    }
+}
+"#, r#"
+let calls = 0;
+const observe = bound => { calls++; if (bound(3) !== 6) throw Error('wrong sum'); };
+const failure = gathered(() => ({ ok: false, error: 'failed' }), observe);
+if (failure.ok || failure.error.length !== 1 || calls) throw Error('failed callee escaped');
+const success = gathered(() => ({ ok: true, value: 2 }), observe);
+if (!success.ok || calls !== 1) throw Error('missing effect');
+"#);
+}
+
+#[test]
 fn pipe_input_runs_before_guarded_collect_reads() {
     run(r#"
 fn pair(first: number, second: number): number { first * 10 + second }

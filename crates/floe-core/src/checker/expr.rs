@@ -1151,7 +1151,7 @@ impl Checker {
             if let Some(guard) = &arm.guard {
                 self.check_boolean_condition(guard, "match guard");
             }
-            let arm_type = self.check_literal_result(&arm.body);
+            let arm_type = self.check_branch_value(&arm.body);
             self.env.pop_scope();
             if arm.guard.is_none() {
                 remaining = self.exclude_null_pattern(&remaining, &arm.pattern);
@@ -1309,6 +1309,21 @@ impl Checker {
         self.refine_immutable(name, narrowed);
     }
 
+    fn check_branch_value(&mut self, expr: &Expr) -> Type {
+        let ty = self.check_literal_result(expr);
+        if !super::type_var::any_nested(&ty, &|t| matches!(t, Type::Unknown)) {
+            return ty;
+        }
+        let mut tail = expr;
+        while let ExprKind::Block(items) = &tail.kind
+            && let Some(ItemKind::Expr(value)) = items.last().map(|item| &item.kind)
+        {
+            tail = value;
+        }
+        // Normalize missing constructor slots to Never before joining values.
+        self.record_input_type(Some(tail), &ty, RecordInputPurpose::Validation).into_owned()
+    }
+
     fn merge_branch_result(
         &mut self,
         result: &mut Option<Type>,
@@ -1328,13 +1343,7 @@ impl Checker {
                     format!("expected `{first}`"),
                 );
             }
-            // A branch evaluates to a real value, not a missing constructor slot.
-            // In particular, unknown can still be undefined beside a null arm.
-            *result = Some(if matches!(first, Type::Unknown) || matches!(ty, Type::Unknown) {
-                Type::Unknown
-            } else {
-                Self::merge_types(first, &ty)
-            });
+            *result = Some(Self::merge_evidence::<false>(first, &ty));
         } else {
             *result = Some(ty);
         }
@@ -1382,12 +1391,12 @@ impl Checker {
             self.check_boolean_condition(&branch.condition, "if condition");
             self.env.push_scope();
             self.narrow_null_condition(&branch.condition, true);
-            types.push(self.check_literal_result(&branch.body));
+            types.push(self.check_branch_value(&branch.body));
             self.env.pop_scope();
             self.narrow_null_condition(&branch.condition, false);
         }
         self.env.push_scope();
-        let mut tail = self.check_literal_result(otherwise);
+        let mut tail = self.check_branch_value(otherwise);
         self.env.pop_scope();
         self.env.pop_scope();
         let result_span = |body: &Expr| {
@@ -1421,7 +1430,7 @@ impl Checker {
 
         for (i, item) in items.iter().enumerate() {
             // Even immutable collect locals can throw a readiness sentinel on read.
-            if matches!(item.kind, ItemKind::Const(_)) {
+            if matches!(item.kind, ItemKind::Const(_) | ItemKind::Function(_)) {
                 self.expr_types.resolution_mut().unstable_bindings.insert(item.span);
             }
             let is_last = i == items.len() - 1;

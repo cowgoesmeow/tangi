@@ -175,7 +175,14 @@ impl Checker {
     /// `Result<unknown, AuthError>` + `Result<Option<Session>, unknown>` →
     /// `Result<Option<Session>, AuthError>`
     pub(crate) fn merge_types(a: &Type, b: &Type) -> Type {
+        Self::merge_evidence::<true>(a, b)
+    }
+
+    // In a value join only Never denotes an uninhabited slot. Inference
+    // also uses Unknown as a hole until all constraints have arrived.
+    pub(super) fn merge_evidence<const INFERENCE: bool>(a: &Type, b: &Type) -> Type {
         match (a, b) {
+            (Type::Unknown, _) | (_, Type::Unknown) if !INFERENCE => Type::Unknown,
             (Type::Unknown | Type::Error, _) => b.clone(),
             (_, Type::Unknown | Type::Error) => a.clone(),
             (Type::Never, _) => b.clone(),
@@ -225,11 +232,11 @@ impl Checker {
                 Type::TsUnion(merged)
             }
             (a, b) if a.is_result() && b.is_result() => {
-                let ok = Self::merge_types(
+                let ok = Self::merge_evidence::<INFERENCE>(
                     a.result_ok().unwrap_or(&Type::Unknown),
                     b.result_ok().unwrap_or(&Type::Unknown),
                 );
-                let err = Self::merge_types(
+                let err = Self::merge_evidence::<INFERENCE>(
                     a.result_err().unwrap_or(&Type::Unknown),
                     b.result_err().unwrap_or(&Type::Unknown),
                 );
@@ -238,20 +245,20 @@ impl Checker {
             (a, b) if a.is_option() && b.is_option() => {
                 let a_inner = a.option_inner().cloned().unwrap_or(Type::Unknown);
                 let b_inner = b.option_inner().cloned().unwrap_or(Type::Unknown);
-                Type::option_of(Self::merge_types(&a_inner, &b_inner))
+                Type::option_of(Self::merge_evidence::<INFERENCE>(&a_inner, &b_inner))
             }
             (Type::Promise(a_inner), Type::Promise(b_inner)) => {
-                Type::Promise(Arc::new(Self::merge_types(a_inner, b_inner)))
+                Type::Promise(Arc::new(Self::merge_evidence::<INFERENCE>(a_inner, b_inner)))
             }
             (Type::Array(a_inner), Type::Array(b_inner)) => {
-                Type::Array(Arc::new(Self::merge_types(a_inner, b_inner)))
+                Type::Array(Arc::new(Self::merge_evidence::<INFERENCE>(a_inner, b_inner)))
             }
             (Type::Tuple(a_elems), Type::Tuple(b_elems)) if a_elems.len() == b_elems.len() => {
                 Type::Tuple(
                     a_elems
                         .iter()
                         .zip(b_elems.iter())
-                        .map(|(x, y)| Self::merge_types(x, y))
+                        .map(|(x, y)| Self::merge_evidence::<INFERENCE>(x, y))
                         .collect(),
                 )
             }

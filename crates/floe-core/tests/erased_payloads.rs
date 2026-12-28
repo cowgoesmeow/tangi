@@ -20,6 +20,17 @@ fn assert_checked(source: &str, collision: bool) {
 }
 
 #[test]
+fn branch_array_elements_retain_unknown_even_beside_null() {
+    for value in ["if flag { x } else { [null] }", "if flag { [null] } else { x }",
+                  "match flag { true -> x, false -> [null] }"] {
+        assert_checked(&format!("fn bad(x: Array<unknown>, flag: boolean): Option<null> {{
+    const xs = {value}
+    xs[0]
+}}"), true);
+    }
+}
+
+#[test]
 fn unknown_branches_cannot_be_erased_to_present_null() {
     for value in ["if flag { x } else { null }", "if flag { null } else { x }",
                   "match flag { true -> x, false -> null }"] {
