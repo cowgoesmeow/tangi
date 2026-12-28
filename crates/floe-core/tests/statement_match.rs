@@ -29,7 +29,7 @@ export fn wildcardError(Error: number, x: number) { match x { n when n > 0 -> Er
     let output = Codegen::new().generate_mapped(&typed, std::path::Path::new("match.fl"), source);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let code = output.code;
-    assert!(code.contains("switch ("), "{code}");
+    assert!(code.contains("switch (next())"), "{code}");
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("match.ts");
     std::fs::write(&file, format!("{code}\n{}", r#"

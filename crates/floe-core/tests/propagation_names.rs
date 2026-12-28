@@ -19,6 +19,7 @@ export fn option(load: () -> Option<number>): Option<number> { Some(load()?) }
     assert!(!output.has_errors(), "{:?}", output.diagnostics);
     // Option is already its payload: its checked binding needs no alias.
     assert!(!output.code.contains("const $return0 ="), "{}", output.code);
+    assert!(output.code.contains("const first = value;"), "{}", output.code);
     let option = output.code.split("export function option").nth(1).expect("option export");
     assert!(!option.contains("$result"), "{}", output.code);
     std::fs::write(root.path().join("producer.ts"), &output.code).unwrap();

@@ -637,33 +637,31 @@ impl TypeScriptGenerator<'_> {
     ) -> Document {
         let result_type = self.emit_type_expr(return_type);
         let input_annotation = param.type_ann.as_ref().map(|ty| self.emit_type_expr(ty));
+        let inline = input_annotation.is_none()
+            && matches!(&array.kind, ExprKind::Identifier(name) if name != &param.name);
         let (declarations, contents) = self.in_projection_scope(|this| {
             let array = this.emit_expr(array);
-            // `satisfies` gives [] a context without widening nullable or
-            // generic elements inferred from the emitted source expression.
-            let (annotation, context) = input_annotation.map_or_else(
-                || (pretty::str(""), pretty::str(" satisfies unknown[]")),
-                |ty| {
-                    (
-                        pretty::concat([pretty::str(": Array<"), ty, pretty::str(">")]),
-                        pretty::str(""),
-                    )
-                },
-            );
+            let (setup, iterable) = if inline {
+                (pretty::nil(), array)
+            } else {
+                let (annotation, context) = input_annotation.map_or_else(
+                    || (pretty::nil(), pretty::str(" satisfies unknown[]")),
+                    |ty| (pretty::concat([pretty::str(": Array<"), ty, pretty::str(">")]), pretty::nil()),
+                );
+                let setup = pretty::concat([
+                    pretty::str("const $array"), annotation, pretty::str(" = ("), array,
+                    pretty::str(")"), context, pretty::str("; "),
+                ]);
+                (setup, pretty::str("$array"))
+            };
             pretty::concat([
                 pretty::line(),
-                pretty::str("const $array"),
-                annotation,
-                pretty::str(" = ("),
-                array,
-                pretty::str(")"),
-                context,
-                pretty::str("; const $result: "),
+                setup,
+                pretty::str("const $result: "),
                 result_type,
-                pretty::str(format!(
-                    " = []; for (const {} of $array) {{ const $mapped: (typeof $result)[number] | undefined = ",
-                    param.name
-                )),
+                pretty::str(format!(" = []; for (const {} of ", param.name)),
+                iterable,
+                pretty::str(") { const $mapped: (typeof $result)[number] | undefined = "),
                 this.emit_expr(body),
                 pretty::str("; if ($mapped !== undefined) $result.push($mapped); } return $result;"),
             ])

@@ -20,11 +20,18 @@ impl<'a> TypeScriptGenerator<'a> {
         subject: &TypedExpr,
         arms: &[TypedMatchArm],
     ) -> Document {
+        // A switch preserves strict equality and order only for unguarded
+        // literals, optionally followed by an irrefutable default.
+        let switch = !arms.is_empty() && arms.iter().enumerate().all(|(index, arm)| {
+            arm.guard.is_none() && (matches!(arm.pattern.kind, PatternKind::Literal(_))
+                || (index + 1 == arms.len()
+                    && matches!(arm.pattern.kind, PatternKind::Wildcard)))
+        });
         let capture = self.ctx.lowering.matches.plan(subject.id)
             .is_some_and(|plan| plan.subject.is_some());
         let mut docs = Vec::new();
         let reference;
-        let subject = if capture {
+        let subject = if capture && !switch {
             let name = self.fresh_capture_name();
             docs.extend([
                 pretty::str(format!("const {name} = ")),
@@ -38,13 +45,6 @@ impl<'a> TypeScriptGenerator<'a> {
         } else {
             subject
         };
-        // A switch preserves strict equality and order only for unguarded
-        // literals, optionally followed by an irrefutable default.
-        let switch = !arms.is_empty() && arms.iter().enumerate().all(|(index, arm)| {
-            arm.guard.is_none() && (matches!(arm.pattern.kind, PatternKind::Literal(_))
-                || (index + 1 == arms.len()
-                    && matches!(arm.pattern.kind, PatternKind::Wildcard)))
-        });
         if switch {
             docs.extend([pretty::str("switch ("), self.emit_expr(subject), pretty::str(") { ")]);
             for arm in arms {

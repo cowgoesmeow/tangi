@@ -1452,8 +1452,8 @@ impl TypeScriptGenerator<'_> {
                         pretty::str(";"),
                     ]));
                 }
-                Step::Unwrap { name, value } => {
-                    self.emit_unwrap(name, value, &mut docs);
+                Step::Unwrap { name, value, binding } => {
+                    self.emit_unwrap(name, binding.as_deref().unwrap_or(name), value, &mut docs);
                 }
                 Step::Item(item) => docs.push(self.emit_item(item)),
                 Step::Scope { name, body } => {
@@ -1539,6 +1539,7 @@ impl TypeScriptGenerator<'_> {
 
     fn emit_unwrap(
         &mut self,
+        carrier: &str,
         name: &str,
         value: &crate::parser::ast::TypedExpr,
         docs: &mut Vec<Document>,
@@ -1570,7 +1571,7 @@ impl TypeScriptGenerator<'_> {
                 pretty::str(".value;"),
             ]));
         } else {
-            let result = format!("{name}$result");
+            let result = format!("{carrier}$result");
             docs.push(pretty::concat([
                 pretty::str(format!("const {result} = ")),
                 self.emit_expr(value),

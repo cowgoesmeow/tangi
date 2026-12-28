@@ -32,6 +32,7 @@ pub enum Step {
         value: TypedExpr,
     },
     Unwrap {
+        binding: Option<String>,
         name: String,
         value: TypedExpr,
     },
@@ -198,7 +199,18 @@ impl Builder<'_> {
         for (index, item) in items.iter().enumerate() {
             match &item.kind {
                 ItemKind::Const(decl) => {
-                    let plan = self.lower(&decl.value);
+                    let mut plan = self.lower(&decl.value);
+                    // The success payload can initialize its final immutable binding.
+                    // Keep the synthetic name for the distinct failure carrier.
+                    if !decl.mutable && !decl.exported && decl.type_ann.is_none()
+                        && let crate::parser::ast::ConstBinding::Name(target) = &decl.binding
+                        && let Some(Step::Unwrap { name, binding, .. }) = plan.steps.last_mut()
+                        && matches!(&plan.value.kind, ExprKind::Identifier(id) if id == name)
+                    {
+                        *binding = Some(target.clone());
+                        body_steps.extend(plan.steps);
+                        continue;
+                    }
                     body_steps.extend(plan.steps);
                     let mut item = item.clone();
                     if let ItemKind::Const(decl) = &mut item.kind {
@@ -282,6 +294,7 @@ impl Builder<'_> {
                 steps.extend(inner_plan.steps);
                 let name = self.name();
                 steps.push(Step::Unwrap {
+                    binding: None,
                     name: name.clone(),
                     value: inner_plan.value,
                 });
