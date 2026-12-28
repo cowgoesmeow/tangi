@@ -66,8 +66,8 @@ fn packed_foreign_generics_overloads_and_callbacks_match_strict_typescript() {
             "missing",
         ),
         (
-            "import trusted { defaulted } from \"@qualification/sdk\"\nexport const bad: number = defaulted()",
-            "import { defaulted } from '@qualification/sdk'; const bad: number = defaulted();",
+            "import trusted { defaulted } from \"@qualification/sdk\"\nconst result = defaulted()\nexport const bad: Option<number> = result",
+            "import { defaulted } from '@qualification/sdk'; const result = defaulted(); const bad: number | undefined = result;",
             "number",
         ),
     ] {
@@ -81,11 +81,20 @@ fn packed_foreign_generics_overloads_and_callbacks_match_strict_typescript() {
         fs::write(library.join("negative.ts"), typescript).unwrap();
         let output = Command::new("node")
             .current_dir(&library)
-            .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../node_modules/typescript/bin/tsc"))
+            .arg(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../node_modules/typescript/bin/tsc"),
+            )
             .args([
-                "--strict", "--exactOptionalPropertyTypes", "--noUncheckedIndexedAccess",
-                "--target", "es2022", "--module", "nodenext", "--noEmit", "negative.ts",
+                "--strict",
+                "--exactOptionalPropertyTypes",
+                "--noUncheckedIndexedAccess",
+                "--target",
+                "es2022",
+                "--module",
+                "nodenext",
+                "--noEmit",
+                "negative.ts",
             ])
             .output()
             .unwrap();

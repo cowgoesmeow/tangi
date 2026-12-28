@@ -51,6 +51,14 @@ if (namedContract(record) !== constrained(record) || namedReverse(record) !== re
     || await promisePipeContract(Promise.resolve('abc')) !== 'number:3'
     || await promisePipeReverse(Promise.resolve('abcd')) !== 'number:4') throw Error('extended inference runtime parity');
 if (false) {
+  // @ts-expect-error omitting the suffix does not widen the first argument
+  omittedSuffix(7);
+  // @ts-expect-error the default suffix still produces text
+  const wrongOmitted: number = omittedSuffix('x');
+  // @ts-expect-error an empty rest list still requires a string prefix
+  restEmpty(7);
+  // @ts-expect-error no trailing arguments still yields text
+  const wrongEmpty: number = restEmpty('x');
   // @ts-expect-error generic identity must not erase the concrete payload
   const wrongIdentity: number = echo('text');
   // @ts-expect-error callback output is number, not any
