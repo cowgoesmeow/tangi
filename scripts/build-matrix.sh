@@ -63,8 +63,5 @@ for i in "${!targets[@]}"; do
 done
 bun run scripts/pack-vsix.ts "$work/out/$(bun -p '`floe-vscode-${require("./integrations/core/package.json").version}.vsix`')"
 (cd "$work/out" && sha256sum floe-* > SHA256SUMS && sha256sum -c SHA256SUMS)
-mkdir -p dist/release
-rm -f dist/release/floe-darwin-{arm64,x64}.tar.gz
-mv "$work/out"/floe-* dist/release/
-mv "$work/out/SHA256SUMS" dist/release/
-bun run scripts/verify-release-assets.ts dist/release
+bun run scripts/verify-release-assets.ts "$work/out"
+bun run scripts/stage-release.ts "$work/out" dist/release
