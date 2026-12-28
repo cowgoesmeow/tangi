@@ -4,7 +4,7 @@ import { LanguageClient, State } from "vscode-languageclient/node";
 import { discover, type Compiler } from "./discovery";
 import { bundledVersion, cachedCompiler, installCompiler } from "./install";
 import { contains, diagnostics, nearestTest, projectRoot, run } from "./tasks";
-import { projectMiddleware } from "./ownership";
+import { projectMiddleware, applyCurrentAction } from "./ownership";
 import { ownerRoot, inputSnapshot, sameInputs } from "./inputs";
 
 const docs = "https://floe.cowgoesmoo.org";
@@ -75,6 +75,7 @@ export async function activate(context: vscode.ExtensionContext) {
   status.name = "Floe compiler";
   status.command = "floe.compilerInfo";
   context.subscriptions.push(status);
+  context.subscriptions.push(commands.registerCommand("floe.applyCurrentAction", applyCurrentAction));
   function activeFolder() {
     const document = window.activeTextEditor?.document;
     return document ? workspace.getWorkspaceFolder(document.uri) : workspace.workspaceFolders?.[0];

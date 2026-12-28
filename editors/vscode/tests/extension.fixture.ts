@@ -1,6 +1,6 @@
 import { mock } from 'bun:test';
 import assert from 'node:assert/strict';
-import type { ExtensionContext, TextDocument, CancellationToken } from 'vscode';
+import type { ExtensionContext, TextDocument, CancellationToken, CodeAction, WorkspaceEdit } from 'vscode';
 import type { Middleware } from 'vscode-languageclient/node';
 import { setImmediate } from 'node:timers/promises';
 class Uri {
@@ -32,7 +32,9 @@ const window = {
   showErrorMessage: async (message: string) => { throw new Error(message); },
   showWarningMessage: async () => {},
 };
+let appliedEdits = 0;
 const workspace = {
+  applyEdit: async () => { appliedEdits++; return true; },
   isTrusted: true, workspaceFolders: folders, textDocuments: documents,
   getWorkspaceFolder: (value: { fsPath: string }) => workspace.workspaceFolders
     .filter(folder => value.fsPath === folder.uri.fsPath || value.fsPath.startsWith(folder.uri.fsPath + '/'))
@@ -164,6 +166,31 @@ const nestedDocument = { ...documents[0], uri: uri(nested.uri.fsPath + '/main.fl
 documents.push(nestedDocument);
 const ownerBefore = clients.at(-1)!;
 const token = {} as CancellationToken;
+const editGate = Promise.withResolvers<never[]>();
+const staleFormatting = ownerBefore.options.middleware.provideDocumentFormattingEdits!(
+  documents[0] as unknown as TextDocument, {} as never, token, () => editGate.promise);
+documents[0].version++;
+editGate.resolve([]);
+assert.equal(await staleFormatting, undefined, 'late formatting survived a document edit');
+const action = { title: 'Import helper' };
+await ownerBefore.options.middleware.provideCodeActions!(
+  documents[0] as unknown as TextDocument, {} as never, {} as never, token, async () => [action]);
+documents[0].version++;
+const resolvedAction = await ownerBefore.options.middleware.resolveCodeAction!(
+  action, token, () => assert.fail('obsolete action was resolved'));
+assert.equal(resolvedAction, undefined, 'obsolete quick fix survived selection delay');
+// Load only after installing the real-editor API boundary mocks.
+const { applyCurrentAction } = await import('../src/ownership');
+const ready: CodeAction = { title: 'Import helper', edit: {} as WorkspaceEdit };
+await ownerBefore.options.middleware.provideCodeActions!(
+  documents[0] as unknown as TextDocument, {} as never, {} as never, token, async () => [ready]);
+assert.equal(ready.edit, undefined, 'unguarded edit escaped to the editor');
+assert.equal(ready.command?.command, 'floe.applyCurrentAction');
+await applyCurrentAction(ready.command!.arguments![0]);
+assert.equal(appliedEdits, 1, 'current action was not applied');
+documents[0].version++;
+await applyCurrentAction(ready.command!.arguments![0]);
+assert.equal(appliedEdits, 1, 'selected stale action applied an edit');
 const document = nestedDocument as unknown as TextDocument;
 let calls = 0;
 const opened = async () => { ++calls; };
