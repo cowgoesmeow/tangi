@@ -32,7 +32,7 @@ pub(super) fn run(path: &Path, dry_run: bool) -> Result<()> {
 }
 
 // Work on token spans, not text matches: strings, comments, field names,
-// trait implementations and extension imports must survive byte-for-byte.
+// trait headers and extension imports must survive byte-for-byte.
 fn convert(source: &str) -> Result<String> {
     let tokens = Lexer::new(source).tokenize();
     let mut edits = Vec::new();
@@ -47,6 +47,40 @@ fn convert(source: &str) -> Result<String> {
             }
             K::Struct | K::Enum if matches!(next, Some(K::Identifier(_))) => {
                 bail!("found a new declaration; only pass unmodified 0.35 sources to --from-035");
+            }
+            K::Impl if tokens.get(i + 2).is_some_and(|t| t.kind == K::For) => {
+                // 0.35 permitted redundant exports on trait methods. Do not
+                // touch nested bodies or the item after a bodyless impl.
+                let mut j = i + 4;
+                if matches!(tokens.get(j).map(|t| &t.kind), Some(K::LessThan)) {
+                    let mut depth = 1;
+                    j += 1;
+                    while depth > 0 && j < tokens.len() {
+                        match tokens[j].kind {
+                            K::LessThan => depth += 1,
+                            K::GreaterThan => depth -= 1,
+                            _ => {}
+                        }
+                        j += 1;
+                    }
+                }
+                if tokens.get(j).is_some_and(|t| t.kind == K::LeftBrace) {
+                    let end = after_group(&tokens, j)?;
+                    j += 1;
+                    while j < end {
+                        match tokens[j].kind {
+                            K::Export => edits.push((tokens[j].span.start, tokens[j].span.end, "")),
+                            K::LeftBrace | K::LeftParen | K::LeftBracket => {
+                                j = after_group(&tokens, j)?;
+                                continue;
+                            }
+                            _ => {}
+                        }
+                        j += 1;
+                    }
+                    i = end;
+                    continue;
+                }
             }
             K::For
                 if !matches!(i.checked_sub(2).map(|n| &tokens[n].kind), Some(K::Impl))
@@ -179,6 +213,7 @@ fn qualify_methods(program: &mut Program, source: &str) -> Result<Vec<(usize, us
     for item in &program.items {
         if let ItemKind::ForBlock(block) = &item.kind {
             let TypeExprKind::Named { name, .. } = &block.type_name.kind else {
+                extensions.extend(block.functions.iter().map(|f| f.name.clone()));
                 continue;
             };
             for function in &block.functions {
@@ -476,6 +511,7 @@ fn nested(user: User): string {
         for extra in [
             "fn text(user: User): string { user.name }",
             "for string { fn text(self): string { self } }",
+            "for (number, number) { fn text(self): string { \"pair\" } }",
             "trait Display { fn text(self): string }\nimpl Display for User { fn text(self): string { self.name } }",
         ] {
             let source = format!(
@@ -525,6 +561,14 @@ fn nested(user: User): string {
         }
     }
     use super::{convert, run};
+
+    #[test]
+    fn removes_only_redundant_trait_method_exports() {
+        let source = "type User = { name: string }\nimpl Display for User { export fn text(self): string { self.name } }\nexport fn visible(): number { 1 }";
+        let converted = convert(source).unwrap();
+        assert!(!converted.contains("export fn text"));
+        assert!(converted.contains("export fn visible"));
+    }
 
     #[test]
     fn preserves_payloads_comments_imports_and_trait_implementations() {
