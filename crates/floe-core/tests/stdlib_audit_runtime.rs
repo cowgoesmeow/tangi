@@ -65,6 +65,8 @@ function assert(value: boolean): void { if (!value) throw Error("assertion faile
             "--skipLibCheck",
             "--target",
             "ES2023",
+            "--lib",
+            "ESNext,DOM,DOM.Iterable",
             "--module",
             "commonjs",
             "--outDir",
@@ -1718,5 +1720,34 @@ fn undefined_capable_lookup_payloads_require_a_distinct_wrapper() {
                 && d.message.contains("cannot distinguish a present value from absence")),
             "{source}: {diagnostics:?}"
         );
+    }
+}
+
+#[test]
+fn roadmap_registry_contract_fixtures() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/stdlib_contracts");
+    let mut fixtures: Vec<_> = std::fs::read_dir(root)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "floe" || ext == "reject"))
+        .collect();
+    fixtures.sort();
+    assert!(!fixtures.is_empty(), "stdlib contract fixture batch must not be empty");
+    for path in fixtures {
+        eprintln!("checking stdlib contract {}", path.display());
+        let source = std::fs::read_to_string(&path).unwrap();
+        if path.extension().is_some_and(|ext| ext == "reject") {
+            let program = Parser::new(&source).parse_program().expect("diagnostic fixture parses");
+            let diagnostics = Checker::new().check_full(&program).0;
+            assert!(
+                diagnostics.iter().any(|d| d.severity == Severity::Error),
+                "{}: expected a type error, got {diagnostics:?}",
+                path.display()
+            );
+        } else {
+            let driver = std::fs::read_to_string(path.with_extension("ts")).unwrap();
+            strict_run(&source, &driver);
+        }
     }
 }
