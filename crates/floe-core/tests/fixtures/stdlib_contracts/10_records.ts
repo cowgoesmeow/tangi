@@ -1,0 +1,17 @@
+const record: Record<string, number> = Object.create({inherited: 9});
+Object.defineProperty(record, '__proto__', {value: 1, enumerable: true});
+record['constructor'] = 2; record['hasOwnProperty'] = 3; record['10'] = 10; record['2'] = 2;
+Object.defineProperty(record, 'hidden', {value: 4});
+assert(get(record, 'inherited') === undefined && get(record, 'missing') === undefined);
+assert(get(record, '__proto__') === 1 && get(record, 'hidden') === 4);
+assert(has(record, 'hidden') && !has(record, 'inherited'));
+equal(keys(record), ['2', '10', '__proto__', 'constructor', 'hasOwnProperty']);
+equal(values(record), [2, 10, 1, 2, 3]);
+equal(entries(record), [['2', 2], ['10', 10], ['__proto__', 1], ['constructor', 2], ['hasOwnProperty', 3]]);
+assert(size(record) === 5 && !empty(record));
+assert(empty(Object.create({onlyInherited: 1})));
+const optional: {present?: number; stored?: number} = {stored: undefined};
+assert(has(optional, 'stored') && !has(optional, 'present'));
+const symbol = Symbol('not enumerable as a string');
+Object.defineProperty(record, symbol, {value: 7, enumerable: true});
+assert(size(record) === 5);
