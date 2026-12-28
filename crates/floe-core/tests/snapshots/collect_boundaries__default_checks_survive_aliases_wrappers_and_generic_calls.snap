@@ -13,8 +13,7 @@ export function synchronous(mode: number, next: () => { ok: true; value: string 
       function $projection3<T>(input: T, value: string = $projection1($projection2.ok, () => x)): { ok: true; value: T } | { ok: false; error: string } {
         const $return0$result = validate(value);
         if (!$return0$result.ok) return $return0$result;
-        const $return0 = $return0$result.value;
-        const ignored = $return0;
+        const ignored = $return0$result.value;
         return { ok: true as const, value: input };
       }
       let $projection5 = true; const $projection4 = (() => { try { return (() => { return { ok: true as const, value: $projection1(true, () => check) }; })(); } catch ($error) { if ($error !== $projection0) throw $error; $projection5 = false; return { ok: true as const, value: undefined as never }; } })();
@@ -72,8 +71,7 @@ export async function asynchronous(mode: number, next: () => Promise<{ ok: true;
       function $projection11<T>(input: T, value: string = $projection9($projection10.ok, () => x)): Promise<{ ok: true; value: T } | { ok: false; error: string }> { return (async () => {
         const $return7$result = ((await validate(value)));
         if (!$return7$result.ok) return $return7$result;
-        const $return7 = $return7$result.value;
-        const ignored = $return7;
+        const ignored = $return7$result.value;
         return { ok: true as const, value: input };
       })(); }
       let $projection13 = true; const $projection12 = (() => { try { return (() => { return { ok: true as const, value: $projection9(true, () => check) }; })(); } catch ($error) { if ($error !== $projection8) throw $error; $projection13 = false; return { ok: true as const, value: undefined as never }; } })();
