@@ -7,8 +7,8 @@ export const demos = [
     if quantity <= 0 {
         "Cannot checkout: Quantity must be positive"
     } else {
-        let subtotal = unitCents * quantity
-        let shipping = if subtotal >= 2000 { 0 } else { 300 }
+        const subtotal = unitCents * quantity
+        const shipping = if subtotal >= 2000 { 0 } else { 300 }
         \`Total cents: \${subtotal + shipping}\`
     }
 }`,

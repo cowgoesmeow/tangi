@@ -127,10 +127,10 @@ would lose the distinction between an unchanged field and a cleared one.
 
 `isSome`, `isNone`, `matchOption(value, { Some, None })` and `unwrapOr` treat only
 undefined as absent. Null reaches the `Some` handler and does not trigger a fallback.
-Use `fromNullable` to deliberately collapse null to absence; in Floe this is
+To collapse null to absence, use `value ?? undefined` in TypeScript or
 `Option.fromNullable`. Generated helpers are opt-in local ESM exports, not a runtime package.
-Do not use Option
-helpers to interpret `Settable`: use explicit `=== null` and `=== undefined`
+Do not use Option helpers
+to interpret `Settable`: use explicit `=== null` and `=== undefined`
 checks to preserve its distinct states. `isTag(value, tag)` narrows tagged unions;
 `matchTag` requires every `__tag` handler and passes the variant itself, including
 named, positional and empty variants. Adding a variant makes missing handlers a

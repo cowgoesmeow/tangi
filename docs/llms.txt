@@ -1330,7 +1330,7 @@ subpath: `const city: string | null = toNullable(lookup(code));`. It maps
 undefined to null and preserves present values. Don't normalize Settable.
 
 Option: isSome/isNone/matchOption(value,{Some,None})/unwrapOr treat only undefined
-as absent; null, false, 0, NaN and "" stay present. Use fromNullable to collapse
+as absent; null, false, 0, NaN and "" stay present. Use `value ?? undefined` in TypeScript or `Option.fromNullable` in Floe to collapse
 null deliberately. Settable stays distinct: check null and undefined explicitly.
 Tagged unions: isTag(value,tag); exhaustive matchTag(value,{Variant: v => ...})
 passes the narrowed variant itself, supporting named/positional/empty layouts.
