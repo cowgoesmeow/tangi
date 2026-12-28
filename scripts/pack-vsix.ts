@@ -138,7 +138,7 @@ export async function packVsix(out: string, version = release) {
   } finally { rmSync(work, { recursive: true, force: true }); }
 }
 if (import.meta.main) {
-  const out = resolve(Bun.argv[2] ?? join(repo, "dist/release", asset));
+  const out = resolve(Bun.argv[2] ?? join(repo, "dist/vsix", asset));
   await packVsix(out);
   console.log(out);
 }

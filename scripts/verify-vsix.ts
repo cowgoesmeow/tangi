@@ -18,7 +18,7 @@ if (!existsSync(code) && !process.env.VSCODE) {
 assert(existsSync(code), "Set VSCODE to a disposable VS Code CLI (see editor guide)");
 assert(existsSync(floe), "Set FLOE to the matching built CLI");
 assert.equal(execFileSync(floe, ["--version"], { encoding: "utf8" }).trim(), `floe ${release}`);
-const artifact = resolve(process.env.VSIX ?? join(repo, "dist/release", asset));
+const artifact = resolve(process.env.VSIX ?? join(repo, "dist/vsix", asset));
 verifyVsix(artifact);
 let profile = "fresh";
 const run = (args: string[], env = process.env) => execFileSync("xvfb-run", ["-a", code, "--no-sandbox", "--disable-gpu", "--disable-workspace-trust", "--skip-welcome", "--skip-release-notes", "--user-data-dir", join(work, profile, "profile"), "--extensions-dir", join(work, profile, "extensions"), ...args], { encoding: "utf8", timeout: 90000, env });

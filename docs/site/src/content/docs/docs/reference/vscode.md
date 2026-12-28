@@ -46,7 +46,7 @@ CARGO_TARGET_DIR=target/vsix CARGO_BUILD_JOBS=3 RUSTFLAGS='-D warnings' \
 bun run verify:vsix
 ```
 
-`dist/release/floe-vscode-<release>.vsix` is built from an explicit runtime-file
+`dist/vsix/floe-vscode-<release>.vsix` is built from an explicit runtime-file
 allowlist, including licenses and dependency notices, without sources, maps,
 credentials or compiler binaries. `verify:vsix` downloads disposable VS Code
 1.110.0 on Linux x64 if necessary (requires curl, tar and xvfb-run); `VSCODE`
