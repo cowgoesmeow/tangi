@@ -1087,7 +1087,14 @@ impl Checker {
             .filter(|param| matches!(param.ty, interop::TsType::Rest(_))));
         let Some(expected) = expected else { return };
         let expected = expected.ty.clone();
-        let missing = interop::missing_required_fields(&expected, actual, &mut |ty| self.resolve_type_to_concrete(ty));
+        let missing = interop::missing_required_fields(&expected, actual, &mut |ty, branch| {
+            let actual = self.resolve_type_to_concrete(ty);
+            if branch.is_some_and(|expected| !self.types_compatible(&interop::wrap_boundary_type(expected), &actual)) {
+                None
+            } else {
+                Some(actual)
+            }
+        });
         if !missing.is_empty() {
             self.emit_error(
                 format!("argument {} is missing required field(s): {}", slot + 1, missing.join(", ")),
@@ -1445,6 +1452,7 @@ impl Checker {
         });
         for el in elements {
             let ty = self.check_expr_with_expected(el, expected.clone());
+            let ty = self.record_input_type(Some(el), &ty, RecordInputPurpose::Validation).into_owned();
             if let Some(expected) = &expected
                 && !self.types_compatible(expected, &ty)
             {
@@ -1673,7 +1681,7 @@ impl Checker {
                 };
             }
             let null_only = non_arrow_args.first()
-                .is_some_and(|(_, ty, _)| matches!(ty.resolved(), Type::Null));
+                .is_some_and(|(_, ty, _)| matches!(self.normalize_nullable_type(ty, 0), Type::Null));
             return self.resolve_stdlib_return(&display, &inst_ret, null_only, span);
         }
 
@@ -2914,7 +2922,7 @@ impl Checker {
                                 &mut |generic, evidence| {
                                     if generic == name
                                         && !type_var::any_nested(evidence, &|ty| {
-                                            matches!(ty, Type::Unknown | Type::Error | Type::Var(_))
+                                            matches!(ty, Type::Unknown | Type::Error | Type::Never | Type::Var(_))
                                         })
                                         && self.types_compatible(
                                             &substitutions[name].deep_resolved(),
@@ -4755,7 +4763,7 @@ impl Checker {
         // Foreign input: generics can't be resolved, propagate Foreign
         // so chained calls like db.insert(...).values(...).returning() |> await
         // don't collapse to Unknown.
-        let null_only = matches!(left_ty.resolved(), Type::Null);
+        let null_only = matches!(self.normalize_nullable_type(left_ty, 0), Type::Null);
         let resolved_ret = self.resolve_stdlib_return(display_name, &inst_ret, null_only, right.span);
         match (&resolved_ret, left_ty) {
             (_, Type::Foreign { .. }) if matches!(resolved_ret, Type::Var(_)) => left_ty.clone(),

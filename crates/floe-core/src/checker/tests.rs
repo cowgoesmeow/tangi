@@ -3,6 +3,45 @@ use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
 #[test]
+fn nullable_array_joins_distinguish_constructor_holes_from_unknown() {
+    for values in ["Ok(1), Err(\"x\")", "Err(\"x\"), Ok(1)"] {
+        let diagnostics = check(&format!(
+            "fn f(): Array<Result<number, string>> {{ const xs = [{values}] xs }}"
+        ));
+        assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{values}: {diagnostics:?}");
+    }
+    for values in ["None, Some(1)", "Some(1), None"] {
+        let diagnostics = check(&format!(
+            "fn f(): Array<Option<number>> {{ const xs = [{values}] xs }}"
+        ));
+        assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{values}: {diagnostics:?}");
+    }
+    for values in ["Ok(x), Err(\"x\")", "Err(\"x\"), Ok(x)"] {
+        let diagnostics = check(&format!(
+            "fn f(x: unknown): Array<Result<number, string>> {{ const xs = [{values}] xs }}"
+        ));
+        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{values}: {diagnostics:?}");
+    }
+    for values in ["Some(x), None", "None, Some(x)"] {
+        let diagnostics = check(&format!(
+            "fn f(x: unknown): Array<Option<number>> {{ const xs = [{values}] xs }}"
+        ));
+        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{values}: {diagnostics:?}");
+    }
+}
+
+#[test]
+fn nullable_conversion_recognizes_normalized_null_only_aliases() {
+    let diagnostics = check(
+        "typealias Empty = null
+        fn direct(x: Empty | null): Option<number> { Option.fromNullable(x) }
+        fn piped(x: Empty | null): Option<number> { x |> Option.fromNullable }
+        fn alias(x: Empty): Option<number> { Option.fromNullable(x) }",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
 fn nullable_pattern_subsumption_respects_array_lengths_and_guards() {
     for (earlier, current, redundant) in [
         ("[_]", "[null]", true),

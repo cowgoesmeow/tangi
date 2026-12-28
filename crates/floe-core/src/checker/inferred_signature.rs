@@ -152,6 +152,11 @@ impl Checker {
                     })
                     .clone()
             });
+            // An empty-array bottom is neutral inference evidence, not a
+            // public parameter contract inferred from a default alone.
+            let annotation = annotation.filter(|_| !super::type_var::any_nested(&ty, &|ty| {
+                matches!(ty, Type::Array(inner) if matches!(inner.resolved(), Type::Never))
+            }));
             if let Some(annotation) = annotation {
                 self.expr_types
                     .resolution_mut()
