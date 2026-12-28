@@ -16,6 +16,9 @@ import ts from 'typescript';
 import { buildSync, transformSync } from 'esbuild';
 import { fixtures } from './output-corpus.mjs';
 
+// Increment whenever a metric's meaning or the report structure changes.
+const measurementSchema = 1;
+
 export function structuralMetrics(js, sourceFunctions) {
   const tree = ts.createSourceFile('emitted.js', js, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   assert.equal(tree.parseDiagnostics.length, 0, 'emitted JavaScript must parse');
@@ -122,7 +125,10 @@ function comparison(candidate, baseline) {
     const delta = {};
     assert.equal(item.source_sha256, previous.source_sha256, `baseline fixture ${item.name} has changed`);
     for (const [key, value] of Object.entries(item)) {
-      if (typeof value === 'number') delta[key] = value - previous[key];
+      if (typeof value === 'number') {
+        assert(Number.isFinite(previous[key]), `baseline fixture ${item.name} has an invalid ${key} metric; regenerate the baseline`);
+        delta[key] = value - previous[key];
+      }
     }
     return { name: item.name, delta };
   });
@@ -134,6 +140,14 @@ for (let i = 0; i < args.length; i += 2) {
   assert(['--output', '--compare'].includes(args[i]) && args[i + 1], 'expected --output PATH or --compare PATH');
   options[args[i].slice(2)] = args[i + 1];
 }
+let savedBaseline;
+if (options.compare) {
+  const report = JSON.parse(readFileSync(options.compare, 'utf8'));
+  assert.equal(report.measurement_schema, measurementSchema,
+    'incompatible measurement schema; regenerate the 0.34 baseline with FLOE=/home/arslan/.local/bin/floe node scripts/output-quality.mjs --output BASELINE.json');
+  savedBaseline = report.builds.at(-1);
+  assert(savedBaseline, 'saved baseline has no build; regenerate the baseline');
+}
 const roots = [];
 try {
   const builds = [];
@@ -143,9 +157,8 @@ try {
     builds.push(await measure(binary, root));
   }
   const candidate = builds.at(-1);
-  const baseline = options.compare ? JSON.parse(readFileSync(options.compare, 'utf8')).builds.at(-1)
-    : builds.length > 1 ? builds[0] : undefined;
-  const result = { node: process.version, builds,
+  const baseline = savedBaseline ?? (builds.length > 1 ? builds[0] : undefined);
+  const result = { measurement_schema: measurementSchema, node: process.version, builds,
     ...(baseline ? { comparison: comparison(candidate, baseline) } : {}) };
   const json = JSON.stringify(result, null, 2);
   if (options.output) writeFileSync(options.output, `${json}\n`);
