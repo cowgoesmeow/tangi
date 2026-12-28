@@ -54,25 +54,7 @@ impl<'a> TypeScriptGenerator<'a> {
             subject
         };
         if switch {
-            docs.extend([
-                pretty::str("switch ("),
-                self.emit_expr(subject),
-                pretty::str(") { "),
-            ]);
-            for arm in arms {
-                if let PatternKind::Literal(literal) = &arm.pattern.kind {
-                    docs.extend([
-                        pretty::str("case "),
-                        self.emit_literal_pattern(literal),
-                        pretty::str(": "),
-                    ]);
-                } else {
-                    docs.push(pretty::str("default: "));
-                }
-                docs.push(self.emit_to(&arm.body, super::control_flow::Destination::Return));
-                docs.push(pretty::str(" "));
-            }
-            docs.push(pretty::str("} "));
+            self.emit_return_match_switch(subject, arms, &mut docs);
         } else {
             for arm in arms {
                 let mut bindings = Vec::new();
@@ -137,6 +119,33 @@ impl<'a> TypeScriptGenerator<'a> {
             docs.push(self.match_failure("non-exhaustive match"));
         }
         pretty::concat(docs)
+    }
+
+    fn emit_return_match_switch(
+        &mut self,
+        subject: &TypedExpr,
+        arms: &[TypedMatchArm],
+        docs: &mut Vec<Document>,
+    ) {
+        docs.extend([
+            pretty::str("switch ("),
+            self.emit_expr(subject),
+            pretty::str(") { "),
+        ]);
+        for arm in arms {
+            if let PatternKind::Literal(literal) = &arm.pattern.kind {
+                docs.extend([
+                    pretty::str("case "),
+                    self.emit_literal_pattern(literal),
+                    pretty::str(": "),
+                ]);
+            } else {
+                docs.push(pretty::str("default: "));
+            }
+            docs.push(self.emit_to(&arm.body, super::control_flow::Destination::Return));
+            docs.push(pretty::str(" "));
+        }
+        docs.push(pretty::str("} "));
     }
 
     pub(super) fn emit_if_body(&mut self, body: &TypedExpr) -> Document {

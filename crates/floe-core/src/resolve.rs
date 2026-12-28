@@ -575,6 +575,10 @@ pub struct ResolvedImports {
     pub type_scopes: HashMap<PathBuf, ImportTypeScope>,
     /// Exported for-block declarations
     pub for_blocks: Vec<ForBlock>,
+    /// Receivers whose inherent methods are exported through a public namespace,
+    /// rather than as implementation helper bindings.
+    #[serde(default)]
+    pub method_namespaces: HashSet<String>,
     /// Trait coherence sees the entire graph, but a bare import can only
     /// emit methods actually exported by its immediate target.
     pub(crate) inherited_impls: Vec<ForBlock>,
@@ -1372,6 +1376,25 @@ fn resolve_from_source<'a>(
                     imports.origins.insert(name.clone(), origin.clone());
                 }
                 imports.type_decls.push(exported);
+                for block in &module.for_blocks {
+                    if block.trait_name.is_some()
+                        || block.type_name.base_name().as_deref() != Some(spec.name.as_str())
+                    {
+                        continue;
+                    }
+                    let mut forwarded = block.clone();
+                    forwarded.functions.retain(|function| !function.internal);
+                    if forwarded.functions.is_empty() {
+                        continue;
+                    }
+                    if let TypeExprKind::Named { name: receiver, .. } =
+                        &mut forwarded.type_name.kind
+                    {
+                        receiver.clone_from(name);
+                    }
+                    imports.method_namespaces.insert(name.clone());
+                    imports.for_blocks.push(forwarded);
+                }
             }
             if let Some(func) = module.function_decls.iter().find(|f| f.name == spec.name) {
                 let mut exported = func.clone();

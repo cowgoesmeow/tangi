@@ -154,18 +154,28 @@ impl TypeContext {
         // checker reads the same set, so the two passes agree on which
         // function a bare name in a pipe calls.
         ctx.local_names = file_scope_names(&program.items);
+        ctx.register_program_items(program, resolved_imports);
 
+        ctx.register_record_default_helpers(program);
+        ctx
+    }
+
+    fn register_program_items(
+        &mut self,
+        program: &TypedProgram,
+        resolved_imports: &HashMap<String, ResolvedImports>,
+    ) {
         // First pass: collect union variant info, traits, etc.
         for item in &program.items {
             match &item.kind {
                 ItemKind::TypeDecl(decl) => {
-                    ctx.register_union_variants(decl);
-                    ctx.type_defs.insert(decl.name.clone(), decl.def.clone());
+                    self.register_union_variants(decl);
+                    self.type_defs.insert(decl.name.clone(), decl.def.clone());
                 }
                 ItemKind::Function(decl) => {
                     for tp in &decl.type_params {
                         for bound in &tp.bounds {
-                            ctx.traits_needing_interface.insert(bound.clone());
+                            self.traits_needing_interface.insert(bound.clone());
                         }
                     }
                 }
@@ -175,9 +185,9 @@ impl TypeContext {
                             if crate::resolve::runtime::uses_enum_factory(
                                 spec,
                                 resolved,
-                                &ctx.value_used_names,
+                                &self.value_used_names,
                             ) {
-                                ctx.imported_factories
+                                self.imported_factories
                                     .insert(spec.alias.as_ref().unwrap_or(&spec.name).clone());
                             }
                             if let Some(declaration) =
@@ -195,24 +205,24 @@ impl TypeContext {
                                 );
                                 let typed = crate::checker::attach_type_decl_shallow(&declaration);
                                 let binding = spec.alias.as_ref().unwrap_or(&spec.name);
-                                ctx.register_decl_params(binding, &typed);
-                                ctx.type_defs.insert(binding.clone(), typed.def);
+                                self.register_decl_params(binding, &typed);
+                                self.type_defs.insert(binding.clone(), typed.def);
                             }
                         }
-                        ctx.register_imported_traits(resolved);
+                        self.register_imported_traits(resolved);
                     }
                 }
                 ItemKind::ForBlock(block) => {
-                    ctx.register_for_block_fns(block);
+                    self.register_for_block_fns(block);
                     for func in &block.functions {
-                        ctx.local_for_block_fn_names
+                        self.local_for_block_fn_names
                             .insert(for_block_fn_name(&block.type_name, &func.name));
                         if func.exported
                             && !func.internal
                             && block.trait_name.is_none()
                             && let Some(owner) = for_block_base_type_name(&block.type_name)
                         {
-                            ctx.public_methods
+                            self.public_methods
                                 .entry(owner.to_owned())
                                 .or_default()
                                 .push((
@@ -224,25 +234,22 @@ impl TypeContext {
                     if let Some(trait_name) = &block.trait_name
                         && let Some(name) = for_block_base_type_name(&block.type_name)
                     {
-                        ctx.type_trait_impls
+                        self.type_trait_impls
                             .entry(name.to_string())
                             .or_default()
                             .push(trait_name.clone());
-                        ctx.trait_impl_blocks
+                        self.trait_impl_blocks
                             .entry(name.to_string())
                             .or_default()
                             .push(block.clone());
                     }
                 }
                 ItemKind::TraitDecl(decl) => {
-                    ctx.trait_decls.insert(decl.name.clone(), decl.clone());
+                    self.trait_decls.insert(decl.name.clone(), decl.clone());
                 }
                 _ => {}
             }
         }
-
-        ctx.register_record_default_helpers(program);
-        ctx
     }
 
     fn register_record_default_helpers(&mut self, program: &TypedProgram) {
@@ -607,6 +614,43 @@ impl<'a> TypeScriptGenerator<'a> {
             // Hoisted helpers and captures must not enter TS's shared script scope.
             prefix.push(pretty::str("export {};\n\n"));
         }
+        self.append_runtime_helpers(&mut prefix);
+        if has_interfaces {
+            prefix.push(interface_doc);
+            prefix.push(pretty::str("\n"));
+        }
+        let prefix = pretty::concat(prefix);
+        if let Some((name, source)) = origin {
+            let fragments = std::iter::once((program.span, prefix))
+                .chain(program.items.iter().map(|item| item.span).zip(items));
+            return crate::backend::emit(
+                fragments,
+                name,
+                source,
+                self.has_jsx,
+                self.needs_jsx_import(),
+                std::mem::take(&mut self.diagnostics),
+            );
+        }
+        // In-memory lowering snapshots also cover incomplete editor programs.
+        let mut code = Self::doc_to_string(&self.with_jsx_import(prefix));
+        for (index, doc) in items.into_iter().enumerate() {
+            if index != 0 {
+                code.push('\n');
+            }
+            doc.pretty_print_to(PRINT_WIDTH, &mut code)
+                .expect("String cannot fail writes");
+            code.push('\n');
+        }
+
+        CodegenOutput {
+            code,
+            has_jsx: self.has_jsx,
+            diagnostics: std::mem::take(&mut self.diagnostics),
+        }
+    }
+
+    fn append_runtime_helpers(&mut self, prefix: &mut Vec<Document>) {
         if let Some(declarations) = self.take_projection_declarations() {
             prefix.push(declarations);
             prefix.push(pretty::str("\n\n"));
@@ -644,39 +688,6 @@ impl<'a> TypeScriptGenerator<'a> {
             prefix.push(pretty::str(
                 FILTER_MAP_HELPER.replace("$floeFilterMap", name),
             ));
-        }
-        if has_interfaces {
-            prefix.push(interface_doc);
-            prefix.push(pretty::str("\n"));
-        }
-        let prefix = pretty::concat(prefix);
-        if let Some((name, source)) = origin {
-            let fragments = std::iter::once((program.span, prefix))
-                .chain(program.items.iter().map(|item| item.span).zip(items));
-            return crate::backend::emit(
-                fragments,
-                name,
-                source,
-                self.has_jsx,
-                self.needs_jsx_import(),
-                std::mem::take(&mut self.diagnostics),
-            );
-        }
-        // In-memory lowering snapshots also cover incomplete editor programs.
-        let mut code = Self::doc_to_string(&self.with_jsx_import(prefix));
-        for (index, doc) in items.into_iter().enumerate() {
-            if index != 0 {
-                code.push('\n');
-            }
-            doc.pretty_print_to(PRINT_WIDTH, &mut code)
-                .expect("String cannot fail writes");
-            code.push('\n');
-        }
-
-        CodegenOutput {
-            code,
-            has_jsx: self.has_jsx,
-            diagnostics: std::mem::take(&mut self.diagnostics),
         }
     }
 

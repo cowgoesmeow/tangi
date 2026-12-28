@@ -56,6 +56,40 @@ impl<'a> TypeScriptGenerator<'a> {
     // ── Import ───────────────────────────────────────────────────
 
     fn emit_import(&mut self, decl: &ImportDecl) -> Document {
+        if let Some(module) = self.ctx.resolved_imports.get(&decl.source) {
+            let bare = decl.specifiers.is_empty()
+                && decl.for_specifiers.is_empty()
+                && decl.default_import.is_none();
+            for block in &module.for_blocks {
+                let Some(receiver) = for_block_base_type_name(&block.type_name) else {
+                    continue;
+                };
+                if block.trait_name.is_some() || !module.method_namespaces.contains(receiver) {
+                    continue;
+                }
+                let local = decl
+                    .specifiers
+                    .iter()
+                    .find(|spec| spec.name == receiver)
+                    .map(|spec| spec.alias.as_deref().unwrap_or(&spec.name).to_owned())
+                    .or_else(|| {
+                        decl.for_specifiers
+                            .iter()
+                            .any(|spec| spec.type_name == receiver)
+                            .then(|| receiver.to_owned())
+                    })
+                    .or_else(|| bare.then(|| format!("__{receiver}")));
+                let Some(local) = local else {
+                    continue;
+                };
+                for function in &block.functions {
+                    self.import_aliases.insert(
+                        for_block_fn_name(&block.type_name, &function.name),
+                        format!("{local}.{}", function.name),
+                    );
+                }
+            }
+        }
         let source = self.emit_source_import(decl);
         let Some(module) = self.ctx.resolved_imports.get(&decl.source) else {
             return source;
@@ -98,47 +132,61 @@ impl<'a> TypeScriptGenerator<'a> {
         ])
     }
 
+    fn emit_bare_import(&mut self, decl: &ImportDecl) -> Document {
+        if let Some(resolved) = self.ctx.resolved_imports.get(&decl.source) {
+            let mut names: Vec<String> = Vec::new();
+            for func in &resolved.function_decls {
+                if func.exported {
+                    names.push(func.name.clone());
+                }
+            }
+            for block in &resolved.for_blocks {
+                if block
+                    .type_name
+                    .base_name()
+                    .is_some_and(|name| resolved.method_namespaces.contains(&name))
+                {
+                    continue;
+                }
+                for func in &block.functions {
+                    if block.exports(func) {
+                        names.push(for_block_fn_name(&block.type_name, &func.name));
+                    }
+                }
+            }
+            let mut namespaces: Vec<_> = resolved.method_namespaces.iter().cloned().collect();
+            namespaces.sort();
+            names.extend(namespaces);
+            for name in &resolved.const_names {
+                names.push(name.clone());
+            }
+            if names.is_empty() {
+                return pretty::str(format!("import \"{}\";", decl.source));
+            }
+            let specifiers: Vec<String> = names
+                .iter()
+                .map(|name| {
+                    let alias = format!("__{name}");
+                    self.import_aliases.insert(name.clone(), alias.clone());
+                    format!("{name} as {alias}")
+                })
+                .collect();
+            return pretty::str(format!(
+                "import {{ {} }} from \"{}\";",
+                specifiers.join(", "),
+                decl.source
+            ));
+        }
+        pretty::str(format!("import \"{}\";", decl.source))
+    }
+
     #[allow(clippy::too_many_lines)]
     fn emit_source_import(&mut self, decl: &ImportDecl) -> Document {
         if decl.specifiers.is_empty()
             && decl.for_specifiers.is_empty()
             && decl.default_import.is_none()
         {
-            if let Some(resolved) = self.ctx.resolved_imports.get(&decl.source) {
-                let mut names: Vec<String> = Vec::new();
-                for func in &resolved.function_decls {
-                    if func.exported {
-                        names.push(func.name.clone());
-                    }
-                }
-                for block in &resolved.for_blocks {
-                    for func in &block.functions {
-                        if block.exports(func) {
-                            names.push(for_block_fn_name(&block.type_name, &func.name));
-                        }
-                    }
-                }
-                for name in &resolved.const_names {
-                    names.push(name.clone());
-                }
-                if names.is_empty() {
-                    return pretty::str(format!("import \"{}\";", decl.source));
-                }
-                let specifiers: Vec<String> = names
-                    .iter()
-                    .map(|name| {
-                        let alias = format!("__{name}");
-                        self.import_aliases.insert(name.clone(), alias.clone());
-                        format!("{name} as {alias}")
-                    })
-                    .collect();
-                return pretty::str(format!(
-                    "import {{ {} }} from \"{}\";",
-                    specifiers.join(", "),
-                    decl.source
-                ));
-            }
-            return pretty::str(format!("import \"{}\";", decl.source));
+            return self.emit_bare_import(decl);
         }
         if crate::resolve::runtime::import_erased(
             decl,
@@ -170,6 +218,7 @@ impl<'a> TypeScriptGenerator<'a> {
                     .iter()
                     .filter(|spec| {
                         resolved.type_decls.iter().any(|t| t.name == spec.name)
+                            && !resolved.method_namespaces.contains(&spec.name)
                             && !self
                                 .ctx
                                 .imported_factories
@@ -240,12 +289,28 @@ impl<'a> TypeScriptGenerator<'a> {
             }
             names.push(name);
         }
-        names.extend(self.resolve_for_import_names(decl));
+        if let Some(module) = self.ctx.resolved_imports.get(&decl.source) {
+            for spec in &decl.for_specifiers {
+                if module.method_namespaces.contains(&spec.type_name)
+                    && !names.contains(&spec.type_name)
+                {
+                    names.push(spec.type_name.clone());
+                }
+            }
+        }
         for name in self
-            .resolve_type_method_import_names(decl)
+            .resolve_for_import_names(decl)
             .into_iter()
+            .chain(self.resolve_type_method_import_names(decl))
             .chain(self.resolve_factory_import_names(decl))
         {
+            if self
+                .import_aliases
+                .get(&name)
+                .is_some_and(|target| target.contains('.'))
+            {
+                continue;
+            }
             if !names.contains(&name) {
                 names.push(name);
             }
@@ -1067,7 +1132,7 @@ impl<'a> TypeScriptGenerator<'a> {
             docs.push(pretty::str(format!("arg{index}: ")));
             docs.push(self.emit_type_expr(&field.type_ann));
         }
-        docs.push(pretty::str(format!("): {}", owner)));
+        docs.push(pretty::str(format!("): {owner}")));
         if !params.is_empty() {
             docs.push(pretty::str(format!("<{}>", params.join(", "))));
         }
@@ -1499,25 +1564,7 @@ impl TypeScriptGenerator<'_> {
                 otherwise,
                 ..
             }) => {
-                for (condition, body) in branches {
-                    docs.extend([
-                        self.emit_return_plan(condition),
-                        pretty::str("if ("),
-                        self.emit_if_body(&condition.value),
-                        pretty::str(") {"),
-                        pretty::nest(
-                            2,
-                            pretty::concat([pretty::line(), self.emit_return_tail_plan(body)]),
-                        ),
-                        pretty::line(),
-                        pretty::str("}"),
-                        pretty::line(),
-                    ]);
-                }
-                docs.push(Self::function_block(
-                    None,
-                    pretty::concat([pretty::line(), self.emit_return_tail_plan(otherwise)]),
-                ));
+                self.append_return_tail_branches(branches, otherwise, &mut docs);
             }
             Some(Step::Match { subject, arms, .. }) => {
                 for arm in arms {
@@ -1590,6 +1637,36 @@ impl TypeScriptGenerator<'_> {
         pretty::concat(docs)
     }
 
+    fn append_return_tail_branches(
+        &mut self,
+        branches: &[(
+            crate::lowering::returns::Plan,
+            crate::lowering::returns::Plan,
+        )],
+        otherwise: &crate::lowering::returns::Plan,
+        docs: &mut Vec<Document>,
+    ) {
+        for (condition, body) in branches {
+            docs.extend([
+                self.emit_return_plan(condition),
+                pretty::str("if ("),
+                self.emit_if_body(&condition.value),
+                pretty::str(") {"),
+                pretty::nest(
+                    2,
+                    pretty::concat([pretty::line(), self.emit_return_tail_plan(body)]),
+                ),
+                pretty::line(),
+                pretty::str("}"),
+                pretty::line(),
+            ]);
+        }
+        docs.push(Self::function_block(
+            None,
+            pretty::concat([pretty::line(), self.emit_return_tail_plan(otherwise)]),
+        ));
+    }
+
     pub(super) fn emit_return_plan(&mut self, plan: &crate::lowering::returns::Plan) -> Document {
         self.emit_return_steps(&plan.steps)
     }
@@ -1626,26 +1703,7 @@ impl TypeScriptGenerator<'_> {
                 }
                 Step::Item(item) => docs.push(self.emit_item(item)),
                 Step::Scope { name, body } => {
-                    let statements = self.emit_return_plan(body);
-                    let value = self.emit_expr(&body.value);
-                    docs.push(pretty::concat([
-                        self.emit_control_flow_binding(name, &body.value.ty),
-                        pretty::line(),
-                        pretty::str("{"),
-                        pretty::nest(
-                            2,
-                            pretty::concat([
-                                pretty::line(),
-                                statements,
-                                pretty::line(),
-                                pretty::str(format!("{name} = ")),
-                                value,
-                                pretty::str(";"),
-                            ]),
-                        ),
-                        pretty::line(),
-                        pretty::str("}"),
-                    ]));
+                    docs.push(self.emit_return_scope(name, body));
                 }
                 Step::ShortCircuit {
                     name,
@@ -1704,6 +1762,29 @@ impl TypeScriptGenerator<'_> {
         }
         self.capture_context = outer_context;
         pretty::concat(docs)
+    }
+
+    fn emit_return_scope(&mut self, name: &str, body: &crate::lowering::returns::Plan) -> Document {
+        let statements = self.emit_return_plan(body);
+        let value = self.emit_expr(&body.value);
+        pretty::concat([
+            self.emit_control_flow_binding(name, &body.value.ty),
+            pretty::line(),
+            pretty::str("{"),
+            pretty::nest(
+                2,
+                pretty::concat([
+                    pretty::line(),
+                    statements,
+                    pretty::line(),
+                    pretty::str(format!("{name} = ")),
+                    value,
+                    pretty::str(";"),
+                ]),
+            ),
+            pretty::line(),
+            pretty::str("}"),
+        ])
     }
 
     fn emit_unwrap(

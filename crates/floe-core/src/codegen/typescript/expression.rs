@@ -1032,12 +1032,7 @@ impl<'a> TypeScriptGenerator<'a> {
         let skip = self.fresh_capture_name();
         let reader = self.fresh_capture_name();
         let mut uses_reader = false;
-        self.collect_scopes.push(CollectScope {
-            reader: reader.clone(),
-            skip: skip.clone(),
-            used: false,
-            restored: Vec::new(),
-        });
+        self.push_collect_scope(&reader, &skip);
         let mut local_bindings = std::collections::HashMap::new();
         let mut readiness = HashMap::new();
         let mut inner = vec![
@@ -1124,6 +1119,15 @@ impl<'a> TypeScriptGenerator<'a> {
             &errors,
             uses_reader.then_some((&skip, &reader)),
         )
+    }
+
+    fn push_collect_scope(&mut self, reader: &str, skip: &str) {
+        self.collect_scopes.push(CollectScope {
+            reader: reader.to_owned(),
+            skip: skip.to_owned(),
+            used: false,
+            restored: Vec::new(),
+        });
     }
 
     pub(super) fn emit_collect_function(

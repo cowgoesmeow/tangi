@@ -807,3 +807,43 @@ fn recursive_alias_is_a_bounded_build_error() {
     );
     assert!(!dir.path().join(".floe").exists());
 }
+
+#[test]
+fn floe_barrel_consumers_keep_public_inherent_methods() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("package.json"), r#"{"type":"commonjs"}"#).unwrap();
+    fs::write(
+        root.join("owner.fl"),
+        r#"export struct User { name: string }
+impl User {
+    export fn label(self): string { self.name }
+    fn implementation(self): string { self.name }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(root.join("barrel.fl"), r#"export { User } from "./owner""#).unwrap();
+    fs::write(root.join("index.fl"), r#"export { User } from "./barrel""#).unwrap();
+    fs::write(
+        root.join("main.fl"),
+        r#"import { User } from "./index"
+export fn label(): string {
+    const user = User { name: "Ada" }
+    user.label()
+}
+export fn qualified(): string { User.label(User { name: "Grace" }) }
+"#,
+    )
+    .unwrap();
+    for file in ["owner.fl", "barrel.fl", "index.fl", "main.fl"] {
+        compile(root, file);
+    }
+    let stdout = run_checked(
+        root,
+        "import { label, qualified } from './main';\n\
+         import * as barrel from './index';\n\
+         console.log(JSON.stringify([label(), qualified(), Object.keys(barrel.User)]));\n",
+    );
+    assert_eq!(stdout.trim(), r#"["Ada","Grace",["label"]]"#);
+}
