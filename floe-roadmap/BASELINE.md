@@ -36,7 +36,42 @@ Six alternating pairs cover the first and repeat builds of 1,000 files, a shared
 
 ## 0.36 qualification
 
-Use the released 0.35.0-privfloe.1 Linux archive as the control. Keep its input in 0.35 syntax and verify equivalent results after migrating the candidate fixtures. Compare application edits separately from runtime measurements. Retain the calibration and raw paired observations.
+Compared the stripped Linux x64 candidate from compiler revision `0dfa512f` with the installed 0.35.0-privfloe.1 release on CPUs 0 and 1 (Bun 1.5.0). Six alternating pairs per run. A separate six-pair 0.35 versus 0.35 control set the scale limits before comparison. All nine fast budgets and all sixteen calibrated checks passed. These are local observations, not speedup claims.
+
+| Fast workload | 0.35 median | 0.36 median |
+| --- | ---: | ---: |
+| cold build ms | 16.98 | 16.92 |
+| check 25 ms | 17.21 | 17.43 |
+| runtime 250k ms | 0.6284 | 0.6347 |
+| warm edit ms | 0.1254 | 0.1330 |
+| foreign edit ms | 0.3628 | 0.3611 |
+| hover ms | 0.0399 | 0.0423 |
+| peak rss kib | 49334 | 49612 |
+| test 50 ms | 137.19 | 135.14 |
+| test 50 peak rss kib | 20570 | 20592 |
+
+The scale gate compares the median of paired ratios, not the ratio of the two medians shown here. The largest increase was the repeat build of 1,000 files (+4.0% paired); watch edits were 2.0% faster in this run. The generated benchmark bundle stayed at 723 bytes.
+
+| Scale workload | 0.35 median | 0.36 median | Paired ratio | Limit |
+| --- | ---: | ---: | ---: | ---: |
+| directory first ms | 325.19 | 327.71 | 1.004 | 1.097 |
+| directory repeat ms | 21.93 | 23.18 | 1.040 | 1.132 |
+| incremental watch ms | 162.35 | 159.61 | 0.980 | 1.035 |
+| open documents peak kib | 545824 | 548132 | 0.997 | 1.057 |
+| open documents edit ms | 32.11 | 31.92 | 0.987 | 1.149 |
+| dependency churn peak kib | 150428 | 159144 | 1.013 | 1.200 |
+| dependency churn ms | 79.02 | 79.68 | 1.003 | 1.076 |
+| generated matching ms | 0.0911 | 0.0903 | 1.022 | 1.200 |
+| generated nested ms | 0.1262 | 0.1203 | 0.968 | 1.133 |
+| generated pipes ms | 0.1089 | 0.1069 | 0.990 | 1.059 |
+| generated partials ms | 0.1015 | 0.1031 | 0.995 | 1.141 |
+| generated collections ms | 1.89 | 1.87 | 0.999 | 1.147 |
+| generated records ms | 0.2450 | 0.2400 | 0.978 | 1.042 |
+| generated propagation ms | 2.16 | 2.12 | 1.001 | 1.035 |
+| generated strings ms | 0.7614 | 0.7719 | 1.002 | 1.150 |
+| generated bundle bytes | 723.00 | 723.00 | 1.000 | 1.000 |
+
+The release workspace retains the raw control observations, calibration, comparison and fast results under `target/` as `floe-control-observations.json`, `floe-controls.json`, `floe-qualification.json` and `fastperf.log`. See [application comparisons](APPLICATIONS.md) for source and migration costs.
 
 ## 0.35 qualification
 

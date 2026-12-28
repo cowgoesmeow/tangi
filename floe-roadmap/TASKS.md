@@ -45,7 +45,7 @@ Foundation: structural type aliases, nominal structs and enums, inherent impls, 
 - [x] 25. Generic readings CLI
 - [x] 26. Mixed-language playground migration and tests
 - [x] 27. Rehearse migration on a disposable wavelength-floe copy
-- [ ] 28. Compare CLI, editor and generated code against 0.35
+- [x] 28. [Compare CLI, editor and generated code against 0.35](BASELINE.md#036-qualification)
 - [ ] 29. Independent task reviews, integrated review and local release qualification
 
 ## Decisions and acceptance
