@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(bun -p 'require("./integrations/core/package.json").version')
-previous=0.35.0-privfloe.1
+previous=0.36.0-privfloe.2
 if [[ $previous == "$version" ]]; then
   echo 'The control and candidate need distinct mise versions' >&2
   exit 1
@@ -34,16 +34,17 @@ SUMS
     curl -fsSL "https://github.com/cowgoesmeow/floe-releases/releases/download/v$previous/$archive" -o "$archive"
   done
   cat >SHA256SUMS <<'SUMS'
-b0835e6cf03e43c9f90e7d8f561565cf4dd90bdbdbfdee7209338bc98db4d9a8  floe-linux-arm64.tar.gz
-f623c67ff300b55338e77600bbf20b7428d384721c3245a2ecd714ffb3f8d3c4  floe-linux-x64.tar.gz
-830afa45994a03d859cf35b253e6c062da49557b9b8b681a4d1b867bf8805bb3  floe-windows-x64.zip
+07ede891dcd7976d53fc9f454575027578a1e115e6553ccd92bef5b9e9ce4790  floe-linux-arm64.tar.gz
+ed1e22b4884b2c9718bd3390573da247b012de8a20fcd6bbea39541a6c44ba08  floe-linux-x64.tar.gz
+f597aae9e5f409cc881a6cb6c8408c1bb0895b04e09cda8239b72f4adb77c400  floe-windows-x64.zip
 SUMS
   sha256sum -c SHA256SUMS
 )
 for platform in linux-x64 linux-arm64 windows-x64; do
   app=$work/$platform
-  cp -R tests/compatibility/0.12 "$app"
-  echo '{"type":"module"}' > "$app/package.json"
+  cp -R tests/compatibility/0.36 "$app"
+  cp -R tests/compatibility/0.12/src "$app/legacy"
+  echo '{"type":"module","exports":{".":{"types":"./dist/index.d.ts","import":"./dist/index.js"}}}' > "$app/package.json"
   echo '{"runtime":"browser"}' > "$app/floe.jsonc"
   if [[ $platform == linux-x64 ]]; then
     (cd "$app" && env -i PATH="$PATH" bash "$root/scripts/kiri/qualify.sh" "$platform" "$version" "$archives" "$work/previous" "$previous")
@@ -53,8 +54,13 @@ for platform in linux-x64 linux-arm64 windows-x64; do
       -v "$work/mise/bin:/tools:ro" -v "$archives:/archives:ro" -v "$app:/app" -w /app \
       -v "$PWD/scripts/kiri/qualify.sh:/qualify.sh:ro" "$image" bash /qualify.sh "$platform" "$version" /archives /previous "$previous"
   fi
+  api_cli=$(cd "$work/linux-x64/home" && env -i PATH="$PATH" HOME="$PWD" mise which --tool "http:floe@$version" floe)
+  [[ $("$api_cli" --version) == "floe $version" ]]
   for stage in install upgrade rollback; do
     cp "$app/consumer.mts" "$app/$stage/"
+    cp "$app/package.json" "$app/$stage/"
+    ln -s "$root/node_modules" "$app/$stage/node_modules"
+    (cd "$app/$stage" && "$api_cli" api check "$app/api.json")
     node_modules/.bin/tsc --module nodenext --target es2022 --strict --exactOptionalPropertyTypes \
       --noUncheckedIndexedAccess "$app/$stage/consumer.mts"
     node "$app/$stage/consumer.mjs"

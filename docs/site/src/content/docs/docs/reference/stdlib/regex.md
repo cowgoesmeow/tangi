@@ -12,7 +12,7 @@ Regular expression compilation and matching. The Floe `RegExp` type is the runti
 |----------|-----------|-------------|
 | `RegExp.compile` | `(string, string) -> Result<RegExp, ParseError>` | Compile pattern + flags. Returns `Err` on invalid syntax. |
 | `RegExp.test` | `(RegExp, string) -> bool` | Whether the pattern matches the string |
-| `RegExp.exec` | `(RegExp, string) -> Option<Array<string>>` | First match's full text + capture groups, or `None` |
+| `RegExp.exec` | `(RegExp, string) -> Option<Array<Option<string>>>` | First match's full text + capture slots, or `None` |
 | `RegExp.source` | `(RegExp) -> string` | The original pattern string |
 | `RegExp.flags` | `(RegExp) -> string` | The flags string (e.g. `"i"`, `"gm"`) |
 
@@ -23,7 +23,7 @@ match RegExp.compile("^[a-z]+", "i") {
     Ok(r) -> {
         const isWord = r |> RegExp.test("Hello")        // true
         const captures = r |> RegExp.exec("Hello world")
-        // captures: Some(["Hello"])
+        // captures: Some([Some("Hello")])
     },
     Err(e) -> Console.error(e.message),
 }
@@ -39,4 +39,6 @@ The `flags` argument is required — pass `""` when you don't need any. Common f
 | `"s"` | Dot matches newline |
 | `"u"` | Unicode |
 
-`RegExp.exec` returns the first match plus its captured groups: `Some(["fullMatch", "cap1", "cap2", ...])`, or `None` if the pattern didn't match. The name mirrors the underlying `RegExp.prototype.exec` JS API. With the `"g"` flag the underlying regex object advances `lastIndex` between calls, so re-using a global regex across calls walks through matches one at a time — bind to a fresh regex each time if that's not what you want.
+`RegExp.exec` preserves every native capture slot: an unmatched optional group is `None`, an empty matched group is `Some("")`, and no match is outer `None`. For example, `(a)?b` on `"b"` returns `Some([Some("b"), None])`. The full-match slot is always present. This is a signature correction: callers must handle an absent capture rather than treating every slot as a string.
+
+The name mirrors `RegExp.prototype.exec`. With `"g"` or `"y"`, the original regex's `lastIndex` advances between calls; a failed match resets it to zero. No cloning or resetting is added by Floe. Direct and piped calls have identical state behavior.

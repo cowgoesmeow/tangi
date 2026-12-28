@@ -1,0 +1,4 @@
+export fn units(value: string) { String.length(value) }
+export fn points(value: string) { String.toArray(value) }
+export fn split(value: string, separator: string) { String.split(value, separator) }
+export fn slice(value: string, start: number, end: number) { value |> String.toArray |> Array.take(end) |> Array.drop(start) }

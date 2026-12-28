@@ -1,0 +1,2 @@
+export fn recover(value: Result<number, string>, f: (string) -> Result<number, boolean>) { Result.orElse(value, f) }
+export fn traverse(xs: Array<number>, f: (number) -> Result<string, string>) { Array.mapResult(xs, f) }

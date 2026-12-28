@@ -1,0 +1,13 @@
+const pairs: (readonly [number, string])[] = [[2, 'old'], [1, 'one'], [2, 'new']];
+const map = mapFrom(pairs);
+equal([...map], [[2, 'new'], [1, 'one']]);
+assert(sameMap(map, new Map([[1, 'one'], [2, 'new']])));
+assert(!sameMap(map, new Map([[1, 'one'], [2, 'old']])));
+const set = setFrom([2, 1, 2, NaN, NaN, -0, 0]);
+assert(set.size === 4 && set.has(NaN));
+equal([...set].slice(0, 2), [2, 1]);
+assert(sameSet(set, new Set([0, NaN, 1, 2])));
+assert(!sameSet(set, new Set([0, 1, 2])));
+const optional = new Map<string, number | undefined>([['stored', undefined]]);
+assert(has(optional, 'stored') && !has(optional, 'absent'));
+equal(pairs, [[2, 'old'], [1, 'one'], [2, 'new']]);

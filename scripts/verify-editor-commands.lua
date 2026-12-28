@@ -2,6 +2,7 @@
 local api = vim.api
 vim.opt.runtimepath:prepend(vim.fn.getcwd() .. '/editors/neovim')
 local root = vim.fn.tempname()
+local linked, unrelated = root .. '-linked.d.ts', root .. '-unrelated.fl'
 vim.fn.mkdir(root, 'p')
 vim.fn.writefile({ '{}' }, root .. '/package.json')
 vim.fn.writefile({ 'const answer = 42' }, root .. '/main.fl')
@@ -58,14 +59,47 @@ local function verify()
   local original_apply = vim.lsp.util.apply_workspace_edit
   vim.lsp.util.apply_workspace_edit = function() edits = edits + 1 end
   vim.cmd.FloeAnnotate()
+  assert(vim.wait(1000, function() return requests[1] ~= nil end), 'annotation request')
   assert(requests[1][2].context.only[1] == 'refactor.rewrite')
   requests[1][3](nil, { { title = 'Add inferred type annotation', edit = {} } })
-  assert(edits == 1, 'annotation edit not applied')
+  assert(vim.wait(1000, function() return edits == 1 end), 'annotation edit not applied')
   vim.cmd.FloeImport()
+  assert(vim.wait(1000, function() return requests[2] ~= nil end), 'import request')
   assert(requests[2][2].context.only[1] == 'quickfix')
   api.nvim_buf_set_lines(0, 0, -1, false, { 'const changed = 0' })
   requests[2][3](nil, { { title = 'Import answer from "./answer"', edit = {} } })
   assert(edits == 1, 'stale import edit applied')
+  vim.fn.writefile({ 'export type Linked = number' }, linked)
+  api.nvim_buf_set_lines(buf, 0, -1, false, {
+    'import { Linked } from "../' .. vim.fs.basename(linked):gsub('%.d%.ts$', '') .. '"',
+    'const changed = 0',
+  })
+  vim.cmd('silent write')
+  local original_select, notify_before_linked = vim.ui.select, vim.notify
+  local choose, rejected
+  vim.ui.select = function(_, _, callback) choose = callback end
+  vim.notify = function(message)
+    if tostring(message):find('inputs changed', 1, true) then rejected = true end
+  end
+  vim.cmd.FloeAnnotate()
+  assert(vim.wait(1000, function() return requests[3] ~= nil end), 'linked annotation request')
+  local choices = {
+    { title = 'Add inferred type annotation', edit = {} },
+    { title = 'Add inferred type annotation', edit = {} },
+  }
+  requests[3][3](nil, choices)
+  assert(choose, 'annotation choices were not shown')
+  vim.fn.writefile({ 'export type Linked = string' }, linked)
+  choose(choices[1])
+  assert(vim.wait(1000, function() return rejected end), 'linked disk edit did not reject the selected action')
+  assert(edits == 1, 'linked stale selected action was applied')
+  vim.ui.select = original_select
+  vim.cmd.FloeAnnotate()
+  assert(vim.wait(1000, function() return requests[4] ~= nil end), 'unrelated annotation request')
+  vim.fn.writefile({ 'const unrelated = 1' }, unrelated)
+  requests[4][3](nil, { { title = 'Add inferred type annotation', edit = {} } })
+  assert(vim.wait(1000, function() return edits == 2 end), 'unrelated sibling discarded a valid action')
+  vim.notify = notify_before_linked
   local original_system = vim.system
   local tasks = {}
   local task_severity, task_stderr = 'Error', 'not a diagnostic'
@@ -207,4 +241,6 @@ local function verify()
 end
 local ok, err = xpcall(verify, debug.traceback)
 vim.fn.delete(root, 'rf')
+vim.fn.delete(linked)
+vim.fn.delete(unrelated)
 if not ok then error(err) end

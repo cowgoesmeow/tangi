@@ -3750,14 +3750,9 @@ fn a_for_block_on_a_stdlib_type_does_not_answer_for_a_stdlib_member() {
     // for-block never enters the stdlib module namespace. Codegen read its
     // own for-block map and emitted a different function.
     //
-    // The guard refuses the map here because the checker types an uncalled
-    // stdlib member as that function's return type, so `expr.ty` is
-    // `number` and no function can match it. That is not a signature
-    // comparison, and it would not survive the checker giving the member
-    // its own function type: `Array.sum` and this for-block declare the
-    // same signature, so no reading of `expr.ty` separates them. What
-    // codegen should emit for a stdlib function used as a bare value is
-    // #1525, and this test does not fix the emission.
+    // Outside a callback argument this legacy uncalled-member form is not
+    // instantiated as a function. Contextual stdlib callback values are
+    // covered by library_boundary_runtime.rs and emit registry adapters.
     let result = emit_typed(
         r#"
 impl Array<number> { export fn sum(self): number { 1 } }

@@ -79,12 +79,11 @@ impl Watch {
         let diagnostics = |bytes: &[u8]| {
             String::from_utf8_lossy(bytes)
                 .lines()
-                .take_while(|line| !line.starts_with("Error:") && !line.starts_with("  error"))
+                // Compiler summaries differ between CLI and watch. Keep every
+                // actual diagnostic, including later packages in the batch.
+                .filter(|line| !line.starts_with("Error:") && !line.starts_with("  error"))
                 .collect::<Vec<_>>()
-                .join(
-                    "
-",
-                )
+                .join("\n")
         };
         let expected = diagnostics(&clean.stderr);
         assert!(expected.contains("Error:"), "{expected}");
@@ -509,7 +508,7 @@ fn js_watch_keeps_the_last_graph_then_replaces_maps_and_prunes() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     fs::create_dir(root.join("src")).unwrap();
-    fs::write(root.join("package.json"), "{}").unwrap();
+    fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
     let main = root.join("src/main.fl");
     let other = root.join("src/other.fl");
     fs::write(&main, "export fn run(): number { 1 }\n").unwrap();
@@ -526,6 +525,14 @@ fn js_watch_keeps_the_last_graph_then_replaces_maps_and_prunes() {
     let snapshot = || names.map(|name| fs::read(root.join("dist").join(name)).ok());
     let before = snapshot();
     assert!(before.iter().all(Option::is_some));
+    let unchanged = || {
+        names.into_iter().chain([".floe-manifest.json"]).map(|name| {
+            let path = root.join("dist").join(name);
+            (fs::read(&path).unwrap(), fs::metadata(path).unwrap().modified().unwrap())
+        }).collect::<Vec<_>>()
+    };
+    let last_good = unchanged();
+    assert_eq!(run_javascript(root, "./dist/main.js"), "1");
     fs::write(&main, "export fn run(): number { \"no\" }\n").unwrap();
     watch.until("watch build failed");
     watch.same_diagnostics(
@@ -535,6 +542,8 @@ fn js_watch_keeps_the_last_graph_then_replaces_maps_and_prunes() {
     fs::remove_file(other).unwrap();
     watch.until("watch build failed");
     assert_eq!(snapshot(), before);
+    assert_eq!(unchanged(), last_good);
+    assert_eq!(run_javascript(root, "./dist/main.js"), "1");
     fs::write(&main, "\nexport fn run(): string { \"updated\" }\n").unwrap();
     watch.rebuilt();
     let after = snapshot();
@@ -542,6 +551,7 @@ fn js_watch_keeps_the_last_graph_then_replaces_maps_and_prunes() {
         assert_ne!(before[i], after[i]);
         assert!(after[i + 3].is_none());
     }
+    assert_eq!(run_javascript(root, "./dist/main.js"), "updated");
     let clean = Command::new(env!("CARGO_BIN_EXE_floe"))
         .current_dir(root)
         .args(["build", "src", "--emit", "js", "--out-dir", "clean"])
@@ -861,4 +871,234 @@ fn opt_in_helpers_survive_watch_edits_and_clean_up_after_opt_out() {
     watch.rebuilt();
     assert!(!helper.exists() && !declaration.exists());
     assert!(root.join("generated/index.js").exists());
+}
+
+fn javascript_tree(root: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    fn visit(base: &Path, directory: &Path, files: &mut std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>) {
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                visit(base, &path, files);
+            } else if path.extension().is_some_and(|ext| ext == "js" || ext == "ts" || ext == "map") {
+                files.insert(path.strip_prefix(base).unwrap().to_owned(), std::fs::read(path).unwrap());
+            }
+        }
+    }
+    let mut files = std::collections::BTreeMap::new();
+    visit(root, root, &mut files);
+    files
+}
+
+fn assert_javascript_clean(root: &Path, scope: &str, output: &str) {
+    let destination = tempfile::Builder::new().prefix(".clean-").tempdir_in(root).unwrap();
+    let clean = Command::new(env!("CARGO_BIN_EXE_floe")).current_dir(root)
+        .args(["build", scope, "--root-dir", ".", "--emit", "js", "--out-dir"])
+        .arg(destination.path())
+        .output().unwrap();
+    assert!(clean.status.success(), "{}", String::from_utf8_lossy(&clean.stderr));
+    assert_eq!(javascript_tree(&root.join(output)), javascript_tree(destination.path()));
+}
+
+fn run_javascript(root: &Path, request: &str) -> String {
+    let script = format!("import {{ run }} from '{request}'; console.log(run());");
+    let output = Command::new("node").current_dir(root)
+        .args(["--input-type=module", "-e", &script]).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+#[test]
+fn shared_diamond_reexport_updates_both_packages_without_unrelated_writes() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for package in ["a", "b", "unrelated"] {
+        fs::create_dir(root.join(package)).unwrap();
+        fs::write(root.join(package).join("package.json"), r#"{"type":"module"}"#).unwrap();
+    }
+    fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
+    let leaf = root.join("value.fl");
+    fs::write(&leaf, "export fn value(): number { 1 }\n").unwrap();
+    fs::write(root.join("bridge.fl"), "export { value } from \"./value\"\n").unwrap();
+    fs::write(root.join("a/main.fl"), "import { value } from \"../value\"\nimport { value as forwarded } from \"../bridge\"\nexport fn run(): number { value() + forwarded() }\n").unwrap();
+    fs::write(root.join("b/main.fl"), "import { value } from \"../bridge\"\nexport fn run(): number { value() }\n").unwrap();
+    fs::write(root.join("unrelated/main.fl"), "export fn run(): number { 99 }\n").unwrap();
+    let watch = Watch::with_args(root, &["watch", ".", "--root-dir", ".", "--emit", "js", "--out-dir", "dist"]);
+    assert_javascript_clean(root, ".", "dist");
+    let unrelated = ["main.js", "main.d.ts", "main.js.map"].map(|name| {
+        let path = root.join("dist/unrelated").join(name);
+        (fs::read(&path).unwrap(), fs::metadata(path).unwrap().modified().unwrap())
+    });
+    for (body, a, b) in [
+        ("export fn value(): number { 2 }\n", "4", "2"),
+        ("export fn value(): number { 3 }\n", "6", "3"),
+    ] {
+        fs::write(&leaf, body).unwrap();
+        watch.rebuilt();
+        assert_javascript_clean(root, ".", "dist");
+        assert_eq!(run_javascript(root, "./dist/a/main.js"), a);
+        assert_eq!(run_javascript(root, "./dist/b/main.js"), b);
+        let current = ["main.js", "main.d.ts", "main.js.map"].map(|name| {
+            let path = root.join("dist/unrelated").join(name);
+            (fs::read(&path).unwrap(), fs::metadata(path).unwrap().modified().unwrap())
+        });
+        assert_eq!(unrelated, current);
+        if a == "4" {
+            let before = javascript_tree(&root.join("dist"));
+            fs::write(&leaf, "export fn value(): string { \"broken\" }\n").unwrap();
+            watch.until("watch build failed");
+            watch.same_diagnostics(root, &["build", ".", "--root-dir", ".", "--emit", "js", "--out-dir", "failed-clean"]);
+            assert_eq!(javascript_tree(&root.join("dist")), before);
+            assert_eq!(run_javascript(root, "./dist/a/main.js"), "4");
+            assert_eq!(run_javascript(root, "./dist/b/main.js"), "2");
+        }
+    }
+}
+
+#[test]
+fn javascript_watch_replays_renames_deletions_dependencies_config_and_lockfiles() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
+    let main = root.join("src/main.fl");
+    let original = root.join("src/value.fl");
+    let renamed = root.join("src/renamed.fl");
+    fs::write(&main, "import { value } from \"./value\"\nexport fn run(): number { value() }\n").unwrap();
+    fs::write(&original, "export fn value(): number { 1 }\n").unwrap();
+    let watch = Watch::with_args(root, &["watch", "src", "--root-dir", ".", "--emit", "js", "--out-dir", "dist"]);
+    fs::rename(&original, &renamed).unwrap();
+    fs::write(&main, "import { value } from \"./renamed\"\nexport fn run(): number { value() }\n").unwrap();
+    watch.rebuilt();
+    assert_javascript_clean(root, "src", "dist");
+    for extension in ["js", "d.ts", "js.map"] {
+        assert!(!root.join("dist/src").join(format!("value.{extension}")).exists());
+    }
+    let before = javascript_tree(&root.join("dist"));
+    let manifest = fs::read(root.join("dist/.floe-manifest.json")).unwrap();
+    fs::remove_file(&renamed).unwrap();
+    watch.until("watch build failed");
+    watch.same_diagnostics(root, &["build", "src", "--root-dir", ".", "--emit", "js", "--out-dir", ".failed-clean"]);
+    assert_eq!(javascript_tree(&root.join("dist")), before);
+    assert_eq!(fs::read(root.join("dist/.floe-manifest.json")).unwrap(), manifest);
+    fs::write(&renamed, "export fn value(): number { 7 }\n").unwrap();
+    watch.rebuilt();
+    assert_javascript_clean(root, "src", "dist");
+    assert_eq!(run_javascript(root, "./dist/src/main.js"), "7");
+    let snapshot = || {
+        let files = javascript_tree(&root.join("dist"));
+        files.into_iter().map(|(name, bytes)| {
+            let modified = fs::metadata(root.join("dist").join(&name)).unwrap().modified().unwrap();
+            (name, bytes, modified)
+        }).collect::<Vec<_>>()
+    };
+    let recovered = snapshot();
+    for (name, text) in [
+        ("floe.jsonc", r#"{"runtime":"es"}"#),
+        ("bun.lock", "{}\n"),
+        ("package.json", r#"{"type":"module","private":true}"#),
+    ] {
+        fs::write(root.join(name), text).unwrap();
+        watch.rebuilt();
+        assert_javascript_clean(root, "src", "dist");
+        assert_eq!(snapshot(), recovered, "{name}");
+        assert_eq!(run_javascript(root, "./dist/src/main.js"), "7");
+    }
+}
+
+#[test]
+fn explicit_watch_keeps_startup_source_destination_and_mode_until_restart() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for source in ["src", "implicit", "alternate"] {
+        fs::create_dir(root.join(source)).unwrap();
+    }
+    let manifest = root.join("package.json");
+    fs::write(&manifest, r#"{"type":"module","floe":{"source":"implicit","outDir":"ignored","emit":"ts"}}"#).unwrap();
+    let main = root.join("src/main.fl");
+    let dependency = root.join("src/dependency.fl");
+    fs::write(&main, "import { value } from \"./dependency\"\nexport fn run(): number { value() }\n").unwrap();
+    fs::write(&dependency, "export fn value(): number { 1 }\n").unwrap();
+    fs::write(root.join("implicit/main.fl"), "export fn run(): number { \"invalid\" }\n").unwrap();
+    fs::write(root.join("alternate/main.fl"), "export fn run(): number { 100 }\n").unwrap();
+    let watch = Watch::with_args(root, &["watch", "src/main.fl", "--root-dir", ".", "--emit", "js", "--out-dir", "dist"]);
+    assert_eq!(run_javascript(root, "./dist/src/main.js"), "1");
+    assert!(!root.join("ignored").exists());
+    fs::write(&manifest, r#"{"type":"module","floe":{"source":"alternate","outDir":"elsewhere","emit":"ts"}}"#).unwrap();
+    watch.rebuilt();
+    assert!(!root.join("elsewhere").exists());
+    // Dependency discovery remains live even though output/session settings do not.
+    fs::write(&dependency, "export fn value(): number { 9 }\n").unwrap();
+    watch.rebuilt();
+    assert_eq!(run_javascript(root, "./dist/src/main.js"), "9");
+    assert!(!root.join("elsewhere").exists());
+    assert!(!root.join("dist/src/main.ts").exists());
+    assert_javascript_clean(root, "src/main.fl", "dist");
+    drop(watch);
+
+    let restarted = Watch::with_args(root, &["watch"]);
+    let clean = Command::new(env!("CARGO_BIN_EXE_floe")).current_dir(root)
+        .args(["build", "--out-dir", ".implicit-clean"]).output().unwrap();
+    assert!(clean.status.success(), "{}", String::from_utf8_lossy(&clean.stderr));
+    for name in ["alternate/main.ts", "alternate/main.d.fl.ts"] {
+        assert_eq!(emitted_file(&root.join("elsewhere").join(name)),
+            emitted_file(&root.join(".implicit-clean").join(name)), "{name}");
+        assert!(root.join("elsewhere").join(name).is_file());
+    }
+    assert!(!root.join("elsewhere/alternate/main.js").exists());
+    assert_eq!(run_javascript(root, "./dist/src/main.js"), "9");
+    drop(restarted);
+}
+
+#[test]
+fn publication_collision_preserves_foreign_file_manifest_and_last_graph_then_recovers() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::create_dir(root.join("dist")).unwrap();
+    fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
+    let original = root.join("src/original.fl");
+    let renamed = root.join("src/renamed.fl");
+    let obsolete = root.join("src/obsolete.fl");
+    let foreign = root.join("dist/src/renamed.js");
+    fs::create_dir(root.join("dist/src")).unwrap();
+    fs::write(&foreign, b"foreign bytes: never compiler-owned\n").unwrap();
+    fs::write(&original, "export fn run(): number { 1 }\n").unwrap();
+    fs::write(&obsolete, "export fn run(): number { 99 }\n").unwrap();
+    let watch = Watch::with_args(root, &["watch", "src", "--root-dir", ".", "--emit", "js", "--out-dir", "dist"]);
+    let snapshot = || {
+        let mut files = javascript_tree(&root.join("dist"));
+        files.insert(".floe-manifest.json".into(), fs::read(root.join("dist/.floe-manifest.json")).unwrap());
+        files.into_iter().map(|(name, bytes)| {
+            let modified = fs::metadata(root.join("dist").join(&name)).unwrap().modified().unwrap();
+            (name, bytes, modified)
+        }).collect::<Vec<_>>()
+    };
+    let last_good = snapshot();
+    fs::rename(&original, &renamed).unwrap();
+    fs::remove_file(&obsolete).unwrap();
+    watch.until("watch build failed");
+    assert!(fs::read_to_string(watch.stderr.path()).unwrap().contains("non-owned file"));
+    assert_eq!(snapshot(), last_good);
+    assert_eq!(fs::read(&foreign).unwrap(), b"foreign bytes: never compiler-owned\n");
+    assert_eq!(run_javascript(root, "./dist/src/original.js"), "1");
+    assert_eq!(run_javascript(root, "./dist/src/obsolete.js"), "99");
+    // Both changes are real filesystem events; recovery must not need a restart.
+    fs::remove_file(&foreign).unwrap();
+    fs::write(&renamed, "\nexport fn run(): string { \"recovered\" }\n").unwrap();
+    watch.rebuilt();
+    for stem in ["original", "obsolete"] {
+        for extension in ["js", "d.ts", "js.map"] {
+            assert!(!root.join("dist/src").join(format!("{stem}.{extension}")).exists());
+        }
+    }
+    assert_javascript_clean(root, "src", "dist");
+    assert_eq!(run_javascript(root, "./dist/src/renamed.js"), "recovered");
+    assert!(fs::read_to_string(root.join("dist/src/renamed.d.ts")).unwrap().contains("string"));
+    let map: serde_json::Value = serde_json::from_slice(&fs::read(root.join("dist/src/renamed.js.map")).unwrap()).unwrap();
+    assert!(map["sources"].as_array().unwrap().iter().any(|source| source.as_str().unwrap().ends_with("src/renamed.fl")));
 }

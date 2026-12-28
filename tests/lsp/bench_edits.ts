@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 
 interface Message {
   id?: number;
+  result?: unknown;
   method?: string;
   params?: { uri?: string; version?: number; diagnostics?: { severity: number; message: string }[] };
 }
@@ -13,6 +14,7 @@ function parseMessage(text: string): Message {
   const value: unknown = JSON.parse(text);
   if (!value || typeof value !== "object") throw new Error("Invalid JSON-RPC message");
   const result: Message = {};
+  if ("result" in value) result.result = value.result;
   if ("id" in value && typeof value.id === "number") result.id = value.id;
   if ("method" in value && typeof value.method === "string") result.method = value.method;
   if ("params" in value && value.params && typeof value.params === "object") {
@@ -38,8 +40,11 @@ function validateDiagnostics(diagnostic: Message, incompatible = false) {
 const binary = process.argv[2];
 if (!binary) throw new Error("Pass the release floe binary path");
 const root = await mkdtemp(join(tmpdir(), "floe-lsp-edits-"));
+let independentRoot: string | undefined;
 await writeFile(join(root, "package.json"), "{}");
-if (process.env.FLOE_LSP_AMBIENT === "1") {
+const lifecycle = process.env.FLOE_LSP_LIFECYCLE === "1";
+const ambient = lifecycle || process.env.FLOE_LSP_AMBIENT === "1";
+if (ambient) {
   await writeFile(join(root, "tsconfig.json"), JSON.stringify({
     compilerOptions: { strict: true, target: "es2022", types: [], noEmit: true },
     files: ["identity.ts"],
@@ -89,7 +94,7 @@ try {
   const burst = Number(process.env.FLOE_LSP_BURST ?? 16);
   const trials = Number(process.env.FLOE_LSP_TRIALS ?? 5);
   if (![functions, burst, trials].every(value => Number.isSafeInteger(value) && value >= 1)) throw new Error("Expected positive function, burst and trial counts");
-  const foreign = process.env.FLOE_LSP_AMBIENT === "1"
+  const foreign = ambient
     ? 'import { identity } from "./identity"\nconst foreign: number = identity(42)\n'
     : "";
   const source = foreign + Array.from({ length: functions }, (_, i) => `export fn f${i}(x: number): number { x + ${i} }`).join("\n") + "\n";
@@ -109,11 +114,72 @@ try {
     const diagnostic = await receive(message => message.method === "textDocument/publishDiagnostics" && message.params?.uri === documentUri && message.params?.version === 1);
     validateDiagnostics(diagnostic);
   }
+  // Opt in separately: never change the serial calibrated workload.
+  const cycles: { openState?: unknown; idleState?: unknown; openKiB: number; closedKiB: number; idleKiB: number; tailMs: number }[] = [];
+  const rss = async () => Number(/VmRSS:\s+(\d+)/.exec(await readFile(`/proc/${child.pid}/status`, "utf8"))![1]);
+  if (lifecycle) {
+    const sample = async (id: number, documents: number) => {
+      if (process.env.FLOE_LSP_PROFILE !== "1") return;
+      send("floe/liveState", null, id);
+      await flush();
+      const state = (await receive(m => m.id === id)).result;
+      if (!state || typeof state !== "object" || !("openDocuments" in state) || state.openDocuments !== documents) {
+        throw new Error("Unexpected live document count: " + JSON.stringify(state));
+      }
+      if (!("roots" in state) || !Array.isArray(state.roots) || state.roots.length !== (documents === 1 ? 1 : 2)) {
+        throw new Error("Measured and unrelated projects must have independent lifetimes: " + JSON.stringify(state));
+      }
+      if (documents === 1 && (state.roots[0].root !== independentRoot || state.roots[0].pendingWork || state.roots[0].activeWorkers || state.roots[0].compilerBusy)) {
+        throw new Error("Root retained or work not idle after close: " + JSON.stringify(state));
+      }
+      return state;
+    };
+    const unrelated = independentRoot = await mkdtemp(join(tmpdir(), "floe-independent-"));
+    await writeFile(join(unrelated, "package.json"), "{}");
+    const independent = pathToFileURL(join(unrelated, "other.fl")).href;
+    send("textDocument/didOpen", { textDocument: { uri: independent, languageId: "floe", version: 1, text: "const unrelated = 1\n" } });
+    await flush();
+    validateDiagnostics(await receive(m => m.params?.uri === independent && m.params.version === 1));
+    for (let cycle = 0; cycle < trials; cycle++) {
+      const base = cycle * (burst + 1) + 1;
+      if (cycle) {
+        for (const uri of documentUris) {
+          send("textDocument/didOpen", { textDocument: { uri, languageId: "floe", version: base, text: source } });
+          await flush();
+          validateDiagnostics(await receive(m => m.params?.uri === uri && m.params.version === base));
+        }
+      }
+      const openKiB = await rss();
+      const invalid = cycle % 2 === 0;
+      const version = base + burst;
+      for (let i = 1; i < burst; i++) {
+        send("textDocument/didChange", { textDocument: { uri, version: base + i }, contentChanges: [{ text: source + "const stale = " + i + "\n" }] });
+      }
+      for (const [dir, name] of [[root, "identity.ts"], [unrelated, "package.json"]]) {
+        const path = join(dir, name);
+        await writeFile(path, name === "identity.ts" ? "export function identity(x: number): number { return x + " + cycle + "; }\n" : JSON.stringify({name:"other-" + cycle}));
+        send("workspace/didChangeWatchedFiles", { changes: [{ uri: pathToFileURL(path).href, type: 2 }] });
+      }
+      const start = performance.now();
+      send("textDocument/didChange", { textDocument: { uri, version }, contentChanges: [{ text: source + (invalid ? 'const finalValue: number = "bad"\n' : 'const finalValue: number = 42\n') }] });
+      await flush();
+      validateDiagnostics(await receive(m => m.params?.uri === uri && m.params.version === version), invalid);
+      const tailMs = performance.now() - start;
+      const openState = await sample(2 * cycle + 2, documents + 1);
+      for (const uri of documentUris) send("textDocument/didClose", { textDocument: { uri } });
+      await flush();
+      for (const uri of documentUris) await receive(m => m.method === "textDocument/publishDiagnostics" && m.params?.uri === uri && m.params.version == null);
+      const closedKiB = await rss();
+      await Bun.sleep(250); // Defined idle sampling window, not a synchronization barrier.
+      const idleState = await sample(2 * cycle + 3, 1);
+      cycles.push({openKiB, closedKiB, idleKiB: await rss(), tailMs, openState, idleState});
+    }
+  }
   const tails: number[] = [];
   const rssSamplesKiB: number[] = [];
   const dependencyEditMs: number[] = [];
   let version = 1;
-  for (let trial = 0; trial < trials; trial++) {
+  for (let trial = 0; !lifecycle && trial < trials; trial++) {
     const dependencyStart = performance.now();
     const dependencyChanges = process.env.FLOE_LSP_DEPENDENCY_CHANGES === "1";
     const incompatible = dependencyChanges && trial % 2 === 0;
@@ -148,11 +214,12 @@ try {
     rssSamplesKiB.push(Number(/VmRSS:\s+(\d+)/.exec(sample)![1]));
   }
   const status = await readFile(`/proc/${child.pid}/status`, "utf8");
-  console.log(JSON.stringify({ binary, sourceBytes: Buffer.byteLength(source), edits: burst * trials, tailMs: tails, maxTailMs: Math.max(...tails), dependencyEditMs, rssSamplesKiB, rssKiB: Number(/VmRSS:\s+(\d+)/.exec(status)![1]), peakKiB: Number(/VmHWM:\s+(\d+)/.exec(status)![1]) }));
+  console.log(JSON.stringify({ binary, ...(lifecycle ? {cycles} : {}), sourceBytes: Buffer.byteLength(source), edits: burst * trials, tailMs: tails, maxTailMs: Math.max(...(lifecycle ? cycles.map(c => c.tailMs) : tails)), dependencyEditMs, rssSamplesKiB, rssKiB: Number(/VmRSS:\s+(\d+)/.exec(status)![1]), peakKiB: Number(/VmHWM:\s+(\d+)/.exec(status)![1]) }));
 } finally {
   clearTimeout(timeout);
   child.kill();
   await child.exited;
   await reader;
   await rm(root, { recursive: true, force: true });
+  if (independentRoot) await rm(independentRoot, {recursive: true, force: true});
 }

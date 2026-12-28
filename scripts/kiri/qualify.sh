@@ -37,19 +37,18 @@ compile_version() {
   bin=$("${installer[@]}" which --tool "http:floe@$release" floe | tr -d '\r')
   local cli=("${runner[@]}" "$bin")
   [[ $("${cli[@]}" --version | tr -d '\r') == "floe $release" ]]
-  if [[ $output == upgrade/dist ]]; then
-    "${cli[@]}" migrate --from-035 "source files"
-  fi
-  if [[ $release != 0.21.* ]]; then
-    "${cli[@]}" check "source files" --fix --dry-run
-    "${cli[@]}" check "source files" --fix
-  fi
+  diff -r original "source files"
   "${cli[@]}" check "source files"
   "${cli[@]}" build "source files" --emit js --out-dir "$output"
   for stem in index sample; do
     for suffix in js js.map d.ts; do test -s "$output/$stem.$suffix"; done
   done
   if [[ $output == upgrade/dist ]]; then
+    # Conversion is one-way. Never apply it to the frozen current package.
+    "${cli[@]}" check legacy --fix
+    "${cli[@]}" migrate --from-035 legacy
+    grep -q 'struct Sample' legacy/sample.fl
+    "${cli[@]}" check legacy
     cp -R "$output" saved
     echo 'export const rejected: number = "wrong"' > "source files/rejected.fl"
     if "${cli[@]}" build "source files" --emit js --out-dir "$output" >failure.log 2>&1; then
@@ -64,15 +63,14 @@ compile_version() {
   fi
 }
 mv src "source files"
+cp -R "source files" original
 install_version "$4" "$previous"
 compile_version "$previous" install/dist
 install_version "$archives" "$version"
-mv "source files" original
-cp -R original "source files"
 compile_version "$version" upgrade/dist
-rm -rf "source files"
-cp -R original "source files"
+diff -r original "source files"
 compile_version "$previous" rollback/dist
+diff -r original "source files"
 for stem in index sample; do
   for suffix in js d.ts; do cmp "install/dist/$stem.$suffix" "rollback/dist/$stem.$suffix"; done
 done

@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "entries": {
+    ".": "dist/index.d.ts"
+  },
+  "files": {
+    "dist/index.d.ts": "export declare function reading(value: number, offset: number): {\n    ok: true;\n    value: number;\n} | {\n    ok: false;\n    error: string;\n};\nexport declare function label(name: string | undefined): string;\nexport declare function split(text: string): Array<string>;\n"
+  }
+}

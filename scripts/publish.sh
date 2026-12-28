@@ -37,6 +37,7 @@ gh api "repos/$source_repo/tarball/refs/tags/$tag" | (
   smoke="$work/native"
   mkdir "$smoke"
   tar -xzf dist/release/floe-linux-x64.tar.gz -C "$smoke"
+  unset FLOE_SMOKE_TASKS_ONLY
   VSIX="$PWD/dist/release/floe-vscode-$version.vsix" FLOE="$smoke/floe" bun run verify:vsix
 )
 

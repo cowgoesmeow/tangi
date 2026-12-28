@@ -1,0 +1,2 @@
+export fn bind(value: Option<number | null>, f: (number | null) -> Option<string>) { Option.flatMap(value, f) }
+export fn piped(value: Option<number | null>, f: (number | null) -> Option<string>) { value |> Option.flatMap(f) }

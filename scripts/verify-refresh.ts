@@ -17,8 +17,8 @@ const wait = async (text: string) => {
 const click = (text: string) => browser("find", "role", "button", "click", "--name", text, "--exact");
 const origin = () => browser("eval", "performance.timeOrigin");
 
-for (const name of ["react", "tanstack"]) {
-  const app = resolve(root, `new ${name}`);
+for (const name of ["new react", "new tanstack", "existing-react", "existing-tanstack"]) {
+  const app = resolve(root, name);
   process.chdir(app);
   const component = "src/FloeReview.tsx";
   const domain = "src/review.fl";
@@ -29,7 +29,7 @@ for (const name of ["react", "tanstack"]) {
   try {
     await server.listen();
     const url = server.resolvedUrls.local[0];
-    if (name === "tanstack") assert.match(await (await fetch(url)).text(), /Publish with Floe/);
+    if (name.includes("tanstack")) assert.match(await (await fetch(url)).text(), /Publish with Floe/);
     await browser("open", url);
     await wait("Remaining: Review the content");
     // Start can serve markup before React attaches the handlers.

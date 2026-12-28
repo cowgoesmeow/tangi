@@ -20,6 +20,13 @@ local function action(buf, annotation)
   local client = client_for(buf)
   if not client then warn('no attached language server'); return end
   local tick = api.nvim_buf_get_changedtick(buf)
+  local ticks = {}
+  for _, candidate in ipairs(api.nvim_list_bufs()) do
+    local path = api.nvim_buf_get_name(candidate)
+    if api.nvim_buf_is_loaded(candidate) and path ~= '' then
+      ticks[candidate] = { tick = api.nvim_buf_get_changedtick(candidate), path = path }
+    end
+  end
   local params = vim.lsp.util.make_range_params(0, client.offset_encoding)
   params.context = { diagnostics = {}, only = { annotation and 'refactor.rewrite' or 'quickfix' } }
   -- Import fixes are diagnostic-driven. Include only diagnostics at the cursor.
@@ -31,96 +38,122 @@ local function action(buf, annotation)
       end
     end
   end
-  client:request('textDocument/codeAction', params, function(err, actions)
-    if not api.nvim_buf_is_loaded(buf) or api.nvim_buf_get_changedtick(buf) ~= tick then
-      warn('buffer changed; request the action again'); return
-    end
-    if err then warn(err.message); return end
-    local choices = {}
-    for _, candidate in ipairs(actions or {}) do
-      if not candidate.disabled and ((annotation and candidate.title == 'Add inferred type annotation')
-        or (not annotation and candidate.title:match('^Import '))) then
-        choices[#choices + 1] = candidate
+  require('floe.inputs').track(require('floe.lsp').project_root(buf), function(input_err, inputs)
+    if input_err then warn(tostring(input_err)); return end
+    local function current_action()
+      if not api.nvim_buf_is_loaded(buf) or api.nvim_buf_get_changedtick(buf) ~= tick then return false end
+      for candidate, previous in pairs(ticks) do
+        if inputs.affects(previous.path) and (not api.nvim_buf_is_loaded(candidate)
+          or api.nvim_buf_get_name(candidate) ~= previous.path
+          or api.nvim_buf_get_changedtick(candidate) ~= previous.tick) then return false end
       end
-    end
-    local function apply(selected)
-      if not selected then return end
-      if not api.nvim_buf_is_loaded(buf) or api.nvim_buf_get_changedtick(buf) ~= tick then
-        warn('buffer changed; request the action again'); return
+      for _, candidate in ipairs(api.nvim_list_bufs()) do
+        if not ticks[candidate] and api.nvim_buf_is_loaded(candidate) and vim.bo[candidate].modified
+          and inputs.affects(api.nvim_buf_get_name(candidate)) then return false end
       end
-      if selected.edit then vim.lsp.util.apply_workspace_edit(selected.edit, client.offset_encoding) end
-      if selected.command then client:exec_cmd(selected.command, { bufnr = buf }) end
+      return true
     end
-    if #choices == 0 then warn(annotation and 'no inferred annotation available here' or 'no import available here')
-    elseif #choices == 1 then apply(choices[1])
-    else vim.ui.select(choices, { prompt = 'Floe import', format_item = function(item) return item.title end }, apply) end
-  end, buf)
+    if not current_action() then warn('inputs changed; request the action again'); return end
+    client:request('textDocument/codeAction', params, function(err, actions)
+      if not current_action() then warn('inputs changed; request the action again'); return end
+      if err then warn(err.message); return end
+      local choices = {}
+      for _, candidate in ipairs(actions or {}) do
+        if not candidate.disabled and ((annotation and candidate.title == 'Add inferred type annotation')
+          or (not annotation and candidate.title:match('^Import '))) then
+          choices[#choices + 1] = candidate
+        end
+      end
+      local function apply(selected)
+        if not selected then return end
+        inputs.current(function(check_err, valid)
+          if check_err then warn(tostring(check_err)); return end
+          if not valid or not current_action() then warn('inputs changed; request the action again'); return end
+          if selected.edit then vim.lsp.util.apply_workspace_edit(selected.edit, client.offset_encoding) end
+          if selected.command then client:exec_cmd(selected.command, { bufnr = buf }) end
+        end)
+      end
+      if #choices == 0 then warn(annotation and 'no inferred annotation available here' or 'no import available here')
+      elseif #choices == 1 then apply(choices[1])
+      else vim.ui.select(choices, { prompt = 'Floe import', format_item = function(item) return item.title end }, apply) end
+    end, buf)
+  end)
 end
 local task_generation = 0
 local function run(buf, command, extra)
-  -- CLI tasks operate on disk; never silently discard or ignore modified inputs.
   local root = require('floe.lsp').project_root(buf)
   task_generation = task_generation + 1
-  local generation = task_generation
-  local ticks = {}
+  local generation, ticks, inputs = task_generation, {}, nil
   for _, candidate in ipairs(api.nvim_list_bufs()) do
     local path = api.nvim_buf_get_name(candidate)
-    if vim.bo[candidate].modified and require('floe.lsp').contains(path, root) then
-      warn('save modified project buffers before running ' .. command); return
-    end
-    if api.nvim_buf_is_loaded(candidate) and path ~= '' and require('floe.lsp').contains(path, root) then
-      ticks[candidate] = { tick = api.nvim_buf_get_changedtick(candidate), path = path }
+    if api.nvim_buf_is_loaded(candidate) and path ~= '' then
+      ticks[candidate] = { tick = api.nvim_buf_get_changedtick(candidate), path = path, modified = vim.bo[candidate].modified }
     end
   end
-  local argv = require('floe').command(command)
-  vim.list_extend(argv, extra or {})
-  local options = { cwd = root, text = true }
-  local structured = false
   local function current_run()
     if generation ~= task_generation then return false end
     for candidate, previous in pairs(ticks) do
-      if not api.nvim_buf_is_loaded(candidate) or api.nvim_buf_get_name(candidate) ~= previous.path
-        or api.nvim_buf_get_changedtick(candidate) ~= previous.tick or vim.bo[candidate].modified then return false end
+      if inputs.affects(previous.path) and (not api.nvim_buf_is_loaded(candidate)
+        or api.nvim_buf_get_name(candidate) ~= previous.path
+        or api.nvim_buf_get_changedtick(candidate) ~= previous.tick or vim.bo[candidate].modified) then return false end
     end
     for _, candidate in ipairs(api.nvim_list_bufs()) do
       local path = api.nvim_buf_get_name(candidate)
-      if api.nvim_buf_is_loaded(candidate) and path ~= '' and require('floe.lsp').contains(path, root)
-        and not ticks[candidate] then return false end
+      if api.nvim_buf_is_loaded(candidate) and path ~= '' and inputs.affects(path) and not ticks[candidate] then return false end
     end
     return true
   end
-  local function finished(result)
-    if not current_run() then return end
-    local text = (result.stdout or '') .. (result.stderr or '')
-    local items, has_error = {}, false
-    for _, line in ipairs(vim.split(result.stderr or '', '\n')) do
-      local ok, diagnostic = pcall(vim.json.decode, line)
-      if ok and type(diagnostic) == 'table' and diagnostic.type == 'diagnostic' then
-        has_error = has_error or diagnostic.severity == 'Error'
-        local path = diagnostic.file
-        if not path:match('^[/\\]') and not path:match('^%a:[/\\]') then path = root .. '/' .. path end
-        items[#items + 1] = { filename = path, lnum = diagnostic.line, col = diagnostic.column,
-          text = diagnostic.message, type = diagnostic.severity == 'Error' and 'E' or 'W' }
+  require('floe.inputs').track(root, function(err, tracker)
+    if generation ~= task_generation then return end
+    if err then warn(tostring(err)); return end
+    if not tracker then return end
+    inputs = tracker
+    for _, previous in pairs(ticks) do
+      if previous.modified and inputs.affects(previous.path) then
+        warn('save modified project buffers before running ' .. command); return
       end
     end
-    vim.fn.setqflist({}, ' ', { title = 'Floe ' .. command, items = items })
-    if #items > 0 then vim.cmd('copen') end
-    if result.code ~= 0 and not has_error then vim.notify(text, vim.log.levels.ERROR)
-    elseif not structured and text ~= '' then vim.notify(text) end
-    vim.notify('Floe ' .. command .. ' exited ' .. result.code,
-      result.code == 0 and vim.log.levels.INFO or vim.log.levels.ERROR)
-  end
-  -- A project pin can predate structured diagnostics. Probe without running the task twice.
-  local probe = require('floe').command(command)
-  probe[#probe + 1] = '--help'
-  vim.system(probe, options, vim.schedule_wrap(function(help)
     if not current_run() then return end
-    if (help.stdout or ''):find('--diagnostics-json', 1, true) then
-      structured = true
-      argv[#argv + 1] = '--diagnostics-json'
+    local argv = require('floe').command(command)
+    vim.list_extend(argv, extra or {})
+    local options, structured = { cwd = root, text = true }, false
+    local function finished(result)
+      if not current_run() then return end
+      inputs.current(function(check_err, valid)
+        if not current_run() then return end
+        if check_err then warn(tostring(check_err)); return end
+        if not valid then return end
+        local text = (result.stdout or '') .. (result.stderr or '')
+        local items, has_error = {}, false
+        for _, line in ipairs(vim.split(result.stderr or '', '\n')) do
+          local ok, diagnostic = pcall(vim.json.decode, line)
+          if ok and type(diagnostic) == 'table' and diagnostic.type == 'diagnostic' then
+            has_error = has_error or diagnostic.severity == 'Error'
+            local path = diagnostic.file
+            if not path:match('^[/\\]') and not path:match('^%a:[/\\]') then path = root .. '/' .. path end
+            items[#items + 1] = { filename = path, lnum = diagnostic.line, col = diagnostic.column,
+              text = diagnostic.message, type = diagnostic.severity == 'Error' and 'E' or 'W' }
+          end
+        end
+        vim.fn.setqflist({}, ' ', { title = 'Floe ' .. command, items = items })
+        if #items > 0 then vim.cmd('copen') end
+        if result.code ~= 0 and not has_error then vim.notify(text, vim.log.levels.ERROR)
+        elseif not structured and text ~= '' then vim.notify(text) end
+        vim.notify('Floe ' .. command .. ' exited ' .. result.code,
+          result.code == 0 and vim.log.levels.INFO or vim.log.levels.ERROR)
+      end)
     end
-    vim.system(argv, options, vim.schedule_wrap(finished))
-  end))
+    local probe = require('floe').command(command)
+    probe[#probe + 1] = '--help'
+    vim.system(probe, options, vim.schedule_wrap(function(help)
+      if not current_run() then return end
+      if (help.stdout or ''):find('--diagnostics-json', 1, true) then
+        structured = true
+        argv[#argv + 1] = '--diagnostics-json'
+      end
+      vim.system(argv, options, vim.schedule_wrap(finished))
+    end))
+  end, function() return generation ~= task_generation end)
 end
 -- Floe strings use scalar Unicode escapes (including \u{...}), not JSON
 -- surrogate pairs. Preserve unknown escapes exactly as the lexer does.
@@ -205,6 +238,10 @@ local function restart(buf)
   local client = client_for(buf)
   if not client then require('floe.lsp').attach(buf, require('floe').config); return end
   local config, buffers = vim.deepcopy(client.config), vim.tbl_keys(client.attached_buffers)
+  if config.floe_managed then
+    config.cmd = require('floe').command('lsp')
+    config.root_dir = require('floe.lsp').project_root(buf)
+  end
   client:stop(true)
   local function start()
     if not client:is_stopped() then vim.defer_fn(start, 50); return end

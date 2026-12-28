@@ -61,6 +61,7 @@ impl Project {
         javascript: bool,
         selected: Option<&BTreeSet<PathBuf>>,
     ) -> Result<BTreeMap<PathBuf, String>, String> {
+        let setup = crate::timings::NATIVE_SETUP.start();
         let mut groups = BTreeMap::<
             (PathBuf, String),
             (
@@ -95,6 +96,7 @@ impl Project {
         }
         let mut outputs = BTreeMap::<PathBuf, String>::new();
         let mut owners = BTreeMap::<PathBuf, String>::new();
+        drop(setup);
         for ((_, name), (environment, inputs)) in groups {
             if selected.is_some_and(|selected| inputs.keys().all(|path| !selected.contains(path))) {
                 continue;
@@ -140,6 +142,7 @@ impl Project {
     ) -> Result<Value, String> {
         let _emit = crate::timings::EMIT.start();
         let config_path = self.root.join(".floe-emit.json");
+        let setup = crate::timings::NATIVE_SETUP.start();
         files.insert(
             config_path.to_str().ok_or("non-UTF8 config path")?.into(),
             Value::String(config.to_string()),
@@ -157,12 +160,17 @@ impl Project {
             session: std::sync::Arc::clone(&self.session),
         };
         let params = json!({"snapshot":revision.id,"project":revision.project});
+        drop(setup);
         let Some(selected) = selected else {
+            // This native operation combines diagnostics and both emitters.
+            // Keep it visibly opaque instead of attributing it to JS alone.
+            let _full = crate::timings::NATIVE_FULL.start();
             return request(&self.session, "emitToString", &params);
         };
         // Selected-file emit forces emission in TSRS. Preserve noEmitOnError
         // before using it, with the complete project overlay still available.
         if config["compilerOptions"]["noEmitOnError"] == true {
+            let _diagnostics = crate::timings::NATIVE_DIAGNOSTICS.start();
             for method in ["getSyntacticDiagnostics", "getSemanticDiagnostics"] {
                 check(&request(&self.session, method, &params)?)?;
             }
@@ -173,9 +181,13 @@ impl Project {
             .collect();
         let mut params = params;
         params["files"] = json!(files);
-        let mut result = request(&self.session, "getDeclarationEmit", &params)?;
+        let mut result = {
+            let _declarations = crate::timings::NATIVE_DECLARATIONS.start();
+            request(&self.session, "getDeclarationEmit", &params)?
+        };
         check(&result["diagnostics"])?;
         if javascript {
+            let _javascript = crate::timings::NATIVE_JAVASCRIPT.start();
             let mut js = request(&self.session, "getJavaScriptEmit", &params)?;
             check(&js["diagnostics"])?;
             let outputs = js["outputFiles"]
@@ -204,6 +216,7 @@ impl Project {
         javascript: bool,
         selected: Option<&BTreeSet<PathBuf>>,
     ) -> Result<BTreeMap<PathBuf, String>, String> {
+        let setup = crate::timings::NATIVE_SETUP.start();
         let out = self.root.join(".floe-emit");
         let mut files = serde_json::Map::new();
         for (path, code) in sources {
@@ -264,6 +277,7 @@ impl Project {
                 .cloned()
                 .collect()
         });
+        drop(setup);
         let result = self.emit_virtual(files, &config, selected.as_ref(), javascript)?;
         check(&result["diagnostics"])?;
         if result["emitSkipped"] != false {

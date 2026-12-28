@@ -33,6 +33,8 @@ Functions for working with `Result<T, E>` (`Ok(v)` / `Err(e)`) values.
 | `Result.any` | `(Array<Result<T, E>>) -> Result<T, Array<E>>` | First Ok, or all Errs |
 | `Result.guard` | `(Result<T, E>, (E) -> U, (T) -> U) -> U` | Bail with onErr on Err, continue with Ok value (for `use`) |
 
+Collection operations skip absent indices in sparse JavaScript arrays and visit inherited numeric indices, in ascending order within the initial array length. Outputs are dense. `all` stops at the first Err; `any` stops at the first Ok. `values`, `partition` and `collect` visit every present index. Holes after an early result are not visited; a present undefined entry is not a Result and remains an invalid foreign input.
+
 ## Examples
 
 ```floe

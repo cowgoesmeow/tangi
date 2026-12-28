@@ -9,7 +9,7 @@ Functions for working with `Option<T>` (`Some(v)` / `None`) values.
 Only undefined denotes `None`. `Some(null)` is present in `Option<T | null>`;
 mapping it calls the callback with null. `false`, zero, NaN and empty text
 are present too. Undefined-capable payloads such as `Some(None)` are rejected;
-use a record or tagged union to preserve nested states.
+use a record or tagged union to preserve nested states. `Option.flatten` is not available because nested erased Options cannot represent all states; use `flatMap` to chain operations instead. `flatMap` callbacks return a single representable Option, not a nested Option.
 
 ## Functions
 
@@ -30,13 +30,14 @@ use a record or tagged union to preserve nested states.
 | `Option.orElse` | `(Option<T>, () -> Option<T>) -> Option<T>` | Lazy fallback chain |
 | `Option.values` | `(Array<Option<T>>) -> Array<T>` | Extract all Some values, discard None |
 | `Option.mapOr` | `(Option<T>, U, (T) -> U) -> U` | Map + default in one step |
-| `Option.flatten` | `(Option<Option<T>>) -> Option<T>` | Unwrap nested Options |
 | `Option.zip` | `(Option<T>, Option<U>) -> Option<(T, U)>` | Combine two Options into a tuple |
 | `Option.inspect` | `(Option<T>, (T) -> ()) -> Option<T>` | Side-effect without changing the value |
 | `Option.toErr` | `(Option<E>) -> Result<(), E>` | Convert to Err if present (for `{ data, error }` patterns) |
 | `Option.all` | `(Array<Option<T>>) -> Option<Array<T>>` | Collect all Some values, None if any missing |
 | `Option.any` | `(Array<Option<T>>) -> Option<T>` | Return first Some, or None |
 | `Option.guard` | `(Option<T>, U, (T) -> U) -> U` | Bail with fallback on None, continue with unwrapped value (for `use`) |
+
+At a JavaScript boundary, lookup cannot distinguish a missing key from a stored undefined value. Use `Map.has` or `Record.has` for membership, independently of lookup returning None. Containers may store Option payloads, but `Map.get` and `Record.get` cannot return an erased `Option<Option<T>>`; wrap the stored payload in a record when lookup must preserve both states. A stored null remains present when permitted by the payload type.
 
 ## Examples
 

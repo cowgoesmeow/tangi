@@ -1130,6 +1130,7 @@ fn resolve_single_import<'a>(
                         return None;
                     }
                 };
+                crate::timings::record_read(&path);
                 &disk
             };
             let hash = crate::build::cache::ModuleInterface::fingerprint(text.as_bytes());
@@ -1497,9 +1498,13 @@ fn resolve_from_source<'a>(
         _ => false,
     });
     if needs_literal_evidence && !graph.literal_evidence.contains_key(resolved_path) {
-        let types = crate::checker::Checker::with_imports(transitive.clone())
-            .check_with_types(program)
-            .2;
+        let types = {
+            crate::timings::record_path("checked", resolved_path);
+            let _check = crate::timings::CHECK.start();
+            crate::checker::Checker::with_imports(transitive.clone())
+                .check_with_types(program)
+                .2
+        };
         let signatures = program
             .items
             .iter()

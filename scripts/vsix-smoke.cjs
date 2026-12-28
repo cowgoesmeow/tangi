@@ -33,27 +33,34 @@ async function checkWorkspace(root) {
   const uri = write('apps/web/main.fl', source);
   const doc = await vscode.workspace.openTextDocument(uri);
   await vscode.window.showTextDocument(doc);
+  const dependency = await vscode.workspace.openTextDocument(library);
+  await vscode.window.showTextDocument(dependency, {preview: false});
+  await vscode.window.showTextDocument(doc, {preview: false});
   const at = doc.positionAt(source.lastIndexOf('read') + 1);
   await until(async () => {
     const locations = await vscode.commands.executeCommand('vscode.executeDefinitionProvider', uri, at);
     return locations?.some(loc => (loc.uri ?? loc.targetUri).fsPath === library.fsPath);
   }, 'workspace package definition');
+  await until(async () => {
+    const symbols = await vscode.commands.executeCommand('vscode.executeDocumentSymbolProvider', library);
+    return symbols?.some(item => item.name.startsWith('read'));
+  }, 'workspace dependency symbols');
   const rename = await vscode.commands.executeCommand('vscode.executeDocumentRenameProvider', uri, at, 'load');
   assert.equal(rename.get(library).length, 1);
   assert.equal(rename.get(uri).length, 2);
   const importError = () => vscode.languages.getDiagnostics(uri).some(d =>
     d.severity === vscode.DiagnosticSeverity.Error && d.range.start.line === 2);
-  const dependency = await vscode.workspace.openTextDocument(library);
   const updateDependency = async text => {
     const change = new vscode.WorkspaceEdit();
     change.replace(library, dependency.lineAt(0).range, text);
     assert(await vscode.workspace.applyEdit(change));
-    assert(await dependency.save());
+    if (!process.env.FLOE_SMOKE_CANDIDATE) assert(await dependency.save());
   };
   await updateDependency('export fn read(): string { "changed" }');
   await until(importError, 'dependency mismatch in the open consumer');
   await updateDependency('export fn read(): number { 42 }');
   await until(() => !importError(), 'repaired dependency');
+  assert(await dependency.save());
   for (const [prefix, label] of [['[1, 2] |> ma', 'map'], ['Array.ma', 'map'], ['ech', 'echo']]) {
     const change = new vscode.WorkspaceEdit();
     change.replace(uri, new vscode.Range(new vscode.Position(0, 0), doc.positionAt(doc.getText().length)), `const example = ${prefix}`);
@@ -65,6 +72,66 @@ async function checkWorkspace(root) {
     }, `workspace completion: ${label}`);
   }
   await doc.save();
+}
+// Each wrapper logs the compiler actually invoked, independently of extension metadata.
+async function checkPins(root) {
+  const { execFileSync } = require('node:child_process');
+  const pins = JSON.parse(process.env.FLOE_SMOKE_CANDIDATE);
+  const log = process.env.FLOE_PIN_LOG;
+  const projects = [];
+  for (const [i, parent] of [root, root, path.dirname(root), path.dirname(root)].entries()) {
+    const dir = fs.mkdtempSync(path.join(parent, 'pin-'));
+    fs.writeFileSync(path.join(dir, 'package.json'), '{}');
+    const entry = path.join(dir, 'main.fl');
+    fs.writeFileSync(entry, 'export const value = 42\n');
+    const pin = version => {
+      fs.writeFileSync(path.join(dir, 'mise.toml'), '[tools]\n"github:cowgoesmeow/floe-releases" = "' + version + '"\n');
+      execFileSync('mise', ['trust', 'mise.toml'], {cwd: dir});
+    };
+    const version = pins[i % 2];
+    pin(version);
+    const doc = await vscode.workspace.openTextDocument(entry);
+    projects.push({dir, doc, pin, version});
+    await vscode.window.showTextDocument(doc, {preview: false});
+    await vscode.commands.executeCommand('floe.restartServer');
+    await until(() => fs.readFileSync(log, 'utf8').includes(version + ' lsp ' + dir), 'pinned language server ' + dir);
+  }
+  for (const {dir, doc, pin, version} of projects) {
+    await vscode.window.showTextDocument(doc);
+    for (const expected of [version, ...pins.slice().reverse()]) {
+      fs.writeFileSync(log, '');
+      pin(expected);
+      await vscode.commands.executeCommand('floe.restartServer');
+      await vscode.commands.executeCommand('floe.check');
+      await until(() => ['lsp', 'check'].every(command => fs.readFileSync(log, 'utf8').includes(expected + ' ' + command + ' ' + dir)), 'pinned task and LSP ' + dir);
+    }
+  }
+}
+async function checkLinkedTasks(root) {
+  const base = fs.mkdtempSync(path.join(root, 'stale-'));
+  const project = path.join(base, 'app');
+  fs.mkdirSync(project);
+  fs.writeFileSync(path.join(project, 'package.json'), '{}');
+  const linked = path.join(base, 'linked.ts');
+  const write = (target, n) => fs.writeFileSync(target, 'export const value: number = ' + n + ';\n');
+  write(linked, 0);
+  const uri = vscode.Uri.file(path.join(project, 'main.fl'));
+  fs.writeFileSync(uri.fsPath, 'import { value } from "../linked"\nexport const invalid: string = value\n');
+  const doc = await vscode.workspace.openTextDocument(uri);
+  const hold = path.join(project, '.hold');
+  const finished = path.join(project, '.finished');
+  for (const [file, expected] of [[linked, false], [path.join(base, 'unrelated.ts'), true]]) {
+    await vscode.window.showTextDocument(doc);
+    fs.rmSync(finished, {force:true});
+    fs.writeFileSync(hold, '');
+    const task = vscode.commands.executeCommand('floe.check');
+    try {
+      await until(() => fs.existsSync(finished), 'compiler completed behind publication barrier');
+      write(file, 123);
+    } finally { fs.rmSync(hold, {force:true}); }
+    await task;
+    assert.equal(vscode.languages.getDiagnostics(uri).some(d => d.source === 'Floe tasks' && d.range.start.line === 1), expected, 'late linked task: ' + file);
+  }
 }
 async function checkTasks(root) {
   const project = fs.mkdtempSync(path.join(root, 'tasks-'));
@@ -179,7 +246,15 @@ exports.run = async function () {
   replacement.insert(uri, new vscode.Position(document.lineCount, 0), '\nconst afterRestart: number = "wrong"\n');
   assert(await vscode.workspace.applyEdit(replacement));
   await until(() => vscode.languages.getDiagnostics(uri).some(d => d.severity === vscode.DiagnosticSeverity.Error && d.range.start.line >= 4), 'fresh diagnostics after restart');
+  if (process.env.FLOE_SMOKE_CANDIDATE) {
+    const valid = new vscode.WorkspaceEdit();
+    valid.replace(uri, new vscode.Range(new vscode.Position(0, 0), document.positionAt(document.getText().length)), 'fn greeting(name: string): string { name }\n');
+    assert(await vscode.workspace.applyEdit(valid));
+    assert(await document.save());
+  }
   await checkWorkspace(process.env.FLOE_SMOKE_PROJECT);
+  if (process.env.FLOE_SMOKE_CANDIDATE) await checkLinkedTasks(process.env.FLOE_SMOKE_PROJECT);
+  if (process.env.FLOE_SMOKE_CANDIDATE) await checkPins(process.env.FLOE_SMOKE_PROJECT);
   if (extension.packageJSON.contributes.commands.some(command => command.command === 'floe.testNearest'))
     await checkTasks(process.env.FLOE_SMOKE_PROJECT);
   fs.writeFileSync(process.env.FLOE_SMOKE_RESULT, JSON.stringify({ version: extension.packageJSON.version, language: document.languageId, diagnostics: true, completion: true, formatting: true, restart: true }));

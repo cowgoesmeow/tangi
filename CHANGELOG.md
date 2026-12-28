@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.37.0-privfloe.1`
+
+- **Source changes:** `JSON.stringify` returns `Option<string>`. `RegExp.exec` preserves missing captures as `None`. Replace `Option.flatten` with `flatMap` at the producing call. No declaration migration is needed from 0.36.
+- Pass standard library functions as callbacks and use qualified pipe suggestions where names collide. Result traversal skips missing array indices without losing the order of present elements.
+- [Upgrade and rollback](site/src/content/docs/start.md#upgrade-from-036) · [Compatibility](floe-roadmap/COMPATIBILITY.md)
+
 ### Private fork release `0.36.0-privfloe.2`
 
 - Packaging rebuild: the private `.1` tag did not ship public binaries. Use `.2` for the CLI and editor downloads.

@@ -34,6 +34,96 @@ bun run qualify:performance compare PREVIOUS CANDIDATE controls.json > qualifica
 
 Six alternating pairs cover the first and repeat builds of 1,000 files, a shared dependency watch edit, editor latency and peak RSS with many open documents and dependency churn, and eight generated workloads plus bundle size. Each workload uses the median candidate/control ratio. Its limit is the largest symmetric variation in the control pairs, capped at 1.20. Missing observations or an obsolete calibration fail the run. Schema 2 uses 15 rounds of 32,768 calls per generated workload.
 
+## 0.37 qualification
+
+Compared the staged Linux x64 executable (SHA-256 `df2dee2732d4d4defc6e6f612105697b7683835f5140a2d13de6928dc2647f26`) with the published 0.36.0-privfloe.2 control on CPUs 0 and 1, Bun 1.4.5, Node 26.15.1. Both independent six-pair runs passed all nine fast budgets. First-run values are median / p95. See the [control and library experiment](#037-control-and-library-experiment) for the host and toolchains.
+
+| Fast workload | 0.36 | 0.37 | Decision |
+|---|---:|---:|---|
+| cold build ms | 16.7888 / 17.8571 | 16.6795 / 18.0909 | Pass |
+| check 25 ms | 17.1909 / 18.3895 | 17.5376 / 18.2484 | Pass |
+| runtime 250k ms | 0.7102 / 0.9883 | 0.6361 / 0.9988 | Pass |
+| warm edit ms | 0.126 / 0.302 | 0.1355 / 0.2816 | Pass |
+| foreign edit ms | 0.3626 / 0.6171 | 0.3536 / 0.4389 | Pass |
+| hover ms | 0.0416 / 0.2345 | 0.0442 / 0.1667 | Pass |
+| peak rss kib | 49240 / 49624 | 49546 / 49788 | Pass |
+| test 50 ms | 164.2591 / 186.0927 | 161.1141 / 182.653 | Pass |
+| test 50 peak rss kib | 30692 / 30960 | 30680 / 30980 | Pass |
+
+Six previous-release self-pairs set the limits before comparison. The first six candidate pairs missed one: nested control flow was 1.0873× against 1.0844×. The isolated minified nested export and the complete 723-byte ESM bundle were each byte-identical across compilers. The twelve-pair run passed all 16 unchanged limits, including nested at 1.051×. No speedup claim. Values are medians (ranges); ratios are medians of individual pairs.
+
+| Scale workload | 0.36 | 0.37 | Ratio | Limit | Decision |
+|---|---:|---:|---:|---:|---|
+| directory first ms | 336.45 (324.81–345.99) | 332.51 (319.41–345.04) | 0.987 | 1.063 | Pass |
+| directory repeat ms | 22.73 (20.33–24.37) | 23.14 (21.11–24.37) | 1.019 | 1.091 | Pass |
+| incremental watch ms | 161.89 (156.84–165.46) | 160.45 (156.72–164.47) | 0.992 | 1.064 | Pass |
+| open documents peak kib | 546654 (535700–555772) | 542002 (516852–555504) | 0.990 | 1.069 | Pass |
+| open documents edit ms | 33.34 (31.15–35.03) | 33.1 (30.41–35.28) | 0.995 | 1.087 | Pass |
+| dependency churn peak kib | 153760 (151452–191820) | 157598 (150120–186496) | 1.003 | 1.200 | Pass |
+| dependency churn ms | 81.01 (77.67–83.76) | 80.42 (77.99–86.02) | 1.002 | 1.200 | Pass |
+| generated matching ms | 0.09 (0.09–0.12) | 0.09 (0.09–0.11) | 0.960 | 1.200 | Pass |
+| generated nested ms | 0.12 (0.11–0.13) | 0.12 (0.11–0.14) | 1.051 | 1.084 | Pass |
+| generated pipes ms | 0.11 (0.1–0.14) | 0.11 (0.1–0.11) | 0.988 | 1.096 | Pass |
+| generated partials ms | 0.1 (0.1–0.11) | 0.1 (0.1–0.11) | 1.011 | 1.200 | Pass |
+| generated collections ms | 1.87 (1.81–1.92) | 1.9 (1.8–2.14) | 1.000 | 1.136 | Pass |
+| generated records ms | 0.24 (0.24–0.26) | 0.24 (0.23–0.25) | 1.005 | 1.048 | Pass |
+| generated propagation ms | 2.15 (2.05–2.26) | 2.15 (2.05–2.22) | 0.998 | 1.048 | Pass |
+| generated strings ms | 0.75 (0.74–0.8) | 0.76 (0.74–0.82) | 1.010 | 1.200 | Pass |
+| generated bundle bytes | 723 (723–723) | 723 (723–723) | 1.000 | 1.000 | Pass |
+
+### Startup and runtime
+
+A second independent six-pair comparison passed all sixteen limits. The compiled eight-workload ESM bundle was 723 bytes versus 660 for handwritten TypeScript. In twelve rotating fresh processes per variant, the separate startup fixture produced these medians (ranges). The process column includes launching Node. Each run required the sequence source → make → 1 → 2 → 3 and result [2, 6].
+
+| Variant | Bytes | Import ms | First call ms | Process ms |
+|---|---:|---:|---:|---:|
+| host | 113 | 0.2593 (0.2438–0.2879) | 0.0505 (0.0479–0.0541) | 19.9901 (18.1211–24.59) |
+| floe 0.36.0-privfloe.2 | 135 | 0.2613 (0.2479–0.2895) | 0.0535 (0.0518–0.059) | 19.4 (17.764–22.0728) |
+| floe 0.37.0-privfloe.1 | 135 | 0.2627 (0.2456–0.2722) | 0.0537 (0.052–0.0594) | 20.0856 (18.0688–25.3318) |
+
+The 0.37 Option.values experiment reproduced the 0.36 size and evaluation traces. Template, composition and shared helper medians were 2.51, 2.45 and 2.46 ms within this run. These unpaired observations do not support replacing the intrinsic. All three shake out completely when unused.
+
+### Build and watch stretch targets
+
+The two six-pair runs below are independent of the longer decision run. Each warm check group used ten subsequent processes with no daemon, including the GNU time launcher; control order reversed for B. Medians (ranges) in ms.
+
+| Workload | 0.36 A | 0.37 A | 0.36 B | 0.37 B | Target |
+|---|---:|---:|---:|---:|---:|
+| First, 1,000 files | 331.35 (326.24–361.38) | 331.8 (325.08–342.77) | 336.29 (330.65–344.03) | 337.07 (316.7–360.56) | <250 |
+| Repeat | 22.84 (21.56–23.87) | 23.21 (21.19–24.14) | 22.48 (21.64–24.17) | 22.76 (21.26–25.13) | <20 |
+| Shared watch edit | 160.71 (158.36–163.21) | 159.85 (157.61–165.96) | 161.66 (158.57–165.42) | 160.54 (159.63–162.68) | <100 |
+| Warm check, 50 files | 4.42 (4.03–4.93) | 4.47 (4.25–4.91) | 4.51 (4.24–5.37) | 4.5 (4.09–4.98) | <4 |
+
+A separate instrumented first build read, checked and emitted 1,000 modules. Main-thread exclusive time included discovery 0.77 ms, resolution 9.17, checking 23.03, native probes 0.48, codegen 15.00, native setup 38.00, combined native emit 47.69, publication 75.17, ownership 13.11 and staging writes 64.21. The combined native call does not expose a diagnostic/JS/declaration split. Sharing read-only ancestor inspection keeps the independent mutation checks. The unchanged run still read 1,000 sources and checked ownership of 3,000 outputs but performed no semantic checks, emits or writes. All artifact bytes and mtimes matched. An explicit runtime configuration bypassed that receipt; its repeat still checked and emitted 1,000 modules.
+
+A private edit read 1,000 sources, checked and emitted one, and wrote two files. A public signature change checked and emitted all 1,000 and wrote three. The private edit still paid 40.37 ms native setup and 11.07 ms diagnostics. A 64-source traversal with eight common predecessors reduced allocations from 1,152 to 134; a first variant with an owned frontier was about 4% slower and was discarded. This is a traversal result, not a watch speedup.
+
+All four stretch goals remain open. Proposed disposition, pending approval: preserve atomic recovery, ownership validation and complete native diagnostics rather than skipping checks. Revisit with a persistent native project or a safe receipt for configured projects, or if repeat exceeds 25 ms, watch 175 ms, first build 350 ms or warm check 5 ms in two comparable runs. These are investigation triggers, not replacement targets.
+
+### Editor stretch targets
+
+The full scale runs use 1,800 functions per document. Dependency latency is the median session maximum over 120 dependency changes. The separate burst rows use ten alternating 80-edit sessions per binary per run. Values are medians (ranges).
+
+| Workload | 0.36 A | 0.37 A | 0.36 B | 0.37 B | Target |
+|---|---:|---:|---:|---:|---:|
+| 64 buffers, peak MiB | 534.19 (530.55–539.55) | 531.68 (518.86–537.2) | 531.62 (527.41–544.77) | 534.2 (522.13–539.91) | <400 |
+| Worst dependency edit ms | 80.61 (77.94–85.85) | 80.97 (78.23–88.02) | 80.66 (78.22–86.32) | 79.37 (78.17–82.72) | <60 |
+| Burst peak MiB | 57.58 (50.35–63.21) | 59.59 (54.66–71.96) | 56.8 (51.13–63.98) | 60.09 (57.2–70.29) | <50 |
+| Churn peak MiB | 152.47 (147–157) | 152.58 (150.32–155.97) | 150.19 (146.77–186.38) | 152.39 (145.95–171.29) | <90 |
+| Worst burst edit ms | 35.48 (31.27–61.01) | 35.27 (31.26–62.89) | 34.84 (25.97–48.88) | 34.18 (26.16–37.84) | — |
+
+The smaller lifecycle probe used 120 functions per file and four close/reopen cycles with 16 edits each. It timed correct, version-matched final diagnostics while changing a TypeScript dependency and an unrelated package manifest. Columns show session peak MiB / median idle MiB / median final diagnostic ms. Only the candidate exposes live counters.
+
+| Buffers | 0.36 | 0.37 |
+|---|---:|---:|
+| 1 | 75.96 / 57.83 / 31.26 | 55.72 / 44.32 / 10.88 |
+| 16 | 82.43 / 61.12 / 40.69 | 78.81 / 57.09 / 14.25 |
+| 64 | 116.06 / 96.87 / 38.87 | 101.78 / 87.93 / 12.68 |
+
+At 64 buffers the target root had 64 trees, about 344 KB of text, 15,489 symbols, 68 analyses and 66 publications per cycle when the final answer arrived. Another 62 documents were pending. After close and 250 ms idle, every sample retained only the independent 20-byte document, one tree and one symbol, with zero pending documents, analysis snapshots or workspace workers. RSS did not fall to zero. The counters rule out retaining that open-root index in these cycles; they cannot identify every native allocation.
+
+All four stretch goals remain open. Proposed disposition, pending approval: keep dependency freshness and current cross-file features rather than evict open indexes or return obsolete results. Revisit with per-root retained-heap attribution, any post-close growth in live roots or workers, or two comparable runs above 550 MiB for open documents, 165 MiB for churn, 65 MiB for bursts or 90 ms for dependency edits. Do not treat faster small-fixture diagnostics as closing the full-scale targets.
+
 ## 0.36 qualification
 
 Compared the stripped Linux x64 candidate from compiler revision `0dfa512f` with the installed 0.35.0-privfloe.1 release on CPUs 0 and 1 (Bun 1.5.0). Six alternating pairs per run. A separate six-pair 0.35 versus 0.35 control set the scale limits before comparison. All nine fast budgets and all sixteen calibrated checks passed. These are local observations, not speedup claims.
@@ -928,3 +1018,17 @@ On the same host, generate one `main.fl` with one `export let xN = N + 1` per li
 | 1,200 | 118.36 | 77.03 |
 
 The improvement grows with file size. This does not isolate lowering or establish linear scaling for the entire compiler.
+
+## 0.37 control and library experiment
+
+Linux x64, Core Ultra 9 285H, affinity 0–15, Rust 1.100.1, Bun 1.4.5, Node 26.15.1, mise 2026.12.20. The published 0.36.0-privfloe.2 x64 archive matched its checksum and the extracted executable matched the installed binary byte for byte.
+
+Run `node scripts/option-values.mjs /path/to/floe`. The generic `Array<Option<T>>` wrapper is rejected: unconstrained T can itself encode absence. For a fair runtime comparison both Floe versions specialize to nullable numbers. Strict consumers accept null and reject assigning numeric results to strings. These are exploratory medians over eight 1,048,576-element batches, not thresholds.
+
+| 0.36 implementation | Unused / one / eight exports, minified bytes | Median ms |
+|---|---:|---:|
+| Option.values template | 0 / 109 / 809 | 1.87 |
+| Floe Array.filterMap composition | 0 / 102 / 753 | 1.86 |
+| Shared generic TS helper | 0 / 115 / 374 | 1.98 |
+
+All three read an indexed getter once and respect a custom iterator. The composition still bootstraps through a compiler primitive and cannot express the general public signature. Sharing pays for repeated sites, but adds bytes for one. Keep the intrinsic unless actual use justifies sharing; the timing differences alone are inconclusive.
