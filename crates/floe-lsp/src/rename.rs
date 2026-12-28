@@ -613,14 +613,15 @@ fn method_identity(
     docs: &HashMap<Url, Document>,
     uri: &Url,
     method: &super::index::Symbol,
-) -> Option<(Url, String, String)> {
+) -> Option<(Url, usize, String)> {
     let target = match &method.import_source {
         Some(source) => {
             Url::from_file_path(FloeLsp::method_source_path(docs, uri, source)?).ok()?
         }
         None => uri.clone(),
     };
-    Some((target, method.owner_type.clone()?, method.name.clone()))
+    // A re-export can change the visible owner, never the defining impl's span.
+    Some((target, method.start, method.name.clone()))
 }
 
 fn for_each_method_site(
@@ -638,7 +639,7 @@ fn for_each_method_site(
             for declaration in &doc.index.symbols {
                 if declaration.kind == tower_lsp::lsp_types::SymbolKind::FUNCTION
                     && declaration.import_source.is_none()
-                    && declaration.owner_type.as_ref() == Some(&identity.1)
+                    && declaration.start == identity.1
                     && declaration.name == identity.2
                     && let Some((start, end)) = name_range_in_def(
                         &doc.content,

@@ -119,7 +119,7 @@ impl FloeLsp {
         docs: &std::collections::HashMap<Url, Document>,
         uri: &Url,
         specifier: &str,
-        owner: &str,
+        block_start: usize,
         word: &str,
     ) -> Option<Location> {
         let path = Self::method_source_path(docs, uri, specifier)?;
@@ -138,7 +138,7 @@ impl FloeLsp {
             let floe_core::parser::ast::ItemKind::ForBlock(block) = &item.kind else {
                 continue;
             };
-            if block.trait_name.is_some() || block.type_name.base_name().as_deref() != Some(owner) {
+            if block.trait_name.is_some() || block.span.start != block_start {
                 continue;
             }
             use floe_core::lexer::{Lexer, token::TokenKind};
@@ -189,13 +189,7 @@ impl FloeLsp {
         word: &str,
     ) -> Option<Location> {
         if let Some(source) = &method.import_source {
-            return Self::imported_method_location(
-                docs,
-                uri,
-                source,
-                method.owner_type.as_deref()?,
-                word,
-            );
+            return Self::imported_method_location(docs, uri, source, method.start, word);
         }
         Some(Location::new(
             uri.clone(),

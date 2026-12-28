@@ -1363,7 +1363,15 @@ fn resolve_from_source<'a>(
                     .rev()
                     .find(|ty| ty.exported && ty.name == spec.name)
             }) {
-                let exported = crate::record_resolution::binding(declaration, name, item.span);
+                // A re-export renames the nominal declaration itself. Turning a
+                // struct into a structural alias here discards its impl owner.
+                let exported = if matches!(declaration.def, TypeDef::Record(_)) {
+                    let mut exported = declaration.clone();
+                    exported.name.clone_from(name);
+                    exported
+                } else {
+                    crate::record_resolution::binding(declaration, name, item.span)
+                };
                 imports
                     .record_bindings
                     .insert(name.clone(), exported.clone());
