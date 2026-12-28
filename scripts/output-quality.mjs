@@ -1,7 +1,7 @@
 // FLOE=/path/to/candidate FLOE_BASELINE=/path/to/installed node scripts/output-quality.mjs
 // Baseline only: FLOE=/home/arslan/.local/bin/floe node scripts/output-quality.mjs --output /tmp/output-baseline.json
 // Later: FLOE=/path/to/candidate node scripts/output-quality.mjs --compare /tmp/output-baseline.json
-// raw_bytes includes the compiler's inline source map; gzip_bytes compresses minified JS.
+// raw_bytes excludes inline source-map comments; gzip_bytes compresses the minified bundle.
 // generated_temporaries is a naming heuristic; variables counts all AST declarations.
 // Metrics are observations, not brittle snapshots or arbitrary performance thresholds.
 import assert from 'node:assert/strict';
@@ -13,10 +13,10 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import ts from 'typescript';
-import { transformSync } from 'esbuild';
+import { buildSync, transformSync } from 'esbuild';
 import { fixtures } from './output-corpus.mjs';
 
-export function structuralMetrics(js) {
+export function structuralMetrics(js, sourceFunctions) {
   const tree = ts.createSourceFile('emitted.js', js, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   assert.equal(tree.parseDiagnostics.length, 0, 'emitted JavaScript must parse');
   const metrics = { ast_nodes: 0, functions: 0, iifes: 0, variables: 0, generated_temporaries: 0,
@@ -45,12 +45,33 @@ export function structuralMetrics(js) {
     if (ts.isReturnStatement(node)) metrics.returns++;
     if (ts.isAwaitExpression(node)) metrics.awaits++;
     if (ts.isImportDeclaration(node)) metrics.imports++;
-    if (ts.isFunctionDeclaration(node) && node.parent === tree &&
+    if (sourceFunctions && ts.isFunctionDeclaration(node) && node.parent === tree && node.name &&
+        !sourceFunctions.has(node.name.text) &&
         !node.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword)) metrics.helper_declarations++;
     ts.forEachChild(node, child => visit(child, ts.isFunctionLike(child) ? 0 : ternaryDepth));
   }
   visit(tree);
   return metrics;
+}
+
+function executableOutput(emitted) {
+  let sourceMapBytes = 0;
+  const js = emitted.replace(/^[ \t]*\/\/[#@]\s*sourceMappingURL=data:application\/json[^\r\n]*(?:\r?\n|$)/gm, comment => {
+    const encoded = comment.match(/;base64,([^\r\n]*)/);
+    assert(encoded, 'expected a base64 inline source map');
+    const map = Buffer.from(encoded[1], 'base64');
+    JSON.parse(map.toString('utf8'));
+    sourceMapBytes += map.length;
+    return '';
+  });
+  return { js, source_map_bytes: sourceMapBytes,
+    source_map_comment_bytes: Buffer.byteLength(emitted) - Buffer.byteLength(js) };
+}
+
+function bundle(js, root) {
+  return buildSync({ stdin: { contents: js, loader: 'js', resolveDir: root, sourcefile: 'entry.js' },
+    bundle: true, minify: true, format: 'esm', platform: 'neutral', target: 'esnext',
+    sourcemap: false, write: false }).outputFiles[0].text;
 }
 
 async function measure(binary, root) {
@@ -62,24 +83,34 @@ async function measure(binary, root) {
     const source = `${fixture.name}.fl`;
     writeFileSync(join(root, source), fixture.source);
     exec('build', source, '--emit', 'js', '--out-dir', 'lib');
-    const js = readFileSync(join(root, 'lib', `${fixture.name}.js`), 'utf8');
-    const metrics = structuralMetrics(js);
+    const emitted = readFileSync(join(root, 'lib', `${fixture.name}.js`), 'utf8');
+    const { js, source_map_bytes, source_map_comment_bytes } = executableOutput(emitted);
+    // Fixture source declarations are user functions, not compiler-generated helpers.
+    const sourceFunctions = new Set([...fixture.source.matchAll(/\bfn\s+([A-Za-z_$][\w$]*)/g)].map(match => match[1]));
+    const metrics = structuralMetrics(js, sourceFunctions);
     assert.equal(metrics.imports, 0, `${fixture.name} must not require a runtime module`);
     const minified = transformSync(js, { loader: 'js', format: 'esm', minify: true, sourcemap: false }).code;
+    const bundled = bundle(js, join(root, 'lib'));
     const oraclePath = join(root, `${fixture.name}-oracle.mjs`);
     const minPath = join(root, `${fixture.name}-min.mjs`);
+    const bundlePath = join(root, `${fixture.name}-bundle.mjs`);
     writeFileSync(oraclePath, fixture.oracle);
     writeFileSync(minPath, minified);
+    writeFileSync(bundlePath, bundled);
     const oracle = await import(pathToFileURL(oraclePath));
     // Check both the standalone emitted module and its minified equivalent.
     await fixture.check(await import(pathToFileURL(join(root, 'lib', `${fixture.name}.js`))), oracle);
     await fixture.check(await import(pathToFileURL(minPath)), oracle);
+    await fixture.check(await import(pathToFileURL(bundlePath)), oracle);
     const oracleMin = transformSync(fixture.oracle, { loader: 'js', format: 'esm', minify: true }).code;
+    const oracleBundle = bundle(fixture.oracle, root);
     cases.push({ name: fixture.name, source_sha256: createHash('sha256').update(fixture.source).digest('hex'),
+      emitted_bytes: Buffer.byteLength(emitted), source_map_bytes, source_map_comment_bytes,
       raw_bytes: Buffer.byteLength(js), minified_bytes: Buffer.byteLength(minified),
-      gzip_bytes: gzipSync(minified).length, ...metrics,
+      bundle_bytes: Buffer.byteLength(bundled), gzip_bytes: gzipSync(bundled).length, ...metrics,
       oracle: { raw_bytes: Buffer.byteLength(fixture.oracle), minified_bytes: Buffer.byteLength(oracleMin),
-        gzip_bytes: gzipSync(oracleMin).length, ...structuralMetrics(fixture.oracle) } });
+        bundle_bytes: Buffer.byteLength(oracleBundle), gzip_bytes: gzipSync(oracleBundle).length,
+        ...structuralMetrics(fixture.oracle) } });
   }
   return { version, cases };
 }
