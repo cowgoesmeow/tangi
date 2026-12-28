@@ -288,13 +288,14 @@ impl<'src> CstParser<'src> {
     }
 
     /// Check if we're at a string literal union: `"A" | "B" | ...`
-    /// This is true when the current token is a string and the next non-trivia token is `|`.
+    /// Both sides of the first bar must be strings; `"A" | null` is nullable.
     fn at_string_literal_union(&self) -> bool {
         self.at(&TokenKind::String(String::new()))
             && matches!(
                 self.peek_nth_non_trivia_kind(1),
                 Some(TokenKind::VerticalBar)
             )
+            && matches!(self.peek_nth_non_trivia_kind(2), Some(TokenKind::String(_)))
     }
 
     fn is_ident(&self) -> bool {
@@ -1019,6 +1020,18 @@ mod tests {
     }
 
     // ── Type declarations ─────────────────────────────────────────
+
+    #[test]
+    fn null_tokens_are_lossless_in_values_patterns_and_nullable_types() {
+        let source = "typealias Maybe = Array<string | null> | null\nmatch value { null -> null, _ -> null }";
+        let parse = assert_no_errors(source);
+        let root = parse.syntax();
+        assert_eq!(root.text().to_string(), source);
+        assert_eq!(root.descendants_with_tokens()
+            .filter(|element| element.kind() == SyntaxKind::NULL).count(), 5);
+        assert!(root.descendants().any(|node| node.kind() == SyntaxKind::PATTERN
+            && node.children_with_tokens().any(|element| element.kind() == SyntaxKind::NULL)));
+    }
 
     #[test]
     fn type_record() {

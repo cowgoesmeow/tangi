@@ -10,6 +10,22 @@ fn assert_fmt(input: &str, expected: &str) {
 }
 
 #[test]
+fn nullable_types_and_null_patterns_format_and_roundtrip() {
+    assert_fmt("const x=null", "const x = null");
+    assert_fmt("typealias Maybe<T> =Array<T|null>|null",
+        "typealias Maybe<T> = Array<T | null> | null");
+    assert_fmt("typealias Maybe={value:string|null}|null",
+        "typealias Maybe = { value: string | null } | null");
+    assert_fmt("typealias Callback=((string|null)->number|null)|null",
+        "typealias Callback = ((string | null) -> number | null) | null");
+    assert_fmt("match x{null->null,_ -> 1}",
+        "match x {\n    null -> null,\n    _ -> 1,\n}");
+    let source = "typealias Nested = Array<(string | null, number)> | null";
+    let formatted = format(source).expect("nullable type formats");
+    assert_eq!(format(&formatted).as_deref(), Some(formatted.as_str()));
+}
+
+#[test]
 fn formats_new_function_forms_without_changing_function_values() {
     let source = "export async fn identity<T>(x:T):T{let result=x\nresult=x\nconst callback:(T)->T=(value)=>value\ncallback(result)}";
     let formatted = format(source).expect("new function syntax should format");

@@ -722,6 +722,14 @@ impl Formatter<'_> {
 
     #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
     pub(crate) fn fmt_type_expr(&mut self, node: &SyntaxNode) -> Document {
+        if self.has_token(node, SyntaxKind::VERT_BAR) {
+            if let Some(payload) = node.children().find(|c| c.kind() == SyntaxKind::TYPE_EXPR) {
+                return pretty::concat(vec![self.fmt_type_expr(&payload), pretty::str(" | null")]);
+            }
+        }
+        if self.has_token(node, SyntaxKind::NULL) {
+            return pretty::str("null");
+        }
         let idents = self.collect_idents(node);
         let has_function_arrow = self.has_token(node, SyntaxKind::THIN_ARROW);
         let has_lbracket = self.has_token(node, SyntaxKind::L_BRACKET);

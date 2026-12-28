@@ -608,7 +608,18 @@ impl<'src> CstParser<'src> {
     }
 
     fn parse_type_def_after_eq(&mut self) -> SyntaxKind {
-        if self.at(&TokenKind::LeftBrace) {
+        let nullable_record = if self.at(&TokenKind::LeftBrace) {
+            let after = self.skip_balanced(self.pos + 1, |kind| match kind {
+                TokenKind::LeftBrace => 1,
+                TokenKind::RightBrace => -1,
+                _ => 0,
+            });
+            self.tokens[after..].iter().find(|token| !token.kind.is_trivia())
+                .is_some_and(|token| token.kind == TokenKind::VerticalBar)
+        } else {
+            false
+        };
+        if self.at(&TokenKind::LeftBrace) && !nullable_record {
             self.builder.start_node(SyntaxKind::TYPE_DEF_RECORD.into());
             self.parse_record_fields();
             self.builder.finish_node();
@@ -657,7 +668,14 @@ impl<'src> CstParser<'src> {
         };
 
         match tok {
-            TokenKind::VerticalBar | TokenKind::LeftParen => true,
+            TokenKind::VerticalBar => {
+                let mut next = i + 1;
+                while next < self.tokens.len() && self.tokens[next].kind.is_trivia() {
+                    next += 1;
+                }
+                !matches!(self.tokens.get(next).map(|t| &t.kind), Some(TokenKind::Null))
+            }
+            TokenKind::LeftParen => true,
             TokenKind::LeftBrace => {
                 let after = self.skip_balanced(i + 1, |k| match k {
                     TokenKind::LeftBrace => 1,

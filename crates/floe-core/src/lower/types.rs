@@ -197,6 +197,37 @@ impl Lowerer<'_> {
     #[allow(clippy::too_many_lines)]
     pub(super) fn lower_type_expr(&mut self, node: &SyntaxNode) -> Option<TypeExpr> {
         let span = self.node_span(node);
+        if self.has_token(node, SyntaxKind::VERT_BAR) {
+            let payload = node.children()
+                .find(|c| c.kind() == SyntaxKind::TYPE_EXPR)
+                .and_then(|c| self.lower_type_expr(&c))?;
+            let null = TypeExpr {
+                kind: TypeExprKind::Named {
+                    name: "null".to_string(),
+                    type_args: Vec::new(),
+                    bounds: Vec::new(),
+                },
+                span,
+            };
+            return Some(TypeExpr {
+                kind: TypeExprKind::Named {
+                    name: "OneOf".to_string(),
+                    type_args: vec![payload, null],
+                    bounds: Vec::new(),
+                },
+                span,
+            });
+        }
+        if self.has_token(node, SyntaxKind::NULL) {
+            return Some(TypeExpr {
+                kind: TypeExprKind::Named {
+                    name: "null".to_string(),
+                    type_args: Vec::new(),
+                    bounds: Vec::new(),
+                },
+                span,
+            });
+        }
 
         // Intersection type: A & B — single scan to find AMP position
         let amp_pos = node
@@ -312,6 +343,9 @@ impl Lowerer<'_> {
                     kind: TypeExprKind::Tuple(types),
                     span,
                 });
+            }
+            if child_type_exprs.len() == 1 {
+                return self.lower_type_expr(&child_type_exprs[0]);
             }
         }
 

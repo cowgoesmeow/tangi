@@ -28,6 +28,72 @@ fn first_expr(input: &str) -> ExprKind {
 }
 
 #[test]
+fn null_literal_and_pattern() {
+    assert_eq!(first_expr("null"), ExprKind::Null);
+    let ExprKind::Match { arms, .. } = first_expr("match value { null -> null, _ -> 1 }") else {
+        panic!("expected match");
+    };
+    assert_eq!(arms[0].pattern.kind, PatternKind::Literal(LiteralPattern::Null));
+    assert_eq!(arms[0].body.kind, ExprKind::Null);
+}
+
+fn alias_type(source: &str) -> TypeExpr {
+    let ItemKind::TypeDecl(decl) = first_item(source) else { panic!("expected alias") };
+    let TypeDef::Alias(ty) = decl.def else { panic!("expected alias body") };
+    ty
+}
+
+fn nullable_payload(ty: &TypeExpr) -> &TypeExpr {
+    let TypeExprKind::Named { name, type_args, .. } = &ty.kind else {
+        panic!("expected OneOf");
+    };
+    assert_eq!(name, "OneOf");
+    assert_eq!(type_args.len(), 2);
+    assert!(matches!(&type_args[1].kind,
+        TypeExprKind::Named { name, type_args, .. } if name == "null" && type_args.is_empty()));
+    &type_args[0]
+}
+
+#[test]
+fn nullable_aliases_lower_to_oneof() {
+    for payload in ["string", "User", "Array<string>", "{ value: string }", "(string, number)", "\"ok\""] {
+        let ty = alias_type(&format!("typealias Maybe = {payload} | null"));
+        nullable_payload(&ty);
+    }
+    let ty = alias_type("typealias Empty = null");
+    assert!(matches!(ty.kind, TypeExprKind::Named { name, .. } if name == "null"));
+    let ty = alias_type("typealias Nested = Array<string | null> | null");
+    let TypeExprKind::Named { name, type_args, .. } = &nullable_payload(&ty).kind else {
+        panic!("expected array");
+    };
+    assert_eq!(name, "Array");
+    nullable_payload(&type_args[0]);
+    let ty = alias_type("typealias Callback = ((string | null) -> number | null) | null");
+    let TypeExprKind::Function { params, return_type } = &nullable_payload(&ty).kind else {
+        panic!("expected function");
+    };
+    nullable_payload(&params[0].type_ann);
+    nullable_payload(return_type);
+}
+
+#[test]
+fn nullable_grammar_rejects_nonnullable_unions_and_missing_operands() {
+    for source in [
+        "typealias Bad = string | number",
+        "typealias Bad = string |",
+        "typealias Bad = string | null | null",
+        "typealias Bad = | null",
+        "typealias Bad = Array<string |>",
+        "typealias Bad = null<string>",
+        "const null = 1",
+        "match x { -null -> 1 }",
+        "const value: string | undefined = 1",
+    ] {
+        assert!(parse(source).is_err(), "accepted {source}");
+    }
+}
+
+#[test]
 fn recovery_keeps_symbols_and_matches_strict_error_precedence() {
     for suffix in [
         "const partial = ",
