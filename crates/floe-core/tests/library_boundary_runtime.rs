@@ -43,7 +43,8 @@ export fn factoryPartial(xs: Array<string>, make: () -> ((string) -> string)): A
     const _empty = apply([])
     apply(xs)
 }
-export fn shadow(String: { trim: (string) -> string }, xs: Array<string>): Array<string> { Array.map(xs, String.trim) }
+type Trimmer = { trim: (string) -> string }
+export fn shadow(String: Trimmer, xs: Array<string>): Array<string> { Array.map(xs, String.trim) }
 "#, r#"
 for (const map of [direct, piped, partial, lambda, local]) equal(map([' a ', '', ' b']), ['a', '', 'b']);
 for (const map of [factory, factoryPipe, factoryPartial]) {
@@ -123,7 +124,7 @@ fn result_sparse_visits_and_termination_are_consistent() {
     strict_run(r#"
 export fn all(xs: Array<Result<number, string>>) { Result.all(xs) }
 export fn allPipe(xs: Array<Result<number, string>>) { xs |> Result.all }
-export fn any(xs: Array<Result<number, string>>) { Result.any(xs) }
+export fn firstOk(xs: Array<Result<number, string>>) { Result.any(xs) }
 export fn anyPipe(xs: Array<Result<number, string>>) { xs |> Result.any }
 export fn values(xs: Array<Result<number, string>>) { Result.values(xs) }
 export fn valuesPipe(xs: Array<Result<number, string>>) { xs |> Result.values }
@@ -135,7 +136,7 @@ export fn collectPipe(xs: Array<Result<number, string>>) { xs |> Result.collect 
 type R = { ok: true; value: number } | { ok: false; error: string };
 const cases: [(xs: R[]) => unknown, unknown, number[]][] = [
     [all, {ok:false,error:'first'}, [1]], [allPipe, {ok:false,error:'first'}, [1]],
-    [any, {ok:true,value:0}, [1,2]], [anyPipe, {ok:true,value:0}, [1,2]],
+    [firstOk, {ok:true,value:0}, [1,2]], [anyPipe, {ok:true,value:0}, [1,2]],
     [values, [0], [1,2,4]], [valuesPipe, [0], [1,2,4]],
     [partition, [[0],['first','last']], [1,2,4]], [partitionPipe, [[0],['first','last']], [1,2,4]],
     [collect, {ok:false,error:['first','last']}, [1,2,4]], [collectPipe, {ok:false,error:['first','last']}, [1,2,4]],
@@ -154,7 +155,7 @@ for (const [operation, expected, visits] of cases) {
 }
 const holes: R[] = new Array(3);
 equal(all(holes), {ok:true,value:[]});
-equal(any(holes), {ok:false,error:[]});
+equal(firstOk(holes), {ok:false,error:[]});
 equal(values(holes), []);
 equal(partition(holes), [[],[]]);
 equal(collect(holes), {ok:true,value:[]});

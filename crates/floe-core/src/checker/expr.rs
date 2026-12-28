@@ -5069,6 +5069,7 @@ impl Checker {
             ExprKind::Member { object, field }
                 if let ExprKind::Identifier(module) = &object.kind
                     && !self.local_names.contains(module)
+                    && !self.env.has_local_binding(module)
                     && let Some(f) = self.stdlib.lookup(module, field) =>
             {
                 let (params, ret) =
