@@ -11,6 +11,11 @@ export fn repeated(value: Option<number>, $return0: number, $return1$result: num
     const second = value?
     Some(first + second + $return0 + $return1$result)
 }
+export fn outer(value: Option<number>): Option<number> {
+    const x = value?
+    fn inner(): number { x + 1 }
+    Some(inner())
+}
 export fn option(load: () -> Option<number>): Option<number> { Some(load()?) }
 "#;
     std::fs::write(root.path().join("producer.fl"), source).unwrap();
@@ -19,7 +24,6 @@ export fn option(load: () -> Option<number>): Option<number> { Some(load()?) }
     assert!(!output.has_errors(), "{:?}", output.diagnostics);
     // Option is already its payload: its checked binding needs no alias.
     assert!(!output.code.contains("const $return0 ="), "{}", output.code);
-    assert!(output.code.contains("const first = value;"), "{}", output.code);
     let option = output.code.split("export function option").nth(1).expect("option export");
     assert!(!option.contains("$result"), "{}", output.code);
     std::fs::write(root.path().join("producer.ts"), &output.code).unwrap();
@@ -31,7 +35,8 @@ export fn option(load: () -> Option<number>): Option<number> { Some(load()?) }
         .current_dir(root.path()).output().unwrap();
     assert!(checked.status.success(), "{}{}", String::from_utf8_lossy(&checked.stdout), String::from_utf8_lossy(&checked.stderr));
     std::fs::write(root.path().join("run.ts"), r#"
-import { repeated, option } from './producer.ts';
+import { repeated, option, outer } from './producer.ts';
+if (outer(1) !== 2 || outer(undefined) !== undefined) throw Error('captured payload');
 if (repeated(3, 5, 7) !== 18) throw Error('shadowed source binding');
 if (repeated(undefined, 5, 7) !== undefined) throw Error('missing early return');
 let calls = 0;

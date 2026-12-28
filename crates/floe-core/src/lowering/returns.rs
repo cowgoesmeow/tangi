@@ -204,7 +204,9 @@ impl Builder<'_> {
                     // Keep the synthetic name for the distinct failure carrier.
                     if !decl.mutable && !decl.exported && decl.type_ann.is_none()
                         && let crate::parser::ast::ConstBinding::Name(target) = &decl.binding
-                        && let Some(Step::Unwrap { name, binding, .. }) = plan.steps.last_mut()
+                        && let Some(Step::Unwrap { name, binding, value }) = plan.steps.last_mut()
+                        // A hoisted function cannot use narrowing of an outer Option.
+                        && !value.ty.is_option()
                         && matches!(&plan.value.kind, ExprKind::Identifier(id) if id == name)
                     {
                         *binding = Some(target.clone());
