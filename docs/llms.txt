@@ -769,7 +769,10 @@ const body = Http.get(url) |> Promise.await? |> Http.text |> Promise.await?
 // values produce None, not the string "undefined". Some(0) serializes as "0".
 // Object properties whose values are undefined are omitted; array slots serialize
 // as null. Cycles, BigInt and throwing toJSON retain native exceptions.
-// JSON.parse returns Result<unknown, ParseError>, not a schema-validated value.
+// JSON.parse returns Result<T, ParseError>: T is a caller-selected type, not a
+// schema-validated value. Parsing checks syntax only; a type argument performs
+// no runtime validation. Choose unknown explicitly at an untrusted consumer
+// boundary, then narrow it or validate it with your application's schema library.
 
 // Set<T> — immutable unique collections
 const tags = Set.fromArray(["urgent", "bug", "frontend"])

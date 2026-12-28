@@ -5072,8 +5072,21 @@ impl Checker {
                     && !self.env.has_local_binding(module)
                     && let Some(f) = self.stdlib.lookup(module, field) =>
             {
-                let (params, ret) =
+                if module == "Promise" && field == "await" {
+                    self.emit_error(
+                        "`Promise.await` cannot be used as a callback",
+                        expr.span,
+                        ErrorCode::TypeMismatch,
+                        "use an explicit async callback with an API that accepts promises",
+                    );
+                    return Type::Error;
+                }
+                let variadic = f.is_variadic();
+                let (callback_params, ret) =
                     hydrator::instantiate_signature(&f.params, &f.return_type, &mut self.next_var);
+                // Variadic native operations receive the arguments supplied
+                // by this callback contract, not an empty registry signature.
+                let params = if variadic { params.clone() } else { callback_params };
                 self.record_dispatch(expr.id, module, field, expr.span, true, None);
                 Type::Function {
                     required_params: params.len(),

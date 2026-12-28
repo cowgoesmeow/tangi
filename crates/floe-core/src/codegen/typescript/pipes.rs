@@ -183,7 +183,14 @@ impl TypeScriptGenerator<'_> {
                 self.callback_input(key)?,
                 self.callback_input(value)?
             )),
+            Type::RecordMap { key, value } => Some(format!(
+                "Record<{}, {}>",
+                self.callback_input(key)?,
+                self.callback_input(value)?
+            )),
             Type::Set { element } => Some(format!("Set<{}>", self.callback_input(element)?)),
+            Type::Unknown => Some("unknown".into()),
+            Type::Never => Some("never".into()),
             Type::Unit => Some("void".into()),
             Type::Promise(inner) => Some(format!("Promise<{}>", self.callback_input(inner)?)),
             Type::Array(inner) => Some(format!("Array<{}>", self.callback_input(inner)?)),

@@ -13,12 +13,16 @@ fn emit(source: &str) -> String {
 }
 
 fn strict_run(source: &str, driver: &str) {
+    strict_run_with_options(source, driver, &[]);
+}
+
+fn strict_run_with_options(source: &str, driver: &str, options: &[&str]) {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("boundary.ts");
     let code = emit(source);
     std::fs::write(&file, format!("{code}\nfunction assert(value: boolean): void {{ if (!value) throw Error('assertion failed'); }}\nfunction equal(a: unknown, b: unknown): void {{ assert(JSON.stringify(a) === JSON.stringify(b)); }}\n{driver}")).unwrap();
     let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules/typescript/bin/tsc");
-    let checked = Command::new("bun").arg(tsc).args(["--strict", "--declaration", "--skipLibCheck", "--target", "ES2023", "--module", "commonjs", "--outDir"]).arg(dir.path().join("js")).arg(&file).output().expect("TypeScript required");
+    let checked = Command::new("bun").arg(tsc).args(["--strict", "--declaration", "--skipLibCheck", "--target", "ES2023", "--module", "commonjs", "--outDir"]).arg(dir.path().join("js")).args(options).arg(&file).output().expect("TypeScript required");
     assert!(checked.status.success(), "{}{}", String::from_utf8_lossy(&checked.stdout), String::from_utf8_lossy(&checked.stderr));
     let executed = Command::new("node").arg(dir.path().join("js/boundary.js")).output().expect("Node required");
     assert!(executed.status.success(), "{}", String::from_utf8_lossy(&executed.stderr));
@@ -121,7 +125,7 @@ for (const stringify of [direct, piped, strict]) {
 
 #[test]
 fn result_sparse_visits_and_termination_are_consistent() {
-    strict_run(r#"
+    strict_run_with_options(r#"
 export fn all(xs: Array<Result<number, string>>) { Result.all(xs) }
 export fn allPipe(xs: Array<Result<number, string>>) { xs |> Result.all }
 export fn firstOk(xs: Array<Result<number, string>>) { Result.any(xs) }
@@ -163,7 +167,7 @@ for (const operation of [all, allPipe, collect, collectPipe]) {
     const sparse: R[] = new Array(4); sparse[1] = {ok:true,value:0}; sparse[3] = {ok:true,value:2};
     equal(operation(sparse), {ok:true,value:[0,2]});
 }
-"#);
+"#, &["--noUncheckedIndexedAccess"]);
 }
 
 #[test]
@@ -207,5 +211,102 @@ assert(mapGet(map, 'stored') === undefined && mapGet(map, 'missing') === undefin
 const record: Record<string, number> = { stored: undefined as never };
 assert(recordHas(record, 'stored') && !recordHas(record, 'missing'));
 assert(recordGet(record, 'stored') === undefined && recordGet(record, 'missing') === undefined);
+"#);
+}
+
+#[test]
+fn await_intrinsic_is_rejected_as_a_callback_even_inside_async_functions() {
+    for source in [
+        "export fn bad(xs: Array<Promise<number>>) { Array.map(xs, Promise.await) }",
+        "export async fn bad(xs: Array<Promise<number>>) { xs |> Array.map(Promise.await) }",
+        "export async fn bad(xs: Array<Promise<number>>) { const apply = Array.map(_, Promise.await)\n apply(xs) }",
+    ] {
+        let program = Parser::new(source).parse_program().expect("parse");
+        let (diagnostics, _, _, _) = Checker::new().check_full(&program);
+        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error && d.message.contains("cannot be used as a callback")), "{source}: {diagnostics:?}");
+    }
+}
+
+#[test]
+fn variadic_callbacks_forward_contextual_values_once() {
+    strict_run(r#"
+export fn inspect(value: Option<number>) { Option.inspect(value, Console.log) }
+export fn mapped(xs: Array<number>) { Array.map(xs, Console.log) }
+export fn piped(xs: Array<number>) { xs |> Array.map(Console.log) }
+export fn partial(xs: Array<number>) {
+    const apply = Array.map(_, Console.log)
+    apply(xs)
+}
+export fn generic<T>(value: T) { Pipe.tap(value, Console.log) }
+"#, r#"
+const original = console.log;
+const calls: unknown[][] = [];
+console.log = (...args: unknown[]) => { calls.push(args); };
+try {
+    assert(inspect(42) === 42);
+    assert(inspect(undefined) === undefined);
+    mapped([0, 1]); piped([2]); partial([3]);
+    const value = { name: 'kept' };
+    assert(generic(value) === value);
+    equal(calls, [[42], [0], [1], [2], [3], [value]]);
+} finally {
+    console.log = original;
+}
+"#);
+}
+
+#[test]
+fn dictionary_callbacks_preserve_generic_and_readonly_payload_types() {
+    strict_run(r#"
+export fn keys(xs: Array<Record<string, number>>): Array<Array<string>> { Array.map(xs, Record.keys) }
+export fn values<T>(xs: Array<Record<string, T>>): Array<Array<T>> { xs |> Array.map(Record.values) }
+export fn readonlyKeys<T>(xs: Array<Readonly<Record<string, T>>>): Array<Array<string>> { Array.map(xs, Record.keys) }
+export fn readonlyValues<T>(xs: Array<Readonly<Record<string, T>>>): Array<Array<T>> { Array.map(xs, Record.values) }
+export fn partialKeys(xs: Array<Record<string, number>>): Array<Array<string>> {
+    const apply = Array.map(_, Record.keys)
+    apply(xs)
+}
+"#, r#"
+const frozen = Object.freeze({ first: 0, second: 2 });
+equal(keys([frozen]), [['first', 'second']]);
+equal(partialKeys([frozen]), [['first', 'second']]);
+equal(readonlyKeys([frozen]), [['first', 'second']]);
+const objects = Object.freeze({ first: { id: 1 }, second: { id: 2 } });
+const direct: { id: number }[][] = values([objects]);
+const readonly: { id: number }[][] = readonlyValues([objects]);
+assert(direct[0][0] === objects.first && readonly[0][1] === objects.second);
+"#);
+}
+
+#[test]
+fn json_parse_generic_contract_requires_explicit_unknown_for_validation() {
+    strict_run(r#"
+struct ParseError { message: string }
+struct Payload { name: string }
+export fn decode(text: string): Result<unknown, ParseError> { JSON.parse<unknown>(text) }
+export fn unchecked(text: string): Result<Payload, ParseError> { JSON.parse<Payload>(text) }
+export fn generic<T>(text: string): Result<T, ParseError> { JSON.parse<T>(text) }
+"#, r#"
+function hasName(value: unknown): value is { name: string } {
+    return typeof value === 'object' && value !== null && 'name' in value && typeof value.name === 'string';
+}
+const parsed = decode('{"name":"Ada"}');
+assert(parsed.ok);
+if (parsed.ok) {
+    // @ts-expect-error parsing into unknown does not permit unchecked property access
+    const invalid: string = parsed.value.name;
+    assert(hasName(parsed.value));
+    if (hasName(parsed.value)) {
+        const name: string = parsed.value.name;
+        assert(name === 'Ada');
+    }
+}
+const incomplete = decode('{}');
+assert(incomplete.ok && !hasName(incomplete.value));
+assert(!decode('{').ok);
+const assumed = unchecked('{}');
+assert(assumed.ok && assumed.value.name === undefined);
+const selected = generic<{ count: number }>('{}');
+assert(selected.ok && selected.value.count === undefined);
 "#);
 }
