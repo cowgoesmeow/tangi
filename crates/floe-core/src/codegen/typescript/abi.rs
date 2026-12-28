@@ -139,7 +139,21 @@ pub(super) fn needs_conversion(t: &TsType) -> bool {
     }
 }
 
-fn convert_payload(parts: &[TsType], value: &str, source: Source<'_>) -> String {
+pub(super) fn record_helper(name: &str, shadowed_global: bool) -> String {
+    let root = if shadowed_global { "" } else { "globalThis." };
+    format!(r#"function {name}<T extends object>(source: object, result: T, ...declared: string[]): T {{
+  for (const key of {root}Reflect.ownKeys(source)) {{
+    if (typeof key === "string" && declared.includes(key)) continue;
+    if (!{root}Object.prototype.propertyIsEnumerable.call(source, key)) continue;
+    {root}Object.defineProperty(result, key, {{ value: {root}Reflect.get(source, key), enumerable: true, writable: true, configurable: true }});
+  }}
+  return result;
+}}
+
+"#)
+}
+
+fn convert_payload(helper: &str, parts: &[TsType], value: &str, source: Source<'_>) -> String {
     let mut payload = parts
         .iter()
         .filter(|t| !matches!(t, TsType::Null | TsType::Undefined));
@@ -149,7 +163,7 @@ fn convert_payload(parts: &[TsType], value: &str, source: Source<'_>) -> String 
                 Type::Settable(inner) => inner.as_ref(),
                 _ => ty.option_inner().unwrap_or(ty),
             }));
-            convert(inner, value, payload)
+            convert(helper, inner, value, payload)
         }
         _ => value.into(),
     }
@@ -157,11 +171,11 @@ fn convert_payload(parts: &[TsType], value: &str, source: Source<'_>) -> String 
 
 /// Adapt outgoing optional properties. Inbound values already use the wire representation.
 pub(super) fn convert(
-    t: &TsType, value: &str, source: Source<'_>,
+    helper: &str, t: &TsType, value: &str, source: Source<'_>,
 ) -> String {
     match t {
         TsType::Union(parts) if t.is_nullable() => {
-            let inner = convert_payload(parts, "$nullable", source);
+            let inner = convert_payload(helper, parts, "$nullable", source);
             if inner == "$nullable" {
                 return value.into();
             }
@@ -176,7 +190,7 @@ pub(super) fn convert(
         }
         TsType::Array(inner) | TsType::Rest(inner) => {
             let item = source.map(|(ctx, ty)| (ctx, project_pattern_type(ctx, ty, None, None, 0)));
-            let converted = convert(inner, "$item", item.as_ref().map(|(ctx, ty)| (*ctx, ty)));
+            let converted = convert(helper, inner, "$item", item.as_ref().map(|(ctx, ty)| (*ctx, ty)));
             if converted == "$item" {
                 value.into()
             } else {
@@ -198,7 +212,7 @@ pub(super) fn convert(
                     .enumerate()
                     .map(|(i, t)| {
                         let item = source.map(|(ctx, ty)| (ctx, project_pattern_type(ctx, ty, None, None, i)));
-                        convert(t, &format!("$tuple[{i}]"), item.as_ref().map(|(ctx, ty)| (*ctx, ty)))
+                        convert(helper, t, &format!("$tuple[{i}]"), item.as_ref().map(|(ctx, ty)| (*ctx, ty)))
                     })
                     .collect::<Vec<_>>()
                     .join(", "),
@@ -217,14 +231,10 @@ pub(super) fn convert(
             // Copy only additional enumerable own keys after every conversion succeeds.
             let declared = fields.iter().map(|f| {
                 let key = serde_json::Value::from(f.name.as_str());
-                format!("$key === {key}")
-            }).collect::<Vec<_>>().join(" || ");
+                key.to_string()
+            }).collect::<Vec<_>>().join(", ");
             format!(
-                "(($object: {}) => {{ const $result = {{ {} }}; \
-                 for (const $key of globalThis.Reflect.ownKeys($object)) {{ \
-                 if ({declared} || !globalThis.Object.prototype.propertyIsEnumerable.call($object, $key)) continue; \
-                 globalThis.Object.defineProperty($result, $key, {{ value: globalThis.Reflect.get($object, $key), enumerable: true, writable: true, configurable: true }}); \
-                 }} return $result; }})({value})",
+                "(($object: {}) => {helper}($object, {{ {} }}, {declared}))({value})",
                 ty(t, true),
                 fields
                     .iter()
@@ -236,16 +246,16 @@ pub(super) fn convert(
                         let source = projected.as_ref().map(|(ctx, ty)| (*ctx, ty));
                         let preserve = f.preserves_clear();
                         if !f.optional {
-                            return format!("[{key}]: {}", convert(&f.ty, &field, source));
+                            return format!("[{key}]: {}", convert(helper, &f.ty, &field, source));
                         }
                         // Read an accessor once. The presence check narrows the same
                         // value we convert, even when the getter is stateful.
                         let (nullable, payload) = match &f.ty {
                             TsType::Union(parts) => (
                                 preserve,
-                                convert_payload(parts, "$field", source),
+                                convert_payload(helper, parts, "$field", source),
                             ),
-                            other => (matches!(other, TsType::Null), convert(other, "$field", source)),
+                            other => (matches!(other, TsType::Null), convert(helper, other, "$field", source)),
                         };
                         let absent = "=== undefined";
                         let present = if nullable && payload != "$field" {
@@ -359,9 +369,10 @@ mod tests {
             },
         ]);
         let source = format!(
-            "function outbound(value: {}) {{ return {}; }}\n{}",
+            "{}function outbound(value: {}) {{ return {}; }}\n{}",
+            super::record_helper("$copy", false),
             ty(&shape, true),
-            convert(&shape, "value", None),
+            convert("$copy", &shape, "value", None),
             r#"
 const missing = outbound({});
 let reads = 0;

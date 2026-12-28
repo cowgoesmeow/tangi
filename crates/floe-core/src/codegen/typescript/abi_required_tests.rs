@@ -24,8 +24,8 @@ fn required_nullable_and_nested_accessors_are_read_once() {
     let source = format!(
         "function outbound(value: {}) {{ return {}; }}\nfunction expression() {{ return {}; }}\n{}",
         ty(&shape, true),
-        convert(&shape, "value", None),
-        convert(&shape, "produce()", None),
+        convert("$copy", &shape, "value", None),
+        convert("$copy", &shape, "produce()", None),
         r#"
 {
   let nested = 0, nullable = 0, labels = 0;

@@ -98,12 +98,17 @@ impl TypeScriptGenerator<'_> {
         // Do not materialize trailing, unsupplied formals. Their types may
         // include names private to the dependency, and omission needs no work.
         let params = &params[..arity.min(params.len())];
-        let changed = params
+        let records = params.iter().any(|p| needs_conversion(&p.ty));
+        let changed = records || params
             .iter()
-            .any(|p| (p.optional && !matches!(p.ty, TsType::Rest(_))) || needs_conversion(&p.ty));
+            .any(|p| p.optional && !matches!(p.ty, TsType::Rest(_)));
         if !changed {
             return None;
         }
+        if records && self.record_helper.is_none() {
+            self.record_helper = Some(self.fresh_capture_name());
+        }
+        let helper = self.record_helper.as_deref().unwrap_or_default();
         let tuple = |floe| parameter_tuple(params, floe, arity);
         let wire = params
             .iter()
@@ -113,21 +118,21 @@ impl TypeScriptGenerator<'_> {
                 if let TsType::Rest(element) = &p.ty {
                     // Each supplied argument has its own Option/Settable contract.
                     return (i..arity).map(|slot| {
-                        convert(element, &format!("args[{slot}]"), source(slot))
+                        convert(helper, element, &format!("args[{slot}]"), source(slot))
                     }).collect::<Vec<_>>().join(", ");
 
                 }
                 let source = source(i);
                 let value = format!("args[{i}]");
                 if p.optional {
-                    let converted = convert(&p.ty, &value, source);
+                    let converted = convert(helper, &p.ty, &value, source);
                     if converted == value {
                         value
                     } else {
                         format!("({value} === undefined ? undefined : {converted})")
                     }
                 } else {
-                    convert(&p.ty, &value, source)
+                    convert(helper, &p.ty, &value, source)
                 }
             })
             .collect::<Vec<_>>()

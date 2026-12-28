@@ -14,11 +14,12 @@ fn fixed_tuple_optional_fields_are_exact_and_evaluated_once() {
         TsType::Object(vec![optional("enabled", "boolean"), optional("note", "string")]),
     ]);
     let source = format!(
-        "function outbound(value: {}) {{ return {}; }}\n\
+        "{}function outbound(value: {}) {{ return {}; }}\n\
          function expression() {{ return {}; }}\n{}",
+        super::record_helper("$copy", false),
         ty(&shape, true),
-        convert(&shape, "value", None),
-        convert(&shape, "produce()", None),
+        convert("$copy", &shape, "value", None),
+        convert("$copy", &shape, "produce()", None),
         r#"
 let calls = 0;
 let positions = [0, 0];

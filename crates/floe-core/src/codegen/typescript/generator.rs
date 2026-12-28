@@ -472,6 +472,7 @@ pub(crate) struct TypeScriptGenerator<'a> {
     pub(super) needs_deep_equal: bool,
     /// One module-local helper, named against bindings in every nested scope.
     pub(super) filter_map_helper: Option<String>,
+    pub(super) record_helper: Option<String>,
     error_constructor: Option<String>,
     pub(super) validation_helpers: std::collections::BTreeMap<String, String>,
     pub(super) has_jsx: bool,
@@ -508,6 +509,7 @@ impl<'a> TypeScriptGenerator<'a> {
             current_type_param_bounds: HashMap::new(),
             needs_deep_equal: false,
             filter_map_helper: None,
+            record_helper: None,
             error_constructor: None,
             validation_helpers: std::collections::BTreeMap::new(),
             has_jsx: false,
@@ -555,7 +557,7 @@ impl<'a> TypeScriptGenerator<'a> {
             .map(|item| self.emit_item(item))
             .collect();
         let mut prefix = Vec::new();
-        if (!self.validation_helpers.is_empty() || self.error_constructor.is_some() || self.filter_map_helper.is_some() || !self.projection_bindings.is_empty())
+        if (self.record_helper.is_some() || !self.validation_helpers.is_empty() || self.error_constructor.is_some() || self.filter_map_helper.is_some() || !self.projection_bindings.is_empty())
             && !program.items.iter().any(|item| match &item.kind {
                 ItemKind::Import(_) | ItemKind::ReExport(_) | ItemKind::DefaultExport(_) => true,
                 ItemKind::Const(decl) => decl.exported,
@@ -574,6 +576,9 @@ impl<'a> TypeScriptGenerator<'a> {
         if let Some(declarations) = self.take_projection_declarations() {
             prefix.push(declarations);
             prefix.push(pretty::str("\n\n"));
+        }
+        if let Some(name) = &self.record_helper {
+            prefix.push(pretty::str(super::abi::record_helper(name, self.ctx.local_names.contains("globalThis"))));
         }
         if let Some(name) = &self.error_constructor {
             let constructor = if !self.ctx.local_names.contains("globalThis") {

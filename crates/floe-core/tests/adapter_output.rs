@@ -35,9 +35,9 @@ export function inspect(value: { child: { label?: string }; next: number }): str
 "#, r#"
 import trusted { inspect } from "./sdk"
 typealias Input = { child: { label: Option<string> }, next: number }
-export fn forward(input: Input): string {
+export fn forward(globalThis: number, input: Input): string {
     const bound = input
-    inspect(bound)
+    if globalThis == 1 { inspect(bound) } else { "unused" }
 }
 "#, r#"
 import { forward } from './forward';
@@ -52,10 +52,10 @@ const input = {
   get next() { trace.push('next'); state = 'after'; return 5; },
   get extra() { trace.push('extra'); return 0; },
 };
-if (forward(input) !== 'before' || trace.join() !== 'child,label,next,extra') throw Error(trace.join());
+if (forward(1, input) !== 'before' || trace.join() !== 'child,label,next,extra') throw Error(trace.join());
 trace.length = 0;
 state = 'fail';
-try { forward(input); throw Error('missing exception'); }
+try { forward(1, input); throw Error('missing exception'); }
 catch (error) { if (error !== failure || trace.join() !== 'child,label') throw error; }
 "#);
 }
