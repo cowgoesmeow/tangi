@@ -383,6 +383,82 @@ impl Checker {
         }
     }
 
+    // Reachability depends on declaration syntax, not on recursively growing
+    // applications. A nominal back-edge with no erased fields needs no
+    // specialization at all.
+    fn type_def_reaches_erased_payload(
+        &self,
+        name: &str,
+        active: &mut Vec<String>,
+        remaining: &mut usize,
+    ) -> bool {
+        if active.iter().any(|entry| entry == name) {
+            return false;
+        }
+        if active.len() >= TYPE_STRUCTURE_DEPTH || *remaining == 0 {
+            return true;
+        }
+        let Some(info) = self.env.lookup_type(name) else {
+            return false;
+        };
+        *remaining -= 1;
+        active.push(name.to_owned());
+        let mut reaches = |expression: &TypeExpr| {
+            self.type_expr_reaches_erased_payload(expression, active, remaining)
+        };
+        let reachable = match &info.def {
+            super::TypeDef::Alias(alias) => reaches(alias),
+            super::TypeDef::Record(entries) => entries
+                .iter()
+                .filter_map(|entry| entry.as_field())
+                .any(|field| reaches(&field.type_ann)),
+            super::TypeDef::Union(variants) => variants
+                .iter()
+                .flat_map(|variant| &variant.fields)
+                .any(|field| reaches(&field.type_ann)),
+            _ => false,
+        };
+        active.pop();
+        reachable
+    }
+
+    fn type_expr_reaches_erased_payload(
+        &self,
+        expression: &TypeExpr,
+        active: &mut Vec<String>,
+        remaining: &mut usize,
+    ) -> bool {
+        let Some(next) = remaining.checked_sub(1) else {
+            return true;
+        };
+        *remaining = next;
+        match &expression.kind {
+            TypeExprKind::Named { name, type_args, .. } => {
+                matches!(name.as_str(), type_layout::TYPE_OPTION | type_layout::TYPE_SETTABLE)
+                    || type_args.iter().any(|argument| {
+                        self.type_expr_reaches_erased_payload(argument, active, remaining)
+                    })
+                    || self.type_def_reaches_erased_payload(name, active, remaining)
+            }
+            TypeExprKind::Record(fields) => fields.iter().any(|field| {
+                self.type_expr_reaches_erased_payload(&field.type_ann, active, remaining)
+            }),
+            TypeExprKind::Function { params, return_type } => {
+                params.iter().any(|parameter| {
+                    self.type_expr_reaches_erased_payload(&parameter.type_ann, active, remaining)
+                }) || self.type_expr_reaches_erased_payload(return_type, active, remaining)
+            }
+            TypeExprKind::Array(inner) => {
+                self.type_expr_reaches_erased_payload(inner, active, remaining)
+            }
+            TypeExprKind::Tuple(items) | TypeExprKind::Intersection(items) => items.iter().any(|item| {
+                self.type_expr_reaches_erased_payload(item, active, remaining)
+            }),
+            TypeExprKind::TypeOf(_) => true,
+            TypeExprKind::StringLiteral(_) => false,
+        }
+    }
+
     fn check_specialized_erased_payloads(
         &mut self,
         ty: &Type,
@@ -417,6 +493,14 @@ impl Checker {
                 let Some(info) = self.env.lookup_type(name).cloned() else {
                     return;
                 };
+                let mut reachability_budget = TYPE_STRUCTURE_BUDGET;
+                if !self.type_def_reaches_erased_payload(
+                    name,
+                    &mut Vec::new(),
+                    &mut reachability_budget,
+                ) {
+                    return;
+                }
                 active.push(ty.clone());
                 let mut check = |expression: &TypeExpr| {
                     let resolved = expr::simple_resolve_type_expr(expression);

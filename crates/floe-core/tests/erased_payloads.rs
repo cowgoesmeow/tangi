@@ -227,3 +227,16 @@ fn inferred_union_constructors_validate_every_specialized_variant() {
         true,
     );
 }
+
+#[test]
+fn expanding_recursive_generics_without_erased_fields_remain_valid() {
+    for source in [
+        "type Node<T> = Leaf(T) | Next(Node<Array<T>>)\nexport fn pass(x: Node<number>): Node<number> { x }",
+        "type Node<T> = Leaf(T) | Next(Node<(T, T)>)\nexport fn pass(x: Node<number>): Node<number> { x }",
+        "type Node<T> = Leaf(T) | Next(Node<Array<T>>)\nexport const inferred = Leaf(1)",
+        "type Left<T> = End(T) | ToRight(Right<Array<T>>)\ntype Right<T> = Back(Left<Array<T>>)\nexport fn pass(x: Left<number>): Left<number> { x }",
+        "type Node<T> = Leaf(T) | Next(Node<Array<T>>)\ntype Wrapped<T> = Tree(Node<T>) | Extra(Option<T>)\nexport fn pass(x: Wrapped<number>): Wrapped<number> { x }",
+    ] {
+        assert_checked(source, false);
+    }
+}
