@@ -1,0 +1,55 @@
+use floe_core::{checker::{self, Checker}, codegen::Codegen, parser::Parser};
+use std::{collections::HashMap, process::Command};
+
+#[test]
+fn tail_matches_preserve_subject_guard_order_scope_and_identity() {
+    let source = r#"
+export fn literal(next: () -> number) { match next() { 1 -> 10, 2 -> 20, _ -> 30 } }
+export fn guarded(next: () -> number, guard: (number) -> boolean) {
+    match next() { n when guard(n) -> n, n when guard(n + 1) -> n + 10, _ -> 99 }
+}
+export fn shadow(value: number) { match value { value when value > 0 -> { const other = value + 1 other }, _ -> 0 } }
+type Pair = { first: number, second: number }
+export fn fields(value: Pair) {
+    match value { { first: 1, second: 2 } -> 12, { first: 3 } -> 3, _ -> 0 }
+}
+type Boxed = { value: number }
+export fn identity(next: () -> Boxed) { match true { true -> next(), false -> next() } }
+"#;
+    let program = Parser::new(source).parse_program().unwrap();
+    let (diagnostics, types, invalid, shadowed) = Checker::new().check_full(&program);
+    assert!(!diagnostics.iter().any(|d| d.severity == floe_core::diagnostic::Severity::Error), "{diagnostics:?}");
+    let typed = checker::lower_to_typed(program, &types, &invalid, &shadowed, &HashMap::new());
+    let output = Codegen::new().generate_mapped(&typed, std::path::Path::new("match.fl"), source);
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    let code = output.code;
+    assert!(code.contains("switch ("), "{code}");
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("match.ts");
+    std::fs::write(&file, format!("{code}\n{}", r#"
+function assert(value: boolean, message: string) { if (!value) throw Error(message); }
+let calls = 0;
+assert(literal(() => { calls++; return 2; }) === 20 && calls === 1, 'subject once');
+const seen: number[] = [];
+assert(guarded(() => 4, n => { seen.push(n); return n === 5; }) === 14, 'guard fallthrough');
+assert(seen.join(',') === '4,5', 'ordered guards');
+assert(shadow(7) === 8 && shadow(-1) === 0, 'shadow subject');
+const reads: string[] = [];
+assert(fields({ get first() { reads.push('first'); return 3; }, get second() { reads.push('second'); return 2; } }) === 3, 'ordered fields');
+assert(reads.join(',') === 'first,first', 'short circuit and retry');
+const result = { value: 42 };
+assert(identity(() => result) === result, 'return identity');
+const sentinel = Error('sentinel');
+try { identity(() => { throw sentinel; }); throw Error('missing throw'); }
+catch (error) { assert(error === sentinel, 'throw identity'); }
+"#)).unwrap();
+    let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules/typescript/bin/tsc");
+    let checked = Command::new("bun").arg(tsc).args(["--strict", "--skipLibCheck", "--noEmit", "--target", "ES2023", "--module", "esnext"]).arg(&file).output().unwrap();
+    assert!(checked.status.success(), "{}{}", String::from_utf8_lossy(&checked.stdout), String::from_utf8_lossy(&checked.stderr));
+    for runtime in ["node", "bun"] {
+        let mut command = Command::new(runtime);
+        if runtime == "node" { command.arg("--experimental-strip-types"); }
+        let output = command.arg(&file).output().unwrap();
+        assert!(output.status.success(), "{runtime}: {}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    }
+}
