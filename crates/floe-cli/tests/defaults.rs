@@ -991,6 +991,34 @@ fn formatting_reports_unsafe_comment_location_without_writing() {
 }
 
 #[test]
+fn input_errors_identify_the_path_and_suggest_a_concrete_fix() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "notes.txt", "not a Floe module");
+    fs::create_dir(root.join("empty")).unwrap();
+    for (input, message, suggestion, commands) in [
+        ("absent.fl", "does not exist", "pass an existing .fl file", &["check", "fmt", "build"][..]),
+        ("notes.txt", "not a .fl file", "ending in .fl", &["check", "fmt", "build"][..]),
+        // Explicit empty builds are allowed so they can prune old output.
+        ("empty", "no .fl files found", "directory containing Floe sources", &["check", "fmt"][..]),
+    ] {
+        for command in commands {
+            let output = run(root, &[command, input]);
+            assert!(!output.status.success());
+            let err = String::from_utf8_lossy(&output.stderr);
+            assert!(err.contains(input), "{err}");
+            assert!(err.contains(message), "{err}");
+            assert!(err.contains(suggestion), "{err}");
+        }
+    }
+    put(root, "package.json", r#"{"floe":{"source":"empty"}}"#);
+    let output = run(root, &["check"]);
+    assert!(!output.status.success());
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(err.contains("floe.source in package.json"), "{err}");
+}
+
+#[test]
 fn invalid_settings_report_the_key_and_explicit_flags_override_it() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

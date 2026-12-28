@@ -793,7 +793,7 @@ fn build_project(
         .filter(|file| !is_test_module(file))
         .collect();
     if project.implicit && files.is_empty() && inputs.is_none() {
-        bail!("no .fl files found in {}", path.display());
+        bail!("{}", no_sources_message(path, project.implicit));
     }
     let mut standalone = (allow_standalone && inputs.is_none())
         .then(|| build_cache::Standalone::new(project, &files))
@@ -1123,9 +1123,21 @@ fn validate_config_file(path: &Path) -> Result<()> {
 fn ensure_fl_files_found(path: &Path, implicit: bool) -> Result<Vec<PathBuf>> {
     let files = discover_fl_files(path, implicit, &mut |_| Ok(()))?;
     if files.is_empty() {
-        bail!("no .fl files found in {}", path.display());
+        bail!("{}", no_sources_message(path, implicit));
     }
     Ok(files)
+}
+
+fn no_sources_message(path: &Path, implicit: bool) -> String {
+    let help = if implicit {
+        "check floe.source in package.json or pass a .fl file or source directory explicitly"
+    } else {
+        "pass a .fl file or a directory containing Floe sources"
+    };
+    format!(
+        "no .fl files found in {}\nhelp: {help}; hidden directories, node_modules and target are excluded",
+        path.display()
+    )
 }
 
 static STRUCTURED_DIAGNOSTICS: std::sync::atomic::AtomicBool =
@@ -1164,11 +1176,23 @@ fn discover_fl_files(
             floe_core::timings::record_path("discovered", path);
             return Ok(vec![path.to_path_buf()]);
         }
-        bail!("{} is not a .fl file", path.display());
+        bail!(
+            "{} is not a .fl file\nhelp: pass a Floe source file ending in .fl, or its containing directory",
+            path.display()
+        );
     }
 
     if !path.is_dir() {
-        bail!("{} does not exist", path.display());
+        bail!(
+            "{} does not exist or is not a source file or directory\nhelp: check the path relative to {}; {}",
+            path.display(),
+            current_working_dir()?.display(),
+            if implicit {
+                "check floe.source in package.json, or pass an existing source path explicitly"
+            } else {
+                "pass an existing .fl file or source directory"
+            }
+        );
     }
 
     let mut files = Vec::new();
@@ -1188,8 +1212,11 @@ fn collect_fl_files(
     implicit: bool,
     skip_package: &mut dyn FnMut(&Path) -> Result<()>,
 ) -> Result<()> {
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
+    for entry in std::fs::read_dir(dir)
+        .with_context(|| format!("failed to discover Floe sources in {}", dir.display()))?
+    {
+        let entry = entry
+            .with_context(|| format!("failed to read a source entry in {}", dir.display()))?;
         let path = entry.path();
         let kind = entry.file_type()?;
         if path
@@ -1204,7 +1231,10 @@ fn collect_fl_files(
             continue;
         }
         if kind.is_symlink() && path.is_dir() {
-            bail!("cannot traverse symlinked directory {}", path.display());
+            bail!(
+                "cannot traverse symlinked directory {}\nhelp: pass the symlink target directory explicitly, or remove the link from the selected source tree",
+                path.display()
+            );
         }
         if kind.is_dir() {
             if implicit && path.join("package.json").is_file() {

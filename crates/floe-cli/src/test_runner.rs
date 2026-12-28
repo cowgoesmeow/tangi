@@ -49,10 +49,9 @@ pub(super) fn discover(project: &Project) -> Result<Vec<PathBuf>> {
         && tests.is_dir()
         && !tests.is_symlink()
         && !tests.join("package.json").is_file();
-    let mut files = if project.source.exists() {
+    let mut files = if project.source.exists() || !include_tests {
         crate::discover_fl_files(&project.source, project.implicit, &mut |_| Ok(()))?
     } else {
-        ensure!(include_tests, "{} does not exist", project.source.display());
         Vec::new()
     };
     if include_tests && !tests.starts_with(&project.source) {
@@ -62,8 +61,8 @@ pub(super) fn discover(project: &Project) -> Result<Vec<PathBuf>> {
     files.dedup();
     ensure!(
         !files.is_empty(),
-        "no .fl files found in {}",
-        project.source.display()
+        "{}",
+        crate::no_sources_message(&project.source, project.implicit)
     );
     Ok(files)
 }

@@ -24,6 +24,8 @@ For editor integration, `floe check --diagnostics-json src/` writes one JSON obj
 
 On repeat builds, Floe can skip checking and emitting unchanged, self-contained modules. Changes to a dependency's public types can force importers to rebuild.
 
+Input errors include the selected path and a suggested correction. Explicit source paths are relative to the invocation directory; omitted paths use the project's `floe.source` setting or default source directory. If no sources are found, check that selection before changing compiler settings. Discovery excludes hidden directories, `node_modules` and `target`; select a symlink target directly rather than traversing a linked directory inside the source tree.
+
 ## Condition diagnostics
 
 In 0.17, an incompatible `if` or `else if` branch points to the result expression, rather than the whole block. Correct that branch or make the branch results share a type.
