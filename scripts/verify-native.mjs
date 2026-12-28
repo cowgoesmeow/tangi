@@ -1,17 +1,21 @@
-// Run with Node or Bun on the target OS, after both versions are public.
+// Native host only. Published: <previous> <current>; staged: <previous> <current> --staged <previous-archives> <current-archives>.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { hostname, release, tmpdir } from 'node:os';
 
-const versions = process.argv.slice(2);
-assert.equal(versions.length, 2, 'Pass previous and current versions without v');
-for (const version of versions) assert.match(version, /^\d+\.\d+\.\d+-privfloe\.\d+$/);
-assert.notEqual(...versions);
+const [previous, current, mode, oldPath, newPath, ...extra] = process.argv.slice(2);
+assert(previous && current && !extra.length, 'Pass previous and current versions; optionally --staged <previous-install> <current-install>');
+for (const version of [previous, current]) assert.match(version, /^\d+\.\d+\.\d+-privfloe\.\d+$/);
+assert.notEqual(previous, current);
+assert(!mode || (mode === '--staged' && oldPath && newPath), 'Invalid staged arguments');
 const platform = `${process.platform}-${process.arch}`;
 assert.ok(['linux-x64', 'linux-arm64', 'win32-x64'].includes(platform), platform);
 const root = mkdtempSync(join(tmpdir(), 'floe-install-'));
+console.log(JSON.stringify({ platform, host: hostname(), kernel: release(), mode: mode ? 'staged' : 'published', root }));
 try {
   const cwd = join(root, 'Café project');
   mkdirSync(cwd);
@@ -19,24 +23,49 @@ try {
   for (const key of Object.keys(env)) if (key.startsWith('MISE_')) delete env[key];
   for (const name of ['DATA', 'CACHE', 'CONFIG', 'STATE']) env[`MISE_${name}_DIR`] = join(root, name);
   const run = (command, ...args) => execFileSync(command, args, { cwd, env, encoding: 'utf8', timeout: 120000 }).trim();
-  const tool = 'github:cowgoesmeow/floe-releases';
+  const tool = mode ? 'http:floe' : 'github:cowgoesmeow/floe-releases';
+  if (mode) {
+    for (const [version, path] of [[previous, oldPath], [current, newPath]]) {
+      const directory = resolve(path);
+      const name = platform === 'win32-x64' ? 'floe-windows-x64.zip' : 'floe-' + platform + '.tar.gz';
+      const archive = join(directory, name);
+      const entries = readFileSync(join(directory, 'SHA256SUMS'), 'utf8').trim().split(/\r?\n/)
+        .filter(line => line.endsWith('  ' + name));
+      assert.equal(entries.length, 1, 'Expected one checksum for ' + name);
+      const checksum = entries[0].split(' ')[0];
+      assert.equal(createHash('sha256').update(readFileSync(archive)).digest('hex'), checksum, name);
+      run('mise', 'install', tool + '[url=' + pathToFileURL(archive).href + ',checksum=sha256:' + checksum + ']@' + version);
+    }
+  }
   writeFileSync(join(cwd, 'package.json'), '{"type":"module"}');
-  for (const [step, version] of [versions[0], versions[1], versions[0]].entries()) {
-    const [major, minor] = version.split('.').map(Number);
-    const legacy = major === 0 && minor < 22;
-    writeFileSync(join(cwd, 'sample.fl'), legacy
-      ? 'export let twice(n: number) -> number = { n * 2 }\n'
-      : 'export fn twice(n: number): number { n * 2 }\n');
-    writeFileSync(join(cwd, 'main.fl'), `import { twice } from "./sample"\nexport ${legacy ? 'let' : 'const'} answer = twice(21)\n`);
+  const good = 'export fn twice(n: number): number { n * 2 }\n';
+  writeFileSync(join(cwd, 'sample.fl'), good);
+  writeFileSync(join(cwd, 'main.fl'), 'import { twice } from "./sample"\nexport const answer = twice(21)\n');
+  for (const [step, version] of [previous, current, previous].entries()) {
     const spec = `${tool}@${version}`;
-    if (step < 2) run('mise', 'install', spec);
+    if (!mode && step < 2) run('mise', 'install', spec);
     const floe = (...args) => run('mise', 'exec', spec, '--', 'floe', ...args);
     assert.equal(floe('--version'), `floe ${version}`);
     floe('check', 'main.fl');
-    const output = `build ${step}`;
+    const output = 'build';
     floe('build', '.', '--emit', 'js', '--out-dir', output);
-    assert.equal(run(process.execPath, '-e', `import('./${output}/main.js').then(m => console.log(m.answer))`), '42');
-    console.log(`PASS ${platform} ${['install', 'upgrade', 'rollback'][step]} ${version}`);
+    const execute = () => run(process.execPath, '-e', `import('./${output}/main.js').then(m => console.log(m.answer))`);
+    assert.equal(execute(), '42');
+    const artifact = readFileSync(join(cwd, output, 'sample.js'));
+    writeFileSync(join(cwd, 'sample.fl'), 'export fn twice(n: number): number { missingValue }\n');
+    const failure = spawnSync('mise', ['exec', spec, '--', 'floe', 'build', '.', '--emit', 'js', '--out-dir', output], { cwd, env, encoding: 'utf8', timeout: 120000 });
+    assert.equal(failure.error, undefined);
+    assert.notEqual(failure.status, 0, 'Invalid edit unexpectedly built');
+    assert.match(failure.stdout + failure.stderr, /missingValue/);
+    assert.deepEqual(readFileSync(join(cwd, output, 'sample.js')), artifact, 'Failed edit replaced last good output');
+    assert.equal(execute(), '42');
+    writeFileSync(join(cwd, 'sample.fl'), good.replace('n * 2', 'n * 3'));
+    floe('build', '.', '--emit', 'js', '--out-dir', output);
+    assert.equal(execute(), '63');
+    writeFileSync(join(cwd, 'sample.fl'), good);
+    floe('build', '.', '--emit', 'js', '--out-dir', output);
+    assert.equal(execute(), '42');
+    console.log(`PASS ${platform} ${['install', 'upgrade', 'rollback'][step]} ${version}: last-good output and repair`);
   }
 } finally {
   rmSync(root, { force: true, recursive: true });
