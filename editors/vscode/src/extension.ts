@@ -5,7 +5,7 @@ import { discover, type Compiler } from "./discovery";
 import { bundledVersion, cachedCompiler, installCompiler } from "./install";
 import { contains, diagnostics, nearestTest, projectRoot, run } from "./tasks";
 import { projectMiddleware, applyCurrentAction } from "./ownership";
-import { ownerRoot, inputSnapshot, sameInputs } from "./inputs";
+import { ownerRoot, collectInputs } from "./inputs";
 
 const docs = "https://floe.cowgoesmoo.org";
 const { window, workspace, commands } = vscode;
@@ -218,6 +218,9 @@ export async function activate(context: vscode.ExtensionContext) {
         `Using ${compiler.source} Floe ${compiler.version}. This extension targets ${bundledVersion}; some features may differ.`,
       );
     }
+    const inputs = folder ? await collectInputs(folder.uri.fsPath) : undefined;
+    if (closing || disposed) return;
+    const synchronizationRoot = folder && workspace.getWorkspaceFolder(folder.uri)?.uri.fsPath;
     update("Starting…");
     watcher = workspace.createFileSystemWatcher(
       folder ? new vscode.RelativePattern(folder, "**/*.fl") : "**/*.fl",
@@ -235,10 +238,8 @@ export async function activate(context: vscode.ExtensionContext) {
           {
             scheme: "file",
             language: "floe",
-            pattern:
-              folder
-                ? `${folder.uri.fsPath.replace(/\\/g, "/")}/**/*.fl`
-                : undefined,
+            // Select all Floe overlays; middleware retains exclusive feature
+            // ownership while sharing linked/workspace text with consumers.
           },
         ],
         workspaceFolder: folder,
@@ -250,6 +251,10 @@ export async function activate(context: vscode.ExtensionContext) {
             if (!closing && selected && selected !== server)
               return selected.getFeature("textDocument/formatting").getProvider(document);
           },
+          uri => !closing && !disposed && (
+            owner(uri).uri.toString() === folder?.uri.toString() ||
+            (synchronizationRoot !== undefined && contains(synchronizationRoot, uri.fsPath)) ||
+            inputs?.has(uri.fsPath) === true),
         ),
         synchronize: { fileEvents: watcher },
       },
@@ -271,6 +276,7 @@ export async function activate(context: vscode.ExtensionContext) {
     busy = busy
       .then(() => start(mode))
       .catch((error) => {
+        if (disposed || closing) return;
         update("Failed");
         report(error);
       });
@@ -285,7 +291,7 @@ export async function activate(context: vscode.ExtensionContext) {
     refresh() { update(state); },
     async dispose() {
       disposed = true;
-      await busy;
+      await Promise.all([stop(), busy]);
       await stop();
     },
   };
@@ -309,7 +315,17 @@ export async function activate(context: vscode.ExtensionContext) {
   let taskChanges: Set<string> | undefined;
   context.subscriptions.push(
     workspace.onDidChangeTextDocument(event => { taskChanges?.add(event.document.uri.fsPath); }),
-    workspace.onDidCloseTextDocument(document => { taskChanges?.add(document.uri.fsPath); }),
+    workspace.onDidCloseTextDocument(document => {
+      taskChanges?.add(document.uri.fsPath);
+      if (document.languageId !== "floe" || document.uri.scheme !== "file") return;
+      const key = owner(document.uri).uri.toString();
+      if (workspace.textDocuments.some(candidate => candidate.languageId === "floe" &&
+        !candidate.isClosed && candidate.uri.toString() !== document.uri.toString() &&
+        owner(candidate.uri).uri.toString() === key)) return;
+      const removed = projects.get(key);
+      projects.delete(key);
+      if (removed) disposeProject(removed);
+    }),
   );
   async function task(kind: "check" | "build" | "test", nearest = false) {
     const changes = taskChanges = new Set<string>();
@@ -323,9 +339,8 @@ export async function activate(context: vscode.ExtensionContext) {
     const versions = new Map(workspace.textDocuments.map(document => [document.uri.toString(), document.version]));
     function current() {
       if (changes !== taskChanges || closing) return false;
-      for (const file of changes) if (contains(root, file) || inputs.has(file)) return false;
-      if (!sameInputs(inputs, inputSnapshot(root))) return false;
-      return workspace.textDocuments.every(document => !(contains(root, document.uri.fsPath) || inputs.has(document.uri.fsPath)) ||
+      for (const file of changes) if (inputs.affects(file)) return false;
+      return workspace.textDocuments.every(document => !inputs.affects(document.uri.fsPath) ||
         (!document.isDirty && (!versions.has(document.uri.toString()) ||
           versions.get(document.uri.toString()) === document.version)));
     }
@@ -333,9 +348,9 @@ export async function activate(context: vscode.ExtensionContext) {
     if (!editor || editor.document.languageId !== "floe" || editor.document.uri.scheme !== "file")
       throw new Error("Open a saved Floe file first.");
     const root = await projectRoot(editor.document.uri.fsPath);
-    const inputs = inputSnapshot(root);
+    const inputs = await collectInputs(root);
     if (workspace.textDocuments.some(document => document.isDirty &&
-      (document.isUntitled || contains(root, document.uri.fsPath) || inputs.has(document.uri.fsPath))))
+      (document.isUntitled || inputs.affects(document.uri.fsPath))))
       throw new Error(`Save modified project buffers before running ${kind}.`);
     const owning = project(owner(editor.document.uri));
     await owning.busy;
@@ -389,10 +404,10 @@ export async function activate(context: vscode.ExtensionContext) {
       entries.push(diagnostic);
       grouped.set(file, entries);
     }
-    if (!current()) return;
+    if (!current() || !await inputs.current() || !current()) return;
     taskOutput.append(result.stdout + result.stderr);
     for (const [file, entries] of grouped) taskDiagnostics.set(vscode.Uri.file(file), entries);
-    if (grouped.size) await commands.executeCommand("workbench.actions.view.problems");
+    if (grouped.size) void commands.executeCommand("workbench.actions.view.problems");
     if (!current()) return;
     if (!grouped.size && result.failed) taskOutput.show(true);
     if (result.failed) void window.showErrorMessage(`Floe ${kind} failed. See Problems or Floe tasks output.`);

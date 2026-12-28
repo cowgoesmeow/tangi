@@ -12,7 +12,7 @@ class Uri {
 }
 const uri = Uri.file;
 const folders = ['a', 'b'].map(name => ({ name, uri: uri(`/projects/${name}`) }));
-const documents = folders.map(folder => ({ uri: uri(`${folder.uri.fsPath}/main.fl`), languageId: 'floe', version: 1, isDirty: false, isUntitled: false }));
+const documents = folders.map(folder => ({ uri: uri(`${folder.uri.fsPath}/main.fl`), languageId: 'floe', version: 1, isDirty: false, isUntitled: false, isClosed: false }));
 const handlers = new Map<string, () => Promise<void>>();
 type Callback = (...args: unknown[]) => unknown;
 const listeners: Record<string, Callback> = {};
@@ -36,6 +36,11 @@ const window = {
 let appliedEdits = 0;
 const workspace = {
   applyEdit: async () => { appliedEdits++; return true; },
+  openTextDocument: async (target: Uri) => {
+    const document = documents.find(document => document.uri.toString() === target.toString());
+    assert(document, 'unknown edit target');
+    return document;
+  },
   isTrusted: true, workspaceFolders: folders, textDocuments: documents,
   getWorkspaceFolder: (value: { fsPath: string }) => workspace.workspaceFolders
     .filter(folder => value.fsPath === folder.uri.fsPath || value.fsPath.startsWith(folder.uri.fsPath + '/'))
@@ -97,8 +102,14 @@ mock.module('../src/tasks', () => ({
 const linkedInputs = new Map([['/linked/dependency.fl', 'const value = 1']]);
 mock.module('../src/inputs', () => ({
   ownerRoot: (file: string) => workspace.getWorkspaceFolder(uri(file))?.uri.fsPath ?? file.slice(0, file.lastIndexOf('/')),
-  inputSnapshot: () => new Map(linkedInputs),
-  sameInputs: (a: Map<string, string>, b: Map<string, string>) => a.size === b.size && [...a].every(([key, value]) => b.get(key) === value),
+  collectInputs: async (root: string) => {
+    const before = new Map(linkedInputs);
+    return {
+      has: (file: string) => before.has(file),
+      affects: (file: string) => before.has(file) || file.startsWith(root + '/'),
+      current: async () => before.size === linkedInputs.size && [...before].every(([key, value]) => linkedInputs.get(key) === value),
+    };
+  },
 }));
 // Load after installing editor/process mocks; a static import binds real APIs.
 const { activate, deactivate } = await import('../src/extension');
@@ -182,16 +193,27 @@ const resolvedAction = await ownerBefore.options.middleware.resolveCodeAction!(
 assert.equal(resolvedAction, undefined, 'obsolete quick fix survived selection delay');
 // Load only after installing the real-editor API boundary mocks.
 const { applyCurrentAction } = await import('../src/ownership');
-const ready: CodeAction = { title: 'Import helper', edit: {} as WorkspaceEdit };
+const ready: CodeAction = { title: 'Import helper', edit: { entries: () => [] } as unknown as WorkspaceEdit };
 await ownerBefore.options.middleware.provideCodeActions!(
   documents[0] as unknown as TextDocument, {} as never, {} as never, token, async () => [ready]);
 assert.equal(ready.edit, undefined, 'unguarded edit escaped to the editor');
 assert.equal(ready.command?.command, 'floe.applyCurrentAction');
+documents[1].version++;
+documents[1].isClosed = true;
 await applyCurrentAction(ready.command!.arguments![0]);
 assert.equal(appliedEdits, 1, 'current action was not applied');
+documents[1].isClosed = false;
 documents[0].version++;
 await applyCurrentAction(ready.command!.arguments![0]);
 assert.equal(appliedEdits, 1, 'selected stale action applied an edit');
+const targeted: CodeAction = { title: 'Update imported helper', edit: {
+  entries: () => [[documents[1].uri, []]],
+} as unknown as WorkspaceEdit };
+await ownerBefore.options.middleware.provideCodeActions!(
+  documents[0] as unknown as TextDocument, {} as never, {} as never, token, async () => [targeted]);
+documents[1].version++;
+await applyCurrentAction(targeted.command!.arguments![0]);
+assert.equal(appliedEdits, 1, 'action applied edits to a changed target');
 const document = nestedDocument as unknown as TextDocument;
 let calls = 0;
 const opened = async () => { ++calls; };
@@ -205,21 +227,21 @@ await setImmediate();
 const child = clients.find(client => client.server.command === nested.uri.fsPath + '/floe')!;
 assert(child, 'new nested owner did not start for an existing document');
 await ownerBefore.options.middleware.didOpen!(document, opened);
-assert.equal(calls, 1, 'parent synchronized a nested workspace document');
+assert.equal(calls, 2, 'parent stopped synchronizing nested workspace overlays');
 await child.options.middleware.didOpen!(document, opened);
-assert.equal(calls, 2);
+assert.equal(calls, 3);
 await ownerBefore.options.middleware.provideHover!(document, {} as never, token, () => { ++calls; return undefined; });
 const formatted = await ownerBefore.options.middleware.provideDocumentFormattingEdits!(
   document, {} as never, token, () => assert.fail('parent formatted the nested document'));
 assert.deepEqual(formatted, ['/projects/a/nested/floe']);
 ownerBefore.options.middleware.handleDiagnostics!(document.uri, [], () => { ++calls; });
-assert.equal(calls, 2, 'parent handled a nested language feature or diagnostics');
+assert.equal(calls, 3, 'parent handled a nested language feature or diagnostics');
 await child.options.middleware.provideHover!(document, {} as never, token, () => { ++calls; return undefined; });
 const event = { uri: '/other/dependency.fl', type: 2 as const };
 const watch = child.options.middleware.workspace?.didChangeWatchedFile;
 if (watch) await watch(event, opened);
 else await opened();
-assert.equal(calls, 4);
+assert.equal(calls, 5);
 const external = { ...documents[0], uri: uri('/other/main.fl') };
 window.activeTextEditor = { document: external };
 listeners.editor(window.activeTextEditor);
@@ -228,7 +250,16 @@ const standalone = clients.find(client => client.id === 'floe:/other');
 assert(standalone, 'external Floe document had no standalone client');
 await standalone.options.middleware.didOpen!(external as unknown as TextDocument, opened);
 await standalone.options.middleware.didOpen!(document, opened);
-assert.equal(calls, 5, 'standalone client should synchronize only the external document');
+assert.equal(calls, 6, 'standalone client should synchronize only its own or linked documents');
+let linkedSynchronizations = 0;
+const linkedDocument = { ...documents[0], uri: uri('/linked/dependency.fl') } as unknown as TextDocument;
+await standalone.options.middleware.didOpen!(linkedDocument, async () => { linkedSynchronizations++; });
+await standalone.options.middleware.didChange!({ document: linkedDocument } as never, async () => { linkedSynchronizations++; });
+assert.equal(linkedSynchronizations, 2, 'consumer missed unsaved linked overlays');
+await standalone.options.middleware.provideHover!(linkedDocument, {} as never, token,
+  () => assert.fail('consumer claimed a linked document feature'));
+standalone.options.middleware.handleDiagnostics!(linkedDocument.uri, [],
+  () => assert.fail('consumer claimed linked document diagnostics'));
 const externalTwo = { ...external, uri: uri('/another/main.fl') };
 window.activeTextEditor = { document: externalTwo };
 listeners.editor(window.activeTextEditor);
@@ -253,6 +284,37 @@ await rollbackTask;
 standaloneVersion = '0.32.0-privfloe.2';
 await handlers.get('floe.restartServer')!();
 assert.equal(discoveries.at(-1)!.version, standaloneVersion, 'upgrade failed to restore the project pin');
+const liveBeforeChurn = clients.filter(client => !client.disposed).length;
+const watchersBeforeChurn = watches.filter(watcher => !watcher.disposed).length;
+for (let cycle = 0; cycle < 3; cycle++) {
+  const previous = clients.at(-1)!;
+  listeners.close(externalTwo);
+  await setImmediate();
+  assert(previous.disposed, 'closing the last package document retained its server');
+  listeners.editor(window.activeTextEditor);
+  await handlers.get('floe.compilerInfo')!();
+  assert.equal(clients.filter(client => !client.disposed).length, liveBeforeChurn);
+  assert.equal(watches.filter(watcher => !watcher.disposed).length, watchersBeforeChurn);
+}
+const pendingDocument = { ...external, uri: uri('/pending/main.fl') };
+const pendingStart = Promise.withResolvers<void>();
+startGate = { root: '/pending', promise: pendingStart.promise };
+window.activeTextEditor = { document: pendingDocument };
+listeners.editor(window.activeTextEditor);
+await setImmediate();
+const abandoned = clients.at(-1)!;
+listeners.close(pendingDocument);
+await setImmediate();
+assert(abandoned.disposed, 'closing during initialization did not stop the pending server');
+startGate = undefined;
+listeners.editor(window.activeTextEditor);
+await handlers.get('floe.compilerInfo')!();
+const reopened = clients.at(-1)!;
+assert.notEqual(reopened, abandoned, 'reopen reused a retiring package client');
+pendingStart.resolve();
+await setImmediate();
+assert(abandoned.disposed, 'closed pending start leaked its client');
+assert.equal(reopened.disposed, false, 'late disposal stopped the reopened client');
 workspace.workspaceFolders = workspace.workspaceFolders.filter(folder => folder !== nested);
 listeners.folders({ removed: [nested], added: [] });
 let stopped = false;

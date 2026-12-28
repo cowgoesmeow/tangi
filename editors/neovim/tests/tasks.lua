@@ -16,6 +16,7 @@ vim.bo.filetype = 'floe'
 package.loaded['floe.lsp'] = {
   project_root = function() return root end,
   contains = function(path, directory) return path:sub(1, #directory + 1) == directory .. '/' end,
+  is_floe = function(client) return client.name == 'floe' or client.name == 'floe-lsp' end,
 }
 local pending, messages = {}, {}
 vim.system = function(argv, options, callback)
@@ -23,14 +24,38 @@ vim.system = function(argv, options, callback)
 end
 vim.notify = function(message) messages[#messages + 1] = message end
 require('floe.commands').setup()
-local function finish(index, result)
+local inputs, validations = require('floe.inputs'), 0
+local track = inputs.track
+inputs.track = function(path, done, cancelled)
+  track(path, function(err, tracker)
+    if tracker then
+      local check = tracker.current
+      tracker.current = function(callback)
+        check(function(...)
+          callback(...)
+          validations = validations + 1
+        end)
+      end
+    end
+    done(err, tracker)
+  end, cancelled)
+end
+local function finish(index, result, validates)
+  assert(vim.wait(1000, function() return pending[index] ~= nil end), 'missing task/probe ' .. index)
+  local before = validations
   pending[index].callback(result)
-  local flushed = false
-  vim.schedule(function() flushed = true end)
-  assert(vim.wait(1000, function() return flushed end))
+  if validates then
+    assert(vim.wait(1000, function() return validations > before end), 'metadata validation did not finish')
+  else
+    local flushed = false
+    vim.schedule(function() flushed = true end)
+    assert(vim.wait(1000, function() return flushed end))
+  end
 end
 vim.cmd('FloeCheck')
+assert(vim.wait(1000, function() return pending[1] ~= nil end))
 vim.cmd('FloeBuild')
+assert(vim.wait(1000, function() return pending[2] ~= nil end))
 finish(1, { stdout = '--diagnostics-json', code = 0 })
 assert(#pending == 2, 'superseded probe launched a task')
 finish(2, { stdout = '--diagnostics-json', code = 0 })
@@ -41,7 +66,7 @@ finish(3, { stdout = 'stale result', stderr = '', code = 0 })
 assert(#messages == 0, 'edited task published output')
 vim.cmd('FloeCheck')
 finish(4, { stdout = '', code = 0 })
-finish(5, { stdout = 'current result', stderr = '', code = 0 })
+finish(5, { stdout = 'current result', stderr = '', code = 0 }, true)
 assert(messages[#messages] == 'Floe check exited 0')
 vim.g.floe_navigation = true
 vim.cmd('runtime plugin/floe_navigation.lua')
@@ -56,14 +81,32 @@ finish(7, { stdout = '--diagnostics-json', code = 0 })
 local count = #messages
 vim.fn.setqflist({}, ' ', { title = 'previous result', items = {} })
 vim.fn.writefile({ 'const value = 2' }, linked)
-finish(8, { stdout = 'stale linked result', stderr = '', code = 0 })
+finish(8, { stdout = 'stale linked result', stderr = '', code = 0 }, true)
 assert(#messages == count, 'closed linked edit published stale success')
 assert(vim.fn.getqflist({ title = 0 }).title == 'previous result', 'stale linked task replaced quickfix')
 vim.cmd('FloeCheck')
 finish(9, { stdout = '--diagnostics-json', code = 0 })
 vim.fn.writefile({ 'const other = 1' }, unrelated)
-finish(10, { stdout = '', stderr = '', code = 0 })
+finish(10, { stdout = '', stderr = '', code = 0 }, true)
 assert(messages[#messages] == 'Floe check exited 0', 'unrelated sibling discarded valid task')
+local restarted = {}
+local original_start, original_clients = vim.lsp.start, vim.lsp.get_clients
+vim.lsp.start = function(config) restarted[#restarted + 1] = config end
+local native = { name = 'floe-lsp', config = { cmd = { '/native/wrapper', '--pin', 'old', 'lsp' }, root_dir = '/native/root',
+  settings = { native = true } }, attached_buffers = { [buf] = true } }
+function native:stop() end
+function native:is_stopped() return true end
+vim.lsp.get_clients = function() return { native } end
+vim.cmd.FloeRestart()
+assert(vim.wait(1000, function() return #restarted == 1 end))
+assert(vim.deep_equal(restarted[1], native.config), 'restart replaced native wrapper, root or settings')
+native.config.floe_managed = true
+vim.g.floe_executable = '/managed/new-floe'
+vim.cmd.FloeRestart()
+assert(vim.wait(1000, function() return #restarted == 2 end))
+assert(vim.deep_equal(restarted[2].cmd, { '/managed/new-floe', 'lsp' }), 'managed restart ignored changed executable')
+assert(restarted[2].root_dir == root, 'managed restart ignored task root')
+vim.lsp.start, vim.lsp.get_clients = original_start, original_clients
 vim.fn.delete(linked)
 vim.fn.delete(unrelated)
 vim.fn.delete(root, 'rf')
