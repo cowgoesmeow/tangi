@@ -190,8 +190,8 @@ if (!isNone(undefined) || isSome(undefined) || unwrapOr(undefined, 3) !== 3
     const client = major === 0 && minor < 27 ? 'legacy'
       : major === 0 && minor < 35 ? 'consumer' : 'modern';
     cpSync('tests/compatibility/0.12/src', join(root, 'lib'), { recursive: true });
-    if (major > 0 || minor >= 36) run(compiler, 'migrate', '--from-035', 'lib');
     if (!legacy) run(compiler, 'check', 'lib', '--fix');
+    if (major > 0 || minor >= 36) run(compiler, 'migrate', '--from-035', 'lib');
     const sample = read('lib/sample.fl');
     const entry = read('lib/index.fl');
     build(compiler, true);
