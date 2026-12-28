@@ -2,14 +2,12 @@ import { nullBool, undefinedNumber, optionalText, patchBool, fields, copyFields,
 function equal(actual: unknown, expected: unknown, label: string) {
   if (!Object.is(actual, expected)) throw Error(`${label}: ${String(actual)} != ${String(expected)}`);
 }
-for (const absent of [null, undefined]) {
-  equal(nullBool(absent), undefined, 'null-only return canonicalizes absence');
-  equal(undefinedNumber(absent), undefined, 'undefined-only return canonicalizes absence');
-  equal(optionalText(absent), undefined, 'optional argument absence');
-  equal(classifyFlag(absent), -1, 'absent boolean');
-  equal(classifyCount(absent), -1, 'absent number');
-  equal(classifyText(absent), 'absent', 'absent text');
-}
+equal(nullBool(null), null, 'null remains present');
+equal(undefinedNumber(undefined), undefined, 'undefined-only return canonicalizes absence');
+equal(optionalText(undefined), undefined, 'optional argument absence');
+equal(classifyFlag(undefined), -1, 'absent boolean');
+equal(classifyCount(undefined), -1, 'absent number');
+equal(classifyText(undefined), 'absent', 'absent text');
 equal(nullBool(false), false, 'false crosses both boundaries');
 equal(undefinedNumber(0), 0, 'zero crosses both boundaries');
 equal(optionalText(''), '', 'empty text crosses both boundaries');
@@ -45,7 +43,7 @@ equal(copyFields(concrete).flag, false, 'incoming record false is Value');
 equal(patchBool(false).flag, false, 'foreign optional preserves false');
 // These must remain errors in the generated public signatures, not widen to any.
 if (false) {
-  // @ts-expect-error boolean Option does not accept a number
+  // @ts-expect-error nullable boolean does not accept a number
   nullBool(0);
   // @ts-expect-error number Option does not accept false
   undefinedNumber(false);

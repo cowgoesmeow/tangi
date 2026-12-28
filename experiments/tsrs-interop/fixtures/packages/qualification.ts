@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { z } from "zod";
-import { toNullable } from "../../../../crates/floe-cli/src/helpers.js";
 
 const cli = process.env.FLOE
   ? resolve(process.env.FLOE)
@@ -190,8 +189,8 @@ type Contracts = [
   Assert<Equal<typeof api.partialName, () => string>>,
   Assert<Equal<typeof api.changedName, () => string>>,
   Assert<Equal<typeof api.nestedPeople, () => { person: { id: number; name: string } }[]>>,
-  Assert<Equal<typeof api.nullableName, () => { name: string | undefined }>>,
-  Assert<Equal<typeof api.schemaName, () => { name: string | undefined }>>,
+  Assert<Equal<typeof api.nullableName, () => { name: string | null }>>,
+  Assert<Equal<typeof api.schemaName, () => { name: string | null }>>,
   Assert<Equal<ReturnType<typeof api.optionalName>["name"], string | undefined>>,
   Assert<Equal<typeof api.selectedName, () => string>>,
   Assert<Equal<typeof api.selectedId, () => number>>,
@@ -245,10 +244,10 @@ const first: { person: { id: number; name: string } } = api.nestedPeople()[0];
   assert.equal(api.partialName(), "unchanged");
   assert.equal(api.changedName(), "Grace");
   assert.deepEqual(api.nestedPeople(), [{ person: { id: 7, name: "Ada" } }]);
-  assert.deepEqual(api.nullableName(), { name: undefined });
+  assert.deepEqual(api.nullableName(), { name: null });
   assert.deepEqual(api.schemaName(), { name: "Ada" });
   assert.deepEqual(
-    z.object({ name: z.string().nullable() }).parse({ name: toNullable(api.nullableName().name) }),
+    z.object({ name: z.string().nullable() }).parse({ name: api.nullableName().name }),
     { name: null },
   );
   assert.equal(api.selectedName(), "Ada");

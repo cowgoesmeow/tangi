@@ -41,12 +41,14 @@ exports.patch = value => { if (Object.hasOwn(value, 'value') && value.value === 
             r#"import trusted { quoted, nullable, undef, optional, nested, patch } from "wire"
 import { later } from "wire"
 export fn quotedSlot(): Option<string> { quoted() }
-export fn nullSlot(value: Option<number>): Option<number> { nullable(value) }
+export fn nullSlot(value: Option<number | null>): Option<number | null> { Option.fromNullable(nullable(Option.toNullable(value))) }
+export fn requiredNullSlot(value: number | null): number | null { nullable(value) }
+export fn presentSlot(value: Option<number | null>): boolean { match value { Some(_) -> true, None -> false } }
 export fn undefinedSlot(value: Option<number>): Option<number> { undef(value) }
 export fn optionalSlots(first: Option<number>, second: Option<number>): number { optional(first, second) }
-export fn nestedSlots(values: Array<Option<number>>): Array<Option<number>> { nested<number>(values) }
+export fn nestedSlots(values: Array<number | null>): Array<number | null> { nested<number>(values) }
 export fn patchSlot(value: Settable<number>) { patch({ value: value }) }
-export async fn delayed(value: Option<number>): Result<Option<number>, Error> { later(value) |> await }
+export async fn delayed(value: Option<number | null>): Result<Option<number>, Error> { Ok(Option.fromNullable((later(Option.toNullable(value)) |> await)?)) }
 "#,
         ),
     ]);
@@ -54,14 +56,17 @@ export async fn delayed(value: Option<number>): Result<Option<number>, Error> { 
     let actual = run_checked(
         dir.path(),
         r#"
-import { quotedSlot, nullSlot, undefinedSlot, optionalSlots, nestedSlots, delayed, patchSlot } from './main';
+import { quotedSlot, nullSlot, requiredNullSlot, presentSlot, undefinedSlot, optionalSlots, nestedSlots, delayed, patchSlot } from './main';
 async function check() {
 if (quotedSlot() !== 'a"b') throw new Error('quoted literal');
+if (nullSlot(null) !== undefined || nullSlot(undefined) !== undefined) throw new Error('explicit nullable conversion');
+if (requiredNullSlot(null) !== null || requiredNullSlot(0) !== 0) throw new Error('required nullable call and return');
+if (!presentSlot(null) || presentSlot(undefined) || !presentSlot(0)) throw new Error('null must remain present');
+if (undefinedSlot(undefined) !== undefined) throw new Error('undefined None');
+if (optionalSlots(undefined, undefined) !== 0 || optionalSlots(undefined, 4) !== 2) throw new Error('optional arguments');
+const nested: Array<number | null> = nestedSlots([null, 0, 3]);
+if (nested[0] !== null || nested[1] !== 0 || nested[2] !== 3) throw new Error('required nested null');
 for (const absent of [null, undefined]) {
-  if (nullSlot(absent) !== undefined || undefinedSlot(absent) !== undefined) throw new Error('canonical None');
-  if (optionalSlots(absent, absent) !== 0 || optionalSlots(absent, 4) !== 2) throw new Error('optional arguments');
-  const nested: Array<number | null | undefined> = nestedSlots([absent, 0, 3]);
-  if (nested[0] !== undefined || nested[1] !== 0 || nested[2] !== 3) throw new Error('nested conversion');
   const result = await delayed(absent);
   if (!result.ok || result.value !== undefined) throw new Error('successful async payload');
 }
@@ -78,12 +83,12 @@ check().catch(error => { throw error; });
 
 #[test]
 fn nullable_rest_after_required_prefix_is_strict_with_empty_call_first() {
-    check_nullable_rest("const empty = sum(\"x\")\nconst values = sum(\"x\", None, Some(2))");
+    check_nullable_rest("const empty = sum(\"x\")\nconst values = sum(\"x\", Option.toNullable<number>(None), Option.toNullable(Some(2)))");
 }
 
 #[test]
 fn nullable_rest_after_required_prefix_is_strict_with_values_call_first() {
-    check_nullable_rest("const values = sum(\"x\", None, Some(2))\nconst empty = sum(\"x\")");
+    check_nullable_rest("const values = sum(\"x\", Option.toNullable<number>(None), Option.toNullable(Some(2)))\nconst empty = sum(\"x\")");
 }
 
 fn check_nullable_rest(calls: &str) {

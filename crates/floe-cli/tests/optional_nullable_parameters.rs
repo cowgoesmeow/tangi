@@ -61,22 +61,20 @@ const checks: [string, string][] = [
   [states(null, 0), '2:null:0'],
   [legacy(undefined, 0), '2:undefined:0'],
   [legacy(false, undefined), '1:false:undefined'],
-  [legacy(null, undefined), '0:undefined:undefined'],
-  [legacy(null, 0), '2:undefined:0'],
-  [legacy(false, null), '1:false:undefined'],
-  [liftedLegacy(null) ?? 'failed', '2:undefined:0'],
+  [legacy(undefined, undefined), '0:undefined:undefined'],
+  [liftedLegacy(undefined) ?? 'failed', '2:undefined:0'],
   [liftedLegacy(false) ?? 'failed', '2:false:0'],
   [liftedPatch(null) ?? 'failed', '2:null:0'],
   [liftedPatch(undefined) ?? 'failed', '2:undefined:0'],
-  [implicitLegacy(null) ?? 'failed', '2:undefined:0'],
-  [explicitLegacy(null) ?? 'failed', '2:undefined:0'],
+  [implicitLegacy(undefined) ?? 'failed', '2:undefined:0'],
+  [explicitLegacy(undefined) ?? 'failed', '2:undefined:0'],
   [implicitLegacy(false) ?? 'failed', '2:false:0'],
   [explicitLegacy(false) ?? 'failed', '2:false:0'],
   [implicitPatch(null) ?? 'failed', '2:null:0'],
   [explicitPatch(null) ?? 'failed', '2:null:0'],
   [implicitPatch(undefined) ?? 'failed', '2:undefined:0'],
   [explicitPatch(undefined) ?? 'failed', '2:undefined:0'],
-  [bareLegacy(null), '0:undefined:undefined'],
+  [bareLegacy(undefined), '0:undefined:undefined'],
   [bareLegacy(false), '1:false:undefined'],
   [barePatch(null), '1:null:undefined'],
   [barePatch(undefined), '0:undefined:undefined'],
@@ -88,6 +86,10 @@ const checks: [string, string][] = [
   [prop(undefined), 'absent'], [prop(null), 'null'], [prop(false), 'false'],
 ];
 for (const [actual, expected] of checks) if (actual !== expected) throw Error(`${actual} != ${expected}`);
+if (false) {
+  // @ts-expect-error null is not absence in an ordinary Option
+  legacy(null, 0);
+}
 "#).unwrap();
     let modules = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules");
     let path = std::env::var_os("PATH").unwrap();

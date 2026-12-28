@@ -26,7 +26,7 @@ pub fn register(fns: &mut Vec<StdlibFn>) {
         stdlib_fn!("Option", "values", [array_of(option_of(t.clone()))], array_of(t.clone()), "(() => { const _a = $0; const _r = []; for (const _v of _a) { if (_v !== undefined) _r.push(_v); } return _r; })()"),
         stdlib_fn!("Option", "guard", [option_of(t.clone()), u.clone(), fun(vec![t.clone()], u.clone())], u.clone(), "$0 !== undefined ? ($2)($0) : $1"),
         stdlib_fn!("Option", "orElse", [option_of(t.clone()), fun(vec![], option_of(t.clone()))], option_of(t.clone()), "$0 !== undefined ? $0 : ($1)()"),
-        stdlib_fn!("Option", "fromNullable", [Type::TsUnion(vec![t.clone(), Type::Null])], option_of(t.clone()), "$0 !== null ? $0 : undefined"),
-        stdlib_fn!("Option", "toNullable", [option_of(t.clone())], Type::TsUnion(vec![t.clone(), Type::Null]), "$0 !== undefined ? $0 : null"),
+        stdlib_fn!("Option", "fromNullable", [Type::TsUnion(vec![t.clone(), Type::Null])], option_of(t.clone()), "($0 !== null ? ($0)! : undefined)"),
+        stdlib_fn!("Option", "toNullable", [option_of(t.clone())], Type::TsUnion(vec![t.clone(), Type::Null]), "($0 !== undefined ? ($0)! : null)"),
     ]);
 }
