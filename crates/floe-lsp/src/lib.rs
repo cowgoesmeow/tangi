@@ -672,6 +672,8 @@ impl Project {
 pub struct FloeLsp {
     client: Client,
     shutdown: Arc<std::sync::OnceLock<()>>,
+    snapshot_epoch: Arc<std::sync::atomic::AtomicU64>,
+    snapshot_worker: Arc<tokio::sync::Semaphore>,
     documents: Arc<RwLock<HashMap<Url, Document>>>,
     // Metadata only: never held while analysing a project.
     projects: Mutex<Projects>,
@@ -769,6 +771,8 @@ impl FloeLsp {
         Self {
             client,
             shutdown: Arc::default(),
+            snapshot_epoch: Arc::default(),
+            snapshot_worker: Arc::new(tokio::sync::Semaphore::new(1)),
             code_action_support: std::sync::OnceLock::new(),
             refactor_roots: std::sync::OnceLock::new(),
             documents: Arc::new(RwLock::new(HashMap::new())),
@@ -1309,6 +1313,7 @@ impl FloeLsp {
         // Reading reverse edges and marking in-flight work must be atomic
         // with publishing a new document and its first dependency set.
         let mut inputs = self.inputs.lock().await;
+        self.snapshot_epoch.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         for change in changes {
             if change.uri.path().contains("/.floe/") || change.uri.path().contains("/.floe-") {
                 continue;
@@ -1421,6 +1426,7 @@ impl FloeLsp {
             {
                 return;
             }
+            self.snapshot_epoch.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let project = projects.roots.entry(root.clone()).or_default().clone();
             let overlapping = !opening && inputs.pending.contains_key(&uri);
             inputs.pending.entry(uri.clone()).or_default();
@@ -1489,6 +1495,7 @@ impl FloeLsp {
     /// index so closed files no longer receive cascade rechecks.
     pub(crate) async fn forget_document(&self, uri: &Url) {
         let mut inputs = self.inputs.lock().await;
+        self.snapshot_epoch.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut dependents = inputs.dependency_rechecks.remove(uri).unwrap_or_default();
         dependents.extend(self.dependents_of(uri).await);
         dependents.retain(|dependent| inputs.open.contains_key(dependent));

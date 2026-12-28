@@ -17,8 +17,27 @@ pub(super) struct Snapshot {
     open: HashMap<Url, (Arc<str>, i32)>,
 }
 
-fn collect_sources(root: &Path, sources: &mut HashMap<Url, Arc<str>>) -> std::io::Result<()> {
+struct CancelSnapshot(Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for CancelSnapshot {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+fn snapshot_changed() -> Error {
+    Error::invalid_params("Sources changed during workspace discovery; retry")
+}
+
+fn collect_sources(
+    root: &Path,
+    sources: &mut HashMap<Url, Arc<str>>,
+    cancelled: &impl Fn() -> bool,
+) -> std::io::Result<()> {
     for entry in std::fs::read_dir(root)? {
+        if cancelled() {
+            return Err(std::io::Error::other("workspace discovery cancelled"));
+        }
         let entry = entry?;
         let kind = entry.file_type()?;
         let path = entry.path();
@@ -27,7 +46,7 @@ fn collect_sources(root: &Path, sources: &mut HashMap<Url, Arc<str>>) -> std::io
                 entry.file_name().to_str(),
                 Some("node_modules" | "target" | ".git" | ".jj" | "dist" | "build")
             ) {
-                collect_sources(&path, sources)?;
+                collect_sources(&path, sources, cancelled)?;
             }
         } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "fl") {
             let uri = Url::from_file_path(&path)
@@ -50,6 +69,15 @@ impl FloeLsp {
     }
 
     async fn workspace_snapshot(&self, require_clean_syntax: bool) -> Result<Snapshot> {
+        let epoch = self.snapshot_epoch.load(std::sync::atomic::Ordering::Relaxed);
+        let permit = self.snapshot_worker.clone().acquire_owned().await
+            .map_err(|_| snapshot_changed())?;
+        if self.snapshot_epoch.load(std::sync::atomic::Ordering::Relaxed) != epoch {
+            return Err(snapshot_changed());
+        }
+        let cancellation = CancelSnapshot(Arc::default());
+        let cancelled = cancellation.0.clone();
+        let revision = self.snapshot_epoch.clone();
         let inputs = self.inputs.lock().await;
         let open: HashMap<_, _> = inputs
             .open
@@ -77,7 +105,12 @@ impl FloeLsp {
         roots.sort();
         roots.dedup();
         drop(inputs);
-        tokio::task::spawn_blocking(move || {
+        let snapshot = tokio::task::spawn_blocking(move || {
+            // The permit belongs to the worker, not its awaiting request. Dropping
+            // a cancelled request cannot admit another worker before this exits.
+            let _permit = permit;
+            let cancelled = || cancelled.load(std::sync::atomic::Ordering::Relaxed)
+                || revision.load(std::sync::atomic::Ordering::Relaxed) != epoch;
             let mut sources: HashMap<_, _> = open
                 .iter()
                 .map(|(uri, (source, _))| (uri.clone(), source.clone()))
@@ -96,7 +129,7 @@ impl FloeLsp {
                     })
                     .unwrap_or(&root);
                 if root.is_dir() {
-                    collect_sources(root, &mut sources).map_err(|error| {
+                    collect_sources(root, &mut sources, &cancelled).map_err(|error| {
                         Error::invalid_params(format!("Cannot read refactor sources: {error}"))
                     })?;
                 }
@@ -104,6 +137,9 @@ impl FloeLsp {
             let mut cache = None;
             let mut docs = HashMap::new();
             for (uri, source) in &sources {
+                if cancelled() {
+                    return Err(snapshot_changed());
+                }
                 if require_clean_syntax && !Parser::parse_lossy(source).1.is_empty() {
                     return Err(Error::invalid_params(
                         "Fix syntax errors before workspace refactoring",
@@ -111,15 +147,34 @@ impl FloeLsp {
                 }
                 let version = open.get(uri).map_or(0, |(_, version)| *version);
                 if let Some((doc, _)) =
-                    Self::analyse_document(&mut cache, &sources, uri, source, version, || false)
+                    Self::analyse_document(&mut cache, &sources, uri, source, version, &cancelled)
                 {
                     docs.insert(uri.clone(), doc);
+                }
+            }
+            if cancelled() {
+                return Err(snapshot_changed());
+            }
+            // Watched-file delivery can lag a request. Validate closed inputs
+            // against bytes, not timestamps, before returning locations.
+            for (uri, source) in &sources {
+                if !open.contains_key(uri)
+                    && uri.to_file_path().ok()
+                        .and_then(|path| std::fs::read_to_string(path).ok())
+                        .as_deref() != Some(source.as_ref())
+                {
+                    return Err(snapshot_changed());
                 }
             }
             Ok(Snapshot { docs, open })
         })
         .await
-        .map_err(|_| Error::internal_error())?
+        .map_err(|_| Error::internal_error())??;
+        let _inputs = self.inputs.lock().await;
+        if self.snapshot_epoch.load(std::sync::atomic::Ordering::Relaxed) != epoch {
+            return Err(snapshot_changed());
+        }
+        Ok(snapshot)
     }
 
     pub(super) async fn refactor_edit(
@@ -581,4 +636,22 @@ impl FloeLsp {
                 .collect(),
         );
     }
+}
+
+#[cfg(test)]
+mod cancellation_tests {
+    use super::*;
+
+    #[test]
+    fn cancelled_discovery_does_not_read_source_files() {
+        let directory = tempfile::tempdir().unwrap();
+        // Invalid UTF-8 would fail a source read with InvalidData. A cancelled
+        // scan must stop before touching that file.
+        std::fs::write(directory.path().join("unread.fl"), [0xff]).unwrap();
+        let mut sources = HashMap::new();
+        let error = collect_sources(directory.path(), &mut sources, &|| true).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::Other);
+        assert!(sources.is_empty());
+    }
+
 }

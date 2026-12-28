@@ -294,6 +294,13 @@ impl LanguageServer for FloeLsp {
             snapshot = self.reference_snapshot().await?;
             &snapshot.docs
         };
+        // Discovery may await a worker while the initiating buffer changes.
+        // Never apply a span resolved from the earlier published document.
+        let Some(doc) = docs.get(&uri) else { return Ok(None) };
+        let offset = position_to_offset(&doc.content, position);
+        let word = word_at_offset(&doc.content, offset);
+        let Some(def_span) = resolve_def_span(doc, offset, word) else { return Ok(None) };
+        let method = super::rename::resolve_method(doc, offset, word).cloned();
         let mut locations = Vec::new();
         for_each_symbol_site(
             docs,
