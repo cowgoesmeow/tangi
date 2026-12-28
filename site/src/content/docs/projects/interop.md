@@ -27,6 +27,38 @@ Install a dependency in the consuming package so Floe can read its TypeScript de
 
 An explicit `import trusted { useState } from "react"` calls the hook directly. Exceptions then escape. Reserve this for APIs where the caller accepts that contract. A local TypeScript adapter can catch an exception and return a typed error instead.
 
+## What crosses directly?
+
+Start with the declaration your dependency ships. **Direct** means you can call or forward that shape in Floe. An **adapter** is a small TypeScript function that performs the operation Floe can't express. Keep the original SDK types there instead of maintaining a second declaration.
+
+| What you need                                                                    | Support                         | How to use it                                                                                                                                                                                                 |
+| -------------------------------------------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Generic defaults, constraints and overloads                                      | Direct                          | Pass concrete arguments. Callback results flow through pipes and promises. Omit a trailing optional argument or supply `Some(value)` when its parameter is an `Option`. Rest arguments are individual values. |
+| Missing fields and updates                                                       | Direct                          | Read an optional field as `Option`. Use `Settable` when clearing a field with `null` differs from leaving it unchanged.                                                                                       |
+| Readonly arrays and fixed tuples                                                 | Direct for reads                | Let the return type infer. A mutable annotation doesn't copy a value and may pass Floe but fail strict TypeScript. For a mutable array, return `Array.from(values)` in a TS adapter.                          |
+| `{ [key: string]: number }`, including `readonly`                                | Direct for reads                | `Record.get(scores, key)` returns an `Option<number>`. A missing key is absent; a stored zero is present.                                                                                                     |
+| Numeric or mixed field/index signatures                                          | Unsupported as a plain `Record` | Expose a typed lookup in TypeScript. Check own keys if inherited keys must count as missing.                                                                                                                  |
+| Concrete literal arms, `Pick`, `Partial` and mapped records                      | Direct for known fields         | Forward the typed record. For native Floe unions, use `match` to narrow each branch.                                                                                                                          |
+| Narrowing a foreign union with `if row.kind == "ready"`                          | Adapter                         | Floe doesn't implement TypeScript's flow analysis for arbitrary discriminants. Narrow in TypeScript as below.                                                                                                 |
+| Recursive records, re-exported aliases, record intersections and generic results | Direct                          | Package the declaration and its dependencies. Satisfy **both** sides of an intersection.                                                                                                                      |
+| Branded IDs and grouped types like `(A \| B) & Flags`                            | Adapter for construction        | Use an SDK validator or factory. Forward its result rather than passing a plain string or rebuilding the union from a literal. Parenthesized TS type expressions aren't Floe syntax.                          |
+| Schema methods and callbacks                                                     | Direct for checked signatures   | Zod `parse`, `safeParse` and `transform` and TanStack Query `select` infer the tested payloads. React's event context belongs to the element; keep JSX tooling in your framework.                             |
+| Query builders and HTTP lifecycles                                               | Adapter                         | Keep Kysely or Drizzle query construction and Hono handler setup in TypeScript. Pass typed inputs and return the selected data, not the builder.                                                              |
+
+For example, if the SDK exports `Row` as `{ kind: "ready"; value: string } | { kind: "failed"; error: number }`, TypeScript can check both branches in one place:
+
+```ts
+import type { Row } from "./sdk";
+
+export function label(row: Row): string {
+  return row.kind === "ready" ? row.value : `error:${row.error}`;
+}
+```
+
+Import `label` in Floe and pass it the SDK result. No cast or copy of `Row` is needed. This adapter assumes a typed SDK value; validate untrusted JSON first.
+
+Before switching implementations, run the same consumer against the original package, the packed replacement and the restored original. Check declarations with `strict`, `exactOptionalPropertyTypes` and `noUncheckedIndexedAccess`, then execute the built JavaScript. An exact ESM export takes precedence over a wildcard; a `null` exclusion beats a broader wildcard even if the private file was packed. Import generated helpers from `/helpers` separately.
+
 ## Read a TypeScript Map
 
 Keep the lookup table in TypeScript. For example, `src/boundary.ts` can export a standard `Map`:

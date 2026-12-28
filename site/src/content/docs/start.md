@@ -68,6 +68,14 @@ Next: [build a readings CLI](/tutorials/readings/), take the [language tour](/la
 
 ## Upgrade
 
+### Upgrade from 0.33
+
+Save the current compiler pin, lockfile, extension and built application. Install the version above and restart the language server. Run `floe check`, rebuild and check your TypeScript callers against the new declarations. No source migration is required for valid calls.
+
+If a call now reports a missing field on an imported record intersection, supply every required field from both records. For dictionaries use `Record.get` and handle missing keys. See [what crosses directly](/projects/interop/#what-crosses-directly) before replacing an SDK adapter.
+
+To roll back, restore the previous application, lockfile, compiler and editor together. Rebuild with 0.33 and repeat the same downstream checks.
+
 ### Upgrade from 0.32
 
 Keep your current pin, lockfile and working build. Install the current pin above, restart the language server and run `floe check`. A constructor such as `Ready(n)` must belong to the type you match. If you already extracted the number, match it directly or move the match to the original union. Adding `_` does not fix a mismatched constructor.

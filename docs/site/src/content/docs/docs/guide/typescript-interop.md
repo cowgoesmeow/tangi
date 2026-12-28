@@ -263,12 +263,25 @@ const data = fetchData()        // Result<T, Error> — auto-wrapped (untrusted)
 
 ## Bridging TypeScript types
 
-Every Floe type declaration has the shape `type Name = RHS`. For interop with TypeScript libraries, two utility types bridge the structural operators TS uses:
+Use `typealias` to name an existing structural type. Two utilities bridge TypeScript operators:
 
 - `OneOf<A, B, ...>` compiles to `A | B | ...`
 - `Intersect<A, B, ...>` compiles to `A & B & ...`
 
 Plain aliases and TS utility types (`Partial`, `Pick`, `ReturnType`, ...) work directly on the RHS.
+
+An anonymous `{ [key: string]: number }` with no other members supports
+`Record.get(scores, key)`, including when the index is readonly. Handle a
+missing key even for a numeric value. For numeric or mixed indexes, export a typed lookup.
+Read readonly arrays and tuples directly; copy with `Array.from` in TypeScript
+before exposing a mutable array. A mutable annotation is not a conversion.
+
+When a function takes an intersection of records, pass the required fields
+from both. For a grouped `(A | B) & Flags` input, keep the alias and factory
+in TypeScript. Likewise narrow a foreign `kind` discriminator inside a typed
+TypeScript function and pass the result to Floe. Use native `match` for Floe
+variants. Rebuild and check a separate caller against the shipped declarations
+with `strict`, `exactOptionalPropertyTypes` and `noUncheckedIndexedAccess`.
 
 ### String-literal unions
 

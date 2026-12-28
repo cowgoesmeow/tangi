@@ -23,7 +23,7 @@ One primary outcome at a time. Version numbers are planning slots. If a mileston
 | ID | Proposed slot | Outcome | Depends on | Status |
 |---|---|---|---|---|
 | C | 0.33 | [Trust the semantics](#c--trust-the-semantics) | Shipped 0.32 fixtures | Maintained at [42fb5e77](https://github.com/cowgoesmeow/privfloe/blob/42fb5e77/floe-roadmap/TASKS.md#candidate-evidence); reopen on a broken rule |
-| T | 0.34 | [Move a module across the TypeScript boundary](#t--move-a-module-across-the-typescript-boundary) | C: values, effects, failure paths | Active, tasks 296–304 |
+| T | 0.34 | [Move a module across the TypeScript boundary](#t--move-a-module-across-the-typescript-boundary) | C: values, effects, failure paths | [Candidate under review, tasks 296–304](TASKS.md#candidate-evidence) |
 | E | 0.35 | [Simplify application code](#e--simplify-application-code) | T: distinguish inference problems from missing syntax | Planned |
 | S | 0.36 | [Finish the core library](#s--finish-the-core-library) | E: repeated application needs; C: semantics | Planned |
 | P | 0.37 | [Meet build and watch budgets](#p--meet-build-and-watch-budgets) | C: clean-build equivalence; T: real projects | Planned |
