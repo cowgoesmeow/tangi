@@ -422,7 +422,7 @@ fn full_build_reclaims_obsolete_source_outputs_after_renaming() {
     assert!(!root.join("generated/floe-helpers.js.map").exists());
     ok(Command::new("node")
         .current_dir(root)
-        .args(["--input-type=module", "-e", "import {original} from './generated/util.js'; import {unwrapOr} from './generated/floe-helpers.js'; if (unwrapOr(null, original) !== 7) throw Error('reclaimed outputs');"])
+        .args(["--input-type=module", "-e", "import {original} from './generated/util.js'; import {unwrapOr} from './generated/floe-helpers.js'; if (unwrapOr(undefined, original) !== 7) throw Error('reclaimed outputs');"])
         .output()
         .unwrap());
     ok(floe(root, &["build"]));
@@ -455,25 +455,54 @@ if (!isTag(state, 'Ready')) {
   state.user;
 }
 const generated: string = matchResult(load(2), {Ok: n => n.toFixed(), Err: e => e.toUpperCase()});
-function fromExternal(value: unknown): null | undefined | 'present' {
+function fromExternal(value: unknown): undefined | 'present' {
   if (isNone(value)) {
+    const absent: undefined = value;
     // @ts-expect-error absence is reachable even when the input is unknown
     const impossible: never = value;
-    return value;
+    return absent;
   }
   return 'present';
 }
-if (fromExternal(null) !== null || fromExternal(undefined) !== undefined || fromExternal(0) !== 'present') {
+function presentExternal(value: unknown): {} | null | 'absent' {
+  if (isSome(value)) {
+    const present: {} | null = value;
+    // @ts-expect-error a present unknown cannot be undefined
+    const absent: undefined = value;
+    return present;
+  }
+  return 'absent';
+}
+if (fromExternal(null) !== 'present' || fromExternal(undefined) !== undefined || fromExternal(0) !== 'present'
+    || presentExternal(null) !== null || presentExternal(undefined) !== 'absent') {
   throw Error('unknown Option narrowing');
 }
-function optionalText(value: string | null): number {
+function optionalText(value: string | null | undefined): number {
   if (isNone(value)) {
-    const absent: null = value;
-    return 0;
+    const absent: undefined = value;
+    return -1;
   }
-  return value.length;
+  const present: string | null = value;
+  // @ts-expect-error null remains a present payload
+  const text: string = value;
+  return present === null ? 0 : present.length;
 }
-if (optionalText('ok') !== 2 || optionalText(null) !== 0) throw Error('nullable narrowing');
+if (optionalText('ok') !== 2 || optionalText(null) !== 0 || optionalText(undefined) !== -1) throw Error('nullable narrowing');
+const nullablePayload: string | null | undefined = JSON.parse('null');
+const keptNull: string | null | number = unwrapOr(nullablePayload, 3);
+// @ts-expect-error fallback does not remove a present null
+const lostNull: string | number = unwrapOr(nullablePayload, 3);
+const matchedNull: string | null = matchOption(nullablePayload, {
+  Some: value => {
+    const present: string | null = value;
+    // @ts-expect-error Some payload cannot be undefined
+    const absent: undefined = value;
+    return present;
+  },
+  None: () => 'missing',
+});
+const normalizedUnknown: {} | null = toNullable(JSON.parse('null') as unknown);
+if (keptNull !== null || matchedNull !== null || normalizedUnknown !== null) throw Error('null payload lost');
 const nick: string = unwrapOr(nickname(), 'fallback');
 const nullableNick: string | null = toNullable(nickname());
 if (nullableNick !== null) throw Error('generated None must become null');
@@ -528,8 +557,12 @@ if (false) {
 matchTag(state, {Ready: r => r.user});
 // @ts-expect-error named variant has no positional field
 matchTag(state, {Ready: r => r._0, Pair: p => p._0, Empty: () => 0});
-for (const value of [false, 0, '']) if (unwrapOr(value, 'fallback') !== value) throw Error('falsy');
-for (const value of [null, undefined]) if (!isNone(value) || isSome(value) || unwrapOr(value, 3) !== 3) throw Error('absence');
+for (const value of [false, 0, '', NaN, null]) {
+  if (!isSome(value) || isNone(value) || !Object.is(unwrapOr(value, 'fallback'), value)) throw Error('present payload');
+  if (!Object.is(matchOption(value, {Some: present => present, None: () => { throw Error('unselected'); }}), value)) throw Error('Some payload');
+}
+if (!isNone(undefined) || isSome(undefined) || unwrapOr(undefined, 3) !== 3) throw Error('absence');
+if (matchOption(undefined, {Some: () => { throw Error('unselected'); }, None: () => 3}) !== 3) throw Error('None handler');
 if (matchOption(0, {Some: n => n + 1, None: () => { throw Error('unselected'); }}) !== 1) throw Error('option');
 if (matchResult({ok:true,value:2}, {Ok:n=>n, Err:()=>{throw Error('unselected');}}) !== 2) throw Error('result');
 if ('toNullable' in root || 'matchTag' in root || 'assertNever' in root || 'isTag' in root) throw Error('root polluted');
