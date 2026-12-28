@@ -163,6 +163,21 @@ impl LanguageServer for FloeLsp {
 
     async fn shutdown(&self) -> Result<()> {
         self.shutdown.get_or_init(|| ());
+        let mut projects = self.projects.lock().await;
+        let mut inputs = self.inputs.lock().await;
+        self.snapshot_epoch.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        for input in inputs.open.values() {
+            input.cancelled.send_replace(true);
+        }
+        for (_, ready) in inputs.pending.drain() {
+            ready.notify_waiters();
+        }
+        inputs.open.clear();
+        inputs.overlays = Default::default();
+        inputs.dependency_rechecks.clear();
+        self.documents.write().await.clear();
+        self.reverse_deps.write().await.clear();
+        projects.roots.clear();
         Ok(())
     }
 
