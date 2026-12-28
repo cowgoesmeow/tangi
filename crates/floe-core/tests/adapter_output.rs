@@ -75,7 +75,8 @@ export function patch(value: { value?: number | null }): { value?: number | null
   if (Object.hasOwn(value, 'value') && value.value === undefined) throw Error('outbound omission');
   return value;
 }
-export function read(): { value?: number | null } { return { value: undefined } as unknown as { value?: number | null }; }
+export const returned = { value: undefined, get unrelated(): never { throw Error('unused getter'); } };
+export function read(): { value?: number | null } { return returned as unknown as { value?: number | null }; }
 export let reads = 0;
 export function nested(): Array<{ value?: number | null } | null> {
   return [null, {}, { get value() { reads++; return null; } }];
@@ -90,13 +91,15 @@ export fn readValue() { read() }
 export fn nestedRead() { nested() }
 "#, r#"
 import { optional, later, patchValue, readValue, nestedRead } from './forward';
-import { settled, reads } from './sdk';
+import { settled, reads, returned } from './sdk';
 if (optional(undefined, undefined) !== 7 || optional(undefined, 4) !== 9 || optional(null, undefined) !== 8) throw Error('optional arguments');
 if (later(undefined) !== settled || await later(undefined) !== null) throw Error('promise identity or payload');
 if (Object.hasOwn(patchValue({ value: undefined }), 'value') || patchValue({ value: null }).value !== null || patchValue({ value: 0 }).value !== 0) throw Error('optional writes');
 const result = readValue();
+if (result !== returned) throw Error('inbound object identity');
 if (!Object.hasOwn(result, 'value') || result.value !== undefined) throw Error('explicit own undefined');
 const nested = nestedRead();
+if (Number(reads) !== 0) throw Error('eager nested getter');
 if (nested[0] !== null || Object.hasOwn(nested[1]!, 'value') || nested[2]?.value !== null || reads !== 1) throw Error('nested nullable conversion');
 "#);
     assert!(!code.contains(".then($value => $value)"), "{code}");

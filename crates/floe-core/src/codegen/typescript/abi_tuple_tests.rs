@@ -15,13 +15,10 @@ fn fixed_tuple_optional_fields_are_exact_and_evaluated_once() {
     ]);
     let source = format!(
         "function outbound(value: {}) {{ return {}; }}\n\
-         function inbound(value: {}) {{ return {}; }}\n\
          function expression() {{ return {}; }}\n{}",
         ty(&shape, true),
-        convert(&shape, "value", true),
-        ty(&shape, false),
-        convert(&shape, "value", false),
-        convert(&shape, "produce()", true),
+        convert(&shape, "value", None),
+        convert(&shape, "produce()", None),
         r#"
 let calls = 0;
 let positions = [0, 0];
@@ -50,16 +47,6 @@ if (Object.keys(empty[0]).length || Object.keys(empty[1]).length) throw Error('a
 fields = [0, 0, 0, 0];
 const expr = expression();
 if (calls !== 2 || fields.some(n => n !== 1) || expr[0].count !== 0 || expr[1].enabled !== false) throw Error('repeated expression');
-positions = [0, 0];
-fields = [0, 0, 0, 0];
-const inboundTuple: Parameters<typeof inbound>[0] = [undefined as never, undefined as never];
-Object.defineProperty(inboundTuple, '0', { get() { positions[0]++; return { get label() { fields[0]++; return undefined; }, get count() { fields[1]++; return 0; } }; } });
-Object.defineProperty(inboundTuple, '1', { get() { positions[1]++; return { get enabled() { fields[2]++; return false; }, get note() { fields[3]++; return ''; } }; } });
-const received: [{ label?: string | null | undefined; count?: number | null | undefined }, { enabled?: boolean | null | undefined; note?: string | null | undefined }] = inbound(inboundTuple);
-if (positions.some(n => n !== 1) || fields.some(n => n !== 1) || received[0].count !== 0 || received[1].enabled !== false) throw Error('inbound effects');
-if (!Object.hasOwn(received[0], 'label') || received[0].label !== undefined) throw Error('explicit undefined read lost its key');
-const omitted = inbound([{}, {}]);
-if (Object.hasOwn(omitted[0], 'label') || Object.hasOwn(omitted[1], 'note')) throw Error('omitted read acquired a key');
 "#,
     );
     let dir = tempfile::tempdir().unwrap();

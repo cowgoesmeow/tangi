@@ -22,27 +22,23 @@ fn required_nullable_and_nested_accessors_are_read_once() {
         },
     ]);
     let source = format!(
-        "function inbound(value: {}) {{ return {}; }}\nfunction outbound(value: {}) {{ return {}; }}\nfunction expression() {{ return {}; }}\n{}",
-        ty(&shape, false),
-        convert(&shape, "value", false),
+        "function outbound(value: {}) {{ return {}; }}\nfunction expression() {{ return {}; }}\n{}",
         ty(&shape, true),
-        convert(&shape, "value", true),
-        convert(&shape, "produce()", false),
+        convert(&shape, "value", None),
+        convert(&shape, "produce()", None),
         r#"
-for (const outboundDirection of [false, true]) {
+{
   let nested = 0, nullable = 0, labels = 0;
   const value = {
     get nested() { if (++nested !== 1) throw Error('nested repeated'); return { get label() { labels++; return 'kept'; } }; },
     get nullable() { if (++nullable !== 1) throw Error('nullable repeated'); return { get label() { labels++; return 'kept'; } }; },
   };
-  const result = outboundDirection ? outbound(value) : inbound(value);
+  const result = outbound(value);
   if (result !== value || Number(nested) !== 0 || Number(nullable) !== 0 || Number(labels) !== 0) throw Error('identity conversion read getters');
   if (result.nested.label !== 'kept' || result.nullable?.label !== 'kept' || nested !== 1 || nullable !== 1 || labels !== 2) throw Error('payload');
 }
-const received: { nested: { label: string | null }; nullable: { label: string | null } | null } = inbound({ nested: { label: null }, nullable: null });
-if (received.nested.label !== null || received.nullable !== null) throw Error('inbound null');
 let calls = 0, nullReads = 0;
-function produce(): Parameters<typeof inbound>[0] {
+function produce(): Parameters<typeof outbound>[0] {
   calls++;
   return { nested: { get label() { if (++nullReads !== 1) throw Error('null read repeated'); return null; } }, nullable: null };
 }

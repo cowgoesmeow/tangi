@@ -39,27 +39,6 @@ fn parameter_tuple(params: &[crate::interop::FunctionParam], floe: bool, arity: 
     )
 }
 
-fn abi_return(return_type: &TsType) -> String {
-    use super::abi::convert;
-    if let TsType::Generic { name, args } = return_type
-        && name == "Promise"
-        && args.len() == 1
-    {
-        let value = convert(&args[0], "$value", false);
-        return if value == "$value" {
-            "return fn(...wire);".into()
-        } else {
-            format!("return fn(...wire).then($value => {value});")
-        };
-    }
-    let result = convert(return_type, "result", false);
-    if result == "result" {
-        "return fn(...wire);".into()
-    } else {
-        format!("const result = fn(...wire); return {result};")
-    }
-}
-
 impl TypeScriptGenerator<'_> {
     pub(super) fn emit_inference_input(&mut self, expr: &TypedExpr) -> Document {
         use super::generator::CaptureContext;
@@ -97,7 +76,7 @@ impl TypeScriptGenerator<'_> {
         arity: usize,
         source_type: &impl Fn(usize) -> Option<&'input crate::checker::Type>,
     ) -> Option<Document> {
-        use super::abi::{convert_with_source, ty};
+        use super::abi::{convert, ty};
         let signature = match &callee.kind {
             ExprKind::Member { object, field } => {
                 let TsType::Object(fields) = self.ctx.resolution.foreign_types.get(&object.id)?
@@ -121,9 +100,7 @@ impl TypeScriptGenerator<'_> {
         let params = &params[..arity.min(params.len())];
         let changed = params
             .iter()
-            .any(|p| (p.optional && !matches!(p.ty, TsType::Rest(_))) || needs_conversion(&p.ty))
-            || needs_conversion(return_type)
-            || matches!(return_type.as_ref(), TsType::Generic { name, args } if name == "Promise" && args.first().is_some_and(needs_conversion));
+            .any(|p| (p.optional && !matches!(p.ty, TsType::Rest(_))) || needs_conversion(&p.ty));
         if !changed {
             return None;
         }
@@ -136,21 +113,21 @@ impl TypeScriptGenerator<'_> {
                 if let TsType::Rest(element) = &p.ty {
                     // Each supplied argument has its own Option/Settable contract.
                     return (i..arity).map(|slot| {
-                        convert_with_source(element, &format!("args[{slot}]"), true, source(slot))
+                        convert(element, &format!("args[{slot}]"), source(slot))
                     }).collect::<Vec<_>>().join(", ");
 
                 }
                 let source = source(i);
                 let value = format!("args[{i}]");
                 if p.optional {
-                    let converted = convert_with_source(&p.ty, &value, true, source);
+                    let converted = convert(&p.ty, &value, source);
                     if converted == value {
                         value
                     } else {
                         format!("({value} === undefined ? undefined : {converted})")
                     }
                 } else {
-                    convert_with_source(&p.ty, &value, true, source)
+                    convert(&p.ty, &value, source)
                 }
             })
             .collect::<Vec<_>>()
@@ -159,7 +136,6 @@ impl TypeScriptGenerator<'_> {
             .iter()
             .rposition(|p| !p.optional && !matches!(p.ty, TsType::Rest(_)))
             .map_or(0, |i| i + 1);
-        let body = abi_return(return_type);
         let trim = if !params.iter().any(|p| p.optional)
             || params.iter().any(|p| matches!(p.ty, TsType::Rest(_))) {
             String::new()
@@ -170,7 +146,7 @@ impl TypeScriptGenerator<'_> {
         };
         let wire_type = tuple(false);
         let prefix = format!(
-            "((fn: (...args: {wire_type}) => {}) => (...args: {}) => {{ const wire: {wire_type} = [{wire}]; {trim} {body} }})(",
+            "((fn: (...args: {wire_type}) => {}) => (...args: {}) => {{ const wire: {wire_type} = [{wire}]; {trim} return fn(...wire); }})(",
             ty(return_type, false),
             tuple(true),
         );
