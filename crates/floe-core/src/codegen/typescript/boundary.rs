@@ -4,15 +4,29 @@ use crate::pretty::{self, Document};
 
 use super::generator::TypeScriptGenerator;
 
-fn parameter_tuple(params: &[crate::interop::FunctionParam], floe: bool) -> String {
+fn parameter_tuple(params: &[crate::interop::FunctionParam], floe: bool, arity: usize) -> String {
     use super::abi::parameter_ty;
 
+    // The local adapter consumes exactly the supplied slots. A variadic
+    // array would make every indexed read possibly undefined under strict TS.
+    // Keep the foreign function variadic, including its optional prefix.
+    let fixed_rest = floe
+        && params
+            .last()
+            .is_some_and(|p| matches!(p.ty, TsType::Rest(_)));
     format!(
         "[{}]",
         params
             .iter()
-            .map(|p| if matches!(p.ty, TsType::Rest(_)) {
-                format!("...{}", parameter_ty(&p.ty, floe))
+            .map(|p| if let TsType::Rest(element) = &p.ty {
+                if fixed_rest {
+                    let item = parameter_ty(element, floe);
+                    vec![item.as_str(); arity + 1 - params.len()].join(", ")
+                } else {
+                    format!("...{}", parameter_ty(&p.ty, floe))
+                }
+            } else if fixed_rest && p.optional {
+                format!("({}) | undefined", parameter_ty(&p.ty, floe))
             } else {
                 format!(
                     "({}){}",
@@ -105,7 +119,7 @@ impl TypeScriptGenerator<'_> {
         if !changed {
             return None;
         }
-        let tuple = |floe| parameter_tuple(params, floe);
+        let tuple = |floe| parameter_tuple(params, floe, arity);
         let wire = params
             .iter()
             .enumerate()

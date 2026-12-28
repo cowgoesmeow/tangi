@@ -408,9 +408,12 @@ impl<'a> Plan<'a> {
                     "{},",
                     super::probe_gen::parameter_to_ts(
                         param,
-                        f.params[index..].iter().all(|param| param.default.is_some()),
+                        f.params[index..]
+                            .iter()
+                            .all(|param| param.default.is_some()),
                     )
-                ).ok()?;
+                )
+                .ok()?;
             }
             let result = type_expr_to_ts(ret);
             if f.async_fn && !result.starts_with("Promise<") {
@@ -1043,9 +1046,9 @@ impl<'a> Plan<'a> {
                     continue;
                 }
                 if let Ok((params, _)) = &signature
-                    && params
-                        .get(index)
-                        .is_some_and(|p| matches!(p.ty, TsType::Named(_)))
+                    && params.get(index).is_some_and(|p| {
+                        matches!(p.ty, TsType::Named(_) | TsType::NamedIntersection { .. })
+                    })
                 {
                     continue;
                 }
@@ -1269,7 +1272,10 @@ impl<'a> Plan<'a> {
         let Some(members) = self.reads.by_source.get(&id) else {
             return Ok(());
         };
-        let opaque = matches!(projected, TsType::Named(_));
+        let opaque = matches!(
+            projected,
+            TsType::Named(_) | TsType::NamedIntersection { .. }
+        );
         for member in members {
             let ExprKind::Member { object, field } = &member.kind else {
                 unreachable!()

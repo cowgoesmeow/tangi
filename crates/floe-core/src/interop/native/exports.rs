@@ -346,6 +346,10 @@ impl<'a> View<'a> {
                 };
             }
         }
+        self.structural_object(t, name, depth)
+    }
+
+    fn structural_object(&mut self, t: P<Type>, name: Option<&str>, depth: usize) -> TsType {
         if let Some(&sig) = self
             .checker
             .get_signatures_of_type_exported(t, SignatureKind::Call)
@@ -375,6 +379,42 @@ impl<'a> View<'a> {
             return TsType::Function {
                 params,
                 return_type: Box::new(self.project(ret, depth + 1)),
+            };
+        }
+        // Record operations only read. Project both mutable and readonly
+        // string indexes so a mutable dictionary can flow to a readonly reader.
+        let indexes = self.checker.get_index_infos_of_type_exported(t);
+        if indexes.len() == 1
+            && indexes[0].key_type().flags() == F::String
+            && self.checker.get_properties_of_type_exported(t).is_empty()
+            && self
+                .checker
+                .get_signatures_of_type_exported(t, SignatureKind::Construct)
+                .is_empty()
+        {
+            return TsType::Generic {
+                name: "Record".into(),
+                args: vec![
+                    TsType::Primitive("string".into()),
+                    self.project(indexes[0].value_type(), depth + 1),
+                ],
+            };
+        }
+        // A closed intersection needs structural checking even if its alias
+        // is private. Keep its nominal ABI: re-creating the object to convert
+        // optional fields would change SDK identity and expose private names.
+        if depth > 0
+            && let Some(n) = name
+            && indexes.is_empty()
+            && t.flags().intersects(F::Intersection)
+            && t.types()
+                .iter()
+                .all(|part| part.flags().intersects(F::Object))
+            && let TsType::Object(fields) = self.object_fields(t, name, depth)
+        {
+            return TsType::NamedIntersection {
+                name: n.into(),
+                fields,
             };
         }
         if depth > 0
@@ -470,7 +510,7 @@ fn map_argument_preserves_representation(ty: &TsType) -> bool {
         TsType::Primitive(name) => {
             matches!(name.as_str(), "string" | "number" | "boolean" | "void")
         }
-        TsType::Named(_) | TsType::StringLiteral(_) => true,
+        TsType::Named(_) | TsType::NamedIntersection { .. } | TsType::StringLiteral(_) => true,
     }
 }
 

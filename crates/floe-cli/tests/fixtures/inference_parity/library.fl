@@ -1,4 +1,14 @@
-import trusted { identity, transform, apply, describe } from "@qualification/sdk"
+import trusted {
+    identity,
+    transform,
+    apply,
+    describe,
+    constrained,
+    defaulted,
+    optional,
+    rest,
+    promised,
+} from "@qualification/sdk"
 
 export fn echo<T>(value: T) {
     identity(value)
@@ -26,4 +36,45 @@ export fn nested(value: string) {
 
 export fn piped(values: Array<string>) {
     values |> transform((word) => word.length) |> transform((n) => describe(n))
+}
+
+type Named = {
+    name: string,
+    count: number,
+}
+
+export fn named(value: Named) {
+    constrained(value)
+}
+
+export fn defaultValue() {
+    defaulted()
+}
+
+export fn explicitDefault(value: number) {
+    defaulted(Some(value))
+}
+
+export fn omittedSuffix(value: string) {
+    optional(value)
+}
+
+export fn suppliedSuffix(value: string, suffix: string) {
+    optional(value, Some(suffix))
+}
+
+export fn restEmpty(value: string) {
+    rest(value)
+}
+
+export fn restValues(value: string, first: number, second: number) {
+    rest(value, first, second)
+}
+
+export fn promisedSize(value: Promise<string>) {
+    promised(value, (word) => word.length)
+}
+
+export fn pipedPromise(value: Promise<string>) {
+    value |> promised((word) => describe(word)) |> promised((n) => describe(n))
 }
