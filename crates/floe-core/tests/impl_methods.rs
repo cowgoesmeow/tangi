@@ -461,6 +461,33 @@ if (run() !== 42 || Cell.get(Cell.map(Cell.CellValue(21), n => n * 2)) !== 42) {
 }
 
 #[test]
+fn importing_an_opaque_enum_does_not_expose_its_factory() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("secret.fl"),
+        "export opaque enum Secret<T> { SecretValue(T), NoSecret }",
+    )
+    .unwrap();
+    let output = PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(
+            &dir.path().join("main.fl"),
+            r#"import { Secret } from "./secret"
+const make = Secret.SecretValue
+const forged = make("forged")"#
+                .into(),
+        );
+    assert!(
+        output
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("cannot construct opaque type")),
+        "{:?}",
+        output.diagnostics
+    );
+}
+
+#[test]
 fn qualified_constructor_references_preserve_payloads_and_polymorphism() {
     let dir = tempfile::tempdir().unwrap();
     let source = r#"

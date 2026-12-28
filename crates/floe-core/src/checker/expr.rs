@@ -3574,6 +3574,9 @@ impl Checker {
                 && let Some((fields, _)) = self.generic_variant_signature(owner, variant, &params)
                 && !fields.is_empty()
             {
+                if self.reject_opaque_variant(owner, span) {
+                    return Type::Error;
+                }
                 let substitutions: HashMap<_, _> = params
                     .iter()
                     .map(|name| {
@@ -4266,6 +4269,21 @@ impl Checker {
         actual
     }
 
+    fn reject_opaque_variant(&mut self, owner: &str, span: Span) -> bool {
+        if !self.local_type_names.contains(owner)
+            && self.env.lookup_type(owner).is_some_and(|info| info.opaque)
+        {
+            self.emit_error(
+                format!("cannot construct opaque type `{owner}` outside its defining module"),
+                span,
+                ErrorCode::OpaqueConstruction,
+                "opaque representation is private",
+            );
+            return true;
+        }
+        false
+    }
+
     fn check_generic_variant(
         &mut self,
         name: &str,
@@ -4277,15 +4295,7 @@ impl Checker {
         let Type::Union { name: owner, .. } = union else {
             unreachable!("variant belongs to a union");
         };
-        if !self.local_type_names.contains(owner)
-            && self.env.lookup_type(owner).is_some_and(|info| info.opaque)
-        {
-            self.emit_error(
-                format!("cannot construct opaque type `{owner}` outside its defining module"),
-                span,
-                ErrorCode::OpaqueConstruction,
-                "opaque representation is private",
-            );
+        if self.reject_opaque_variant(owner, span) {
             return Type::Error;
         }
         let Some((fields, labels)) = self.generic_variant_signature(owner, name, params) else {

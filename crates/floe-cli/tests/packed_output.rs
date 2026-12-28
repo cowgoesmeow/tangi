@@ -51,6 +51,12 @@ export struct Box<T> { value: T }
 export impl Box<T> {
     fn new(value: T): Box<T> { Box { value } }
     fn map<U>(self, f: (T) -> U): Box<U> { Box { value: f(self.value) } }
+    async fn get(self): T { self.value }
+}
+export enum Cell<T> { CellValue(T) }
+export fn makeCell() {
+    const make = Cell.CellValue
+    make
 }
 "#,
     )
@@ -72,6 +78,11 @@ export impl Box<T> {
         root.path().join("consumer.ts"),
         r#"
 import { Box } from './generated/index.js';
+import { makeCell, type Cell } from './generated/index.js';
+const adopted: Promise<number> = Box.get(Box.new(Promise.resolve(42)));
+const make = makeCell();
+const numeric: Cell<number> = make(42);
+const text: Cell<string> = make('text');
 const value: Box<number> = Box.map(Box.new('Ada'), name => name.length);
 if (value.value !== 3) throw Error('generated TypeScript method ABI');
 if (false) {

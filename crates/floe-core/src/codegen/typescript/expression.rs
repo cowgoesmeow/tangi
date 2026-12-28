@@ -417,6 +417,17 @@ impl<'a> TypeScriptGenerator<'a> {
         id: crate::parser::ast::ExprId,
     ) -> Document {
         let ctx = self.ctx;
+        if args.is_empty()
+            && spread.is_none()
+            && let Some((owner, name)) = type_name.split_once('.')
+            && let Some(crate::parser::ast::TypeDef::Union(variants)) = ctx.type_defs.get(owner)
+            && let Some(variant) = variants
+                .iter()
+                .find(|v| v.name == name && !v.fields.is_empty())
+        {
+            let params = ctx.decl_params.get(owner).map_or(&[][..], Vec::as_slice);
+            return self.emit_variant_factory(owner, params, variant);
+        }
         if let Some(constructor) = ctx.resolution.constructors.get(&id) {
             use crate::hir::Constructor;
             match constructor {

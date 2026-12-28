@@ -914,9 +914,14 @@ impl<'a> TypeScriptGenerator<'a> {
             let needs_promise_wrap = func.async_fn
                 && !matches!(&ret.kind, TypeExprKind::Named { name, type_args, .. } if name == "Promise" && !type_args.is_empty());
             if needs_promise_wrap {
-                docs.push(pretty::str("Promise<"));
+                let generic = matches!(&ret.kind, TypeExprKind::Named { name, .. } if params.contains(&name.as_str()));
+                docs.push(pretty::str(if generic {
+                    "Promise<Awaited<"
+                } else {
+                    "Promise<"
+                }));
                 docs.push(self.emit_type_expr(ret));
-                docs.push(pretty::str(">"));
+                docs.push(pretty::str(if generic { ">>" } else { ">" }));
             } else {
                 docs.push(self.emit_type_expr(ret));
             }
@@ -1017,6 +1022,52 @@ impl<'a> TypeScriptGenerator<'a> {
 
     // ── Type Declarations ────────────────────────────────────────
 
+    pub(super) fn emit_variant_factory(
+        &mut self,
+        owner: &str,
+        params: &[String],
+        variant: &TypedVariant,
+    ) -> Document {
+        let mut docs = Vec::new();
+        if !params.is_empty() {
+            // TypeScript printers can strip a trailing comma, making <T> ambiguous in TSX.
+            let trailing = if params.len() == 1 {
+                " extends unknown"
+            } else {
+                ""
+            };
+            docs.push(pretty::str(format!("<{}{trailing}>", params.join(", "))));
+        }
+        docs.push(pretty::str("("));
+        for (index, field) in variant.fields.iter().enumerate() {
+            if index > 0 {
+                docs.push(pretty::str(", "));
+            }
+            docs.push(pretty::str(format!("arg{index}: ")));
+            docs.push(self.emit_type_expr(&field.type_ann));
+        }
+        docs.push(pretty::str(format!("): {}", owner)));
+        if !params.is_empty() {
+            docs.push(pretty::str(format!("<{}>", params.join(", "))));
+        }
+        docs.push(pretty::str(format!(
+            " => ({{ {TAG_FIELD}: \"{}\"",
+            variant.name
+        )));
+        for (index, field) in variant.fields.iter().enumerate() {
+            let name = field
+                .name
+                .clone()
+                .unwrap_or_else(|| type_layout::positional_field_name(index, variant.fields.len()));
+            docs.push(pretty::str(format!(
+                ", {}: arg{index}",
+                super::expression::property_key(&name)
+            )));
+        }
+        docs.push(pretty::str(" })"));
+        pretty::concat(docs)
+    }
+
     fn emit_type_decl(&mut self, decl: &TypedTypeDecl) -> Document {
         let mut docs = Vec::new();
         if decl.exported {
@@ -1072,39 +1123,8 @@ impl<'a> TypeScriptGenerator<'a> {
                     )));
                     continue;
                 }
-                if !decl.type_params.is_empty() {
-                    let trailing = if decl.type_params.len() == 1 { "," } else { "" };
-                    docs.push(pretty::str(format!(
-                        "<{}{trailing}>",
-                        decl.type_params.join(", ")
-                    )));
-                }
-                docs.push(pretty::str("("));
-                for (index, field) in variant.fields.iter().enumerate() {
-                    if index > 0 {
-                        docs.push(pretty::str(", "));
-                    }
-                    docs.push(pretty::str(format!("arg{index}: ")));
-                    docs.push(self.emit_type_expr(&field.type_ann));
-                }
-                docs.push(pretty::str(format!("): {}", decl.name)));
-                if !decl.type_params.is_empty() {
-                    docs.push(pretty::str(format!("<{}>", decl.type_params.join(", "))));
-                }
-                docs.push(pretty::str(format!(
-                    " => ({{ {TAG_FIELD}: \"{}\"",
-                    variant.name
-                )));
-                for (index, field) in variant.fields.iter().enumerate() {
-                    let name = field.name.clone().unwrap_or_else(|| {
-                        type_layout::positional_field_name(index, variant.fields.len())
-                    });
-                    docs.push(pretty::str(format!(
-                        ", {}: arg{index}",
-                        super::expression::property_key(&name)
-                    )));
-                }
-                docs.push(pretty::str(" }),"));
+                docs.push(self.emit_variant_factory(&decl.name, &decl.type_params, variant));
+                docs.push(pretty::str(","));
             }
             if let Some(methods) = ctx.public_methods.get(&decl.name) {
                 for (method, implementation) in methods {
