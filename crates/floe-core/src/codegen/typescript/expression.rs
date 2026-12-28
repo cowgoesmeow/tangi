@@ -1347,7 +1347,7 @@ let skips = self.collect_recovery_scopes(reads);
             return None;
         }
         if let ExprKind::Unwrap(inner) = &expr.kind
-            && !crate::lowering::returns::has_unwrap(inner)
+            && !crate::lowering::returns::needs_plan(inner)
         {
             return Some(self.emit_expr(inner));
         }

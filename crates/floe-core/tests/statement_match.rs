@@ -4,6 +4,8 @@ use std::{collections::HashMap, process::Command};
 #[test]
 fn tail_matches_preserve_subject_guard_order_scope_and_identity() {
     let source = r#"
+const globalThis = 1
+export fn moduleNames(flag: boolean) { match flag { true -> globalThis, false -> 2 } }
 export fn literal(next: () -> number) { match next() { 1 -> 10, 2 -> 20, _ -> 30 } }
 export fn guarded(next: () -> number, guard: (number) -> boolean) {
     match next() { n when guard(n) -> n, n when guard(n + 1) -> n + 10, _ -> 99 }
@@ -31,7 +33,8 @@ export fn wildcardError(Error: number, x: number) { match x { n when n > 0 -> Er
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("match.ts");
     std::fs::write(&file, format!("{code}\n{}", r#"
-function assert(value: boolean, message: string) { if (!value) throw Error(message); }
+if (moduleNames(true) !== 1 || moduleNames(false) !== 2) throw new TypeError("module names");
+function assert(value: boolean, message: string) { if (!value) throw TypeError(message); }
 let calls = 0;
 assert(literal(() => { calls++; return 2; }) === 20 && calls === 1, 'subject once');
 const seen: number[] = [];
@@ -47,8 +50,8 @@ assert(fields({ get first() { reads.push('first'); return 3; }, get second() { r
 assert(reads.join(',') === 'first,first', 'short circuit and retry');
 const result = { value: 42 };
 assert(identity(() => result) === result, 'return identity');
-const sentinel = Error('sentinel');
-try { identity(() => { throw sentinel; }); throw Error('missing throw'); }
+const sentinel = TypeError('sentinel');
+try { identity(() => { throw sentinel; }); throw TypeError('missing throw'); }
 catch (error) { assert(error === sentinel, 'throw identity'); }
 "#)).unwrap();
     let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules/typescript/bin/tsc");

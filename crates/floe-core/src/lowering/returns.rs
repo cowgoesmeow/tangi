@@ -8,7 +8,7 @@ use crate::parser::ast::{
 #[derive(Debug)]
 pub struct Returns {
     resolution: std::sync::Arc<crate::hir::Resolution>,
-    reserved_names: std::collections::HashSet<String>,
+    pub(crate) reserved_names: std::collections::HashSet<String>,
     next: std::cell::Cell<usize>,
 }
 
