@@ -1865,7 +1865,7 @@ if (first !== 4 || second !== 5) throw Error('callback result');
 #[test]
 fn generic_state_returns_preserve_local_named_record_payloads() {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("sdk.ts"), "export declare function useState<S>(initial: S | (() => S)): [S, (next: S | ((previous: S) => S)) => void];").unwrap();
+    fs::write(dir.path().join("sdk.ts"), "export declare function useState<S>(initial: S | (() => S)): [S, (next: S | ((previous: S) => S)) => void];\ntype Todo = { value: number }; export declare function foreignTodo(): Array<Todo>;").unwrap();
     fs::write(dir.path().join("types.fl"), "export type Todo = { id: string, text: string, done: boolean }").unwrap();
     fs::write(dir.path().join("types.ts"), "export type Todo = { id: string; text: string; done: boolean };").unwrap();
     for declaration in [
@@ -1880,14 +1880,30 @@ export fn snapshot(): Array<Todo> {{
     todos
 }}
 "#);
+    let invalid = source.replace(
+        "export fn snapshot(): Array<Todo>",
+        "type Other = { value: number }\nexport fn snapshot(): Array<Other>",
+    );
     let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
         .in_revision()
         .compile_file(&dir.path().join("main.fl"), source);
     assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+    let invalid = floe_core::build::PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&dir.path().join("invalid.fl"), invalid);
+    assert!(invalid.diagnostics.iter().any(|d| d.code.as_deref() == Some("E001")), "{:?}", invalid.diagnostics);
+    let foreign = format!("import trusted {{ foreignTodo }} from \"./sdk\"\n{declaration}\nexport fn foreign(): Array<Todo> {{ foreignTodo() }}");
+    let foreign = floe_core::build::PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&dir.path().join("foreign.fl"), foreign);
+    assert!(foreign.diagnostics.iter().any(|d| d.code.as_deref() == Some("E001")), "{:?}", foreign.diagnostics);
     fs::write(dir.path().join("main.ts"), compiled.code).unwrap();
     fs::write(dir.path().join("consumer.ts"), r#"
 import { snapshot } from './main';
 const todos: Array<{ id: string; text: string; done: boolean }> = snapshot();
+// @ts-expect-error a preserved Todo payload cannot become an unrelated record
+const unrelated: Array<{ value: number }> = snapshot();
+void unrelated;
 void todos;
 "#).unwrap();
     check_strict_result_consumer(dir.path());

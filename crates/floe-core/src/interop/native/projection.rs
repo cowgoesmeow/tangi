@@ -368,10 +368,9 @@ impl<'a> ForeignType<'a> {
     fn materialize(&self, stack: &mut Vec<u64>, remaining: &mut usize, names: &[&str]) -> Result<TsType, String> {
         if !names.is_empty()
             && matches!(self.flags, 1_048_576 | 268_435_456 | 134_217_728)
-            && let Some(TsType::Named(name)) = self.nominal_type()?
-            && names.contains(&name.as_str())
+            && let Some(local) = self.floe_named_type(names)?
         {
-            return Ok(TsType::Named(name));
+            return Ok(local);
         }
         if *remaining == 0 || stack.len() >= 12 || stack.contains(&self.id) {
             return Err("recursive or oversized foreign type; use a typed wrapper".into());
@@ -573,6 +572,39 @@ impl<'a> ForeignType<'a> {
             }
         }
         Ok(false)
+    }
+
+    fn floe_named_type(&self, names: &[&str]) -> Result<Option<TsType>, String> {
+        let snapshot = self.snapshot;
+        let data = snapshot.session.snapshot_data(snapshot.id).map_err(|e| e.to_string())?;
+        let project = tsrs_project::Handle(snapshot.project);
+        let native = data.checker_state.registry.resolve_type(
+            project,
+            u32::try_from(self.id).map_err(|e| e.to_string())?,
+            None,
+        ).map_err(|e| e.to_string())?;
+        if native.alias().is_some_and(|alias| !alias.type_arguments().is_empty()) {
+            return Ok(None);
+        }
+        let Some(symbol) = native.alias().and_then(|alias| alias.symbol()).or_else(|| native.symbol()) else {
+            return Ok(None);
+        };
+        let program = data.get_program(project).map_err(|e| e.to_string())?;
+        let file = program.get_source_file(snapshot.file.to_str().ok_or("non-UTF8 virtual file")?)
+            .ok_or("missing virtual source file")?;
+        let Some(locals) = file.locals() else { return Ok(None) };
+        let mut checker = program.get_type_checker(&Default::default());
+        for &name in names {
+            let Some(local) = locals.lookup(name) else { continue };
+            let local = checker.skip_alias(local);
+            let declared = checker.get_declared_type_of_symbol_exported(local);
+            if local == symbol || declared == native
+                || declared.symbol().is_some_and(|carrier| Some(carrier) == native.symbol())
+            {
+                return Ok(Some(TsType::FloeNamed(name.into())));
+            }
+        }
+        Ok(None)
     }
 
     fn nominal_type(&self) -> Result<Option<TsType>, String> {

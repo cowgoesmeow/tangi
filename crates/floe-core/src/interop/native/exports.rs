@@ -525,7 +525,7 @@ fn map_argument_preserves_representation(ty: &TsType) -> bool {
         TsType::Primitive(name) => {
             matches!(name.as_str(), "string" | "number" | "boolean" | "void")
         }
-        TsType::Named(_) | TsType::NamedIntersection { .. } | TsType::StringLiteral(_) => true,
+        TsType::Named(_) | TsType::FloeNamed(_) | TsType::NamedIntersection { .. } | TsType::StringLiteral(_) => true,
     }
 }
 

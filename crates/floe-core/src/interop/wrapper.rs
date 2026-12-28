@@ -46,6 +46,7 @@ fn wrap_boundary_type_at(ts_type: &TsType, patch: bool) -> Type {
         // `this` falls back to Unknown when unresolved)
         TsType::Any | TsType::Unknown | TsType::This => Type::Unknown,
 
+        TsType::FloeNamed(name) => Type::Named(name.clone()),
         TsType::Named(name) => {
             // Single uppercase letter = generic type variable (T, U, S)
             if name.len() == 1 && name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
@@ -268,7 +269,6 @@ pub fn inject_implicit_object_methods(fields: &mut Vec<(String, Type)>) {
 }
 
 /// Preserve null as a value; only undefined introduces Option.
-
 fn wrap_union_boundary_at(parts: &[TsType], patch: bool) -> Type {
     let has_undefined = parts.contains(&TsType::Undefined);
     let payload: Vec<&TsType> = parts
