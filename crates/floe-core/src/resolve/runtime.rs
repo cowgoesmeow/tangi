@@ -41,6 +41,41 @@ pub(crate) struct Edge {
     pub erased: bool,
 }
 
+pub(crate) fn uses_enum_factory(
+    spec: &crate::parser::ast::ImportSpecifier,
+    resolved: &ResolvedImports,
+    values: &HashSet<String>,
+) -> bool {
+    let binding = spec.alias.as_ref().unwrap_or(&spec.name);
+    let Some(decl) = resolved
+        .type_decls
+        .iter()
+        .find(|decl| decl.name == spec.name)
+    else {
+        return false;
+    };
+    let definition = match &decl.def {
+        crate::parser::ast::TypeDef::Alias(alias)
+            if crate::record_resolution::is_scoped_alias(&decl.def) =>
+        {
+            let Some(name) = alias.base_name() else {
+                return false;
+            };
+            let Some(origin) = resolved.type_decls.iter().find(|ty| ty.name == name) else {
+                return false;
+            };
+            &origin.def
+        }
+        other => other,
+    };
+    let crate::parser::ast::TypeDef::Union(variants) = definition else {
+        return false;
+    };
+    variants
+        .iter()
+        .any(|v| !v.fields.is_empty() && values.contains(&format!("{binding}.{}", v.name)))
+}
+
 /// Shared with TypeScript emission: only an entirely type-only declaration is erased.
 pub(crate) fn import_erased(
     decl: &ImportDecl,
@@ -52,9 +87,11 @@ pub(crate) fn import_erased(
         && !decl.specifiers.is_empty()
         && decl.specifiers.iter().all(|spec| {
             if let Some(resolved) = resolved {
-                !value_names.contains(&crate::desugar::defaults_name(
-                    spec.alias.as_ref().unwrap_or(&spec.name),
-                )) && resolved.type_decls.iter().any(|ty| ty.name == spec.name)
+                !uses_enum_factory(spec, resolved, value_names)
+                    && !value_names.contains(&crate::desugar::defaults_name(
+                        spec.alias.as_ref().unwrap_or(&spec.name),
+                    ))
+                    && resolved.type_decls.iter().any(|ty| ty.name == spec.name)
                     && !resolved.function_decls.iter().any(|f| f.name == spec.name)
                     && !resolved.const_names.contains(&spec.name)
                     && !resolved.trait_decls.iter().any(|ty| ty.name == spec.name)

@@ -3545,16 +3545,22 @@ impl Checker {
         if let Some((owner, variant)) = type_name.split_once('.') {
             self.unused.used_names.insert(owner.to_owned());
             let union = self.resolve_type_to_concrete(&Type::Named(owner.to_owned()));
-            let valid = matches!(&union, Type::Union { variants, .. } if variants.iter().any(|(name, _)| name == variant));
-            if !valid {
-                self.emit_error(
-                    format!("unknown variant `{type_name}`"),
-                    span,
-                    ErrorCode::UndefinedName,
-                    "not a variant of this enum",
-                );
-                return Type::Error;
-            }
+            let owner = match &union {
+                Type::Union { name, variants }
+                    if variants.iter().any(|(tag, _)| tag == variant) =>
+                {
+                    name
+                }
+                _ => {
+                    self.emit_error(
+                        format!("unknown variant `{type_name}`"),
+                        span,
+                        ErrorCode::UndefinedName,
+                        "not a variant of this enum",
+                    );
+                    return Type::Error;
+                }
+            };
             let params = self
                 .env
                 .lookup_type(owner)

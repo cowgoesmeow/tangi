@@ -440,7 +440,9 @@ fn collect_constructors_from_item(item: &TypedItem, names: &mut HashSet<String>)
                 collect_constructors_from_expr(&func.body, names);
             }
         }
-        ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => collect_constructors_from_expr(expr, names),
+        ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => {
+            collect_constructors_from_expr(expr, names)
+        }
         _ => {}
     }
 }
@@ -483,7 +485,10 @@ fn collect_value_names_from_expr<T>(
             spread,
             ..
         } => {
-            names.insert(type_name.clone());
+            // Qualified calls inline their tags. Only references need the producer factory.
+            if args.is_empty() || !type_name.contains('.') {
+                names.insert(type_name.clone());
+            }
             if let Some(s) = spread {
                 collect_value_names_from_expr(s, names);
             }
@@ -643,7 +648,9 @@ fn collect_value_names_from_item<T>(
                 }
             }
         }
-        ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => collect_value_names_from_expr(expr, names),
+        ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => {
+            collect_value_names_from_expr(expr, names)
+        }
         ItemKind::TestBlock(test) => {
             for statement in &test.body {
                 match statement {

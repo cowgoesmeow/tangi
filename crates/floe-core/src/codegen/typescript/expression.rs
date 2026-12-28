@@ -148,7 +148,9 @@ impl<'a> TypeScriptGenerator<'a> {
                 ..
             } => self.emit_construct(type_name, spread.as_deref(), args, expr.id),
 
-            ExprKind::Member { object, field } => self.emit_member(object, field, &expr.ty),
+            ExprKind::Member { object, field } => self
+                .emit_resolved_method(expr.id)
+                .unwrap_or_else(|| self.emit_member(object, field, &expr.ty)),
 
             ExprKind::Index { object, index } => {
                 let mut receiver = object.as_ref();
@@ -420,13 +422,18 @@ impl<'a> TypeScriptGenerator<'a> {
         if args.is_empty()
             && spread.is_none()
             && let Some((owner, name)) = type_name.split_once('.')
-            && let Some(crate::parser::ast::TypeDef::Union(variants)) = ctx.type_defs.get(owner)
-            && let Some(variant) = variants
-                .iter()
-                .find(|v| v.name == name && !v.fields.is_empty())
         {
-            let params = ctx.decl_params.get(owner).map_or(&[][..], Vec::as_slice);
-            return self.emit_variant_factory(owner, params, variant);
+            if ctx.imported_factories.contains(owner) {
+                return pretty::str(type_name);
+            }
+            if let Some(crate::parser::ast::TypeDef::Union(variants)) = ctx.type_defs.get(owner)
+                && let Some(variant) = variants
+                    .iter()
+                    .find(|v| v.name == name && !v.fields.is_empty())
+            {
+                let params = ctx.decl_params.get(owner).map_or(&[][..], Vec::as_slice);
+                return self.emit_variant_factory(owner, params, variant);
+            }
         }
         if let Some(constructor) = ctx.resolution.constructors.get(&id) {
             use crate::hir::Constructor;
@@ -629,6 +636,10 @@ impl<'a> TypeScriptGenerator<'a> {
         if self.ctx.resolution.constructors.contains_key(&id) {
             return self.emit_construct(name, None, &[], id);
         }
+        self.emit_resolved_method(id)
+            .unwrap_or_else(|| pretty::str(name))
+    }
+    fn emit_resolved_method(&self, id: crate::parser::ast::ExprId) -> Option<Document> {
         let ctx = self.ctx;
         if let Some(dispatch) = ctx.resolution.dispatch.get(&id)
             && !dispatch.stdlib
@@ -637,10 +648,10 @@ impl<'a> TypeScriptGenerator<'a> {
                 .for_block_fns
                 .get(&(dispatch.receiver.clone(), dispatch.method.clone()))
         {
-            return pretty::str(entry.emitted_name(&self.import_aliases));
+            return Some(pretty::str(entry.emitted_name(&self.import_aliases)));
         }
 
-        pretty::str(name)
+        None
     }
 
     // ── Member Access ───────────────────────────────────────────

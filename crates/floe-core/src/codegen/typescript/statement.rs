@@ -170,6 +170,10 @@ impl<'a> TypeScriptGenerator<'a> {
                     .iter()
                     .filter(|spec| {
                         resolved.type_decls.iter().any(|t| t.name == spec.name)
+                            && !self
+                                .ctx
+                                .imported_factories
+                                .contains(spec.alias.as_ref().unwrap_or(&spec.name))
                             && !resolved.function_decls.iter().any(|f| f.name == spec.name)
                             && !resolved.const_names.contains(&spec.name)
                     })
@@ -857,14 +861,6 @@ impl<'a> TypeScriptGenerator<'a> {
     ) -> Document {
         let for_type = &block.type_name;
         let mut docs = Vec::new();
-        if block.exports(func) {
-            docs.push(pretty::str("export "));
-        }
-        if func.async_fn {
-            docs.push(pretty::str("async "));
-        }
-        docs.push(pretty::str("function "));
-        docs.push(pretty::str(for_block_fn_name(for_type, &func.name)));
         let owner_params = for_type.base_name().and_then(|owner| {
             matches!(
                 self.ctx.type_defs.get(&owner),
@@ -879,49 +875,68 @@ impl<'a> TypeScriptGenerator<'a> {
             .map(|p| p.name.as_str())
             .chain(owner_params.into_iter().flatten().map(String::as_str))
             .collect::<Vec<_>>();
-        if !params.is_empty() {
-            docs.push(pretty::str(format!("<{}>", params.join(", "))));
-        }
-        docs.push(pretty::str("("));
+        // The signature exposes JavaScript adoption. TypeScript must infer the
+        // implementation body since a bare T is not assignable to Awaited<T>.
+        let adoption = func.async_fn && func.return_type.as_ref().is_some_and(|ret| matches!(&ret.kind, TypeExprKind::Named { name, .. } if params.contains(&name.as_str())));
+        for overload in [true, false] {
+            if overload && !adoption {
+                continue;
+            }
+            if block.exports(func) {
+                docs.push(pretty::str("export "));
+            }
+            if func.async_fn && !overload {
+                docs.push(pretty::str("async "));
+            }
+            docs.push(pretty::str("function "));
+            docs.push(pretty::str(for_block_fn_name(for_type, &func.name)));
+            if !params.is_empty() {
+                docs.push(pretty::str(format!("<{}>", params.join(", "))));
+            }
+            docs.push(pretty::str("("));
 
-        let mut param_docs = Vec::new();
-        for (i, param) in func.params.iter().enumerate() {
-            if i > 0 {
-                param_docs.push(pretty::str(", "));
+            let mut param_docs = Vec::new();
+            for (i, param) in func.params.iter().enumerate() {
+                if i > 0 {
+                    param_docs.push(pretty::str(", "));
+                }
+                param_docs.push(pretty::str(&param.name));
+                if overload && param.default.is_some() {
+                    param_docs.push(pretty::str("?"));
+                }
+                if param.name == "self" {
+                    param_docs.push(pretty::str(": "));
+                    param_docs.push(self.emit_type_expr(for_type));
+                } else if let Some(type_ann) = &param.type_ann {
+                    param_docs.push(pretty::str(": "));
+                    param_docs.push(self.emit_type_expr(type_ann));
+                }
+                if !overload && let Some(default) = &param.default {
+                    param_docs.push(pretty::str(" = "));
+                    param_docs.push(self.emit_parameter_default(default));
+                }
             }
-            param_docs.push(pretty::str(&param.name));
-            if param.name == "self" {
-                param_docs.push(pretty::str(": "));
-                param_docs.push(self.emit_type_expr(for_type));
-            } else if let Some(type_ann) = &param.type_ann {
-                param_docs.push(pretty::str(": "));
-                param_docs.push(self.emit_type_expr(type_ann));
-            }
-            if let Some(default) = &param.default {
-                param_docs.push(pretty::str(" = "));
-                param_docs.push(self.emit_parameter_default(default));
+            docs.push(pretty::concat(param_docs));
+            docs.push(pretty::str(")"));
+            if overload && let Some(ret) = &func.return_type {
+                docs.push(pretty::str(": Promise<Awaited<"));
+                docs.push(self.emit_type_expr(ret));
+                docs.push(pretty::str(">>;\n"));
             }
         }
-        docs.push(pretty::concat(param_docs));
-        docs.push(pretty::str(")"));
 
         let is_unit_return = func.return_type.as_ref().is_some_and(
             |rt| matches!(&rt.kind, TypeExprKind::Named { name, .. } if name == type_layout::TYPE_UNIT),
         );
 
-        if let Some(ret) = &func.return_type {
+        if !adoption && let Some(ret) = &func.return_type {
             docs.push(pretty::str(": "));
             let needs_promise_wrap = func.async_fn
                 && !matches!(&ret.kind, TypeExprKind::Named { name, type_args, .. } if name == "Promise" && !type_args.is_empty());
             if needs_promise_wrap {
-                let generic = matches!(&ret.kind, TypeExprKind::Named { name, .. } if params.contains(&name.as_str()));
-                docs.push(pretty::str(if generic {
-                    "Promise<Awaited<"
-                } else {
-                    "Promise<"
-                }));
+                docs.push(pretty::str("Promise<"));
                 docs.push(self.emit_type_expr(ret));
-                docs.push(pretty::str(if generic { ">>" } else { ">" }));
+                docs.push(pretty::str(">"));
             } else {
                 docs.push(self.emit_type_expr(ret));
             }

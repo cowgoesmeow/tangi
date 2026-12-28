@@ -89,6 +89,7 @@ pub(crate) struct TypeContext {
     pub resolved_imports: HashMap<String, ResolvedImports>,
     pub test_mode: bool,
     pub value_used_names: HashSet<String>,
+    pub imported_factories: HashSet<String>,
     pub for_block_fns: HashMap<(String, String), ForBlockFn>,
     pub public_methods: HashMap<String, Vec<(String, String)>>,
     pub for_block_type_names: HashSet<String>,
@@ -128,6 +129,7 @@ impl TypeContext {
             resolved_imports: resolved_imports.clone(),
             test_mode,
             value_used_names: collect_value_used_names(program),
+            imported_factories: HashSet::new(),
             for_block_fns: HashMap::new(),
             public_methods: HashMap::new(),
             for_block_type_names: HashSet::new(),
@@ -170,6 +172,14 @@ impl TypeContext {
                 ItemKind::Import(decl) => {
                     if let Some(resolved) = resolved_imports.get(&decl.source) {
                         for spec in &decl.specifiers {
+                            if crate::resolve::runtime::uses_enum_factory(
+                                spec,
+                                resolved,
+                                &ctx.value_used_names,
+                            ) {
+                                ctx.imported_factories
+                                    .insert(spec.alias.as_ref().unwrap_or(&spec.name).clone());
+                            }
                             if let Some(declaration) =
                                 resolved.record_bindings.get(&spec.name).or_else(|| {
                                     resolved.type_decls.iter().rev().find(|declaration| {

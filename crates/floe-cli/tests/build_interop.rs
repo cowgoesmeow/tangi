@@ -143,6 +143,37 @@ fn run_checked(root: &Path, driver: &str) -> String {
 }
 
 #[test]
+fn imported_factory_uses_the_producers_payload_type() {
+    let dir = mixed_project();
+    let root = dir.path();
+    fs::write(
+        root.join("events.fl"),
+        "export struct Payload { value: number }\nexport enum Event { Received(Payload) }",
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.fl"),
+        r#"import { Event } from "./events"
+export fn makeEvent() {
+    const make = Event.Received
+    make
+}"#,
+    )
+    .unwrap();
+    compile(root, "events.fl");
+    compile(root, "main.fl");
+    let output = run_checked(
+        root,
+        r#"import { makeEvent } from './main';
+console.log(makeEvent()({ value: 42 }).value.value);
+if (false) {
+// @ts-expect-error a factory cannot lose its payload contract
+makeEvent()({value: 'wrong'});
+}"#,
+    );
+    assert_eq!(output.trim(), "42");
+}
+#[test]
 fn checker_distinguishes_local_number_from_package_boolean() {
     let dir = mixed_project();
     let root = dir.path();
@@ -189,10 +220,7 @@ fn portable_library_retains_es_checks_on_each_bundler_host() {
     let project = fixture(&[
         ("floe.jsonc", r#"{"runtime":"es"}"#),
         ("index.fl", "export const x = 1\n"),
-        (
-            "host.fl",
-            "export fn title(): string { document.title }\n",
-        ),
+        ("host.fl", "export fn title(): string { document.title }\n"),
     ]);
     for platform in ["client", "ssr", "bun"] {
         let flags = ["--platform", platform];
