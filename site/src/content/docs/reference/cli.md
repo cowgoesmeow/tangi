@@ -20,6 +20,8 @@ For editor integration, `floe check --diagnostics-json src/` writes one JSON obj
 | `floe doctor`                       | Inspect settings, imports and integrations without writing. |
 | `floe lsp`                          | Start the language server.                                  |
 
+`floe fmt` leaves a file unchanged when it cannot parse it or cannot preserve its comments. The skip message identifies the reason and the original file's 1-based line and UTF-8 byte column. Fix a reported syntax error before retrying. For an unsafe comment change, try moving the indicated comment onto its own line. `--check` exits unsuccessfully for skipped files as well as files needing formatting.
+
 On repeat builds, Floe can skip checking and emitting unchanged, self-contained modules. Changes to a dependency's public types can force importers to rebuild.
 
 ## Condition diagnostics

@@ -990,13 +990,29 @@ fn cmd_fmt(path: &Path, implicit: bool, check_only: bool) -> Result<()> {
         }
         let source = read_fl_file(file)?;
 
-        let Some(result) = floe_core::formatter::format(&source) else {
-            eprintln!(
-                "  skipping {} (parse error or unsafe comment change)",
-                file.display()
-            );
-            skipped += 1;
-            continue;
+        let result = match floe_core::formatter::format_with_error(&source) {
+            Ok(result) => result,
+            Err(error) => {
+                let (offset, reason, suggestion) = match error {
+                    floe_core::formatter::FormatError::Parse(error) => (
+                        error.span.start,
+                        format!("parse error: {}", error.message),
+                        "fix the syntax error, then run floe fmt again",
+                    ),
+                    floe_core::formatter::FormatError::UnsafeComment { offset } => (
+                        offset,
+                        "unsafe comment change: formatting would alter or remove this comment".into(),
+                        "move the comment to its own line, then run floe fmt again",
+                    ),
+                };
+                let before = &source[..offset.min(source.len())];
+                let line = before.bytes().filter(|&b| b == b'\n').count() + 1;
+                let column = before.rsplit('\n').next().unwrap_or("").len() + 1;
+                eprintln!("  skipping {}:{line}:{column}: {reason}", file.display());
+                eprintln!("    help: {suggestion}; file left unchanged");
+                skipped += 1;
+                continue;
+            }
         };
 
         if result == source {

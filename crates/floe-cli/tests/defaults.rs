@@ -961,6 +961,9 @@ fn formatting_check_fails_for_skipped_files_without_writing() {
         assert!(!output.status.success());
         let err = String::from_utf8_lossy(&output.stderr);
         assert!(err.contains("bad.fl"), "{err}");
+        assert!(err.contains("bad.fl:2:1: parse error:"), "{err}");
+        assert!(err.contains("fix the syntax error"), "{err}");
+        assert!(err.contains("file left unchanged"), "{err}");
         assert!(err.contains(&format!(
             "{count} file(s) would be reformatted, 1 file(s) skipped"
         )));
@@ -968,6 +971,23 @@ fn formatting_check_fails_for_skipped_files_without_writing() {
     assert_eq!(fs::read_to_string(root.join("main.fl")).unwrap(), raw);
     success(root, &["fmt", "."]);
     assert_eq!(fs::read_to_string(root.join("bad.fl")).unwrap(), broken);
+}
+
+#[test]
+fn formatting_reports_unsafe_comment_location_without_writing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let source = "\nconst x = 1 /* middle */ + 2\n";
+    put(root, "comment.fl", source);
+    for args in [vec!["fmt", "--check", "."], vec!["fmt", "."]] {
+        let output = run(root, &args);
+        assert_eq!(output.status.success(), !args.contains(&"--check"));
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(err.contains("comment.fl:2:13: unsafe comment change:"), "{err}");
+        assert!(!err.contains("parse error"), "{err}");
+        assert!(err.contains("move the comment to its own line"), "{err}");
+        assert_eq!(fs::read_to_string(root.join("comment.fl")).unwrap(), source);
+    }
 }
 
 #[test]
