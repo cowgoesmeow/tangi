@@ -1,0 +1,1 @@
+fn invalid(xs: Array<number>) { Array.map(xs, (value: string) => value) }
