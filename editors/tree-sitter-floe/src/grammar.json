@@ -1572,8 +1572,33 @@
         {
           "type": "SYMBOL",
           "name": "record_type"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "nullable_type"
         }
       ]
+    },
+    "nullable_type": {
+      "type": "PREC_LEFT",
+      "value": 1,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "SYMBOL",
+            "name": "_type_expression"
+          },
+          {
+            "type": "STRING",
+            "value": "|"
+          },
+          {
+            "type": "STRING",
+            "value": "null"
+          }
+        ]
+      }
     },
     "qualified_type": {
       "type": "SEQ",
@@ -1610,6 +1635,10 @@
         {
           "type": "STRING",
           "value": "unknown"
+        },
+        {
+          "type": "STRING",
+          "value": "null"
         }
       ]
     },
@@ -2400,6 +2429,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "null"
+        },
+        {
+          "type": "SYMBOL",
           "name": "array_literal"
         },
         {
@@ -2580,6 +2613,10 @@
           "value": "false"
         }
       ]
+    },
+    "null": {
+      "type": "STRING",
+      "value": "null"
     },
     "array_literal": {
       "type": "SEQ",
@@ -3935,6 +3972,10 @@
         {
           "type": "SYMBOL",
           "name": "boolean"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "null"
         }
       ]
     },
@@ -5579,6 +5620,10 @@
     ],
     [
       "self",
+      "keyword_property"
+    ],
+    [
+      "null",
       "keyword_property"
     ],
     [

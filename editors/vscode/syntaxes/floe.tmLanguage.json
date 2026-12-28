@@ -164,8 +164,12 @@
           "match": "\\b(true|false)\\b"
         },
         {
+          "name": "constant.language.null.floe",
+          "match": "\\bnull\\b"
+        },
+        {
           "name": "invalid.illegal.keyword.floe",
-          "match": "\\b(var|class|enum|throw|null|undefined|any|function)\\b"
+          "match": "\\b(var|class|enum|throw|undefined|any|function)\\b"
         }
       ]
     },

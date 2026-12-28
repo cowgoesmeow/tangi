@@ -385,6 +385,10 @@
           "named": true
         },
         {
+          "type": "nullable_type",
+          "named": true
+        },
+        {
           "type": "primitive_type",
           "named": true
         },
@@ -1400,6 +1404,10 @@
           "named": true
         },
         {
+          "type": "nullable_type",
+          "named": true
+        },
+        {
           "type": "object_pattern",
           "named": true
         },
@@ -2032,6 +2040,10 @@
             "named": true
           },
           {
+            "type": "nullable_type",
+            "named": true
+          },
+          {
             "type": "primitive_type",
             "named": true
           },
@@ -2124,6 +2136,10 @@
             "named": true
           },
           {
+            "type": "nullable_type",
+            "named": true
+          },
+          {
             "type": "primitive_type",
             "named": true
           },
@@ -2186,6 +2202,10 @@
           "named": true
         },
         {
+          "type": "nullable_type",
+          "named": true
+        },
+        {
           "type": "primitive_type",
           "named": true
         },
@@ -2241,6 +2261,10 @@
         },
         {
           "type": "generic_type",
+          "named": true
+        },
+        {
+          "type": "nullable_type",
           "named": true
         },
         {
@@ -2460,6 +2484,10 @@
           },
           {
             "type": "generic_type",
+            "named": true
+          },
+          {
+            "type": "nullable_type",
             "named": true
           },
           {
@@ -3144,6 +3172,10 @@
             "named": true
           },
           {
+            "type": "nullable_type",
+            "named": true
+          },
+          {
             "type": "primitive_type",
             "named": true
           },
@@ -3263,6 +3295,10 @@
           "named": true
         },
         {
+          "type": "nullable_type",
+          "named": true
+        },
+        {
           "type": "pipe_expression",
           "named": true
         },
@@ -3327,6 +3363,10 @@
       "types": [
         {
           "type": "boolean",
+          "named": true
+        },
+        {
+          "type": "null",
           "named": true
         },
         {
@@ -3841,6 +3881,10 @@
           "named": true
         },
         {
+          "type": "nullable_type",
+          "named": true
+        },
+        {
           "type": "primitive_type",
           "named": true
         },
@@ -3896,6 +3940,66 @@
         },
         {
           "type": "generic_type",
+          "named": true
+        },
+        {
+          "type": "nullable_type",
+          "named": true
+        },
+        {
+          "type": "primitive_type",
+          "named": true
+        },
+        {
+          "type": "qualified_type",
+          "named": true
+        },
+        {
+          "type": "record_type",
+          "named": true
+        },
+        {
+          "type": "tuple_type",
+          "named": true
+        },
+        {
+          "type": "type_identifier",
+          "named": true
+        },
+        {
+          "type": "unit_type",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "null",
+    "named": true,
+    "fields": {}
+  },
+  {
+    "type": "nullable_type",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
+        {
+          "type": "array_type",
+          "named": true
+        },
+        {
+          "type": "function_type",
+          "named": true
+        },
+        {
+          "type": "generic_type",
+          "named": true
+        },
+        {
+          "type": "nullable_type",
           "named": true
         },
         {
@@ -4086,6 +4190,10 @@
           },
           {
             "type": "generic_type",
+            "named": true
+          },
+          {
+            "type": "nullable_type",
             "named": true
           },
           {
@@ -4476,6 +4584,10 @@
           "named": true
         },
         {
+          "type": "null",
+          "named": true
+        },
+        {
           "type": "number",
           "named": true
         },
@@ -4709,6 +4821,10 @@
             "named": true
           },
           {
+            "type": "nullable_type",
+            "named": true
+          },
+          {
             "type": "primitive_type",
             "named": true
           },
@@ -4850,6 +4966,10 @@
         },
         {
           "type": "generic_type",
+          "named": true
+        },
+        {
+          "type": "nullable_type",
           "named": true
         },
         {
@@ -5546,6 +5666,10 @@
             "named": true
           },
           {
+            "type": "nullable_type",
+            "named": true
+          },
+          {
             "type": "primitive_type",
             "named": true
           },
@@ -5761,6 +5885,10 @@
           "named": true
         },
         {
+          "type": "nullable_type",
+          "named": true
+        },
+        {
           "type": "primitive_type",
           "named": true
         },
@@ -5805,6 +5933,10 @@
         },
         {
           "type": "generic_type",
+          "named": true
+        },
+        {
+          "type": "nullable_type",
           "named": true
         },
         {
@@ -5856,6 +5988,10 @@
           },
           {
             "type": "newtype_definition",
+            "named": true
+          },
+          {
+            "type": "nullable_type",
             "named": true
           },
           {
@@ -6324,6 +6460,10 @@
           "named": true
         },
         {
+          "type": "nullable_type",
+          "named": true
+        },
+        {
           "type": "primitive_type",
           "named": true
         },
@@ -6510,6 +6650,10 @@
           },
           {
             "type": "generic_type",
+            "named": true
+          },
+          {
+            "type": "nullable_type",
             "named": true
           },
           {

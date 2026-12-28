@@ -42,6 +42,7 @@
   "${" @punctuation.special
   "}" @punctuation.special)
 (boolean) @boolean
+(null) @constant.builtin
 (underscore) @variable.builtin
 (unit_value) @constant.builtin
 
@@ -104,6 +105,7 @@
 "|>?" @operator
 "->" @operator
 "?" @operator
+(nullable_type "|" @operator)
 ".." @operator
 "..." @operator
 (operator) @operator
