@@ -689,6 +689,8 @@ impl Checker {
         checker.dts_imports = dts_imports;
         if let Some(ambient) = ambient {
             checker.register_ambient_types(ambient);
+            // Module declarations can shadow globals such as window.open.
+            checker.env.begin_module();
         }
         checker
     }
@@ -1262,7 +1264,7 @@ impl Checker {
 
         // Merge remaining scope entries so top-level names land in both
         // the display map and the typed map.
-        for scope in &self.env.scopes {
+        for scope in self.env.scopes.iter().rev() {
             for (name, ty) in scope {
                 self.name_types
                     .entry(name.clone())

@@ -6,8 +6,8 @@ use super::{
     Item, ItemKind, MatchArm, Param, ParamDestructure, Span, TemplatePart, Type, TypeDef, TypeExpr,
     TypeExprKind, UnaryOp, hydrator, interop, unify,
 };
-use crate::type_layout;
 use crate::parser::ast::{LiteralPattern, Pattern, PatternKind, VariantPatternFields};
+use crate::type_layout;
 
 struct RecordFieldInput<'a> {
     name: String,
@@ -286,6 +286,7 @@ impl Checker {
                 }
             }
             ExprKind::Member { object, field } => self.check_member(
+                expr.id,
                 object,
                 field,
                 Span {
@@ -385,9 +386,7 @@ impl Checker {
                 last_type
             }),
             ExprKind::Grouped(inner) | ExprKind::Spread(inner) => self.check_expr(inner),
-            ExprKind::Array(elements)
-                if !matches!(&self.ctx.expected_type, Some(Type::Tuple(types)) if types.len() == elements.len()) =>
-            {
+            ExprKind::Array(elements) if !matches!(&self.ctx.expected_type, Some(Type::Tuple(types)) if types.len() == elements.len()) => {
                 self.check_array(elements)
             }
             // A literal at a fixed tuple boundary has checked positions and
@@ -746,7 +745,9 @@ impl Checker {
                         || !self.collect_error_types_compatible(&previous, &err, &merged)
                     {
                         self.emit_error(
-                            format!("collect has incompatible error types: `{previous}` and `{err}`"),
+                            format!(
+                                "collect has incompatible error types: `{previous}` and `{err}`"
+                            ),
                             span,
                             ErrorCode::TypeMismatch,
                             format!("expected error type `{previous}`"),
@@ -785,7 +786,7 @@ impl Checker {
         }
     }
 
-    fn check_member(&mut self, object: &Expr, field: &str, span: Span) -> Type {
+    fn check_member(&mut self, id: ExprId, object: &Expr, field: &str, span: Span) -> Type {
         // Trait names don't live in the value namespace — `TraitName.method(...)`
         // calls a trait like a module and must be rejected.
         if let ExprKind::Identifier(name) = &object.kind
@@ -803,6 +804,22 @@ impl Checker {
                 ),
             );
             return Type::Error;
+        }
+        // An owner-qualified reference is an unbound function: retain `self`
+        // in its signature, and let each later invocation instantiate generics.
+        if let ExprKind::Identifier(owner) = &object.kind
+            && !self.env.has_local_binding(owner)
+            && let Some(method) = self
+                .struct_methods
+                .get(field)
+                .and_then(|methods| methods.get(owner))
+                .cloned()
+        {
+            self.unused.used_names.insert(owner.clone());
+            self.expr_types
+                .insert(object.id, Arc::new(Type::Named(owner.clone())));
+            self.record_dispatch(id, owner, field, span, false, None);
+            return method.signature.clone();
         }
 
         let obj_ty = self.check_expr_with_expected(object, None);
@@ -1076,24 +1093,47 @@ impl Checker {
         refined
     }
 
-    fn check_native_required_fields(&mut self, callee: &Expr, slot: usize, actual: &Type, span: Span) {
-        let raw = self.foreign_calls.get(&callee.id)
+    fn check_native_required_fields(
+        &mut self,
+        callee: &Expr,
+        slot: usize,
+        actual: &Type,
+        span: Span,
+    ) {
+        let raw = self
+            .foreign_calls
+            .get(&callee.id)
             .or_else(|| self.expr_types.resolution().foreign_types.get(&callee.id))
             .or_else(|| {
-                let ExprKind::Member { object, field } = &callee.kind else { return None };
-                let raw = self.foreign_calls.get(&object.id)
+                let ExprKind::Member { object, field } = &callee.kind else {
+                    return None;
+                };
+                let raw = self
+                    .foreign_calls
+                    .get(&object.id)
                     .or_else(|| self.expr_types.resolution().foreign_types.get(&object.id))?;
-                let (interop::TsType::Object(fields) | interop::TsType::NamedIntersection { fields, .. }) = raw else { return None };
+                let (interop::TsType::Object(fields)
+                | interop::TsType::NamedIntersection { fields, .. }) = raw
+                else {
+                    return None;
+                };
                 fields.iter().find(|f| f.name == *field).map(|f| &f.ty)
             });
-        let Some(interop::TsType::Function { params, .. }) = raw else { return };
-        let expected = params.get(slot).or_else(|| params.last()
-            .filter(|param| matches!(param.ty, interop::TsType::Rest(_))));
+        let Some(interop::TsType::Function { params, .. }) = raw else {
+            return;
+        };
+        let expected = params.get(slot).or_else(|| {
+            params
+                .last()
+                .filter(|param| matches!(param.ty, interop::TsType::Rest(_)))
+        });
         let Some(expected) = expected else { return };
         let expected = expected.ty.clone();
         let missing = interop::missing_required_fields(&expected, actual, &mut |ty, branch| {
             let actual = self.resolve_type_to_concrete(ty);
-            if branch.is_some_and(|expected| !self.types_compatible(&interop::wrap_boundary_type(expected), &actual)) {
+            if branch.is_some_and(|expected| {
+                !self.types_compatible(&interop::wrap_boundary_type(expected), &actual)
+            }) {
                 None
             } else {
                 Some(actual)
@@ -1101,7 +1141,11 @@ impl Checker {
         });
         if !missing.is_empty() {
             self.emit_error(
-                format!("argument {} is missing required field(s): {}", slot + 1, missing.join(", ")),
+                format!(
+                    "argument {} is missing required field(s): {}",
+                    slot + 1,
+                    missing.join(", ")
+                ),
                 span,
                 ErrorCode::TypeMismatch,
                 "required keys must be present even when their value can be undefined",
@@ -1115,41 +1159,62 @@ impl Checker {
         let mut remaining = self.normalize_nullable_type(&subject_ty, 0);
         if matches!(remaining, Type::Named(_) | Type::Applied { .. }) {
             let concrete = self.resolve_type_to_concrete(&remaining);
-            if matches!(concrete, Type::Union { .. }) { remaining = concrete; }
+            if matches!(concrete, Type::Union { .. }) {
+                remaining = concrete;
+            }
         }
         let nullable_subject = matches!(remaining, Type::TsUnion(_) | Type::Null);
         let mut result_type: Option<Type> = None;
         for (arm_index, arm) in arms.iter().enumerate() {
             self.env.push_scope();
             if Self::pattern_contains_null(&arm.pattern)
-                && arms[..arm_index].iter().any(|previous| previous.guard.is_none()
-                    && Self::pattern_subsumes(&previous.pattern, &arm.pattern))
+                && arms[..arm_index].iter().any(|previous| {
+                    previous.guard.is_none()
+                        && Self::pattern_subsumes(&previous.pattern, &arm.pattern)
+                })
             {
-                self.emit_error("unreachable null pattern", arm.pattern.span,
-                    ErrorCode::TypeMismatch, "an earlier unguarded pattern covers this case");
+                self.emit_error(
+                    "unreachable null pattern",
+                    arm.pattern.span,
+                    ErrorCode::TypeMismatch,
+                    "an earlier unguarded pattern covers this case",
+                );
             }
             if let ExprKind::Identifier(name) = &subject.kind
                 && nullable_subject
             {
-                let narrowed = if matches!(arm.pattern.kind, PatternKind::Literal(LiteralPattern::Null)) {
-                    Type::Null
-                } else {
-                    remaining.clone()
-                };
+                let narrowed =
+                    if matches!(arm.pattern.kind, PatternKind::Literal(LiteralPattern::Null)) {
+                        Type::Null
+                    } else {
+                        remaining.clone()
+                    };
                 self.refine_immutable(name, narrowed);
             }
             if !Self::null_pattern_possible(&remaining, &arm.pattern) {
-                self.emit_error("unreachable null pattern", arm.pattern.span,
-                    ErrorCode::TypeMismatch, "this null case was already covered or cannot occur");
+                self.emit_error(
+                    "unreachable null pattern",
+                    arm.pattern.span,
+                    ErrorCode::TypeMismatch,
+                    "this null case was already covered or cannot occur",
+                );
             }
             let pattern_ty = if matches!(arm.pattern.kind, PatternKind::Binding(_))
                 && matches!(subject_ty, Type::Named(_) | Type::Applied { .. })
                 && !nullable_subject
-            { &subject_ty } else { &remaining };
+            {
+                &subject_ty
+            } else {
+                &remaining
+            };
             let pattern_ty = if let Type::Named(name) | Type::Applied { name, .. } = &subject_ty
                 && !self.local_type_names.contains(name)
                 && self.env.lookup_type(name).is_some_and(|info| info.opaque)
-            { &subject_ty } else { pattern_ty };
+            {
+                &subject_ty
+            } else {
+                pattern_ty
+            };
             self.check_pattern(&arm.pattern, pattern_ty);
             // Type-check guard expression if present
             if let Some(guard) = &arm.guard {
@@ -1177,21 +1242,39 @@ impl Checker {
             (PatternKind::Wildcard | PatternKind::Binding(_), _)
             | (PatternKind::Literal(LiteralPattern::Null), Type::Null) => Type::Never,
             (PatternKind::Literal(LiteralPattern::Null), Type::TsUnion(members)) => {
-                Self::union_members(members.iter().filter(|ty| !matches!(ty, Type::Null)).cloned().collect())
+                Self::union_members(
+                    members
+                        .iter()
+                        .filter(|ty| !matches!(ty, Type::Null))
+                        .cloned()
+                        .collect(),
+                )
             }
-            (PatternKind::Variant { name, fields: VariantPatternFields::Positional(patterns) },
-                Type::Union { name: owner, variants }) if patterns.len() == 1 => {
+            (
+                PatternKind::Variant {
+                    name,
+                    fields: VariantPatternFields::Positional(patterns),
+                },
                 Type::Union {
-                    name: owner.clone(),
-                    variants: variants.iter().map(|(variant, fields)| {
-                        if variant == name && fields.len() == 1 {
-                            (variant.clone(), vec![self.exclude_null_pattern(&fields[0], &patterns[0])])
+                    name: owner,
+                    variants,
+                },
+            ) if patterns.len() == 1 => Type::Union {
+                name: owner.clone(),
+                variants: variants
+                    .iter()
+                    .map(|(variant, fields)| {
+                        if variant == name.rsplit('.').next().unwrap_or(name) && fields.len() == 1 {
+                            (
+                                variant.clone(),
+                                vec![self.exclude_null_pattern(&fields[0], &patterns[0])],
+                            )
                         } else {
                             (variant.clone(), fields.clone())
                         }
-                    }).collect(),
-                }
-            }
+                    })
+                    .collect(),
+            },
             _ => ty.clone(),
         }
     }
@@ -1199,13 +1282,17 @@ impl Checker {
     fn union_members(members: Vec<Type>) -> Type {
         fn push(ty: Type, output: &mut Vec<Type>) {
             if let Type::TsUnion(members) = ty {
-                for member in members { push(member, output); }
+                for member in members {
+                    push(member, output);
+                }
             } else if !matches!(ty, Type::Never) && !output.contains(&ty) {
                 output.push(ty);
             }
         }
         let mut flattened = Vec::new();
-        for member in members { push(member, &mut flattened); }
+        for member in members {
+            push(member, &mut flattened);
+        }
         match flattened.len() {
             0 => Type::Never,
             1 => flattened.pop().expect("single union member"),
@@ -1214,11 +1301,18 @@ impl Checker {
     }
 
     fn normalize_nullable_type(&mut self, ty: &Type, depth: usize) -> Type {
-        if depth >= 64 { return ty.clone(); }
-        let ty = self.unfold_structural_alias(ty).unwrap_or_else(|| ty.resolved());
+        if depth >= 64 {
+            return ty.clone();
+        }
+        let ty = self
+            .unfold_structural_alias(ty)
+            .unwrap_or_else(|| ty.resolved());
         match ty {
             Type::TsUnion(members) => {
-                let members = members.iter().map(|ty| self.normalize_nullable_type(ty, depth + 1)).collect();
+                let members = members
+                    .iter()
+                    .map(|ty| self.normalize_nullable_type(ty, depth + 1))
+                    .collect();
                 Self::union_members(members)
             }
             ty => ty,
@@ -1228,8 +1322,12 @@ impl Checker {
     fn pattern_contains_null(pattern: &Pattern) -> bool {
         match &pattern.kind {
             PatternKind::Literal(LiteralPattern::Null) => true,
-            PatternKind::Variant { fields, .. } => fields.patterns().any(Self::pattern_contains_null),
-            PatternKind::Record { fields } => fields.iter().any(|(_, pattern)| Self::pattern_contains_null(pattern)),
+            PatternKind::Variant { fields, .. } => {
+                fields.patterns().any(Self::pattern_contains_null)
+            }
+            PatternKind::Record { fields } => fields
+                .iter()
+                .any(|(_, pattern)| Self::pattern_contains_null(pattern)),
             PatternKind::Tuple(patterns) => patterns.iter().any(Self::pattern_contains_null),
             PatternKind::Array { elements, .. } => elements.iter().any(Self::pattern_contains_null),
             _ => false,
@@ -1240,35 +1338,63 @@ impl Checker {
         match (&earlier.kind, &current.kind) {
             (PatternKind::Wildcard | PatternKind::Binding(_), _) => true,
             (PatternKind::Literal(a), PatternKind::Literal(b)) => a == b,
-            (PatternKind::Variant { name: first, fields: a },
-                PatternKind::Variant { name: second, fields: b }) if first == second => match (a, b) {
-                    (VariantPatternFields::Positional(a), VariantPatternFields::Positional(b)) =>
-                        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| Self::pattern_subsumes(a, b)),
-                    (VariantPatternFields::Named(a), VariantPatternFields::Named(b)) =>
-                        a.iter().all(|(name, a)| b.iter().find(|(other, _)| other == name)
-                            .is_some_and(|(_, b)| Self::pattern_subsumes(a, b))),
-                    _ => false,
+            (
+                PatternKind::Variant {
+                    name: first,
+                    fields: a,
                 },
-            (PatternKind::Record { fields: a }, PatternKind::Record { fields: b }) =>
-                a.iter().all(|(name, a)| b.iter().find(|(other, _)| other == name)
-                    .is_some_and(|(_, b)| Self::pattern_subsumes(a, b))),
-            (PatternKind::Tuple(a), PatternKind::Tuple(b)) =>
-                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| Self::pattern_subsumes(a, b)),
-            (PatternKind::Array { elements: a, rest: a_rest },
-                PatternKind::Array { elements: b, rest: b_rest }) => {
-                    let covers_lengths = if a_rest.is_some() {
-                        b.len() >= a.len()
-                    } else {
-                        b_rest.is_none() && a.len() == b.len()
-                    };
-                    covers_lengths && a.iter().zip(b).all(|(a, b)| Self::pattern_subsumes(a, b))
+                PatternKind::Variant {
+                    name: second,
+                    fields: b,
+                },
+            ) if first == second => match (a, b) {
+                (VariantPatternFields::Positional(a), VariantPatternFields::Positional(b)) => {
+                    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| Self::pattern_subsumes(a, b))
                 }
+                (VariantPatternFields::Named(a), VariantPatternFields::Named(b)) => {
+                    a.iter().all(|(name, a)| {
+                        b.iter()
+                            .find(|(other, _)| other == name)
+                            .is_some_and(|(_, b)| Self::pattern_subsumes(a, b))
+                    })
+                }
+                _ => false,
+            },
+            (PatternKind::Record { fields: a }, PatternKind::Record { fields: b }) => {
+                a.iter().all(|(name, a)| {
+                    b.iter()
+                        .find(|(other, _)| other == name)
+                        .is_some_and(|(_, b)| Self::pattern_subsumes(a, b))
+                })
+            }
+            (PatternKind::Tuple(a), PatternKind::Tuple(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| Self::pattern_subsumes(a, b))
+            }
+            (
+                PatternKind::Array {
+                    elements: a,
+                    rest: a_rest,
+                },
+                PatternKind::Array {
+                    elements: b,
+                    rest: b_rest,
+                },
+            ) => {
+                let covers_lengths = if a_rest.is_some() {
+                    b.len() >= a.len()
+                } else {
+                    b_rest.is_none() && a.len() == b.len()
+                };
+                covers_lengths && a.iter().zip(b).all(|(a, b)| Self::pattern_subsumes(a, b))
+            }
             _ => false,
         }
     }
 
     fn refine_immutable(&mut self, name: &str, ty: Type) {
-        let Some(def) = self.env.lookup_def_span(name) else { return };
+        let Some(def) = self.env.lookup_def_span(name) else {
+            return;
+        };
         // Mutable locals can be changed through assignments or captured
         // callbacks. Do not retain flow facts about their current value.
         if !self.unused.mutable.contains_key(&def) {
@@ -1279,15 +1405,30 @@ impl Checker {
     fn null_pattern_possible(ty: &Type, pattern: &Pattern) -> bool {
         match &pattern.kind {
             PatternKind::Literal(LiteralPattern::Null) => match ty {
-                Type::Null | Type::Unknown | Type::Error | Type::Var(_) | Type::Named(_) | Type::Applied { .. } => true,
-                Type::TsUnion(members) => members.iter().any(|ty| Self::null_pattern_possible(ty, pattern)),
+                Type::Null
+                | Type::Unknown
+                | Type::Error
+                | Type::Var(_)
+                | Type::Named(_)
+                | Type::Applied { .. } => true,
+                Type::TsUnion(members) => members
+                    .iter()
+                    .any(|ty| Self::null_pattern_possible(ty, pattern)),
                 _ => false,
             },
-            PatternKind::Variant { name, fields: VariantPatternFields::Positional(patterns) } => {
+            PatternKind::Variant {
+                name,
+                fields: VariantPatternFields::Positional(patterns),
+            } => {
                 if let Type::Union { variants, .. } = ty
-                    && let Some((_, fields)) = variants.iter().find(|(variant, _)| variant == name)
+                    && let Some((_, fields)) = variants
+                        .iter()
+                        .find(|(variant, _)| variant == name.rsplit('.').next().unwrap_or(name))
                 {
-                    return patterns.iter().zip(fields).all(|(pattern, ty)| Self::null_pattern_possible(ty, pattern));
+                    return patterns
+                        .iter()
+                        .zip(fields)
+                        .all(|(pattern, ty)| Self::null_pattern_possible(ty, pattern));
                 }
                 true
             }
@@ -1296,16 +1437,29 @@ impl Checker {
     }
 
     fn narrow_null_condition(&mut self, condition: &Expr, truth: bool) {
-        let ExprKind::Binary { left, op, right } = &condition.kind else { return };
-        if !matches!(op, BinOp::Eq | BinOp::NotEq) { return; }
+        let ExprKind::Binary { left, op, right } = &condition.kind else {
+            return;
+        };
+        if !matches!(op, BinOp::Eq | BinOp::NotEq) {
+            return;
+        }
         let ((ExprKind::Identifier(name), ExprKind::Null)
-            | (ExprKind::Null, ExprKind::Identifier(name))) = (&left.kind, &right.kind) else { return };
-        let Some(ty) = self.env.lookup(name).cloned() else { return };
+        | (ExprKind::Null, ExprKind::Identifier(name))) = (&left.kind, &right.kind)
+        else {
+            return;
+        };
+        let Some(ty) = self.env.lookup(name).cloned() else {
+            return;
+        };
         let ty = self.normalize_nullable_type(&ty, 0);
         let equal = truth == (*op == BinOp::Eq);
         let narrowed = match ty {
-            Type::TsUnion(members) => Self::union_members(members.into_iter()
-                .filter(|ty| matches!(ty, Type::Null) == equal).collect()),
+            Type::TsUnion(members) => Self::union_members(
+                members
+                    .into_iter()
+                    .filter(|ty| matches!(ty, Type::Null) == equal)
+                    .collect(),
+            ),
             Type::Null if !equal => Type::Never,
             ty if !equal => ty,
             _ => Type::Null,
@@ -1329,7 +1483,8 @@ impl Checker {
             tail = value;
         }
         // Normalize missing constructor slots to Never before joining values.
-        self.record_input_type(Some(tail), &ty, RecordInputPurpose::Validation).into_owned()
+        self.record_input_type(Some(tail), &ty, RecordInputPurpose::Validation)
+            .into_owned()
     }
 
     fn merge_branch_result(
@@ -1361,8 +1516,7 @@ impl Checker {
         let ty = self.check_expr_with_expected(condition, None);
         let concrete = self.resolve_type_to_concrete(&ty);
         if !matches!(concrete, Type::Bool | Type::Error)
-            && (!matches!(concrete, Type::Var(_))
-                || super::unify::unify(&ty, &Type::Bool).is_err())
+            && (!matches!(concrete, Type::Var(_)) || super::unify::unify(&ty, &Type::Bool).is_err())
         {
             let help = match &concrete {
                 Type::Number => "compare the number explicitly, for example `count > 0`",
@@ -1439,7 +1593,10 @@ impl Checker {
         for (i, item) in items.iter().enumerate() {
             // Even immutable collect locals can throw a readiness sentinel on read.
             if matches!(item.kind, ItemKind::Const(_) | ItemKind::Function(_)) {
-                self.expr_types.resolution_mut().unstable_bindings.insert(item.span);
+                self.expr_types
+                    .resolution_mut()
+                    .unstable_bindings
+                    .insert(item.span);
             }
             let is_last = i == items.len() - 1;
             if is_last {
@@ -1476,12 +1633,18 @@ impl Checker {
         });
         for el in elements {
             let ty = self.check_expr_with_expected(el, expected.clone());
-            let ty = self.record_input_type(Some(el), &ty, RecordInputPurpose::Validation).into_owned();
+            let ty = self
+                .record_input_type(Some(el), &ty, RecordInputPurpose::Validation)
+                .into_owned();
             if let Some(expected) = &expected
                 && !self.types_compatible(expected, &ty)
             {
-                self.emit_error(format!("array element: expected `{expected}`, found `{ty}`"),
-                    el.span, ErrorCode::TypeMismatch, "incompatible array element");
+                self.emit_error(
+                    format!("array element: expected `{expected}`, found `{ty}`"),
+                    el.span,
+                    ErrorCode::TypeMismatch,
+                    "incompatible array element",
+                );
             }
             if let Some(ref prev) = elem_type {
                 // Unify each element with the running type so unbound vars
@@ -1498,15 +1661,17 @@ impl Checker {
                     );
                     return Type::Array(Arc::new(Type::Error));
                 }
-                elem_type = Some(if super::type_var::any_nested(prev, &|ty| matches!(ty, Type::Unknown))
-                    || super::type_var::any_nested(&ty, &|ty| matches!(ty, Type::Unknown))
-                {
-                    Self::union_members(vec![prev.deep_resolved(), ty.deep_resolved()])
-                } else if self.types_unifiable(prev, &ty) {
-                    Self::merge_types(&prev.deep_resolved(), &ty.deep_resolved())
-                } else {
-                    Self::union_members(vec![prev.deep_resolved(), ty.deep_resolved()])
-                });
+                elem_type = Some(
+                    if super::type_var::any_nested(prev, &|ty| matches!(ty, Type::Unknown))
+                        || super::type_var::any_nested(&ty, &|ty| matches!(ty, Type::Unknown))
+                    {
+                        Self::union_members(vec![prev.deep_resolved(), ty.deep_resolved()])
+                    } else if self.types_unifiable(prev, &ty) {
+                        Self::merge_types(&prev.deep_resolved(), &ty.deep_resolved())
+                    } else {
+                        Self::union_members(vec![prev.deep_resolved(), ty.deep_resolved()])
+                    },
+                );
             } else {
                 elem_type = Some(ty);
             }
@@ -1566,28 +1731,43 @@ impl Checker {
         {
             if let ExprKind::Identifier(owner) = &object.kind
                 && let Some(method) = self.struct_methods[field].get(owner).cloned()
-                && !self.env.scopes.iter().skip(1).any(|scope| scope.contains_key(owner))
+                && !self.env.has_local_binding(owner)
             {
                 self.unused.used_names.insert(owner.clone());
-                self.expr_types.insert(object.id, Arc::new(Type::Named(owner.clone())));
+                self.expr_types
+                    .insert(object.id, Arc::new(Type::Named(owner.clone())));
                 self.record_dispatch(callee.id, owner, field, callee.span, false, None);
                 selected = Some(method);
             } else {
-                let obj_ty = self.check_expr_with_expected(object, None);
-                if let Type::Named(owner) | Type::Applied { name: owner, .. } = &obj_ty
+                let obj_ty = super::type_var::resolve(&self.check_expr_with_expected(object, None));
+                if let Type::Named(owner)
+                | Type::Applied { name: owner, .. }
+                | Type::Union { name: owner, .. } = &obj_ty
                     && let Some(method) = self.struct_methods[field].get(owner).cloned()
                     && method.takes_self()
-                    && let Type::Record(fields) = self.resolve_type_to_concrete(&obj_ty)
-                    && !fields.iter().any(|(name, _)| name == field)
+                    && !matches!(self.resolve_type_to_concrete(&obj_ty), Type::Record(fields) if fields.iter().any(|(name, _)| name == field))
                 {
                     self.record_dispatch(callee.id, owner, field, callee.span, false, None);
-                    if let Some(dispatch) = self.expr_types.resolution_mut().dispatch.get_mut(&callee.id) {
+                    if let Some(dispatch) = self
+                        .expr_types
+                        .resolution_mut()
+                        .dispatch
+                        .get_mut(&callee.id)
+                    {
                         dispatch.receiver_argument = true;
                     }
                     receiver = Some(obj_ty);
                     selected = Some(method);
                 } else {
-                    let member = self.checked_member(object, field, Span { start: callee.span.end - field.len(), ..callee.span }, obj_ty);
+                    let member = self.checked_member(
+                        object,
+                        field,
+                        Span {
+                            start: callee.span.end - field.len(),
+                            ..callee.span
+                        },
+                        obj_ty,
+                    );
                     self.expr_types.insert(callee.id, Arc::new(member.clone()));
                     self.ctx.checked_pipe_callee = Some((callee.id, member));
                 }
@@ -1596,16 +1776,27 @@ impl Checker {
             && let Some(dispatch) = self.expr_types.resolution().dispatch.get(&callee.id)
             && !dispatch.stdlib
         {
-            selected = self.struct_methods.get(field).and_then(|methods| methods.get(&dispatch.receiver)).cloned();
+            selected = self
+                .struct_methods
+                .get(field)
+                .and_then(|methods| methods.get(&dispatch.receiver))
+                .cloned();
         }
         let method = selected.as_deref();
         if let Some(method) = method {
-            self.expr_types.insert(callee.id, Arc::new(method.signature.clone()));
+            self.expr_types
+                .insert(callee.id, Arc::new(method.signature.clone()));
             if type_args.len() > method.generics.len() {
-                self.emit_error("too many method type arguments", span, ErrorCode::TypeMismatch, "remove the extra type arguments");
+                self.emit_error(
+                    "too many method type arguments",
+                    span,
+                    ErrorCode::TypeMismatch,
+                    "remove the extra type arguments",
+                );
             }
         }
-        if method.is_none() && type_args.is_empty()
+        if method.is_none()
+            && type_args.is_empty()
             && !args.iter().any(is_hole)
             && let ExprKind::Identifier(name) = &callee.kind
             && let Some(union @ Type::Union { .. }) = self.env.lookup(name).cloned()
@@ -1624,7 +1815,8 @@ impl Checker {
             self.record_constructor(callee, &union);
             return self.check_generic_variant(name, &union, &params, args, span);
         }
-        if method.is_none() && let ExprKind::Member { object, field } = &callee.kind
+        if method.is_none()
+            && let ExprKind::Member { object, field } = &callee.kind
             && let ExprKind::Identifier(receiver) = &object.kind
             && self
                 .for_block_overloads
@@ -1753,8 +1945,9 @@ impl Checker {
                     return_type: Arc::new(inst_ret.deep_resolved()),
                 };
             }
-            let null_only = non_arrow_args.first()
-                .is_some_and(|(_, ty, _)| matches!(self.normalize_nullable_type(ty, 0), Type::Null));
+            let null_only = non_arrow_args.first().is_some_and(|(_, ty, _)| {
+                matches!(self.normalize_nullable_type(ty, 0), Type::Null)
+            });
             return self.resolve_stdlib_return(&display, &inst_ret, null_only, span);
         }
 
@@ -1778,12 +1971,15 @@ impl Checker {
         let callee_ty = if let Some(method) = method {
             method.signature.clone()
         } else {
-            self.ctx.checked_pipe_callee.take_if(|(id, _)| *id == callee.id)
+            self.ctx
+                .checked_pipe_callee
+                .take_if(|(id, _)| *id == callee.id)
                 .map_or_else(|| self.check_expr_with_expected(callee, None), |(_, ty)| ty)
         };
         let target = Self::call_target(callee);
         let argument_context = hydrator::instantiate(&callee_ty, &mut self.next_var);
-        let context_offset = usize::from(receiver.is_some()) + usize::from(!piped_ty_was_none && !has_placeholder);
+        let context_offset =
+            usize::from(receiver.is_some()) + usize::from(!piped_ty_was_none && !has_placeholder);
         // Pass 1: check non-arrow args now. Arrow args are deferred (marked
         // with `Type::Unknown`) until the callee's parameter types are known
         // so lambda-param hints can flow in. Without this, a destructured
@@ -1799,7 +1995,9 @@ impl Checker {
                     } else {
                         let slot = match arg {
                             Arg::Positional(_) => Some(index + context_offset),
-                            Arg::Named { label, .. } if method.is_some() => method.and_then(|m| m.names.iter().position(|name| name == label)),
+                            Arg::Named { label, .. } if method.is_some() => {
+                                method.and_then(|m| m.names.iter().position(|name| name == label))
+                            }
                             Arg::Named { label, .. } => match &target.kind {
                                 ExprKind::Identifier(name) => self
                                     .fn_param_names
@@ -1814,7 +2012,36 @@ impl Checker {
                             }
                             _ => None,
                         };
-                        self.check_expr_with_expected(e, expected)
+                        let actual = self.check_expr_with_expected(e, expected);
+                        if matches!(actual, Type::Function { .. }) {
+                            // Passing a polymorphic function specializes this use,
+                            // not its stored binding. Enclosing type parameters
+                            // remain rigid, just as when calling callback params.
+                            let mut mapping = HashMap::new();
+                            super::type_var::map_children(&actual, &mut |ty| {
+                                let id = ty.var_id()?;
+                                if !ty.is_generic_var()
+                                    || self
+                                        .active_type_params
+                                        .values()
+                                        .any(|active| active.var_id() == Some(id))
+                                {
+                                    return None;
+                                }
+                                Some(
+                                    mapping
+                                        .entry(id)
+                                        .or_insert_with(|| {
+                                            let fresh = Type::unbound(self.next_var);
+                                            self.next_var += 1;
+                                            fresh
+                                        })
+                                        .clone(),
+                                )
+                            })
+                        } else {
+                            actual
+                        }
                     }
                 }
             })
@@ -1822,7 +2049,8 @@ impl Checker {
         self.ctx.lambda_param_hints.clear();
 
         // Prefer the overload TSRS checked at this exact handler call.
-        if method.is_none() && !(has_placeholder && piped_ty_was_none)
+        if method.is_none()
+            && !(has_placeholder && piped_ty_was_none)
             && let ExprKind::Member { object, field } = &callee.kind
             && let Some(ty) =
                 self.lookup_prefixed_chain_probe(Some(callee.id), "__chain_call_", object, field)
@@ -1871,7 +2099,8 @@ impl Checker {
         }
 
         // A static method has no receiver argument to select it by.
-        if method.is_none() && let ExprKind::Identifier(name) = &callee.kind
+        if method.is_none()
+            && let ExprKind::Identifier(name) = &callee.kind
             && let Some(entries) = self.for_block_overloads.get(name)
             && let [(receiver, _)] = entries.as_slice()
             && self.has_declared_signature(name)
@@ -1886,7 +2115,8 @@ impl Checker {
         }
         // For-block overload resolution: if callee is a for-block function with
         // multiple overloads, select the one matching the first argument's type
-        let callee_ty = if method.is_none() && let ExprKind::Identifier(name) = &callee.kind
+        let callee_ty = if method.is_none()
+            && let ExprKind::Identifier(name) = &callee.kind
             && let Some(first_arg) = arg_types.first()
             && let Some(resolved) = self.resolve_for_block_overload(name, first_arg)
         {
@@ -1978,8 +2208,9 @@ impl Checker {
                 );
             }
             signature
-        } else if method.is_none() && !self.active_type_params.is_empty()
-            && matches!(&target.kind, ExprKind::Identifier(name) if self.env.scopes.iter().skip(1).any(|scope| scope.contains_key(name)))
+        } else if method.is_none()
+            && !self.active_type_params.is_empty()
+            && matches!(&target.kind, ExprKind::Identifier(name) if self.env.has_local_binding(name))
         {
             // A callback parameter uses the enclosing function's type variables.
             // Calling it must not freshen T -> U into an unrelated signature.
@@ -2005,11 +2236,13 @@ impl Checker {
                     matches!(raw, interop::TsType::Function { params, .. }
                         if params.last().is_some_and(|p| matches!(p.ty, interop::TsType::Rest(_))))
                 });
-                if method.is_none() && call_variadic.unwrap_or_else(|| {
-                    self.env
-                        .lookup_def_span(callee_name)
-                        .is_some_and(|span| self.expr_types.resolution().variadic.contains(&span))
-                }) && let Some(element) = params.pop()
+                if method.is_none()
+                    && call_variadic.unwrap_or_else(|| {
+                        self.env.lookup_def_span(callee_name).is_some_and(|span| {
+                            self.expr_types.resolution().variadic.contains(&span)
+                        })
+                    })
+                    && let Some(element) = params.pop()
                     && arg_types.len() > params.len()
                 {
                     // Expand the same instantiated variable, not a fresh one per element.
@@ -2017,14 +2250,15 @@ impl Checker {
                 }
 
                 let declared_signature = self.has_declared_signature(callee_name);
-                let required_params = if method.is_none() && declared_signature && call_variadic.is_none() {
-                    self.fn_required_params
-                        .get(callee_name)
-                        .copied()
-                        .unwrap_or(type_required_params)
-                } else {
-                    type_required_params
-                };
+                let required_params =
+                    if method.is_none() && declared_signature && call_variadic.is_none() {
+                        self.fn_required_params
+                            .get(callee_name)
+                            .copied()
+                            .unwrap_or(type_required_params)
+                    } else {
+                        type_required_params
+                    };
 
                 // Slot-coverage validation: catches unknown labels,
                 // positional-after-named, duplicate coverage (same slot
@@ -2035,7 +2269,8 @@ impl Checker {
                 // Pipe calls pre-fill slot 0 with the piped value, so
                 // the user's positional args start filling from slot 1.
                 let piped_prefix = context_offset;
-                let slot_check_ran = method.is_some() || (declared_signature && self.fn_param_names.contains_key(callee_name));
+                let slot_check_ran = method.is_some()
+                    || (declared_signature && self.fn_param_names.contains_key(callee_name));
                 if slot_check_ran {
                     self.validate_arg_slots(
                         callee.id,
@@ -2147,7 +2382,12 @@ impl Checker {
                 };
 
                 let partial = has_placeholder && piped_ty_was_none;
-                let is_partial_hole = |i: usize| partial && i.checked_sub(param_offset).and_then(|i| args.get(i)).is_some_and(is_hole);
+                let is_partial_hole = |i: usize| {
+                    partial
+                        && i.checked_sub(param_offset)
+                            .and_then(|i| args.get(i))
+                            .is_some_and(is_hole)
+                };
                 {
                     // Bind the non-arrow evidence before checking callback bodies.
                     // Use parameter slots rather than source order for named args;
@@ -2283,16 +2523,19 @@ impl Checker {
                     }
                     for (i, arg_ty, param_ty) in pairs.clone() {
                         let slot = source_slots.as_ref().map_or(i, |slots| slots[i]);
-                        let argument_span = i.checked_sub(param_offset)
+                        let argument_span = i
+                            .checked_sub(param_offset)
                             .and_then(|index| args.get(index))
                             .map_or(span, |arg| match arg {
                                 Arg::Positional(expr) | Arg::Named { value: expr, .. } => expr.span,
                             });
                         self.check_native_required_fields(callee, slot, arg_ty, argument_span);
                         let resolved_param = param_ty.deep_resolved();
-                        let wrong_owner = slot == 0 && method.is_some_and(|m| m.takes_self())
+                        let wrong_owner = slot == 0
+                            && method.is_some_and(|m| m.takes_self())
                             && !arg_ty.is_undetermined()
-                            && super::dispatch::receiver_name(&resolved_param) != super::dispatch::receiver_name(arg_ty);
+                            && super::dispatch::receiver_name(&resolved_param)
+                                != super::dispatch::receiver_name(arg_ty);
                         if wrong_owner || !self.types_compatible(&resolved_param, arg_ty)
                             && !((self.expr_types.resolution().foreign_types.contains_key(&callee.id)
                                 || self.foreign_calls.contains_key(&callee.id)
@@ -2372,7 +2615,9 @@ impl Checker {
                             .iter()
                             .enumerate()
                             .filter(|(_, arg)| is_hole(arg))
-                            .filter_map(|(i, _)| param_at(i + param_offset).map(Type::deep_resolved))
+                            .filter_map(|(i, _)| {
+                                param_at(i + param_offset).map(Type::deep_resolved)
+                            })
                             .collect();
                         Type::Function {
                             required_params: holes.len(),
@@ -2480,7 +2725,9 @@ impl Checker {
         piped_prefix: usize,
         call_span: Span,
     ) {
-        let param_names = scoped_names.unwrap_or_else(|| &self.fn_param_names[callee_name]).to_vec();
+        let param_names = scoped_names
+            .unwrap_or_else(|| &self.fn_param_names[callee_name])
+            .to_vec();
 
         use crate::hir::Argument;
         let mut covered = vec![Argument::Default; param_names.len()];
@@ -2653,7 +2900,10 @@ impl Checker {
 
     fn check_binary(&mut self, left: &Expr, op: BinOp, right: &Expr, span: Span) -> Type {
         let left_ty = self.check_expr_with_expected(left, None);
-        let right_ty = self.check_expr_with_expected(right, None);
+        let expected = (matches!(op, BinOp::Eq | BinOp::NotEq)
+            && (left_ty.is_result() || left_ty.is_option()))
+        .then(|| left_ty.clone());
+        let right_ty = self.check_expr_with_expected(right, expected);
         self.check_binary_types(left_ty, op, &right_ty, left.span, right.span, span)
     }
 
@@ -2790,8 +3040,10 @@ impl Checker {
             matches!(ty, Type::String | Type::StringLiteral(_)) || ty.is_string_literal_union()
         };
         let valid = match op {
-            BinOp::Eq | BinOp::NotEq => self.types_compatible(&left, &right)
-                || (matches!(left, Type::Null) && self.types_compatible(&right, &left)),
+            BinOp::Eq | BinOp::NotEq => {
+                self.types_compatible(&left, &right)
+                    || (matches!(left, Type::Null) && self.types_compatible(&right, &left))
+            }
             BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq => {
                 (left.is_numeric() && right.is_numeric()) || (is_string(&left) && is_string(&right))
             }
@@ -2900,14 +3152,21 @@ impl Checker {
             }
             // Only inferred generic positions must agree in both directions.
             // Concrete field contracts still permit fresh array widening.
-            let (_, template) = fields.iter()
-                .find(|(name, _)| name == &input.name).expect("known constructor field");
+            let (_, template) = fields
+                .iter()
+                .find(|(name, _)| name == &input.name)
+                .expect("known constructor field");
             let mut consistent_evidence = true;
             Self::visit_generic_evidence(template, &actual, params, &mut |name, evidence| {
                 consistent_evidence &= self.record_types_compatible(
-                    evidence, &Self::finish_record_inference(&substitutions[name], first_local));
+                    evidence,
+                    &Self::finish_record_inference(&substitutions[name], first_local),
+                );
             });
-            if conflicts[index] || !consistent_evidence || !self.record_types_compatible(expected, &actual) {
+            if conflicts[index]
+                || !consistent_evidence
+                || !self.record_types_compatible(expected, &actual)
+            {
                 let origin = if input.expr.is_none() {
                     " from spread"
                 } else {
@@ -2930,7 +3189,10 @@ impl Checker {
         }
         (!params.is_empty()).then(|| Type::Applied {
             name: owner.to_owned(),
-            args: params.iter().map(|name| Self::finish_record_inference(&substitutions[name], first_local)).collect(),
+            args: params
+                .iter()
+                .map(|name| Self::finish_record_inference(&substitutions[name], first_local))
+                .collect(),
         })
     }
 
@@ -3024,7 +3286,13 @@ impl Checker {
                                 &mut |generic, evidence| {
                                     if generic == name
                                         && !type_var::any_nested(evidence, &|ty| {
-                                            matches!(ty, Type::Unknown | Type::Error | Type::Never | Type::Var(_))
+                                            matches!(
+                                                ty,
+                                                Type::Unknown
+                                                    | Type::Error
+                                                    | Type::Never
+                                                    | Type::Var(_)
+                                            )
                                         })
                                         && self.types_compatible(
                                             &substitutions[name].deep_resolved(),
@@ -3274,6 +3542,27 @@ impl Checker {
         span: Span,
         syntax: ConstructSyntax,
     ) -> Type {
+        if let Some((owner, variant)) = type_name.split_once('.') {
+            self.unused.used_names.insert(owner.to_owned());
+            let union = self.resolve_type_to_concrete(&Type::Named(owner.to_owned()));
+            let valid = matches!(&union, Type::Union { variants, .. } if variants.iter().any(|(name, _)| name == variant));
+            if !valid {
+                self.emit_error(
+                    format!("unknown variant `{type_name}`"),
+                    span,
+                    ErrorCode::UndefinedName,
+                    "not a variant of this enum",
+                );
+                return Type::Error;
+            }
+            let params = self
+                .env
+                .lookup_type(owner)
+                .map(|info| info.type_params.clone())
+                .unwrap_or_default();
+            let result = self.check_generic_variant(variant, &union, &params, args, span);
+            return if params.is_empty() { union } else { result };
+        }
         let builtin_owner = self.env.lookup(type_name).and_then(|ty| {
             if let Type::Union { name, .. } = ty {
                 Some(name.clone())
@@ -3969,10 +4258,14 @@ impl Checker {
             })
             .collect();
         self.constrain_variant_from_context(owner, params, &substitutions);
-        let inferred_params = params.iter()
-            .filter(|name| substitutions[*name].is_unbound()).cloned().collect::<Vec<_>>();
+        let inferred_params = params
+            .iter()
+            .filter(|name| substitutions[*name].is_unbound())
+            .cloned()
+            .collect::<Vec<_>>();
         let mut positional = 0;
         let mut inputs = Vec::with_capacity(args.len());
+        let mut covered = vec![false; fields.len()];
         for arg in args {
             let (index, expression) = match arg {
                 Arg::Positional(expression) => {
@@ -3985,6 +4278,21 @@ impl Checker {
                     value,
                 ),
             };
+            match index.and_then(|index| covered.get_mut(index)) {
+                Some(used) if !*used => *used = true,
+                Some(_) => self.emit_error(
+                    "constructor field supplied more than once",
+                    expression.span,
+                    ErrorCode::TypeMismatch,
+                    "remove the duplicate argument",
+                ),
+                None => self.emit_error(
+                    "unknown constructor field or excess argument",
+                    expression.span,
+                    ErrorCode::TypeMismatch,
+                    "use the variant's declared fields",
+                ),
+            }
             let template = index.and_then(|index| fields.get(index));
             let expected =
                 template.map(|ty| Self::substitute_generics(ty, &substitutions).deep_resolved());
@@ -4025,12 +4333,19 @@ impl Checker {
             let actual =
                 self.record_input_type(Some(expression), &actual, RecordInputPurpose::Validation);
             let mut consistent_evidence = true;
-            Self::visit_generic_evidence(template, &actual, &inferred_params, &mut |name, evidence| {
-                // The solution may still be a caller parameter awaiting generalization.
-                // Keep its identity instead of finalizing it to unknown.
-                consistent_evidence &= self.record_types_compatible(evidence, &substitutions[name]);
-            });
-            if conflict || !consistent_evidence || !self.record_types_compatible(&expected, &actual) {
+            Self::visit_generic_evidence(
+                template,
+                &actual,
+                &inferred_params,
+                &mut |name, evidence| {
+                    // The solution may still be a caller parameter awaiting generalization.
+                    // Keep its identity instead of finalizing it to unknown.
+                    consistent_evidence &=
+                        self.record_types_compatible(evidence, &substitutions[name]);
+                },
+            );
+            if conflict || !consistent_evidence || !self.record_types_compatible(&expected, &actual)
+            {
                 let (message, label) = self.type_mismatch_detail(&expected, &actual);
                 self.emit_error(message, expression.span, ErrorCode::TypeMismatch, label);
             }
@@ -4073,7 +4388,10 @@ impl Checker {
             ExprKind::Identifier(name) => name,
             _ => return,
         };
-        let union_ty = match self.env.lookup(name) {
+        let qualified_union = name
+            .split_once('.')
+            .map(|(owner, _)| self.resolve_type_to_concrete(&Type::Named(owner.to_owned())));
+        let union_ty = match qualified_union.as_ref().or_else(|| self.env.lookup(name)) {
             Some(value @ Type::Union { .. }) => Some(value),
             _ => match ty {
                 Type::Function { return_type, .. } => Some(return_type.as_ref()),
@@ -4190,7 +4508,9 @@ impl Checker {
         if let ExprKind::Member { object, field } = &target.kind
             && let ExprKind::Identifier(module) = &object.kind
         {
-            if self.struct_methods.contains_key(field) { return None; }
+            if self.struct_methods.contains_key(field) {
+                return None;
+            }
             if self.stdlib.lookup(module, field).is_some() {
                 return None;
             }
@@ -4331,18 +4651,35 @@ impl Checker {
         }
 
         let method_owner = match &dispatch_expr.kind {
-            ExprKind::Identifier(name) if !self.local_names.contains(name)
-                && !self.env.scopes.iter().skip(1).any(|s| s.contains_key(name)) => {
+            ExprKind::Identifier(name)
+                if !self.local_names.contains(name) && !self.env.has_local_binding(name) =>
+            {
                 self.struct_methods.get(name).and_then(|methods| {
                     let owner = super::dispatch::receiver_name(left_ty);
-                    methods.get(owner.as_ref()).filter(|method| method.takes_self()).map(|_| (owner, name.as_str()))
+                    methods
+                        .get(owner.as_ref())
+                        .filter(|method| method.takes_self())
+                        .map(|_| (owner, name.as_str()))
                 })
             }
-            ExprKind::Member { .. } => member_info.filter(|(owner, field)| self.struct_methods.get(*field).is_some_and(|methods| methods.contains_key(*owner))).map(|(owner, field)| (owner.into(), field)),
+            ExprKind::Member { .. } => member_info
+                .filter(|(owner, field)| {
+                    self.struct_methods
+                        .get(*field)
+                        .is_some_and(|methods| methods.contains_key(*owner))
+                })
+                .map(|(owner, field)| (owner.into(), field)),
             _ => None,
         };
         if let Some((owner, name)) = method_owner {
-            self.record_dispatch(dispatch_expr.id, &owner, name, dispatch_expr.span, false, None);
+            self.record_dispatch(
+                dispatch_expr.id,
+                &owner,
+                name,
+                dispatch_expr.span,
+                false,
+                None,
+            );
             self.ctx.pipe_input_type = Some(left_ty.clone());
             return if matches!(right.kind, ExprKind::Call { .. }) {
                 self.check_expr_with_pipe_literal(right, array_literal)
@@ -4390,12 +4727,7 @@ impl Checker {
         if let Some(name) = bare_name
             && !self.stdlib.is_module(name)
             && !self.local_names.contains(name)
-            && !self
-                .env
-                .scopes
-                .iter()
-                .skip(1)
-                .any(|scope| scope.contains_key(name))
+            && !self.env.has_local_binding(name)
         {
             // Type-directed: the piped type names the module, so
             // `[1, 2] |> reverse` is `Array.reverse`.
@@ -4452,12 +4784,7 @@ impl Checker {
         let has_trait_method =
             if !has_overload
                 && let Some(name) = bare_name
-                && !self
-                    .env
-                    .scopes
-                    .iter()
-                    .skip(1)
-                    .any(|scope| scope.contains_key(name))
+                && !self.env.has_local_binding(name)
                 && let Type::Named(type_param) = left_ty
             {
                 let bounds = self.env.get_type_param_bounds(type_param.as_str()).cloned();
@@ -4537,10 +4864,16 @@ impl Checker {
                         self.check_native_required_fields(right, 0, left_ty, right.span);
                         let resolved_first = first_param.deep_resolved();
                         if !self.types_compatible(&resolved_first, left_ty)
-                            && !((self.expr_types.resolution().foreign_types.contains_key(&right.id)
+                            && !((self
+                                .expr_types
+                                .resolution()
+                                .foreign_types
+                                .contains_key(&right.id)
                                 || self.foreign_calls.contains_key(&right.id))
                                 && self.native_argument_compatible(
-                                    &resolved_first, left_ty, None,
+                                    &resolved_first,
+                                    left_ty,
+                                    None,
                                     self.foreign_calls.contains_key(&right.id),
                                 ))
                         {
@@ -4711,13 +5044,19 @@ impl Checker {
 
     fn nullable_argument_evidence(&self, expected: &Type, actual: &Type) -> Type {
         fn normalize(checker: &Checker, ty: &Type, depth: usize) -> Type {
-            if depth >= 64 { return ty.clone(); }
+            if depth >= 64 {
+                return ty.clone();
+            }
             if let Some(alias) = checker.unfold_structural_alias(ty) {
                 return normalize(checker, &alias, depth + 1);
             }
             match ty.resolved() {
-                Type::TsUnion(members) => Checker::union_members(members.iter()
-                    .map(|ty| normalize(checker, ty, depth + 1)).collect()),
+                Type::TsUnion(members) => Checker::union_members(
+                    members
+                        .iter()
+                        .map(|ty| normalize(checker, ty, depth + 1))
+                        .collect(),
+                ),
                 ty => ty,
             }
         }
@@ -4730,7 +5069,13 @@ impl Checker {
         }
     }
 
-    fn resolve_stdlib_return(&mut self, display: &str, result: &Type, null_only: bool, span: Span) -> Type {
+    fn resolve_stdlib_return(
+        &mut self,
+        display: &str,
+        result: &Type,
+        null_only: bool,
+        span: Span,
+    ) -> Type {
         let result = result.deep_resolved();
         if display == "Option.fromNullable"
             && null_only
@@ -4846,9 +5191,7 @@ impl Checker {
                 let (Arg::Positional(e) | Arg::Named { value: e, .. }) = arg;
                 let inst_param = inst_params.get(i + prefix);
                 if is_hole(arg) {
-                    if !callbacks
-                        && let Some(param) = inst_param
-                    {
+                    if !callbacks && let Some(param) = inst_param {
                         self.check_pipe_input(param, left_ty, display_name, i + 1, e.span);
                     }
                     continue;
@@ -4898,7 +5241,8 @@ impl Checker {
         // so chained calls like db.insert(...).values(...).returning() |> await
         // don't collapse to Unknown.
         let null_only = matches!(self.normalize_nullable_type(left_ty, 0), Type::Null);
-        let resolved_ret = self.resolve_stdlib_return(display_name, &inst_ret, null_only, right.span);
+        let resolved_ret =
+            self.resolve_stdlib_return(display_name, &inst_ret, null_only, right.span);
         match (&resolved_ret, left_ty) {
             (_, Type::Foreign { .. }) if matches!(resolved_ret, Type::Var(_)) => left_ty.clone(),
             _ if left_ty.is_result()
@@ -5172,13 +5516,7 @@ impl Checker {
     /// or if the function has only one definition.
     fn resolve_for_block_overload(&self, name: &str, dispatch_ty: &Type) -> Option<Type> {
         let overloads = self.for_block_overloads.get(name)?;
-        if self
-            .env
-            .scopes
-            .iter()
-            .skip(1)
-            .any(|scope| scope.contains_key(name))
-        {
+        if self.env.has_local_binding(name) {
             return None;
         }
         let dispatch_name = super::dispatch::receiver_name(dispatch_ty);
@@ -5358,7 +5696,9 @@ impl Checker {
     /// Resolve a member type without emitting diagnostics (for probe key lookups).
     fn resolve_member_type_silent(&self, obj_ty: &Type, field: &str) -> Type {
         let concrete = match obj_ty {
-            Type::Applied { .. } => self.env.resolve_to_concrete(obj_ty, &simple_resolve_type_expr),
+            Type::Applied { .. } => self
+                .env
+                .resolve_to_concrete(obj_ty, &simple_resolve_type_expr),
             Type::Named(name) => {
                 // Try type definition first (for record types like DrizzleSnippetRepository)
                 if let Some(info) = self.env.lookup_type(name) {
@@ -5946,13 +6286,7 @@ impl Checker {
 
             if !mismatches.is_empty() {
                 let label = mismatches[0].clone();
-                return Some((
-                    format!(
-                        "field mismatch — {}",
-                        mismatches.join(", ")
-                    ),
-                    label,
-                ));
+                return Some((format!("field mismatch — {}", mismatches.join(", ")), label));
             }
         }
 
