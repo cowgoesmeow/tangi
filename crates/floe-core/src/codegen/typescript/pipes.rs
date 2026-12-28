@@ -276,13 +276,12 @@ impl TypeScriptGenerator<'_> {
         let json_parse_template = intrinsic
             .filter(|function| function.module == "JSON" && function.name == "parse")
             .map(|function| {
-                let result = match stage.ty.as_ref() {
-                    Type::Function { return_type, .. } if partial => return_type.as_ref(),
-                    ty => ty,
-                };
-                let selected = result.result_ok()
-                    .and_then(|ty| self.callback_input(ty))
-                    .unwrap_or_else(|| "unknown".into());
+                // Utility types may have a lossy checked representation. Preserve
+                // the complete explicit argument, including nested parameters.
+                let selected = types.first().map_or_else(
+                    || "unknown".to_owned(),
+                    |ty| Self::doc_to_string(&self.emit_type_expr(ty)),
+                );
                 function.codegen.replacen(
                     "JSON.parse($0)",
                     &format!("(JSON.parse($0) as {selected})"),

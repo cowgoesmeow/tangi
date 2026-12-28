@@ -290,10 +290,18 @@ struct Payload { name: string }
 export fn decode(text: string) { JSON.parse<unknown>(text) }
 export fn unchecked(text: string) { JSON.parse<Payload>(text) }
 export fn generic<T>(text: string) { JSON.parse<T>(text) }
+export fn excluded(text: string) { JSON.parse<Exclude<string, number>>(text) }
 export fn parsedMany(xs: Array<string>) { Array.map(xs, JSON.parse) }
 "#, r#"
 function hasName(value: unknown): value is { name: string } {
     return typeof value === 'object' && value !== null && 'name' in value && typeof value.name === 'string';
+}
+const narrowed = excluded('"ok"');
+if (narrowed.ok) {
+    const text: string = narrowed.value;
+    // @ts-expect-error the utility removes the number alternative
+    const invalid: number = narrowed.value;
+    assert(text === 'ok');
 }
 const parsed = decode('{"name":"Ada"}');
 assert(parsed.ok);
