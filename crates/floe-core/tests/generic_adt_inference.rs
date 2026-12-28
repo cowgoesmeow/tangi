@@ -52,7 +52,7 @@ const genericResult: Reply<number> = generic(42);
 if (genericResult.__tag !== 'Ready' || genericResult.value !== 42) throw Error('generic');
 if (echo(result) !== result) throw Error('identity');
 const empty = absent();
-if (empty.__tag !== 'NestedValue' || empty.value != null) throw Error('absence');
+if (empty.__tag !== 'NestedValue' || empty.value !== undefined) throw Error('absence');
 const local = unrelated();
 if (local.__tag !== 'Ready' || local.value !== 'ok') throw Error('local context');
 const nestedUnit = nestedMissing();

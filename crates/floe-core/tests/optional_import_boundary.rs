@@ -65,14 +65,15 @@ export fn legacy(value: Legacy): Option<string | null> { required(value).clear }
 export fn mixed(left: Legacy, right: Required): string { restStates(left, right) }
 export fn prefix(value: Required): string { prefixed(Some("set"), value) }
 export fn empty(): string { prefixed() }
+typealias Output = { label: Option<string>, clear: Option<string | null> }
 export fn relay(value: Input): string { inspect(value) }
 export fn relayNested(values: Array<Label>): string { nested(values) }
-export fn readBack(): Input {
+export fn readBack(): Output {
   const value = read(true)
   { label: value.label, clear: value.clear }
 }
 export fn readMissingBack() { read(false) }
-export fn readRequiredBack(): Input {
+export fn readRequiredBack(): Output {
   const value = read(false)
   { label: value.label, clear: value.clear }
 }
@@ -94,14 +95,14 @@ import { prefix, empty } from './main.ts';
 function equal(actual: string, expected: string) {
   if (actual !== expected) throw Error(`${actual} !== ${expected}`);
 }
-equal(relay({ label: null, clear: undefined }), '{}');
+equal(relay({ label: undefined, clear: undefined }), '{}');
 if (false) {
   // @ts-expect-error null is not absence for a non-nullable label
   relay({ label: null, clear: undefined });
 }
 equal(relay({ label: undefined, clear: null }), '{"clear":null}');
 equal(relay({ label: 'present', clear: 'set' }), '{"label":"present","clear":"set"}');
-const input = { label: null, clear: undefined };
+const input = { label: undefined, clear: undefined };
 equal(relay(input), '{}');
 if (!Object.hasOwn(input, 'label') || input.label !== undefined || !Object.hasOwn(input, 'clear')) throw Error('mutated input');
 equal(mixed({ clear: null }, { clear: null }), 'null|null');
@@ -136,7 +137,7 @@ for (const mode of [0, 1, 2]) {
   }
   const optional = optionalFlagsBack(mode);
   for (const key of ['enabled', 'count', 'text'] as const) {
-    // Optional undefined normalizes to omission; null is only retained for Settable.
+    // Optional undefined normalizes to omission; null remains a present value.
     if (Object.hasOwn(optional, key) !== (mode === 2)) throw Error('optional own key state changed');
   }
 }

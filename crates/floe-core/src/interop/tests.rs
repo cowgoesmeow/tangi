@@ -281,14 +281,13 @@ fn wrap_object_wraps_fields() {
         wrapped,
         record_with_object_methods(vec![
             ("name".to_string(), Type::String),
-            ("value".to_string(), Type::option_of(Type::Number)),
+            ("value".to_string(), Type::TsUnion(vec![Type::Number, Type::Null])),
         ])
     );
 }
 
 #[test]
-fn wrap_optional_nullable_becomes_settable() {
-    // x?: string | null → Settable<string>
+fn optional_nullable_reads_preserve_null_as_a_payload() {
     let ts = TsType::Object(vec![ObjectField {
         name: "email".to_string(),
         ty: TsType::Union(vec![TsType::Primitive("string".to_string()), TsType::Null]),
@@ -299,7 +298,7 @@ fn wrap_optional_nullable_becomes_settable() {
         wrapped,
         record_with_object_methods(vec![(
             "email".to_string(),
-            Type::Settable(Arc::new(Type::String))
+            Type::option_of(Type::TsUnion(vec![Type::String, Type::Null]))
         ),])
     );
 }
