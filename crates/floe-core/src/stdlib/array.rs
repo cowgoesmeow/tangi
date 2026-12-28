@@ -14,7 +14,7 @@ pub fn register(fns: &mut Vec<StdlibFn>) {
         stdlib_fn!("Array", "sortWith", [array_of(t.clone()), fun(vec![t.clone(), t.clone()], Type::Number)], array_of(t.clone()), "[...$0].sort($1)"),
         stdlib_fn!("Array", "map", [array_of(t.clone()), fun(vec![t.clone()], u.clone())], array_of(u.clone()), "$0.map($1)"),
         stdlib_fn!("Array", "filter", [array_of(t.clone()), fun(vec![t.clone()], Type::Bool)], array_of(t.clone()), "$0.filter($1)"),
-        stdlib_fn!("Array", "count", [array_of(t.clone()), fun(vec![t.clone()], Type::Bool)], Type::Number, "(<$T extends unknown>($array: $T[], $test: ($item: $T) => boolean) => $array.reduce(($total, $item) => $test($item) ? $total + 1 : $total, 0))($0, $1)"),
+        stdlib_fn!("Array", "count", [array_of(t.clone()), fun(vec![t.clone()], Type::Bool)], Type::Number, "$0.reduce(($total, $item) => ($1)($item) ? $total + 1 : $total, 0)"),
         stdlib_fn!("Array", "find", [array_of(t.clone()), fun(vec![t.clone()], Type::Bool)], option_of(t.clone()), "$0.find($1)"),
         stdlib_fn!("Array", "findMap", [array_of(t.clone()), fun(vec![t.clone()], option_of(u.clone()))], option_of(u.clone()), "(<$T, $U,>($array: $T[], $mapper: ($item: $T) => $U | undefined): $U | undefined => { for (const $item of $array) { const $mapped = $mapper($item); if ($mapped !== undefined) return $mapped; } return undefined; })($0, $1)"),
         stdlib_fn!("Array", "findIndex", [array_of(t.clone()), fun(vec![t.clone()], Type::Bool)], option_of(Type::Number), "(() => { const _i = $0.findIndex($1); return _i === -1 ? undefined : _i; })()"),

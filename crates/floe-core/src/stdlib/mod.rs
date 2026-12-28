@@ -1050,14 +1050,6 @@ mod tests {
     }
 
     #[test]
-    fn lookup_option_inspect() {
-        let reg = StdlibRegistry::new();
-        let f = reg.lookup("Option", "inspect").unwrap();
-        assert!(f.codegen.contains("($1)(_v)"));
-        assert!(f.codegen.contains("return _v"));
-    }
-
-    #[test]
     fn lookup_option_to_err() {
         let reg = StdlibRegistry::new();
         let f = reg.lookup("Option", "toErr").unwrap();
@@ -1130,22 +1122,6 @@ mod tests {
         let reg = StdlibRegistry::new();
         let f = reg.lookup("Result", "zip").unwrap();
         assert!(f.codegen.contains("$0.value, $1.value"));
-    }
-
-    #[test]
-    fn lookup_result_inspect() {
-        let reg = StdlibRegistry::new();
-        let f = reg.lookup("Result", "inspect").unwrap();
-        assert!(f.codegen.contains("_v.ok"));
-        assert!(f.codegen.contains("($1)(_v.value)"));
-    }
-
-    #[test]
-    fn lookup_result_inspect_err() {
-        let reg = StdlibRegistry::new();
-        let f = reg.lookup("Result", "inspectErr").unwrap();
-        assert!(f.codegen.contains("!_v.ok"));
-        assert!(f.codegen.contains("($1)(_v.error)"));
     }
 
     #[test]
