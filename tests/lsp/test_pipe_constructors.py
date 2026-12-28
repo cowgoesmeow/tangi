@@ -10,6 +10,8 @@ from .conftest import open_doc
 
 @pytest.mark.parametrize('values,name,probe', [
     ('[4, 4, 2]', 'Set.fromArray', 'v instanceof Set && v.size === 2 && v.has(4)'),
+    ('[((x: number) => x, "key")]', 'Map.fromArray', 'v instanceof Map && [...v.keys()][0](42) === 42'),
+    ('[(1, (x: number) => x, "key")]', 'Set.fromArray', 'v instanceof Set && v.size === 1'),
     ('[("key", 7)]', 'Map.fromArray', 'v instanceof Map && v.get("key") === 7'),
     ('[("key", "text")]', 'URLSearchParams.fromArray', 'v.get("key") === "text"'),
     ('[4, 4, 2]', 'fromArray', 'v === 3'),
