@@ -765,6 +765,11 @@ const body = Http.get(url) |> Promise.await? |> Http.text |> Promise.await?
 // For hosts without them, install a host adapter before calling these operations,
 // or import your application's typed transport adapter; no polyfill is bundled.
 // Missing fetch is caught as Err(Error); missing URL is a URL.parse Err(ParseError).
+// JSON.stringify(value) returns Option<string>: native top-level undefined/function
+// values produce None, not the string "undefined". Some(0) serializes as "0".
+// Object properties whose values are undefined are omitted; array slots serialize
+// as null. Cycles, BigInt and throwing toJSON retain native exceptions.
+// JSON.parse returns Result<unknown, ParseError>, not a schema-validated value.
 
 // Set<T> — immutable unique collections
 const tags = Set.fromArray(["urgent", "bug", "frontend"])

@@ -85,3 +85,36 @@ for (const exec of [direct, piped, strict]) {
 "#);
 }
 
+#[test]
+fn json_stringify_preserves_absence_native_exceptions_and_entries() {
+    strict_run(r#"
+export fn direct(value: unknown): Option<string> { JSON.stringify(value) }
+export fn piped(value: unknown): Option<string> { value |> JSON.stringify }
+export fn inferred(value: unknown) { JSON.stringify(value) }
+export fn none(): Option<string> { JSON.stringify(None) }
+export fn zero(): Option<string> { JSON.stringify(Some(0)) }
+export fn functionValue(): Option<string> { JSON.stringify(() => 1) }
+export fn objectValue(): Option<string> { JSON.stringify({ absent: None, present: Some(0) }) }
+export fn arrayValue(): Option<string> { JSON.stringify([None, Some(0)]) }
+"#, r#"
+const strict: (value: unknown) => string | undefined = inferred;
+// @ts-expect-error native stringify can return undefined
+const invalid: string = inferred(undefined);
+assert(none() === undefined && zero() === '0' && functionValue() === undefined);
+assert(objectValue() === '{"present":0}' && arrayValue() === '[null,0]');
+for (const stringify of [direct, piped, strict]) {
+    assert(stringify(undefined) === undefined);
+    assert(stringify(() => 1) === undefined);
+    assert(stringify(null) === 'null');
+    const sparse = new Array(3); sparse[1] = 0;
+    assert(stringify(sparse) === '[null,0,null]');
+    const circular: { self?: unknown } = {}; circular.self = circular;
+    for (const invalid of [circular, 1n, { toJSON() { throw Error('hook'); } }]) {
+        let threw = false;
+        try { stringify(invalid); } catch { threw = true; }
+        assert(threw);
+    }
+}
+"#);
+}
+

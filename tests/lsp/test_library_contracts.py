@@ -18,3 +18,12 @@ def test_capture_slots_are_optional(lsp):
     assert not open_doc(lsp, URI, source).errors
     text = hover_text(lsp.hover(URI, *at(source, 'captures(')))
     assert 'Option<Array<Option<string>>>' in text, text
+
+
+def test_json_output_requires_absence_handling(lsp):
+    source = 'const serialized = JSON.stringify(None)\n'
+    assert not open_doc(lsp, URI, source).errors
+    text = hover_text(lsp.hover(URI, *at(source, 'serialized =')))
+    assert 'Option<string>' in text, text
+    errors = open_doc(lsp, URI, 'const serialized: string = JSON.stringify(None)\n').errors
+    assert errors, 'stringify cannot promise a string for undefined'

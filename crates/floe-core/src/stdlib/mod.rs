@@ -1000,7 +1000,7 @@ mod tests {
     fn lookup_json_stringify() {
         let reg = StdlibRegistry::new();
         let f = reg.lookup("JSON", "stringify").unwrap();
-        assert_eq!(f.codegen, "JSON.stringify($0)");
+        assert_eq!(f.codegen, "(JSON.stringify($0) as string | undefined)");
     }
 
     // ── Option new functions ──────────────────────────────────
