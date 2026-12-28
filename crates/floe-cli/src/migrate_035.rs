@@ -163,19 +163,19 @@ fn after_group(tokens: &[Token], start: usize) -> Result<usize> {
     bail!("unclosed delimiter on line {}", tokens[start].span.line)
 }
 
-// Resolve only locally declared nominal record impls. Imports, traits and
-// structural/non-record extensions retain their 0.35 calling convention.
+// Migrate only unambiguous calls to local nominal owners.
 fn qualify_methods(program: &mut Program, source: &str) -> Result<Vec<(usize, usize, String)>> {
     let tokens = Lexer::new(source).tokenize();
     let structs: BTreeSet<_> = tokens
         .windows(2)
         .filter_map(|pair| match (&pair[0].kind, &pair[1].kind) {
-            (K::Struct, K::Identifier(name)) => Some(name.clone()),
+            (K::Struct | K::Enum, K::Identifier(name)) => Some(name.clone()),
             _ => None,
         })
         .collect();
     let mut methods: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let mut ordinary = scope_names(&program.items);
+    let ordinary = scope_names(&program.items);
+    let mut extensions = BTreeSet::new();
     for item in &program.items {
         if let ItemKind::ForBlock(block) = &item.kind {
             let TypeExprKind::Named { name, .. } = &block.type_name.kind else {
@@ -188,9 +188,16 @@ fn qualify_methods(program: &mut Program, source: &str) -> Result<Vec<(usize, us
                         .or_default()
                         .insert(name.clone());
                 } else {
-                    ordinary.insert(function.name.clone());
+                    extensions.insert(function.name.clone());
                 }
             }
+        }
+    }
+    // Do not suppress a receiver overload just because a primitive or trait
+    // dispatch also exists. Reject bare uses rather than guessing the receiver.
+    for name in extensions {
+        if let Some(owners) = methods.get_mut(&name) {
+            owners.clear();
         }
     }
     let mut edits = Vec::new();
@@ -378,6 +385,12 @@ fn migrate_expr_calls(
             if let ExprKind::Identifier(name) = &callee.kind {
                 if !names.contains(name) {
                     if let Some(owners) = methods.get(name) {
+                        if owners.is_empty() {
+                            bail!(
+                                "line {}: ambiguous 0.35 method call `{name}` shared by an extension or trait; qualify the owner first; no files changed",
+                                callee.span.line
+                            );
+                        }
                         if owners.len() != 1 {
                             bail!(
                                 "line {}: ambiguous 0.35 method call `{name}`; qualify it explicitly with one of: {}; no files changed",
@@ -459,7 +472,7 @@ fn nested(user: User): string {
     }
 
     #[test]
-    fn preserves_ordinary_trait_and_nonstruct_extension_functions() {
+    fn preserves_ordinary_bindings_and_rejects_mixed_receiver_overloads() {
         for extra in [
             "fn text(user: User): string { user.name }",
             "for string { fn text(self): string { self } }",
@@ -468,6 +481,15 @@ fn nested(user: User): string {
             let source = format!(
                 "type User = {{ name: string }}\nfor User {{ fn text(self): string {{ self.name }} }}\n{extra}\nfn use(user: User): string {{ text(user) }}"
             );
+            if !extra.starts_with("fn ") {
+                assert!(
+                    convert(&source)
+                        .unwrap_err()
+                        .to_string()
+                        .contains("ambiguous 0.35")
+                );
+                continue;
+            }
             let converted = convert(&source).unwrap();
             assert!(
                 converted.ends_with("fn use(user: User): string { text(user) }"),
