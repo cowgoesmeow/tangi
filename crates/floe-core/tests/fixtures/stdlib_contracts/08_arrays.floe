@@ -1,0 +1,4 @@
+export fn grouped(xs: Array<Option<number>>, key: (Option<number>) -> string) { Array.groupBy(xs, key) }
+export fn partitioned(xs: Array<Option<number>>, test: (Option<number>) -> boolean) { Array.partition(xs, test) }
+export fn folded(xs: Array<number>, f: (number, number) -> number) { Array.reduce(xs, f, 10) }
+export fn indexed(xs: Array<number>, index: number) { Array.at(xs, index) }
