@@ -55,11 +55,12 @@ for (const template of ["react", "tanstack"]) {
     }
     run(app, ...check);
     // Execute emitted domain code as a real typed consumer, without browser globals.
+    run(app, "floe", "add", "bun");
     const probe = join(app, "verify-domain.ts");
     try {
       writeFileSync(probe, `
 import { strict as assert } from "node:assert";
-import { initialReview, transition, statusLabel, canSubmit, canApprove, pendingTitles, submitAction, approveAction, resetAction } from "./.floe/src/review.ts";
+import { initialReview, transition, statusLabel, canSubmit, canApprove, pendingTitles, submitAction, approveAction, resetAction } from "./src/review.fl";
   const Submit = submitAction(), Approve = approveAction(), Reset = resetAction();
   let state = initialReview();
   assert.equal(statusLabel(state), "Draft");
@@ -84,7 +85,7 @@ import { initialReview, transition, statusLabel, canSubmit, canApprove, pendingT
   assert.deepEqual(pendingTitles([]), []);
   assert.deepEqual(items, [{ title: "First", complete: false }, { title: "Done", complete: true }, { title: "Last", complete: false }]);
 `);
-      run(app, "bun", probe);
+      run(app, "bun", "--preload", "./floe/preload.ts", probe);
     } finally {
       unlinkSync(probe);
     }
