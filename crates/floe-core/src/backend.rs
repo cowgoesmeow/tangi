@@ -31,16 +31,21 @@ pub(crate) fn generate(
 // A template can expand one expression into several target nodes. Scope
 // markers restore the enclosing origin after each nested expression, even
 // when lowering emits operands in a different order than they were written.
-struct Origins(Vec<(usize, Origin)>);
+struct Origins { marks: Vec<(usize, Origin)>, has_integers: bool }
 
 impl Origins {
     fn lookup(&self, offset: usize) -> Origin {
-        let index = self.0.partition_point(|(start, _)| *start <= offset);
-        self.0[index - 1].1
+        let index = self.marks.partition_point(|(start, _)| *start <= offset);
+        self.marks[index - 1].1
     }
 }
 
 impl VisitMut<'_> for Origins {
+    fn visit_numeric_literal(&mut self, literal: &mut oxc_ast::ast::NumericLiteral<'_>) {
+        self.has_integers |= readable_integer(literal.value) && literal.value % 1000.0 == 0.0;
+        self.visit_span(&mut literal.span);
+    }
+
     fn visit_span(&mut self, span: &mut Span) {
         *span = at(self.lookup(span.start as usize));
     }
@@ -58,14 +63,6 @@ fn readable_integer(value: f64) -> bool {
     (1000.0..=9_007_199_254_740_991.0).contains(&value) && value.fract() == 0.0
 }
 
-#[derive(Default)]
-struct IntegerCandidates(bool);
-
-impl VisitMut<'_> for IntegerCandidates {
-    fn visit_numeric_literal(&mut self, literal: &mut oxc_ast::ast::NumericLiteral<'_>) {
-        self.0 |= readable_integer(literal.value) && literal.value % 1000.0 == 0.0;
-    }
-}
 
 struct NumberEdit {
     span: Span,
@@ -262,11 +259,11 @@ pub(crate) fn emit(
     let ast = AstBuilder::new(&arena);
     let kind = SourceType::ts().with_jsx(has_jsx);
     let module_span = Origin::new(0, source.len(), 1, 1);
-    let mut origins = Origins(vec![(0, module_span)]);
+    let mut origins = Origins { marks: vec![(0, module_span)], has_integers: false };
     let mut stack = Vec::new();
     let mut text = String::with_capacity(source.len());
     for (origin, fragment) in fragments {
-        origins.0.push((text.len(), origin));
+        origins.marks.push((text.len(), origin));
         let mut current = origin;
         fragment.render_mapped(&mut text, |out, mark| {
             current = if let Some(inner) = mark {
@@ -275,7 +272,7 @@ pub(crate) fn emit(
             } else {
                 stack.pop().expect("balanced expression origins")
             };
-            origins.0.push((out.len(), current));
+            origins.marks.push((out.len(), current));
         });
         text.push('\n');
     }
@@ -306,9 +303,6 @@ pub(crate) fn emit(
         ast.vec(),
         body,
     );
-    let mut target = target;
-    let mut integers = IntegerCandidates::default();
-    integers.visit_program(&mut target);
     let checked = SemanticBuilder::new()
         .with_check_syntax_error(true)
         .build(&target);
@@ -329,7 +323,7 @@ pub(crate) fn emit(
             })
             .build(&target);
         let edits;
-        (code, edits) = if integers.0 {
+        (code, edits) = if origins.has_integers {
             readable_numbers(printed.code, kind)
         } else {
             (printed.code, Vec::new())
