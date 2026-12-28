@@ -1,6 +1,6 @@
 # Floe roadmap
 
-[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility and rollback](COMPATIBILITY.md) · [Last shipped plan: 0.36](https://github.com/cowgoesmeow/privfloe/tree/v0.36.0-privfloe.2/floe-roadmap)
+[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility and rollback](COMPATIBILITY.md) · [Last shipped plan: 0.37](https://github.com/cowgoesmeow/privfloe/tree/v0.37.0-privfloe.1/floe-roadmap)
 
 **Goal:** A TypeScript team can move a domain module to Floe, use it from an unchanged application, debug it in its normal editor, and ship or roll it back without maintaining a second implementation. Floe should earn its place through precise types, readable data transformations, exhaustive matching and explicit failure handling. Keep JavaScript's ecosystem, framework tooling and deployment model.
 
@@ -18,7 +18,7 @@ These are related failures, not proof of a single implementation defect. Plan th
 
 ## Sequence and status
 
-**0.37 is one release.** The four milestones previously scheduled for 0.37–0.40 are internal checkpoints in [one task list](TASKS.md). Start measurements and external access requests early, then work through S → P → L → A. Keep every exit criterion and compare the integrated candidate against 0.36.0-privfloe.2. No intermediate releases or task cap. Fix confirmed regressions immediately.
+**0.38: Everyday Floe.** Prioritize type-directed async composition and fail-fast workflows. Reopen specific contracts exposed by the mixed storefront, including [discarded callback arguments](https://github.com/cowgoesmeow/privfloe/issues/532). Compare with 0.37.0-privfloe.1. No RC or new runtime.
 
 | ID | Proposed slot | Outcome | Depends on | Status |
 |---|---|---|---|---|
