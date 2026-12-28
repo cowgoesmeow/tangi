@@ -1,46 +1,61 @@
-# Floe 0.34 — Move a module across the TypeScript boundary
+# Floe 0.35 — Idiomatic output and precise absence
 
-[Long-term roadmap](README.md) · [0.33 evidence](https://github.com/cowgoesmeow/privfloe/blob/v0.33.0-privfloe.1/floe-roadmap/TASKS.md) · [Compatibility](COMPATIBILITY.md)
+[Long-term plan](README.md) · [0.34 evidence](https://github.com/cowgoesmeow/privfloe/tree/v0.34.0-privfloe.1/floe-roadmap) · [Measurements](BASELINE.md) · [Compatibility](COMPATIBILITY.md)
 
-**Decision rule:** Direct support needs accepted and rejected examples, a strict downstream declaration check and observed runtime values. An adapter keeps the TypeScript-only operation behind a typed function. Unsupported constructs must fail at a useful location with a remedy. Do not equate an accepted import with a guarantee of inference or runtime validation.
+Produce ordinary JavaScript that a TypeScript team can debug. Keep the existing module ABI unless an explicit absence correction requires a migration. No runtime package. An extra closure is preferable to a moved effect.
 
-## Tasks
+## A — Contracts
 
-- [x] **296. Inventory existing coverage.** Keep successful fixtures. Identify missing combinations rather than adding another compiler or a new test harness.
-- [x] **297. Imported calls.** Combine constrained and default generics, overloads, callbacks, optional and rest arguments, promises and pipes.
-- [x] **298. Imported data.** Compare omission, exact optional keys, readonly tuples and arrays, index signatures and missing reads.
-- [x] **299. Narrowing.** Check discriminants, literal unions and mapped records, separating projections from flow-dependent TypeScript.
-- [x] **300. Public declarations.** Check re-exports, aliases, recursive records, branded inputs, grouped types and generic results from a clean consumer.
-- [x] **301. Delivery.** Compare workspace and installed ESM exports, wildcard exclusions, declarations, maps and helper entry points.
-- [x] **302. SDKs.** Apply strict positive and negative checks to real schema, query, HTTP and React examples.
-- [x] **303. Migration.** Move a module between languages, verify the unchanged caller, then restore its original package and API.
-- [x] **304. Maintain the matrix.** Publish classifications, remedies, upgrade guidance and permanent verification commands; record the milestone decision.
+- [ ] 305. Record 0.34 output and handwritten counterparts, including checkout.
+- [ ] 306. Compare evaluation traces for branches, arguments, receivers, defaults, errors and promises.
+- [ ] 307. Specify absence, presence, nullable payloads and migration.
+- [ ] 308. Exercise representations across generic, nested, package and transport boundaries. Decide before implementation.
+- [ ] 309. Measure actual JS structure, uncompressed bytes and compressed bundles separately from maps.
 
-## Starting evidence (0.33)
+## B — Precise absence
 
-| Boundary | Existing evidence | Missing comparison |
-|---|---|---|
-| Calls | [Packed inference](../crates/floe-cli/tests/inference_parity.rs) exercises identity, two overloads, callbacks and pipes. | Constraints and defaults combined with optional, rest and awaited calls. |
-| Data | [Optional fields](../crates/floe-core/tests/optional_import_boundary.rs) distinguish omission, `false` and explicit clear. | Readonly projections, indexing and narrowing after declaration decoding. |
-| Public API | [Packed packages](../crates/floe-cli/tests/packed_monorepo.rs) execute TS → Floe → TS without sources. | Recursive and branded contracts at re-export boundaries. |
-| Resolution | [Export checks](../crates/floe-core/tests/npm_exports_resolution.rs) distinguish explicit, blocked and missing paths. | Specific wildcard exclusions competing with a broad export in linked and packed delivery. |
-| SDKs | [Package suites](../experiments/tsrs-interop/fixtures/verify.ts) exercise React, schemas and real libraries. | Identify which callbacks and data models cross directly and which need a typed adapter. |
-| Rollback | [Release contracts](../scripts/verify-contracts.mjs) restore a prior compiler and implementation. | Replace the implementation language with no edits to an independent consumer. |
+- [ ] 310. Accept and emit the null singleton.
+- [ ] 311. Support nullable type positions and aliases.
+- [ ] 312. Narrow null tests and check nullable patterns for coverage and redundancy.
+- [ ] 313. Use undefined alone for None, including matches and equality.
+- [ ] 314. Preserve nullable TypeScript values on import and export.
+- [ ] 315. Distinguish omission from a required undefined-valued key.
+- [ ] 316. Keep explicit Settable operations and argument positions distinct.
+- [ ] 317. Preserve present null in library operations and expose deliberate conversions.
+- [ ] 318. Align generated helpers, declarations and predicates.
+- [ ] 319. Reject ambiguous erasure unless a lossless representation is approved.
+- [ ] 320. Verify migration diagnostics, highlighting, formatting and editor behavior before emission optimizations.
 
-## Candidate evidence
+## C — Structured control flow
 
-**T decision:** Maintain the [published boundary matrix](../site/src/content/docs/projects/interop.md#what-crosses-directly) by construct. Extend the owning regression when a new SDK breaks a supported case. Do not promise arbitrary TypeScript control flow, mutable views of readonly arrays or a new type-expression grammar.
+- [ ] 321. Select return, assignment, discard, condition and expression destinations.
+- [ ] 322. Lift only when lexical scope, order and single evaluation survive.
+- [ ] 323. Emit branch statements for complex tails and preserve simple ternaries.
+- [ ] 324. Choose switches or ordered guards without repeating effects.
+- [ ] 325. Simplify Option and boolean tests only with safe payloads and fallbacks.
+- [ ] 326. Propagate failures with direct returns.
+- [ ] 327. Remove avoidable async frames without changing adoption or exceptions.
+- [ ] 328. Scope string captures and evaluate regexes once per attempted arm.
 
-| Gate | Direct evidence | Adapter or unsupported boundary |
-|---|---|---|
-| [Packed inference](../crates/floe-cli/tests/inference_parity.rs) | Defaults before contextual inference, constraints, overloads, optional and variadic calls, callbacks through promises and pipes | A supplied `Option` argument uses `Some`; omission is a separate call. |
-| [Imported data](../crates/floe-core/tests/data_shapes.rs) and [conversions](../crates/floe-core/tests/optional_import_boundary.rs) | Exact optional properties, readonly reads, fixed tuples, pure mutable and readonly string indexes, per-position rest conversion | Copy a readonly array before mutation. An explicit mutable annotation may pass Floe and fail TypeScript. Mixed and numeric indexes need a typed lookup. |
-| [Union contracts](../crates/floe-core/tests/union_boundary.rs) | Known mapped fields, literal payloads and native pattern narrowing | Forward a foreign union to a typed TS discriminator function. A `.kind` comparison in Floe does not establish the narrower TS arm. |
-| [Public declarations](../crates/floe-cli/tests/packed_monorepo.rs) | Re-exports, aliases, recursion, generic envelopes, branded values and both halves of a record intersection | Validate branded strings and construct grouped union/intersection values in the SDK. No grouped native alias syntax. |
-| [ESM delivery](../crates/floe-cli/tests/package_patterns.rs) and [helpers](../crates/floe-cli/tests/helpers.rs) | Linked and installed patterns, exact exceptions, private exclusions, source maps, separate helper entries and generated siblings | No fallback to a hidden entry or to workspace sources after packing. |
-| [Real SDK corpus](../experiments/tsrs-interop/fixtures/packages/real-corpus.ts) and [React](../experiments/tsrs-interop/fixtures/react19/verify.ts) | Zod transforms, TanStack selection and contextual React events, strict TS 5.9/6/7 callers | TS owns Kysely and Drizzle query compilation, Hono request handling, and React framework setup. |
-| [Implementation swap](../experiments/terminal-width/qualify.ts) | The same strict caller uses the original TS, generated JS from Floe, then restored TS. Both runtimes execute each stage. | The original deployment artifact is the rollback mechanism. Migration is not a reverse transpiler. |
+## D — JavaScript idioms
 
-Run `bun run verify` with Playwright configured for compiler, CLI, LSP and frozen contracts. Install the separate SDK dependencies with `(cd experiments/tsrs-interop && bun install --frozen-lockfile)`. From the root, point `FLOE` at the absolute candidate for `bun run verify:packages`, `bun run verify:backends`, `bun run verify:migration` and `bun run experiments/terminal-width/qualify.ts`. Run the [two-compiler rehearsal](COMPATIBILITY.md#034-upgrade-and-rollback) independently. See [measurements](BASELINE.md) and [upgrade steps](../site/src/content/docs/start.md#upgrade-from-033).
+- [ ] 329. Minimize and stabilize generated bindings.
+- [ ] 330. Simplify records while preserving special keys and getters.
+- [ ] 331. Use direct calls for safe pipes and placeholders.
+- [ ] 332. Simplify library expansions without changing callback semantics.
+- [ ] 333. Use native validation and exception statements where boundaries permit.
+- [ ] 334. Remove redundant interop adapters without losing receivers or identity.
+- [ ] 335. Share substantial repeated helpers and emit none when unused.
+- [ ] 336. Preserve readable literals and grouping in final output.
 
-Native deployment and production authorization remain separate RC requirements (#439 and #440).
+## E — Qualification
+
+- [ ] 337. Check branch origins, mappings and exception locations.
+- [ ] 338. Execute Node, Bun and browser cases, strict packed consumers, upgrade and rollback.
+- [ ] 339. Compare generated code and performance with 0.34; explain regressions against calibrated controls.
+
+## F — Delivery
+
+- [ ] 340. Update both documentation audiences, actual playground comparisons, example applications, release notes and approval evidence.
+
+Measure avoidable tail wrappers separately from all wrappers. Proposed goals: 80% fewer IIFEs, 50% fewer redundant temporaries, 10% smaller affected JS and no material compressed-size or runtime regression. Do not remove required guards or hide cost in helpers to meet a target. Preserve all independent release gates.

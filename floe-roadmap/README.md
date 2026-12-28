@@ -1,6 +1,6 @@
 # Floe roadmap
 
-[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility and rollback](COMPATIBILITY.md) · [Last shipped plan: 0.33](https://github.com/cowgoesmeow/privfloe/tree/v0.33.0-privfloe.1/floe-roadmap)
+[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility and rollback](COMPATIBILITY.md) · [Last shipped plan: 0.34](https://github.com/cowgoesmeow/privfloe/tree/v0.34.0-privfloe.1/floe-roadmap)
 
 **Goal:** A TypeScript team can move a domain module to Floe, use it from an unchanged application, debug it in its normal editor, and ship or roll it back without maintaining a second implementation. Floe should earn its place through precise types, readable data transformations, exhaustive matching and explicit failure handling. Keep JavaScript's ecosystem, framework tooling and deployment model.
 
@@ -23,12 +23,13 @@ One primary outcome at a time. Version numbers are planning slots. If a mileston
 | ID | Proposed slot | Outcome | Depends on | Status |
 |---|---|---|---|---|
 | C | 0.33 | [Trust the semantics](#c--trust-the-semantics) | Shipped 0.32 fixtures | Maintained at [42fb5e77](https://github.com/cowgoesmeow/privfloe/blob/42fb5e77/floe-roadmap/TASKS.md#candidate-evidence); reopen on a broken rule |
-| T | 0.34 | [Move a module across the TypeScript boundary](#t--move-a-module-across-the-typescript-boundary) | C: values, effects, failure paths | [Candidate under review, tasks 296–304](TASKS.md#candidate-evidence) |
-| E | 0.35 | [Simplify application code](#e--simplify-application-code) | T: distinguish inference problems from missing syntax | Planned |
-| S | 0.36 | [Finish the core library](#s--finish-the-core-library) | E: repeated application needs; C: semantics | Planned |
-| P | 0.37 | [Meet build and watch budgets](#p--meet-build-and-watch-budgets) | C: clean-build equivalence; T: real projects | Planned |
-| L | 0.38 | [Bound editor cost and stale state](#l--bound-editor-cost-and-stale-state) | P: dependency evidence; T: mixed workspaces | Planned |
-| A | 0.39 | [Prove adoption and recovery](#a--prove-adoption-and-recovery) | C–L: supported workflows and budgets | Planned |
+| T | 0.34 | [Move a module across the TypeScript boundary](#t--move-a-module-across-the-typescript-boundary) | C: values, effects, failure paths | [Shipped 0.34](https://github.com/cowgoesmeow/privfloe/tree/v0.34.0-privfloe.1/floe-roadmap) |
+| J | 0.35 | [Idiomatic output and precise absence](TASKS.md) | C and T: evaluation and public boundaries | In progress |
+| E | 0.36 | [Simplify application code](#e--simplify-application-code) | T: distinguish inference problems from missing syntax | Planned |
+| S | 0.37 | [Finish the core library](#s--finish-the-core-library) | E: repeated application needs; C: semantics | Planned |
+| P | 0.38 | [Meet build and watch budgets](#p--meet-build-and-watch-budgets) | C: clean-build equivalence; T: real projects | Planned |
+| L | 0.39 | [Bound editor cost and stale state](#l--bound-editor-cost-and-stale-state) | P: dependency evidence; T: mixed workspaces | Planned |
+| A | 0.40 | [Prove adoption and recovery](#a--prove-adoption-and-recovery) | C–L: supported workflows and budgets | Planned |
 
 Test the same workflows throughout. Start recording costs and friction in C, not six releases later. Run existing regression gates every release. Reserve deep optimization for P and L unless a gate fails. Start arranging native host access and an authorized production rehearsal now; neither is permission to deploy.
 
