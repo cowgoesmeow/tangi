@@ -315,3 +315,9 @@ This is not RC1 approval. The emulated runs provide no native ARM64 or Windows h
 - Missing native installation and end-to-end evidence for the published artifacts on Linux x64, Linux ARM64 or Windows x64. Keep emulated evidence separate.
 - No production validation of an upgraded consumer with its own tests and rollback path. Passing synthetic or copied workloads alone does not establish a production rollout.
 - Any failed mandatory release gate. Missed performance stretch goals alone do not block a freeze.
+
+### 0.37 external evidence
+
+The candidate host is native Linux x64. No current ARM64 or Windows host has been assigned to this candidate. Older ARM results cannot qualify new binaries. Keep [#439](https://github.com/cowgoesmeow/privfloe/issues/439) open and identify guest runs as QEMU or Wine. Published downloads are a post-approval check.
+
+No production owner or deployment authorization is recorded on [#440](https://github.com/cowgoesmeow/privfloe/issues/440). Disposable copies of floe-test and wavelength-floe are the limit of current access. An application owner must approve a target and rollback window before any real traffic is used.
