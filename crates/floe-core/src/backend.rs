@@ -266,7 +266,12 @@ pub(crate) fn emit(
         origins.marks.push((text.len(), origin));
         let mut current = origin;
         fragment.render_mapped(&mut text, |out, mark| {
-            current = if let Some(inner) = mark {
+            current = if let Some(mut inner) = mark {
+                // Oxc maps closing tokens to span.end. Trailing trivia must not
+                // move a call frame onto the next line or the closing brace.
+                if let Some(text) = source.get(inner.start..inner.end) {
+                    inner.end = inner.start + text.trim_end().len();
+                }
                 stack.push(current);
                 inner
             } else {
