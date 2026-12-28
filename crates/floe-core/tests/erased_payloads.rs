@@ -20,6 +20,25 @@ fn assert_checked(source: &str, collision: bool) {
 }
 
 #[test]
+fn branch_aliases_distinguish_absent_constructor_slots_from_unknown_values() {
+    assert_checked(r#"
+fn choose(flag: boolean) {
+    const ready = Ok(1)
+    const failure = Err("bad")
+    if flag { ready } else { failure }
+}
+export fn run(): Result<number, string> { choose(true) }
+"#, false);
+    assert_checked(r#"
+fn bad(x: unknown, flag: boolean): Option<null> {
+    const ready = Ok(x)
+    const result = if flag { ready } else { Ok(null) }
+    match result { Ok(value) -> Some(value), Err(_) -> None }
+}
+"#, true);
+}
+
+#[test]
 fn branch_array_elements_retain_unknown_even_beside_null() {
     for value in ["if flag { x } else { [null] }", "if flag { [null] } else { x }",
                   "match flag { true -> x, false -> [null] }"] {

@@ -1311,6 +1311,10 @@ impl Checker {
 
     fn check_branch_value(&mut self, expr: &Expr) -> Type {
         let ty = self.check_literal_result(expr);
+        self.normalize_value_evidence(expr, ty)
+    }
+
+    pub(super) fn normalize_value_evidence(&self, expr: &Expr, ty: Type) -> Type {
         if !super::type_var::any_nested(&ty, &|t| matches!(t, Type::Unknown)) {
             return ty;
         }

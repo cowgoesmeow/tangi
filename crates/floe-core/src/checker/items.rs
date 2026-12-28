@@ -302,6 +302,10 @@ impl Checker {
             };
         }
 
+        if !decl.mutable && declared_type.is_none() && tsrs_type.is_none() {
+            final_type = self.normalize_value_evidence(&decl.value, final_type);
+        }
+
         match &decl.binding {
             ConstBinding::Name(name) => {
                 if !decl.mutable {
