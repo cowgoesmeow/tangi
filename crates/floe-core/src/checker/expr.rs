@@ -1743,11 +1743,13 @@ impl Checker {
                 if let Type::Named(owner)
                 | Type::Applied { name: owner, .. }
                 | Type::Union { name: owner, .. } = &obj_ty
-                    && let Some(method) = self.struct_methods[field].get(owner).cloned()
+                    && let Some((owner, method)) = self.struct_methods[field]
+                        .get_key_value(self.method_owners.get(owner).unwrap_or(owner))
+                        .map(|(key, method)| (key.clone(), method.clone()))
                     && method.takes_self()
                     && !matches!(self.resolve_type_to_concrete(&obj_ty), Type::Record(fields) if fields.iter().any(|(name, _)| name == field))
                 {
-                    self.record_dispatch(callee.id, owner, field, callee.span, false, None);
+                    self.record_dispatch(callee.id, &owner, field, callee.span, false, None);
                     if let Some(dispatch) = self
                         .expr_types
                         .resolution_mut()
@@ -4721,6 +4723,10 @@ impl Checker {
             {
                 self.struct_methods.get(name).and_then(|methods| {
                     let owner = super::dispatch::receiver_name(left_ty);
+                    let owner = self
+                        .method_owners
+                        .get(owner.as_ref())
+                        .map_or(owner, |local| local.clone().into());
                     methods
                         .get(owner.as_ref())
                         .filter(|method| method.takes_self())

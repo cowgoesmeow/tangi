@@ -256,10 +256,8 @@ pub(super) fn is_pipe_context(source: &str, offset: usize) -> bool {
 /// Extract the base type name from a full type string.
 /// e.g., "Array<User>" -> "Array", "Option<string>" -> "Option", "string" -> "string"
 pub(super) fn base_type_name(type_str: &str) -> &str {
-    match type_str.find('<') {
-        Some(pos) => &type_str[..pos],
-        None => type_str,
-    }
+    let base = type_str.split_once('<').map_or(type_str, |(base, _)| base);
+    base.rsplit("::").next().unwrap_or(base)
 }
 
 
@@ -333,7 +331,7 @@ pub(super) fn type_base_name(ty: &Type) -> &str {
         | Type::Applied { name, .. }
         | Type::Foreign { name, .. }
         | Type::Opaque { name, .. }
-        | Type::Union { name, .. } => name,
+        | Type::Union { name, .. } => base_type_name(name),
         Type::Var(_) => "",
         Type::Error => "<error>",
     }

@@ -322,6 +322,7 @@ pub struct Checker {
     for_block_overloads: HashMap<String, Vec<(String, Type)>>,
     /// Inherent struct functions by method name and nominal receiver, never lexical bindings.
     struct_methods: HashMap<String, HashMap<String, Arc<methods::StructMethod>>>,
+    method_owners: HashMap<String, String>,
     /// Maps component_name -> prop_name -> resolved callback parameter type.
     /// Populated from tsrs probe results for JSX props with arrow function values.
     jsx_callback_hints: HashMap<String, HashMap<String, Type>>,
@@ -611,6 +612,7 @@ impl Checker {
             fn_param_names: HashMap::new(),
             for_block_overloads: HashMap::new(),
             struct_methods: HashMap::new(),
+            method_owners: HashMap::new(),
             jsx_callback_hints: HashMap::new(),
             jsx_children_hints: HashMap::new(),
             ambient_types: HashMap::new(),

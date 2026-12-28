@@ -28,6 +28,19 @@ impl Checker {
         ty
     }
 
+    fn method_owner_info(&mut self, name: &str) -> Option<super::TypeInfo> {
+        let info = self.env.lookup_type(name)?;
+        if let TypeDef::Alias(alias) = &info.def
+            && crate::record_resolution::is_scoped_alias(&info.def)
+        {
+            let scoped = alias.base_name()?;
+            let info = self.env.lookup_type(&scoped)?;
+            self.method_owners.insert(scoped, name.to_owned());
+            return Some(info.clone());
+        }
+        Some(info.clone())
+    }
+
     /// Inherent struct methods live in the owner's namespace. Extension and
     /// trait functions still follow their existing registration rules.
     pub(super) fn register_struct_impl(&mut self, block: &ForBlock, imported: bool) -> bool {
@@ -37,7 +50,7 @@ impl Checker {
         else {
             return false;
         };
-        let Some(info) = self.env.lookup_type(name).cloned() else {
+        let Some(info) = self.method_owner_info(name) else {
             return false;
         };
         if block.trait_name.is_some() || !matches!(info.def, TypeDef::Record(_) | TypeDef::Union(_))
