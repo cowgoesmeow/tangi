@@ -21,6 +21,11 @@ export type Counts = { [key: string]: number };
 export interface Scores { readonly [key: string]: number }
 export const counts: Counts = { zero: 0 };
 export const scores: Scores = { zero: 0 };
+type Labels = { label: string } & { [key: string]: string };
+export function submit(input: Labels): string { return input.label; }
+export function submitLabel(label: string, extra: string): string {
+  return submit({ label, extra });
+}
 export function read(input: { readonly [key: string]: number }): number { return input.zero ?? -1; }
 export function readText(input: { readonly [key: string]: string }): string { return input.zero ?? ''; }
 export const numeric: { [key: number]: number } = { 0: 0 };
@@ -45,6 +50,24 @@ fn compile(root: &Path, source: &str) -> floe_core::build::CompiledFile {
 
 fn strict_and_runtime(root: &Path, consumer: &str) {
     fs::write(root.join("consumer.ts"), consumer).unwrap();
+    let declarations = floe_core::interop::native::Project::open(root)
+        .unwrap()
+        .emit(
+            &std::collections::BTreeMap::from([(
+                "main.tsx".into(),
+                fs::read_to_string(root.join("main.ts")).unwrap(),
+            )]),
+            false,
+        )
+        .unwrap()
+        .remove(Path::new("main.d.ts"))
+        .unwrap();
+    fs::write(root.join("main.d.fl.ts"), declarations).unwrap();
+    fs::write(
+        root.join("declaration-consumer.ts"),
+        consumer.replace("'./main.ts'", "'./main.d.fl'"),
+    )
+    .unwrap();
     let tsc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules/typescript/bin/tsc");
     let output = Command::new("bun")
         .arg(tsc)
@@ -63,6 +86,7 @@ fn strict_and_runtime(root: &Path, consumer: &str) {
             "--allowImportingTsExtensions",
         ])
         .arg(root.join("consumer.ts"))
+        .arg(root.join("declaration-consumer.ts"))
         .output()
         .unwrap();
     assert!(
@@ -161,6 +185,9 @@ fn unsafe_missing_property_and_shape_assumptions_are_rejected() {
         "import trusted { dictionary, readText } from \"./foreign\"\nexport fn bad() { readText(dictionary) }",
         "import trusted { counts, readText } from \"./foreign\"\nexport fn bad() { readText(counts) }",
         "import trusted { numeric } from \"./foreign\"\nexport fn bad(key: string) { Record.get(numeric, key) }",
+        "import trusted { submitLabel } from \"./foreign\"\nconst send = submitLabel\nexport fn bad() { send(\"only one\") }",
+        "import trusted { submitLabel } from \"./foreign\"\nconst send = submitLabel\nexport fn bad() { send(1, \"extra\") }",
+        "import trusted { submitLabel } from \"./foreign\"\nconst send = submitLabel\nexport fn bad() { send(\"ok\", 1) }",
     ] {
         let compiled = compile(root, source);
         assert!(compiled.has_errors(), "accepted unsafe source: {source}");
@@ -175,7 +202,9 @@ fn pure_string_index_signatures_support_checked_record_lookup_directly() {
     let compiled = compile(
         root,
         r#"
-import trusted { dictionary, readonlyDictionary, read, counts, scores } from "./foreign"
+import trusted { dictionary, readonlyDictionary, read, counts, scores, submitLabel } from "./foreign"
+const send = submitLabel
+export fn openLabel(): string { send("ok", "extra") }
 export fn named(): number { read(counts) + read(scores) }
 export fn forwarded(): number { read(dictionary) }
 export fn readonlyLookup(key: string) { Record.get(readonlyDictionary, key) }
@@ -188,7 +217,9 @@ export fn present(key: string): boolean { Record.has(dictionary, key) }
     strict_and_runtime(
         root,
         r#"
-import { lookup, present, forwarded, readonlyLookup, named } from './main.ts';
+import { lookup, present, forwarded, readonlyLookup, named, openLabel } from './main.ts';
+import { submit } from './foreign.ts';
+if (openLabel() !== submit({ label: 'ok', extra: 'extra' })) throw Error('indexed adapter changed label');
 if (named() !== 0) throw Error('named dictionaries lost a value');
 import { read, readText, dictionary } from './foreign.ts';
 if (forwarded() !== read(dictionary) || forwarded() !== 0) throw Error('readonly reader lost a value');
@@ -198,6 +229,12 @@ for (const key of ['missing', 'toString', '__proto__']) {
   if (lookup(key) !== undefined || present(key)) throw Error('missing entry assumed present');
 }
 if (false) {
+  // @ts-expect-error An index signature does not make the required label optional.
+  submit({ extra: 'valid' });
+  // @ts-expect-error An explicit label must still be a string.
+  submit({ label: 1, extra: 'valid' });
+  // @ts-expect-error Extra keys must satisfy the string index.
+  submit({ label: 'valid', extra: 1 });
   // @ts-expect-error Readonly access does not relax the element type.
   readText(dictionary);
   // @ts-expect-error Checked index lookup still carries absence.
