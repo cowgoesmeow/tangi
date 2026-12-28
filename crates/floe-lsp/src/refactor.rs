@@ -76,8 +76,44 @@ impl FloeLsp {
         self.workspace_snapshot(false).await
     }
 
+    fn discovery_roots(&self, inputs: &super::Inputs) -> Vec<PathBuf> {
+        // A loose unsaved buffer does not establish a filesystem project.
+        let mut roots: Vec<_> = inputs
+            .open
+            .iter()
+            .filter(|(uri, input)| {
+                uri.to_file_path().is_ok_and(|path| path.is_file())
+                    || [
+                        "package.json",
+                        "floe.jsonc",
+                        "floe.config.fl",
+                        "tsconfig.json",
+                    ]
+                    .iter()
+                    .any(|name| input.root.join(name).is_file())
+            })
+            .map(|(_, input)| input.root.clone())
+            .collect();
+        roots.extend(self.refactor_roots.get().into_iter().flatten().cloned());
+        roots.sort();
+        roots.dedup();
+        roots
+    }
+
     async fn workspace_snapshot(&self, require_clean_syntax: bool) -> Result<Snapshot> {
         let epoch = self.snapshot_epoch.load(std::sync::atomic::Ordering::Relaxed);
+        // Initial watcher notifications can arrive during discovery. Rescan
+        // once on project invalidation, never after overlay positions change.
+        match self.scan_workspace(require_clean_syntax, epoch).await {
+            Err(error) if error == snapshot_changed()
+                && self.snapshot_epoch.load(std::sync::atomic::Ordering::Relaxed) == epoch => {
+                self.scan_workspace(require_clean_syntax, epoch).await
+            }
+            result => result,
+        }
+    }
+
+    async fn scan_workspace(&self, require_clean_syntax: bool, epoch: u64) -> Result<Snapshot> {
         let permit = self.snapshot_worker.clone().acquire_owned().await
             .map_err(|_| snapshot_changed())?;
         if self.snapshot_epoch.load(std::sync::atomic::Ordering::Relaxed) != epoch {
@@ -100,26 +136,7 @@ impl FloeLsp {
             ));
         }
         let project_epochs: Vec<_> = project_epochs.into_values().collect();
-        // A loose unsaved buffer does not establish a filesystem project.
-        let mut roots: Vec<_> = inputs
-            .open
-            .iter()
-            .filter(|(uri, input)| {
-                uri.to_file_path().is_ok_and(|path| path.is_file())
-                    || [
-                        "package.json",
-                        "floe.jsonc",
-                        "floe.config.fl",
-                        "tsconfig.json",
-                    ]
-                    .iter()
-                    .any(|name| input.root.join(name).is_file())
-            })
-            .map(|(_, input)| input.root.clone())
-            .collect();
-        roots.extend(self.refactor_roots.get().into_iter().flatten().cloned());
-        roots.sort();
-        roots.dedup();
+        let roots = self.discovery_roots(&inputs);
         drop(inputs);
         let snapshot = tokio::task::spawn_blocking(move || {
             // The permit belongs to the worker, not its awaiting request. Dropping
@@ -147,7 +164,9 @@ impl FloeLsp {
                     .unwrap_or(&root);
                 if root.is_dir() {
                     collect_sources(root, &mut sources, &cancelled).map_err(|error| {
-                        Error::invalid_params(format!("Cannot read refactor sources: {error}"))
+                        if cancelled() { snapshot_changed() } else {
+                            Error::invalid_params(format!("Cannot read refactor sources: {error}"))
+                        }
                     })?;
                 }
             }
@@ -164,7 +183,7 @@ impl FloeLsp {
                 }
                 let version = open.get(uri).map_or(0, |(_, version)| *version);
                 if let Some((doc, _)) =
-                    Self::analyse_document(&mut cache, &sources, uri, source, version, &cancelled)
+                    Self::analyse_document(&mut cache, &sources, uri, source, version, cancelled)
                 {
                     docs.insert(uri.clone(), doc);
                 }
