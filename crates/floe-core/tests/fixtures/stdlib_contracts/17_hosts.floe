@@ -1,0 +1,11 @@
+export fn url(value: string) { URL.parse(value) }
+export fn query(value: string) { URLSearchParams.parse(value) }
+export fn encoded(value: URLSearchParams) { URLSearchParams.toString(value) }
+export fn get(value: URLSearchParams, key: string) { URLSearchParams.get(value, key) }
+export fn getAll(value: URLSearchParams, key: string) { URLSearchParams.getAll(value, key) }
+export fn date(value: string) { Date.from(value) }
+export fn iso(value: Date) { Date.toIso(value) }
+export fn millis(value: Date) { Date.millis(value) }
+export fn hour(value: Date) { Date.hour(value) }
+export fn request(value: string) { Http.get(value) }
+export fn body(value: Response) { Http.json(value) }
