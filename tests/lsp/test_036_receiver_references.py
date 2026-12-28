@@ -2,6 +2,7 @@
 
 from .conftest import URI, open_doc, result_list
 from .test_code_actions import apply_action
+from .test_rename import lsp
 
 
 SOURCE = """struct User { name: string }

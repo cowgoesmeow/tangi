@@ -835,11 +835,11 @@ module.exports = grammar({
     variant_expression: ($) =>
       choice(
         // Qualified: Filter.All (Type.Variant - both uppercase)
-        prec("member", seq(
+        prec.dynamic(1, prec("member", seq(
           field("type", $.type_identifier),
           ".",
           field("variant", $.type_identifier),
-        )),
+        ))),
         // Built-in constructor (Settable)
         seq("Value", "(", field("value", $._expression), ")"),
       ),
