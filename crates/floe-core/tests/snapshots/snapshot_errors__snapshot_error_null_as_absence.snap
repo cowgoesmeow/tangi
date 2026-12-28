@@ -1,0 +1,13 @@
+---
+source: crates/floe-core/tests/snapshot_errors.rs
+expression: output
+---
+[31m[E001] Error:[0m function `absent`: expected return type `Option<number>`, found `null`
+   [38;5;246m╭[0m[38;5;246m─[0m[38;5;246m[[0m null_as_absence.fl:1:38 [38;5;246m][0m
+   [38;5;246m│[0m
+ [38;5;246m1 │[0m [38;5;249me[0m[38;5;249mx[0m[38;5;249mp[0m[38;5;249mo[0m[38;5;249mr[0m[38;5;249mt[0m[38;5;249m [0m[38;5;249mf[0m[38;5;249mn[0m[38;5;249m [0m[38;5;249ma[0m[38;5;249mb[0m[38;5;249ms[0m[38;5;249me[0m[38;5;249mn[0m[38;5;249mt[0m[38;5;249m([0m[38;5;249m)[0m[38;5;249m:[0m[38;5;249m [0m[38;5;249mO[0m[38;5;249mp[0m[38;5;249mt[0m[38;5;249mi[0m[38;5;249mo[0m[38;5;249mn[0m[38;5;249m<[0m[38;5;249mn[0m[38;5;249mu[0m[38;5;249mm[0m[38;5;249mb[0m[38;5;249me[0m[38;5;249mr[0m[38;5;249m>[0m[38;5;249m [0m[38;5;249m{[0m[38;5;249m [0m[31mn[0m[31mu[0m[31ml[0m[31ml[0m[38;5;249m [0m[38;5;249m}[0m
+ [38;5;240m  │[0m                                      [31m─[0m[31m─[0m[31m┬[0m[31m─[0m  
+ [38;5;240m  │[0m                                        [31m╰[0m[31m─[0m[31m─[0m[31m─[0m expected `Option<number>`
+ [38;5;240m  │[0m 
+ [38;5;240m  │[0m [38;5;115mHelp[0m: the body returns `null`, but the contract requires `Option<number>`: use Some(value) for a present value or None for absence; changing the annotation changes the API
+[38;5;246m───╯[0m

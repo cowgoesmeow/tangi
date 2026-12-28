@@ -26,9 +26,9 @@ function _testPipeChainUnwrap(): { ok: true; value: string } | { ok: false; erro
   return $return0;
 }
 
-function _testPipeOptionUnwrap(): number | null | undefined {
+function _testPipeOptionUnwrap(): number | undefined {
   const $return0$result = [1, 2, 3][0];
-  if ($return0$result == null) return undefined;
+  if ($return0$result === undefined) return undefined;
   const $return0 = $return0$result;
   
   return $return0;
@@ -61,9 +61,9 @@ function _testPipeUnwrapOpMixed(): { ok: true; value: string } | { ok: false; er
   return $return0;
 }
 
-function _testPipeUnwrapOpOption(): number | null | undefined {
+function _testPipeUnwrapOpOption(): number | undefined {
   const $return0$result = [1, 2, 3][0];
-  if ($return0$result == null) return undefined;
+  if ($return0$result === undefined) return undefined;
   const $return0 = $return0$result;
   
   return $return0;

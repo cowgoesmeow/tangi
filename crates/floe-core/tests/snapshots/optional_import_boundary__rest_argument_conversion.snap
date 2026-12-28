@@ -14,7 +14,7 @@ expression: "mixed.split(\"\\n}\").next().unwrap()"
 			"clear": undefined | null | string;
 		}>] = [(($object: {
 			"clear": undefined | null | string;
-		}) => ({ ["clear"]: (($nullable: undefined | null | string) => $nullable == null ? undefined : $nullable)($object["clear"]) }))(args[0]), (($object: {
+		}) => ({ ["clear"]: $object["clear"] }))(args[0]), (($object: {
 			"clear": undefined | null | string;
 		}) => ({ ["clear"]: $object["clear"] }))(args[1])];
 		const result = fn(...wire);

@@ -16,6 +16,6 @@ function readResult(r: { ok: true; value: number } | { ok: false; error: string 
   return (r.ok === true ? (() => { const v = r.value; return v; })() : (r.ok === false ? 0 : (() => { throw new Error("non-exhaustive match"); })()));
 }
 
-function readOption(o: number | null | undefined): number {
-  return (o != null ? (() => { const v = o; return v; })() : (o == null ? 0 : (() => { throw new Error("non-exhaustive match"); })()));
+function readOption(o: number | undefined): number {
+  return (o !== undefined ? (() => { const v = o; return v; })() : (o === undefined ? 0 : (() => { throw new Error("non-exhaustive match"); })()));
 }

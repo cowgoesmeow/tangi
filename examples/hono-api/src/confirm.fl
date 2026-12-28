@@ -3,5 +3,6 @@ export async fn confirm(
     save: (number) -> Promise<Option<string>>,
 ): Result<string, string> {
     const id = lookup() |> Promise.await |> Option.toResult("missing account")?
+
     save(id) |> Promise.await |> Option.toResult("expired")
 }

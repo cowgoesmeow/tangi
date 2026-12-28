@@ -2,9 +2,8 @@
 source: crates/floe-core/tests/snapshot_codegen.rs
 expression: output
 ---
-type __FloeEqShape = { optional?: boolean; item?: __FloeEqShape; fields?: Record<string, __FloeEqShape> };
-function __floeEq(a: unknown, b: unknown, shape?: __FloeEqShape): boolean {
-  if (a == null || b == null) return a === b || (shape?.optional === true && a == null && b == null);
+function __floeEq(a: unknown, b: unknown): boolean {
+  if (a === null || b === null) return a === b;
   if (typeof a !== "object" || typeof b !== "object") return a === b;
   if (Array.isArray(a) || Array.isArray(b)) {
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
@@ -12,7 +11,7 @@ function __floeEq(a: unknown, b: unknown, shape?: __FloeEqShape): boolean {
   if (a instanceof globalThis.Map || b instanceof globalThis.Map) {
     if (!(a instanceof globalThis.Map && b instanceof globalThis.Map) || a.size !== b.size) return false;
     for (const [key, value] of a) {
-      if (!b.has(key) || !__floeEq(value, b.get(key), shape?.item)) return false;
+      if (!b.has(key) || !__floeEq(value, b.get(key))) return false;
     }
     return true;
   }
@@ -24,7 +23,7 @@ function __floeEq(a: unknown, b: unknown, shape?: __FloeEqShape): boolean {
   const keys = Object.keys(a);
   if (keys.length !== Object.keys(b).length) return false;
   return keys.every(k => Object.prototype.hasOwnProperty.call(b, k) &&
-    __floeEq((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], shape?.item ?? shape?.fields?.[k]));
+    __floeEq((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
 }
 
 const _sorted = [...[3, 1, 2]].sort((a, b) => a - b);
@@ -61,21 +60,21 @@ const _len = [1, 2, 3].length;
 
 const _zipped = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[1, 2], ["a", "b"]], ($arg0, $arg1) => ((() => { const $array = $arg0; const $other = $arg1; const $count = Math.min($array.length, $other.length); const $pairs = []; for (let $index = 0; $index < $count; $index++) $pairs.push([$array[$index], $other[$index]] as const); return $pairs; })()));
 
-const _opt_mapped = 42 != null ? ((n) => n * 2)(42) : undefined;
+const _opt_mapped = 42 !== undefined ? ((n) => n * 2)(42) : undefined;
 
-const _opt_flat = 42 != null ? ((n) => n * 2)(42) : undefined;
+const _opt_flat = 42 !== undefined ? ((n) => n * 2)(42) : undefined;
 
-const _opt_unwrap = undefined != null ? undefined : 0;
+const _opt_unwrap = undefined !== undefined ? undefined : 0;
 
-const _opt_some = 1 != null;
+const _opt_some = 1 !== undefined;
 
-const _opt_none = undefined == null;
+const _opt_none = undefined === undefined;
 
-const _opt_to_res = 42 != null ? { ok: true as const, value: 42 } : { ok: false as const, error: "not found" };
+const _opt_to_res = 42 !== undefined ? { ok: true as const, value: 42 } : { ok: false as const, error: "not found" };
 
-const _opt_or = undefined != null ? undefined : 99;
+const _opt_or = undefined !== undefined ? undefined : 99;
 
-const _opt_values = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[1, undefined, 3]], ($arg0) => ((() => { const _a = $arg0; const _r = []; for (const _v of _a) { if (_v != null) _r.push(_v); } return _r; })()));
+const _opt_values = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[1, undefined, 3]], ($arg0) => ((() => { const _a = $arg0; const _r = []; for (const _v of _a) { if (_v !== undefined) _r.push(_v); } return _r; })()));
 
 const _res_mapped = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([{ ok: true as const, value: 42 }], ($arg0) => ($arg0.ok ? { ok: true as const, value: ((n) => n + 1)($arg0.value) } : $arg0));
 
@@ -233,7 +232,7 @@ const _piped = [...[3, 1, 2]].sort((a, b) => a - b);
 
 const _pipe_chain = [...[1, 2, 3, 4, 5].filter((n) => n > 2).map((n) => n * 10)].reverse();
 
-const _pipe_opt = 10 != null ? ((n) => n + 1)(10) : undefined;
+const _pipe_opt = 10 !== undefined ? ((n) => n + 1)(10) : undefined;
 
 const _pipe_str = "  hello  ".trim();
 
