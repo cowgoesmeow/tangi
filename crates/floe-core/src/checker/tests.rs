@@ -3,6 +3,82 @@ use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
 #[test]
+fn nullable_pattern_subsumption_respects_array_lengths_and_guards() {
+    for (earlier, current, redundant) in [
+        ("[_]", "[null]", true),
+        ("[_, .._]", "[null, null]", true),
+        ("[_, .._]", "[null, .._]", true),
+        ("[_]", "[null, null]", false),
+        ("[_]", "[null, .._]", false),
+        ("[_, _, .._]", "[null, .._]", false),
+        ("[_] when flag", "[null]", false),
+    ] {
+        let diagnostics = check(&format!(
+            "fn f(xs: Array<number | null>, flag: boolean): number {{
+                match xs {{ {earlier} -> 1, {current} -> 2, _ -> 0 }}
+            }}"
+        ));
+        assert_eq!(has_error_containing(&diagnostics, "unreachable null pattern"), redundant,
+            "{earlier}, {current}: {diagnostics:?}");
+        if !redundant {
+            assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+        }
+    }
+}
+
+#[test]
+fn nullable_pattern_subsumption_compares_literal_siblings() {
+    for (ty, first, same, other) in [
+        ("boolean", "true", "true", "false"),
+        ("number", "1", "1", "2"),
+        ("string", "\"a\"", "\"a\"", "\"b\""),
+    ] {
+        for (next, redundant) in [(same, true), (other, false)] {
+            let diagnostics = check(&format!(
+                "fn f(x: ({ty}, number | null)): number {{
+                    match x {{ ({first}, _) -> 1, ({next}, null) -> 2, _ -> 0 }}
+                }}"
+            ));
+            assert_eq!(has_error_containing(&diagnostics, "unreachable null pattern"), redundant,
+                "{ty}, {next}: {diagnostics:?}");
+        }
+    }
+}
+
+#[test]
+fn nullable_conversion_does_not_invent_bottom_for_unproven_inputs() {
+    for source in [
+        "fn convert(x): Option<number> { Option.fromNullable(x) }\nconst bad = convert(\"wrong\")",
+        "fn convert(x): Option<number> { x |> Option.fromNullable }\nconst bad = convert(\"wrong\")",
+        "fn convert<T>(x: T | null): Option<number> { Option.fromNullable(x) }",
+        "fn convert<T>(x: T | null): Option<number> { x |> Option.fromNullable }",
+    ] {
+        let diagnostics = check(source);
+        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{source}: {diagnostics:?}");
+    }
+}
+
+#[test]
+fn nullable_nested_arrays_preserve_unknown_but_not_empty_evidence() {
+    for rows in ["[x], [1]", "[1], [x]"] {
+        let diagnostics = check(&format!(
+            "fn f(x: unknown): Option<number> {{
+                const rows = [{rows}]
+                const row = Option.unwrapOr(rows[0], [1])
+                row[0]
+            }}"
+        ));
+        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{rows}: {diagnostics:?}");
+    }
+    for rows in ["[], [1]", "[1], []"] {
+        let diagnostics = check(&format!(
+            "fn f(): Array<Array<number>> {{ [{rows}] }}"
+        ));
+        assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{rows}: {diagnostics:?}");
+    }
+}
+
+#[test]
 fn nullable_generic_null_evidence_does_not_hide_conflicting_arguments() {
     let diagnostics = check(
         "fn choose<T>(x: T | null, y: T, z: T): T { y }

@@ -1220,6 +1220,7 @@ impl Checker {
             PatternKind::Variant { fields, .. } => fields.patterns().any(Self::pattern_contains_null),
             PatternKind::Record { fields } => fields.iter().any(|(_, pattern)| Self::pattern_contains_null(pattern)),
             PatternKind::Tuple(patterns) => patterns.iter().any(Self::pattern_contains_null),
+            PatternKind::Array { elements, .. } => elements.iter().any(Self::pattern_contains_null),
             _ => false,
         }
     }
@@ -1227,7 +1228,7 @@ impl Checker {
     fn pattern_subsumes(earlier: &Pattern, current: &Pattern) -> bool {
         match (&earlier.kind, &current.kind) {
             (PatternKind::Wildcard | PatternKind::Binding(_), _) => true,
-            (PatternKind::Literal(LiteralPattern::Null), PatternKind::Literal(LiteralPattern::Null)) => true,
+            (PatternKind::Literal(a), PatternKind::Literal(b)) => a == b,
             (PatternKind::Variant { name: first, fields: a },
                 PatternKind::Variant { name: second, fields: b }) if first == second => match (a, b) {
                     (VariantPatternFields::Positional(a), VariantPatternFields::Positional(b)) =>
@@ -1242,6 +1243,15 @@ impl Checker {
                     .is_some_and(|(_, b)| Self::pattern_subsumes(a, b))),
             (PatternKind::Tuple(a), PatternKind::Tuple(b)) =>
                 a.len() == b.len() && a.iter().zip(b).all(|(a, b)| Self::pattern_subsumes(a, b)),
+            (PatternKind::Array { elements: a, rest: a_rest },
+                PatternKind::Array { elements: b, rest: b_rest }) => {
+                    let covers_lengths = if a_rest.is_some() {
+                        b.len() >= a.len()
+                    } else {
+                        b_rest.is_none() && a.len() == b.len()
+                    };
+                    covers_lengths && a.iter().zip(b).all(|(a, b)| Self::pattern_subsumes(a, b))
+                }
             _ => false,
         }
     }
@@ -1456,8 +1466,10 @@ impl Checker {
                     );
                     return Type::Array(Arc::new(Type::Error));
                 }
-                elem_type = Some(if matches!(prev.resolved(), Type::Unknown) || matches!(ty.resolved(), Type::Unknown) {
-                    Type::Unknown
+                elem_type = Some(if super::type_var::any_nested(prev, &|ty| matches!(ty, Type::Unknown))
+                    || super::type_var::any_nested(&ty, &|ty| matches!(ty, Type::Unknown))
+                {
+                    Self::union_members(vec![prev.deep_resolved(), ty.deep_resolved()])
                 } else if self.types_unifiable(prev, &ty) {
                     Self::merge_types(&prev.deep_resolved(), &ty.deep_resolved())
                 } else {
@@ -1467,7 +1479,7 @@ impl Checker {
                 elem_type = Some(ty);
             }
         }
-        Type::Array(Arc::new(elem_type.unwrap_or(Type::Unknown).deep_resolved()))
+        Type::Array(Arc::new(elem_type.unwrap_or(Type::Never).deep_resolved()))
     }
 
     fn check_tagged_template(&mut self, tag: &Expr, parts: &[TemplatePart], span: Span) -> Type {
@@ -1660,7 +1672,9 @@ impl Checker {
                     return_type: Arc::new(inst_ret.deep_resolved()),
                 };
             }
-            return Self::resolve_stdlib_return(&display, &inst_ret);
+            let null_only = non_arrow_args.first()
+                .is_some_and(|(_, ty, _)| matches!(ty.resolved(), Type::Null));
+            return self.resolve_stdlib_return(&display, &inst_ret, null_only, span);
         }
 
         // Save pipe context before checking callee (which would consume it)
@@ -4574,12 +4588,20 @@ impl Checker {
         }
     }
 
-    fn resolve_stdlib_return(display: &str, result: &Type) -> Type {
+    fn resolve_stdlib_return(&mut self, display: &str, result: &Type, null_only: bool, span: Span) -> Type {
         let result = result.deep_resolved();
         if display == "Option.fromNullable"
+            && null_only
             && result.option_inner().is_some_and(Type::is_unbound)
         {
             Type::option_of(Type::Never)
+        } else if display == "Option.fromNullable"
+            && result.option_inner().is_some_and(Type::is_undetermined)
+        {
+            self.emit_error("cannot infer a safe payload for `Option.fromNullable`",
+                span, ErrorCode::TypeMismatch,
+                "annotate the input with a concrete nullable type; unresolved inputs may contain undefined");
+            Type::Error
         } else {
             result
         }
@@ -4733,7 +4755,8 @@ impl Checker {
         // Foreign input: generics can't be resolved, propagate Foreign
         // so chained calls like db.insert(...).values(...).returning() |> await
         // don't collapse to Unknown.
-        let resolved_ret = Self::resolve_stdlib_return(display_name, &inst_ret);
+        let null_only = matches!(left_ty.resolved(), Type::Null);
+        let resolved_ret = self.resolve_stdlib_return(display_name, &inst_ret, null_only, right.span);
         match (&resolved_ret, left_ty) {
             (_, Type::Foreign { .. }) if matches!(resolved_ret, Type::Var(_)) => left_ty.clone(),
             _ if left_ty.is_result()

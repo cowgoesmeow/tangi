@@ -691,8 +691,6 @@ impl Checker {
             },
 
             Type::Array(a) => match actual {
-                // Empty array [] (Array<Unknown>) is compatible with any Array<T>
-                Type::Array(b) if unknown_is_absence && matches!(**b, Type::Unknown) => true,
                 Type::Array(b) => self.types_compatible_inner(a, b, unknown_is_absence),
                 _ => false,
             },
