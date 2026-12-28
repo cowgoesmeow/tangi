@@ -11,7 +11,7 @@ const person = arkType({ name: "string", age: "number >= 0" })
 
 const eventSchema = object({ title: textSchema() })
 
-typealias User = {
+type User = {
     name: string,
     age: number,
 }

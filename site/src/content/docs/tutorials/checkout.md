@@ -32,9 +32,9 @@ There is no “paying and paid” combination, and no paid state without a recei
 Save the Floe implementation as `src/checkout.fl`. The TypeScript tab is a complete alternative. Save only the Floe version for now. Both export the same callable API: use the factories rather than constructing their differently represented variants in your UI.
 
 ```floe title="checkout.fl"
-export type Checkout = Cart | Paying(number) | Paid(number, string)
-export type Action = Submit(number) | Confirm(string) | Cancel
-export type Transition = { state: Checkout, message: string }
+export enum Checkout { Cart, Paying(number), Paid(number, string), }
+export enum Action { Submit(number), Confirm(string), Cancel, }
+export struct Transition { state: Checkout, message: string }
 
 export fn initial(): Checkout { Cart }
 export fn submit(total: number): Action { Submit(total) }

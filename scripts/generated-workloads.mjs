@@ -34,7 +34,7 @@ export fn partials(n: number): number {
 export fn collections(xs: Array<number>): Array<number> {
     xs |> Array.filterMap((n: number) => if n % 2 == 0 { Some(n * 3) } else { None })
 }
-export typealias Row = { value: number, label: string }
+export type Row = { value: number, label: string }
 export fn records(row: Row, next: () -> number): Row {
     Row { value: next(), ..row }
 }
@@ -166,7 +166,10 @@ function positiveInteger(name, fallback) {
 }
 
 export async function workloads(binary, root) {
-  writeFileSync(join(root, 'workloads.fl'), floe);
+  const version = execFileSync(resolve(binary), ['--version'], { encoding: 'utf8' }).trim();
+  const source = Number(version.match(/\b0\.(\d+)\./)?.[1]) < 36
+    ? floe.replace('type Row =', 'typealias Row =') : floe;
+  writeFileSync(join(root, 'workloads.fl'), source);
   execFileSync(resolve(binary), ['build', 'workloads.fl', '--emit', 'js', '--out-dir', 'workload-lib'],
     { cwd: root, encoding: 'utf8' });
   writeFileSync(join(root, 'handwritten.ts'), handwritten);
@@ -244,7 +247,7 @@ export async function workloads(binary, root) {
       } finally { session.disconnect(); }
     }
   }
-  return { compiler: execFileSync(resolve(binary), ['--version'], { encoding: 'utf8' }).trim(),
+  return { compiler: version,
     calls, rounds, allocation_note: 'V8 statistical samples include shared harness overhead; zero samples are valid, not exact allocation counts.',
     variants: variants.map(({ api, ...result }) => result) };
 }

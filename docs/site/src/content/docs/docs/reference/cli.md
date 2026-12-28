@@ -157,6 +157,15 @@ even with `--interactive`. Interactive mode asks separately for each validated f
 Any failed candidate or cycle produces an unsuccessful exit; successful candidates may already
 be created. Resolve reported constructs/ranges and rerun. Originals are always retained.
 
+#### Upgrading 0.35 Floe source
+
+`floe migrate --from-035 <path>` is the explicit one-time migration for existing
+0.35 `.fl` files, not a TypeScript conversion. Preview with
+`floe migrate --from-035 --dry-run <path>`, then review the rewritten declarations
+before formatting. It changes nominal records to `struct`, tagged sums and
+single-variant wrappers to `enum`, structural `typealias` to `type`, and inherent
+`for` blocks to `impl`. Trait implementations and `import { for Type }` are unchanged.
+
 #### Imports
 
 Named imports, including `import { read as load } from "./service"` and named type imports,

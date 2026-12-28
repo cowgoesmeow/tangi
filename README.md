@@ -34,16 +34,13 @@ Conditions must be boolean; braced branches and a final `else` are required.
 ```floe
 import trusted { useState } from "react"
 
-type User = {
+struct User {
   name: string,
   role: string,
   active: boolean,
 }
 
-type Status =
-  | Loading
-  | Failed(string)
-  | Ready(Array<User>)
+enum Status { Loading, Failed(string), Ready(Array<User>), }
 
 export fn Dashboard(): JSX.Element {
   const (status, setStatus) = useState<Status>(Loading)
@@ -72,6 +69,16 @@ Use `const` for immutable bindings and `let` only for mutable locals inside func
 bodies. Closures use `=>`; match arms and function types keep `->`.
 See the [syntax migration guide](docs/site/src/content/docs/docs/guide/from-typescript.md#migrating-older-floe-syntax)
 and [function-value reassignment example](docs/site/src/content/docs/docs/guide/functions.md#mutable-locals-and-function-values).
+
+Structural aliases use `type Name = RHS`; nominal records use `struct Name { ... }`
+and tagged variants use `enum Name { A, B(T), }`. Inherent methods use
+`impl Name { fn method(self) { ... } }`, callable by dot or pipe.
+
+**Upgrading 0.35 source:** preview `floe migrate --from-035 --dry-run <path>`,
+then run `floe migrate --from-035 <path>` and review before formatting.
+Old nominal `type` declarations must become `struct`/`enum`, not structural
+`type` aliases. Trait `impl Trait for Name` and `import { for Name }` stay unchanged.
+See the [data and methods guide](site/src/content/docs/language/data.md).
 
 ## Develop the fork documentation
 

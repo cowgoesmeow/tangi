@@ -315,7 +315,7 @@ fn check_overlay(
         .diagnostics
 }
 
-fn replace(path: &Path, expected: &str, replacement: &str) -> Result<()> {
+pub(super) fn replace(path: &Path, expected: &str, replacement: &str) -> Result<()> {
     let metadata = std::fs::symlink_metadata(path)?;
     if !metadata.file_type().is_file() {
         bail!("refusing to replace non-regular source {}", path.display());

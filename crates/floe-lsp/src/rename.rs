@@ -612,8 +612,8 @@ mod tests {
     #[test]
     fn constructor_and_nested_pattern_shorthand_preserves_labels() {
         let source = concat!(
-            "type Quote = { bags: number }\n",
-            "type Shipment = Packed { bags: number } | Empty\n",
+            "struct Quote { bags: number }\n",
+            "enum Shipment { Packed { bags: number }, Empty, }\n",
             "const bags = 2\n",
             "const quote = Quote { bags }\n",
             "const explicit = Quote { bags: bags }\n",

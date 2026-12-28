@@ -7,7 +7,7 @@ fn comparisons_use_captured_record_values_instead_of_constructor_metadata() {
     fs::write(root.path().join("package.json"), "{}").unwrap();
     fs::write(
         root.path().join("point.test.fl"),
-        "type Point = { x: number }\ntest \"different\" { assert Point { x: 1 } == Point { x: 2 } }",
+        "struct Point { x: number }\ntest \"different\" { assert Point { x: 1 } == Point { x: 2 } }",
     ).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_floe"))
         .current_dir(root.path())

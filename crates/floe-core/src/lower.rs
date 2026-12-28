@@ -878,7 +878,7 @@ mod tests {
     fn ids_are_unique_in_a_plain_file() {
         assert_ids_are_unique(
             r#"
-type Color = Red | Green
+enum Color { Red, Green }
 export fn f(): Color { Red }
 export fn g(a: number, b: number): number { a + b * 2 }
 "#,
@@ -889,7 +889,7 @@ export fn g(a: number, b: number): number { a + b * 2 }
     fn ids_are_unique_across_a_template_interpolation() {
         assert_ids_are_unique(
             r#"
-type Color = Red | Green
+enum Color { Red, Green }
 export fn f(): Color { Red }
 export fn name(s: string): string { `hi ${s}` }
 "#,
@@ -911,7 +911,7 @@ export fn c(x: number): string { `${x} ${x} ${x}` }
     fn ids_stay_unique_after_desugar_splices_a_record_default() {
         assert_ids_are_unique_after_desugar(
             r#"
-type Cfg = { a: number = 111, b: number = 222 }
+struct Cfg { a: number = 111, b: number = 222 }
 export fn g(): Cfg { Cfg { a: 9 } }
 export fn h(): Cfg { Cfg { b: 9 } }
 "#,
@@ -933,8 +933,8 @@ export fn h(): number { add(a: 1) }
     fn ids_stay_unique_after_desugar_splices_a_nested_record_default() {
         assert_ids_are_unique_after_desugar(
             r#"
-type Inner = { n: number = 1 }
-type Outer = { inner: Inner = Inner { }, tag: string = "x" }
+struct Inner { n: number = 1 }
+struct Outer { inner: Inner = Inner { }, tag: string = "x" }
 export fn g(): Outer { Outer { tag: "y" } }
 "#,
         );
@@ -1124,7 +1124,7 @@ export fn g(): Option<number> { None }
 
     #[test]
     fn type_record() {
-        let item = first_item("type User = { name: string, age: number }");
+        let item = first_item("struct User { name: string, age: number }");
         let ItemKind::TypeDecl(decl) = item else {
             panic!("expected TypeDecl")
         };
@@ -1134,7 +1134,7 @@ export fn g(): Option<number> { None }
 
     #[test]
     fn type_union() {
-        let item = first_item("type Color = | Red | Green | Blue");
+        let item = first_item("enum Color { Red, Green, Blue }");
         let ItemKind::TypeDecl(decl) = item else {
             panic!("expected TypeDecl")
         };
@@ -1143,7 +1143,7 @@ export fn g(): Option<number> { None }
 
     #[test]
     fn type_alias() {
-        let item = first_item("typealias Name = string");
+        let item = first_item("type Name = string");
         let ItemKind::TypeDecl(decl) = item else {
             panic!("expected TypeDecl")
         };
@@ -1306,7 +1306,7 @@ export fn g(): Option<number> { None }
 
     #[test]
     fn for_block_basic() {
-        let item = first_item("for User { fn greet(self): string { self.name } }");
+        let item = first_item("impl User { fn greet(self): string { self.name } }");
         let ItemKind::ForBlock(block) = item else {
             panic!("expected ForBlock")
         };

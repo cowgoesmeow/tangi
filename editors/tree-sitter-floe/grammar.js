@@ -56,7 +56,6 @@ module.exports = grammar({
     [$.primary_expression, $.construct_expression],
     [$.primary_expression, $.construct_expression, $.variant_expression],
     [$.primary_expression, $.brace_construct_expression],
-    [$.for_block],
     [$.assert_statement, $.call_expression],
     [$.assert_statement, $.tagged_template_expression],
     [$.assert_statement, $.member_expression],
@@ -94,8 +93,9 @@ module.exports = grammar({
         $.default_export_declaration,
         $.function_declaration,
         $.type_declaration,
+        $.struct_declaration,
+        $.enum_declaration,
         $.const_declaration,
-        $.for_block,
         $.impl_block,
         $.trait_declaration,
         $.test_block,
@@ -120,30 +120,26 @@ module.exports = grammar({
     import_for_specifier: ($) =>
       seq("for", field("type", choice($.type_identifier, $.identifier))),
 
-    // ── For Blocks ─────────────────────────────────────────
-
-    for_block: ($) =>
-      seq(
-        optional("export"),
-        "for",
-        field("type", $._type_expression),
-        "{",
-        repeat(seq(optional("export"), $.function_declaration)),
-        "}",
-      ),
+    // ── Implementations ─────────────────────────────────────
 
     impl_block: ($) =>
       seq(
         optional("export"),
         "impl",
-        field("trait", $.type_identifier),
-        "for",
-        field("type", $._type_expression),
-        optional(seq(
-          "{",
-          repeat(seq(optional("export"), $.function_declaration)),
-          "}",
-        )),
+        choice(
+          seq(
+            field("trait", $.type_identifier),
+            "for",
+            field("type", $._type_expression),
+            optional(seq("{", repeat(seq(optional("export"), $.function_declaration)), "}")),
+          ),
+          seq(
+            field("type", $._type_expression),
+            "{",
+            repeat(seq(optional("export"), $.function_declaration)),
+            "}",
+          ),
+        ),
       ),
 
     // ── Traits ──────────────────────────────────────────────
@@ -187,7 +183,7 @@ module.exports = grammar({
     // ── Exports ─────────────────────────────────────────────
 
     export_declaration: ($) =>
-      seq("export", choice($.function_declaration, $.const_declaration, $.for_block, $.type_declaration)),
+      seq("export", choice($.function_declaration, $.const_declaration, $.impl_block, $.type_declaration, $.struct_declaration, $.enum_declaration)),
 
     // `export default foo` — promote a named binding to the default export.
     // Floe deliberately rejects the anonymous TS forms (`export default <expr>`,
@@ -223,36 +219,38 @@ module.exports = grammar({
     type_declaration: ($) =>
       seq(
         optional("opaque"),
-        choice("type", "typealias"),
+        "type",
         field("name", $.type_identifier),
         optional($.type_parameters),
         "=",
-        field("definition", $._type_definition),
+        field("definition", $._type_expression),
         optional($.deriving_clause),
       ),
 
     deriving_clause: ($) =>
       seq("deriving", "(", commaSep1($.type_identifier), ")"),
 
-    _type_definition: ($) =>
-      choice($.union_type_definition, $.newtype_definition, $._type_expression),
-
-    // Newtype with paren syntax: type UserId = UserId(string)
-    newtype_definition: ($) =>
+    struct_declaration: ($) =>
       seq(
+        optional("opaque"),
+        "struct",
         field("name", $.type_identifier),
-        "(",
-        commaSep1($._type_expression),
-        ")",
+        optional($.type_parameters),
+        field("definition", $.record_type),
+        optional($.deriving_clause),
       ),
 
-    union_type_definition: ($) =>
-      prec.right(
-        seq(
-          optional("|"),
-          $.variant,
-          repeat1(seq("|", $.variant)),
-        ),
+    enum_declaration: ($) =>
+      seq(
+        optional("opaque"),
+        "enum",
+        field("name", $.type_identifier),
+        optional($.type_parameters),
+        "{",
+        commaSep1($.variant),
+        optional(","),
+        "}",
+        optional($.deriving_clause),
       ),
 
     variant: ($) =>
@@ -260,7 +258,7 @@ module.exports = grammar({
         field("name", $.type_identifier),
         optional(choice(
           // Named-field variants: `{ field: Type, ... }`
-          seq("{", commaSep1($.variant_field), "}"),
+          seq("{", commaSep1($.variant_field), optional(","), "}"),
           // Positional variants: `(Type, ...)` — no field names
           seq("(", commaSep1($._type_expression), ")"),
         )),
@@ -327,7 +325,7 @@ module.exports = grammar({
         "match",
         "if",
         "else",
-        "typealias",
+        "struct",
         "impl",
         "trait",
         "assert",
@@ -365,9 +363,13 @@ module.exports = grammar({
         $.record_type,
         $.nullable_type,
         $.intersection_type,
+        $.string,
+        $.string_union_type,
       ),
 
     nullable_type: ($) => prec.left(1, seq($._type_expression, "|", "null")),
+
+    string_union_type: ($) => prec.left(1, seq($.string, repeat1(seq("|", $.string)))),
 
     intersection_type: ($) => prec.left(2, seq($._type_expression, "&", $._type_expression)),
 

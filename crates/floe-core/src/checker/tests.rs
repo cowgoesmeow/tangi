@@ -6,14 +6,14 @@ use crate::parser::Parser;
 fn nullable_record_array_widening_keeps_inferred_variant_arguments_consistent() {
     for (first, second) in [("[1, null]", "[1]"), ("[1]", "[1, null]")] {
         let diagnostics = check(&format!(
-            "type Pair<T> = Both(T, T) | Empty
+            "enum Pair<T> {{ Both(T, T), Empty }}
             const bad = Both({first}, {second})"
         ));
         assert!(diagnostics.iter().any(|d| d.severity == Severity::Error),
             "{first}, {second}: {diagnostics:?}");
     }
     let diagnostics = check(
-        "type Pair<T> = Both(T, T) | Empty
+        "enum Pair<T> { Both(T, T), Empty }
         const valid: Pair<Array<number | null>> = Both([1], [1, null])",
     );
     assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
@@ -22,9 +22,9 @@ fn nullable_record_array_widening_keeps_inferred_variant_arguments_consistent() 
 #[test]
 fn nullable_record_fields_allow_fresh_array_widening() {
     let diagnostics = check(
-        "type Data = { samples: Array<number | null>, values: Array<unknown> }
-        type Generic<T> = { samples: Array<number | null>, value: T }
-        type Nested = { rows: Array<Array<number | null>> }
+        "struct Data { samples: Array<number | null>, values: Array<unknown> }
+        struct Generic<T> { samples: Array<number | null>, value: T }
+        struct Nested { rows: Array<Array<number | null>> }
         const data = Data { samples: [1], values: [1] }
         const generic = Generic { samples: [1], value: 2 }
         const nested = Nested { rows: [[1], []] }",
@@ -44,7 +44,7 @@ fn nullable_record_array_widening_does_not_weaken_inferred_generic_evidence() {
             format!("second: {second}, first: {first}"),
         ] {
             let diagnostics = check(&format!(
-                "type Pair<T> = {{ first: T, second: T }}
+                "struct Pair<T> {{ first: T, second: T }}
                 fn bad<U>({parameters}) {{ Pair {{ {fields} }} }}"
             ));
             assert!(diagnostics.iter().any(|d| d.severity == Severity::Error),
@@ -84,7 +84,7 @@ fn nullable_array_joins_distinguish_constructor_holes_from_unknown() {
 #[test]
 fn nullable_conversion_recognizes_normalized_null_only_aliases() {
     let diagnostics = check(
-        "typealias Empty = null
+        "type Empty = null
         fn direct(x: Empty | null): Option<number> { Option.fromNullable(x) }
         fn piped(x: Empty | null): Option<number> { x |> Option.fromNullable }
         fn alias(x: Empty): Option<number> { Option.fromNullable(x) }",
@@ -185,7 +185,7 @@ fn nullable_generic_null_evidence_does_not_hide_conflicting_arguments() {
 #[test]
 fn nullable_conversion_flattens_alias_payloads_in_both_call_forms() {
     let diagnostics = check(
-        "typealias Maybe = number | null
+        "type Maybe = number | null
         fn direct(value: Maybe | null): Option<number> { Option.fromNullable(value) }
         fn piped(value: Maybe | null): Option<number> { value |> Option.fromNullable }
         fn empty(): Option<number> { Option.fromNullable(null) }
@@ -207,7 +207,7 @@ fn nullable_array_inference_keeps_genuine_unknown_elements() {
 #[test]
 fn nullable_narrowing_preserves_nominal_members() {
     let diagnostics = check(
-        "type User = { id: number }
+        "struct User { id: number }
         fn byCondition(x: User | null): number {
             if x == null { 0 } else { const y: User = x y.id }
         }
@@ -230,7 +230,7 @@ fn nullable_unknown_subject_requires_an_unguarded_fallback() {
 fn nullable_patterns_detect_broader_payload_subsumption() {
     for source in [
         "fn f(x: Option<number | null>): number { match x { Some(_) -> 1 Some(null) -> 2 None -> 0 } }",
-        "type State = Ready { value: number | null } | Empty\nfn f(x: State): number { match x { Ready { value: _ } -> 1 Ready { value: null } -> 2 Empty -> 0 } }",
+        "enum State { Ready { value: number | null }, Empty }\nfn f(x: State): number { match x { Ready { value: _ } -> 1 Ready { value: null } -> 2 Empty -> 0 } }",
     ] {
         let diagnostics = check(source);
         assert!(has_error_containing(&diagnostics, "unreachable null pattern"), "{diagnostics:?}");
@@ -248,9 +248,9 @@ fn nullable_intersections_reject_constraints_that_would_be_discarded() {
         "({ a: number } | null) & { b: number }",
     ] {
         let source = format!(
-            "type A = {{ a: number }}
-            type B = {{ b: number }}
-            typealias Maybe = A | null
+            "struct A {{ a: number }}
+            struct B {{ b: number }}
+            type Maybe = A | null
             fn identity(value: {annotation}) {{ value }}"
         );
         let diagnostics = check(&source);
@@ -262,8 +262,8 @@ fn nullable_intersections_reject_constraints_that_would_be_discarded() {
 #[test]
 fn intersecting_records_before_nullable_suffix_preserves_fields() {
     let diagnostics = check(
-        "type A = { a: number }
-        type B = { b: number }
+        "struct A { a: number }
+        struct B { b: number }
         fn sum(value: (A & B) | null): number {
             if value == null { 0 } else { value.a + value.b }
         }",
@@ -296,8 +296,8 @@ fn nullable_narrowing_preserves_shadowing_and_mutable_declarations() {
 #[test]
 fn nullable_named_payloads_and_nested_unions_narrow() {
     let diagnostics = check(
-        "typealias Maybe = number | null
-        type State<T> = Ready(T) | Empty
+        "type Maybe = number | null
+        enum State<T> { Ready(T), Empty }
         fn nested(x: Maybe | null): number { if x == null { 0 } else { x + 1 } }
         fn payload(x: State<number | null>): number {
             match x { Ready(null) -> 0 Ready(n) -> n + 1 Empty -> 2 }
@@ -341,7 +341,7 @@ fn foreign_required_undefined_capable_keys_cannot_be_omitted() {
         for body in [
             "accept({ id: 1 })",
             "const value = { id: 1 }\naccept(value)",
-            "typealias Input = { id: number }\nfn call(value: Input) { accept(value) }",
+            "type Input = { id: number }\nfn call(value: Input) { accept(value) }",
         ] {
             let source = format!("import {{ accept }} from \"required\"\n{body}");
             let program = Parser::new(&source).parse_program().unwrap();
@@ -511,7 +511,7 @@ fn tuple_patterns_reject_concrete_non_tuples_recursively() {
         assert!(has_error_containing(&diagnostics, "tuple pattern used on non-tuple"), "{parameter}: {diagnostics:?}");
     }
     let diagnostics = check(
-        "typealias Pair = (number, string)
+        "type Pair = (number, string)
          fn valid(value: Pair): number { match value { (a, b) -> a } }
          fn recover(value) { match value { (a, b) -> a } }",
     );
@@ -540,8 +540,8 @@ fn match_guards_require_boolean_and_infer_parameters() {
 #[test]
 fn literal_union_function_returns() {
     let diagnostics = check(r#"
-typealias Field = OneOf<"img_url", "background_img_url">
-typealias Key = OneOf<"imgUrl", "backgroundImgUrl">
+type Field = OneOf<"img_url", "background_img_url">
+type Key = OneOf<"imgUrl", "backgroundImgUrl">
 export fn imageKey(field: Field): Key {
     match field {
         "img_url" -> "imgUrl",
@@ -566,7 +566,7 @@ export fn plain(): string { "ordinary" }
 fn literal_union_function_returns_reject_wrong_and_wide_strings() {
     for body in [r#""wrong""#, "value", r#"if flag { "imgUrl" } else { "wrong" }"#] {
         let source = format!(r#"
-typealias Key = OneOf<"imgUrl", "backgroundImgUrl">
+type Key = OneOf<"imgUrl", "backgroundImgUrl">
 export fn invalid(value: string, flag: boolean): Key {{ {body} }}
 "#);
         let diagnostics = check(&source);
@@ -583,7 +583,7 @@ fn literal_union_function_returns_reject_invalid_partial_and_piped_literals() {
         r#""wrong" |> single"#,
     ] {
         let source = format!(r#"
-typealias Key = OneOf<"a", "b">
+type Key = OneOf<"a", "b">
 fn single(key: Key): Key {{ key }}
 fn select(key: Key, flag: boolean): Key {{ if flag {{ key }} else {{ "b" }} }}
 export fn invalid() {{ {expression} }}
@@ -626,7 +626,7 @@ const bad = f((v) => v, 1, "wrong")"#);
 #[test]
 fn inference_conflict_reports_record_constraint_not_empty_evidence() {
     let diagnostics = check(
-        "type Row<T> = { empty: Array<T>, first: T, second: T }\n\
+        "struct Row<T> { empty: Array<T>, first: T, second: T }\n\
          const bad = Row { empty: [], first: 1, second: \"wrong\" }",
     );
     let error = diagnostics.iter().find(|d| d.message.contains("field `second`")).expect("conflicting field");
@@ -660,8 +660,8 @@ fn inference_conflict_ignores_unrelated_tuple_component() {
 #[test]
 fn inference_conflict_record_spread_reports_real_constraint() {
     let diagnostics = check(
-        "type Pair<T> = { first: T, second: T }\n\
-         type Tail = { second: string }\n\
+        "struct Pair<T> { first: T, second: T }\n\
+         struct Tail { second: string }\n\
          const tail = Tail { second: \"wrong\" }\n\
          const bad = Pair { first: 1, ..tail }",
     );
@@ -686,8 +686,8 @@ fn generic_record_utilities_preserve_imported_fields_and_reject_invalid_keys() {
     let exports = crate::interop::parse_dts_exports(&declarations).unwrap();
     let source = r#"
 import { Customer as CustomerRow } from "crm"
-typealias Public = Pick<CustomerRow, "name">
-typealias Editable<T> = Partial<Omit<T, "id">>
+type Public = Pick<CustomerRow, "name">
+type Editable<T> = Partial<Omit<T, "id">>
 export fn display(customer: Public): string { customer.name }
 export fn update(customer: Editable<CustomerRow>): Option<string> { customer.name }
 export fn nickname(customer: Required<CustomerRow>): string | null { customer.nickname }
@@ -744,8 +744,8 @@ export fn partialNickname(customer: Partial<CustomerRow>): Option<string | null>
         "{omitted_field:?}"
     );
     let generic_pick = run(&source.replace(
-        "typealias Public = Pick<CustomerRow, \"name\">",
-        "typealias Public<T> = Pick<T, \"name\">",
+        "type Public = Pick<CustomerRow, \"name\">",
+        "type Public<T> = Pick<T, \"name\">",
     ));
     assert!(
         has_error_containing(&generic_pick, "unconstrained generic"),
@@ -754,7 +754,7 @@ export fn partialNickname(customer: Partial<CustomerRow>): Option<string | null>
     for utility in ["Pick", "Omit"] {
         for key in ["K", "OneOf<\"name\", K>", "Array<K>"] {
             let generic_keys =
-                format!("{source}\ntypealias Selected<K> = {utility}<CustomerRow, {key}>\n");
+                format!("{source}\ntype Selected<K> = {utility}<CustomerRow, {key}>\n");
             let diagnostics = run(&generic_keys);
             assert!(
                 has_error_containing(&diagnostics, "unconstrained generic keys"),
@@ -762,7 +762,7 @@ export fn partialNickname(customer: Partial<CustomerRow>): Option<string | null>
             );
         }
         let generic_source_and_key =
-            format!("{source}\ntypealias Selected<T, K> = {utility}<T, K>\n");
+            format!("{source}\ntype Selected<T, K> = {utility}<T, K>\n");
         let diagnostics = run(&generic_source_and_key);
         assert!(
             has_error_containing(&diagnostics, "unconstrained generic keys"),
@@ -811,9 +811,9 @@ fn map_operations_require_matching_runtime_representation_and_arguments() {
 #[test]
 fn builtin_collections_keep_arguments_in_annotations_aliases_and_record_reads() {
     let source = r#"
-type Collections = { mapping: Map<string, number>, members: Set<string> }
-typealias Mapping = Map<string, number>
-typealias Members = Set<string>
+struct Collections { mapping: Map<string, number>, members: Set<string> }
+type Mapping = Map<string, number>
+type Members = Set<string>
 export fn direct(mapping: Map<string, number>, members: Set<string>): (Option<number>, boolean) {
     (Map.get(mapping, "key"), Set.has(members, "key"))
 }
@@ -979,12 +979,12 @@ fn erased_payloads_must_be_distinguishable_from_absence() {
         "const x = Array.head([Some(1)])",
         "const x = [Some(1)][0]",
         "fn get(xs: Array<Option<number>>) { xs[0] }",
-        "typealias Maybe = Option<number>\nfn get(xs: Array<Maybe>) { xs[0] }",
-        "typealias Values = Array<Option<number>>\nfn get(xs: Values) { xs[0] }",
+        "type Maybe = Option<number>\nfn get(xs: Array<Maybe>) { xs[0] }",
+        "type Values = Array<Option<number>>\nfn get(xs: Values) { xs[0] }",
         "fn get(xs: Array<Settable<number>>) { xs[0] }",
         "fn get(xs: Array<unknown>) { xs[0] }",
         "fn get<T>(xs: Array<T>) { xs[0] }",
-        "typealias Maybe = Option<number>\nconst x: Option<Maybe> = None",
+        "type Maybe = Option<number>\nconst x: Option<Maybe> = None",
         "const x: Option<Settable<string>> = None",
         "const x: Settable<Option<number>> = Clear",
         "const x: Option<unknown> = None",
@@ -1001,7 +1001,7 @@ fn erased_payloads_must_be_distinguishable_from_absence() {
 #[test]
 fn indexing_representable_payloads_and_fixed_tuples_remains_valid() {
     let diagnostics = check(
-        "typealias Count = number\n\
+        "type Count = number\n\
          fn get(xs: Array<Count>): Option<number> { xs[0] }\n\
          fn tuple(xs: (Option<number>, number)): Option<number> { xs[0] }\n\
          fn nested(xs: Array<Array<Option<number>>>): Option<Array<Option<number>>> { xs[0] }",
@@ -1031,7 +1031,7 @@ fn imported_generic_identity_infers_nested_constructor_arguments() {
     let diagnostics = check_imported_identity(
         r#"
 import { identity as id } from "./identity"
-type Count = Count(number)
+enum Count { Count(number) }
 export fn count(n: number): Count { Count(id(n)) }
 export fn text(): string { id("hello") }
 export fn explicit(n: number): Count { Count(id<number>(n)) }
@@ -1046,7 +1046,7 @@ fn imported_generic_identity_rejects_wrong_explicit_argument_and_result() {
         r#"import { identity } from "./identity"
 export fn wrong(): string { identity<string>(1) }"#,
         r#"import { identity } from "./identity"
-type Count = Count(number)
+enum Count { Count(number) }
 export fn wrong(): Count { Count(identity("hello")) }"#,
     ] {
         let diagnostics = check_imported_identity(source);
@@ -1104,8 +1104,8 @@ fn undeclared_variable() {
 fn newtype_comparison_different_types() {
     let diags = check(
         r#"
-type UserId = UserId(string)
-type Email = Email(string)
+enum UserId { UserId(string) }
+enum Email { Email(string) }
 const a = UserId("abc")
 const b = Email("test@test.com")
 const result = a == b
@@ -1391,8 +1391,8 @@ const _x = HashedPassword("abc")
 fn opaque_local_nominal_constructors_are_allowed() {
     let diags = check(
         r#"
-opaque type Password = Password(string)
-opaque type Secret = { value: string }
+opaque enum Password { Password(string) }
+opaque struct Secret { value: string }
 const _password = Password("abc")
 const _secret = Secret { value: "abc" }
 "#,
@@ -1459,8 +1459,8 @@ fn invalid(a, b) {
 fn operators_reject_equality_between_distinct_nominal_types() {
     for operator in ["==", "!="] {
         let diags = check(&format!(
-            "type User = {{ id: number }}\n\
-             type Order = {{ id: number }}\n\
+            "struct User {{ id: number }}\n\
+             struct Order {{ id: number }}\n\
              fn same(a: User, b: Order) {{ a {operator} b }}"
         ));
         assert!(has_error(&diags, ErrorCode::InvalidComparison), "{diags:?}");
@@ -1494,7 +1494,7 @@ const _text = "a" + "b"
 fn opaque_type_allows_underlying_type_in_defining_module() {
     let diags = check(
         r#"
-opaque type HashedPassword = HashedPassword(string)
+opaque enum HashedPassword { HashedPassword(string) }
 
 fn hash(pw: string): HashedPassword {
     pw
@@ -1512,7 +1512,7 @@ fn hash(pw: string): HashedPassword {
 fn opaque_type_rejects_wrong_type() {
     let diags = check(
         r#"
-opaque type HashedPassword = HashedPassword(string)
+opaque enum HashedPassword { HashedPassword(string) }
 
 fn hash(pw: number): HashedPassword {
     pw
@@ -1537,26 +1537,26 @@ fn floating_result_error() {
 // ── For Blocks ─────────────────────────────────────────────
 
 #[test]
-fn for_block_registers_function() {
+fn struct_method_requires_owner() {
     let diags = check(
         r#"
-type User = { name: string }
-for User {
+struct User { name: string }
+impl User {
     fn display(self): string { self.name }
 }
-const _x = display(User(name: "Ryan"))
+const _x = display(User { name: "Ryan" })
 "#,
     );
-    // display should be defined and callable
-    assert!(!has_error_containing(&diags, "not defined"));
+    // Struct methods are not unqualified functions.
+    assert!(has_error_containing(&diags, "not defined"));
 }
 
 #[test]
 fn for_block_self_gets_type() {
     let diags = check(
         r#"
-type User = { name: string }
-for User {
+struct User { name: string }
+impl User {
     fn getName(self): string { self.name }
 }
 "#,
@@ -1569,11 +1569,11 @@ for User {
 fn for_block_multiple_params() {
     let diags = check(
         r#"
-type User = { name: string }
-for User {
+struct User { name: string }
+impl User {
     fn greet(self, greeting: string): string { greeting }
 }
-const _x = greet(User(name: "Ryan"), "Hello")
+const _x = User.greet(User { name: "Ryan" }, "Hello")
 "#,
     );
     assert!(!has_error_containing(&diags, "not defined"));
@@ -1587,7 +1587,7 @@ fn call_site_type_args_infer_return() {
     let program = crate::parser::Parser::new(
         r#"
 import trusted { useState } from "react"
-type Todo = { text: string }
+struct Todo { text: string }
 const (todos, _setTodos) = useState<Array<Todo>>([])
 const _x = todos
 "#,
@@ -1643,8 +1643,8 @@ const _x = todos
 fn for_block_with_pipe() {
     let diags = check(
         r#"
-type User = { name: string }
-for User {
+struct User { name: string }
+impl User {
     fn display(self): string { self.name }
 }
 const _user = User(name: "Ryan")
@@ -1879,7 +1879,7 @@ const _y = slugify("hello world")
 fn constructor_unknown_field_error() {
     let diags = check(
         r#"
-type Todo = {
+struct Todo {
     id: string,
     text: string,
     done: bool,
@@ -1895,7 +1895,7 @@ const _t = Todo(id: "1", textt: "hello", done: false)
 fn constructor_valid_fields_no_error() {
     let diags = check(
         r#"
-type Todo = {
+struct Todo {
     id: string,
     text: string,
     done: bool,
@@ -1909,7 +1909,7 @@ const _t = Todo(id: "1", text: "hello", done: false)
 
 #[test]
 fn record_fields_suggest_only_open_slots_and_in_scope_shorthand() {
-    let source = "type User = { name: string, age: number }\nfn make(name: string) { User { nmae: name } }";
+    let source = "struct User { name: string, age: number }\nfn make(name: string) { User { nmae: name } }";
     let diags = check(source);
     let helps = diags
         .iter()
@@ -1936,7 +1936,7 @@ fn record_fields_suggest_only_open_slots_and_in_scope_shorthand() {
 fn constructor_missing_required_field() {
     let diags = check(
         r#"
-type Todo = {
+struct Todo {
     id: string,
     text: string,
     done: bool,
@@ -1955,7 +1955,7 @@ const _t = Todo(id: "1", text: "hello")
 fn constructor_missing_field_with_default_ok() {
     let diags = check(
         r#"
-type Config = {
+struct Config {
     host: string,
     port: number = 3000,
 }
@@ -1969,7 +1969,7 @@ const _c = Config(host: "localhost")
 fn constructor_spread_skips_missing_check() {
     let diags = check(
         r#"
-type Todo = {
+struct Todo {
     id: string,
     text: string,
     done: bool,
@@ -1985,9 +1985,9 @@ const _t = Todo(text: "updated", ..original)
 fn union_variant_unknown_field_error() {
     let diags = check(
         r#"
-type Validation = | Valid { text: string }
-    | TooShort
-    | Empty
+enum Validation { Valid { text: string },
+    TooShort,
+    Empty }
 
 const _v = Valid(texxt: "hello")
 "#,
@@ -2000,9 +2000,9 @@ const _v = Valid(texxt: "hello")
 fn union_variant_valid_field_no_error() {
     let diags = check(
         r#"
-type Validation = | Valid { text: string }
-    | TooShort
-    | Empty
+enum Validation { Valid { text: string },
+    TooShort,
+    Empty }
 
 const _v = Valid(text: "hello")
 "#,
@@ -2016,7 +2016,7 @@ const _v = Valid(text: "hello")
 fn unknown_type_in_record_field() {
     let diags = check(
         r#"
-type Todo = {
+struct Todo {
     id: string,
     text: string,
     done: asojSIDJA,
@@ -2048,7 +2048,7 @@ fn unknown_type_in_function_return() {
 fn known_type_no_error() {
     let diags = check(
         r#"
-type User = { name: string }
+struct User { name: string }
 const _u: User = User(name: "Alice")
 "#,
     );
@@ -2071,8 +2071,8 @@ const _c: boolean = true
 fn forward_reference_in_union_no_error() {
     let diags = check(
         r#"
-type Container = { item: Item }
-type Item = { name: string }
+struct Container { item: Item }
+struct Item { name: string }
 "#,
     );
     assert!(!has_error_containing(&diags, "unknown type `Item`"));
@@ -2410,8 +2410,8 @@ fn shadow_const_shadows_for_block_fn_errors() {
     // A const shadowing a for-block function should error
     let diags = check(
         r#"
-type Todo = { text: string, done: boolean }
-for Array<Todo> {
+struct Todo { text: string, done: boolean }
+impl Array<Todo> {
     export fn remaining(self): number { 0 }
 }
 const remaining = 5
@@ -2453,8 +2453,8 @@ fn shadow_inner_scope_const_shadows_for_block_fn() {
     // A const INSIDE a function body can shadow a for-block function
     let diags = check(
         r#"
-type Todo = { text: string, done: boolean }
-for Array<Todo> {
+struct Todo { text: string, done: boolean }
+impl Array<Todo> {
     export fn remaining(self): number { 0 }
 }
 fn test(): number {
@@ -2494,8 +2494,8 @@ fn shadow_for_block_pipe_then_shadow_allowed() {
     // Real-world case: piping into for-block fn then shadowing its name in inner scope
     let diags = check(
         r#"
-type Todo = { text: string, done: boolean }
-for Array<Todo> {
+struct Todo { text: string, done: boolean }
+impl Array<Todo> {
     export fn remaining(self): number { 0 }
 }
 fn test(): number {
@@ -2548,8 +2548,8 @@ const double = 42
 fn same_scope_redefinition_for_block_then_const() {
     let diags = check(
         r#"
-type Todo = { text: string, done: boolean }
-for Array<Todo> {
+struct Todo { text: string, done: boolean }
+impl Array<Todo> {
     export fn remaining(self): number { 0 }
 }
 const remaining = 5
@@ -2864,7 +2864,7 @@ const _r = 5 |> double
 fn member_access_on_record_type_resolves_field() {
     let diags = check(
         r#"
-type User = { name: string, age: number }
+struct User { name: string, age: number }
 const u = User { name: "hi", age: 21 }
 const _n = u.name
 "#,
@@ -2890,7 +2890,7 @@ const _n = u.name
 fn member_access_unknown_field_errors() {
     let diags = check(
         r#"
-type User = { name: string }
+struct User { name: string }
 const u = User(name: "hi")
 const _n = u.nonexistent
 "#,
@@ -2938,7 +2938,7 @@ const _n = myFunc.name
 fn constructor_wrong_field_type_errors() {
     let diags = check(
         r#"
-type User = { name: string, age: number }
+struct User { name: string, age: number }
 const _u = User(name: 42, age: "old")
 "#,
     );
@@ -2953,7 +2953,7 @@ const _u = User(name: 42, age: "old")
 fn constructor_correct_types_ok() {
     let diags = check(
         r#"
-type User = { name: string, age: number }
+struct User { name: string, age: number }
 const _u = User(name: "hi", age: 21)
 "#,
     );
@@ -2974,7 +2974,7 @@ fn constructor_missing_field_errors_phase1() {
     // but let's add one that specifically tests the two-field case)
     let diags = check(
         r#"
-type User = { name: string, age: number }
+struct User { name: string, age: number }
 const _u = User(name: "hi")
 "#,
     );
@@ -3027,7 +3027,7 @@ const _y = match x {
 fn match_arms_unify_result_with_unknown_params() {
     let diags = check(
         r#"
-type MyError = { message: string }
+struct MyError { message: string }
 fn fallible(x: number): Result<string, MyError> {
     match x {
         0 -> Err(MyError(message: "zero")),
@@ -3052,8 +3052,8 @@ fn fallible(x: number): Result<string, MyError> {
 fn match_arms_truly_incompatible_result_still_errors() {
     let diags = check(
         r#"
-type E1 = { a: string }
-type E2 = { b: number }
+struct E1 { a: string }
+struct E2 { b: number }
 fn test(x: number): Result<string, E1> {
     match x {
         0 -> Err(E1(a: "x")),
@@ -3095,7 +3095,7 @@ fn test(): () {
 fn err_infers_ok_type_from_const_annotation() {
     let diags = check(
         r#"
-type MyError = | NotFound
+enum MyError { NotFound }
 fn test(): () {
     const _r: Result<number, MyError> = Err(NotFound)
 }
@@ -3362,7 +3362,7 @@ fn calling_named_function_type_returns_its_return_type() {
     // (which is what Dispatch<SetStateAction<Array<Todo>>> resolves to)
     let program = crate::parser::Parser::new(
         r#"
-type Todo = { text: string }
+struct Todo { text: string }
 fn setTodos(value: Array<Todo>): () { () }
 fn handler() {
     setTodos([])
@@ -3392,7 +3392,7 @@ fn dispatch_generic_converts_to_function() {
     let program = crate::parser::Parser::new(
         r#"
 import trusted { useState } from "react"
-type Todo = { text: string }
+struct Todo { text: string }
 const (todos, setTodos) = useState<Array<Todo>>([])
 fn handler() {
     setTodos([])
@@ -3467,7 +3467,7 @@ fn calling_dispatch_type_is_callable() {
     let program = crate::parser::Parser::new(
         r#"
 import trusted { useState } from "react"
-type Todo = { text: string }
+struct Todo { text: string }
 const (todos, setTodos) = useState<Array<Todo>>([])
 fn handler() {
     setTodos([])
@@ -3571,7 +3571,7 @@ fn outer() {
 fn object_destructuring_gets_field_types() {
     let program = crate::parser::Parser::new(
         r#"
-type User = { name: string, age: number }
+struct User { name: string, age: number }
 const user = User { name: "hi", age: 21 }
 const { name, age } = user
 const _x = name
@@ -3818,7 +3818,7 @@ fn tuple_pattern_correct_arity() {
 #[test]
 fn variant_pattern_too_few_fields() {
     let source = r#"
-        type Pair = | Both(number, string) | Neither
+        enum Pair { Both(number, string), Neither }
         const _p: Pair = Both(1, "a")
         match _p {
             Both(x) -> x
@@ -3835,7 +3835,7 @@ fn variant_pattern_too_few_fields() {
 #[test]
 fn variant_pattern_too_many_fields() {
     let source = r#"
-        type Shape = | Circle(number) | Square(number)
+        enum Shape { Circle(number), Square(number) }
         const _s: Shape = Circle(5)
         match _s {
             Circle(r, extra) -> r
@@ -3852,7 +3852,7 @@ fn variant_pattern_too_many_fields() {
 #[test]
 fn variant_pattern_correct_arity() {
     let source = r#"
-        type Shape = | Circle(number) | Square(number)
+        enum Shape { Circle(number), Square(number) }
         const _s: Shape = Circle(5)
         match _s {
             Circle(r) -> r
@@ -3875,7 +3875,7 @@ fn variant_pattern_correct_arity() {
 #[test]
 fn named_variant_rejects_positional_pattern() {
     let source = r#"
-        type Shape = | Rectangle { width: number, height: number }
+        enum Shape { Rectangle { width: number, height: number } }
         const _r: Shape = Rectangle(width: 1, height: 2)
         match _r {
             Rectangle(w, h) -> w + h,
@@ -3891,7 +3891,7 @@ fn named_variant_rejects_positional_pattern() {
 #[test]
 fn positional_variant_rejects_named_pattern() {
     let source = r#"
-        type Shape = | Circle(number)
+        enum Shape { Circle(number) }
         const _c: Shape = Circle(5)
         match _c {
             Circle { value: r } -> r,
@@ -3907,7 +3907,7 @@ fn positional_variant_rejects_named_pattern() {
 #[test]
 fn named_variant_accepts_named_pattern() {
     let source = r#"
-        type Shape = | Rectangle { width: number, height: number }
+        enum Shape { Rectangle { width: number, height: number } }
         const _r: Shape = Rectangle(width: 1, height: 2)
         const _area = match _r {
             Rectangle { width, height } -> width * height,
@@ -3927,7 +3927,7 @@ fn named_variant_accepts_named_pattern() {
 #[test]
 fn named_variant_accepts_named_pattern_with_rename() {
     let source = r#"
-        type Shape = | Rectangle { width: number, height: number }
+        enum Shape { Rectangle { width: number, height: number } }
         const _r: Shape = Rectangle(width: 1, height: 2)
         const _area = match _r {
             Rectangle { width: w, height: h } -> w * h,
@@ -4068,7 +4068,7 @@ fn binding_on_boolean_warns() {
 #[test]
 fn binding_on_union_warns() {
     let source = r#"
-        type Shape = | Circle(number) | Square(number)
+        enum Shape { Circle(number), Square(number) }
         const _s: Shape = Circle(5)
         match _s {
             x -> 0,
@@ -4173,7 +4173,7 @@ fn trait_impl_valid() {
 trait Display {
   fn display(self): string
 }
-type User = { name: string }
+struct User { name: string }
 impl Display for User {
   fn display(self): string {
     self.name
@@ -4199,7 +4199,7 @@ fn trait_impl_missing_method() {
 trait Display {
   fn display(self): string
 }
-type User = { name: string }
+struct User { name: string }
 impl Display for User {
   fn toString(self): string {
     "wrong"
@@ -4218,7 +4218,7 @@ impl Display for User {
 fn trait_unknown_trait() {
     let diags = check(
         r#"
-type User = { name: string }
+struct User { name: string }
 impl NonExistent for User {
   fn display(self): string {
     self.name
@@ -4328,7 +4328,7 @@ trait Eq {
     !(self |> eq(other))
   }
 }
-type User = { name: string }
+struct User { name: string }
 impl Eq for User {
   fn eq(self, other: string): boolean {
     self.name == other
@@ -4351,8 +4351,8 @@ impl Eq for User {
 fn trait_for_block_without_trait_still_works() {
     let diags = check(
         r#"
-type User = { name: string }
-for User {
+struct User { name: string }
+impl User {
   fn greet(self): string {
     self.name
   }
@@ -4378,7 +4378,7 @@ trait Printable {
   fn print(self): string
   fn prettyPrint(self): string
 }
-type User = { name: string }
+struct User { name: string }
 impl Printable for User {
   fn print(self): string {
     self.name
@@ -4408,7 +4408,7 @@ trait Printable {
   fn print(self): string
   fn prettyPrint(self): string
 }
-type User = { name: string }
+struct User { name: string }
 impl Printable for User {
   fn print(self): string {
     self.name
@@ -4430,7 +4430,7 @@ fn trait_impl_missing_self_when_trait_requires_it() {
 trait Display {
   fn display(self): string
 }
-type User = { name: string }
+struct User { name: string }
 impl Display for User {
   fn display(): string {
     "hello"
@@ -4453,7 +4453,7 @@ fn trait_impl_has_self_when_trait_does_not() {
 trait Greet {
   fn greet(name: string): string
 }
-type User = {}
+struct User {}
 impl Greet for User {
   fn greet(self, name: string): string {
     name
@@ -4837,7 +4837,7 @@ fn calling_non_function_is_error() {
 fn calling_record_is_error() {
     let diags = check(
         r#"
-        type User = { name: string }
+        struct User { name: string }
         const u = User(name: "Alice")
         const x = u()
     "#,
@@ -5071,12 +5071,12 @@ fn _handle(s: Status): number {
 fn record_spread_basic() {
     let diags = check(
         r#"
-type BaseProps = {
+struct BaseProps {
     className: string,
     disabled: boolean,
 }
 
-type ButtonProps = {
+struct ButtonProps {
     ...BaseProps,
     onClick: () -> (),
     label: string,
@@ -5096,15 +5096,15 @@ const btn = ButtonProps { className: "btn", disabled: false, onClick: () => (), 
 fn record_spread_multiple() {
     let diags = check(
         r#"
-type A = {
+struct A {
     x: number,
 }
 
-type B = {
+struct B {
     y: string,
 }
 
-type C = {
+struct C {
     ...A,
     ...B,
     z: boolean,
@@ -5124,11 +5124,11 @@ const c = C { x: 1, y: "hello", z: true }
 fn record_spread_conflict_error() {
     let diags = check(
         r#"
-type A = {
+struct A {
     name: string,
 }
 
-type B = {
+struct B {
     ...A,
     name: number,
 }
@@ -5145,9 +5145,9 @@ type B = {
 fn record_spread_union_error() {
     let diags = check(
         r#"
-type Status = | Active | Inactive
+enum Status { Active, Inactive }
 
-type Bad = {
+struct Bad {
     ...Status,
     extra: string,
 }
@@ -5164,16 +5164,16 @@ type Bad = {
 fn record_spread_nested() {
     let diags = check(
         r#"
-type A = {
+struct A {
     x: number,
 }
 
-type B = {
+struct B {
     ...A,
     y: string,
 }
 
-type C = {
+struct C {
     ...B,
     z: boolean,
 }
@@ -5192,15 +5192,15 @@ const c = C { x: 1, y: "hello", z: true }
 fn record_spread_conflict_between_spreads() {
     let diags = check(
         r#"
-type A = {
+struct A {
     name: string,
 }
 
-type B = {
+struct B {
     name: string,
 }
 
-type C = {
+struct C {
     ...A,
     ...B,
 }
@@ -5362,7 +5362,7 @@ fn f(): Result<number, Array<string>> {
 
 #[test]
 fn newtype_with_number() {
-    let diags = check("type ProductId = ProductId(number)");
+    let diags = check("enum ProductId { ProductId(number) }");
     assert!(
         !has_error_containing(&diags, "is not defined"),
         "ProductId(number) should parse as a newtype, got: {:?}",
@@ -5372,7 +5372,7 @@ fn newtype_with_number() {
 
 #[test]
 fn newtype_with_string() {
-    let diags = check("type Email = Email(string)");
+    let diags = check("enum Email { Email(string) }");
     assert!(
         !has_error_containing(&diags, "is not defined"),
         "Email(string) should parse as a newtype, got: {:?}",
@@ -5382,7 +5382,7 @@ fn newtype_with_string() {
 
 #[test]
 fn newtype_with_boolean() {
-    let diags = check("type Flag = Flag(boolean)");
+    let diags = check("enum Flag { Flag(boolean) }");
     assert!(
         !has_error_containing(&diags, "is not defined"),
         "Flag(boolean) should parse as a newtype, got: {:?}",
@@ -5392,7 +5392,7 @@ fn newtype_with_boolean() {
 
 #[test]
 fn newtype_with_named_field() {
-    let diags = check("type UserId = { value: number }");
+    let diags = check("struct UserId { value: number }");
     assert!(
         !has_error_containing(&diags, "is not defined"),
         "UserId(value: number) should parse as a newtype, got: {:?}",
@@ -5404,10 +5404,10 @@ fn newtype_with_named_field() {
 fn newtype_coexists_with_regular_unions() {
     let diags = check(
         r#"
-type ProductId = ProductId(number)
-type Route = | Home
-  | Profile { id: string }
-  | NotFound
+enum ProductId { ProductId(number) }
+enum Route { Home,
+  Profile { id: string },
+  NotFound }
 "#,
     );
     assert!(
@@ -5419,7 +5419,7 @@ type Route = | Home
 
 #[test]
 fn type_alias_without_ts_import_is_error() {
-    let diags = check("typealias Name = string");
+    let diags = check("type Name = string");
     {
         let errors: Vec<_> = diags
             .iter()
@@ -5943,7 +5943,7 @@ fn unresolved_destructuring_does_not_infer_error_by_name() {
         );
     }
     let typed = check(
-        "type Failure = { error: Error }\nfn _read({ error }: Failure): string { error.message }",
+        "struct Failure { error: Error }\nfn _read({ error }: Failure): string { error.message }",
     );
     assert!(error_messages(&typed).is_empty(), "{typed:?}");
 }
@@ -6129,8 +6129,8 @@ const _addBang = concat(_, "!")
 fn variant_constructor_as_function_no_error() {
     let diags = check(
         r#"
-type SaveError = | Validation { errors: Array<string> }
-    | Api { message: string }
+enum SaveError { Validation { errors: Array<string> },
+    Api { message: string } }
 
 fn apply(f: (Array<string>) -> SaveError): SaveError {
     f(["error"])
@@ -6146,9 +6146,9 @@ const _result = apply(Validation)
 fn unit_variant_not_treated_as_function() {
     let diags = check(
         r#"
-type Filter = | All
-    | Active
-    | Completed
+enum Filter { All,
+    Active,
+    Completed }
 
 const _f: Filter = All
 "#,
@@ -6160,8 +6160,8 @@ const _f: Filter = All
 fn variant_constructor_type_mismatch() {
     let diags = check(
         r#"
-type MyError = | Validation { errors: Array<string> }
-    | Api { message: string }
+enum MyError { Validation { errors: Array<string> },
+    Api { message: string } }
 
 fn apply(f: (number) -> MyError): MyError {
     f(42)
@@ -6179,9 +6179,9 @@ const _result = apply(Validation)
 fn positional_variant_construction_no_error() {
     let diags = check(
         r#"
-type Shape = | Circle(number)
-    | Rect(number, number)
-    | Point
+enum Shape { Circle(number),
+    Rect(number, number),
+    Point }
 
 const _c = Circle(5)
 const _r = Rect(10, 20)
@@ -6195,7 +6195,7 @@ const _p = Point
 fn positional_variant_type_mismatch() {
     let diags = check(
         r#"
-type Shape = | Circle(number)
+enum Shape { Circle(number) }
 
 const _c = Circle("hello")
 "#,
@@ -6207,7 +6207,7 @@ const _c = Circle("hello")
 fn positional_variant_wrong_arg_count() {
     let diags = check(
         r#"
-type Shape = | Rect(number, number)
+enum Shape { Rect(number, number) }
 
 const _r = Rect(10)
 "#,
@@ -6219,8 +6219,8 @@ const _r = Rect(10)
 fn positional_variant_pattern_matching() {
     let diags = check(
         r#"
-type Shape = | Circle(number)
-    | Point
+enum Shape { Circle(number),
+    Point }
 
 fn describe(s: Shape): string {
     match s {
@@ -6288,7 +6288,7 @@ const _r = apply(5, double)
 fn generic_callbacks_infer_collection_and_prior_callback_results() {
     let program = crate::parser::Parser::new(
         r#"
-type User = { name: string }
+struct User { name: string }
 fn apply<T, U>(value: T, callback: (T) -> U): U { callback(value) }
 fn compose<T, U, V>(value: T, first: (T) -> U, second: (U) -> V): V {
     second(first(value))
@@ -6337,7 +6337,7 @@ fn generic_callback_context_rejects_incompatible_annotations_and_results() {
 const _bad = apply("text", (value: number) => value + 1)"#,
         r#"fn apply<T>(value: T, callback: (T) -> number): number { callback(value) }
 const _bad = apply("text", (value) => value)"#,
-        r#"type User = { name: string }
+        r#"struct User { name: string }
 fn apply<T, U>(value: T, callback: (T) -> U): U { callback(value) }
 const _bad: number = apply(User { name: "Ada" }, (user) => user.name)"#,
         r#"fn compose<T, U, V>(value: T, first: (T) -> U, second: (U) -> V): V {
@@ -6353,7 +6353,7 @@ const _bad = compose(1, (value) => "text", (value: number) => value + 1)"#,
 
 #[test]
 fn lowercase_type_name_error() {
-    let diags = check("type color = Red | Green");
+    let diags = check("enum color { Red, Green }");
     assert!(has_error(&diags, ErrorCode::TypeNameCase));
     assert!(has_error_containing(
         &diags,
@@ -6364,8 +6364,8 @@ fn lowercase_type_name_error() {
 #[test]
 fn uppercase_suggestions_preserve_unicode_boundaries() {
     for (source, suggestion) in [
-        ("type λ = Red | Green", "Λ"),
-        ("type Tree = | Leaf | λBranch(Tree)", "Λ"),
+        ("enum λ { Red, Green }", "Λ"),
+        ("enum Tree { Leaf, λBranch(Tree) }", "Λ"),
         ("fn f(λ: { x: number }): number { λ.x }", "TΛ"),
     ] {
         let diagnostics = check(source);
@@ -6380,13 +6380,13 @@ fn uppercase_suggestions_preserve_unicode_boundaries() {
 
 #[test]
 fn uppercase_type_name_ok() {
-    let diags = check("type Color = | Red | Green");
+    let diags = check("enum Color { Red, Green }");
     assert!(!has_error(&diags, ErrorCode::TypeNameCase));
 }
 
 #[test]
 fn lowercase_variant_name_error() {
-    let diags = check("type Color = | red | Green");
+    let diags = check("enum Color { red, Green }");
     assert!(has_error(&diags, ErrorCode::TypeNameCase));
     assert!(has_error_containing(
         &diags,
@@ -6396,7 +6396,7 @@ fn lowercase_variant_name_error() {
 
 #[test]
 fn uppercase_variant_name_ok() {
-    let diags = check("type Color = | Red | Green");
+    let diags = check("enum Color { Red, Green }");
     assert!(!has_error(&diags, ErrorCode::TypeNameCase));
 }
 
@@ -6441,7 +6441,7 @@ fn for_block_same_fn_name_different_types_no_conflict() {
         }))]),
     });
 
-    // Simulate: for Accent { export fn fromRow() -> Accent { ... } }
+    // Simulate: impl Accent { export fn fromRow() -> Accent { ... } }
     resolved.for_blocks.push(ForBlock {
         origin: None,
         type_name: TypeExpr {
@@ -6496,12 +6496,12 @@ fn for_block_same_fn_name_different_types_no_conflict() {
     let source = r#"
 import { Accent } from "./accent"
 
-type Entry = {
+struct Entry {
     id: number,
     accents: Array<Accent>,
 }
 
-for Entry {
+impl Entry {
     export fn fromRow(): Entry {
         Entry(id: 0, accents: [])
     }
@@ -6524,11 +6524,11 @@ fn for_block_same_fn_name_same_type_still_errors() {
     // Two for-blocks on the SAME type with the same function name SHOULD error.
     let diags = check(
         r#"
-type Todo = { text: string }
-for Todo {
+struct Todo { text: string }
+impl Todo {
     fn format(self): string { self.text }
 }
-for Todo {
+impl Todo {
     fn format(self): string { self.text }
 }
 "#,
@@ -6551,13 +6551,13 @@ fn member_access_on_imported_type_validates_fields() {
         r#"
 import { AccentRow } from "../services/supabase/row-dto"
 
-type Accent = {
+struct Accent {
     id: number,
     accent: string,
     entryId: number,
 }
 
-for AccentRow {
+impl AccentRow {
     export fn toModel(self): Accent {
         Accent(
             id: self.id,
@@ -6752,9 +6752,9 @@ fn member_access_on_unresolved_named_type_errors() {
     // field access should error rather than silently returning Unknown.
     let diags = check(
         r#"
-type Wrapper = { inner: number }
+struct Wrapper { inner: number }
 
-for Wrapper {
+impl Wrapper {
     fn test(self): number {
         self.nonexistent
     }
@@ -6782,9 +6782,9 @@ fn member_access_on_imported_for_block_type_no_silent_pass() {
         r#"
 import { AccentRow } from "../services/supabase/row-dto"
 
-type Accent = { id: number, entryId: number }
+struct Accent { id: number, entryId: number }
 
-for AccentRow {
+impl AccentRow {
     export fn toModel(self): Accent {
         Accent(
             id: self.id,
@@ -6983,7 +6983,7 @@ fn stdlib_array_sort_rejects_non_array() {
 fn stdlib_array_sort_rejects_non_numeric_array() {
     let diags = check(
         r#"
-type Product = { id: string }
+struct Product { id: string }
 const _x = Array.sort([Product { id: "a" }])
 "#,
     );
@@ -7008,7 +7008,7 @@ fn stdlib_array_sort_accepts_number_array() {
 fn stdlib_array_sort_with_takes_a_comparator() {
     let diags = check(
         r#"
-type Product = { id: string, rating: number }
+struct Product { id: string, rating: number }
 const _x = [Product { id: "a", rating: 1 }] |> Array.sortWith((a, b) => a.rating - b.rating)
 "#,
     );
@@ -7176,16 +7176,16 @@ fn stdlib_string_split_rejects_wrong_type() {
 fn for_block_overload_resolves_correct_return_type_in_pipe() {
     let program = crate::parser::Parser::new(
         r#"
-type AccentRow = { id: number }
-type EntryRow = { id: number }
-type Accent = { id: number }
-type Entry = { id: number }
+struct AccentRow { id: number }
+struct EntryRow { id: number }
+struct Accent { id: number }
+struct Entry { id: number }
 
-for AccentRow {
+impl AccentRow {
     fn toModel(self): Accent { Accent { id: self.id } }
 }
 
-for EntryRow {
+impl EntryRow {
     fn toModel(self): Entry { Entry { id: self.id } }
 }
 
@@ -7218,21 +7218,21 @@ const _result = row |> toModel
 fn for_block_overload_resolves_correct_return_type_in_call() {
     let program = crate::parser::Parser::new(
         r#"
-type AccentRow = { id: number }
-type EntryRow = { id: number }
-type Accent = { id: number }
-type Entry = { id: number }
+struct AccentRow { id: number }
+struct EntryRow { id: number }
+struct Accent { id: number }
+struct Entry { id: number }
 
-for AccentRow {
+impl AccentRow {
     fn toModel(self): Accent { Accent { id: self.id } }
 }
 
-for EntryRow {
+impl EntryRow {
     fn toModel(self): Entry { Entry { id: self.id } }
 }
 
 const row = AccentRow { id: 1 }
-const _result = toModel(row)
+const _result = AccentRow.toModel(row)
 "#,
     )
     .parse_program()
@@ -7262,7 +7262,7 @@ const _result = toModel(row)
 fn typeof_local_binding_is_ok() {
     let diags = check(
         "fn greet(name: string): string { `Hello, ${name}!` }
-typealias Greeter = typeof greet",
+type Greeter = typeof greet",
     );
     {
         let errors: Vec<_> = diags
@@ -7280,9 +7280,9 @@ typealias Greeter = typeof greet",
 #[test]
 fn typeof_local_record_binding_is_ok() {
     let diags = check(
-        "type Config = { baseUrl: string, timeout: number }
+        "struct Config { baseUrl: string, timeout: number }
 const config = Config { baseUrl: \"https://api.com\", timeout: 5000 }
-typealias MyConfig = typeof config",
+type MyConfig = typeof config",
     );
     {
         let errors: Vec<_> = diags
@@ -7299,7 +7299,7 @@ typealias MyConfig = typeof config",
 
 #[test]
 fn typeof_undefined_binding() {
-    let diags = check("typealias T = typeof doesNotExist");
+    let diags = check("type T = typeof doesNotExist");
     assert!(
         has_error_containing(&diags, "undefined binding"),
         "should error on undefined binding: {diags:?}"
@@ -7311,7 +7311,7 @@ fn typeof_forward_reference_errors() {
     // typeof cannot forward-reference local functions (they aren't registered
     // until the second pass, after type registration)
     let diags = check(
-        "typealias Greeter = typeof greet
+        "type Greeter = typeof greet
 fn greet(name: string): string { `Hello, ${name}!` }",
     );
     assert!(
@@ -7382,8 +7382,8 @@ fn option_rejected_at_non_option_function_argument() {
 fn spread_source_field_type_mismatch_errors() {
     let diags = check(
         r#"
-        type SnippetId = SnippetId(number)
-        type Snippet = { id: SnippetId, name: string }
+        enum SnippetId { SnippetId(number) }
+        struct Snippet { id: SnippetId, name: string }
         const row = { id: 1, name: "hi" }
         const _s = Snippet(..row)
     "#,
@@ -7399,7 +7399,7 @@ fn spread_source_field_type_mismatch_errors() {
 fn spread_source_field_type_match_still_compiles() {
     let diags = check(
         r#"
-        type User = { id: number, name: string }
+        struct User { id: number, name: string }
         const row = { id: 1, name: "hi" }
         const _u = User { ..row }
     "#,
@@ -7415,8 +7415,8 @@ fn spread_source_field_type_match_still_compiles() {
 fn spread_source_overwritten_field_mismatch_is_silent() {
     let diags = check(
         r#"
-        type SnippetId = SnippetId(number)
-        type Snippet = { id: SnippetId, name: string }
+        enum SnippetId { SnippetId(number) }
+        struct Snippet { id: SnippetId, name: string }
         const row = { id: 1, name: "hi" }
         const _s = Snippet { id: SnippetId(2), ..row }
     "#,
@@ -7432,7 +7432,7 @@ fn spread_source_overwritten_field_mismatch_is_silent() {
 fn option_rejected_as_record_spread_source() {
     let diags = check(
         r#"
-        type User = { id: number, name: string }
+        struct User { id: number, name: string }
         const maybe: Option<User> = Some(User(id: 1, name: "a"))
         const _u = User(name: "b", ..maybe)
     "#,
@@ -7448,7 +7448,7 @@ fn option_rejected_as_record_spread_source() {
 fn option_rejected_at_non_option_record_field() {
     let diags = check(
         r#"
-        type Env = { db: number }
+        struct Env { db: number }
         const maybe: Option<number> = Some(1)
         const _e: Env = { db: maybe }
     "#,
@@ -7512,9 +7512,9 @@ fn option_typed_call_result_accepted_at_option_let_annotation() {
 #[test]
 fn intersection_local_types_is_ok() {
     let diags = check(
-        "type A = { x: number }
-type B = { y: string }
-typealias C = A & B",
+        "struct A { x: number }
+struct B { y: string }
+type C = A & B",
     );
     {
         let errors: Vec<_> = diags
@@ -7532,9 +7532,9 @@ typealias C = A & B",
 #[test]
 fn intersection_three_local_types_is_ok() {
     let diags = check(
-        "type A = { x: number }
-type B = { y: string }
-typealias D = A & B & { z: boolean }",
+        "struct A { x: number }
+struct B { y: string }
+type D = A & B & { z: boolean }",
     );
     {
         let errors: Vec<_> = diags
@@ -7552,9 +7552,9 @@ typealias D = A & B & { z: boolean }",
 #[test]
 fn intersection_with_local_typeof_is_ok() {
     let diags = check(
-        "type Config = { baseUrl: string }
+        "struct Config { baseUrl: string }
 const config = Config { baseUrl: \"https://api.com\" }
-typealias Extended = typeof config & { timeout: number }",
+type Extended = typeof config & { timeout: number }",
     );
     {
         let errors: Vec<_> = diags
@@ -7572,9 +7572,9 @@ typealias Extended = typeof config & { timeout: number }",
 #[test]
 fn intersection_local_generic_is_ok() {
     let diags = check(
-        "type A = { x: number }
-type B = { y: string }
-typealias C = Array<A> & B",
+        "struct A { x: number }
+struct B { y: string }
+type C = Array<A> & B",
     );
     {
         let errors: Vec<_> = diags
@@ -7592,8 +7592,8 @@ typealias C = Array<A> & B",
 #[test]
 fn record_spread_field_access() {
     let diags = check(
-        "type A = { x: number }
-type B = {
+        "struct A { x: number }
+struct B {
     ...A,
     y: string,
 }
@@ -7608,8 +7608,8 @@ fn _test(b: B): number { b.x }",
 #[test]
 fn alias_with_local_type_is_ok() {
     let diags = check(
-        "type A = { x: number }
-typealias B = Array<\"div\">",
+        "struct A { x: number }
+type B = Array<\"div\">",
     );
     {
         let errors: Vec<_> = diags
@@ -7634,7 +7634,7 @@ fn alias_with_npm_import_is_ok() {
     let program = crate::parser::Parser::new(
         r#"
 import { ComponentProps } from "react"
-typealias DivProps = ComponentProps<"div">
+type DivProps = ComponentProps<"div">
 "#,
     )
     .parse_program()
@@ -7671,7 +7671,7 @@ fn intersection_with_npm_import_is_ok() {
     let program = crate::parser::Parser::new(
         r#"
 import { VariantProps } from "tailwind-variants"
-typealias CardProps = VariantProps & { className: string }
+type CardProps = VariantProps & { className: string }
 "#,
     )
     .parse_program()
@@ -7738,7 +7738,7 @@ fn assert_utility_type_accepted(src: &str) {
 fn alias_with_return_type_and_typeof_local_is_ok() {
     assert_utility_type_accepted(
         "fn createDb(id: string): string { id }
-typealias Database = ReturnType<typeof createDb>",
+type Database = ReturnType<typeof createDb>",
     );
 }
 
@@ -7746,24 +7746,24 @@ typealias Database = ReturnType<typeof createDb>",
 fn alias_with_parameters_is_ok() {
     assert_utility_type_accepted(
         "fn createDb(id: string): string { id }
-typealias DbArgs = Parameters<typeof createDb>",
+type DbArgs = Parameters<typeof createDb>",
     );
 }
 
 #[test]
 fn alias_with_partial_over_local_record_is_ok() {
     assert_utility_type_accepted(
-        "type User = { name: string, email: string, age: number }
-typealias PartialUser = Partial<User>",
+        "struct User { name: string, email: string, age: number }
+type PartialUser = Partial<User>",
     );
 }
 
 #[test]
 fn alias_with_readonly_and_non_nullable_is_ok() {
     assert_utility_type_accepted(
-        "type User = { name: string }
-typealias ReadOnlyUser = Readonly<User>
-typealias NonNullableUser = NonNullable<User>",
+        "struct User { name: string }
+type ReadOnlyUser = Readonly<User>
+type NonNullableUser = NonNullable<User>",
     );
 }
 
@@ -7771,7 +7771,7 @@ typealias NonNullableUser = NonNullable<User>",
 fn bare_typeof_local_still_errors() {
     let diags = check(
         "fn createDb(id: string): string { id }
-typealias Identity = typeof createDb",
+type Identity = typeof createDb",
     );
     {
         let errors: Vec<_> = diags
@@ -7789,8 +7789,8 @@ typealias Identity = typeof createDb",
 #[test]
 fn unknown_utility_like_name_still_errors() {
     let diags = check(
-        "type User = { name: string }
-typealias Wat = MyCustomUtility<User>",
+        "struct User { name: string }
+type Wat = MyCustomUtility<User>",
     );
     assert!(has_error(&diags, ErrorCode::UndefinedName), "{diags:?}");
 }
@@ -7801,7 +7801,7 @@ typealias Wat = MyCustomUtility<User>",
 fn intersection_in_record_type_is_error() {
     let diags = check(
         r#"
-type Props = {
+struct Props {
     value: string & { extra: number },
 }
 "#,
@@ -7817,7 +7817,7 @@ type Props = {
 fn intersection_in_type_alias_is_ok() {
     let diags = check(
         r#"
-typealias Props = string & { extra: number }
+type Props = string & { extra: number }
 "#,
     );
     assert!(
@@ -7885,7 +7885,7 @@ const x = n[0]
 fn bracket_access_on_record_errors() {
     let diags = check(
         r#"
-type User = { name: string, age: number }
+struct User { name: string, age: number }
 const u = User(name: "Alice", age: 30)
 const x = u[0]
 "#,
@@ -7943,10 +7943,10 @@ const x = pair[i]
 fn pipe_qualified_for_block_resolves_return_type() {
     let diags = check(
         r#"
-type Out = { value: number }
-type In = { x: number }
+struct Out { value: number }
+struct In { x: number }
 
-for In {
+impl In {
     fn convert(self): Out {
         Out { value: self.x }
     }
@@ -7966,38 +7966,35 @@ const _result: Out = input |> In.convert
     );
 }
 
-// ── For-block dot-call errors ────────────────────────────────
+// Inherent methods accept both receiver and pipe calls.
 
 #[test]
-fn dot_call_on_for_block_method_errors() {
+fn dot_call_on_inherent_method_checks() {
     let diags = check(
         r#"
-type User = { name: string }
+struct User { name: string }
 
-for User {
+impl User {
     fn greet(self): string { `Hello, ${self.name}` }
 }
 
-const u = User(name: "Ryan")
+const u = User { name: "Ryan" }
 const _g = u.greet()
 "#,
     );
-    assert!(
-        has_error(&diags, ErrorCode::DotCallOnForBlockMethod),
-        "dot-call on for-block method should error"
-    );
+    assert!(!diags.iter().any(|d| d.severity == Severity::Error), "{diags:?}");
 }
 
 #[test]
-fn dot_call_on_for_block_method_via_record_field_errors() {
+fn dot_call_on_inherent_method_via_record_field_checks() {
     let diags = check(
         r#"
-type AccentRow = { id: number, entryId: number }
-type Accent = { id: number, entryId: number }
+struct AccentRow { id: number, entryId: number }
+struct Accent { id: number, entryId: number }
 
-for AccentRow {
+impl AccentRow {
     fn toModel(self): Accent {
-        Accent(id: self.id, entryId: self.entryId)
+        Accent { id: self.id, entryId: self.entryId }
     }
 }
 
@@ -8006,22 +8003,19 @@ fn convert(row: AccentRow): Accent {
 }
 "#,
     );
-    assert!(
-        has_error(&diags, ErrorCode::DotCallOnForBlockMethod),
-        "dot-call on for-block method should error; use pipe syntax instead"
-    );
+    assert!(!diags.iter().any(|d| d.severity == Severity::Error), "{diags:?}");
 }
 
 #[test]
-fn dot_call_on_for_block_method_in_closure_errors() {
+fn dot_call_on_inherent_method_in_closure_checks() {
     let diags = check(
         r#"
-type AccentRow = { id: number, entryId: number }
-type Accent = { id: number, entryId: number }
+struct AccentRow { id: number, entryId: number }
+struct Accent { id: number, entryId: number }
 
-for AccentRow {
+impl AccentRow {
     fn toModel(self): Accent {
-        Accent(id: self.id, entryId: self.entryId)
+        Accent { id: self.id, entryId: self.entryId }
     }
 }
 
@@ -8030,23 +8024,20 @@ fn convertAll(rows: Array<AccentRow>): Array<Accent> {
 }
 "#,
     );
-    assert!(
-        has_error(&diags, ErrorCode::DotCallOnForBlockMethod),
-        "dot-call on for-block method inside closure should error"
-    );
+    assert!(!diags.iter().any(|d| d.severity == Severity::Error), "{diags:?}");
 }
 
 #[test]
 fn pipe_call_on_for_block_method_allowed() {
     let diags = check(
         r#"
-type User = { name: string }
+struct User { name: string }
 
-for User {
+impl User {
     fn greet(self): string { `Hello, ${self.name}` }
 }
 
-const u = User(name: "Ryan")
+const u = User { name: "Ryan" }
 const _g: string = u |> greet
 "#,
     );
@@ -8372,7 +8363,7 @@ fn page() {
 fn jsx_prop_type_mismatch_errors() {
     let diags = check(
         r#"
-type Props = { name: string, count: number }
+struct Props { name: string, count: number }
 fn Card(props: Props): JSX.Element { <div /> }
 fn page(): JSX.Element {
     <Card name={42} count={"hello"} />
@@ -8395,7 +8386,7 @@ fn page(): JSX.Element {
 fn jsx_prop_correct_types_no_error() {
     let diags = check(
         r#"
-type Props = { name: string, count: number }
+struct Props { name: string, count: number }
 fn Card(props: Props): JSX.Element { <div /> }
 fn page(): JSX.Element {
     <Card name={"hello"} count={42} />
@@ -8486,7 +8477,7 @@ const x: number = _result
 fn dot_shorthand_as_function_argument() {
     let diags = check(
         r#"
-type Store = { sidebarOpen: boolean, name: string }
+struct Store { sidebarOpen: boolean, name: string }
 fn select(store: Store, f: (Store) -> boolean): boolean { f(store) }
 const store = Store { sidebarOpen: true, name: "test" }
 const _r = select(store, .sidebarOpen)
@@ -8499,7 +8490,7 @@ const _r = select(store, .sidebarOpen)
 fn dot_shorthand_predicate_as_function_argument() {
     let diags = check(
         r#"
-type User = { name: string, active: boolean }
+struct User { name: string, active: boolean }
 fn find(users: Array<User>, f: (User) -> boolean): Array<User> {
     users |> filter(f)
 }
@@ -8514,8 +8505,8 @@ const _r = find(users, .name == "a")
 fn dot_shorthand_predicate_with_captured_variable() {
     let diags = check(
         r#"
-type Column = { id: string }
-type Issue = { status_name: string }
+struct Column { id: string }
+struct Issue { status_name: string }
 const columns: Array<Column> = [Column { id: "todo" }]
 const issue = Issue { status_name: "todo" }
 const _r = columns |> Array.find(.id == issue.status_name)
@@ -8532,7 +8523,7 @@ const _r = columns |> Array.find(.id == issue.status_name)
 fn dot_shorthand_predicate_with_function_call_rhs() {
     let diags = check(
         r#"
-type User = { name: string, active: boolean }
+struct User { name: string, active: boolean }
 fn getName(): string { "alice" }
 const users: Array<User> = [User { name: "alice", active: true }]
 const _r = users |> Array.find(.name == getName())
@@ -8554,7 +8545,7 @@ fn dot_shorthand_rejects_await_only_in_its_own_callback() {
     ] {
         let source = format!(
             r#"
-type User = {{ active: boolean }}
+struct User {{ active: boolean }}
 fn _lookup(users: Array<User>, pending: Promise<boolean>): Option<User> {{
     users |> Array.find(.active && ({awaited}))
 }}
@@ -8568,7 +8559,7 @@ fn _lookup(users: Array<User>, pending: Promise<boolean>): Option<User> {{
     }
     let diags = check(
         r#"
-type User = { active: boolean }
+struct User { active: boolean }
 fn _nested(_f: () -> Promise<boolean>): boolean { true }
 fn _lookup(users: Array<User>, pending: Promise<boolean>): Option<User> {
     users |> Array.find(.active && _nested(() => Promise.resolve(pending |> await)))
@@ -8584,7 +8575,7 @@ fn _lookup(users: Array<User>, pending: Promise<boolean>): Option<User> {
 #[test]
 fn dot_shorthand_operator_types_and_callback_boundaries() {
     let prefix = r#"
-type User = { id: number, active: boolean }
+struct User { id: number, active: boolean }
 const users = [User { id: 2, active: true }]
 fn _numeric(users: Array<User>, f: (User) -> number): Array<number> { users |> Array.map(f) }
 "#;
@@ -8634,7 +8625,7 @@ fn option_fields_can_be_omitted() {
     // Option fields in a record constructor should allow omission (default to None)
     let diags = check(
         r#"
-type Config = { name: string, nickname: Option<string> }
+struct Config { name: string, nickname: Option<string> }
 fn _take(c: Config) { c }
 const _x = _take(Config(name: "Alice"))
 "#,
@@ -8650,7 +8641,7 @@ const _x = _take(Config(name: "Alice"))
 fn required_fields_cannot_be_omitted() {
     let diags = check(
         r#"
-type Config = { name: string, email: string }
+struct Config { name: string, email: string }
 fn _take(c: Config) { c }
 const _x = _take({ name: "Alice" })
 "#,
@@ -8669,8 +8660,8 @@ fn different_named_types_with_same_shape_are_incompatible() {
     // Two Floe types with identical fields must not be interchangeable (nominal)
     let diags = check(
         r#"
-type Point = { x: number, y: number }
-type Vec2 = { x: number, y: number }
+struct Point { x: number, y: number }
+struct Vec2 { x: number, y: number }
 fn _move(v: Vec2): Vec2 { v }
 const p = Point(x: 1, y: 2)
 const _r = _move(p)
@@ -8688,7 +8679,7 @@ fn inline_object_literal_is_not_assignable_to_named_type() {
     // An inline record literal must not satisfy a Floe Named type (use the constructor)
     let diags = check(
         r#"
-type Vec2 = { x: number, y: number }
+struct Vec2 { x: number, y: number }
 fn _move(v: Vec2): Vec2 { v }
 const _r = _move({ x: 1, y: 2 })
 "#,
@@ -8704,7 +8695,7 @@ const _r = _move({ x: 1, y: 2 })
 fn inline_record_annotation_in_signature_errors() {
     let diags = check(
         r#"
-type Point = { x: number, y: number }
+struct Point { x: number, y: number }
 fn _draw(p: { x: number, y: number }): () { () }
 "#,
     );
@@ -8725,7 +8716,7 @@ fn named_type_satisfies_foreign_object_param() {
     let program = crate::parser::Parser::new(
         r#"
 import trusted { insert } from "some-db"
-type Row = { code: string, content: string }
+struct Row { code: string, content: string }
 const _r = insert(Row { code: "abc", content: "hello" })
 "#,
     )
@@ -8778,7 +8769,7 @@ fn foreign_record_return_is_not_auto_coerced_to_named_type() {
     let program = crate::parser::Parser::new(
         r#"
 import trusted { getRow } from "some-db"
-type Row = { code: string, content: string }
+struct Row { code: string, content: string }
 fn _take(r: Row): () { () }
 const _r = _take(getRow())
 "#,
@@ -8829,7 +8820,7 @@ fn tsrs_function_with_unknown_return_uses_checker_return() {
     let program = crate::parser::Parser::new(
         r#"
 import trusted { useCallback } from "react"
-type Item = { id: string }
+struct Item { id: string }
 const handler = useCallback((item: Item) => {
     const _x = item.id
 }, [])
@@ -9591,13 +9582,13 @@ export fn handler(c: Context<unknown>) {
 fn transparent_chains_keep_specialization_and_propagation() {
     let program = crate::parser::Parser::new(
         r#"
-typealias Identity<T> = T
-typealias Numeric = Identity<number>
-typealias Count = Numeric
-typealias Maybe = Option<number>
-typealias Wrapped = Maybe
-typealias Attempt = Result<number, string>
-typealias Outcome = Attempt
+type Identity<T> = T
+type Numeric = Identity<number>
+type Count = Numeric
+type Maybe = Option<number>
+type Wrapped = Maybe
+type Attempt = Result<number, string>
+type Outcome = Attempt
 export fn read(x: Count): number { x }
 export fn optional(x: Wrapped): Option<number> {
     const n = x?
@@ -9636,7 +9627,7 @@ fn chain_probe_resolves_for_fl_alias_type_param() {
 import { Database } from "./db"
 import { snippetsTable } from "./schema"
 
-type CreateItemInput = {
+struct CreateItemInput {
     content: string,
 }
 
@@ -10045,7 +10036,7 @@ const _x = expiresAt
 fn record_type_name_as_bare_value_errors() {
     let diags = check(
         r#"
-type Foo = { a: string }
+struct Foo { a: string }
 export fn bad(): number {
     const x = Foo
     42
@@ -10060,7 +10051,7 @@ export fn bad(): number {
 fn union_type_name_as_bare_value_errors() {
     let diags = check(
         r#"
-type Route = | Home | Profile(string)
+enum Route { Home, Profile(string) }
 export fn bad(): Route {
     Route
 }
@@ -10073,7 +10064,7 @@ export fn bad(): Route {
 fn qualified_variant_access_still_works() {
     let diags = check(
         r#"
-type Route = | Home | Profile(string)
+enum Route { Home, Profile(string) }
 export fn ok(): Route {
     Route.Home
 }
@@ -10086,7 +10077,7 @@ export fn ok(): Route {
 fn bare_nullary_variant_still_works() {
     let diags = check(
         r#"
-type Route = | Home | Profile(string)
+enum Route { Home, Profile(string) }
 export fn ok(): Route {
     Home
 }
@@ -10430,9 +10421,9 @@ fn for_block_fn_untyped_param_errors() {
     // #1086: for-block method params (other than `self`) must have explicit types.
     let diags = check(
         r#"
-type MyRepo = {}
+struct MyRepo {}
 
-for MyRepo {
+impl MyRepo {
     fn create(self, shit): string {
         "hi"
     }
@@ -10535,7 +10526,7 @@ fn foreign_generic_promise_payload_is_fixed_by_the_argument_not_the_next_pipe() 
     use crate::interop::{DtsExport, FunctionParam, TsType};
 
     let source = r#"import { Feed, readNext } from "./sdk"
-type Delta = { text: string }
+struct Delta { text: string }
 fn message(error: Error): string { error.message }
 fn text(delta: Delta): string { delta.text }
 export async fn valid(feed: Feed<number>): number { readNext(feed) |> await }
@@ -10592,8 +10583,8 @@ fn foreign_generic_args_distinguish_parameterizations() {
         r#"
 import trusted { Router } from "@floeorg/hono"
 
-type Alpha = { foo: string }
-type Beta = { bar: number }
+struct Alpha { foo: string }
+struct Beta { bar: number }
 
 fn takesAlpha(r: Router<Alpha>): Router<Alpha> { r }
 fn takesBeta(r: Router<Beta>): Router<Beta> { r }
@@ -10644,7 +10635,7 @@ fn foreign_with_type_param_arg_stays_permissive() {
         r#"
 import trusted { Router } from "@floeorg/hono"
 
-type Env = { greeting: string }
+struct Env { greeting: string }
 
 // Simulate a hono-style signature whose body just returns a fresh value:
 // the point is that `handle`'s annotated Router<Env> input must accept
@@ -10685,7 +10676,7 @@ fn bare_identifier_pipe_solves_generic_from_piped_type() {
     // the non-stdlib bare-identifier path now mirrors it.
     let program = crate::parser::Parser::new(
         r#"
-type Bindings = { name: string }
+struct Bindings { name: string }
 
 fn identity<T>(x: T): T { x }
 fn tap<T>(x: T): T { x }
@@ -10776,7 +10767,7 @@ fn lambda_param_inferred_through_generic_trusted_fn() {
     let program = crate::parser::Parser::new(
         r#"
 import trusted { router, post } from "some-router"
-type Bindings = { db: string }
+struct Bindings { db: string }
 export const app = router<Bindings>() |> post("/", (c) => c.path)
 "#,
     )
@@ -10868,7 +10859,7 @@ fn named_handler_with_nested_type_param_matches_generic_callback() {
     let program = crate::parser::Parser::new(
         r#"
 import trusted { router, post, Context } from "some-router"
-type Bindings = { DB: string }
+struct Bindings { DB: string }
 
 fn handleCreate(_c: Context<{ Bindings: Bindings }>): string { "ok" }
 
@@ -10965,7 +10956,7 @@ fn lambda_param_hint_not_clobbered_by_adjacent_trusted_calls_in_pipe_chain() {
     let program = crate::parser::Parser::new(
         r#"
 import trusted { router, post, get } from "some-router"
-type Bindings = { DB: string }
+struct Bindings { DB: string }
 export const app = router<Bindings>()
     |> get("/", (c) => c.path)
     |> post("/snippets", (c) => c.path)
@@ -11246,8 +11237,8 @@ fn fn_type_alias_accepts_labelled_and_unlabelled_params() {
     // Labels are documentation only — both forms parse and check cleanly.
     let diags = check(
         r#"
-typealias Handler = (req: number) -> number
-typealias Predicate = (number) -> boolean
+type Handler = (req: number) -> number
+type Predicate = (number) -> boolean
 fn _h(f: Handler, x: number): number { f(x) }
 fn _p(f: Predicate, x: number): boolean { f(x) }
 "#,
@@ -11269,7 +11260,7 @@ fn fn_type_param_label_does_not_collide_with_call_site_arguments() {
     // having to refer to the label.
     let diags = check(
         r#"
-typealias Apply = (n: number) -> number
+type Apply = (n: number) -> number
 fn _twice(f: Apply, x: number): number { f(f(x)) }
 "#,
     );
@@ -11290,7 +11281,7 @@ fn _twice(f: Apply, x: number): number { f(f(x)) }
 fn function_type_alias_accepts_zero_arg_closure() {
     let diags = check(
         r#"
-typealias CreatePoop = () -> string
+type CreatePoop = () -> string
 export const poop: CreatePoop = () => "poop"
 "#,
     );
@@ -11305,7 +11296,7 @@ export const poop: CreatePoop = () => "poop"
 fn function_type_alias_accepts_one_arg_closure() {
     let diags = check(
         r#"
-typealias F = (number) -> number
+type F = (number) -> number
 export const f: F = (x) => x + 1
 "#,
     );
@@ -11320,7 +11311,7 @@ export const f: F = (x) => x + 1
 fn function_type_alias_call_site_returns_unwrapped_type() {
     let diags = check(
         r#"
-typealias F = () -> string
+type F = () -> string
 const f: F = () => "x"
 export const s: string = f()
 "#,
@@ -11336,7 +11327,7 @@ export const s: string = f()
 fn function_type_alias_as_parameter_accepts_closure_literal() {
     let diags = check(
         r#"
-typealias F = () -> string
+type F = () -> string
 fn run(g: F): string { g() }
 export const r: string = run(() => "z")
 "#,
@@ -11352,7 +11343,7 @@ export const r: string = run(() => "z")
 fn nominal_newtype_still_rejects_raw_payload() {
     let diags = check(
         r#"
-type OrderId = OrderId(number)
+enum OrderId { OrderId(number) }
 export const id: OrderId = 42
 "#,
     );
@@ -11549,7 +11540,7 @@ fn impl_foreign_trait_for_local_type_ok() {
 
     let source = r#"
 import { Display } from "./types"
-type User = { name: string }
+struct User { name: string }
 impl Display for User {
     fn display(self): string { self.name }
 }
@@ -11565,11 +11556,11 @@ impl Display for User {
 
 #[test]
 fn impl_inherent_foreign_type_ok_under_weakened_rule() {
-    // Inherent `for Type { ... }` is allowed on any type — it's just
+    // Inherent `impl Type { ... }` is allowed on any type — it's just
     // pipe-function registration, not a trait contract.
     let diags = check(
         r#"
-for Array<number> {
+impl Array<number> {
     fn total(self): number { 0 }
 }
 "#,
@@ -11634,7 +11625,7 @@ export fn pGen<T>(raw: unknown): Result<T, Error> { raw |> parse<T> }
 fn parse_on_a_concrete_type_is_not_an_error() {
     let diags = check(
         r#"
-typealias Id = string
+type Id = string
 export fn pId(raw: unknown): Result<Id, Error> { parse<Id>(raw) }
 "#,
     );
@@ -11651,11 +11642,11 @@ mod parse_finite_targets {
     #[test]
     fn rejects_nested_signatures_and_recursive_schemas_in_both_forms() {
         for target in [
-            "typealias Target = { callback: (number) -> number }",
-            "type Target = { child: Option<Target> }",
-            "typealias Target = Promise<number>",
-            "typealias Target = Result<number, string>",
-            "typealias Target = Map<string, number>",
+            "type Target = { callback: (number) -> number }",
+            "struct Target { child: Option<Target> }",
+            "type Target = Promise<number>",
+            "type Target = Result<number, string>",
+            "type Target = Map<string, number>",
         ] {
             for body in ["parse<Target>(raw)", "raw |> parse<Target>"] {
                 let diagnostics = check(&format!(
@@ -11674,9 +11665,9 @@ mod parse_finite_targets {
     fn accepts_finite_nested_nominal_and_literal_shapes() {
         let diagnostics = check(
             r#"
-type Row = { id: number, label: Option<string> }
-typealias Method = OneOf<"GET", "POST">
-typealias Target = { rows: Array<Row>, pair: (Method, boolean) }
+struct Row { id: number, label: Option<string> }
+type Method = OneOf<"GET", "POST">
+type Target = { rows: Array<Row>, pair: (Method, boolean) }
 fn decode(raw: unknown) { parse<Target>(raw) }
 "#,
         );
@@ -11764,7 +11755,7 @@ fn implicit_object_methods_do_not_block_assignment() {
     let program = Parser::new(
         r#"
 import trusted { write } from "some-lib"
-type Row = { code: string }
+struct Row { code: string }
 const _u = write(Row { code: "abc" })
 "#,
     )
@@ -11806,7 +11797,7 @@ const _u = write(Row { code: "abc" })
 fn brace_construct_simple_record() {
     let diags = check(
         r#"
-type User = { id: string, name: string }
+struct User { id: string, name: string }
 const u = User { id: "1", name: "Ryan" }
 "#,
     );
@@ -11824,7 +11815,7 @@ const u = User { id: "1", name: "Ryan" }
 fn brace_construct_missing_field_errors() {
     let diags = check(
         r#"
-type User = { id: string, name: string }
+struct User { id: string, name: string }
 const u = User { id: "1" }
 "#,
     );
@@ -11839,7 +11830,7 @@ const u = User { id: "1" }
 fn brace_construct_unknown_field_errors() {
     let diags = check(
         r#"
-type User = { id: string, name: string }
+struct User { id: string, name: string }
 const u = User { id: "1", name: "Ryan", extra: "no" }
 "#,
     );
@@ -11850,7 +11841,7 @@ const u = User { id: "1", name: "Ryan", extra: "no" }
 fn brace_construct_wrong_field_type_errors() {
     let diags = check(
         r#"
-type User = { id: string, name: string }
+struct User { id: string, name: string }
 const u = User { id: 42, name: "Ryan" }
 "#,
     );
@@ -11871,7 +11862,7 @@ fn brace_construct_unknown_type_errors() {
 fn brace_construct_on_non_record_errors() {
     let diags = check(
         r#"
-type Color = | Red | Green | Blue
+enum Color { Red, Green, Blue }
 const c = Color { x: 1 }
 "#,
     );
@@ -11886,7 +11877,7 @@ const c = Color { x: 1 }
 fn brace_construct_with_spread() {
     let diags = check(
         r#"
-type User = { id: string, name: string }
+struct User { id: string, name: string }
 const base = User { id: "1", name: "Ryan" }
 const updated = User { name: "Sky", ..base }
 "#,
@@ -11905,7 +11896,7 @@ const updated = User { name: "Sky", ..base }
 fn brace_construct_with_punning() {
     let diags = check(
         r#"
-type User = { id: string, name: string }
+struct User { id: string, name: string }
 const id = "1"
 const name = "Ryan"
 const u = User { id, name }
@@ -11930,7 +11921,7 @@ fn url_type_annotation_resolves_without_dom_lib() {
     // declare `URL`.
     let diags = check(
         r#"
-type User = { avatarUrl: Option<URL> }
+struct User { avatarUrl: Option<URL> }
 "#,
     );
     assert!(
@@ -11944,7 +11935,7 @@ type User = { avatarUrl: Option<URL> }
 fn regexp_type_annotation_resolves_without_dom_lib() {
     let diags = check(
         r#"
-type Rule = { pattern: RegExp }
+struct Rule { pattern: RegExp }
 "#,
     );
     assert!(
@@ -11958,7 +11949,7 @@ type Rule = { pattern: RegExp }
 fn url_search_params_type_annotation_resolves_without_dom_lib() {
     let diags = check(
         r#"
-type Query = { params: URLSearchParams }
+struct Query { params: URLSearchParams }
 "#,
     );
     assert!(
@@ -11972,7 +11963,7 @@ type Query = { params: URLSearchParams }
 fn date_type_annotation_resolves_without_es5_lib() {
     let diags = check(
         r#"
-type Post = { createdAt: Date }
+struct Post { createdAt: Date }
 "#,
     );
     assert!(
@@ -11986,7 +11977,7 @@ type Post = { createdAt: Date }
 fn stdlib_type_module_does_not_admit_arbitrary_names() {
     let diags = check(
         r#"
-type Bad = { field: Console }
+struct Bad { field: Console }
 "#,
     );
     assert!(
@@ -12002,7 +11993,7 @@ fn stdlib_type_module_rejects_type_arguments() {
     // error the user must hear about.
     let diags = check(
         r#"
-type X = { d: URL<string> }
+struct X { d: URL<string> }
 "#,
     );
     assert!(
@@ -12018,7 +12009,7 @@ fn stdlib_type_module_reports_an_unknown_type_argument() {
     // reports instead of disappearing.
     let diags = check(
         r#"
-type X = { d: URL<Bogus> }
+struct X { d: URL<Bogus> }
 "#,
     );
     assert!(
@@ -12035,7 +12026,7 @@ fn stdlib_type_module_marks_a_type_argument_used() {
     let diags = check(
         r#"
 import trusted { Foo } from "some-lib"
-type X = { d: URL<Foo> }
+struct X { d: URL<Foo> }
 export fn g(x: X): number { 1 }
 "#,
     );
@@ -12187,7 +12178,7 @@ fn an_ambient_global_does_not_replace_a_stdlib_module() {
 fn dotted_type_with_unknown_root_errors() {
     let diags = check(
         r#"
-type Thing = { field: Foo.Bar<number> }
+struct Thing { field: Foo.Bar<number> }
 "#,
     );
     assert!(
@@ -12203,7 +12194,7 @@ fn dotted_type_on_floe_type_errors() {
     // members, so a dotted name under it is a typo and must not resolve.
     let diags = check(
         r#"
-type User = {
+struct User {
     firebaseUid: Option.Option.Aaa<string>,
     foo: Literally.Anything.You.Want<number, string>,
 }
@@ -12234,7 +12225,7 @@ fn jsx_namespace_members_resolve() {
     // `JSX` then.
     let diags = check(
         r#"
-type Props = { intrinsics: JSX.IntrinsicElements }
+struct Props { intrinsics: JSX.IntrinsicElements }
 "#,
     );
     assert!(
@@ -12248,7 +12239,7 @@ type Props = { intrinsics: JSX.IntrinsicElements }
 fn jsx_element_type_resolves() {
     let diags = check(
         r#"
-type Props = { child: JSX.Element }
+struct Props { child: JSX.Element }
 "#,
     );
     assert!(
@@ -12263,7 +12254,7 @@ fn dotted_type_rooted_at_import_resolves() {
     let diags = check(
         r#"
 import trusted { z } from "zod"
-type Schema = { shape: z.ZodString }
+struct Schema { shape: z.ZodString }
 "#,
     );
     assert!(
@@ -12279,7 +12270,7 @@ fn dotted_type_rooted_at_import_below_it_resolves() {
     // first, so the resolver must not depend on the order of the items.
     let diags = check(
         r#"
-type Schema = { shape: z.ZodString }
+struct Schema { shape: z.ZodString }
 import trusted { z } from "zod"
 "#,
     );
@@ -12322,9 +12313,9 @@ fn dotted_type_rooted_at_ambient_namespace_resolves() {
     // namespace name beside them.
     let diags = check_with_ambient(
         r#"
-type Handle = { t: NodeJS.Timeout }
-type Fmt = { f: Intl.DateTimeFormat }
-type Props = { c: JSX.IntrinsicElements }
+struct Handle { t: NodeJS.Timeout }
+struct Fmt { f: Intl.DateTimeFormat }
+struct Props { c: JSX.IntrinsicElements }
 "#,
         &[
             "NodeJS.Timeout",
@@ -12347,7 +12338,7 @@ fn unknown_member_of_an_ambient_namespace_errors() {
     // resolver read the first segment only and accepted any member.
     let diags = check_with_ambient(
         r#"
-type Bad = { f: Intl.Whatever }
+struct Bad { f: Intl.Whatever }
 "#,
         &["Intl.DateTimeFormat"],
         &["Intl"],
@@ -12373,7 +12364,7 @@ fn unknown_member_of_a_qualified_ambient_namespace_errors() {
     // the bare root `React`.
     let diags = check_with_ambient(
         r#"
-type Bad = { x: React.JSX.Nope }
+struct Bad { x: React.JSX.Nope }
 "#,
         &["React.JSX.Element"],
         &["React.JSX"],
@@ -12397,7 +12388,7 @@ type Bad = { x: React.JSX.Nope }
 fn dotted_type_rooted_at_unknown_namespace_still_errors() {
     let diags = check_with_ambient_namespaces(
         r#"
-type Bad = { t: NotANamespace.Timeout }
+struct Bad { t: NotANamespace.Timeout }
 "#,
         &["NodeJS"],
     );
@@ -12416,7 +12407,7 @@ fn dotted_type_rooted_at_ambient_interface_errors() {
     // that #1429 closed, because nearly every DOM and ES name is one.
     let diags = check_with_ambient(
         r#"
-type Bad = {
+struct Bad {
     a: Element.Anything.You.Want<number, string>,
     b: Document.Nope,
 }
@@ -12444,7 +12435,7 @@ fn dotted_type_matches_a_qualified_ambient_namespace() {
     // never reads either entry.
     let diags = check_with_ambient(
         r#"
-type Props = { child: React.JSX.Element }
+struct Props { child: React.JSX.Element }
 "#,
         &["React.JSX.Element"],
         &["React.JSX"],
@@ -12462,7 +12453,7 @@ fn dotted_type_outside_a_qualified_ambient_namespace_errors() {
     // namespace. Matching prefixes is more precise than matching the root.
     let diags = check_with_ambient_namespaces(
         r#"
-type Bad = { x: React.Nope }
+struct Bad { x: React.Nope }
 "#,
         &["React.JSX"],
     );
@@ -12485,7 +12476,7 @@ fn dotted_type_rooted_at_an_imported_trait_errors() {
     let source = r#"
 import { Display } from "./types"
 
-type Bad = { x: Display.Whatever }
+struct Bad { x: Display.Whatever }
 "#;
     let program = Parser::new(source)
         .parse_program()
@@ -12505,7 +12496,7 @@ type Bad = { x: Display.Whatever }
 fn record_fields_named_after_javascript_keywords() {
     let diags = check(
         r#"
-type Payload = { for: string, class: string, function: string, if: string }
+struct Payload { for: string, class: string, function: string, if: string }
 fn readFor(p: Payload): string { p.for }
 fn readClass(p: Payload): string { p.class }
 fn readFunction(p: Payload): string { p.function }
@@ -12526,7 +12517,7 @@ fn readIf(p: Payload): string { p.if }
 fn brace_construction_with_a_reserved_field_name() {
     let diags = check(
         r#"
-type Form = { for: string }
+struct Form { for: string }
 const f = Form { for: "name" }
 const target = f.for
 "#,
@@ -12545,7 +12536,7 @@ const target = f.for
 fn reserved_field_keeps_its_type() {
     let diags = check(
         r#"
-type Form = { for: string }
+struct Form { for: string }
 const f = Form { for: 1 }
 "#,
     );
@@ -12559,7 +12550,7 @@ const f = Form { for: 1 }
 fn unknown_reserved_field_is_reported() {
     let diags = check(
         r#"
-type Form = { name: string }
+struct Form { name: string }
 const f = Form { name: "a" }
 const target = f.for
 "#,
@@ -12950,7 +12941,7 @@ fn an_error_still_marks_an_expression_invalid() {
 
 #[test]
 fn pipe_projections_check_fields_and_argument_spans() {
-    let prelude = "type Profile = { name: string }\ntype User = { profile: Profile, email: string }\nconst user = User { profile: Profile { name: \"Ada\" }, email: \"a@b\" }\nfn greet(name: string, email: string): string { name + email }\n";
+    let prelude = "struct Profile { name: string }\nstruct User { profile: Profile, email: string }\nconst user = User { profile: Profile { name: \"Ada\" }, email: \"a@b\" }\nfn greet(name: string, email: string): string { name + email }\n";
     for stage in [
         "_.profile.name",
         "_.profile |> _.name",
@@ -12982,7 +12973,7 @@ fn pipe_projections_check_fields_and_argument_spans() {
 #[test]
 fn pipe_projections_preserve_generic_inference() {
     let source = r#"
-type User = { name: string }
+struct User { name: string }
 fn identity<T>(value: T): T { value }
 const user = User { name: "Ada" }
 const _name = user |> identity(_.name)

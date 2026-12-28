@@ -9,7 +9,7 @@ from .conftest import URI, open_doc
     ("Ready { label: text, available: count }", None),
 ])
 def test_named_variant_labels(lsp, pattern, expected):
-    source = f"type State = Ready {{ available: number, label: string }} | Empty\ntypealias Alias = State\nfn f(x: Alias) {{ match x {{ {pattern} -> 1, Empty -> 0 }} }}\n"
+    source = f"enum State {{ Ready {{ available: number, label: string }}, Empty, }}\ntype Alias = State\nfn f(x: Alias) {{ match x {{ {pattern} -> 1, Empty -> 0 }} }}\n"
     diagnostics = open_doc(lsp, URI, source)
     if expected:
         assert any(expected in d["message"] for d in diagnostics.errors)

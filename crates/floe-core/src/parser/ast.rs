@@ -138,11 +138,6 @@ pub fn file_scope_names<T>(items: &[Item<T>]) -> std::collections::HashSet<Strin
                     names.insert(spec.alias.as_ref().unwrap_or(&spec.name).clone());
                 }
             }
-            ItemKind::ForBlock(block) => {
-                for func in &block.functions {
-                    names.insert(func.name.clone());
-                }
-            }
             _ => {}
         }
     }
@@ -173,7 +168,7 @@ pub enum ItemKind<T = ()> {
     Function(FunctionDecl<T>),
     /// `type T = ...` or `export type T = ...`
     TypeDecl(TypeDecl<T>),
-    /// `for Type { fn ... }` — group functions under a type
+    /// `impl Type { fn ... }` — group functions under a type
     ForBlock(ForBlock<T>),
     /// `trait Name { fn ... }` — trait declaration
     TraitDecl(TraitDecl<T>),
@@ -478,14 +473,14 @@ pub struct TraitMethod<T = ()> {
 
 // ── For Blocks ──────────────────────────────────────────────────
 
-/// `for Type { fn f(self) -> T { ... } }` — group functions under a type.
-/// `for Type: Trait { fn f(self) -> T { ... } }` — implement a trait for a type.
+/// `impl Type { fn f(self): T { ... } }` — group functions under a type.
+/// `impl Trait for Type { fn f(self): T { ... } }` — implement a trait for a type.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ForBlock<T = ()> {
     /// Defining module for an imported block, independent of the import route.
     pub origin: Option<std::path::PathBuf>,
     pub type_name: TypeExpr<T>,
-    /// Optional trait bound: `for User: Display { ... }`
+    /// Optional trait bound: `impl Display for User { ... }`
     pub trait_name: Option<String>,
     /// Span of the trait name identifier in the header, for hover/goto-def.
     pub trait_name_span: Option<Span>,
@@ -498,7 +493,7 @@ impl<T> ForBlock<T> {
     ///
     /// A trait impl exports every method. Its visibility is the trait's and
     /// not per-method, because the trait is what makes another module able
-    /// to name the method at all. An inherent `for X` block exports only
+    /// to name the method at all. An inherent `impl X` block exports only
     /// the methods that carry the `export` keyword.
     ///
     /// `resolve.rs` builds the import table from this function and codegen

@@ -90,16 +90,24 @@ impl<'src> CstParser<'src> {
                 self.parse_function_decl(false);
                 self.builder.finish_node();
             }
-            Some(TokenKind::Opaque | TokenKind::Type | TokenKind::Typealias) => {
+            Some(TokenKind::Opaque | TokenKind::Type | TokenKind::Struct | TokenKind::Enum) => {
                 self.builder
                     .start_node_at(checkpoint, SyntaxKind::ITEM.into());
                 self.parse_type_decl();
                 self.builder.finish_node();
             }
             Some(TokenKind::For) => {
+                self.error("use `impl Type { ... }` for inherent methods");
                 self.builder
-                    .start_node_at(checkpoint, SyntaxKind::ITEM.into());
-                self.parse_for_block();
+                    .start_node_at(checkpoint, SyntaxKind::ERROR.into());
+                self.bump();
+                self.builder.finish_node();
+            }
+            _ if self.at_identifier("typealias") && self.peek_is_ident() => {
+                self.error("use `type Name = ...` for structural aliases");
+                self.builder
+                    .start_node_at(checkpoint, SyntaxKind::ERROR.into());
+                self.bump();
                 self.builder.finish_node();
             }
             Some(TokenKind::Impl) => {
@@ -345,7 +353,9 @@ impl<'src> CstParser<'src> {
         self.bump(); // const or let
         self.eat_trivia();
         if self.looks_like_named_function() {
-            self.error("named functions use `fn name(params): Type { ... }`, not a value-binding keyword");
+            self.error(
+                "named functions use `fn name(params): Type { ... }`, not a value-binding keyword",
+            );
         }
         if self.at(&TokenKind::LeftBracket) {
             // Array destructure `[a, b]` is not a valid const binding: on
@@ -559,15 +569,10 @@ impl<'src> CstParser<'src> {
             self.eat_trivia();
         }
 
-        let is_typealias = self.at(&TokenKind::Typealias);
-        if is_typealias {
-            if is_opaque {
-                self.error(
-                    "`opaque typealias` is not supported; `opaque` only applies to nominal \
-                     `type` declarations",
-                );
-            }
-            self.bump(); // typealias
+        let is_struct = self.at(&TokenKind::Struct);
+        let is_enum = self.at(&TokenKind::Enum);
+        if is_struct || is_enum {
+            self.bump();
         } else {
             self.expect(&TokenKind::Type);
         }
@@ -584,38 +589,40 @@ impl<'src> CstParser<'src> {
             self.eat_trivia();
         }
 
-        self.expect(&TokenKind::Equal);
-        self.eat_trivia();
-        let def_kind = self.parse_type_def_after_eq();
-
-        // `opaque` is the explicit way to brand a structural shape as nominal,
-        // so it's exempt from the type/typealias split.
-        if !is_typealias && !is_opaque && def_kind == SyntaxKind::TYPE_DEF_ALIAS {
-            self.error(
-                "`type` declares a nominal type; this shape is structural. \
-                 Use `typealias` instead — it names a shape without creating \
-                 a new nominal type",
-            );
-        }
-        if is_typealias && def_kind == SyntaxKind::TYPE_DEF_UNION {
-            self.error(
-                "`typealias` names a structural shape; tagged unions and \
-                 newtypes need nominal identity. Use `type` instead",
-            );
+        if is_struct {
+            self.builder.start_node(SyntaxKind::TYPE_DEF_RECORD.into());
+            self.parse_record_fields();
+            self.builder.finish_node();
+        } else if is_enum {
+            self.builder.start_node(SyntaxKind::TYPE_DEF_UNION.into());
+            self.expect(&TokenKind::LeftBrace);
+            self.eat_trivia();
+            if self.at(&TokenKind::RightBrace) {
+                self.error("an enum needs at least one variant");
+            }
+            self.parse_comma_separated(Self::parse_variant, &TokenKind::RightBrace);
+            self.expect(&TokenKind::RightBrace);
+            self.builder.finish_node();
+        } else {
+            self.expect(&TokenKind::Equal);
+            self.eat_trivia();
+            self.parse_alias_body();
         }
 
         self.builder.finish_node();
     }
 
-    fn parse_type_def_after_eq(&mut self) -> SyntaxKind {
+    fn parse_alias_body(&mut self) {
         let nullable_record = if self.at(&TokenKind::LeftBrace) {
             let after = self.skip_balanced(self.pos + 1, |kind| match kind {
                 TokenKind::LeftBrace => 1,
                 TokenKind::RightBrace => -1,
                 _ => 0,
             });
-            self.tokens[after..].iter().find(|token| !token.kind.is_trivia())
-                .is_some_and(|token| token.kind == TokenKind::VerticalBar)
+            self.tokens[after..]
+                .iter()
+                .find(|token| !token.kind.is_trivia())
+                .is_some_and(|token| matches!(token.kind, TokenKind::VerticalBar | TokenKind::Amp))
         } else {
             false
         };
@@ -623,107 +630,26 @@ impl<'src> CstParser<'src> {
             self.builder.start_node(SyntaxKind::TYPE_DEF_RECORD.into());
             self.parse_record_fields();
             self.builder.finish_node();
-            return SyntaxKind::TYPE_DEF_RECORD;
-        }
-
-        if self.at(&TokenKind::VerticalBar) {
-            self.builder.start_node(SyntaxKind::TYPE_DEF_UNION.into());
-            self.parse_union_variants_inner();
-            self.builder.finish_node();
-            return SyntaxKind::TYPE_DEF_UNION;
-        }
-
-        if self.is_ident() && self.looks_like_nominal_sum_or_newtype() {
-            self.builder.start_node(SyntaxKind::TYPE_DEF_UNION.into());
-            self.parse_union_variants_inner();
-            self.builder.finish_node();
-            return SyntaxKind::TYPE_DEF_UNION;
-        }
-
-        if self.at_string_literal_union() {
+        } else if self.at_string_literal_union() {
             self.parse_string_literal_union();
-            return SyntaxKind::TYPE_DEF_STRING_UNION;
-        }
-
-        self.builder.start_node(SyntaxKind::TYPE_DEF_ALIAS.into());
-        self.parse_type_expr();
-        self.builder.finish_node();
-        SyntaxKind::TYPE_DEF_ALIAS
-    }
-
-    fn looks_like_nominal_sum_or_newtype(&self) -> bool {
-        let Some(TokenKind::Identifier(name)) = self.current_kind() else {
-            return false;
-        };
-        if !name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
-            return false;
-        }
-
-        let mut i = self.pos + 1;
-        while i < self.tokens.len() && self.tokens[i].kind.is_trivia() {
-            i += 1;
-        }
-        let Some(tok) = self.tokens.get(i).map(|t| t.kind.clone()) else {
-            return false;
-        };
-
-        match tok {
-            TokenKind::VerticalBar => {
-                let mut next = i + 1;
-                while next < self.tokens.len() && self.tokens[next].kind.is_trivia() {
-                    next += 1;
-                }
-                !matches!(self.tokens.get(next).map(|t| &t.kind), Some(TokenKind::Null))
-            }
-            TokenKind::LeftParen => true,
-            TokenKind::LeftBrace => {
-                let after = self.skip_balanced(i + 1, |k| match k {
-                    TokenKind::LeftBrace => 1,
-                    TokenKind::RightBrace => -1,
-                    _ => 0,
-                });
-                let mut j = after;
-                while j < self.tokens.len() && self.tokens[j].kind.is_trivia() {
-                    j += 1;
-                }
-                matches!(
-                    self.tokens.get(j).map(|t| t.kind.clone()),
-                    Some(TokenKind::VerticalBar)
-                )
-            }
-            _ => false,
-        }
-    }
-
-    fn parse_union_variants_inner(&mut self) {
-        if self.at_pipe_in_union() {
-            self.parse_single_variant();
-        } else if self.is_ident() {
-            self.parse_single_variant_no_pipe();
         } else {
-            return;
+            if self.at(&TokenKind::VerticalBar)
+                || self.is_ident()
+                    && (self.peek_is(&TokenKind::LeftParen)
+                        || self.peek_is(&TokenKind::LeftBrace)
+                        || self.peek_is(&TokenKind::VerticalBar)
+                            && !matches!(self.peek_nth_non_trivia_kind(2), Some(TokenKind::Null)))
+            {
+                self.error("declare tagged variants with `enum Name { A, B(value) }`");
+            }
+            self.builder.start_node(SyntaxKind::TYPE_DEF_ALIAS.into());
+            self.parse_type_expr();
+            self.builder.finish_node();
         }
-
-        while self.at_pipe_in_union() {
-            self.parse_single_variant();
-        }
     }
 
-    fn parse_single_variant(&mut self) {
+    fn parse_variant(&mut self) {
         self.builder.start_node(SyntaxKind::VARIANT.into());
-        self.bump(); // |
-        self.eat_trivia();
-        self.parse_variant_after_pipe();
-        self.builder.finish_node();
-    }
-
-    fn parse_single_variant_no_pipe(&mut self) {
-        self.builder.start_node(SyntaxKind::VARIANT.into());
-        self.parse_variant_after_pipe();
-        self.builder.finish_node();
-    }
-
-    fn parse_variant_after_pipe(&mut self) {
         self.expect_ident();
         self.eat_trivia();
 
@@ -746,6 +672,7 @@ impl<'src> CstParser<'src> {
             self.expect(&TokenKind::RightParen);
             self.eat_trivia();
         }
+        self.builder.finish_node();
     }
 
     fn parse_string_literal_union(&mut self) {
@@ -873,11 +800,17 @@ impl<'src> CstParser<'src> {
         let mut depth = 0;
         for token in &self.tokens[start..end] {
             match token.kind {
-                TokenKind::LeftParen | TokenKind::LeftBracket | TokenKind::LeftBrace
+                TokenKind::LeftParen
+                | TokenKind::LeftBracket
+                | TokenKind::LeftBrace
                 | TokenKind::LessThan => depth += 1,
-                TokenKind::RightParen | TokenKind::RightBracket | TokenKind::RightBrace
+                TokenKind::RightParen
+                | TokenKind::RightBracket
+                | TokenKind::RightBrace
                 | TokenKind::GreaterThan => depth -= 1,
-                TokenKind::Amp | TokenKind::VerticalBar | TokenKind::Comma if depth == 0 => return false,
+                TokenKind::Amp | TokenKind::VerticalBar | TokenKind::Comma if depth == 0 => {
+                    return false;
+                }
                 _ => {}
             }
         }
@@ -902,83 +835,24 @@ impl<'src> CstParser<'src> {
         self.builder.finish_node();
     }
 
-    // ── For Blocks ──────────────────────────────────────────────
-
-    /// Parse a for-block: `for Type { fn ... }` (inherent pipe-functions).
-    /// The old `for Type: Trait { ... }` syntax is rejected here with a
-    /// diagnostic pointing at `impl Trait for Type { ... }`.
-    fn parse_for_block(&mut self) {
-        self.builder.start_node(SyntaxKind::FOR_BLOCK.into());
-
-        self.expect(&TokenKind::For);
-        self.eat_trivia();
-
-        // Parse the type name (e.g., `User`, `Array<T>`)
-        self.parse_type_expr();
-        self.eat_trivia();
-
-        // `for Type: Trait { ... }` was the old trait-impl form. It's now
-        // written as `impl Trait for Type { ... }`. Reject with a clear
-        // migration hint rather than silently accepting.
-        if self.at(&TokenKind::Colon) {
-            self.error(
-                "`for Type: Trait { ... }` is no longer valid. \
-                 Use `impl Trait for Type { ... }` for trait impls; \
-                 `for Type { ... }` is reserved for inherent pipe-functions",
-            );
-            self.bump(); // :
-            self.eat_trivia();
-            self.expect_ident(); // trait name (consume so parsing can continue)
-            self.eat_trivia();
-        }
-
-        self.expect(&TokenKind::LeftBrace);
-        self.eat_trivia();
-
-        // Parse function declarations inside the block (with optional export)
-        while !self.at(&TokenKind::RightBrace) && !self.at_end() {
-            if self.at(&TokenKind::Export) {
-                self.bump();
-                self.eat_trivia();
-            }
-            if self.at(&TokenKind::Fn) || self.at(&TokenKind::Async) {
-                self.parse_function_decl(false);
-                self.eat_trivia();
-            } else {
-                self.error("expected `fn name(params) { ... }` inside for block");
-                self.bump();
-                self.eat_trivia();
-            }
-        }
-
-        self.expect(&TokenKind::RightBrace);
-
-        self.builder.finish_node();
-    }
-
-    /// Parse an impl block: `impl Trait for Type { fn ... }` or
-    /// `impl Trait for Type` (empty impl — legal if trait has all defaults).
+    // Only trait implementations have a bare trait name followed by `for`.
     fn parse_impl_block(&mut self) {
+        let has_trait = matches!(self.peek_nth_non_trivia_kind(2), Some(TokenKind::For));
         self.builder.start_node(SyntaxKind::IMPL_BLOCK.into());
-
         self.expect(&TokenKind::Impl);
         self.eat_trivia();
-
-        // Trait name (identifier). Placed first so the node order is
-        // `IMPL_BLOCK > trait-ident, FOR, type-expr, body`.
-        self.expect_ident();
-        self.eat_trivia();
-
-        self.expect(&TokenKind::For);
-        self.eat_trivia();
-
-        // Target type (e.g., `User`, `Array<number>`)
+        if has_trait {
+            self.expect_ident();
+            self.eat_trivia();
+            self.expect(&TokenKind::For);
+            self.eat_trivia();
+        }
         self.parse_type_expr();
         self.eat_trivia();
 
-        // Optional body. Absence = empty impl (trait defaults).
-        if self.at(&TokenKind::LeftBrace) {
-            self.bump();
+        // A bodyless trait implementation opts into all defaults.
+        if !has_trait || self.at(&TokenKind::LeftBrace) {
+            self.expect(&TokenKind::LeftBrace);
             self.eat_trivia();
 
             while !self.at(&TokenKind::RightBrace) && !self.at_end() {
@@ -1032,7 +906,6 @@ impl<'src> CstParser<'src> {
 
         self.builder.finish_node();
     }
-
 
     // ── Test Blocks ──────────────────────────────────────────────
 

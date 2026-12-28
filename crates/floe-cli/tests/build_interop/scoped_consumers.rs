@@ -9,11 +9,11 @@ fn scoped_newtypes_and_union_type_arguments_keep_strict_consumer_contracts() {
     fs::write(
         root.join("types.fl"),
         r#"
-export type ProductId = ProductId(number)
-export type OrderId = OrderId(number)
-export type SortOrder = Rating | Recent
-export type NetworkError = RequestFailed { message: string } | Offline
-export type ApiError = Network(NetworkError) | Missing
+export enum ProductId { ProductId(number), }
+export enum OrderId { OrderId(number), }
+export enum SortOrder { Rating, Recent, }
+export enum NetworkError { RequestFailed { message: string }, Offline, }
+export enum ApiError { Network(NetworkError), Missing, }
 "#,
     )
     .unwrap();

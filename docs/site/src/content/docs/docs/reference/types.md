@@ -30,35 +30,25 @@ writes an empty string. Without the default the key is required.
 
 ## Type Declarations
 
-Floe has two type-declaration keywords:
+Floe separates structural aliases from nominal data:
 
-- `type Name = RHS` — **nominal** declaration. `Name` is a new, distinct identity.
-- `typealias Name = RHS` — **structural** alias. `Name` and `RHS` are interchangeable.
+- `type Name = RHS` names an existing **structural** type: record shapes, function types, generic applications, intersections, `typeof`, nullable types and `OneOf<"a", "b">` string unions.
+- `struct Name<T> { field: T }` declares a **nominal record**, constructed with `Name { field: value }`. There is no `=`.
+- `enum Name<T> { A, B(T), C { value: T }, }` declares **nominal variants**, separated by commas. A single-variant wrapper is `enum Id { Id(string), }`.
+- `opaque type Name = string` brands a structural representation; `opaque struct` and `opaque enum` hide nominal fields and constructors outside the defining module.
 
-The RHS shape determines which keyword is allowed:
+**Upgrading from 0.35:** old `type` records and tagged sums must become `struct` and `enum`, not structural aliases. Rename old `typealias` to `type`, and inherent `for Foo` blocks to `impl Foo`. Trait implementations (`impl Trait for Foo`) and imports (`import { for Foo }`) do not change. There are no legacy syntax aliases.
 
-| RHS | `type` | `typealias` |
-|---|---|---|
-| `{ field: T, ... }` | Nominal record (default) | Structural alias over the shape |
-| `{ ...Other, foo: T }` | Nominal record with spread | Structural intersection (`Other & { foo: T }`) |
-| `A \| B \| ...` (constructors) | Tagged sum | **Error** — requires nominal identity |
-| `Name(T)` | Newtype | **Error** — requires nominal identity |
-| `(T, ...) -> Ret` | **Error** — no nominal identity | Structural function-type alias |
-| `A & B` | **Error** — no nominal identity | Structural intersection |
-| `typeof value` | **Error** — no nominal identity | Structural typeof alias |
-| `Partial<T>` / `ReturnType<...>` / generic application | **Error** — no nominal identity | TS utility alias (pass-through) |
-| `"a" \| "b" \| ...` | String-literal union | String-literal union (same codegen) |
+Preview the explicit one-time source migration with `floe migrate --from-035 --dry-run <path>`, then run `floe migrate --from-035 <path>`. Review the changes before formatting. Run this once, only on original 0.35 `.fl` files: `type A = { ... }` is valid in both versions and the migration treats it as an old nominal record.
 
-`opaque type Name = RHS` is nominal on the outside but wraps an arbitrary structural shape inside. Use it when you need to give a structural type nominal identity explicitly (e.g. `opaque type HashedPw = string`).
-
-`|` at the top level of a `type` declaration is **always nominal** — it declares fresh constructors.
+Aliases must expand to a finite type. For recursive records, use a nominal definition such as `struct Tree { children: Array<Tree> }`.
 
 ## Records
 
 Named product types with fields:
 
 ```floe
-type User = {
+struct User {
   name: string,
   email: string,
   age: number,
@@ -80,7 +70,7 @@ type User = {
 Record fields can have default values, used when the field is omitted at construction:
 
 ```floe
-type Config = {
+struct Config {
   baseUrl: string,
   timeout: number = 5000,
   retries: number = 3,
@@ -92,15 +82,15 @@ const cfg = Config { baseUrl: "https://api.com" }
 
 ### Record Composition
 
-Include fields from other record types using `...` spread. For structural prop shapes that don't need their own nominal identity, use `typealias` — the spread becomes a TypeScript intersection:
+Include fields from other record types using `...` spread. For structural prop shapes that don't need their own nominal identity, use `type` — the spread becomes a TypeScript intersection:
 
 ```floe
-type BaseProps = {
+struct BaseProps {
   className: string,
   disabled: boolean,
 }
 
-typealias ButtonProps = {
+type ButtonProps = {
   ...BaseProps,
   onClick: () -> (),
   label: string,
@@ -114,7 +104,7 @@ type BaseProps = { className: string; disabled: boolean };
 type ButtonProps = BaseProps & { onClick: () => void; label: string };
 ```
 
-If `ButtonProps` had used `type` instead of `typealias`, it would still compile to the same TypeScript but would require explicit construction (`ButtonProps(...)`) at the Floe level — `typealias` is the right choice when you just want a structural shape, which is typical for UI prop types.
+Use `struct ButtonProps { ... }` for a nominal identity and `ButtonProps { ... }` construction; use `type ButtonProps = { ... }` for a structural UI prop shape.
 
 Spreads work with generic types, `typeof`, and npm imports:
 
@@ -123,7 +113,7 @@ import { tv, VariantProps } from "tailwind-variants"
 
 const cardVariants = tv({ base: "rounded-xl", variants: { padding: { sm: "p-4" } } })
 
-typealias CardProps = {
+type CardProps = {
   ...VariantProps<typeof cardVariants>,
   className: string,
 }
@@ -131,16 +121,13 @@ typealias CardProps = {
 
 ## Tagged Sums
 
-Nominal discriminated unions. The leading `|` is optional. Positional fields use `( )`, named fields use `{ }`:
+Nominal enums use comma-separated variants inside braces. Positional fields use `( )`, named fields use `{ }`:
 
 ```floe
-type Shape =
-  | Circle(number)
-  | Rectangle { width: number, height: number }
-  | Point
+enum Shape { Circle(number), Rectangle { width: number, height: number }, Point, }
 
 // Inline form
-type Filter = All | Active | Completed
+enum Filter { All, Active, Completed, }
 ```
 
 Compiles to a TypeScript discriminated union:
@@ -158,7 +145,7 @@ Generic constructors infer their type arguments from payloads and annotated resu
 types. Payloads sharing a type parameter must agree:
 
 ```floe
-type Reply<T> = Ready(T) | Missing
+enum Reply<T> { Ready(T), Missing, }
 fn ready(value: string): Reply<string> { Ready(value) }
 fn missing(): Reply<string> { Missing }
 ```
@@ -171,8 +158,8 @@ payloads. A `Ready(42)` payload cannot satisfy `Reply<string>`.
 Single-variant wrappers that are distinct at compile time but erase to their base type at runtime:
 
 ```floe
-type UserId = UserId(string)
-type PostId = PostId(string)
+enum UserId { UserId(string), }
+enum PostId { PostId(string), }
 ```
 
 `UserId` and `PostId` are both `string` at runtime, but the compiler prevents mixing them up. The constructor name typically matches the type name.
@@ -182,7 +169,7 @@ type PostId = PostId(string)
 Types where internals are hidden from other modules:
 
 ```floe
-opaque type Email = Email(string)
+opaque enum Email { Email(string), }
 ```
 
 Only code in the module that defines `Email` can construct or destructure it. Other modules see it as an opaque blob.
@@ -192,9 +179,9 @@ Only code in the module that defines `Email` can construct or destructure it. Ot
 Structural function types. Use `->` between the parameter list and return type. Parameter labels are optional documentation:
 
 ```floe
-typealias Handler = (req: Request) -> Promise<Response>
-typealias Predicate<T> = (T) -> boolean
-typealias Reducer<S, A> = (state: S, action: A) -> S
+type Handler = (req: Request) -> Promise<Response>
+type Predicate<T> = (T) -> boolean
+type Reducer<S, A> = (state: S, action: A) -> S
 ```
 
 Labels never affect structural assignability — `(x: Int) -> Int` is interchangeable with `(y: Int) -> Int` and with the unlabelled `(Int) -> Int`. Use them when the name carries meaning (DDD-style workflow types, multi-param callbacks); skip them when the position is obvious. LSP hover surfaces whichever form you wrote.
@@ -204,7 +191,7 @@ Labels never affect structural assignability — `(x: Int) -> Int` is interchang
 For npm interop and config values:
 
 ```floe
-typealias HttpMethod = OneOf<"GET", "POST", "PUT", "DELETE">
+type HttpMethod = OneOf<"GET", "POST", "PUT", "DELETE">
 ```
 
 Compiles to `type HttpMethod = "GET" | "POST" | "PUT" | "DELETE"`.
@@ -220,14 +207,14 @@ match method {
 }
 ```
 
-Exhaustiveness is checked. Writing `type M = "a" | "b"` with a bare `|` is a compile error (**E201**) — use `OneOf<"a", "b">`.
+Exhaustiveness is checked. Use `OneOf` rather than a bare `|` between string literals.
 
 Literal return values are checked against the declared union, including match and
 if branches. Export the aliases from Floe rather than maintaining a TypeScript copy:
 
 ```floe
-export typealias CustomerImgField = OneOf<"img_url", "background_img_url">
-export typealias CustomerImgFieldCamelCase = OneOf<"imgUrl", "backgroundImgUrl">
+export type CustomerImgField = OneOf<"img_url", "background_img_url">
+export type CustomerImgFieldCamelCase = OneOf<"imgUrl", "backgroundImgUrl">
 
 export fn imageKey(field: CustomerImgField): CustomerImgFieldCamelCase {
     match field {
@@ -248,8 +235,8 @@ An unsupported literal or general string cannot satisfy a narrower union return.
 Combine types structurally:
 
 ```floe
-typealias AdminCard = Intersect<ButtonProps, { role: "admin" }>
-typealias CardProps = Intersect<VariantProps<typeof variants>, { className: string }>
+type AdminCard = Intersect<ButtonProps, { role: "admin" }>
+type CardProps = Intersect<VariantProps<typeof variants>, { className: string }>
 ```
 
 Compiles to `A & B`. For Floe-native record composition, prefer `...Spread` in a `{ }` record body.
@@ -257,9 +244,9 @@ Compiles to `A & B`. For Floe-native record composition, prefer `...Spread` in a
 ## Type Aliases (TS utilities)
 
 ```floe
-typealias DivProps = ComponentProps<"div">
-typealias PartialUser = Partial<User>
-typealias UserKeys = Pick<User, OneOf<"name", "email">>
+type DivProps = ComponentProps<"div">
+type PartialUser = Partial<User>
+type UserKeys = Pick<User, OneOf<"name", "email">>
 ```
 
 Recognized utilities pass through unchanged: `OneOf`, `Intersect`, `Partial`, `Required`, `Readonly`, `Pick`, `Omit`, `NonNullable`, `Record`, `Extract`, `Exclude`, `ReturnType`, `Parameters`, `ConstructorParameters`, `Awaited`, `InstanceType`, `Uppercase`, `Lowercase`, `Capitalize`, `Uncapitalize`.
@@ -292,8 +279,7 @@ Inline record types (`{ a: T }`) are allowed inside generics and value positions
 
 | Code | Trigger | Fix |
 |---|---|---|
-| `E201` | Bare string-literal union (`type M = "a" \| "b"`) | Use `OneOf<"a", "b">` |
-| `E202` | Inline record in a function signature (`fn f(x: { a: T })`) | Name the type: `type Arg = { a: T }` then `fn f(x: Arg): ...` |
+| `E202` | Inline record in a function signature (`fn f(x: { a: T })`) | Name the type: `struct Arg { a: T }` then `fn f(x: Arg): ...` |
 
 ## Differences from TypeScript
 
@@ -302,7 +288,7 @@ Inline record types (`{ a: T }`) are allowed inside generics and value positions
 | `any` | `unknown` + pattern matching |
 | `T \| null`, `T \| undefined` | `T \| null`, `Option<T>` respectively; only undefined is None |
 | `enum` | Tagged sums |
-| `interface` | `type` |
+| `interface` | structural `type`, or nominal `struct` |
 | `void` | Unit type `()` |
 | `(x: T) => U` (in types) | `(T) -> U` |
 | `"a" \| "b"` (string literal union) | `OneOf<"a", "b">` |

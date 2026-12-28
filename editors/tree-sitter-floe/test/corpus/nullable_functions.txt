@@ -1,8 +1,8 @@
-==================
+===
 Nullable callback versus nullable return
-==================
-typealias Callback = ((string) -> number) | null
-typealias ReturnsNullable = (string) -> number | null
+===
+type Callback = ((string) -> number) | null
+type ReturnsNullable = (string) -> number | null
 
 ---
 

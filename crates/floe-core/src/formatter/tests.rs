@@ -12,15 +12,15 @@ fn assert_fmt(input: &str, expected: &str) {
 #[test]
 fn nullable_types_and_null_patterns_format_and_roundtrip() {
     assert_fmt("const x=null", "const x = null");
-    assert_fmt("typealias Maybe<T> =Array<T|null>|null",
-        "typealias Maybe<T> = Array<T | null> | null");
-    assert_fmt("typealias Maybe={value:string|null}|null",
-        "typealias Maybe = { value: string | null } | null");
-    assert_fmt("typealias Callback=((string|null)->number|null)|null",
-        "typealias Callback = ((string | null) -> number | null) | null");
+    assert_fmt("type Maybe<T> =Array<T|null>|null",
+        "type Maybe<T> = Array<T | null> | null");
+    assert_fmt("type Maybe={value:string|null}|null",
+        "type Maybe = { value: string | null } | null");
+    assert_fmt("type Callback=((string|null)->number|null)|null",
+        "type Callback = ((string | null) -> number | null) | null");
     assert_fmt("match x{null->null,_ -> 1}",
         "match x {\n    null -> null,\n    _ -> 1,\n}");
-    let source = "typealias Nested = Array<(string | null, number)> | null";
+    let source = "type Nested = Array<(string | null, number)> | null";
     let formatted = format(source).expect("nullable type formats");
     assert_eq!(format(&formatted).as_deref(), Some(formatted.as_str()));
 }
@@ -28,14 +28,14 @@ fn nullable_types_and_null_patterns_format_and_roundtrip() {
 #[test]
 fn nullable_records_retain_spreads_and_intersection_groups() {
     for (input, expected) in [
-        ("typealias Row={...Base,extra:string}|null",
-         "typealias Row = { ...Base, extra: string } | null"),
-        ("typealias Row={...Base}|null", "typealias Row = { ...Base } | null"),
-        ("typealias Empty={}|null", "typealias Empty = {} | null"),
-        ("typealias Both=(A|null)&B", "typealias Both = (A | null) & B"),
-        ("typealias Both=A&(B|null)", "typealias Both = A & (B | null)"),
-        ("typealias Both=(A&B)|null", "typealias Both = (A & B) | null"),
-        ("typealias Both=(A,B)&{key:string}", "typealias Both = (A, B) & { key: string }"),
+        ("type Row={...Base,extra:string}|null",
+         "type Row = { ...Base, extra: string } | null"),
+        ("type Row={...Base}|null", "type Row = { ...Base } | null"),
+        ("type Empty={}|null", "type Empty = {} | null"),
+        ("type Both=(A|null)&B", "type Both = (A | null) & B"),
+        ("type Both=A&(B|null)", "type Both = A & (B | null)"),
+        ("type Both=(A&B)|null", "type Both = (A & B) | null"),
+        ("type Both=(A,B)&{key:string}", "type Both = (A, B) & { key: string }"),
     ] {
         assert_fmt(input, expected);
         let formatted = format(input).expect("type formats");
@@ -79,20 +79,22 @@ fn comments_stay_in_their_container_and_on_their_line() {
         "fn f(\n    // count\n    n: number, // value\n) {\n    n\n}",
         "const xs = [1]\n\nconst r = xs |> Array.map((x) => {\n    // keep me\n    x\n})",
         "match n {\n    // first\n    1 -> 2, // small\n    _ -> 0,\n    // end\n}",
-        "type U = {\n    // first\n    id: string,\n    // end\n}",
+        "struct U {\n    // first\n    id: string,\n    // end\n}",
         "const xs = [\n    // first\n    1,\n    // end\n]",
         "const pair = (\n    1,\n    // second\n    2,\n)",
         "const u = U {\n    // first\n    id: 1,\n    // end\n}",
         "const r = g(\n    // first\n    1, // count\n)",
         "trait Display {\n    // signature\n    fn display(self): string\n}",
         "impl Display for U {\n    // implementation\n    fn display(self) {\n        self.id\n    }\n}",
-        "for U {\n    // method\n    fn name(self) {\n        self.id\n    }\n}",
+        "impl U {\n    // method\n    fn name(self) {\n        self.id\n    }\n}",
         "<Box\n    // attribute\n    id=\"x\"\n />",
         "import {\n    // member\n    thing,\n} from \"./things\"",
-        "type R =\n    | Home\n    // away\n    | Away",
+        "enum R {\n    Home,\n    // away\n    Away,\n}",
+        "export opaque enum Choice<T> {\n    // first\n    Some(T),\n    None,\n    // end\n}",
+        "enum Entry {\n    Record {\n        // field\n        value: string,\n    },\n    // end\n}",
         "const x = data\n    // map\n    |> process",
-        "typealias Values = Array<\n    // element\n    string,\n>",
-        "typealias Mapper = (\n    // input\n    number,\n) -> string",
+        "type Values = Array<\n    // element\n    string,\n>",
+        "type Mapper = (\n    // input\n    number,\n) -> string",
     ] {
         assert_fmt(input, input);
         assert_idempotent(input);
@@ -194,7 +196,7 @@ fn indexed_expressions_preserve_token_and_node_operands() {
 #[test]
 fn indexed_reducer_operands_survive_formatting() {
     let source = r#"
-type Item = { price: number, quantity: number }
+struct Item { price: number, quantity: number }
 export fn totals(items: Array<Item>) {
     items |> Array.reduce((acc, item) => (
         acc[0] + item.price * item.quantity,
@@ -265,80 +267,79 @@ fn format_export() {
 #[test]
 fn format_type_record() {
     assert_fmt(
-        "type User = {id:string,name:string}",
-        "type User = {\n    id: string,\n    name: string,\n}",
+        "struct User {id:string,name:string}",
+        "struct User {\n    id: string,\n    name: string,\n}",
     );
 }
 
 #[test]
-fn format_short_union_stays_on_one_line() {
+fn format_short_enum_stays_on_one_line() {
     assert_fmt(
-        "type Route = |Home|Profile{id:string}|NotFound",
-        "type Route = Home | Profile { id: string } | NotFound",
+        "enum Route{Home,Profile{id:string},NotFound,}",
+        "enum Route { Home, Profile { id: string }, NotFound }",
     );
 }
 
 #[test]
 fn format_single_variant_newtype_stays_on_one_line() {
     assert_fmt(
-        "export type SnippetCode =\n    | SnippetCode(string)",
-        "export type SnippetCode = SnippetCode(string)",
+        "export enum SnippetCode{SnippetCode(string),}",
+        "export enum SnippetCode { SnippetCode(string) }",
     );
 }
 
 #[test]
 fn format_enum_like_union_stays_on_one_line() {
     assert_fmt(
-        "export type ExpiryOption = ONE_HOUR | ONE_DAY | ONE_WEEK",
-        "export type ExpiryOption = ONE_HOUR | ONE_DAY | ONE_WEEK",
+        "export enum ExpiryOption{ONE_HOUR,ONE_DAY,ONE_WEEK}",
+        "export enum ExpiryOption { ONE_HOUR, ONE_DAY, ONE_WEEK }",
     );
 }
 
 #[test]
-fn format_long_union_splits_to_one_variant_per_line() {
-    // Over the 100-column threshold: every variant on its own `|` line.
-    let input = "type Shape = Circle(number) | Rectangle(number, number) | \
-                 Triangle(number, number, number) | Trapezoid(number, number, number, number)";
-    let expected = "type Shape =\n    \
-                    | Circle(number)\n    \
-                    | Rectangle(number, number)\n    \
-                    | Triangle(number, number, number)\n    \
-                    | Trapezoid(number, number, number, number)";
-    assert_fmt(input, expected);
+fn format_long_enum_splits_to_one_variant_per_line() {
+    assert_fmt(
+        "enum Shape { Circle(number), Rectangle(number, number), Triangle(number, number, number), Trapezoid(number, number, number, number) }",
+        "enum Shape {\n    Circle(number),\n    Rectangle(number, number),\n    Triangle(number, number, number),\n    Trapezoid(number, number, number, number),\n}",
+    );
 }
 
 #[test]
-fn format_union_exactly_at_column_boundary_stays_inline() {
-    // `type Roo = A | B | ... | W` is exactly 100 chars. At the boundary
-    // the width check uses `<=`, so it should stay on one line.
-    let input = "type Roo = A | B | C | D | E | F | G | H | I | J | K | L | M | \
-                 N | O | P | Q | R | S | T | U | V | W";
-    let expected = "type Roo = A | B | C | D | E | F | G | H | I | J | K | L | M | \
-                    N | O | P | Q | R | S | T | U | V | W";
-    assert_eq!(input.len(), 100);
-    assert_fmt(input, expected);
+fn format_short_enum_stays_inline() {
+    let input = "enum Round { Alpha, Bravo, Charlie, Delta, Echo, Foxtrot, Golf, Hotel, India, Juliet, Kilo, Lima }";
+    assert_fmt(input, input);
 }
 
 #[test]
-fn format_union_one_char_over_boundary_splits() {
-    // Same variants, name padded by one character — now 101 chars total,
-    // one over the budget, so the whole declaration splits.
-    let input = "type Root = A | B | C | D | E | F | G | H | I | J | K | L | M | \
-                 N | O | P | Q | R | S | T | U | V | W";
-    assert_eq!(input.len(), 101);
-    let expected = "type Root =\n    \
-                    | A\n    | B\n    | C\n    | D\n    | E\n    | F\n    | G\n    \
-                    | H\n    | I\n    | J\n    | K\n    | L\n    | M\n    | N\n    \
-                    | O\n    | P\n    | Q\n    | R\n    | S\n    | T\n    | U\n    \
-                    | V\n    | W";
-    assert_fmt(input, expected);
+fn format_enum_over_boundary_splits() {
+    assert_fmt(
+        "enum LongerBoundary { Alpha, Bravo, Charlie, Delta, Echo, Foxtrot, Golf, Hotel, India, Juliet, Kilo, Lima }",
+        "enum LongerBoundary {\n    Alpha,\n    Bravo,\n    Charlie,\n    Delta,\n    Echo,\n    Foxtrot,\n    Golf,\n    Hotel,\n    India,\n    Juliet,\n    Kilo,\n    Lima,\n}",
+    );
+}
+
+#[test]
+fn format_declaration_keywords_generics_and_empty_bodies() {
+    for (input, expected) in [
+        ("export opaque struct Box<T>{value:T,}", "export opaque struct Box<T> {\n    value: T,\n}"),
+        ("opaque enum Id<T>{Id(T),}", "opaque enum Id<T> { Id(T) }"),
+        ("opaque type Id=string", "opaque type Id = string"),
+        ("struct Empty<T>{}", "struct Empty<T> {}"),
+        ("enum Payload{Tuple(),Record{}}", "enum Payload { Tuple(), Record {} }"),
+        ("type Shape={x:number}", "type Shape = {\n    x: number,\n}"),
+        ("impl Box<T>{fn value(self):T{self.value}}", "impl Box<T> {\n    fn value(self): T {\n        self.value\n    }\n}"),
+        ("impl string{}", "impl string {}"),
+    ] {
+        assert_fmt(input, expected);
+        assert_idempotent(input);
+    }
 }
 
 #[test]
 fn format_type_alias() {
     assert_fmt(
-        "typealias StringAlias = string",
-        "typealias StringAlias = string",
+        "type StringAlias = string",
+        "type StringAlias = string",
     );
 }
 
@@ -673,8 +674,8 @@ fn format_preserves_comment_between_array_elements() {
 #[test]
 fn format_preserves_comment_between_record_fields() {
     assert_fmt(
-        "type User = {\n    id: string,\n    // a person's name\n    name: string,\n}",
-        "type User = {\n    id: string,\n    // a person's name\n    name: string,\n}",
+        "struct User {\n    id: string,\n    // a person's name\n    name: string,\n}",
+        "struct User {\n    id: string,\n    // a person's name\n    name: string,\n}",
     );
 }
 
@@ -701,7 +702,7 @@ fn idempotent_comment_between_call_args() {
 
 #[test]
 fn idempotent_comment_between_record_fields() {
-    assert_idempotent("type User = {\n    id: string,\n    // name\n    name: string,\n}");
+    assert_idempotent("struct User {\n    id: string,\n    // name\n    name: string,\n}");
 }
 
 // ── Tagged template literals ───────────────────────────
@@ -757,8 +758,8 @@ fn idempotent_generic_call() {
 #[test]
 fn format_record_spread() {
     assert_fmt(
-        "type A = { x: number, ...B, y: string }",
-        "type A = {\n    x: number,\n    ...B,\n    y: string,\n}",
+        "struct A { x: number, ...B, y: string }",
+        "struct A {\n    x: number,\n    ...B,\n    y: string,\n}",
     );
 }
 
@@ -1100,8 +1101,8 @@ fn format_object_destructure_mixed() {
 #[test]
 fn format_for_block_basic() {
     assert_fmt(
-        "for User {\n  fn display(self): string {\n  `${self.name}`\n}\n}",
-        "for User {\n    fn display(self): string {\n        `${self.name}`\n    }\n}",
+        "impl User {\n  fn display(self): string {\n  `${self.name}`\n}\n}",
+        "impl User {\n    fn display(self): string {\n        `${self.name}`\n    }\n}",
     );
 }
 
@@ -1116,24 +1117,24 @@ fn format_for_block_with_trait() {
 #[test]
 fn format_for_block_with_export() {
     assert_fmt(
-        "for User {\n  export fn display(self): string {\n  `${self.name}`\n}\n}",
-        "for User {\n    export fn display(self): string {\n        `${self.name}`\n    }\n}",
+        "impl User {\n  export fn display(self): string {\n  `${self.name}`\n}\n}",
+        "impl User {\n    export fn display(self): string {\n        `${self.name}`\n    }\n}",
     );
 }
 
 #[test]
 fn format_for_block_multiple_methods() {
     assert_fmt(
-        "for User {\nfn name(self): string { self.name }\nfn age(self): number { self.age }\n}",
-        "for User {\n    fn name(self): string {\n        self.name\n    }\n\n    fn age(self): number {\n        self.age\n    }\n}",
+        "impl User {\nfn name(self): string { self.name }\nfn age(self): number { self.age }\n}",
+        "impl User {\n    fn name(self): string {\n        self.name\n    }\n\n    fn age(self): number {\n        self.age\n    }\n}",
     );
 }
 
 #[test]
 fn format_for_block_generic_type() {
     assert_fmt(
-        "for Array<Todo> {\nexport fn remaining(self): number {\nself |> filter(.done == false) |> length\n}\n}",
-        "for Array<Todo> {\n    export fn remaining(self): number {\n        self |> filter(.done == false) |> length\n    }\n}",
+        "impl Array<Todo> {\nexport fn remaining(self): number {\nself |> filter(.done == false) |> length\n}\n}",
+        "impl Array<Todo> {\n    export fn remaining(self): number {\n        self |> filter(.done == false) |> length\n    }\n}",
     );
 }
 
@@ -1170,7 +1171,7 @@ fn idempotent_trait_decl() {
 #[test]
 fn idempotent_block_comment_between_record_fields() {
     assert_idempotent(
-        "type User = {\n    id: string,\n    /* the person's name */\n    name: string,\n}",
+        "struct User {\n    id: string,\n    /* the person's name */\n    name: string,\n}",
     );
 }
 
@@ -1280,8 +1281,8 @@ fn format_zero_arg_closure_string_body() {
 #[test]
 fn format_zero_arg_closure_with_alias_annotation() {
     assert_fmt(
-        "typealias F = () -> string\nconst f: F = () => \"poop\"",
-        "typealias F = () -> string\n\nconst f: F = () => \"poop\"",
+        "type F = () -> string\nconst f: F = () => \"poop\"",
+        "type F = () -> string\n\nconst f: F = () => \"poop\"",
     );
 }
 
@@ -1302,7 +1303,7 @@ fn format_zero_arg_closure_block_body() {
 
 #[test]
 fn idempotent_zero_arg_closure_with_alias() {
-    assert_idempotent("typealias F = () -> string\n\nconst f: F = () => \"poop\"\n");
+    assert_idempotent("type F = () -> string\n\nconst f: F = () => \"poop\"\n");
 }
 
 #[test]

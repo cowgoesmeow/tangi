@@ -2178,13 +2178,13 @@ mod tests {
     fn symlink_probe_with_trailing_separator_does_not_hide_target_overlay() {
         let (_dir, base) = setup_files(&[
             ("main.fl", ""),
-            ("sub/real.fl", "export type Disk = { value: number }"),
+            ("sub/real.fl", "export struct Disk { value: number }"),
         ]);
         let base = base.canonicalize().unwrap();
         let link = base.join("link.fl");
         std::os::unix::fs::symlink("sub/real.fl", &link).unwrap();
         let target = base.join("sub/real.fl").canonicalize().unwrap();
-        let overlay = "export type Overlay = { value: string }";
+        let overlay = "export struct Overlay { value: string }";
         let program = parse_program(
             "import { Disk } from \"./link.fl/\"\nimport { Overlay } from \"./link.fl\"",
         );
@@ -2244,11 +2244,11 @@ mod tests {
         let (_dir, base) = setup_files(&[
             (
                 "a.fl",
-                "import { B } from \"./b\"\nexport type A = { x: number }",
+                "import { B } from \"./b\"\nexport struct A { x: number }",
             ),
             (
                 "b.fl",
-                "import { A } from \"./a\"\nexport type B = { x: number }",
+                "import { A } from \"./a\"\nexport struct B { x: number }",
             ),
         ]);
         let program = parse_program("import { A } from \"./a\"");
@@ -2270,7 +2270,7 @@ mod tests {
         let (_dir, base) = setup_files(&[
             (
                 "a.fl",
-                "import { B } from \"./b\"\nexport type A = { x: number }",
+                "import { B } from \"./b\"\nexport struct A { x: number }",
             ),
             ("b.fl", "export type"),
         ]);
@@ -2301,11 +2301,11 @@ mod tests {
             ),
             (
                 "producer/src/index.fl",
-                "import { Leaf } from \"#/leaf\"\nexport type Result = { ...Leaf }",
+                "import { Leaf } from \"#/leaf\"\nexport struct Result { ...Leaf }",
             ),
             (
                 "producer/src/leaf.fl",
-                "export type Leaf = { value: number }",
+                "export struct Leaf { value: number }",
             ),
         ]);
         let program = parse_program("import { Result } from \"../producer/src/index\"");
@@ -2340,11 +2340,11 @@ mod tests {
             ),
             (
                 "packages/lib/src/index.fl",
-                "export type Model = { x: number }",
+                "export struct Model { x: number }",
             ),
             (
                 "entry.fl",
-                "import { Model } from \"lib/missing\"\nexport type Entry = { x: number }",
+                "import { Model } from \"lib/missing\"\nexport struct Entry { x: number }",
             ),
         ]);
         fs::create_dir_all(base.join("node_modules")).unwrap();
@@ -2370,7 +2370,7 @@ mod tests {
 
     #[test]
     fn dependency_fingerprints_are_evicted_for_missing_or_invalid_sources() {
-        let (_dir, base) = setup_files(&[("leaf.fl", "export type Leaf = { x: number }")]);
+        let (_dir, base) = setup_files(&[("leaf.fl", "export struct Leaf { x: number }")]);
         let root = base.join("main.fl");
         let program = parse_program("import { Leaf } from \"./leaf\"");
         let paths = TsconfigPaths::default();
@@ -2378,12 +2378,12 @@ mod tests {
         let (_, deps) = resolve_imports_cached(&root, &program, &paths, &mut cache, |_| None);
         assert_eq!(
             dependency_hashes(&cache, &deps).unwrap()[&base.join("leaf.fl")],
-            crate::build::cache::ModuleInterface::fingerprint(b"export type Leaf = { x: number }"),
+            crate::build::cache::ModuleInterface::fingerprint(b"export struct Leaf { x: number }"),
         );
         fs::write(base.join("leaf.fl"), "export type").unwrap();
         let (_, deps) = resolve_imports_cached(&root, &program, &paths, &mut cache, |_| None);
         assert!(dependency_hashes(&cache, &deps).is_none());
-        fs::write(base.join("leaf.fl"), "export type Leaf = { x: number }").unwrap();
+        fs::write(base.join("leaf.fl"), "export struct Leaf { x: number }").unwrap();
         resolve_imports_cached(&root, &program, &paths, &mut cache, |_| None);
         fs::remove_file(base.join("leaf.fl")).unwrap();
         let (_, deps) = resolve_imports_cached(&root, &program, &paths, &mut cache, |_| None);
@@ -2396,13 +2396,13 @@ mod tests {
         let (_dir, base) = setup_files(&[
             (
                 "left.fl",
-                "import { Leaf } from \"./leaf\"\nexport type Left = { ...Leaf }",
+                "import { Leaf } from \"./leaf\"\nexport struct Left { ...Leaf }",
             ),
             (
                 "right.fl",
-                "import { Leaf } from \"./leaf\"\nexport type Right = { ...Leaf }",
+                "import { Leaf } from \"./leaf\"\nexport struct Right { ...Leaf }",
             ),
-            ("leaf.fl", "export type Leaf = { value: number }"),
+            ("leaf.fl", "export struct Leaf { value: number }"),
         ]);
         let root = base.join("main.fl");
         let program =
@@ -2449,9 +2449,9 @@ mod tests {
         let (_dir, base) = setup_files(&[
             (
                 "entry.fl",
-                "import { Leaf } from \"./leaf\"\nexport type Entry = { ...Leaf }",
+                "import { Leaf } from \"./leaf\"\nexport struct Entry { ...Leaf }",
             ),
-            ("leaf/index.fl", "export type Leaf = { before: number }"),
+            ("leaf/index.fl", "export struct Leaf { before: number }"),
         ]);
         let root = base.join("main.fl");
         let program = parse_program("import { Entry } from \"./entry\"");
@@ -2463,13 +2463,13 @@ mod tests {
         assert!(deps.contains(&base.join("leaf/index.fl").canonicalize().unwrap()));
         fs::write(
             base.join("leaf/index.fl"),
-            "export type Leaf = { changed: string }",
+            "export struct Leaf { changed: string }",
         )
         .unwrap();
         assert_warm_matches_clean(&root, &program, &paths, &mut cache);
         fs::write(
             base.join("leaf.fl"),
-            "export type Leaf = { shadow: boolean }",
+            "export struct Leaf { shadow: boolean }",
         )
         .unwrap();
         let (_, deps) = assert_warm_matches_clean(&root, &program, &paths, &mut cache);
@@ -2482,7 +2482,7 @@ mod tests {
         assert!(deps.contains(&base.join("leaf/index.fl")));
         fs::write(
             base.join("leaf.fl"),
-            "export type Leaf = { created: number }",
+            "export struct Leaf { created: number }",
         )
         .unwrap();
         assert_warm_matches_clean(&root, &program, &paths, &mut cache);
@@ -2493,10 +2493,10 @@ mod tests {
         let (_dir, base) = setup_files(&[
             (
                 "entry.fl",
-                "import { Leaf } from \"leaf\"\nexport type Entry = { ...Leaf }",
+                "import { Leaf } from \"leaf\"\nexport struct Entry { ...Leaf }",
             ),
-            ("one/leaf.fl", "export type Leaf = { one: number }"),
-            ("two/leaf.fl", "export type Leaf = { two: string }"),
+            ("one/leaf.fl", "export struct Leaf { one: number }"),
+            ("two/leaf.fl", "export struct Leaf { two: string }"),
         ]);
         let root = base.join("main.fl");
         let program = parse_program("import { Entry } from \"./entry\"");
@@ -2515,19 +2515,19 @@ mod tests {
     fn warm_resolution_tracks_nested_unsaved_modules_and_overlay_edits() {
         let (_dir, base) = setup_files(&[(
             "entry.fl",
-            "import { Leaf } from \"./unsaved/../nested/leaf\"\nexport type Entry = { ...Leaf }",
+            "import { Leaf } from \"./unsaved/../nested/leaf\"\nexport struct Entry { ...Leaf }",
         )]);
         let root = base.join("main.fl");
         let program = parse_program("import { Entry } from \"./entry\"");
         let paths = TsconfigPaths::default();
         let mut cache = ResolveCache::default();
         for text in [
-            "import { Deep } from \"./deeper/value\"\nexport type Leaf = { ...Deep }",
-            "import { Deep } from \"./deeper/value\"\nexport type Leaf = { extra: string, ...Deep }",
+            "import { Deep } from \"./deeper/value\"\nexport struct Leaf { ...Deep }",
+            "import { Deep } from \"./deeper/value\"\nexport struct Leaf { extra: string, ...Deep }",
         ] {
             for deep in [
-                "export type Deep = { first: number }",
-                "export type Deep = { second: string }",
+                "export struct Deep { first: number }",
+                "export struct Deep { second: string }",
             ] {
                 let overlay = |path: &Path| {
                     if path == base.join("nested/leaf.fl") {
@@ -2736,7 +2736,7 @@ mod tests {
                 r#"{"compilerOptions":{"paths":{"@/*":["../lib/*"]}}}"#,
             ),
             ("app/tsconfig.json", r#"{"extends":"../config/base"}"#),
-            ("lib/value.fl", "export type Model = { x: number }"),
+            ("lib/value.fl", "export struct Model { x: number }"),
         ]);
         let paths = TsconfigPaths::from_project_dir(&base.join("app"));
         let ImportSource::Floe(path) = classify_import(&base.join("app"), "@/value", &paths) else {
@@ -2759,10 +2759,10 @@ mod tests {
                 r#"{"compilerOptions":{"baseUrl":"../lib"}}"#,
             ),
             ("app/tsconfig.json", r#"{"extends":"../config/base.json"}"#),
-            ("lib/value.fl", "export type Model = { x: number }"),
+            ("lib/value.fl", "export struct Model { x: number }"),
             (
                 "lib/entry.fl",
-                "import { Model } from \"value\"\nexport type Entry = { ...Model }",
+                "import { Model } from \"value\"\nexport struct Entry { ...Model }",
             ),
         ]);
         let paths = TsconfigPaths::from_project_dir(&base.join("app"));
@@ -2918,7 +2918,7 @@ mod tests {
     fn exported_type_extracted() {
         let (_dir, base) = setup_files(&[
             ("main.fl", ""),
-            ("types.fl", "export type User = { name: string }"),
+            ("types.fl", "export struct User { name: string }"),
         ]);
         let main_path = base.join("main.fl");
         let program = parse_program("import { User } from \"./types\"");
@@ -2983,7 +2983,7 @@ export fn local() { helper() }"#,
             ("main.fl", ""),
             (
                 "internal.fl",
-                "type Secret = { key: string }\nfn helper() { 1 }\nconst private = 42",
+                "struct Secret { key: string }\nfn helper() { 1 }\nconst private = 42",
             ),
         ]);
         let main_path = base.join("main.fl");
@@ -3003,7 +3003,7 @@ export fn local() { helper() }"#,
             ("main.fl", ""),
             (
                 "lib.fl",
-                "export type A = { x: number }\nexport fn b() { 1 }",
+                "export struct A { x: number }\nexport fn b() { 1 }",
             ),
         ]);
         let main_path = base.join("main.fl");
@@ -3024,7 +3024,7 @@ export fn local() { helper() }"#,
             ("main.fl", ""),
             (
                 "ext.fl",
-                "for User { export fn greet(self): string { self.name } }",
+                "impl User { export fn greet(self): string { self.name } }",
             ),
         ]);
         let main_path = base.join("main.fl");
@@ -3038,13 +3038,13 @@ export fn local() { helper() }"#,
 
     #[test]
     fn block_level_export_for_exports_all_methods() {
-        // `export for X { ... }` should export every method in the block,
+        // `export impl X { ... }` should export every method in the block,
         // matching per-method `export fn` behavior.
         let (_dir, base) = setup_files(&[
             ("main.fl", ""),
             (
                 "ext.fl",
-                "export for User {\n    fn greet(self): string { self.name }\n    fn shout(self): string { self.name }\n}",
+                "export impl User {\n    fn greet(self): string { self.name }\n    fn shout(self): string { self.name }\n}",
             ),
         ]);
         let main_path = base.join("main.fl");
@@ -3119,7 +3119,7 @@ export fn local() { helper() }"#,
             ("main.fl", ""),
             (
                 "types.fl",
-                "type WithRating = { rating: number }\nexport type Product = { ...WithRating, title: string }",
+                "struct WithRating { rating: number }\nexport struct Product { ...WithRating, title: string }",
             ),
         ]);
         let main_path = base.join("main.fl");
@@ -3167,7 +3167,7 @@ export fn local() { helper() }"#,
             ("main.fl", ""),
             (
                 "types.fl",
-                "type A = { x: number }\ntype B = { ...A, y: string }\nexport type C = { ...B, z: boolean }",
+                "struct A { x: number }\nstruct B { ...A, y: string }\nexport struct C { ...B, z: boolean }",
             ),
         ]);
         let main_path = base.join("main.fl");
@@ -3247,8 +3247,8 @@ export fn local() { helper() }"#,
         // and resolve_ts_path should find .ts — but the resolver
         // only calls resolve_ts_path when .fl resolution fails.
         let (_dir, base) = setup_files(&[
-            ("types.fl", "export type X = { y: number }"),
-            ("types.ts", "export type X = { y: number }"),
+            ("types.fl", "export struct X { y: number }"),
+            ("types.ts", "export struct X { y: number }"),
         ]);
         let fl_result = resolve_path(&base, "./types");
         let ts_result = resolve_ts_path(&base, "./types");

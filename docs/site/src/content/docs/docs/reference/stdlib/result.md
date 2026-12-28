@@ -118,7 +118,7 @@ Use `mapErr` before `?` instead of repeating an `Ok`/`Err` match at
 every call. A positional variant constructor is already an adapter:
 
 ```floe
-export type SaveError = Invalid(string) | Storage(Error)
+export enum SaveError { Invalid(string), Storage(Error), }
 
 export fn saveName(input: Result<string, string>, store: (string) -> Result<number, Error>): Result<number, SaveError> {
   const name = input |> Result.mapErr(Invalid)?

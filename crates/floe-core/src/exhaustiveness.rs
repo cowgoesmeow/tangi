@@ -680,8 +680,8 @@ mod tests {
     fn nested_named_variant_exhaustiveness_uses_declared_field_order() {
         for guard in ["", " when false"] {
             let diagnostics = check(&format!(
-                "type State = Enabled {{ count: number, on: boolean }} | Empty\n\
-                 type Row = {{ state: State }}\n\
+                "enum State {{ Enabled {{ count: number, on: boolean }}, Empty }}\n\
+                 struct Row {{ state: State }}\n\
                  fn f(x: Row) {{ match x {{ \
                  {{ state: Enabled {{ on: true, count: n }} }} -> 1, \
                  {{ state: Enabled {{ count: n, on: false }} }}{guard} -> 0, \
@@ -702,7 +702,7 @@ mod tests {
             "{ data: (true, _, _, _, _, _, _, _, _) } -> 1",
         ] {
             let diagnostics = check(&format!(
-                "type Row = {{ data: (boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean) }}\n\
+                "struct Row {{ data: (boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean) }}\n\
                  fn f(x: Row) {{ match x {{ {arms} }} }}"
             ));
             if arms.contains("false") {
@@ -712,8 +712,8 @@ mod tests {
             }
         }
         let diagnostics = check(
-            "type Inner = { yes: boolean, ignored: (boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean) }\n\
-             type Row = { data: (Inner, boolean) }\n\
+            "struct Inner { yes: boolean, ignored: (boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean) }\n\
+             struct Row { data: (Inner, boolean) }\n\
              fn f(x: Option<Row>) { match x { \
              Some({ data: ({ yes: true }, _) }) -> 1, \
              Some({ data: ({ yes: false }, _) }) -> 0, None -> 2 } }",
@@ -723,17 +723,17 @@ mod tests {
 
     #[test]
     fn standalone_record_exhaustiveness_checks_literals_and_guards() {
-        let invalid = check("type Row = { active: boolean }\nfn f(x: Row) { match x { { active: true } -> 1, None -> 0 } }");
+        let invalid = check("struct Row { active: boolean }\nfn f(x: Row) { match x { { active: true } -> 1, None -> 0 } }");
         assert!(has_error(&invalid, ErrorCode::TypeMismatch), "{invalid:?}");
         for tail in ["", ", { active: false } when false -> 0"] {
             let diagnostics = check(&format!(
-                "type Row = {{ active: boolean }}\nfn f(x: Row) {{ match x {{ {{ active: true }} -> 1{tail} }} }}"
+                "struct Row {{ active: boolean }}\nfn f(x: Row) {{ match x {{ {{ active: true }} -> 1{tail} }} }}"
             ));
             assert!(has_error(&diagnostics, ErrorCode::NonExhaustiveMatch), "{diagnostics:?}");
         }
         for arms in ["{ active: true } -> 1, { active: false } -> 0", "{ active } -> 1"] {
             let diagnostics = check(&format!(
-                "type Row = {{ active: boolean, ignored: number }}\nfn f(x: Row) {{ match x {{ {arms} }} }}"
+                "struct Row {{ active: boolean, ignored: number }}\nfn f(x: Row) {{ match x {{ {arms} }} }}"
             ));
             assert!(!has_error_containing(&diagnostics, ""), "{diagnostics:?}");
         }
@@ -755,7 +755,7 @@ mod tests {
     fn constructor_exhaustiveness_skips_unrestricted_nested_products() {
         for tail in ["_", "(_, _, _, _, _, _, _, _)"] {
             let diagnostics = check(&format!(
-                "type Flag = Flag(boolean, (boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean))\n\
+                "enum Flag {{ Flag(boolean, (boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean)) }}\n\
                  fn f(x: Flag) {{ match x {{ Flag(true, {tail}) -> 1, Flag(false, {tail}) -> 0 }} }}"
             ));
             assert!(!has_error_containing(&diagnostics, ""), "{diagnostics:?}");
@@ -770,7 +770,7 @@ mod tests {
         ] {
             for guard in ["", " when false"] {
                 let source = format!(
-                    "type Row = {{ n: number, data: (boolean, number) }}\n\
+                    "struct Row {{ n: number, data: (boolean, number) }}\n\
                      fn f(x: Option<{ty}>) {{ match x {{ Some({yes}) -> 1, Some({no}){guard} -> 2, None -> 0 }} }}"
                 );
                 let diagnostics = check(&source);
@@ -786,7 +786,7 @@ mod tests {
     #[test]
     fn unconstrained_large_tuple_positions_are_not_enumerated() {
         let diagnostics = check(
-            "type Flag = Flag(boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean)\n\
+            "enum Flag { Flag(boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean) }\n\
              fn f(x: (boolean, Flag, Flag, Flag, Flag, Flag)) { match x { \
              (true, _, _, _, _, _) -> 1, (false, _, _, _, _, _) -> 0 } }",
         );
@@ -796,7 +796,7 @@ mod tests {
     #[test]
     fn coverage_budget_bounds_constrained_outer_product() {
         let diagnostics = check(
-            "type Flag = Flag(boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean)\n\
+            "enum Flag { Flag(boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean) }\n\
              fn f(x: (Flag, Flag, Flag, Flag, Flag)) { match x { \
              (Flag(true, _, _, _, _, _, _, _), _, _, _, _) -> 1, \
              (_, Flag(true, _, _, _, _, _, _, _), _, _, _) -> 2, \
@@ -810,11 +810,11 @@ mod tests {
     #[test]
     fn unknown_payload_accepts_irrefutable_destructuring() {
         for source in [
-            "type Id = Id(number)\ntype Status = Confirmed { id: Id } | Pending\nfn f(x: Status) { match x { Confirmed { id: Id(n) } -> n, Pending -> 0 } }",
-            "type Flag = | Enabled { on: boolean, n: number } | Empty\nfn f(x: Flag) { match x { Empty -> 0, Enabled { n, on: true } -> n, Enabled { on: false, n } -> 0 } }",
+            "enum Id { Id(number) }\nenum Status { Confirmed { id: Id }, Pending }\nfn f(x: Status) { match x { Confirmed { id: Id(n) } -> n, Pending -> 0 } }",
+            "enum Flag { Enabled { on: boolean, n: number }, Empty }\nfn f(x: Flag) { match x { Empty -> 0, Enabled { n, on: true } -> n, Enabled { on: false, n } -> 0 } }",
             "fn f(x: Option<Array<number>>) { match x { Some([..xs]) -> 1, None -> 0 } }",
             "fn f(x: Option<(number, number)>) { match x { Some((a, b)) -> a, None -> 0 } }",
-            "type Pair = { a: number, b: (number, number) }\nfn f(x: Option<Pair>) { match x { Some({ a, b: (b, c) }) -> a, None -> 0 } }",
+            "struct Pair { a: number, b: (number, number) }\nfn f(x: Option<Pair>) { match x { Some({ a, b: (b, c) }) -> a, None -> 0 } }",
         ] {
             let diagnostics = check(source);
             assert!(!has_error_containing(&diagnostics, ""), "{diagnostics:?}");
@@ -824,7 +824,7 @@ mod tests {
         );
         assert!(has_error(&diagnostics, ErrorCode::NonExhaustiveMatch));
         let diagnostics = check(
-            "type Flag = | Enabled { on: boolean, n: number } | Empty\nfn f(x: Flag) { match x { Empty -> 0, Enabled { n, on: true } -> n } }",
+            "enum Flag { Enabled { on: boolean, n: number }, Empty }\nfn f(x: Flag) { match x { Empty -> 0, Enabled { n, on: true } -> n } }",
         );
         assert!(has_error(&diagnostics, ErrorCode::NonExhaustiveMatch));
         for pattern in ["[]", "[head, ..tail]"] {
@@ -869,7 +869,7 @@ mod tests {
         assert!(!values.is_empty());
         assert!(budget.0.get() < 1024);
         let diagnostics = check(
-            "type Chain = Next(Chain) | End\n\
+            "enum Chain { Next(Chain), End }\n\
              fn f(x: Chain) { match x { Next(_) -> 1, End -> 0 } }",
         );
         assert!(!has_error_containing(&diagnostics, ""), "{diagnostics:?}");
@@ -884,7 +884,7 @@ mod tests {
             "Leaf -> 0, Branch(_, _) -> 1",
         ] {
             let source = format!(
-                "type Tree = Branch(Tree, Tree) | Leaf\n\
+                "enum Tree {{ Branch(Tree, Tree), Leaf }}\n\
                  fn f(x: Tree) {{ match x {{ {arms} }} }}"
             );
             let diagnostics = check(&source);
@@ -896,7 +896,7 @@ mod tests {
             "Branch(_, _) -> 1",
         ] {
             let source = format!(
-                "type Tree = Branch(Tree, Tree) | Leaf\n\
+                "enum Tree {{ Branch(Tree, Tree), Leaf }}\n\
                  fn f(x: Tree) {{ match x {{ {arms} }} }}"
             );
             assert!(has_error(&check(&source), ErrorCode::NonExhaustiveMatch));
@@ -936,8 +936,8 @@ mod tests {
     fn nested_boolean_payload_coverage() {
         for source in [
             "fn f(x: Option<boolean>) { match x { Some(true) -> 1, Some(false) -> 2, None -> 0 } }",
-            "type Inner = On(boolean) | Off\nfn f(x: Option<Inner>) { match x { Some(On(true)) -> 1, Some(On(false)) -> 2, Some(Off) -> 3, None -> 0 } }",
-            "type Flag = On(boolean) | Off\nfn f(x: (Flag, boolean)) { match x { (On(true), _) -> 1, (On(false), _) -> 2, (Off, _) -> 0 } }",
+            "enum Inner { On(boolean), Off }\nfn f(x: Option<Inner>) { match x { Some(On(true)) -> 1, Some(On(false)) -> 2, Some(Off) -> 3, None -> 0 } }",
+            "enum Flag { On(boolean), Off }\nfn f(x: (Flag, boolean)) { match x { (On(true), _) -> 1, (On(false), _) -> 2, (Off, _) -> 0 } }",
         ] {
             let diagnostics = check(source);
             assert!(!has_error_containing(&diagnostics, ""), "{diagnostics:?}");
@@ -949,8 +949,8 @@ mod tests {
         for source in [
             "fn f(x: Option<boolean>) { match x { Some(true) -> 1, None -> 0 } }",
             "fn f(x: Option<boolean>) { match x { Some(true) -> 1, Some(false) when false -> 2, None -> 0 } }",
-            "type Inner = On(boolean) | Off\nfn f(x: Option<Inner>) { match x { Some(On(true)) -> 1, Some(Off) -> 3, None -> 0 } }",
-            "type Flag = On(boolean) | Off\nfn f(x: (Flag, boolean)) { match x { (On(true), _) -> 1, (Off, _) -> 0 } }",
+            "enum Inner { On(boolean), Off }\nfn f(x: Option<Inner>) { match x { Some(On(true)) -> 1, Some(Off) -> 3, None -> 0 } }",
+            "enum Flag { On(boolean), Off }\nfn f(x: (Flag, boolean)) { match x { (On(true), _) -> 1, (Off, _) -> 0 } }",
         ] {
             assert!(has_error(&check(source), ErrorCode::NonExhaustiveMatch));
         }
@@ -1001,7 +1001,7 @@ const y = match x {
     fn union_all_variants_exhaustive() {
         let diags = check(
             r#"
-type Color = | Red | Green | Blue
+enum Color { Red, Green, Blue }
 fn _f(c: Color): string {
     match c {
         Red -> "r",
@@ -1080,7 +1080,7 @@ const y = match x {
     fn union_missing_variant() {
         let diags = check(
             r#"
-type Color = | Red | Green | Blue
+enum Color { Red, Green, Blue }
 fn _f(c: Color): string {
     match c {
         Red -> "r",

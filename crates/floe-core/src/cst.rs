@@ -283,10 +283,6 @@ impl<'src> CstParser<'src> {
         false
     }
 
-    fn at_pipe_in_union(&self) -> bool {
-        self.at(&TokenKind::VerticalBar)
-    }
-
     /// Check if we're at a string literal union: `"A" | "B" | ...`
     /// Both sides of the first bar must be strings; `"A" | null` is nullable.
     fn at_string_literal_union(&self) -> bool {
@@ -846,7 +842,7 @@ mod tests {
 
     #[test]
     fn named_functions_mutability_and_function_values() {
-        let source = "export async fn identity<T>(x: T): T {\nlet result = x\nresult = x\nconst callback: (T) -> T = (value) => value\ncallback(result)\n}\ntrait Mapper { fn map<T>(self, x: T): T }\nfor Item { fn map<T>(self, x: T): T { x } }\nimpl Mapper for Item { fn map<T>(self, x: T): T { x } }";
+        let source = "export async fn identity<T>(x: T): T {\nlet result = x\nresult = x\nconst callback: (T) -> T = (value) => value\ncallback(result)\n}\ntrait Mapper { fn map<T>(self, x: T): T }\nimpl Item { fn map<T>(self, x: T): T { x } }\nimpl Mapper for Item { fn map<T>(self, x: T): T { x } }";
         let parse = assert_no_errors(source);
         assert_eq!(parse.syntax().text().to_string(), source);
         let assignment = parse.syntax().descendants()
@@ -1021,14 +1017,14 @@ mod tests {
 
     #[test]
     fn export_type() {
-        assert_no_errors("export type Color = | Red | Green | Blue");
+        assert_no_errors("export enum Color { Red, Green, Blue }");
     }
 
     // ── Type declarations ─────────────────────────────────────────
 
     #[test]
     fn null_tokens_are_lossless_in_values_patterns_and_nullable_types() {
-        let source = "typealias Maybe = Array<string | null> | null\nmatch value { null -> null, _ -> null }";
+        let source = "type Maybe = Array<string | null> | null\nmatch value { null -> null, _ -> null }";
         let parse = assert_no_errors(source);
         let root = parse.syntax();
         assert_eq!(root.text().to_string(), source);
@@ -1040,12 +1036,12 @@ mod tests {
 
     #[test]
     fn type_record() {
-        assert_no_errors("type User = { name: string, age: number }");
+        assert_no_errors("struct User { name: string, age: number }");
     }
 
     #[test]
     fn type_union() {
-        assert_no_errors("type Color = | Red | Green | Blue");
+        assert_no_errors("enum Color { Red, Green, Blue }");
     }
 
     #[test]
@@ -1071,22 +1067,22 @@ mod tests {
 
     #[test]
     fn type_alias() {
-        assert_no_errors("typealias Name = string");
+        assert_no_errors("type Name = string");
     }
 
     #[test]
     fn type_opaque() {
-        assert_no_errors("opaque type Id = Id(string)");
+        assert_no_errors("opaque enum Id { Id(string) }");
     }
 
     #[test]
     fn type_generic() {
-        assert_no_errors("type Box<T> = { value: T }");
+        assert_no_errors("struct Box<T> { value: T }");
     }
 
     #[test]
     fn type_exported() {
-        assert_no_errors("export type Point = { x: number, y: number }");
+        assert_no_errors("export struct Point { x: number, y: number }");
     }
 
     // ── Expressions ───────────────────────────────────────────────
@@ -1266,7 +1262,7 @@ mod tests {
 
     #[test]
     fn for_block_basic() {
-        assert_no_errors("for User { fn greet(self): string { self.name } }");
+        assert_no_errors("impl User { fn greet(self): string { self.name } }");
     }
 
     #[test]
@@ -1375,7 +1371,7 @@ mod tests {
 
     #[test]
     fn lossless_for_block() {
-        assert_lossless("for User { fn greet(self) -> string { self.name } }");
+        assert_lossless("impl User { fn greet(self) -> string { self.name } }");
     }
 
     // ── Reserved words as names ───────────────────────────────────
@@ -1436,19 +1432,19 @@ mod tests {
 
     #[test]
     fn record_type_field_named_for() {
-        assert_no_errors("type Form = { for: string }");
+        assert_no_errors("struct Form { for: string }");
     }
 
     #[test]
     fn record_type_fields_named_after_javascript_keywords() {
         assert_no_errors(
-            "type Payload = { for: string, class: string, function: string, if: string }",
+            "struct Payload { for: string, class: string, function: string, if: string }",
         );
     }
 
     #[test]
     fn record_type_field_named_for_is_lossless() {
-        assert_lossless("type Form = { for: string }");
+        assert_lossless("struct Form { for: string }");
     }
 
     #[test]
@@ -1544,7 +1540,7 @@ mod tests {
 
     #[test]
     fn record_type_field_named_after_a_floe_keyword() {
-        assert_no_errors("type T = { match: string, self: string, let: string }");
+        assert_no_errors("struct T { match: string, self: string, let: string }");
     }
 
     #[test]
@@ -1564,18 +1560,18 @@ mod tests {
 
     #[test]
     fn named_variant_field_named_for() {
-        assert_no_errors("type T = A { for: string } | B");
+        assert_no_errors("enum T { A { for: string }, B }");
     }
 
     #[test]
     fn function_type_param_labelled_for() {
-        assert_no_errors("typealias L = (for: string) -> string");
+        assert_no_errors("type L = (for: string) -> string");
     }
 
     #[test]
     fn for_block_parameter_named_for_is_rejected() {
         assert_one_reserved_word_error(
-            "for User {\n    fn label(self, for: string): string { self.id }\n}",
+            "impl User {\n    fn label(self, for: string): string { self.id }\n}",
             "for",
         );
     }
@@ -1625,7 +1621,7 @@ mod tests {
 
     #[test]
     fn lone_self_in_braces_is_a_block() {
-        assert_no_errors("for User {\n    fn me(self): User { self }\n}");
+        assert_no_errors("impl User {\n    fn me(self): User { self }\n}");
     }
 
     #[test]
@@ -1637,7 +1633,7 @@ mod tests {
 
     #[test]
     fn for_block_at_item_start_still_parses() {
-        assert_no_errors("for User {\n    fn name(self): string { self.id }\n}");
+        assert_no_errors("impl User {\n    fn name(self): string { self.id }\n}");
     }
 
     #[test]

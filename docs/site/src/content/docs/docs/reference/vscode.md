@@ -70,7 +70,7 @@ requires explicit approval.
 ### Syntax Highlighting
 
 Full TextMate grammar for `.fl` files:
-- Keywords (`fn`, `const`, `let`, `match`, `type`, `typealias`, `for`, `trait`, `impl`, etc.)
+- Keywords (`fn`, `const`, `let`, `match`, `type`, `type`, `for`, `trait`, `impl`, etc.)
 - Operators (`|>`, `->`, `?`)
 - JSX elements and attributes
 - Template literals with interpolation

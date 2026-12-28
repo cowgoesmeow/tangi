@@ -54,7 +54,7 @@ export async function readNext<T>(feed: Feed<T>): Promise<T> {
 TS
 cat > examples/store/src/chat.fl <<'FLOE'
 import { Feed, readNext } from "./sdk"
-type Delta = { text: string }
+struct Delta { text: string }
 fn message(error: Error): string { error.message }
 fn text(delta: Delta): string { delta.text }
 export async fn advance(feed: Feed<Delta>): Result<string, string> {

@@ -31,7 +31,7 @@ pub fn for_block_fn_name<T>(type_expr: &TypeExpr<T>, fn_name: &str) -> String {
     format!("{type_prefix}__{fn_name}")
 }
 
-/// Base type name of a for-block (`for User: Display { ... }` -> `Some("User")`).
+/// Base type name of a for-block (`impl Display for User { ... }` -> `Some("User")`).
 /// Returns `None` for structural type expressions that can't be targeted
 /// by a nominal `T__make` factory (e.g. arrays, tuples).
 pub(crate) fn for_block_base_type_name<T>(type_expr: &TypeExpr<T>) -> Option<&str> {

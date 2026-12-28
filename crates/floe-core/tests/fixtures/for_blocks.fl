@@ -1,10 +1,10 @@
-type User = {
+struct User {
   name: string,
   age: number,
   active: boolean
 }
 
-for User {
+impl User {
   fn display(self): string {
     `${self.name} (${self.age})`
   }
@@ -18,7 +18,7 @@ for User {
   }
 }
 
-for Array<User> {
+impl Array<User> {
   fn adults(self): Array<User> {
     self |> filter(.age >= 18)
   }

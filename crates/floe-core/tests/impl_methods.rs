@@ -1,0 +1,258 @@
+#![cfg(feature = "native")]
+
+use floe_core::build::PackageCompiler;
+use std::{fs, process::Command};
+
+fn run_driver(root: &std::path::Path, driver: &str) {
+    fs::write(root.join("driver.ts"), driver).unwrap();
+    let output = Command::new("bun")
+        .arg(root.join("driver.ts"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+}
+
+#[test]
+fn direct_struct_calls_preserve_receiver_evaluation_and_select_the_right_overload() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"
+struct Counter { value: number }
+impl Counter {
+    fn plus(self, amount: number): number { self.value + amount }
+}
+fn make(tick: () -> number): Counter {
+    tick()
+    Counter { value: 40 }
+}
+export fn run(tick: () -> number): number { make(tick).plus(2) }
+struct Offset { value: number }
+impl Offset { fn plus(self, amount: number): number { self.value - amount } }
+export fn other(): number { Offset { value: 44 }.plus(2) }
+export fn named(): number { Counter { value: 40 }.plus(amount: 2) }
+export fn partial(): number {
+    const add = Counter { value: 40 }.plus(_)
+    add(2)
+}
+"#;
+    let output = PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&dir.path().join("main.fl"), source.into());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    assert!(output.code.contains("Counter__plus("), "{}", output.code);
+    assert!(!output.code.contains(".plus("), "{}", output.code);
+    fs::write(dir.path().join("main.ts"), output.code).unwrap();
+    run_driver(
+        dir.path(),
+        r#"
+import { run, other, named, partial } from './main.ts';
+let calls = 0;
+if (run(() => { return ++calls; }) !== 42 || calls !== 1) throw Error('receiver evaluation');
+if (other() !== 42) throw Error('receiver overload');
+if (named() !== 42 || partial() !== 42) throw Error('argument placement');
+"#,
+    );
+}
+
+#[test]
+fn imported_struct_receiver_uses_its_exported_impl_function() {
+    let dir = tempfile::tempdir().unwrap();
+    let dependency = r#"
+export struct Counter { value: number }
+export impl Counter { fn plus(self, amount: number): number { self.value + amount } }
+"#;
+    let source = r#"
+import { Counter } from "./counter"
+export fn run(counter: Counter): number { counter.plus(2) }
+export fn constructed(): number { Counter { value: 40 }.plus(2) }
+"#;
+    fs::write(dir.path().join("counter.fl"), dependency).unwrap();
+    fs::write(dir.path().join("main.fl"), source).unwrap();
+    let compiler = PackageCompiler::new(dir.path().to_owned()).in_revision();
+    let producer = compiler.compile_file(&dir.path().join("counter.fl"), dependency.into());
+    assert!(!producer.has_errors(), "{:?}", producer.diagnostics);
+    fs::write(dir.path().join("counter.ts"), producer.code).unwrap();
+    let consumer = compiler.compile_file(&dir.path().join("main.fl"), source.into());
+    assert!(!consumer.has_errors(), "{:?}", consumer.diagnostics);
+    assert!(
+        !consumer.code.contains("counter.plus("),
+        "{}",
+        consumer.code
+    );
+    fs::write(dir.path().join("main.ts"), consumer.code).unwrap();
+    run_driver(
+        dir.path(),
+        "import { run, constructed } from './main.ts';\nif (run({ value: 40 }) !== 42 || constructed() !== 42) throw Error('imported impl');",
+    );
+}
+
+#[test]
+fn direct_struct_calls_validate_argument_types_counts_and_labels() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, expression) in [
+        ("wrong_type", "counter.plus(\"wrong\")"),
+        ("missing", "counter.plus()"),
+        ("extra", "counter.plus(1, 2)"),
+        ("unknown_label", "counter.plus(other: 2)"),
+    ] {
+        let source = format!(
+            "struct Counter {{ value: number }}\nimpl Counter {{ fn plus(self, amount: number): number {{ self.value + amount }} }}\nexport fn bad(counter: Counter): number {{ {expression} }}"
+        );
+        let output = PackageCompiler::new(dir.path().to_owned())
+            .in_revision()
+            .compile_file(&dir.path().join(format!("{name}.fl")), source.into());
+        assert!(output.has_errors(), "{name} unexpectedly accepted");
+        assert!(
+            !output
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains("with dot syntax")),
+            "{name} rejected method syntax rather than arguments: {:?}",
+            output.diagnostics,
+        );
+    }
+}
+
+#[test]
+fn callable_fields_and_native_map_methods_keep_their_own_receiver_semantics() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"
+struct Counter { plus: (number) -> number }
+impl Counter { fn plus(self, amount: number): number { amount + 100 } }
+export fn field(counter: Counter): number { counter.plus(2) }
+export fn native(map: Map<string, number>): Option<number> { map.get("answer") }
+"#;
+    let output = PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&dir.path().join("main.fl"), source.into());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    fs::write(dir.path().join("main.ts"), output.code).unwrap();
+    run_driver(
+        dir.path(),
+        "import { field, native } from './main.ts';\nif (field({ plus: n => n + 40 }) !== 42 || native(new Map([['answer', 42]])) !== 42) throw Error('native receiver');",
+    );
+}
+
+#[test]
+fn struct_method_values_are_not_implicitly_bound() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"
+struct Counter { value: number }
+impl Counter { fn plus(self, amount: number): number { self.value + amount } }
+export fn bad(counter: Counter) { counter.plus }
+"#;
+    let output = PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&dir.path().join("main.fl"), source.into());
+    assert!(output.has_errors(), "method value unexpectedly accepted");
+}
+
+#[test]
+fn associated_functions_and_trait_methods_do_not_gain_implicit_receivers() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source) in [
+        (
+            "associated",
+            r#"
+struct Counter { value: number }
+impl Counter { fn inspect(counter: Counter): number { counter.value } }
+export fn bad(counter: Counter): number { counter.inspect() }
+"#,
+        ),
+        (
+            "trait",
+            r#"
+struct Counter { value: number }
+trait Inspect { fn inspect(self): number }
+impl Inspect for Counter { fn inspect(self): number { self.value } }
+export fn bad(counter: Counter): number { counter.inspect() }
+"#,
+        ),
+    ] {
+        let output = PackageCompiler::new(dir.path().to_owned())
+            .in_revision()
+            .compile_file(&dir.path().join(format!("{name}.fl")), source.into());
+        assert!(
+            output.has_errors(),
+            "{name} unexpectedly gained a dot receiver"
+        );
+    }
+}
+
+#[test]
+fn generic_methods_and_associated_functions_are_scoped_and_callable_from_typescript() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"
+export struct Box<T> { value: T }
+export impl Box<T> {
+    fn new(value: T): Box<T> { Box { value } }
+    fn get(self): T { self.value }
+    fn map<U>(self, f: (T) -> U): Box<U> { Box { value: f(self.value) } }
+}
+struct Other { value: number }
+impl Other { fn get(self): number { self.value + 1 } }
+fn get(n: number): number { n + 2 }
+export fn run(): number {
+    const box = Box.new(21)
+    const doubled = box.map((n) => n * 2)
+    const answer = doubled.get()
+    const _text: string = box.map<string>((n) => n.toString()).get()
+    const piped: number = doubled |> Box.get
+    const other = Other { value: 41 }
+    const _numbers = [1, 2] |> map((n) => n + 1)
+    answer + Box.get(doubled) + piped + get(40) + other.get()
+}
+"#;
+    let output = PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&dir.path().join("main.fl"), source.into());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    fs::write(dir.path().join("main.ts"), &output.code).unwrap();
+    run_driver(
+        dir.path(),
+        r#"
+import { Box, run } from './main.ts';
+const result = Box.get(Box.map(Box.new(21), n => n * 2));
+if (run() !== 210 || result !== 42) throw Error('method dispatch');
+"#,
+    );
+}
+
+#[test]
+fn struct_methods_reject_unqualified_calls_and_incompatible_nominal_receivers() {
+    for expression in [
+        "display(user)",
+        "User.display(company)",
+        r#"User.display({ name: "Ada" })"#,
+        "company.display()",
+        "Box.new(42).get()",
+        "User.new(42)",
+        r#"user.new("Ada")"#,
+    ] {
+        let source = format!(
+            r#"
+struct User {{ name: string }}
+struct Company {{ name: string }}
+impl User {{
+    fn display(self): string {{ self.name }}
+    fn new(name: string): User {{ User {{ name }} }}
+}}
+struct Box<T> {{ value: T }}
+impl Box<T> {{
+    fn new(value: T): Box<T> {{ Box {{ value }} }}
+    fn get(self): T {{ self.value }}
+}}
+export fn bad(user: User, company: Company): string {{ {expression} }}
+"#
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let output = PackageCompiler::new(dir.path().to_owned())
+            .in_revision()
+            .compile_file(&dir.path().join("main.fl"), source.into());
+        assert!(output.has_errors(), "accepted {expression}");
+    }
+}

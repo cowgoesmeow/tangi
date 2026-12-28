@@ -13,7 +13,7 @@ export fn errorMessage(value: unknown): string {
 // `impl Display for ApiError` lives in ./types (orphan rule — Display
 // and ApiError both declared there). This module adds inherent helpers.
 
-export for ApiError {
+export impl ApiError {
     fn isRetryable(self): boolean {
         self |> match {
             Network(_) -> true,

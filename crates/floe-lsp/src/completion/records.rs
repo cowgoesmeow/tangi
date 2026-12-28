@@ -45,7 +45,11 @@ pub(crate) fn completions<'a>(
         || name_index.checked_sub(1).is_some_and(|i| {
             matches!(
                 tokens[i].kind,
-                TokenKind::Match | TokenKind::For | TokenKind::Impl
+                TokenKind::Match
+                    | TokenKind::For
+                    | TokenKind::Impl
+                    | TokenKind::Struct
+                    | TokenKind::Enum
             )
         })
     {

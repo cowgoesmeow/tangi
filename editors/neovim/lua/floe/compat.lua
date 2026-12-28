@@ -1,10 +1,13 @@
-local M = { version = "0.35.0-privfloe.1", compatibility = "floe-0.29" }
+local M = { version = "0.35.0-privfloe.1", compatibility = "floe-0.36" }
 
 -- Exercise the loaded language, not a sidecar beside a possibly shadowed parser.
 M.samples = {
   { "use", "use resource <- open()" },
   { "collect", "const xs = collect { 1 }" },
-  { "typealias", "typealias Count = number" },
+  { "type", "type Count = number" },
+  { "struct", "struct Point { x: number }" },
+  { "enum", "enum Id { Id(string), }" },
+  { "impl", "impl string { fn identity(self): string { self } }" },
   { "opaque", "opaque type Id = string" },
   { "assert", "test \"health\" { assert true }" },
   { "fn", "fn identity<T>(value: T): T { value }" },

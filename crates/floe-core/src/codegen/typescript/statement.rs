@@ -852,6 +852,14 @@ impl<'a> TypeScriptGenerator<'a> {
         }
         docs.push(pretty::str("function "));
         docs.push(pretty::str(for_block_fn_name(for_type, &func.name)));
+        let owner_params = for_type.base_name().and_then(|owner| {
+            matches!(self.ctx.type_defs.get(&owner), Some(TypeDef::Record(_))).then(|| self.ctx.decl_params.get(&owner)).flatten()
+        });
+        let params = func.type_params.iter().map(|p| p.name.as_str())
+            .chain(owner_params.into_iter().flatten().map(String::as_str)).collect::<Vec<_>>();
+        if !params.is_empty() {
+            docs.push(pretty::str(format!("<{}>", params.join(", "))));
+        }
         docs.push(pretty::str("("));
 
         let mut param_docs = Vec::new();
@@ -1013,6 +1021,19 @@ impl<'a> TypeScriptGenerator<'a> {
 
         docs.push(pretty::str(";"));
         let ctx = self.ctx;
+        if decl.exported && matches!(decl.def, TypeDef::Record(_))
+            && let Some(methods) = ctx.public_methods.get(&decl.name)
+        {
+            docs.push(pretty::str(format!("\nexport const {}: {{", decl.name)));
+            for (method, implementation) in methods {
+                docs.push(pretty::str(format!(" readonly {method}: typeof {implementation};")));
+            }
+            docs.push(pretty::str(" } = {"));
+            for (method, implementation) in methods {
+                docs.push(pretty::str(format!(" {method}: {implementation},")));
+            }
+            docs.push(pretty::str(" };"));
+        }
         if let Some(fields) = ctx.record_default_helpers.get(&decl.name) {
             docs.push(pretty::str(format!(
                 "\nexport const {} = {{",

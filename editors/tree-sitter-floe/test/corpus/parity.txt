@@ -1,9 +1,9 @@
-==================
+===
 Example imports, exports and generic references
-==================
+===
 import trusted { Suspense, use as reactUse } from "react"
 import from "./helpers"
-export type Row = { ...Base, type: string, match: number, }
+export struct Row { ...Base, type: string, match: number, }
 export fn build(): Array<Row> {
     router<Row>()
     data |> parse<Array<Row>>
@@ -24,7 +24,7 @@ export fn build(): Array<Row> {
     (string
       (string_content)))
   (export_declaration
-    (type_declaration
+    (struct_declaration
       (type_identifier)
       (record_type
         (record_type_spread
@@ -61,9 +61,9 @@ export fn build(): Array<Row> {
                   (array_type
                     (type_identifier)))))))))))
 
-==================
+===
 Tuple and array patterns with piped match
-==================
+===
 fn choose(pair: (string, number)): number {
     pair |> match {
         ("", 0) -> 0,
@@ -134,9 +134,9 @@ fn first(items: Array<number>) {
             (primary_expression
               (identifier))))))))
 
-==================
+===
 Test and collect blocks preserve comments and contextual properties
-==================
+===
 test "collect values" {
     // Bindings inside tests are regular statements.
     const result = collect {
@@ -207,9 +207,9 @@ test "collect values" {
         (primary_expression
           (identifier))))))
 
-==================
+===
 JSX after comparisons and tuple member access
-==================
+===
 fn View(): JSX.Element {
     const active = count > 0
     const pair = (active, 1)
@@ -290,10 +290,9 @@ fn View(): JSX.Element {
           (jsx_closing_element
             (identifier)))))))
 
-==================
+===
 Punned arguments in a formatted call
-==================
-
+===
 const result = fetchProducts(category:)
 
 ---

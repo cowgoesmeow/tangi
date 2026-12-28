@@ -432,7 +432,7 @@ fn guarded_match_evaluates_its_subject_once() {
         (
             "main.fl",
             r#"import trusted { record } from "./counter"
-type Choice = | Hit(number) | Miss(number)
+enum Choice { Hit(number), Miss(number), }
 fn subject(): Choice { Hit(record(4)) }
 export fn pick(): number {
     match subject() {
@@ -461,7 +461,7 @@ fn match_guards_keep_bindings_scoped_and_subject_effects_once() {
         (
             "main.fl",
             r#"import trusted { record } from "./counter"
-type Choice = | Hit(number) | Miss(number)
+enum Choice { Hit(number), Miss(number), }
 export fn scoped(): number {
     const n = 20
     match Hit(record(4)) {
@@ -528,12 +528,12 @@ fn same_named_variants_keep_their_payloads_across_modules() {
     let dir = fixture(&[
         (
             "left.fl",
-            "export type Left = | Item(number, number) | Missing\n\
+            "export enum Left { Item(number, number), Missing, }\n\
                      export fn left(): Left { Item(3, 5) }\n",
         ),
         (
             "right.fl",
-            "export type Right = | Item(string) | Other\n\
+            "export enum Right { Item(string), Other, }\n\
                       export fn right(): Right { Item(\"hi\") }\n",
         ),
         (
@@ -564,7 +564,7 @@ fn same_named_variants_keep_their_payloads_across_modules() {
 fn user_ok_constructor_keeps_its_union_layout() {
     let dir = fixture(&[(
         "main.fl",
-        "export type Left = | Ok(number, number) | Missing\n\
+        "export enum Left { Ok(number, number), Missing, }\n\
                                     export fn left(): Left { Ok(3, 5) }\n",
     )]);
     compile(dir.path(), "main.fl");
@@ -580,8 +580,8 @@ fn user_option_and_result_names_keep_unit_and_payload_layouts() {
     let dir = fixture(&[(
         "main.fl",
         r#"
-export type Choice = | Some(number) | None | Ok | Err(string)
-export typealias ChoiceAlias = Choice
+export enum Choice { Some(number), None, Ok, Err(string), }
+export type ChoiceAlias = Choice
 export fn some(): ChoiceAlias { Some(7) }
 export fn none(): Choice { None }
 export fn ok(): Choice { Ok }
@@ -736,7 +736,7 @@ fn array_take_rejects_a_string_count_at_the_argument() {
 fn recursive_alias_is_a_bounded_build_error() {
     let dir = fixture(&[(
         "main.fl",
-        "typealias Tree = Array<Tree>\n\
+        "type Tree = Array<Tree>\n\
                                     export fn identity(x: Tree): Tree { x }\n",
     )]);
     // Bound the child so a regression cannot hang the test runner.

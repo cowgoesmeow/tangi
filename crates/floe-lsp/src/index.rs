@@ -47,8 +47,9 @@ pub(super) struct Symbol {
     /// completion ranking to decide whether a function can sit on the
     /// right of `|>` given the piped expression's type.
     pub(super) first_param_type: Option<Arc<Type>>,
-    /// For properties: the parent type name (e.g., "User" for User.name)
+    /// Parent of a property or an inherent method callable with dot syntax.
     pub(super) owner_type: Option<String>,
+    pub(super) has_receiver: bool,
     /// For `ENUM_MEMBER` variants: shape of the declared field list. Drives
     /// match-arm completion to insert the right snippet — `Variant`, `Variant(..)`,
     /// or `Variant { .. }` — instead of always plain `Variant`.
@@ -78,7 +79,6 @@ pub(super) struct SymbolIndex {
 }
 
 impl SymbolIndex {
-
     /// Walk the typed program, then fold in the checker's resolved
     /// names so each `Symbol` carries its final hover string and
     /// pipe-compat `Type` without a second pass at query time.
@@ -97,9 +97,8 @@ impl SymbolIndex {
         let mut item_visibility = |items: &[TypedItem]| {
             for item in items {
                 if let ItemKind::Const(declaration) = &item.kind {
-                    completion_starts.insert(
-                        (item.span.start, item.span.end), declaration.value.span.end,
-                    );
+                    completion_starts
+                        .insert((item.span.start, item.span.end), declaration.value.span.end);
                 }
                 let functions = match &item.kind {
                     ItemKind::Function(function) => std::slice::from_ref(function),
@@ -147,19 +146,60 @@ impl SymbolIndex {
     /// These don't appear in the current file's AST but are defined via cross-file resolution.
     pub(super) fn add_imported_for_blocks(
         &mut self,
+        typed_program: &TypedProgram,
         resolved_imports: &HashMap<String, floe_core::resolve::ResolvedImports>,
     ) {
-        for (source, resolved) in resolved_imports {
+        for item in &typed_program.items {
+            let ItemKind::Import(import) = &item.kind else {
+                continue;
+            };
+            let source = &import.source;
+            let Some(resolved) = resolved_imports.get(source) else {
+                continue;
+            };
             for block in &resolved.for_blocks {
+                if block.trait_name.is_none() {
+                    let Some(owner) = block.type_name.base_name() else {
+                        continue;
+                    };
+                    if !import.specifiers.iter().any(|spec| spec.name == owner)
+                        && !import
+                            .for_specifiers
+                            .iter()
+                            .any(|spec| spec.type_name == owner)
+                    {
+                        continue;
+                    }
+                }
                 for func in &block.functions {
                     self.symbols.push(for_block_function_symbol(
                         func,
                         &block.type_name,
+                        block.trait_name.is_none(),
                         0,
                         0,
                         Some(source.clone()),
                     ));
                 }
+            }
+        }
+        // Only named structs support method calls. Other extensions remain
+        // regular functions for pipe completion, including those on primitives.
+        if !self.symbols.iter().any(|s| s.kind == SymbolKind::FUNCTION && s.owner_type.is_some()) {
+            return;
+        }
+        let local = typed_program.items.iter().filter_map(|item| match &item.kind {
+            ItemKind::TypeDecl(decl) if matches!(decl.def, TypeDef::Record(_)) => Some(decl.name.as_str()),
+            _ => None,
+        });
+        let imported = resolved_imports.values().flat_map(|module| &module.type_decls)
+            .filter(|decl| matches!(decl.def, TypeDef::Record(_))).map(|decl| decl.name.as_str());
+        let owners: std::collections::HashSet<_> = local.chain(imported).collect();
+        for symbol in &mut self.symbols {
+            if symbol.kind == SymbolKind::FUNCTION
+                && symbol.owner_type.as_deref().is_some_and(|name| !owners.contains(name))
+            {
+                symbol.owner_type = None;
             }
         }
     }
@@ -181,10 +221,12 @@ impl SymbolIndex {
     pub(super) fn completions_at(&self, offset: usize) -> Vec<&Symbol> {
         let mut visible: HashMap<&str, (&Symbol, usize)> = HashMap::new();
         for symbol in &self.symbols {
-            if symbol.owner_type.is_some() || symbol.detail.starts_with("(pattern)") {
+            if symbol.kind == SymbolKind::PROPERTY || symbol.owner_type.is_some() || symbol.detail.starts_with("(pattern)") {
                 continue;
             }
-            let scope = self.completion_scopes.iter()
+            let scope = self
+                .completion_scopes
+                .iter()
                 .filter(|(start, end)| *start <= symbol.start && symbol.end <= *end)
                 .min_by_key(|(start, end)| end - start);
             if scope.is_some_and(|(start, end)| offset < *start || offset >= *end) {
@@ -192,8 +234,12 @@ impl SymbolIndex {
             }
             if matches!(symbol.kind, SymbolKind::VARIABLE | SymbolKind::CONSTANT)
                 && symbol.import_source.is_none()
-                && self.completion_starts.get(&(symbol.start, symbol.end))
-                    .copied().unwrap_or(symbol.end) > offset
+                && self
+                    .completion_starts
+                    .get(&(symbol.start, symbol.end))
+                    .copied()
+                    .unwrap_or(symbol.end)
+                    > offset
             {
                 continue;
             }
@@ -207,7 +253,6 @@ impl SymbolIndex {
         symbols.sort_by_key(|symbol| symbol.start);
         symbols
     }
-
 }
 
 #[allow(clippy::too_many_lines)]
@@ -227,6 +272,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                         detail: format!("import {{ {} }} from \"{}\"", spec.name, decl.source),
                         first_param_type: None,
                         owner_type: None,
+                        has_receiver: false,
                         variant_shape: None,
                         infer_return: false,
                     });
@@ -248,6 +294,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                         ),
                         first_param_type: None,
                         owner_type: None,
+                        has_receiver: false,
                         variant_shape: None,
                         infer_return: false,
                     });
@@ -280,13 +327,18 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                     .unwrap_or_default();
                 symbols.push(Symbol {
                     name: name.clone(),
-                    kind: if decl.mutable { SymbolKind::VARIABLE } else { SymbolKind::CONSTANT },
+                    kind: if decl.mutable {
+                        SymbolKind::VARIABLE
+                    } else {
+                        SymbolKind::CONSTANT
+                    },
                     start: item.span.start,
                     end: item.span.end,
                     import_source: None,
                     detail: format!("{vis}{keyword} {name}{type_ann}"),
                     first_param_type: None,
                     owner_type: None,
+                    has_receiver: false,
                     variant_shape: None,
                     infer_return: false,
                 });
@@ -304,6 +356,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                                 detail: format!("{keyword} {{ {n} }}"),
                                 first_param_type: None,
                                 owner_type: None,
+                                has_receiver: false,
                                 variant_shape: None,
                                 infer_return: false,
                             });
@@ -321,6 +374,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                                 detail: format!("{keyword} {{ {n} }}"),
                                 first_param_type: None,
                                 owner_type: None,
+                                has_receiver: false,
                                 variant_shape: None,
                                 infer_return: false,
                             });
@@ -371,6 +425,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                     ),
                     first_param_type: None,
                     owner_type: None,
+                    has_receiver: false,
                     variant_shape: None,
                     infer_return: decl.return_type.is_none(),
                 });
@@ -409,9 +464,9 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                             })
                             .collect();
                         let body = if members.is_empty() {
-                            " = {}".to_string()
+                            " {}".to_string()
                         } else {
-                            format!(" = {{\n{},\n}}", members.join(",\n"))
+                            format!(" {{\n{},\n}}", members.join(",\n"))
                         };
                         (body, "[record — nominal]".to_string())
                     }
@@ -437,19 +492,25 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                                             }
                                         })
                                         .collect();
-                                    format!("{}({})", v.name, fs.join(", "))
+                                    if v.fields.iter().all(|field| field.name.is_some()) {
+                                        format!("{} {{ {} }}", v.name, fs.join(", "))
+                                    } else {
+                                        format!("{}({})", v.name, fs.join(", "))
+                                    }
                                 }
                             })
                             .collect();
-                        let inline = rendered.join(" | ");
-                        let one_line =
-                            format!("{vis}{opaque}type {}{type_params} = {inline}", decl.name);
+                        let inline = rendered.join(", ");
+                        let one_line = format!(
+                            "{vis}{opaque}enum {}{type_params} {{ {inline}, }}",
+                            decl.name
+                        );
                         let body = if one_line.chars().count() <= formatter::MAX_WIDTH {
-                            format!(" = {inline}")
+                            format!(" {{ {inline}, }}")
                         } else {
                             let vs: Vec<String> =
-                                rendered.iter().map(|v| format!("    | {v}")).collect();
-                            format!(" =\n{}", vs.join("\n"))
+                                rendered.iter().map(|v| format!("    {v},")).collect();
+                            format!(" {{\n{}\n}}", vs.join("\n"))
                         };
                         let tag = if variants.len() == 1 && variants[0].name == decl.name {
                             "[newtype — nominal]".to_string()
@@ -468,6 +529,11 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                         (body, "[union — structural]".to_string())
                     }
                 };
+                let keyword = match &decl.def {
+                    TypeDef::Record(_) => "struct",
+                    TypeDef::Union(_) => "enum",
+                    TypeDef::Alias(_) | TypeDef::StringLiteralUnion(_) => "type",
+                };
 
                 symbols.push(Symbol {
                     name: decl.name.clone(),
@@ -476,11 +542,12 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                     end: item.span.end,
                     import_source: None,
                     detail: format!(
-                        "{vis}{opaque}type {}{type_params}{body}\n{kind_tag}",
+                        "{vis}{opaque}{keyword} {}{type_params}{body}\n{kind_tag}",
                         decl.name
                     ),
                     first_param_type: None,
                     owner_type: None,
+                    has_receiver: false,
                     variant_shape: None,
                     infer_return: false,
                 });
@@ -501,6 +568,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                         ),
                         first_param_type: None,
                         owner_type: Some(decl.name.clone()),
+                        has_receiver: false,
                         variant_shape: None,
                         infer_return: false,
                     });
@@ -518,6 +586,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                             detail: format!("{}.{}", decl.name, variant.name),
                             first_param_type: None,
                             owner_type: None,
+                            has_receiver: false,
                             variant_shape: Some(variant_shape_from_decl(&variant.fields)),
                             infer_return: false,
                         });
@@ -528,7 +597,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                 let type_str = type_expr_to_string(&block.type_name);
 
                 // Index the type name in the header so hover shows the type
-                // signature at the cursor position inside `for Type: ...`.
+                // signature at the cursor position inside `impl Type`.
                 if let TypeExprKind::Named { name, .. } = &block.type_name.kind {
                     symbols.push(Symbol {
                         name: name.clone(),
@@ -536,9 +605,10 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                         start: block.type_name.span.start,
                         end: block.type_name.span.end,
                         import_source: None,
-                        detail: format!("for {type_str}"),
+                        detail: format!("impl {type_str}"),
                         first_param_type: None,
                         owner_type: None,
+                        has_receiver: false,
                         variant_shape: None,
                         infer_return: false,
                     });
@@ -559,6 +629,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                         detail: format!("trait {trait_name}"),
                         first_param_type: None,
                         owner_type: None,
+                        has_receiver: false,
                         variant_shape: None,
                         infer_return: false,
                     });
@@ -568,6 +639,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                     symbols.push(for_block_function_symbol(
                         func,
                         &block.type_name,
+                        block.trait_name.is_none(),
                         block.span.start,
                         block.span.end,
                         None,
@@ -585,6 +657,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                                 detail: format!("self: {type_str}"),
                                 first_param_type: None,
                                 owner_type: None,
+                                has_receiver: false,
                                 variant_shape: None,
                                 infer_return: false,
                             });
@@ -607,6 +680,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                     detail: format!("{vis}trait {}", decl.name),
                     first_param_type: None,
                     owner_type: None,
+                    has_receiver: false,
                     variant_shape: None,
                     infer_return: false,
                 });
@@ -644,6 +718,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                         ),
                         first_param_type: None,
                         owner_type: None,
+                        has_receiver: false,
                         variant_shape: None,
                         infer_return: method.return_type.is_none(),
                     });
@@ -762,6 +837,7 @@ fn collect_pattern_bindings(pattern: &floe_core::parser::ast::Pattern, symbols: 
                 detail: format!("(pattern) {ty}"),
                 first_param_type: None,
                 owner_type: None,
+                has_receiver: false,
                 variant_shape: None,
                 infer_return: false,
             });
@@ -776,6 +852,7 @@ fn collect_pattern_bindings(pattern: &floe_core::parser::ast::Pattern, symbols: 
                 detail: format!("binding {name}"),
                 first_param_type: None,
                 owner_type: None,
+                has_receiver: false,
                 variant_shape: None,
                 infer_return: false,
             });
@@ -804,6 +881,7 @@ fn collect_pattern_bindings(pattern: &floe_core::parser::ast::Pattern, symbols: 
                     detail: format!("binding {rest_name}"),
                     first_param_type: None,
                     owner_type: None,
+                    has_receiver: false,
                     variant_shape: None,
                     infer_return: false,
                 });
@@ -863,6 +941,7 @@ fn push_param_symbol(param: &TypedParam, symbols: &mut Vec<Symbol>) {
         detail: format!("parameter {}{type_ann}", param.name),
         first_param_type: None,
         owner_type: None,
+        has_receiver: false,
         variant_shape: None,
         infer_return: false,
     });
@@ -965,12 +1044,13 @@ pub(super) fn type_expr_to_string<T>(ty: &TypeExpr<T>) -> String {
 }
 
 /// Build the function symbol for a for-block entry. Used both when
-/// walking an in-file `for Type { ... }` block and when injecting
+/// walking an in-file `impl Type { ... }` block and when injecting
 /// cross-file for-blocks via `add_imported_for_blocks` — both paths share
 /// the same formatting and type-resolution logic.
 fn for_block_function_symbol<T>(
     func: &FunctionDecl<T>,
     block_type: &TypeExpr<T>,
+    inherent: bool,
     start: usize,
     end: usize,
     import_source: Option<String>,
@@ -990,7 +1070,10 @@ fn for_block_function_symbol<T>(
         })
         .collect();
 
-    let source_suffix = import_source.as_ref().map(|src| format!(" (from \"{src}\")")).unwrap_or_default();
+    let source_suffix = import_source
+        .as_ref()
+        .map(|src| format!(" (from \"{src}\")"))
+        .unwrap_or_default();
     let ret = func
         .return_type
         .as_ref()
@@ -1018,7 +1101,8 @@ fn for_block_function_symbol<T>(
             params.join(", ")
         ),
         first_param_type,
-        owner_type: None,
+        owner_type: inherent.then(|| block_type.base_name().unwrap_or(block_type_str)),
+        has_receiver: func.params.first().is_some_and(|p| p.name == "self"),
         variant_shape: None,
         infer_return: func.return_type.is_none(),
     }
@@ -1030,7 +1114,10 @@ fn enrich_symbol(
     name_type_map: &HashMap<String, Arc<Type>>,
 ) {
     if sym.import_source.is_some()
-        && matches!(name_type_map.get(&sym.name).map(AsRef::as_ref), Some(Type::Function { .. }))
+        && matches!(
+            name_type_map.get(&sym.name).map(AsRef::as_ref),
+            Some(Type::Function { .. })
+        )
     {
         sym.kind = SymbolKind::FUNCTION;
     }
@@ -1056,7 +1143,8 @@ fn enrich_symbol(
         }
     } else if sym.kind == SymbolKind::FUNCTION
         && sym.infer_return
-        && let Some(Type::Function { return_type, .. }) = name_type_map.get(&sym.name).map(AsRef::as_ref)
+        && let Some(Type::Function { return_type, .. }) =
+            name_type_map.get(&sym.name).map(AsRef::as_ref)
         && !return_type.is_undetermined()
     {
         sym.detail = format!("{}: {return_type}", sym.detail);

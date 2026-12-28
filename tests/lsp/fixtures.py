@@ -15,9 +15,9 @@ export fn greet(name: string): string {
 """
 
 TYPES = """\
-type Color = Red | Green | Blue { hex: string }
+enum Color { Red, Green, Blue { hex: string }, }
 
-type User = { id: string, name: string, age: number }
+struct User { id: string, name: string, age: number }
 
 fn describeColor(c: Color): string {
     match c {
@@ -79,12 +79,12 @@ fn safeDivide(a: number, b: number): Result<string, string> {
 """
 
 FORBLOCK = """\
-type Todo = {
+struct Todo {
     text: string,
     done: boolean,
 }
 
-for Array<Todo> {
+impl Array<Todo> {
     export fn remaining(self): number {
         self |> filter(.done == false) |> length
     }
@@ -102,15 +102,15 @@ export fn add(a: number, b: number) {
 """
 
 HOVER_TYPE_BODY = """\
-type Product = {
+struct Product {
     id: number,
     title: string,
     price: number,
     tags: Array<string>,
 }
 
-type Status = | Active
-    | Inactive { reason: string }
+enum Status { Active,
+    Inactive { reason: string }, }
 
 type HttpMethod = "GET" | "POST" | "PUT" | "DELETE"
 
@@ -129,7 +129,7 @@ const result = fetchProducts()
 """
 
 HOVER_MEMBER_ACCESS = """\
-type User = {
+struct User {
     id: number,
     name: string,
     email: string,
@@ -149,8 +149,8 @@ const (name, age) = getPair()
 """
 
 HOVER_MATCH_BINDING = """\
-type Shape = | Circle(number)
-    | Rect(number, number)
+enum Shape { Circle(number),
+    Rect(number, number), }
 
 fn area(s: Shape): number {
     match s {
@@ -167,10 +167,10 @@ const joined = "a,b,c" |> String.split(",")
 """
 
 MATCH_EXHAUSTIVE = """\
-type Direction = | North
-    | South
-    | East
-    | West
+enum Direction { North,
+    South,
+    East,
+    West, }
 
 fn describe(d: Direction): string {
     match d {
@@ -204,9 +204,9 @@ EMPTY_FILE = ""
 SINGLE_COMMENT = "// just a comment\n"
 
 NESTED_MATCH = """\
-type Outer = A { inner: Inner } | B
+enum Outer { A { inner: Inner }, B, }
 
-type Inner = X { val: number } | Y
+enum Inner { X { val: number }, Y, }
 
 fn describe(o: Outer): string {
     match o {
@@ -279,7 +279,7 @@ trait Printable {
     fn print(self): string
 }
 
-type Dog = {
+struct Dog {
     name: string,
     breed: string,
 }
@@ -292,12 +292,12 @@ impl Printable for Dog {
 """
 
 SPREAD_FILE = """\
-type Base = {
+struct Base {
     id: string,
     name: string,
 }
 
-type Extended = {
+struct Extended {
     ...Base,
     extra: number,
 }
@@ -308,7 +308,7 @@ fn makeExtended(): Extended {
 """
 
 RECORD_SPREAD = """\
-type User = {
+struct User {
     id: string,
     name: string,
     age: number,
@@ -365,10 +365,10 @@ fn describe(m: Method): string {
 """
 
 STRING_LITERAL_UNION_NATIVE = """\
-type Method = | Get
-    | Post
-    | Put
-    | Delete
+enum Method { Get,
+    Post,
+    Put,
+    Delete, }
 
 fn describe(m: Method): string {
     match m {
@@ -440,9 +440,9 @@ fn impossible(x: number): string {
 """
 
 IMPORT_FOR = """\
-type Msg = { text: string }
+struct Msg { text: string }
 
-for Array<Msg> {
+impl Array<Msg> {
     export fn count(self): number {
         self |> length
     }
@@ -454,20 +454,20 @@ export fn getMessage(): Msg {
 """
 
 LARGE_UNION = """\
-type Token = | Plus
-    | Minus
-    | Star
-    | Slash
-    | Equals
-    | Bang
-    | LeftParen
-    | RightParen
-    | LeftBrace
-    | RightBrace
-    | Comma
-    | Dot
-    | Semicolon
-    | Eof
+enum Token { Plus,
+    Minus,
+    Star,
+    Slash,
+    Equals,
+    Bang,
+    LeftParen,
+    RightParen,
+    LeftBrace,
+    RightBrace,
+    Comma,
+    Dot,
+    Semicolon,
+    Eof, }
 
 fn describe(t: Token): string {
     match t {
@@ -490,7 +490,7 @@ fn describe(t: Token): string {
 """
 
 PARTIAL_MATCH = """\
-type Color = | Red | Green | Blue
+enum Color { Red, Green, Blue, }
 
 fn name(c: Color): string {
     match c {
@@ -580,7 +580,7 @@ const _p = pair(1, "hello")
 """
 
 DOT_SHORTHAND = """\
-type User = { name: string, active: boolean, age: number }
+struct User { name: string, active: boolean, age: number }
 
 const users: Array<User> = []
 const names = users |> Array.filter(.active) |> Array.map(.name)
@@ -635,8 +635,8 @@ fn label(temp: number): string {
 """
 
 NEWTYPE_WRAPPER = """\
-type UserId = UserId(string)
-type OrderId = OrderId(string)
+enum UserId { UserId(string), }
+enum OrderId { OrderId(string), }
 
 fn processUser(id: UserId): string {
     `user: ${id}`
@@ -644,7 +644,7 @@ fn processUser(id: UserId): string {
 """
 
 NEWTYPE = """\
-type ProductId = ProductId(number)
+enum ProductId { ProductId(number), }
 const id = ProductId(42)
 """
 
@@ -667,7 +667,7 @@ trait Display {
     fn display(self): string
 }
 
-type Point = {
+struct Point {
     x: number,
     y: number,
 }
@@ -700,7 +700,7 @@ fn never(x: boolean): string {
 """
 
 SORT_WITH = """\
-type Product = { title: string, rating: number }
+struct Product { title: string, rating: number }
 
 const products: Array<Product> = []
 const byRating = products |> Array.sortWith((a, b) => b.rating - a.rating)
@@ -722,14 +722,14 @@ const withNew = tags |> Set.add("frontend")
 """
 
 STRUCTURAL_EQ = """\
-type User = { name: string, age: number }
+struct User { name: string, age: number }
 const a = User { name: "Alice", age: 30 }
 const b = User { name: "Alice", age: 30 }
 const same = a == b
 """
 
 INLINE_FOR = """\
-for string {
+impl string {
     export fn shout(self): string {
         self |> String.toUpperCase
     }
@@ -737,21 +737,20 @@ for string {
 """
 
 UNION_SHORT = """\
-export type Filter = All | Active | Completed
+export enum Filter { All, Active, Completed, }
 """
 
 UNION_LONG = """\
-export type CheckoutError =
-    | EmptyCart
-    | InvalidEmail { email: string, reason: string }
-    | InvalidPhone { phone: string, reason: string }
-    | OutOfStock { productId: number, name: string }
+export enum CheckoutError { EmptyCart,
+    InvalidEmail { email: string, reason: string },
+    InvalidPhone { phone: string, reason: string },
+    OutOfStock { productId: number, name: string }, }
 """
 
 IMPORT_FOR_BLOCK_SYNTAX = """\
-type Msg = { text: string }
+struct Msg { text: string }
 
-for Array<Msg> {
+impl Array<Msg> {
     export fn count(self): number {
         self |> length
     }
@@ -765,9 +764,9 @@ const hex = 0xFF_FF
 """
 
 MULTI_DEPTH_MATCH = """\
-type NetworkError = Timeout { ms: number } | DnsFailure { host: string }
+enum NetworkError { Timeout { ms: number }, DnsFailure { host: string }, }
 
-type ApiError = Network(NetworkError) | NotFound
+enum ApiError { Network(NetworkError), NotFound, }
 
 fn describe(e: ApiError): string {
     match e {
@@ -779,8 +778,8 @@ fn describe(e: ApiError): string {
 """
 
 QUALIFIED_VARIANT = """\
-type Color = | Red | Green | Blue { hex: string }
-type Filter = | All | Active | Completed
+enum Color { Red, Green, Blue { hex: string }, }
+enum Filter { All, Active, Completed, }
 
 const _a = Color.Red
 const _b = Color.Blue(hex: "#00f")
@@ -798,8 +797,8 @@ fn describe(c: Color): string {
 """
 
 AMBIGUOUS_VARIANT = """\
-type Color = | Red | Green | Blue
-type Light = | Red | Yellow | Green
+enum Color { Red, Green, Blue, }
+enum Light { Red, Yellow, Green, }
 
 const _a = Color.Red
 const _b = Light.Red
@@ -808,10 +807,10 @@ const _d = Yellow
 """
 
 PIPE_MAP_INFERENCE = """\
-type Accent = { id: number, name: string }
-type Row = { id: number, rawName: string }
+struct Accent { id: number, name: string }
+struct Row { id: number, rawName: string }
 
-for Row {
+impl Row {
     export fn toAccent(self): Accent {
         Accent { id: self.id, name: self.rawName }
     }
@@ -826,12 +825,12 @@ fn convert(rows: Array<Row>): Array<Accent> {
 # ── Record spread hover ─────────────────────────────────────
 
 RECORD_SPREAD_HOVER = """\
-type BaseProps = {
+struct BaseProps {
     className: string,
     disabled: boolean,
 }
 
-type ButtonProps = {
+struct ButtonProps {
     ...BaseProps,
     onClick: () -> (),
     label: string,
@@ -841,7 +840,7 @@ type ButtonProps = {
 # ── Member access hover ─────────────────────────────────────
 
 MEMBER_ACCESS = """\
-type User = {
+struct User {
     name: string,
     age: number,
 }
@@ -853,7 +852,7 @@ const _name = user.name
 # ── Match pattern bindings ──────────────────────────────────
 
 MATCH_PATTERN_BINDING = """\
-type User = {
+struct User {
     name: string,
 }
 
@@ -871,9 +870,9 @@ const _result = items |> map((item) => item + 1)
 """
 
 JSX_RENDER_PROP_PARAM = """\
-type DragProvided = { draggableProps: string, innerRef: string }
-type DragSnapshot = { isDragging: boolean }
-type DraggableProps = {
+struct DragProvided { draggableProps: string, innerRef: string }
+struct DragSnapshot { isDragging: boolean }
+struct DraggableProps {
     draggableId: string,
     index: number,
     children: (DragProvided, DragSnapshot) -> JSX.Element,
@@ -883,7 +882,7 @@ fn Draggable(props: DraggableProps): JSX.Element {
     <div />
 }
 
-type Props = { id: string }
+struct Props { id: string }
 
 export fn Card(props: Props): JSX.Element {
     <Draggable draggableId={props.id} index={0}>
@@ -963,7 +962,7 @@ fn test(): number {
 """
 
 RESERVED_WORD_FIELDS = """\
-type Payload = {
+struct Payload {
     for: string,
     class: string,
     function: string,
@@ -989,7 +988,7 @@ const for = 1
 """
 
 FLOE_KEYWORD_PROPERTIES = """\
-type Widget = {
+struct Widget {
     match: string,
     self: string,
     let: string,

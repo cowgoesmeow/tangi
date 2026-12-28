@@ -34,7 +34,7 @@ export function inspect(value: { child: { label?: string }; next: number }): str
 }
 "#, r#"
 import trusted { inspect } from "./sdk"
-typealias Input = { child: { label: Option<string> }, next: number }
+type Input = { child: { label: Option<string> }, next: number }
 export fn forward(globalThis: number, input: Input): string {
     const bound = input
     if globalThis == 1 { inspect(bound) } else { "unused" }
@@ -70,7 +70,7 @@ export function generic<T>(value: T): T { return value; }
 export function callback(value: (n: number | null) => number | null): typeof value { return value; }
 "#, r#"
 import trusted { array, tuple, object, generic, callback } from "./sdk"
-type Payload = { value: number | null }
+struct Payload { value: number | null }
 export fn passArray(value: Array<number | null>) { array(value) }
 export fn passTuple(value: (number | null, Option<string>)) { tuple(value) }
 export fn passObject(value: Payload) { object(value) }
@@ -119,7 +119,7 @@ export function nested(): Array<{ value?: number | null } | null> {
 import trusted { api, patch, read, nested } from "./sdk"
 export fn optional(first: Option<number | null>, second: Option<number>) { api.optional(first, second) }
 export fn later(value: Option<number>) { api.later(value) }
-type Patch = { value: Settable<number> }
+struct Patch { value: Settable<number> }
 export fn patchValue(value: Patch) { patch(value) }
 export fn readValue() { read() }
 export fn nestedRead() { nested() }

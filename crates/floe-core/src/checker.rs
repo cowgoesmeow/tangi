@@ -10,6 +10,7 @@ mod imports;
 mod inferred_signature;
 mod items;
 mod match_check;
+mod methods;
 pub mod prelude;
 mod printer;
 pub mod problems;
@@ -318,6 +319,8 @@ pub struct Checker {
     /// Used to resolve the correct overload when multiple for-blocks define the same function name,
     /// and to detect redefinition conflicts (same name on same type).
     for_block_overloads: HashMap<String, Vec<(String, Type)>>,
+    /// Inherent struct functions by method name and nominal receiver, never lexical bindings.
+    struct_methods: HashMap<String, HashMap<String, Arc<methods::StructMethod>>>,
     /// Maps component_name -> prop_name -> resolved callback parameter type.
     /// Populated from tsrs probe results for JSX props with arrow function values.
     jsx_callback_hints: HashMap<String, HashMap<String, Type>>,
@@ -606,6 +609,7 @@ impl Checker {
             imported_const_types: HashMap::new(),
             fn_param_names: HashMap::new(),
             for_block_overloads: HashMap::new(),
+            struct_methods: HashMap::new(),
             jsx_callback_hints: HashMap::new(),
             jsx_children_hints: HashMap::new(),
             ambient_types: HashMap::new(),
@@ -1202,6 +1206,15 @@ impl Checker {
                             field_ty.to_string(),
                         );
                     }
+                }
+            }
+        }
+
+        // Make inherent methods available to preceding functions and other impls.
+        for item in &program.items {
+            if let ItemKind::ForBlock(block) = &item.kind {
+                if !self.register_struct_impl(block, false) {
+                    self.local_names.extend(block.functions.iter().map(|func| func.name.clone()));
                 }
             }
         }

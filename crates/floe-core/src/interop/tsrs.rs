@@ -593,7 +593,7 @@ const (count, setCount) = useState(0)"#;
     #[test]
     fn generate_probe_with_type_args() {
         let source = r#"import { useState } from "react"
-type Todo = { text: string }
+struct Todo { text: string }
 const (todos, setTodos) = useState<Array<Todo>>([])"#;
         let program = Parser::new(source).parse_program().unwrap();
         let probe = generate_probe(&program, &HashMap::new(), &HashMap::new());
@@ -615,7 +615,7 @@ const x = 42"#;
 
     #[test]
     fn type_decl_to_ts_record() {
-        let source = "type Todo = { text: string, done: boolean }";
+        let source = "struct Todo { text: string, done: boolean }";
         let program = Parser::new(source).parse_program().unwrap();
         if let ItemKind::TypeDecl(decl) = &program.items[0].kind {
             let ts = type_decl_to_ts(decl);
@@ -636,7 +636,7 @@ const x = 42"#;
 
         let source = r#"
 import { useState } from "react"
-type Todo = { text: string, done: bool }
+struct Todo { text: string, done: bool }
 const (todos, setTodos) = useState<Array<Todo>>([])
 const (input, setInput) = useState("")
 "#;
@@ -691,7 +691,7 @@ const (input, setInput) = useState("")
 
         let source = r#"
 import { useState } from "react"
-type Filter = | All | Active | Completed
+enum Filter { All, Active, Completed }
 const (filter, setFilter) = useState<Filter>(Filter.All)
 "#;
         let program = Parser::new(source).parse_program().unwrap();
@@ -1031,7 +1031,7 @@ const x = 42"#;
     fn generate_probe_includes_type_alias_probe() {
         let source = r#"import { tv, VariantProps } from "tailwind-variants"
 const spinnerVariants = tv({})
-typealias SpinnerProps = VariantProps<typeof spinnerVariants>"#;
+type SpinnerProps = VariantProps<typeof spinnerVariants>"#;
         let program = Parser::new(source).parse_program().unwrap();
         let probe = generate_probe(&program, &HashMap::new(), &HashMap::new());
         assert!(
@@ -1048,7 +1048,7 @@ typealias SpinnerProps = VariantProps<typeof spinnerVariants>"#;
     fn generate_probe_emits_typeof_const_for_type_probe() {
         let source = r#"import { tv, VariantProps } from "tailwind-variants"
 const spinnerVariants = tv({})
-typealias SpinnerProps = VariantProps<typeof spinnerVariants>"#;
+type SpinnerProps = VariantProps<typeof spinnerVariants>"#;
         let program = Parser::new(source).parse_program().unwrap();
         let probe = generate_probe(&program, &HashMap::new(), &HashMap::new());
         // The probe should declare spinnerVariants so typeof can resolve
@@ -1061,7 +1061,7 @@ typealias SpinnerProps = VariantProps<typeof spinnerVariants>"#;
     #[test]
     fn type_probe_not_emitted_for_local_only_alias() {
         let source = r#"import { useState } from "react"
-typealias MyNum = number"#;
+type MyNum = number"#;
         let program = Parser::new(source).parse_program().unwrap();
         let probe = generate_probe(&program, &HashMap::new(), &HashMap::new());
         assert!(
@@ -1159,7 +1159,7 @@ fn page() {
     #[test]
     fn generate_probe_inlined_member_call_preserves_type_args() {
         let source = r#"import { useQueryClient } from "@tanstack/react-query"
-type IssueDto = { key: string, summary: string }
+struct IssueDto { key: string, summary: string }
 
 fn Component() {
     const queryClient = useQueryClient()
@@ -1220,7 +1220,7 @@ export fn handler(c: Context<unknown>): string {
         // than the narrowed `string`.
         let source = r#"import trusted { router, get, Context } from "hono"
 
-type Bindings = { DB: string }
+struct Bindings { DB: string }
 
 fn handleUser(c: Context<{ Bindings: Bindings }>): string {
     c.req.param("id")
@@ -1253,7 +1253,7 @@ export const app = router<Bindings>()
         // member accesses — terminal calls always emit.
         let source = r#"import trusted { router, get, Context } from "hono"
 
-type Bindings = { DB: string }
+struct Bindings { DB: string }
 
 fn handleCreate(c: Context<{ Bindings: Bindings }>): string {
     c.json("hi", 201)
@@ -1278,7 +1278,7 @@ export const app = router<Bindings>()
         // probe, so the depth-1 exclusion is preserved for non-call chains.
         let source = r#"import trusted { router, get, Context } from "hono"
 
-type Bindings = { DB: string }
+struct Bindings { DB: string }
 
 fn handler(c: Context<{ Bindings: Bindings }>): unknown {
     c.env
@@ -1306,7 +1306,7 @@ export const app = router<Bindings>()
         // literal values so tsrs resolves the matching overload.
         let source = r#"import trusted { router, get, Context } from "hono"
 
-type Bindings = { DB: string }
+struct Bindings { DB: string }
 
 fn handleCreate(c: Context<{ Bindings: Bindings }>): Response {
     c.json("hi", 201)
@@ -1332,7 +1332,7 @@ export const app = router<Bindings>()
         // single probe would only capture one overload result.
         let source = r#"import trusted { router, get, Context } from "hono"
 
-type Bindings = { DB: string }
+struct Bindings { DB: string }
 
 fn handleUpdate(c: Context<{ Bindings: Bindings }>): Response {
     match c.req.param("id") {
@@ -1366,7 +1366,7 @@ export const app = router<Bindings>()
         // probes never fired for the direct-call style.
         let source = r#"import trusted { router, get, Context } from "hono"
 
-type Bindings = { DB: string }
+struct Bindings { DB: string }
 
 fn handleUser(c: Context<{ Bindings: Bindings }>): string {
     c.req.param("id")
@@ -1391,7 +1391,7 @@ export const app = get(router<Bindings>(), "/users/:id", handleUser)
         // must emit the full annotation so tsrs threads `Bindings` through.
         let source = r#"import trusted { Context } from "hono"
 
-type Bindings = { DB: string }
+struct Bindings { DB: string }
 
 export fn handler(c: Context<{ Bindings: Bindings }>): string {
     c.env.DB

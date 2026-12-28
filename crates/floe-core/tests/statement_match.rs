@@ -11,11 +11,11 @@ export fn guarded(next: () -> number, guard: (number) -> boolean) {
     match next() { n when guard(n) -> n, n when guard(n + 1) -> n + 10, _ -> 99 }
 }
 export fn shadow(value: number) { match value { value when value > 0 -> { const other = value + 1 other }, _ -> 0 } }
-type Pair = { first: number, second: number }
+struct Pair { first: number, second: number }
 export fn fields(value: Pair) {
     match value { { first: 1, second: 2 } -> 12, { first: 3 } -> 3, _ -> 0 }
 }
-type Boxed = { value: number }
+struct Boxed { value: number }
 export fn identity(next: () -> Boxed) { match true { true -> next(), false -> next() } }
 export fn scoped(globalThis: number, Error: number, flag: boolean) { match flag { true -> globalThis, false -> Error } }
 export fn switchError(Error: number, x: number) { match x { 1 -> Error, _ -> 0 } }

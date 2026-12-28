@@ -101,7 +101,7 @@ Use regular `?` when operations are dependent (step 2 needs step 1's result). Us
 ### Real-world example: API config
 
 ```floe
-type ApiConfig = {
+struct ApiConfig {
     baseUrl: string,
     apiKey: string,
     timeout: number,
@@ -144,8 +144,7 @@ first error from an already evaluated array. No new syntax is needed.
 When composing functions with different error types, use `Result.mapErr` to convert errors into a domain type. Variant constructors can be passed directly as functions:
 
 ```floe
-type AppError = | Validation { errors: Array<string> }
-    | Api { message: string }
+enum AppError { Validation { errors: Array<string> }, Api { message: string }, }
 
 fn saveTodo(text: string, id: string): Result<Todo, AppError> {
     const todoItem = validateTodo(text, id) |> Result.mapErr(Validation)?

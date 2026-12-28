@@ -409,6 +409,14 @@
           "named": true
         },
         {
+          "type": "string",
+          "named": true
+        },
+        {
+          "type": "string_union_type",
+          "named": true
+        },
+        {
           "type": "tuple_type",
           "named": true
         },
@@ -993,15 +1001,15 @@
           "named": true
         },
         {
+          "type": "enum_declaration",
+          "named": true
+        },
+        {
           "type": "export_declaration",
           "named": true
         },
         {
           "type": "expression_statement",
-          "named": true
-        },
-        {
-          "type": "for_block",
           "named": true
         },
         {
@@ -1018,6 +1026,10 @@
         },
         {
           "type": "let_declaration",
+          "named": true
+        },
+        {
+          "type": "struct_declaration",
           "named": true
         },
         {
@@ -1449,6 +1461,14 @@
         },
         {
           "type": "return_statement",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        },
+        {
+          "type": "string_union_type",
           "named": true
         },
         {
@@ -1910,6 +1930,40 @@
     }
   },
   {
+    "type": "enum_declaration",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "type_identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "deriving_clause",
+          "named": true
+        },
+        {
+          "type": "type_parameters",
+          "named": true
+        },
+        {
+          "type": "variant",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "export_declaration",
     "named": true,
     "fields": {},
@@ -1922,11 +1976,19 @@
           "named": true
         },
         {
-          "type": "for_block",
+          "type": "enum_declaration",
           "named": true
         },
         {
           "type": "function_declaration",
+          "named": true
+        },
+        {
+          "type": "impl_block",
+          "named": true
+        },
+        {
+          "type": "struct_declaration",
           "named": true
         },
         {
@@ -2036,76 +2098,6 @@
     }
   },
   {
-    "type": "for_block",
-    "named": true,
-    "fields": {
-      "type": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "array_type",
-            "named": true
-          },
-          {
-            "type": "function_type",
-            "named": true
-          },
-          {
-            "type": "generic_type",
-            "named": true
-          },
-          {
-            "type": "grouped_type",
-            "named": true
-          },
-          {
-            "type": "intersection_type",
-            "named": true
-          },
-          {
-            "type": "nullable_type",
-            "named": true
-          },
-          {
-            "type": "primitive_type",
-            "named": true
-          },
-          {
-            "type": "qualified_type",
-            "named": true
-          },
-          {
-            "type": "record_type",
-            "named": true
-          },
-          {
-            "type": "tuple_type",
-            "named": true
-          },
-          {
-            "type": "type_identifier",
-            "named": true
-          },
-          {
-            "type": "unit_type",
-            "named": true
-          }
-        ]
-      }
-    },
-    "children": {
-      "multiple": true,
-      "required": false,
-      "types": [
-        {
-          "type": "function_declaration",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
     "type": "function_declaration",
     "named": true,
     "fields": {
@@ -2184,6 +2176,14 @@
             "named": true
           },
           {
+            "type": "string",
+            "named": true
+          },
+          {
+            "type": "string_union_type",
+            "named": true
+          },
+          {
             "type": "tuple_type",
             "named": true
           },
@@ -2258,6 +2258,14 @@
           "named": true
         },
         {
+          "type": "string",
+          "named": true
+        },
+        {
+          "type": "string_union_type",
+          "named": true
+        },
+        {
           "type": "tuple_type",
           "named": true
         },
@@ -2325,6 +2333,14 @@
         },
         {
           "type": "record_type",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        },
+        {
+          "type": "string_union_type",
           "named": true
         },
         {
@@ -2422,6 +2438,14 @@
         },
         {
           "type": "record_type",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        },
+        {
+          "type": "string_union_type",
           "named": true
         },
         {
@@ -2569,7 +2593,7 @@
     "fields": {
       "trait": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "type_identifier",
@@ -2615,6 +2639,14 @@
           },
           {
             "type": "record_type",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          },
+          {
+            "type": "string_union_type",
             "named": true
           },
           {
@@ -2941,6 +2973,14 @@
         },
         {
           "type": "record_type",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        },
+        {
+          "type": "string_union_type",
           "named": true
         },
         {
@@ -3370,6 +3410,14 @@
             "named": true
           },
           {
+            "type": "string",
+            "named": true
+          },
+          {
+            "type": "string_union_type",
+            "named": true
+          },
+          {
             "type": "tuple_type",
             "named": true
           },
@@ -3510,6 +3558,14 @@
         },
         {
           "type": "return_statement",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        },
+        {
+          "type": "string_union_type",
           "named": true
         },
         {
@@ -4095,73 +4151,11 @@
           "named": true
         },
         {
-          "type": "tuple_type",
+          "type": "string",
           "named": true
         },
         {
-          "type": "type_identifier",
-          "named": true
-        },
-        {
-          "type": "unit_type",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
-    "type": "newtype_definition",
-    "named": true,
-    "fields": {
-      "name": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "type_identifier",
-            "named": true
-          }
-        ]
-      }
-    },
-    "children": {
-      "multiple": true,
-      "required": true,
-      "types": [
-        {
-          "type": "array_type",
-          "named": true
-        },
-        {
-          "type": "function_type",
-          "named": true
-        },
-        {
-          "type": "generic_type",
-          "named": true
-        },
-        {
-          "type": "grouped_type",
-          "named": true
-        },
-        {
-          "type": "intersection_type",
-          "named": true
-        },
-        {
-          "type": "nullable_type",
-          "named": true
-        },
-        {
-          "type": "primitive_type",
-          "named": true
-        },
-        {
-          "type": "qualified_type",
-          "named": true
-        },
-        {
-          "type": "record_type",
+          "type": "string_union_type",
           "named": true
         },
         {
@@ -4226,6 +4220,14 @@
         },
         {
           "type": "record_type",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        },
+        {
+          "type": "string_union_type",
           "named": true
         },
         {
@@ -4428,6 +4430,14 @@
           },
           {
             "type": "record_type",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          },
+          {
+            "type": "string_union_type",
             "named": true
           },
           {
@@ -5067,6 +5077,14 @@
             "named": true
           },
           {
+            "type": "string",
+            "named": true
+          },
+          {
+            "type": "string_union_type",
+            "named": true
+          },
+          {
             "type": "tuple_type",
             "named": true
           },
@@ -5223,6 +5241,14 @@
           "named": true
         },
         {
+          "type": "string",
+          "named": true
+        },
+        {
+          "type": "string_union_type",
+          "named": true
+        },
+        {
           "type": "tuple_type",
           "named": true
         },
@@ -5359,15 +5385,15 @@
           "named": true
         },
         {
+          "type": "enum_declaration",
+          "named": true
+        },
+        {
           "type": "export_declaration",
           "named": true
         },
         {
           "type": "expression_statement",
-          "named": true
-        },
-        {
-          "type": "for_block",
           "named": true
         },
         {
@@ -5380,6 +5406,10 @@
         },
         {
           "type": "import_declaration",
+          "named": true
+        },
+        {
+          "type": "struct_declaration",
           "named": true
         },
         {
@@ -5519,6 +5549,61 @@
     "type": "string_content",
     "named": true,
     "fields": {}
+  },
+  {
+    "type": "string_union_type",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "string",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "struct_declaration",
+    "named": true,
+    "fields": {
+      "definition": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "record_type",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "type_identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "deriving_clause",
+          "named": true
+        },
+        {
+          "type": "type_parameters",
+          "named": true
+        }
+      ]
+    }
   },
   {
     "type": "tagged_template_expression",
@@ -5780,15 +5865,15 @@
           "named": true
         },
         {
+          "type": "enum_declaration",
+          "named": true
+        },
+        {
           "type": "export_declaration",
           "named": true
         },
         {
           "type": "expression_statement",
-          "named": true
-        },
-        {
-          "type": "for_block",
           "named": true
         },
         {
@@ -5801,6 +5886,10 @@
         },
         {
           "type": "import_declaration",
+          "named": true
+        },
+        {
+          "type": "struct_declaration",
           "named": true
         },
         {
@@ -5925,6 +6014,14 @@
           },
           {
             "type": "record_type",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          },
+          {
+            "type": "string_union_type",
             "named": true
           },
           {
@@ -6155,6 +6252,14 @@
           "named": true
         },
         {
+          "type": "string",
+          "named": true
+        },
+        {
+          "type": "string_union_type",
+          "named": true
+        },
+        {
           "type": "tuple_type",
           "named": true
         },
@@ -6214,6 +6319,14 @@
           "named": true
         },
         {
+          "type": "string",
+          "named": true
+        },
+        {
+          "type": "string_union_type",
+          "named": true
+        },
+        {
           "type": "tuple_type",
           "named": true
         },
@@ -6257,10 +6370,6 @@
             "named": true
           },
           {
-            "type": "newtype_definition",
-            "named": true
-          },
-          {
             "type": "nullable_type",
             "named": true
           },
@@ -6277,15 +6386,19 @@
             "named": true
           },
           {
+            "type": "string",
+            "named": true
+          },
+          {
+            "type": "string_union_type",
+            "named": true
+          },
+          {
             "type": "tuple_type",
             "named": true
           },
           {
             "type": "type_identifier",
-            "named": true
-          },
-          {
-            "type": "union_type_definition",
             "named": true
           },
           {
@@ -6454,21 +6567,6 @@
     "type": "underscore",
     "named": true,
     "fields": {}
-  },
-  {
-    "type": "union_type_definition",
-    "named": true,
-    "fields": {},
-    "children": {
-      "multiple": true,
-      "required": true,
-      "types": [
-        {
-          "type": "variant",
-          "named": true
-        }
-      ]
-    }
   },
   {
     "type": "unit_type",
@@ -6754,6 +6852,14 @@
           "named": true
         },
         {
+          "type": "string",
+          "named": true
+        },
+        {
+          "type": "string_union_type",
+          "named": true
+        },
+        {
           "type": "tuple_type",
           "named": true
         },
@@ -6952,6 +7058,14 @@
           },
           {
             "type": "record_type",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          },
+          {
+            "type": "string_union_type",
             "named": true
           },
           {
@@ -7384,6 +7498,10 @@
     "named": false
   },
   {
+    "type": "struct",
+    "named": false
+  },
+  {
     "type": "template_string_content",
     "named": true
   },
@@ -7418,10 +7536,6 @@
   {
     "type": "type_identifier",
     "named": true
-  },
-  {
-    "type": "typealias",
-    "named": false
   },
   {
     "type": "typeof",

@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const SOURCE: &str = "export type Todo = {\n    id: string,\n    done: boolean,\n}\n";
+const SOURCE: &str = "export struct Todo {\n    id: string,\n    done: boolean,\n}\n";
 
 /// A temporary tree with an application beside an unrelated directory.
 ///

@@ -12,7 +12,7 @@ import { workloads } from './generated-workloads.mjs';
 const source = `export fn run(xs: Array<number>): Array<number> {
     Array.filterMap(xs, (n: number) => if n % 2 == 0 { Some(n * 3) } else { None })
 }
-typealias Mapper = (number) -> Option<number>
+type Mapper = (number) -> Option<number>
 export fn fromSource(left: () -> Array<number>, right: () -> Mapper) {
     Array.filterMap(left(), right())
 }
@@ -32,7 +32,9 @@ export let unused() -> string = { "TREE_SHAKE_ME" }
 async function compile(binary, root) {
   const exec = (...args) => execFileSync(resolve(binary), args, { cwd: root, encoding: 'utf8' });
   const version = exec('--version').trim();
-  writeFileSync(join(root, 'batch.fl'), /^floe 0\.21\./.test(version) ? previousSource : source);
+  const compatibleSource = Number(version.match(/\b0\.(\d+)\./)?.[1]) < 36
+    ? source.replace('type Mapper =', 'typealias Mapper =') : source;
+  writeFileSync(join(root, 'batch.fl'), /^floe 0\.21\./.test(version) ? previousSource : compatibleSource);
   exec('build', 'batch.fl', '--emit', 'js', '--out-dir', 'lib');
   const js = readFileSync(join(root, 'lib/batch.js'), 'utf8');
   assert.match(js, /TREE_SHAKE_ME/);

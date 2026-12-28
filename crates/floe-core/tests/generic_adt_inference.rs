@@ -7,11 +7,11 @@ fn generic_adt_payloads_and_expected_results_agree() {
     let root = tempfile::tempdir().unwrap();
     let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
     let source = r#"
-export type Reply<T> = Ready(T) | Missing
-export type Pair<T> = Both(T, T) | Empty
-export type Nested<T> = NestedValue(Option<Reply<T>>) | NoNested
+export enum Reply<T> { Ready(T), Missing, }
+export enum Pair<T> { Both(T, T), Empty, }
+export enum Nested<T> { NestedValue(Option<Reply<T>>), NoNested, }
 export fn ready(value: string): Reply<string> { Ready(value) }
-export type Mapper<T> = MapReply((T) -> Reply<T>) | NoMapper
+export enum Mapper<T> { MapReply((T) -> Reply<T>), NoMapper, }
 export fn callback(): Mapper<string> { MapReply((value) => Ready(value)) }
 export fn generic<T>(value: T): Reply<T> { Ready(value) }
 export fn named(): Reply<string> { Ready("named") }
@@ -25,7 +25,7 @@ export fn unrelated(): Reply<string> {
     Ready("ok")
 }
 export fn nestedMissing(): Nested<string> { NestedValue(Some(Missing)) }
-export type Tree<T> = Leaf(T) | Branch(Tree<T>)
+export enum Tree<T> { Leaf(T), Branch(Tree<T>), }
 export fn tree(): Reply<Tree<string>> { Ready(Leaf("leaf")) }
 export fn convert(value: Reply<number>): Reply<string> { Ready("converted") }
 export fn argumentContext(): Reply<string> { convert(Ready(42)) }
@@ -108,7 +108,7 @@ fn generic_adt_rejects_conflicting_substitutions() {
         ),
     ] {
         let source = format!(
-            "type Reply<T> = Ready(T) | Missing\ntype Pair<T> = Both(T, T) | Empty\n{body}"
+            "enum Reply<T> {{ Ready(T), Missing, }}\nenum Pair<T> {{ Both(T, T), Empty, }}\n{body}"
         );
         let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
         let output = compiler.compile_file(&root.path().join(format!("{name}.fl")), source);
@@ -123,7 +123,7 @@ fn generic_adt_preserves_inferred_parameter_relationship() {
     let output = compiler.compile_file(
         &root.path().join("inferred.fl"),
         r#"
-type Reply<T> = Ready(T) | Missing
+enum Reply<T> { Ready(T), Missing, }
 fn wrap(value) { Ready(value) }
 export fn stringReply(): Reply<string> { wrap("wrapped") }
 export fn numberReply(): Reply<number> { wrap(42) }
@@ -181,9 +181,9 @@ fn check_strict_consumer(root: &std::path::Path) {
 fn recursive_and_opaque_generic_constructors_preserve_arguments() {
     let root = tempfile::tempdir().unwrap();
     let source = r#"
-export type Tree<T> = Leaf(T) | Branch(Tree<T>)
-export type Reply<T> = Ready(T) | Missing
-export opaque type Secret<T> = SecretValue(T) | NoSecret
+export enum Tree<T> { Leaf(T), Branch(Tree<T>), }
+export enum Reply<T> { Ready(T), Missing, }
+export opaque enum Secret<T> { SecretValue(T), NoSecret, }
 export fn branch(): Tree<string> { Branch(Branch(Leaf("leaf"))) }
 export fn nested(): Reply<Tree<string>> { Ready(Branch(Leaf("nested"))) }
 export fn secret(): Secret<string> { SecretValue("secret") }
@@ -236,7 +236,7 @@ fn recursive_and_opaque_generic_boundaries_reject_changed_arguments() {
         ("opaque_assignment", "fn bad(value: Secret<number>) { const wrong: Secret<string> = value\nwrong }"),
         ("opaque_argument", "fn consume(value: Secret<string>): Secret<string> { value }\nfn bad(value: Secret<number>) { consume(value) }"),
     ] {
-        let source = format!("type Tree<T> = Leaf(T) | Branch(Tree<T>)\ntype Reply<T> = Ready(T) | Missing\nopaque type Secret<T> = SecretValue(T) | NoSecret\n{body}");
+        let source = format!("enum Tree<T> {{ Leaf(T), Branch(Tree<T>), }}\nenum Reply<T> {{ Ready(T), Missing, }}\nopaque enum Secret<T> {{ SecretValue(T), NoSecret, }}\n{body}");
         let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
         let output = compiler.compile_file(&root.path().join(format!("{name}.fl")), source);
         assert!(output.has_errors(), "{name} accepted changed arguments");
@@ -247,7 +247,7 @@ fn recursive_and_opaque_generic_boundaries_reject_changed_arguments() {
 fn opaque_generic_union_cannot_be_opened_in_another_module() {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("secret.fl"), r#"
-export opaque type Secret<T> = SecretValue(T) | NoSecret
+export opaque enum Secret<T> { SecretValue(T), NoSecret, }
 export fn secret(): Secret<string> { SecretValue("secret") }
 "#).unwrap();
     let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
@@ -282,13 +282,13 @@ fn generic_adt_substitution_covers_payload_containers() {
         ("Alias", "BoxAlias<T>", "payload.Box<string>", "{ value: 'alias' }"),
         ("Nested", "Promise<Option<Box<T>>>", "Promise<payload.Box<string> | undefined>", "Promise.resolve({ value: 'nested' })"),
     ];
-    let declarations = "export type Box<T> = { value: T }\nexport typealias BoxAlias<T> = Box<T>\n";
+    let declarations = "export struct Box<T> { value: T }\nexport type BoxAlias<T> = Box<T>\n";
     let mut source = declarations.to_string();
     let mut driver = "import * as payload from './containers.ts';\n".to_string();
     for (name, container, typescript, value) in containers {
         let concrete = container.replace('T', "string");
         source.push_str(&format!(
-            "export type Container{name}<T> = Payload{name}({container}) | Empty{name}\n\
+            "export enum Container{name}<T> {{ Payload{name}({container}), Empty{name}, }}\n\
              export fn make{name}(value: {concrete}): Container{name}<string> {{ Payload{name}(value) }}\n\
              export fn read{name}(value: {concrete}): Container{name}<string> {{ match make{name}(value) {{ Payload{name}(item) -> make{name}(item), Empty{name} -> make{name}(value) }} }}\n"
         ));
@@ -297,7 +297,7 @@ fn generic_adt_substitution_covers_payload_containers() {
              const projected = payload.read{name}(value); \
              if (result.__tag !== 'Payload{name}' || result.value !== value || projected.__tag !== 'Payload{name}' || projected.value !== value) throw Error('{name} payload identity'); }}\n"
         ));
-        let bad = format!("{declarations}type Container<T> = Payload({container}) | Empty\nfn bad(value: {concrete}): Container<number> {{ Payload(value) }}");
+        let bad = format!("{declarations}enum Container<T> {{ Payload({container}), Empty, }}\nfn bad(value: {concrete}): Container<number> {{ Payload(value) }}");
         let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
         let output = compiler.compile_file(&root.path().join(format!("bad_{name}.fl")), bad);
         assert!(output.has_errors(), "{name} accepted an incompatible substitution");
@@ -316,11 +316,11 @@ fn generic_adt_substitution_covers_payload_containers() {
 fn projected_generic_record_and_alias_payloads_keep_structural_types() {
     let root = tempfile::tempdir().unwrap();
     let source = r#"
-export type Box<T> = { value: T }
-typealias BoxAlias<T> = Box<T>
-typealias OptionalBox<T> = Option<BoxAlias<T>>
-export type Envelope<T> = Packed(Box<T>) | Empty
-export type AliasedEnvelope<T> = AliasPacked(OptionalBox<T>) | AliasEmpty
+export struct Box<T> { value: T }
+type BoxAlias<T> = Box<T>
+type OptionalBox<T> = Option<BoxAlias<T>>
+export enum Envelope<T> { Packed(Box<T>), Empty, }
+export enum AliasedEnvelope<T> { AliasPacked(OptionalBox<T>), AliasEmpty, }
 fn consume(value: Box<string>): string { value.value }
 export fn read(value: Envelope<string>): string {
     match value { Packed(box) -> consume(box), Empty -> "empty" }
@@ -356,10 +356,10 @@ if (read(envelope()) !== 'record' || aliasRead(aliasEnvelope()) !== 'alias') thr
 fn result_context_follows_named_slots_and_result_positions() {
     let root = tempfile::tempdir().unwrap();
     let source = r#"
-export type Reply<T> = Ready(T) | Missing
-export type Color = Red | Blue
-export type Pair<T> = Both(T, T) | Neither
-type Holder = { ignored: Reply<number>, selected: Reply<string> }
+export enum Reply<T> { Ready(T), Missing, }
+export enum Color { Red, Blue, }
+export enum Pair<T> { Both(T, T), Neither, }
+struct Holder { ignored: Reply<number>, selected: Reply<string> }
 fn accept(value: Result<number, string>): Result<number, string> { value }
 fn reordered(note: string, value: Result<number, string>): Result<number, string> { value }
 fn piped(seed: number, value: Result<number, string>): Result<number, string> { value }
@@ -433,7 +433,7 @@ fn contextual_inference_still_rejects_wrong_result_payloads() {
         ("nominal", "fn bad(): Reply<Color> { Ready(Yellow) }"),
         ("nominal_pair", "fn bad(): Pair<Color> { Both(Red, Yellow) }"),
     ] {
-        let source = format!("type Reply<T> = Ready(T) | Missing\ntype Pair<T> = Both(T, T) | Neither\ntype Color = Red | Blue\ntype Shade = Yellow | Green\n{body}");
+        let source = format!("enum Reply<T> {{ Ready(T), Missing, }}\nenum Pair<T> {{ Both(T, T), Neither, }}\nenum Color {{ Red, Blue, }}\nenum Shade {{ Yellow, Green, }}\n{body}");
         let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
         let output = compiler.compile_file(&root.path().join(format!("{name}.fl")), source);
         assert!(output.has_errors(), "{name} accepted an incompatible result");
@@ -444,8 +444,8 @@ fn contextual_inference_still_rejects_wrong_result_payloads() {
 fn constructor_statements_and_tuple_projection_evaluate_payloads_once() {
     let root = tempfile::tempdir().unwrap();
     let source = r#"
-export type Reply<T> = Ready(T) | Missing
-type Holder = { value: number }
+export enum Reply<T> { Ready(T), Missing, }
+struct Holder { value: number }
 export fn run(): (Reply<string>, number, Reply<string>, number) {
     let count = 0
     const tick = () => { count = count + 1
@@ -479,7 +479,7 @@ if (checked.__tag !== 'Ready' || checked.value !== 'tuple' || after !== 4) throw
 fn piped_constructors_use_the_destination_parameter_context() {
     let root = tempfile::tempdir().unwrap();
     let source = r#"
-export type Reply<T> = Ready(T) | Missing
+export enum Reply<T> { Ready(T), Missing, }
 fn accept(value: Result<number, string>, note: string): Result<number, string> { value }
 fn last(note: string, value: Result<number, string>): Result<number, string> { value }
 fn twice(first: Result<number, string>, second: Result<number, string>): Result<number, string> { first }
@@ -537,7 +537,7 @@ fn piped_constructor_context_rejects_incompatible_slots() {
         ("adt", "fn stage(value: Reply<number>): Reply<string> { Ready(\"stage\") }\nfn bad(): Reply<string> { Ready(\"wrong\") |> stage }"),
         ("optional", "fn stage(value: Option<Reply<number>>): string { \"stage\" }\nfn bad(): string { Some(Ready(\"wrong\")) |> stage }"),
     ] {
-        let source = format!("type Reply<T> = Ready(T) | Missing\n{body}");
+        let source = format!("enum Reply<T> {{ Ready(T), Missing, }}\n{body}");
         let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
         let output = compiler.compile_file(&root.path().join(format!("{name}.fl")), source);
         assert!(output.has_errors(), "{name} accepted an incompatible piped input");
@@ -548,8 +548,8 @@ fn piped_constructor_context_rejects_incompatible_slots() {
 fn piped_local_member_constructors_use_the_member_signature() {
     let root = tempfile::tempdir().unwrap();
     let source = r#"
-export type Reply<T> = Ready(T) | Missing
-type Operations = { accept: (Result<number, string>, string) -> Result<number, string> }
+export enum Reply<T> { Ready(T), Missing, }
+struct Operations { accept: (Result<number, string>, string) -> Result<number, string> }
 fn accept(value: Result<number, string>, note: string): Result<number, string> { value }
 fn render(value: Result<number, string>, note: string): Reply<string> { Ready(note) }
 const ops = { accept: accept, render: render }

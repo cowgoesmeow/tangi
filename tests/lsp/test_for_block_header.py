@@ -19,7 +19,7 @@ from .conftest import (
 
 
 SINGLE_FILE = """\
-type Container = { label: string }
+struct Container { label: string }
 
 trait Greeter {
     fn hello(self): string
@@ -67,7 +67,7 @@ class TestForBlockHeaderGotoDef:
         )
         impl_src = (
             'import { Greeter } from "./greeter"\n'
-            "export type MyGreeter = { prefix: string }\n"
+            "export struct MyGreeter { prefix: string }\n"
             "impl Greeter for MyGreeter {\n"
             "    fn hello(self): string { self.prefix }\n"
             "}\n"
@@ -107,7 +107,7 @@ class TestDependentRecheck:
         )
         impl_src = (
             'import { Greeter } from "./greeter"\n'
-            "export type MyGreeter = { prefix: string }\n"
+            "export struct MyGreeter { prefix: string }\n"
             "impl Greeter for MyGreeter {\n"
             "    fn hello(self): string { self.prefix }\n"
             "}\n"

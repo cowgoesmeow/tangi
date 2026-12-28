@@ -26,7 +26,7 @@ fn package() -> tempfile::TempDir {
 fn init(dir: tempfile::TempDir) -> tempfile::TempDir {
     fs::create_dir(dir.path().join("src")).unwrap();
     fs::write(dir.path().join("package.json"), r#"{"name":"@acme/users","version":"1.0.0","type":"module","files":["generated"],"floe":{"emit":"js","outDir":"generated"},"exports":{".":{"types":"./generated/index.d.ts","import":"./generated/index.js"}}}"#).unwrap();
-    fs::write(dir.path().join("src/index.fl"), "export fn twice(n: number): number { n * 2 }\nexport type State = | Ready { user: string } | Pair(number, boolean) | Empty\nexport fn state(): State { Ready(user: \"Ada\") }\nexport fn load(n: number): Result<number, string> { if n > 0 { Ok(n) } else { Err(\"bad\") } }\nexport fn nickname(): Option<string> { None }\n").unwrap();
+    fs::write(dir.path().join("src/index.fl"), "export fn twice(n: number): number { n * 2 }\nexport enum State { Ready { user: string }, Pair(number, boolean), Empty, }\nexport fn state(): State { Ready(user: \"Ada\") }\nexport fn load(n: number): Result<number, string> { if n > 0 { Ok(n) } else { Err(\"bad\") } }\nexport fn nickname(): Option<string> { None }\n").unwrap();
     dir
 }
 
@@ -577,8 +577,8 @@ fn generated_helpers_preserve_public_unions_and_exact_optional_records() {
     fs::write(
         root.join("src/index.fl"),
         r#"
-export type Reply<T> = Ready(T) | Missing
-export typealias Patch = Partial<{ label: string }>
+export enum Reply<T> { Ready(T), Missing, }
+export type Patch = Partial<{ label: string }>
 export fn echo(reply: Reply<string>): Reply<string> { reply }
 export fn patch(value: Patch): Patch { value }
 export fn ready<T>(value: T): Reply<T> { Ready(value) }

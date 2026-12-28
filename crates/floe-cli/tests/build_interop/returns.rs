@@ -4,8 +4,8 @@ use super::{RECORDER, compile, fixture, rejected, run_checked};
 fn literal_union_returns_survive_exports_imports_and_declarations() {
     let dir = fixture(&[
         ("keys.fl", r#"
-export typealias Field = OneOf<"img_url", "background_img_url">
-export typealias Key = OneOf<"imgUrl", "backgroundImgUrl">
+export type Field = OneOf<"img_url", "background_img_url">
+export type Key = OneOf<"imgUrl", "backgroundImgUrl">
 export fn imageKey(field: Field): Key {
     match field {
         "img_url" -> "imgUrl",
@@ -72,7 +72,7 @@ console.log(JSON.stringify([keys, a, b, c]));
 fn literal_union_review_async_wrappers_concat_partial_and_pipes() {
     let dir = fixture(&[
         ("keys.fl", r#"
-export typealias Key = OneOf<"a", "b">
+export type Key = OneOf<"a", "b">
 export fn choose(flag: boolean) { if flag { "a" } else { "b" } }
 export async fn later(flag: boolean) { if flag { "a" } else { "b" } }
 export fn select(key: Key, flag: boolean): Key { if flag { key } else { "b" } }

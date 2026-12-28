@@ -258,7 +258,7 @@ fn native(
         if let ItemKind::Import(import) = &item.kind
             && import.source.starts_with("./nominal-")
         {
-            let module = Parser::parse("export type Item = { value: number }")
+            let module = Parser::parse("export struct Item { value: number }")
                 .map_err(|e| anyhow::anyhow!("{e:?}"))?;
             let mut resolved = ResolvedImports::default();
             for item in module.items {

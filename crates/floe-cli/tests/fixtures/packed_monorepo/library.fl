@@ -8,7 +8,7 @@ export fn next(value: number) {
     increment(value)
 }
 
-export type Status = Ready { value: string } | Missing
+export enum Status { Ready { value: string }, Missing, }
 
 export fn currentStatus(): Status {
     Ready(value: "packed")
@@ -18,13 +18,13 @@ import trusted { AccountAlias, AccountNode, Selection, accountTree, selectAccoun
 export { accountId as makeAccountId } from "@qualification/sdk"
 export { oneSelection, allSelection } from "@qualification/sdk"
 
-export typealias PublicAccountId = AccountAlias
+export type PublicAccountId = AccountAlias
 
-export typealias PublicTree = AccountNode
+export type PublicTree = AccountNode
 
-export typealias PublicSelection = Selection
+export type PublicSelection = Selection
 
-export typealias StatusAlias = Status
+export type StatusAlias = Status
 
 export fn tree(id: AccountAlias) {
     accountTree(id)
@@ -38,22 +38,22 @@ export fn boxedTree(id: AccountAlias) {
     envelope(accountTree(id))
 }
 
-type PrivateLabel = {
+struct PrivateLabel {
     label: string,
 }
 
-type PrivateCount = {
+struct PrivateCount {
     count: number,
 }
 
-export typealias Combined = PrivateLabel & PrivateCount
+export type Combined = PrivateLabel & PrivateCount
 
-export type LocalTree = {
+export struct LocalTree {
     value: string,
     children: Array<LocalTree>,
 }
 
-export typealias LocalTreeAlias = LocalTree
+export type LocalTreeAlias = LocalTree
 
 export fn localTree(): LocalTreeAlias {
     LocalTree { value: "root", children: [] }

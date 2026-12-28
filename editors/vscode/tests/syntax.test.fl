@@ -69,7 +69,7 @@ const mask = 0xff
 const enabled = true || false
 //                   ^^ keyword.operator.logical.floe
 
-type Combined = { ...Base }
+struct Combined { ...Base }
 //                ^^^ keyword.operator.spread.floe
 
 const button = <button data-state="ready" />
@@ -84,7 +84,7 @@ const increment = (value: number) => value + 1
 // <-- storage.type.floe
 //                                ^^ keyword.operator.arrow.floe
 
-typealias Callback = (number) -> number
+type Callback = (number) -> number
 //                            ^^ keyword.operator.arrow.floe
 
 fn counter() {

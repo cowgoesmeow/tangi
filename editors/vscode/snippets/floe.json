@@ -19,7 +19,9 @@
   },
   "Default Export": {
     "prefix": "edef",
-    "body": ["export default ${1:name}"],
+    "body": [
+      "export default ${1:name}"
+    ],
     "description": "Promote a named binding to the module's default export"
   },
   "Async Function": {
@@ -95,15 +97,6 @@
     ],
     "description": "Match on Option"
   },
-  "Type Record": {
-    "prefix": "type",
-    "body": [
-      "type ${1:Name} = {",
-      "\t${2:field}: ${3:Type},",
-      "}"
-    ],
-    "description": "Record type declaration"
-  },
   "Brace Record Construction": {
     "prefix": "rec",
     "body": [
@@ -117,22 +110,6 @@
       "${1:TypeName} { ${2:field}: ${3:newValue}, ..${0:base} }"
     ],
     "description": "Record update with spread — explicit field wins, `..base` provides the rest"
-  },
-  "Type Union": {
-    "prefix": "union",
-    "body": [
-      "type ${1:Name} =",
-      "\t| ${2:Variant1}",
-      "\t| ${3:Variant2}"
-    ],
-    "description": "Union type declaration"
-  },
-  "Typealias": {
-    "prefix": "typealias",
-    "body": [
-      "typealias ${1:Name} = ${0:Type}"
-    ],
-    "description": "Structural type alias"
   },
   "React Component": {
     "prefix": "comp",
@@ -168,45 +145,38 @@
   },
   "Mutable Local": {
     "prefix": "let",
-    "body": ["let ${1:name} = ${0:value}"],
+    "body": [
+      "let ${1:name} = ${0:value}"
+    ],
     "description": "Mutable local binding inside a function"
   },
   "Assignment": {
     "prefix": "assign",
-    "body": ["${1:name} = ${0:value}"],
+    "body": [
+      "${1:name} = ${0:value}"
+    ],
     "description": "Reassign a mutable local"
   },
   "Newtype": {
     "prefix": "newtype",
     "body": [
-      "type ${1:Name} = ${1:Name}(${2:string})"
+      "enum ${1:Name} { ${1:Name}(${2:string}), }"
     ],
     "description": "Newtype wrapper"
   },
   "Opaque Type": {
     "prefix": "opaque",
     "body": [
-      "opaque type ${1:Name} = ${1:Name}(${2:string})"
+      "opaque type ${1:Name} = ${2:string}"
     ],
     "description": "Opaque type"
-  },
-  "For Block": {
-    "prefix": "for",
-    "body": [
-      "for ${1:Type} {",
-      "\texport fn ${2:name}(self): ${3:ReturnType} {",
-      "\t\t$0",
-      "\t}",
-      "}"
-    ],
-    "description": "For block - register inherent pipe-functions on a type"
   },
   "Import For Type": {
     "prefix": "impfor",
     "body": [
       "import { for ${2:Type} } from \"${1:module}\""
     ],
-    "description": "Import a for-block's inherent methods by type"
+    "description": "Import inherent methods by type"
   },
   "Trait Declaration": {
     "prefix": "trait",
@@ -312,12 +282,16 @@
   },
   "Option from Nullable": {
     "prefix": "fromnullable",
-    "body": ["Option.fromNullable(${0:value})"],
+    "body": [
+      "Option.fromNullable(${0:value})"
+    ],
     "description": "Convert null to None and a non-null value to Some"
   },
   "Option to Nullable": {
     "prefix": "tonullable",
-    "body": ["Option.toNullable(${0:option})"],
+    "body": [
+      "Option.toNullable(${0:option})"
+    ],
     "description": "Convert None to null and unwrap Some"
   },
   "Use Guard (Result)": {
@@ -326,5 +300,42 @@
       "use ${1:value} <- Result.guard(${2:result}, (${3:e}) => ${0:fallback})"
     ],
     "description": "Result guard — unwraps `Ok` into `value`, runs the error handler on `Err`"
+  },
+  "Struct": {
+    "prefix": "struct",
+    "body": [
+      "struct ${1:Name} {",
+      "\t${2:field}: ${3:Type},",
+      "}"
+    ],
+    "description": "Nominal record declaration"
+  },
+  "Enum": {
+    "prefix": "enum",
+    "body": [
+      "enum ${1:Name} {",
+      "\t${2:Variant1},",
+      "\t${3:Variant2},",
+      "}"
+    ],
+    "description": "Tagged enum declaration"
+  },
+  "Type Alias": {
+    "prefix": "type",
+    "body": [
+      "type ${1:Name} = ${0:Type}"
+    ],
+    "description": "Structural type alias"
+  },
+  "Inherent Implementation": {
+    "prefix": "impl",
+    "body": [
+      "impl ${1:Type} {",
+      "\texport fn ${2:name}(self): ${3:ReturnType} {",
+      "\t\t$0",
+      "\t}",
+      "}"
+    ],
+    "description": "Register inherent pipe-functions on a type"
   }
 }

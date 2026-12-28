@@ -34,7 +34,9 @@ for (const binary of [process.env.FLOE_BASELINE!, process.env.FLOE!].map(binary 
       for (let n = 1; n < size; n++) {
         mkdirSync(join(root, `src/group${n}`));
         const source = 'import { base } from "../base"\n' +
-          'export type Row = { id: number, label: string }\n' +
+          (Number(version.match(/\b0\.(\d+)\./)?.[1]) < 36
+            ? 'export type Row = { id: number, label: string }\n'
+            : 'export struct Row { id: number, label: string }\n') +
           Array.from({ length: 16 }, (_, i) =>
             `export fn value${i}(row: Row): number { base(row.id) + ${configured ? "buildNumber" : n} + ${i} }\n`).join("");
         inputBytes += Buffer.byteLength(source);

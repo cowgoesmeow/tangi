@@ -882,7 +882,9 @@ impl Checker {
         }
         if let Some(info) = self.env.lookup_type(name)
             && !info.type_params.is_empty()
-            && matches!(info.def, super::TypeDef::Union(_))
+            && (matches!(info.def, super::TypeDef::Union(_))
+                || (matches!(info.def, super::TypeDef::Record(_))
+                    && !matches!(self.env.lookup(name), Some(Type::Foreign { .. }))))
         {
             self.check_type_arg_arity(name, info.type_params.len(), type_args.len(), span);
             let applied = Type::Applied {

@@ -144,9 +144,9 @@ fn native_grouped_type_alias_is_rejected_instead_of_losing_parentheses() {
     // Native Floe type-expression syntax does not yet admit grouped unions.
     fs::write(
         root.path().join("grouped.fl"),
-        "type Label = { label: string }\n\
-         type Count = { count: number }\n\
-         export typealias Grouped = (Label | Count) & { enabled: boolean }\n",
+        "struct Label { label: string }\n\
+         struct Count { count: number }\n\
+         export type Grouped = (Label | Count) & { enabled: boolean }\n",
     )
     .unwrap();
     let output = floe(root.path(), &["check", "grouped.fl"]);

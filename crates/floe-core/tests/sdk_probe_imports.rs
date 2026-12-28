@@ -10,7 +10,7 @@ fn imported_users_keep_shapes_at_sdk_boundaries() {
         for (field, valid) in [("string", true), ("number", false)] {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path();
-            fs::write(root.join("types.fl"), format!("typealias Label = {field}\nexport type User = {{ label: Label }}\n")).unwrap();
+            fs::write(root.join("types.fl"), format!("type Label = {field}\nexport struct User {{ label: Label }}\n")).unwrap();
             fs::write(root.join("sdk.ts"), "export function label(user: { label: string }): string { return user.label; }").unwrap();
             let source = format!("import {{ {binding} }} from \"./types\"\nimport trusted {{ label }} from \"./sdk\"\nexport fn show(user: {local}): string {{ label(user) }}\n");
             fs::write(root.join("main.fl"), &source).unwrap();
@@ -27,14 +27,14 @@ fn imported_users_keep_shapes_at_sdk_boundaries() {
 fn producer_dependencies_keep_their_scopes() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    fs::write(root.join("strings.fl"), "typealias Label = string\nexport type User = { label: Label }\n").unwrap();
-    fs::write(root.join("numbers.fl"), "typealias Label = number\nexport type User = { label: Label }\n").unwrap();
+    fs::write(root.join("strings.fl"), "type Label = string\nexport struct User { label: Label }\n").unwrap();
+    fs::write(root.join("numbers.fl"), "type Label = number\nexport struct User { label: Label }\n").unwrap();
     fs::write(root.join("sdk.ts"), "export function text(user: { label: string }): string { return user.label; }\nexport function numeric(user: { label: number }): number { return user.label; }\n").unwrap();
     let source = r#"
 import { User } from "./strings"
 import { User as NumberUser } from "./numbers"
 import trusted { text, numeric } from "./sdk"
-typealias Label = boolean
+type Label = boolean
 export fn show(user: User): string { text(user) }
 export fn count(user: NumberUser): number { numeric(user) }
 "#;
@@ -61,7 +61,7 @@ fn producer_sdk_imports_do_not_duplicate_consumer_bindings() {
     fs::create_dir_all(root.join("node_modules/sdk")).unwrap();
     fs::write(root.join("node_modules/sdk/package.json"), r#"{"name":"sdk","types":"index.d.ts"}"#).unwrap();
     fs::write(root.join("node_modules/sdk/index.d.ts"), "export interface Label { value: string }\nexport declare function text(user: { label: Label }): string;\n").unwrap();
-    fs::write(root.join("types.fl"), "import trusted { Label } from \"sdk\"\nexport type User = { label: Label }\n").unwrap();
+    fs::write(root.join("types.fl"), "import trusted { Label } from \"sdk\"\nexport struct User { label: Label }\n").unwrap();
     let source = "import { User } from \"./types\"\nimport trusted { Label, text } from \"sdk\"\nexport fn show(user: User): string { text(user) }\n";
     fs::write(root.join("main.fl"), source).unwrap();
     let compiled = PackageCompiler::new(root.to_owned()).in_revision()
@@ -77,7 +77,7 @@ fn producer_relative_foreign_aliases_resolve_from_the_producer() {
     fs::create_dir(root.join("consumer")).unwrap();
     fs::write(root.join("producer/models.ts"), "export interface Label { value: string }\n").unwrap();
     fs::write(root.join("consumer/models.ts"), "export interface Label { value: number }\n").unwrap();
-    fs::write(root.join("producer/types.fl"), "import trusted { Label as LocalLabel } from \"./models\"\nexport type User = { label: LocalLabel }\n").unwrap();
+    fs::write(root.join("producer/types.fl"), "import trusted { Label as LocalLabel } from \"./models\"\nexport struct User { label: LocalLabel }\n").unwrap();
     fs::write(root.join("consumer/sdk.ts"), "export function text(user: { label: { value: string } }): string { return user.label.value; }\n").unwrap();
     for binding in ["User", "User as Person"] {
         let local = if binding == "User" { "User" } else { "Person" };
@@ -108,7 +108,7 @@ fn imported_callback_unions_keep_exported_type_precedence() {
         ("Array<OneOf<() -> string, number>>", "Array<(() => string) | number>"),
         ("Intersect<OneOf<() -> string, number>, { tag: string }>", "((() => string) | number) & { tag: string }"),
     ] {
-        fs::write(root.join("types.fl"), format!("export type User = {{ value: {floe} }}\n")).unwrap();
+        fs::write(root.join("types.fl"), format!("export struct User {{ value: {floe} }}\n")).unwrap();
         fs::write(root.join("sdk.ts"), format!("export function inspect(user: {{ value: {typescript} }}): string {{ return String(user.value); }}\n")).unwrap();
         let source = "import { User } from \"./types\"\nimport trusted { inspect } from \"./sdk\"\nexport fn show(user: User): string { inspect(user) }\n";
         fs::write(root.join("main.fl"), source).unwrap();
@@ -129,7 +129,7 @@ fn foreign_record_fields_cannot_satisfy_unverified_local_contracts() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     fs::write(root.join("models.ts"), "export interface Label { value: string }\n").unwrap();
-    fs::write(root.join("types.fl"), "import trusted { Label } from \"./models\"\nexport type User = { label: Label }\n").unwrap();
+    fs::write(root.join("types.fl"), "import trusted { Label } from \"./models\"\nexport struct User { label: Label }\n").unwrap();
     for body in [
         "fn local(user: { label: () -> string }): string { user.label() }\nexport fn show(user: User): string { local(user) }\n",
         "export fn show(user: User): { label: () -> string } { user }\n",
@@ -151,7 +151,7 @@ fn producer_relative_dependencies_preserve_filename_suffixes() {
     let root = dir.path();
     fs::write(root.join("models.ts"), "export interface Label { value: number }\n").unwrap();
     fs::write(root.join("models.generated.ts"), "export interface Label { value: string }\n").unwrap();
-    fs::write(root.join("types.fl"), "import trusted { Label as LocalLabel } from \"./models.generated\"\nexport type User = { label: LocalLabel }\n").unwrap();
+    fs::write(root.join("types.fl"), "import trusted { Label as LocalLabel } from \"./models.generated\"\nexport struct User { label: LocalLabel }\n").unwrap();
     fs::write(root.join("sdk.ts"), "export function text(user: { label: { value: string } }): string { return user.label.value; }\n").unwrap();
     let source = "import { User as Person } from \"./types\"\nimport trusted { text } from \"./sdk\"\nexport fn show(user: Person): string { text(user) }\n";
     fs::write(root.join("main.fl"), source).unwrap();
@@ -166,7 +166,7 @@ fn barrels_forward_producer_relative_dependencies() {
     let root = dir.path();
     fs::create_dir(root.join("producer")).unwrap();
     fs::write(root.join("producer/models.ts"), "export interface Label { value: string }\n").unwrap();
-    fs::write(root.join("producer/types.fl"), "import trusted { Label as LocalLabel } from \"./models\"\nexport type User = { label: LocalLabel }\n").unwrap();
+    fs::write(root.join("producer/types.fl"), "import trusted { Label as LocalLabel } from \"./models\"\nexport struct User { label: LocalLabel }\n").unwrap();
     fs::write(root.join("barrel.fl"), "export { User as Forwarded } from \"./producer/types\"\n").unwrap();
     fs::write(root.join("outer.fl"), "export { Forwarded as ExportedUser } from \"./barrel\"\n").unwrap();
     fs::write(root.join("sdk.ts"), "export function text(user: { label: { value: string } }): string { return user.label.value; }\n").unwrap();
@@ -188,7 +188,7 @@ fn verified_sdk_members_keep_imported_foreign_field_evidence() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     fs::write(root.join("models.ts"), "export interface Label { value: string }\n").unwrap();
-    fs::write(root.join("types.fl"), "import trusted { Label } from \"./models\"\nexport type User = { label: Label }\n").unwrap();
+    fs::write(root.join("types.fl"), "import trusted { Label } from \"./models\"\nexport struct User { label: Label }\n").unwrap();
     fs::write(root.join("sdk.ts"), "export const sdk = { inspect(user: { label: { value: string } }): string { return user.label.value; } };\n").unwrap();
     let source = "import { User } from \"./types\"\nimport trusted { sdk } from \"./sdk\"\nexport fn show(user: User): string { sdk.inspect(user) }\n";
     fs::write(root.join("main.fl"), source).unwrap();
@@ -210,7 +210,7 @@ fn barrels_keep_distinct_producer_foreign_namespaces() {
     for (producer, value) in [("a", "string"), ("b", "number")] {
         fs::create_dir(root.join(producer)).unwrap();
         fs::write(root.join(producer).join("models.ts"), format!("export interface Label {{ value: {value} }}\n")).unwrap();
-        fs::write(root.join(producer).join("types.fl"), "import trusted { Label } from \"./models\"\nexport type User = { label: Label }\n").unwrap();
+        fs::write(root.join(producer).join("types.fl"), "import trusted { Label } from \"./models\"\nexport struct User { label: Label }\n").unwrap();
     }
     fs::write(root.join("barrel.fl"), "export { User as TextUser } from \"./a/types\"\nexport { User as NumberUser } from \"./b/types\"\n").unwrap();
     fs::write(root.join("outer.fl"), "export { TextUser as Text, NumberUser as Numeric } from \"./barrel\"\n").unwrap();

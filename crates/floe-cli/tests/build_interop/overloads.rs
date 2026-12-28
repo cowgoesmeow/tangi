@@ -8,16 +8,16 @@ fn imported_union_overloads_keep_producer_dispatch_for_calls_and_pipes() {
     fs::write(
         root.join("left.fl"),
         r#"
-export type Left = Ready(number) | Waiting
-for Left {
+export enum Left { Ready(number), Waiting, }
+impl Left {
     export fn describe(self): number { match self { Ready(n) -> n + 10, Waiting -> 0 } }
 }
 "#,
     )
     .unwrap();
     fs::write(root.join("right.fl"), r#"
-export type Right = Text(string) | Empty
-for Right {
+export enum Right { Text(string), Empty, }
+impl Right {
     export fn describe(self): string { match self { Text(s) -> `right:${s}`, Empty -> "empty" } }
 }
 "#).unwrap();

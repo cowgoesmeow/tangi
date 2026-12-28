@@ -16,7 +16,7 @@ const floe = StreamLanguage.define({
     if (stream.match(/^(?:"(?:\\.|[^"\\])*"?|`(?:\\.|[^`\\])*`?)/)) return "string";
     if (
       stream.match(
-        /^(?:export|import|from|trusted|type|fn|const|let|match|when|if|else|for|async|await|test|assert|true|false)\b/,
+        /^(?:export|import|from|trusted|type|struct|enum|impl|trait|opaque|self|fn|const|let|match|when|if|else|for|async|await|test|assert|true|false)\b/,
       )
     )
       return "keyword";

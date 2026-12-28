@@ -1190,10 +1190,10 @@ mod tests {
         for level in 0..8 {
             let next = level + 1;
             source.push_str(&format!(
-                "type Level{level}<T> = Branch{level}(Level{next}<T>, Level{next}<T>) | Empty{level}\n"
+                "enum Level{level}<T> {{ Branch{level}(Level{next}<T>, Level{next}<T>), Empty{level}, }}\n"
             ));
         }
-        source.push_str("type Level8<T> = Leaf(T) | Empty8\n");
+        source.push_str("enum Level8<T> { Leaf(T), Empty8, }\n");
         let source = std::sync::Arc::from(source);
         let (doc, _) = FloeLsp::analyse_document(
             &mut None, &HashMap::new(), &uri, &source, 1, || false,

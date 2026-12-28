@@ -4,7 +4,8 @@
 "fn" @keyword
 "async" @keyword
 "type" @keyword
-"typealias" @keyword
+"struct" @keyword
+"enum" @keyword
 "match" @keyword
 "if" @keyword
 "else" @keyword
@@ -49,6 +50,8 @@
 ; ── Types ────────────────────────────────────────────────
 (primitive_type) @type.builtin
 (type_identifier) @type
+(struct_declaration name: (type_identifier) @type.definition)
+(enum_declaration name: (type_identifier) @type.definition)
 (type_parameters "<" @punctuation.bracket ">" @punctuation.bracket)
 (type_arguments "<" @punctuation.bracket ">" @punctuation.bracket)
 
@@ -106,6 +109,7 @@
 "->" @operator
 "?" @operator
 (nullable_type "|" @operator)
+(string_union_type "|" @operator)
 (intersection_type "&" @operator)
 ".." @operator
 "..." @operator

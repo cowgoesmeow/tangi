@@ -799,13 +799,17 @@ impl Checker {
                 ErrorCode::TraitUsedAsType,
                 "trait used in expression position",
                 format!(
-                    "implement `{name}` for a type via `for MyType: {name} {{ ... }}`, then call the method on an instance"
+                    "implement `{name}` for a type via `impl {name} for MyType {{ ... }}`, then call the method on an instance"
                 ),
             );
             return Type::Error;
         }
 
         let obj_ty = self.check_expr_with_expected(object, None);
+        self.checked_member(object, field, span, obj_ty)
+    }
+
+    fn checked_member(&mut self, object: &Expr, field: &str, span: Span, obj_ty: Type) -> Type {
         // A selected foreign member belongs to this receiver occurrence only.
         if matches!(
             object.kind,
@@ -1552,7 +1556,56 @@ impl Checker {
         span: Span,
         pipe_array_literal: bool,
     ) -> Type {
-        if type_args.is_empty()
+        // Select an inherent method only after resolving the nominal owner. A
+        // callable field takes precedence; extension and native calls stay ordinary.
+        let mut receiver = None;
+        let mut selected = None;
+        if let ExprKind::Member { object, field } = &callee.kind
+            && self.struct_methods.contains_key(field)
+            && !matches!(&object.kind, ExprKind::Identifier(name) if self.stdlib.lookup(name, field).is_some() || self.is_trait(name))
+        {
+            if let ExprKind::Identifier(owner) = &object.kind
+                && let Some(method) = self.struct_methods[field].get(owner).cloned()
+                && !self.env.scopes.iter().skip(1).any(|scope| scope.contains_key(owner))
+            {
+                self.unused.used_names.insert(owner.clone());
+                self.expr_types.insert(object.id, Arc::new(Type::Named(owner.clone())));
+                self.record_dispatch(callee.id, owner, field, callee.span, false, None);
+                selected = Some(method);
+            } else {
+                let obj_ty = self.check_expr_with_expected(object, None);
+                if let Type::Named(owner) | Type::Applied { name: owner, .. } = &obj_ty
+                    && let Some(method) = self.struct_methods[field].get(owner).cloned()
+                    && method.takes_self()
+                    && let Type::Record(fields) = self.resolve_type_to_concrete(&obj_ty)
+                    && !fields.iter().any(|(name, _)| name == field)
+                {
+                    self.record_dispatch(callee.id, owner, field, callee.span, false, None);
+                    if let Some(dispatch) = self.expr_types.resolution_mut().dispatch.get_mut(&callee.id) {
+                        dispatch.receiver_argument = true;
+                    }
+                    receiver = Some(obj_ty);
+                    selected = Some(method);
+                } else {
+                    let member = self.checked_member(object, field, Span { start: callee.span.end - field.len(), ..callee.span }, obj_ty);
+                    self.expr_types.insert(callee.id, Arc::new(member.clone()));
+                    self.ctx.checked_pipe_callee = Some((callee.id, member));
+                }
+            }
+        } else if let ExprKind::Identifier(field) = &callee.kind
+            && let Some(dispatch) = self.expr_types.resolution().dispatch.get(&callee.id)
+            && !dispatch.stdlib
+        {
+            selected = self.struct_methods.get(field).and_then(|methods| methods.get(&dispatch.receiver)).cloned();
+        }
+        let method = selected.as_deref();
+        if let Some(method) = method {
+            self.expr_types.insert(callee.id, Arc::new(method.signature.clone()));
+            if type_args.len() > method.generics.len() {
+                self.emit_error("too many method type arguments", span, ErrorCode::TypeMismatch, "remove the extra type arguments");
+            }
+        }
+        if method.is_none() && type_args.is_empty()
             && !args.iter().any(is_hole)
             && let ExprKind::Identifier(name) = &callee.kind
             && let Some(union @ Type::Union { .. }) = self.env.lookup(name).cloned()
@@ -1571,7 +1624,7 @@ impl Checker {
             self.record_constructor(callee, &union);
             return self.check_generic_variant(name, &union, &params, args, span);
         }
-        if let ExprKind::Member { object, field } = &callee.kind
+        if method.is_none() && let ExprKind::Member { object, field } = &callee.kind
             && let ExprKind::Identifier(receiver) = &object.kind
             && self
                 .for_block_overloads
@@ -1722,14 +1775,15 @@ impl Checker {
         // `add3(_, 5, _)` lowers to `(a, c) => add3(a, 5, c)`.
         let has_placeholder = args.iter().any(is_hole);
 
-        let callee_ty = self
-            .ctx
-            .checked_pipe_callee
-            .take_if(|(id, _)| *id == callee.id)
-            .map_or_else(|| self.check_expr_with_expected(callee, None), |(_, ty)| ty);
+        let callee_ty = if let Some(method) = method {
+            method.signature.clone()
+        } else {
+            self.ctx.checked_pipe_callee.take_if(|(id, _)| *id == callee.id)
+                .map_or_else(|| self.check_expr_with_expected(callee, None), |(_, ty)| ty)
+        };
         let target = Self::call_target(callee);
         let argument_context = hydrator::instantiate(&callee_ty, &mut self.next_var);
-        let context_offset = usize::from(!piped_ty_was_none && !has_placeholder);
+        let context_offset = usize::from(receiver.is_some()) + usize::from(!piped_ty_was_none && !has_placeholder);
         // Pass 1: check non-arrow args now. Arrow args are deferred (marked
         // with `Type::Unknown`) until the callee's parameter types are known
         // so lambda-param hints can flow in. Without this, a destructured
@@ -1745,6 +1799,7 @@ impl Checker {
                     } else {
                         let slot = match arg {
                             Arg::Positional(_) => Some(index + context_offset),
+                            Arg::Named { label, .. } if method.is_some() => method.and_then(|m| m.names.iter().position(|name| name == label)),
                             Arg::Named { label, .. } => match &target.kind {
                                 ExprKind::Identifier(name) => self
                                     .fn_param_names
@@ -1767,7 +1822,7 @@ impl Checker {
         self.ctx.lambda_param_hints.clear();
 
         // Prefer the overload TSRS checked at this exact handler call.
-        if !(has_placeholder && piped_ty_was_none)
+        if method.is_none() && !(has_placeholder && piped_ty_was_none)
             && let ExprKind::Member { object, field } = &callee.kind
             && let Some(ty) =
                 self.lookup_prefixed_chain_probe(Some(callee.id), "__chain_call_", object, field)
@@ -1811,9 +1866,12 @@ impl Checker {
                 arg_types.insert(0, piped_ty);
             }
         }
+        if let Some(receiver) = receiver {
+            arg_types.insert(0, receiver);
+        }
 
         // A static method has no receiver argument to select it by.
-        if let ExprKind::Identifier(name) = &callee.kind
+        if method.is_none() && let ExprKind::Identifier(name) = &callee.kind
             && let Some(entries) = self.for_block_overloads.get(name)
             && let [(receiver, _)] = entries.as_slice()
             && self.has_declared_signature(name)
@@ -1828,7 +1886,7 @@ impl Checker {
         }
         // For-block overload resolution: if callee is a for-block function with
         // multiple overloads, select the one matching the first argument's type
-        let callee_ty = if let ExprKind::Identifier(name) = &callee.kind
+        let callee_ty = if method.is_none() && let ExprKind::Identifier(name) = &callee.kind
             && let Some(first_arg) = arg_types.first()
             && let Some(resolved) = self.resolve_for_block_overload(name, first_arg)
         {
@@ -1863,15 +1921,15 @@ impl Checker {
         // each call site gets its own fresh `Unbound` vars for the callee's
         // `Generic` vars so multiple calls to a polymorphic function can use
         // different types without the first call fixing the second.
+        let declared = match (method, &target.kind) {
+            (Some(method), _) => Some(&method.generics),
+            (None, ExprKind::Identifier(name)) => self.imported_fn_type_params.get(name),
+            _ => None,
+        };
         let callee_ty = if matches!(callee_ty, Type::Function { .. })
             && !resolved_type_args.is_empty()
-            && matches!(&target.kind, ExprKind::Identifier(name)
-                if self.imported_fn_type_params.get(name).is_some_and(|params| !params.is_empty()))
+            && declared.is_some_and(|params| !params.is_empty())
         {
-            let declared = match &target.kind {
-                ExprKind::Identifier(name) => self.imported_fn_type_params.get(name),
-                _ => None,
-            };
             let mut substitutions: HashMap<_, _> = declared
                 .into_iter()
                 .flatten()
@@ -1920,6 +1978,12 @@ impl Checker {
                 );
             }
             signature
+        } else if method.is_none() && !self.active_type_params.is_empty()
+            && matches!(&target.kind, ExprKind::Identifier(name) if self.env.scopes.iter().skip(1).any(|scope| scope.contains_key(name)))
+        {
+            // A callback parameter uses the enclosing function's type variables.
+            // Calling it must not freshen T -> U into an unrelated signature.
+            callee_ty
         } else {
             hydrator::instantiate(&callee_ty, &mut self.next_var)
         };
@@ -1932,6 +1996,7 @@ impl Checker {
             } => {
                 let callee_name = match &target.kind {
                     ExprKind::Identifier(name) => name.as_str(),
+                    ExprKind::Member { field, .. } if method.is_some() => field.as_str(),
                     _ => "<anonymous>",
                 };
                 // Native signatures describe this invocation, not the import's
@@ -1940,7 +2005,7 @@ impl Checker {
                     matches!(raw, interop::TsType::Function { params, .. }
                         if params.last().is_some_and(|p| matches!(p.ty, interop::TsType::Rest(_))))
                 });
-                if call_variadic.unwrap_or_else(|| {
+                if method.is_none() && call_variadic.unwrap_or_else(|| {
                     self.env
                         .lookup_def_span(callee_name)
                         .is_some_and(|span| self.expr_types.resolution().variadic.contains(&span))
@@ -1952,7 +2017,7 @@ impl Checker {
                 }
 
                 let declared_signature = self.has_declared_signature(callee_name);
-                let required_params = if declared_signature && call_variadic.is_none() {
+                let required_params = if method.is_none() && declared_signature && call_variadic.is_none() {
                     self.fn_required_params
                         .get(callee_name)
                         .copied()
@@ -1969,14 +2034,13 @@ impl Checker {
                 // supplied by name.
                 // Pipe calls pre-fill slot 0 with the piped value, so
                 // the user's positional args start filling from slot 1.
-                let piped_prefix = usize::from(!piped_ty_was_none && !has_placeholder);
-
-                let slot_check_ran =
-                    declared_signature && self.fn_param_names.contains_key(callee_name);
+                let piped_prefix = context_offset;
+                let slot_check_ran = method.is_some() || (declared_signature && self.fn_param_names.contains_key(callee_name));
                 if slot_check_ran {
                     self.validate_arg_slots(
                         callee.id,
                         callee_name,
+                        method.map(|m| m.names.as_slice()),
                         required_params,
                         args,
                         piped_prefix,
@@ -2083,7 +2147,7 @@ impl Checker {
                 };
 
                 let partial = has_placeholder && piped_ty_was_none;
-                let is_partial_hole = |i: usize| partial && is_hole(&args[i]);
+                let is_partial_hole = |i: usize| partial && i.checked_sub(param_offset).and_then(|i| args.get(i)).is_some_and(is_hole);
                 {
                     // Bind the non-arrow evidence before checking callback bodies.
                     // Use parameter slots rather than source order for named args;
@@ -2226,7 +2290,10 @@ impl Checker {
                             });
                         self.check_native_required_fields(callee, slot, arg_ty, argument_span);
                         let resolved_param = param_ty.deep_resolved();
-                        if !self.types_compatible(&resolved_param, arg_ty)
+                        let wrong_owner = slot == 0 && method.is_some_and(|m| m.takes_self())
+                            && !arg_ty.is_undetermined()
+                            && super::dispatch::receiver_name(&resolved_param) != super::dispatch::receiver_name(arg_ty);
+                        if wrong_owner || !self.types_compatible(&resolved_param, arg_ty)
                             && !((self.expr_types.resolution().foreign_types.contains_key(&callee.id)
                                 || self.foreign_calls.contains_key(&callee.id)
                                 || matches!(&callee.kind, ExprKind::Member { object, .. }
@@ -2305,7 +2372,7 @@ impl Checker {
                             .iter()
                             .enumerate()
                             .filter(|(_, arg)| is_hole(arg))
-                            .filter_map(|(i, _)| param_at(i).map(Type::deep_resolved))
+                            .filter_map(|(i, _)| param_at(i + param_offset).map(Type::deep_resolved))
                             .collect();
                         Type::Function {
                             required_params: holes.len(),
@@ -2407,12 +2474,13 @@ impl Checker {
         &mut self,
         callee_id: ExprId,
         callee_name: &str,
+        scoped_names: Option<&[String]>,
         required_params: usize,
         args: &[Arg],
         piped_prefix: usize,
         call_span: Span,
     ) {
-        let param_names: Vec<String> = self.fn_param_names[callee_name].clone();
+        let param_names = scoped_names.unwrap_or_else(|| &self.fn_param_names[callee_name]).to_vec();
 
         use crate::hir::Argument;
         let mut covered = vec![Argument::Default; param_names.len()];
@@ -2764,6 +2832,7 @@ impl Checker {
     /// solution. Named and spread fields must obey exactly the same constraints.
     fn check_record_fields(
         &mut self,
+        owner: &str,
         fields: &[(String, Type)],
         params: &[String],
         inputs: &[RecordFieldInput<'_>],
@@ -2859,7 +2928,10 @@ impl Checker {
                 self.problems.push(diagnostic);
             }
         }
-        (!params.is_empty()).then(|| Type::Record(resolved_fields.into_owned()))
+        (!params.is_empty()).then(|| Type::Applied {
+            name: owner.to_owned(),
+            args: params.iter().map(|name| Self::finish_record_inference(&substitutions[name], first_local)).collect(),
+        })
     }
 
     /// Compare allocation identity without resolving away the inference variables.
@@ -3167,6 +3239,9 @@ impl Checker {
     fn resolve_record_spread(&mut self, mut ty: Type) -> Type {
         let mut aliases = std::collections::HashSet::new();
         loop {
+            if matches!(ty, Type::Applied { .. }) {
+                return self.resolve_type_to_concrete(&ty);
+            }
             let Type::Named(name) = &ty else {
                 return ty;
             };
@@ -3662,7 +3737,7 @@ impl Checker {
         }
 
         let inferred_record = field_type_map.as_ref().and_then(|fields| {
-            self.check_record_fields(fields, record_params, &record_inputs, span)
+            self.check_record_fields(type_name, fields, record_params, &record_inputs, span)
         });
 
         // Only check arg count when all args are positional (no named args mixing)
@@ -4115,6 +4190,7 @@ impl Checker {
         if let ExprKind::Member { object, field } = &target.kind
             && let ExprKind::Identifier(module) = &object.kind
         {
+            if self.struct_methods.contains_key(field) { return None; }
             if self.stdlib.lookup(module, field).is_some() {
                 return None;
             }
@@ -4254,6 +4330,26 @@ impl Checker {
             return self.validate_stdlib_pipe_call(&stdlib_fn, &display, left_ty, right);
         }
 
+        let method_owner = match &dispatch_expr.kind {
+            ExprKind::Identifier(name) if !self.local_names.contains(name)
+                && !self.env.scopes.iter().skip(1).any(|s| s.contains_key(name)) => {
+                self.struct_methods.get(name).and_then(|methods| {
+                    let owner = super::dispatch::receiver_name(left_ty);
+                    methods.get(owner.as_ref()).filter(|method| method.takes_self()).map(|_| (owner, name.as_str()))
+                })
+            }
+            ExprKind::Member { .. } => member_info.filter(|(owner, field)| self.struct_methods.get(*field).is_some_and(|methods| methods.contains_key(*owner))).map(|(owner, field)| (owner.into(), field)),
+            _ => None,
+        };
+        if let Some((owner, name)) = method_owner {
+            self.record_dispatch(dispatch_expr.id, &owner, name, dispatch_expr.span, false, None);
+            self.ctx.pipe_input_type = Some(left_ty.clone());
+            return if matches!(right.kind, ExprKind::Call { .. }) {
+                self.check_expr_with_pipe_literal(right, array_literal)
+            } else {
+                self.check_call(right, &[], &[], right.span, array_literal)
+            };
+        }
         // Qualified for-block call: `row |> AccentRow.toModel` or `row |> AccentRow.toModel(args)`
         if let Some((type_name, func_name)) = member_info
             && let Some(overloads) = self.for_block_overloads.get(func_name)
@@ -5262,6 +5358,7 @@ impl Checker {
     /// Resolve a member type without emitting diagnostics (for probe key lookups).
     fn resolve_member_type_silent(&self, obj_ty: &Type, field: &str) -> Type {
         let concrete = match obj_ty {
+            Type::Applied { .. } => self.env.resolve_to_concrete(obj_ty, &simple_resolve_type_expr),
             Type::Named(name) => {
                 // Try type definition first (for record types like DrizzleSnippetRepository)
                 if let Some(info) = self.env.lookup_type(name) {
@@ -5281,7 +5378,7 @@ impl Checker {
             }
             other => other.clone(),
         };
-        if let Some(member) = concrete.map_member_type(field) {
+        if let Some(member) = concrete.native_member_type(field) {
             return member;
         }
         if let Type::Record(fields) = &concrete
@@ -5363,7 +5460,7 @@ impl Checker {
 
         // Resolve Named types to their concrete definition
         let concrete = self.resolve_type_to_concrete(obj_ty);
-        if let Some(member) = concrete.map_member_type(field) {
+        if let Some(member) = concrete.native_member_type(field) {
             return member;
         }
         if let Type::Record(fields) = &concrete {
@@ -5410,10 +5507,10 @@ impl Checker {
         // must go through pipes regardless of receiver type.
         if self.resolve_for_block_method(field, obj_ty).is_some() {
             self.emit_error_with_help(
-                format!("cannot call for-block method `{field}` with dot syntax"),
+                format!("cannot access impl method `{field}` with dot syntax here"),
                 span,
                 ErrorCode::DotCallOnForBlockMethod,
-                "for-block methods require pipe syntax",
+                "this impl method requires pipe syntax",
                 format!("use `|> {field}(...)` instead of `.{field}(...)`"),
             );
             return Type::Error;
@@ -5526,10 +5623,10 @@ impl Checker {
         }
         if self.resolve_for_block_method(field, obj_ty).is_some() {
             self.emit_error_with_help(
-                format!("cannot call for-block method `{field}` with dot syntax"),
+                format!("cannot access impl method `{field}` with dot syntax here"),
                 span,
                 ErrorCode::DotCallOnForBlockMethod,
-                "for-block methods require pipe syntax",
+                "this impl method requires pipe syntax",
                 format!("use `|> {field}(...)` instead of `.{field}(...)`"),
             );
             return Type::Error;

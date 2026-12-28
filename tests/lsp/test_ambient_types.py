@@ -21,17 +21,17 @@ LIB_STUB = """interface AmbientProbe {
 
 TSCONFIG = '{"compilerOptions": {"lib": ["es2022"]}}'
 
-CLEAN_SOURCE = """type Holder = {
+CLEAN_SOURCE = """struct Holder {
     probe: AmbientProbe,
 }
 """
 
 # The second type uses a semicolon instead of a comma, which fails the parse.
-BROKEN_SOURCE = """type Holder = {
+BROKEN_SOURCE = """struct Holder {
     probe: AmbientProbe,
 }
 
-type Other = {
+struct Other {
     label: string;
 }
 """
@@ -82,7 +82,7 @@ TSCONFIG_WITH_PROBE = '{"compilerOptions": {"lib": ["es5", "es2022"]}}'
 EDITED_SOURCE = (
     CLEAN_SOURCE
     + """
-type Marker = {
+struct Marker {
     id: string,
 }
 """
@@ -188,7 +188,7 @@ TYPES_STUB = """interface LateProbe {
 NPM_MARKER_BEFORE = '{"name": "types-install", "packages": {}}'
 NPM_MARKER_AFTER = '{"name": "types-install", "packages": {"node_modules/@types/late": {}}}'
 
-BOTH_PROBES_SOURCE = """type Holder = {
+BOTH_PROBES_SOURCE = """struct Holder {
     probe: AmbientProbe,
     late: LateProbe,
 }
@@ -313,7 +313,7 @@ def test_missing_ambient_declaration_appears_without_install_marker_change(lsp, 
     package.mkdir(parents=True)
     (package / "package.json").write_text('{"types":"index.d.ts"}')
     uri = (tmp_path / "main.fl").as_uri()
-    source = "export type Holder = { late: LateProbe }"
+    source = "export struct Holder { late: LateProbe }"
     opened = open_doc(lsp, uri, source, timeout=5.0)
     assert any("LateProbe" in diagnostic["message"] for diagnostic in opened.errors)
     (package / "index.d.ts").write_text(TYPES_STUB)
@@ -339,7 +339,7 @@ def test_ambient_resolution_tracks_outer_manifest_despite_nested_manifest(lsp, t
     (distribution / "a.d.ts").write_text(TYPES_STUB)
     (distribution / "b.d.ts").write_text(TYPES_STUB.replace("LateProbe", "GoneProbe"))
     uri = (tmp_path / "main.fl").as_uri()
-    source = "export type Holder = { late: LateProbe }"
+    source = "export struct Holder { late: LateProbe }"
     assert not open_doc(lsp, uri, source, timeout=5.0).errors
     manifest.write_text('{"types":"dist/b.d.ts"}')
     notifications = change_doc(lsp, uri, source + "\n")

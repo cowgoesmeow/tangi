@@ -5,7 +5,7 @@ use std::process::Command;
 
 const HEADER: &str = "// @ts-nocheck";
 
-const SOURCE: &str = "export type Todo = {\n    id: string,\n    done: boolean,\n}\n";
+const SOURCE: &str = "export struct Todo {\n    id: string,\n    done: boolean,\n}\n";
 
 /// Run `floe build src/ --out-dir out` in a fresh directory and return the
 /// text of the one emitted file.

@@ -1,7 +1,7 @@
 // ── Newtype wrappers ───────────────────────────────────
 // Single-variant sums carry nominal identity (Gleam/Rust style).
 
-export type ProductId = ProductId(number)
+export enum ProductId { ProductId(number) }
 
 export fn productIdValue(id: ProductId): number {
     match id {
@@ -9,19 +9,19 @@ export fn productIdValue(id: ProductId): number {
     }
 }
 
-export type OrderId = OrderId(number)
+export enum OrderId { OrderId(number) }
 
 // ── Shared field groups ────────────────────────────────
 
 // Record type composition with spread.
 
-type WithRating = {
+struct WithRating {
     rating: number,
 }
 
 // ── Product (from DummyJSON API) ───────────────────────
 
-export type Product = {
+export struct Product {
     id: ProductId,
     title: string,
     description: string,
@@ -36,7 +36,7 @@ export type Product = {
     images: Array<string>,
 }
 
-export type Review = {
+export struct Review {
     ...WithRating,
     comment: string,
     date: string,
@@ -45,52 +45,57 @@ export type Review = {
 
 // ── Cart ───────────────────────────────────────────────
 
-export type CartItem = {
+export struct CartItem {
     product: Product,
     quantity: number,
 }
 
 // ── Nested error sums ──────────────────────────────────
 
-export type NetworkError =
-    | Timeout { ms: number }
-    | DnsFailure { host: string }
-    | ConnectionRefused
-    | RequestFailed { message: string }
+export enum NetworkError {
+    Timeout { ms: number },
+    DnsFailure { host: string },
+    ConnectionRefused,
+    RequestFailed { message: string },
+}
 
-export type ApiError =
-    | Network(NetworkError)
-    | NotFound { id: ProductId }
-    | BadResponse { status: number, body: string }
-    | ParseError { message: string }
+export enum ApiError {
+    Network(NetworkError),
+    NotFound { id: ProductId },
+    BadResponse { status: number, body: string },
+    ParseError { message: string },
+}
 
 // ── Sort + Filter ──────────────────────────────────────
 
-export type SortOrder = PriceLow | PriceHigh | Rating | Name
+export enum SortOrder { PriceLow, PriceHigh, Rating, Name }
 
-export type PriceRange =
-    | Any
-    | Under { max: number }
-    | Between { min: number, max: number }
-    | Over { min: number }
+export enum PriceRange {
+    Any,
+    Under { max: number },
+    Between { min: number, max: number },
+    Over { min: number },
+}
 
 // ── Order ──────────────────────────────────────────────
 
-export type OrderStatus =
-    | Pending
-    | Confirmed { orderId: OrderId }
-    | Shipped { tracking: string }
-    | Failed { reason: string }
+export enum OrderStatus {
+    Pending,
+    Confirmed { orderId: OrderId },
+    Shipped { tracking: string },
+    Failed { reason: string },
+}
 
 // ── Checkout validation ────────────────────────────────
 
-export type CheckoutError =
-    | EmptyCart
-    | InvalidEmail { email: string }
-    | InvalidPhone { phone: string }
-    | OutOfStock { productId: ProductId }
+export enum CheckoutError {
+    EmptyCart,
+    InvalidEmail { email: string },
+    InvalidPhone { phone: string },
+    OutOfStock { productId: ProductId },
+}
 
-export type ShippingInfo = {
+export struct ShippingInfo {
     name: string,
     email: string,
     phone: string,
@@ -101,7 +106,7 @@ export type ShippingInfo = {
 
 // Value(x) = set to x, Clear = set to null, Unchanged = omit from update.
 
-export type ShippingUpdate = {
+export struct ShippingUpdate {
     name: Settable<string> = Unchanged,
     email: Settable<string> = Unchanged,
     phone: Settable<string> = Unchanged,
@@ -110,12 +115,12 @@ export type ShippingUpdate = {
 
 // ── Structural aliases ─────────────────────────────────
 
-// `typealias` names a structural shape. Compared to `type`, no new nominal
+// `type` names a structural shape. Compared to `type`, no new nominal
 // identity is created — any record with these fields can be passed in as a
 // `ProductSummary`, which is handy when consuming data shapes from the API
 // without wrapping them in a nominal constructor.
 
-export typealias ProductSummary = {
+export type ProductSummary = {
     id: ProductId,
     title: string,
     price: number,

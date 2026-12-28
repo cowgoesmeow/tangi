@@ -1,4 +1,4 @@
-type User = {
+struct User {
   name: string
 }
 

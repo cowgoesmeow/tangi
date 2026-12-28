@@ -51,13 +51,14 @@ pub enum TokenKind {
     If,
     Else,
     Type,
-    Typealias,
+    Struct,
+    Enum,
     Opaque,
-    /// `for` — inherent block keyword (grouping pipe-functions under a local type)
+    /// `for` separates a trait from its target and selects extension imports.
     For,
-    /// `impl` — trait impl keyword (`impl Trait for Type { ... }`)
+    /// Inherent and trait implementations.
     Impl,
-    /// `self` — explicit receiver parameter in for blocks
+    /// Explicit method receiver.
     SelfKw,
     /// `trusted` — marks an import as safe to call without Result wrapping
     Trusted,
@@ -241,10 +242,8 @@ impl TokenKind {
             | Self::Clear
             | Self::Unchanged => Some(IdentRole::Binding),
 
-            // Words that JavaScript reserves. `for` is a Floe keyword as
-            // well, at item start, in `import { for Type }` and in
-            // `impl Trait for Type`.
-            Self::For | Self::Banned(_) => Some(IdentRole::PropertyOnly),
+            // JavaScript reserved words may still name properties.
+            Self::For | Self::Enum | Self::Banned(_) => Some(IdentRole::PropertyOnly),
 
             // Floe keywords. Floe needs each of these in its own position,
             // so none of them names a value.
@@ -257,7 +256,7 @@ impl TokenKind {
             | Self::Match
             | Self::If
             | Self::Else
-            | Self::Typealias
+            | Self::Struct
             | Self::Impl
             | Self::SelfKw
             | Self::Trait
@@ -328,7 +327,6 @@ pub enum BannedKeyword {
     Undefined,
     Any,
     As,
-    Enum,
     Void,
     Function,
     Return,
@@ -344,7 +342,6 @@ impl BannedKeyword {
             Self::Undefined => "Use `Option<T>` with `Some`/`None` instead of undefined",
             Self::Any => "Use a concrete type, generic, or `unknown` with narrowing",
             Self::As => "Use a type guard or `match` expression instead of type assertions",
-            Self::Enum => "Use `type` with `|` variants instead of enum",
             Self::Void => "Use the unit type `()` instead of `void`",
             Self::Function => "Use `fn` instead of `function`",
             Self::Return => {
@@ -361,7 +358,6 @@ impl BannedKeyword {
             Self::Undefined => "undefined",
             Self::Any => "any",
             Self::As => "as",
-            Self::Enum => "enum",
             Self::Void => "void",
             Self::Function => "function",
             Self::Return => "return",
@@ -383,7 +379,8 @@ pub fn lookup_keyword(word: &str) -> Option<TokenKind> {
         "if" => Some(TokenKind::If),
         "else" => Some(TokenKind::Else),
         "type" => Some(TokenKind::Type),
-        "typealias" => Some(TokenKind::Typealias),
+        "struct" => Some(TokenKind::Struct),
+        "enum" => Some(TokenKind::Enum),
         "opaque" => Some(TokenKind::Opaque),
         "for" => Some(TokenKind::For),
         "impl" => Some(TokenKind::Impl),
@@ -416,7 +413,6 @@ pub fn lookup_keyword(word: &str) -> Option<TokenKind> {
         "undefined" => Some(TokenKind::Banned(BannedKeyword::Undefined)),
         "any" => Some(TokenKind::Banned(BannedKeyword::Any)),
         "as" => Some(TokenKind::Banned(BannedKeyword::As)),
-        "enum" => Some(TokenKind::Banned(BannedKeyword::Enum)),
         "void" => Some(TokenKind::Banned(BannedKeyword::Void)),
         "function" => Some(TokenKind::Banned(BannedKeyword::Function)),
         "return" => Some(TokenKind::Banned(BannedKeyword::Return)),
@@ -468,10 +464,7 @@ mod tests {
             Some(TokenKind::Banned(BannedKeyword::Class))
         );
         assert_eq!(lookup_keyword("null"), Some(TokenKind::Null));
-        assert_eq!(
-            lookup_keyword("enum"),
-            Some(TokenKind::Banned(BannedKeyword::Enum))
-        );
+        assert_eq!(lookup_keyword("enum"), Some(TokenKind::Enum));
     }
 
     #[test]
@@ -533,7 +526,6 @@ mod tests {
             BannedKeyword::Undefined,
             BannedKeyword::Any,
             BannedKeyword::As,
-            BannedKeyword::Enum,
             BannedKeyword::Void,
             BannedKeyword::Function,
             BannedKeyword::Return,
@@ -559,6 +551,7 @@ mod tests {
             TokenKind::If,
             TokenKind::Else,
             TokenKind::Impl,
+            TokenKind::Struct,
             TokenKind::When,
             TokenKind::From,
             TokenKind::SelfKw,
@@ -616,7 +609,7 @@ mod tests {
             "from",
             "match",
             "type",
-            "typealias",
+            "struct",
             "opaque",
             "for",
             "impl",
@@ -657,6 +650,5 @@ mod tests {
     #[test]
     fn banned_keyword_help_messages() {
         assert!(BannedKeyword::Throw.help_message().contains("Result"));
-        assert!(BannedKeyword::Enum.help_message().contains("type"));
     }
 }

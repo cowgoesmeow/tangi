@@ -12,6 +12,8 @@ pub struct Dispatch {
     pub span: Span,
     pub overload: Option<usize>,
     pub stdlib: bool,
+    /// A direct struct method call supplies its member receiver as argument zero.
+    pub receiver_argument: bool,
 }
 
 impl Checker {
@@ -53,6 +55,7 @@ impl Checker {
                 span,
                 overload,
                 stdlib,
+                receiver_argument: false,
             },
         );
     }
@@ -70,7 +73,7 @@ impl Checker {
 
 pub(super) fn receiver_name(receiver: &Type) -> std::borrow::Cow<'_, str> {
     match receiver {
-        Type::Named(name) | Type::Foreign { name, .. } | Type::Union { name, .. } => {
+        Type::Named(name) | Type::Applied { name, .. } | Type::Foreign { name, .. } | Type::Union { name, .. } => {
             name.as_str().into()
         }
         Type::Array(_) => "Array".into(),
@@ -100,12 +103,12 @@ mod tests {
     fn distinct_overloads_keep_the_selected_receiver() {
         let facts = dispatches(
             r#"
-type First = { id: number }
-type Second = { id: number }
-for First { fn getId(self): number { self.id } }
-for Second { fn getId(self): number { self.id } }
+struct First { id: number }
+struct Second { id: number }
+impl First { fn getId(self): number { self.id } }
+impl Second { fn getId(self): number { self.id } }
 const a = First { id: 1 } |> getId
-const b = getId(Second { id: 2 })
+const b = Second.getId(Second { id: 2 })
 "#,
         );
         let first = facts
@@ -116,14 +119,14 @@ const b = getId(Second { id: 2 })
             .iter()
             .find(|d| d.method == "getId" && d.receiver == "Second")
             .expect("second overload");
-        assert_ne!(first.overload, second.overload);
+        assert_ne!(first.receiver, second.receiver);
         assert_ne!(first.callable, second.callable);
     }
 
     #[test]
     fn bare_pipe_uses_array_declaration_not_instantiated_display_name() {
         let facts = dispatches(
-            "for Array<number> { fn marker(self): number { 1 } }\nconst x = [1] |> marker",
+            "impl Array<number> { fn marker(self): number { 1 } }\nconst x = [1] |> marker",
         );
         assert!(
             facts
@@ -136,8 +139,8 @@ const b = getId(Second { id: 2 })
     fn local_function_shadows_for_block_dispatch() {
         let facts = dispatches(
             r#"
-type First = { id: number }
-for First { fn getId(self): number { self.id } }
+struct First { id: number }
+impl First { fn getId(self): number { self.id } }
 fn run(getId: (First) -> number): number {
     const row = First { id: 1 }
     const direct = getId(row)

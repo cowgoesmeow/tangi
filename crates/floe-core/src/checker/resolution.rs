@@ -102,14 +102,33 @@ impl Checker {
         {
             boundary = Boundary::Trusted;
         }
+        let receiver = usize::from(
+            hir.dispatch
+                .get(&callee.id)
+                .is_some_and(|d| d.receiver_argument),
+        );
         let mut arguments = self
             .argument_slots
             .remove(&callee.id)
             .unwrap_or_else(|| (0..args.len()).map(Argument::Source).collect());
+        if receiver != 0 {
+            for slot in &mut arguments {
+                if let Argument::Source(index) = slot { *index += 1; }
+            }
+            // Slot validation reserves an implicit prefix for both pipes and receivers.
+            if arguments.first() == Some(&Argument::Pipe) {
+                arguments[0] = Argument::Source(0);
+            } else {
+                arguments.insert(0, Argument::Source(0));
+            }
+        }
         if piped {
             for slot in &mut arguments {
-                if let Argument::Source(index) = slot {
-                    let (Arg::Positional(value) | Arg::Named { value, .. }) = &args[*index];
+                if let Argument::Source(index) = slot
+                    && *index >= receiver
+                {
+                    let (Arg::Positional(value) | Arg::Named { value, .. }) =
+                        &args[*index - receiver];
                     if matches!(value.kind, ExprKind::Placeholder) {
                         *slot = Argument::Pipe;
                     }

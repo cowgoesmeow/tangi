@@ -3,19 +3,19 @@ import { CartItem, Product, ProductId, OrderStatus, OrderId, productIdValue } fr
 import { for Array, formatPrice } from "../product"
 
 // ── Prop types ─────────────────────────────────────────
-type CartItemRowProps = {
+struct CartItemRowProps {
     item: CartItem,
     onUpdateQty: (id: ProductId, qty: number) -> (),
     onRemove: (id: ProductId) -> (),
 }
 
-type OrderSummaryProps = {
+struct OrderSummaryProps {
     cart: Array<CartItem>,
     orderStatus: OrderStatus,
     onCheckout: () -> (),
 }
 
-type CartPageProps = {
+struct CartPageProps {
     cart: Array<CartItem>,
     onUpdateQty: (id: ProductId, qty: number) -> (),
     onRemove: (id: ProductId) -> (),

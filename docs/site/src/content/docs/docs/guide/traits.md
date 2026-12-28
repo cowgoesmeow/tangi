@@ -2,7 +2,7 @@
 title: Traits
 ---
 
-Traits define behavioral contracts that types can implement. They work with [`for` blocks](/docs/guide/for-blocks/) to ensure types provide specific functionality.
+Traits define behavioral contracts that types can implement. They work with [`impl` blocks](/docs/guide/for-blocks/) to ensure types provide specific functionality.
 
 ## Defining a Trait
 
@@ -19,7 +19,7 @@ trait Display {
 Use `impl Trait for Type` to implement a trait for a type:
 
 ```floe
-type User = { name: string, age: number }
+struct User { name: string, age: number }
 
 impl Display for User {
   fn display(self): string {
@@ -66,7 +66,7 @@ export impl Display for User {
 }
 ```
 
-Import traits with the `for` prefix -- the same syntax used to pull in cross-file for-block methods:
+Import traits with the `for` prefix -- the same syntax used to pull in cross-file impl-block methods:
 
 ```floe
 import { User, for Display } from "./types"
@@ -112,7 +112,7 @@ impl Display for User {
 ```
 
 ```ts
-// Compiled TypeScript (identical to plain for-block)
+// Compiled TypeScript (identical to plain impl-block)
 function display(self: User): string { return self.name; }
 ```
 

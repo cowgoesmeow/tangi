@@ -3,7 +3,7 @@ export fn nullBool(value: boolean | null): boolean | null { nullable(value) }
 export fn undefinedNumber(value: Option<number>): Option<number> { undef(value) }
 export fn optionalText(value: Option<string>): Option<string> { optional(value) }
 export fn patchBool(value: Settable<boolean>) { patch({ flag: value }) }
-export type Fields = { flag: Settable<boolean> = Unchanged, count: Settable<number> = Unchanged, text: Settable<string> = Unchanged }
+export struct Fields { flag: Settable<boolean> = Unchanged, count: Settable<number> = Unchanged, text: Settable<string> = Unchanged }
 export fn fields(flag: Settable<boolean>, count: Settable<number>, text: Settable<string>): Fields {
     Fields { flag: flag, count: count, text: text }
 }

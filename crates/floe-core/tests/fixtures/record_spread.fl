@@ -1,23 +1,23 @@
-type BaseProps = {
+struct BaseProps {
     className: string,
     disabled: boolean,
 }
 
-type ButtonProps = {
+struct ButtonProps {
     ...BaseProps,
     onClick: () -> (),
     label: string,
 }
 
-type A = {
+struct A {
     x: number,
 }
 
-type B = {
+struct B {
     y: string,
 }
 
-type C = {
+struct C {
     ...A,
     ...B,
     z: boolean,

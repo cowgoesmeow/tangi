@@ -38,7 +38,7 @@ Floe is designed to be familiar to TypeScript developers.
 | `this` | Implicit context bugs | Explicit parameters |
 | `any` | Type safety escape | `unknown` + narrowing |
 | `undefined` literal/type | Explicit absence handling | `Option<T>` with `Some` / `None`; `T \| null` stays nullable |
-| `enum` | Compiles to runtime objects | Union types |
+| TypeScript runtime `enum` | Runtime objects are unnecessary | Floe `enum` with tagged constructors |
 | `interface` | Redundant | `type` |
 | `switch` | No exhaustiveness, fall-through | `match` |
 | `for` / `while` | Mutation-heavy | Pipes + map/filter/reduce |
@@ -57,18 +57,33 @@ This is a clean syntax cutover; old declarations and closure arrows are not alia
 | `async let load() -> T = { ... }` | `async fn load(): T { ... }` |
 
 Apply the same `fn` signature to exported functions, generic functions, and methods
-in `for`, `trait` and `impl` blocks. Omit `: T` when the result should be inferred;
+in `trait` and `impl` blocks. Omit `: T` when the result should be inferred;
 keep braces around named-function bodies. Trait signatures without a default body
 use `fn method(self): T`.
 
 Keep `->` in match arms and function types: `Some(x) -> x` and
-`typealias Transform = (number) -> number` do not change. Ordinary function values
+`type Transform = (number) -> number` do not change. Ordinary function values
 still work: `const transform: Transform = (x) => x + 1`.
 
 Use `let` only for mutable locals inside function bodies, with standalone
 `name = expression` statements. A `const` binding, parameter, field or array element
 is not an assignment target. See [mutable locals and function values](/docs/guide/functions/#mutable-locals-and-function-values)
 for a complete function-value reassignment example.
+
+Floe separates structural aliases from nominal data:
+
+- `type Name = RHS` names an existing **structural** type: record shapes, function types, generic applications, intersections, `typeof`, nullable types and `OneOf<"a", "b">` string unions.
+- `struct Name<T> { field: T }` declares a **nominal record**, constructed with `Name { field: value }`. There is no `=`.
+- `enum Name<T> { A, B(T), C { value: T }, }` declares **nominal variants**, separated by commas. A single-variant wrapper is `enum Id { Id(string), }`.
+- `opaque type Name = string` brands a structural representation; `opaque struct` and `opaque enum` hide nominal fields and constructors outside the defining module.
+
+**Upgrading from 0.35:** old `type` records and tagged sums must become `struct` and `enum`, not structural aliases. Rename old `typealias` to `type`, and inherent `for Foo` blocks to `impl Foo`. Trait implementations (`impl Trait for Foo`) and imports (`import { for Foo }`) do not change. There are no legacy syntax aliases.
+
+Preview the explicit one-time source migration with `floe migrate --from-035 --dry-run <path>`, then run `floe migrate --from-035 <path>`. Review the changes before formatting. Run this once, only on original 0.35 `.fl` files: `type A = { ... }` is valid in both versions and the migration treats it as an old nominal record.
+
+After migration, run `floe check`. The syntax migration does not guess which struct owns a bare call. Rewrite `display(user)` as `user.display()` or `User.display(user)` if it was a struct method. If an ordinary function shares the name, `user |> display` uses that function; qualify the method to disambiguate.
+
+Aliases must expand to a finite type. For recursive records, use a nominal definition such as `struct Tree { children: Array<Tree> }`.
 
 ## Incremental Adoption
 

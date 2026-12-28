@@ -156,7 +156,7 @@ impl Checker {
                         ErrorCode::MissingTraitMethod,
                         format!("missing method `{}`", method.name),
                         format!(
-                            "add `fn {}(self, ...) {{ ... }}` to the for block",
+                            "add `fn {}(self, ...) {{ ... }}` to the impl block",
                             method.name
                         ),
                     );

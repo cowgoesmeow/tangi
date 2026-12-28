@@ -94,7 +94,7 @@ function assert(value: boolean): void { if (!value) throw Error("assertion faile
 fn shorthand_callbacks_preserve_rhs_and_arithmetic() {
     strict_run(
         r#"
-type User = { id: number, active: boolean }
+struct User { id: number, active: boolean }
 export fn skippedAnd(rhs: () -> boolean): Array<boolean> {
     [User { id: 1, active: false }] |> Array.map(.active && rhs())
 }
@@ -143,7 +143,7 @@ for (const evaluate of [evaluatedAnd, evaluatedOr]) {
 fn bracket_index_preserves_safe_payloads_absence_and_tuple_options() {
     strict_run(
         r#"
-typealias Count = number
+type Count = number
 export fn get(xs: Array<Count>, index: number): Option<number> { xs[index] }
 export fn tuple(xs: (Option<number>, number)): Option<number> { xs[0] }
 "#,
@@ -163,8 +163,8 @@ assert(tuple([undefined, 1]) === undefined);
 fn cart_reducers_infer_accumulators_from_the_seed_in_every_call_form() {
     strict_run(
         r#"
-type CartItem = { price: number, quantity: number }
-type Totals = { subtotal: number, count: number }
+struct CartItem { price: number, quantity: number }
+struct Totals { subtotal: number, count: number }
 export fn piped(items: Array<CartItem>) {
     items |> Array.reduce((acc, item) => Totals {
         subtotal: acc.subtotal + item.price * item.quantity,
@@ -335,8 +335,8 @@ fn stdlib_filter_map_calls_are_isolated_between_script_files() {
 #[test]
 fn stdlib_filter_map_preserves_composed_nullable_types_and_null_checking_modes() {
     let source = r#"
-typealias Mapper = (number) -> Option<number | null>
-typealias Exclude = number
+type Mapper = (number) -> Option<number | null>
+type Exclude = number
 export const shadowedUtility: Exclude = 7
 export const emptyLiteral = Array.filterMap([], (n) => Some(1))
 export fn emptyLiteralReturn(): Array<number> { Array.filterMap([], (n) => Some(1)) }
@@ -347,7 +347,7 @@ export fn buckets(xs: Array<number>): Array<Array<number>> {
 export fn selectedBuckets(xs: Array<number>): Array<Array<number>> {
     xs |> Array.filterMap((n) => if n > 0 { Some([]) } else { None })
 }
-type Box<T> = { value: T }
+struct Box<T> { value: T }
 export fn boxed<T>(xs: Array<T>) {
     Array.filterMap(xs, (x) => Some(Box { value: x }))
 }
@@ -418,7 +418,7 @@ waiting.then(result => {
 fn stdlib_options_preserve_null_and_only_omit_undefined() {
     strict_run(
         r#"
-typealias Payload = number | null
+type Payload = number | null
 const defaultPayload: Payload = 9
 export fn mapped(x: Option<Payload>) { Option.map(x, (v) => v) }
 export fn flatMapped(x: Option<Payload>) { Option.flatMap(x, (v) => Some(v)) }
@@ -555,7 +555,7 @@ fn stdlib_array_count_visits_present_items_once() {
         r#"
 export fn direct(xs: Array<number>, test: (number) -> boolean) { Array.count(xs, test) }
 export fn piped(xs: Array<number>, test: (number) -> boolean) { xs |> Array.count(test) }
-typealias Predicate = (number) -> boolean
+type Predicate = (number) -> boolean
 export fn ordered(xs: () -> Array<number>, test: () -> Predicate) { xs() |> Array.count(test()) }
 export const countBoth = Array.count(_, _)
 export const countAll = Array.count(_, () => true)
@@ -598,7 +598,7 @@ equal(order, ['array', 'factory', '0', '1']);
 fn stdlib_array_find_map_infers_and_short_circuits_in_expression_order() {
     strict_run(
         r#"
-typealias Mapper = (number) -> Option<string>
+type Mapper = (number) -> Option<string>
 export fn direct(xs: Array<number>, f: (number) -> Option<string | null>) { Array.findMap(xs, f) }
 export fn piped(xs: Array<number>, f: (number) -> Option<string | null>) { xs |> Array.findMap(f) }
 export const inferredDirect = Array.findMap([1, 2], (n) => if n > 1 { Some("found") } else { None })
@@ -649,7 +649,7 @@ for (const find of [ordered, orderedPipe]) {
 fn stdlib_filter_map_preserves_iterator_and_callback_effects() {
     strict_run(
         r#"
-typealias Mapper = (number) -> Option<number | null>
+type Mapper = (number) -> Option<number | null>
 export fn direct(xs: Array<number>, mapper: Mapper) { Array.filterMap(xs, mapper) }
 export fn piped(xs: Array<number>, mapper: Mapper) { xs |> Array.filterMap(mapper) }
 export fn inline(xs: Array<number>, mapper: Mapper) { Array.filterMap(xs, (n) => mapper(n)) }
@@ -790,7 +790,7 @@ export fn direct(xs: Map<string, number>) { Map.mapValues(xs, (v, k) => `${k}:${
 export fn bare(xs: Set<number>) { xs |> map((v) => v + 1) |> filter((v) => v > 2) }
 export fn removeGeneric<K, V>(xs: Map<K, V>, key: K): Map<K, V> { xs |> Map.remove(key) }
 export fn removeGenericItem<T>(xs: Set<T>, item: T): Set<T> { xs |> Set.remove(item) }
-typealias Scores = Map<string, number>
+type Scores = Map<string, number>
 export fn aliasValues(xs: Scores) { xs |> Map.mapValues((v, k) => `${k}:${v}`) }
 "#,
         r#"
@@ -979,11 +979,11 @@ fn stdlib_audit_bare_collection_annotations_emit_explicit_unknown_arguments() {
         r#"
 export fn mapIdentity(xs: Map): Map { xs }
 export fn setIdentity(xs: Set): Set { xs }
-typealias BareMap = Map
-typealias BareSet = Set
+type BareMap = Map
+type BareSet = Set
 export fn mapAlias(xs: BareMap): BareMap { xs }
 export fn setAlias(xs: BareSet): BareSet { xs }
-typealias Containers = { map: Map, set: Set }
+type Containers = { map: Map, set: Set }
 export fn containerSizes(xs: Containers): (number, number) {
     (xs.map |> Map.size, xs.set |> Set.size)
 }
@@ -1138,7 +1138,7 @@ for (const filter of [filterDirect, filterPipe]) {
 fn error_adapters_preserve_domain_failures_and_async_order() {
     strict_run(
         r#"
-export type AppError = Invalid(string) | Storage(Error)
+export enum AppError { Invalid(string), Storage(Error), }
 export fn validate(name: string, age: number): Result<string, Array<AppError>> {
     collect {
         const validName = match name {
@@ -1310,7 +1310,7 @@ fn published_error_adapter_recipe_typechecks_as_a_typescript_consumer() {
 fn fallible_collection_ergonomics_preserve_types_order_and_effects() {
     strict_run(
         r#"
-typealias Mapper = (number) -> Result<boolean, string>
+type Mapper = (number) -> Result<boolean, string>
 export fn collect(xs: Array<Result<boolean, string>>) { Result.collect(xs) }
 export fn collectPipe(xs: Array<Result<boolean, string>>) { xs |> Result.collect }
 export fn collectSource(source: () -> Array<Result<boolean, string>>) { Result.collect(source()) }
@@ -1569,7 +1569,7 @@ for (const run of [partition, piped, (xs: number[], mapper: (n: number) => R<str
 fn absence_boundaries_preserve_falsy_payloads_and_callback_counts() {
     for (ty, value) in [("number", "0"), ("boolean", "false"), ("string", "\"\"")] {
         let source = r#"
-typealias Payload = PAYLOAD | null
+type Payload = PAYLOAD | null
 export fn present(value: Option<Payload>): boolean { Option.isSome(value) }
 export fn missing(value: Option<Payload>): boolean { Option.isNone(value) }
 export fn same(left: Option<Payload>, right: Option<Payload>): boolean { left == right }

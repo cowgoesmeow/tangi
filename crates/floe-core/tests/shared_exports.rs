@@ -55,7 +55,7 @@ fn signatures_ignore_incidental_transitive_names_in_either_import_order() {
     for (first, second) in [(types, values), (values, types)] {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
-        let data = "export type Data = { value: string }";
+        let data = "export struct Data { value: string }";
         fs::write(root.join("types.fl"), data).unwrap();
         fs::write(
             root.join("b.fl"),
@@ -73,9 +73,9 @@ fn signatures_ignore_incidental_transitive_names_in_either_import_order() {
 fn nested_and_forwarded_signatures_use_type_origins_not_syntax_or_function_paths() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    let data = "export type Data = { value: string }";
+    let data = "export struct Data { value: string }";
     fs::write(root.join("types.fl"), data).unwrap();
-    fs::write(root.join("a.fl"), "import { Data } from \"./types\"\ntype Wrapper = { child: Data }\nexport fn make(): Data { Data { value: \"ok\" } }\nexport fn wrap(): Wrapper { Wrapper { child: make() } }").unwrap();
+    fs::write(root.join("a.fl"), "import { Data } from \"./types\"\nstruct Wrapper { child: Data }\nexport fn make(): Data { Data { value: \"ok\" } }\nexport fn wrap(): Wrapper { Wrapper { child: make() } }").unwrap();
     fs::write(
         root.join("b.fl"),
         format!("{data}\nexport fn other(): Data {{ Data {{ value: \"other\" }} }}"),
@@ -97,10 +97,10 @@ fn nested_and_forwarded_signatures_use_type_origins_not_syntax_or_function_paths
 fn selected_record_stays_nominal_when_another_producer_shadows_it() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    fs::write(root.join("a.fl"), "export type Data = { value: string }\nexport fn make(): Data { Data { value: \"ok\" } }\nexport const item: Data = Data { value: \"ok\" }").unwrap();
+    fs::write(root.join("a.fl"), "export struct Data { value: string }\nexport fn make(): Data { Data { value: \"ok\" } }\nexport const item: Data = Data { value: \"ok\" }").unwrap();
     fs::write(
         root.join("b.fl"),
-        "type Data = { value: number }\nexport fn other(): Data { Data { value: 1 } }",
+        "struct Data { value: number }\nexport fn other(): Data { Data { value: 1 } }",
     )
     .unwrap();
     let compiler = PackageCompiler::new(root.to_owned()).in_revision();
@@ -121,7 +121,7 @@ fn nested_annotations_keep_each_producers_inner_type() {
     let root = tmp.path();
     for (name, ty, literal) in [("Left", "string", "\"ok\""), ("Right", "number", "1")] {
         fs::write(root.join(format!("{name}.fl")), format!(
-            "type Inner = {{ value: {ty} }}\ntype {name} = {{ child: Inner }}\nexport const item: {name} = {name} {{ child: Inner {{ value: {literal} }} }}"
+            "struct Inner {{ value: {ty} }}\nstruct {name} {{ child: Inner }}\nexport const item: {name} = {name} {{ child: Inner {{ value: {literal} }} }}"
         )).unwrap();
     }
     fs::write(
@@ -143,7 +143,7 @@ fn annotated_values_keep_field_types_through_renamed_exports() {
             fs::write(
             root.join(file),
             format!(
-                "{visibility}type Data = {{ value: {ty} }}\nexport const item: Data = Data {{ value: {literal} }}"
+                "{visibility}struct Data {{ value: {ty} }}\nexport const item: Data = Data {{ value: {literal} }}"
             ),
         )
         .unwrap();
@@ -186,12 +186,12 @@ fn imported_generic_records_keep_transitive_private_fields_in_producer_scope() {
     let tmp = tempfile::tempdir().unwrap();
     fs::write(
         tmp.path().join("producer.fl"),
-        "type Detail = { label: string }\ntype Meta = { detail: Detail }\ntype Box<T> = { value: T, meta: Meta }\nexport fn read(box: Box<string>): string { box.value }",
+        "struct Detail { label: string }\nstruct Meta { detail: Detail }\nstruct Box<T> { value: T, meta: Meta }\nexport fn read(box: Box<string>): string { box.value }",
     )
     .unwrap();
     let compiler = PackageCompiler::new(tmp.path().to_owned());
     let path = tmp.path().join("main.fl");
-    for local in ["", "typealias Meta = { detail: number }\n"] {
+    for local in ["", "type Meta = { detail: number }\n"] {
         let source = format!(
             "import {{ read }} from \"./producer\"\n{local}const _result = read({{ value: \"ok\", meta: {{ detail: {{ label: \"producer\" }} }} }})"
         );
@@ -209,7 +209,7 @@ fn imported_recursive_generic_records_have_bounded_private_dependency_resolution
     let tmp = tempfile::tempdir().unwrap();
     fs::write(
         tmp.path().join("producer.fl"),
-        "type Meta = { next: Option<Meta> }\ntype Box<T> = { value: T, meta: Meta }\nexport fn read(box: Box<string>): string { box.value }",
+        "struct Meta { next: Option<Meta> }\nstruct Box<T> { value: T, meta: Meta }\nexport fn read(box: Box<string>): string { box.value }",
     )
     .unwrap();
     let compiler = PackageCompiler::new(tmp.path().to_owned());
@@ -227,7 +227,7 @@ fn imported_generic_signatures_isolate_each_producers_private_types() {
         fs::write(
             tmp.path().join(format!("{module}.fl")),
             format!(
-                "type Meta = {{ label: {label_type} }}\ntype Box{suffix}<T> = {{ value: T, meta: Meta }}\nexport fn read{suffix}(box: Box{suffix}<string>): string {{ box.value }}"
+                "struct Meta {{ label: {label_type} }}\nstruct Box{suffix}<T> {{ value: T, meta: Meta }}\nexport fn read{suffix}(box: Box{suffix}<string>): string {{ box.value }}"
             ),
         )
         .unwrap();

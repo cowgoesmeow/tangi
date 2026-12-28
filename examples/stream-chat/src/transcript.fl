@@ -1,16 +1,16 @@
 import { Feed, readNext } from "./sdk"
 
-export type Delta = {
+export struct Delta {
     text: string,
     reason: string,
 }
 
-export type Transcript = {
+export struct Transcript {
     text: string,
     complete: boolean,
 }
 
-export type ChatError = Interrupted | Truncated | Refused | UnsupportedFinish | EmptyReply
+export enum ChatError { Interrupted, Truncated, Refused, UnsupportedFinish, EmptyReply }
 
 fn interrupted(_error: Error): ChatError {
     Interrupted

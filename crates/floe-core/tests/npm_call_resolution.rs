@@ -45,9 +45,9 @@ export function consume(value: boolean): boolean { return value; }
             ("input: Input", "consume(send(input) && send((input)))"),
         ] {
             let imports = if expression.contains("consume") { "send, consume" } else { "send" };
-            let wrapper = if parameters.contains("Wrapper") { "type Wrapper = { input: Input }" } else { "" };
+            let wrapper = if parameters.contains("Wrapper") { "struct Wrapper { input: Input }" } else { "" };
             let source = format!(r#"import trusted {{ {imports} }} from "./sdk"
-type Input = {{ label: {field}, clear: Settable<string>, key: Option<number> }}
+struct Input {{ label: {field}, clear: Settable<string>, key: Option<number> }}
 {wrapper}
 export fn pass({parameters}): boolean {{ {expression} }}"#);
             let result = check(dir.path(), &source);
@@ -160,8 +160,8 @@ export function second(value: { __tag: "All" } | { __tag: "Two" }): boolean { re
     )
     .unwrap();
     let source = r#"import trusted { first, second } from "./sdk"
-type First = All | One
-type Second = All | Two
+enum First { All, One, }
+enum Second { All, Two, }
 export fn both(): boolean { first(First.All) && second(Second.All) }
 export fn unique(): boolean { first(One) && second(Two) }
 "#;
@@ -208,9 +208,9 @@ export const api = { accept, nullable, flag };"#,
     )
     .unwrap();
     let source = r#"import trusted { tick, accept, fields, flag, nullable, api } from "./counter"
-export type Reply<T> = Ready(T) | Missing
-type Details<T> = Pair(T, string) | Named { count: T }
-type Filter = All | None
+export enum Reply<T> { Ready(T), Missing, }
+enum Details<T> { Pair(T, string), Named { count: T }, }
+enum Filter { All, None, }
 export fn run(): Reply<number> { Ready(tick()) }
 export fn forward(value: Reply<number>): boolean { accept(value) }
 export fn detail(value: Details<number>): boolean { fields(value) }
@@ -225,7 +225,7 @@ export fn memberQualified(): boolean { api.flag(Filter.All) }
     let resolved = resolve(dir.path(), source);
     assert!(!resolved.calls.is_empty(), "{:?}", resolved.diagnostics);
     let original = r#"import { tick } from "./counter.ts"
-export type Reply<T> = Ready(T) | Missing
+export enum Reply<T> { Ready(T), Missing, }
 export fn run(): Reply<number> { Ready(tick()) }"#;
     let original = resolve(dir.path(), original);
     assert!(original.diagnostics.is_empty(), "{:?}", original.diagnostics);
@@ -302,7 +302,7 @@ forward({ __tag: "Missing", value: 1 });"#,
         )
         .unwrap();
         let bad = r#"import trusted { accept } from "./counter"
-type Reply<T> = Ready(T) | Missing
+enum Reply<T> { Ready(T), Missing, }
 export fn forward(value: Reply<number>): boolean { accept(value) }"#;
         let result = resolve(dir.path(), bad);
         assert!(
@@ -623,8 +623,8 @@ export function accept(value: { kind: "quote\"slash\\line\n"; name: string }): b
     )
     .unwrap();
     let source = r#"import { fetchCount, trusted consume, trusted load, trusted status, trusted escaped, trusted accept } from "sdk"
-typealias Row = { name: string, count: number }
-typealias Escaped = { kind: "quote\"slash\\line\n", name: string }
+type Row = { name: string, count: number }
+type Escaped = { kind: "quote\"slash\\line\n", name: string }
 export fn count(): Result<number, Error> {
     const result: Result<number, Error> = fetchCount()
     result
@@ -655,7 +655,7 @@ export fn tagged(): boolean {
     // Compile the actual escaped alias and its boundary use, not merely the
     // probe. Keep unrelated automatic catch emission out of this fixture.
     let escaped_source = r#"import trusted { escaped, accept } from "sdk"
-typealias Escaped = { kind: "quote\"slash\\line\n", name: string }
+type Escaped = { kind: "quote\"slash\\line\n", name: string }
 export fn tagged(): boolean {
     const value: Escaped = escaped()
     accept(value)
@@ -773,7 +773,7 @@ export function accept(value: { kind: "ready"; value: string }): boolean;
     )
     .unwrap();
     let source = r#"import trusted { identity, fields, payload, select, accept } from "./sdk"
-typealias Ready = { kind: "ready", value: string }
+type Ready = { kind: "ready", value: string }
 export fn text(input: Ready): string {
     const row: Ready = identity(input)
     const mapped: Ready = fields(row)
@@ -1813,8 +1813,8 @@ export function consume(value: boolean): boolean { calls.consume++; return value
 "#).unwrap();
     let source = r#"
 import trusted { send, consume } from "./sdk"
-type Input = { label: Option<string>, key: Option<number> }
-type Wrapper = { input: Input }
+struct Input { label: Option<string>, key: Option<number> }
+struct Wrapper { input: Input }
 export fn pass(wrapper: Wrapper): boolean { consume(send((wrapper.input))) }
 "#;
     let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
@@ -1866,10 +1866,10 @@ if (first !== 4 || second !== 5) throw Error('callback result');
 fn generic_state_returns_preserve_local_named_record_payloads() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("sdk.ts"), "export declare function useState<S>(initial: S | (() => S)): [S, (next: S | ((previous: S) => S)) => void];\ntype Todo = { value: number }; export declare function foreignTodo(): Array<Todo>;").unwrap();
-    fs::write(dir.path().join("types.fl"), "export type Todo = { id: string, text: string, done: boolean }").unwrap();
+    fs::write(dir.path().join("types.fl"), "export struct Todo { id: string, text: string, done: boolean }").unwrap();
     fs::write(dir.path().join("types.ts"), "export type Todo = { id: string; text: string; done: boolean };").unwrap();
     for declaration in [
-        "type Todo = { id: string, text: string, done: boolean }",
+        "struct Todo { id: string, text: string, done: boolean }",
         "import { Todo } from \"./types\"",
     ] {
     let source = format!(r#"
@@ -1882,7 +1882,7 @@ export fn snapshot(): Array<Todo> {{
 "#);
     let invalid = source.replace(
         "export fn snapshot(): Array<Todo>",
-        "type Other = { value: number }\nexport fn snapshot(): Array<Other>",
+        "struct Other { value: number }\nexport fn snapshot(): Array<Other>",
     );
     let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
         .in_revision()

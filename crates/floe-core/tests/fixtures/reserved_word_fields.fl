@@ -1,6 +1,6 @@
 // Words that JavaScript reserves may name a record field, a member, a
 // named argument and a JSX attribute. They may never name a value.
-type Payload = {
+struct Payload {
     for: string,
     class: string,
     function: string,
@@ -21,7 +21,7 @@ fn target(p: Payload): string { p.for }
 fn style(p: Payload): string { p.class }
 
 // A word Floe reserves names a property too.
-type Widget = {
+struct Widget {
     match: string,
     self: string,
 }

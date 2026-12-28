@@ -6,10 +6,10 @@ use std::{fs, process::Command};
 fn aliases_imports_and_reexports_preserve_defaults_keys_and_types() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let types = "export type Base = { required: Settable<string>, optional: Settable<string> = Unchanged }\nexport type Update<T> = { ...Base, payload: T, count: number = 7 }\nexport typealias Alias<T> = Update<T>";
+    let types = "export struct Base { required: Settable<string>, optional: Settable<string> = Unchanged }\nexport struct Update<T> { ...Base, payload: T, count: number = 7 }\nexport type Alias<T> = Update<T>";
     fs::write(root.join("types.fl"), types).unwrap();
     let middle =
-        "import { Alias as Imported } from \"./types\"\nexport typealias Middle<T> = Imported<T>";
+        "import { Alias as Imported } from \"./types\"\nexport type Middle<T> = Imported<T>";
     fs::write(root.join("middle.fl"), middle).unwrap();
     let barrel = "export { Middle as Forwarded } from \"./middle\"";
     fs::write(root.join("barrel.fl"), barrel).unwrap();
@@ -17,18 +17,18 @@ fn aliases_imports_and_reexports_preserve_defaults_keys_and_types() {
 import { Alias as Renamed } from "./types"
 import { Update as RenamedRecord } from "./types"
 import { Forwarded as ThroughBarrel } from "./barrel"
-typealias Local<T> = Renamed<T>
-typealias Fixed = Local<string>
-type LocalBase = { required: Settable<string>, optional: Settable<string> = Unchanged }
-type LocalRecord<T> = { ...LocalBase, payload: T, count: number = 7 }
-typealias LocalOnly<T> = LocalRecord<T>
-type Empty = {}
-typealias EmptyAlias = Empty
+type Local<T> = Renamed<T>
+type Fixed = Local<string>
+struct LocalBase { required: Settable<string>, optional: Settable<string> = Unchanged }
+struct LocalRecord<T> { ...LocalBase, payload: T, count: number = 7 }
+type LocalOnly<T> = LocalRecord<T>
+struct Empty {}
+type EmptyAlias = Empty
 export const empty = EmptyAlias {}
 export const local = LocalOnly { required: Unchanged, optional: Unchanged, payload: "ok" }
-type Pair<A, B> = { first: A, second: B }
-typealias Swapped<A, B> = Pair<B, A>
-typealias Concrete = Swapped<string, number>
+struct Pair<A, B> { first: A, second: B }
+type Swapped<A, B> = Pair<B, A>
+type Concrete = Swapped<string, number>
 export const pair = Concrete { first: 3, second: "ok" }
 export fn nominal(): RenamedRecord<string> { RenamedRecord { required: Unchanged, payload: "ok" } }
 export const omitted = Fixed { required: Unchanged, payload: "ok" }
@@ -91,7 +91,7 @@ if (omitted.count !== 7 || explicit.count !== 7 || forwarded.count !== 9 || read
         "{}",
         String::from_utf8_lossy(&ran.stderr)
     );
-    let bad = compiler.check_file(&root.join("bad.fl"), "import { Alias as Renamed } from \"./types\"\ntypealias Fixed = Renamed<number>\nconst bad = Fixed { required: Unchanged, payload: \"wrong\" }");
+    let bad = compiler.check_file(&root.join("bad.fl"), "import { Alias as Renamed } from \"./types\"\ntype Fixed = Renamed<number>\nconst bad = Fixed { required: Unchanged, payload: \"wrong\" }");
     assert!(
         bad.iter()
             .any(|d| d.message.contains("number") && d.message.contains("string")),
@@ -105,9 +105,9 @@ fn fixed_generic_constructor_preserves_member_specialization() {
         &[(
             "main",
             r#"
-type Box<T> = { value: T }
-typealias Numeric = Box<number>
-typealias Count = Numeric
+struct Box<T> { value: T }
+type Numeric = Box<number>
+type Count = Numeric
 const direct = Numeric { value: 1 }
 const chained = Count { value: 2 }
 export fn read(): number { direct.value + chained.value }
@@ -121,8 +121,8 @@ export fn read(): number { direct.value + chained.value }
 fn constructor_alias_cycles_remain_diagnostic() {
     let dir = tempfile::tempdir().unwrap();
     for source in [
-        "typealias A = B\ntypealias B = A\nconst bad = A {}",
-        "typealias A<T> = B<T>\ntypealias B<T> = A<T>\nconst bad = A {}",
+        "type A = B\ntype B = A\nconst bad = A {}",
+        "type A<T> = B<T>\ntype B<T> = A<T>\nconst bad = A {}",
     ] {
         let diagnostics = PackageCompiler::new(dir.path().to_owned())
             .in_revision()
@@ -189,13 +189,13 @@ fn compile_fixture(files: &[(&str, &str)], driver: &str) -> tempfile::TempDir {
 
 #[test]
 fn renamed_records_keep_each_producers_shape_defaults_and_exported_signatures() {
-    let a = "export type Update<T> = { text: T, left: number = 11, optional: Settable<string> = Unchanged }";
-    let b = "export type Update<T> = { count: T, right: number = 22, optional: Settable<string> = Unchanged }";
+    let a = "export struct Update<T> { text: T, left: number = 11, optional: Settable<string> = Unchanged }";
+    let b = "export struct Update<T> { count: T, right: number = 22, optional: Settable<string> = Unchanged }";
     let main = r#"
 import { Update as First } from "./a"
 import { Update as Second } from "./b"
-type Update = { local: boolean }
-typealias LocalFirst<T> = First<T>
+struct Update { local: boolean }
+type LocalFirst<T> = First<T>
 export const first = LocalFirst { text: "ok", optional: Unchanged }
 export const second = Second { count: 3 }
 export fn make(value: string): First<string> { First { text: value } }
@@ -242,13 +242,13 @@ fn repeated_intersection_defaults_emit_once_and_conflicts_are_rejected() {
         &[
             (
                 "types",
-                "export type A = { count: number = 1 }\nexport typealias Both = A & A",
+                "export struct A { count: number = 1 }\nexport type Both = A & A",
             ),
             (
                 "main",
                 r#"import { A, Both } from "./types"
-type B = { count: number = 1 }
-typealias Local = A & B
+struct B { count: number = 1 }
+type Local = A & B
 export const local = Local {}
 export const imported = Both {}"#,
             ),
@@ -257,7 +257,7 @@ export const imported = Both {}"#,
     );
     let errors = PackageCompiler::new(dir.path().to_owned()).in_revision().check_file(
         &dir.path().join("bad.fl"),
-        "type A = { count: number = 1 }\ntype B = { count: number = 2 }\ntypealias Both = A & B\nconst bad = Both {}",
+        "struct A { count: number = 1 }\nstruct B { count: number = 2 }\ntype Both = A & B\nconst bad = Both {}",
     );
     assert!(
         errors
@@ -273,10 +273,10 @@ fn intersections_omit_defaulted_unchanged_but_keep_required_keys() {
         &[(
             "main",
             r#"
-type A = { required: Settable<string>, optional: Settable<string> = Unchanged }
-type B = { count: number = 8 }
-typealias Both = A & B
-typealias Again = Both
+struct A { required: Settable<string>, optional: Settable<string> = Unchanged }
+struct B { count: number = 8 }
+type Both = A & B
+type Again = Both
 export const missing = Both { required: Unchanged }
 export const explicit = Again { required: Unchanged, optional: Unchanged }
 "#,
@@ -295,10 +295,10 @@ for (const value of [missing, explicit]) {
 #[test]
 fn record_aliases_keep_trait_factories_locally_and_across_imports() {
     let definitions = r#"
-export type Item = { text: string }
+export struct Item { text: string }
 export trait Display { fn display(self): string }
 impl Display for Item { fn display(self): string { self.text } }
-export typealias Alias = Item
+export type Alias = Item
 export const local = Alias { text: "local" }
 "#;
     compile_fixture(
@@ -310,7 +310,7 @@ export const local = Alias { text: "local" }
             ),
             (
                 "main",
-                "import { Item as Renamed, Alias as Imported } from \"./definitions\"\nimport { Forwarded } from \"./barrel\"\ntype Item = { own: number }\ntypealias Local = Imported\nexport const own = Item { own: 3 }\nexport const direct = Renamed { text: \"direct\" }\nexport const aliased = Local { text: \"alias\" }\nexport const forwarded = Forwarded { text: \"forwarded\" }",
+                "import { Item as Renamed, Alias as Imported } from \"./definitions\"\nimport { Forwarded } from \"./barrel\"\nstruct Item { own: number }\ntype Local = Imported\nexport const own = Item { own: 3 }\nexport const direct = Renamed { text: \"direct\" }\nexport const aliased = Local { text: \"alias\" }\nexport const forwarded = Forwarded { text: \"forwarded\" }",
             ),
         ],
         r#"
@@ -326,10 +326,10 @@ if (own.own !== 3 || Object.hasOwn(own, 'display')) throw Error('local type inhe
 fn branching_constructor_alias_substitution_has_a_structural_budget() {
     let mut source = String::new();
     for index in 0..24 {
-        source.push_str(&format!("typealias A{index}<T> = A{}<(T, T)>\n", index + 1));
+        source.push_str(&format!("type A{index}<T> = A{}<(T, T)>\n", index + 1));
     }
     source.push_str(
-        "typealias A24<T> = { value: T }\ntypealias Root = A0<number>\nconst bad = Root {}",
+        "type A24<T> = { value: T }\ntype Root = A0<number>\nconst bad = Root {}",
     );
     let dir = tempfile::tempdir().unwrap();
     let diagnostics = PackageCompiler::new(dir.path().to_owned())
@@ -346,25 +346,25 @@ fn branching_constructor_alias_substitution_has_a_structural_budget() {
 #[test]
 fn nested_field_types_stay_in_the_producer_scope() {
     let producer = r#"
-typealias Scalar = number
-type Payload = { text: string }
-typealias Box<T> = { value: T }
-export type Update<T> = {
+type Scalar = number
+struct Payload { text: string }
+type Box<T> = { value: T }
+export struct Update<T> {
     scalar: Scalar,
     payload: Payload,
     list: Array<Scalar>,
     box: Box<T>,
 }
-export typealias Alias<T> = Update<T>
+export type Alias<T> = Update<T>
 export fn payload(): Payload { Payload { text: "producer" } }
 "#;
     let main = r#"
 import { Update as Remote, Alias as Direct, payload } from "./producer"
 import { Forwarded } from "./barrel"
 import { Wrapped } from "./middle"
-typealias Scalar = string
-type Payload = { count: number }
-typealias Box<T> = { wrong: T }
+type Scalar = string
+struct Payload { count: number }
+type Box<T> = { wrong: T }
 export const direct = Direct { scalar: 1, payload: payload(), list: [2], box: { value: "ok" } }
 export const remote = Remote { scalar: 3, payload: payload(), list: [4], box: { value: true } }
 export const forwarded = Forwarded { scalar: 5, payload: payload(), list: [6], box: { value: 7 } }
@@ -380,7 +380,7 @@ export fn read(): string { direct.payload.text }
             ),
             (
                 "middle",
-                "import { Update } from \"./producer\"\ntypealias Scalar = string\ntype Payload = { different: boolean }\nexport typealias Wrapped = Update<number>",
+                "import { Update } from \"./producer\"\ntype Scalar = string\nstruct Payload { different: boolean }\nexport type Wrapped = Update<number>",
             ),
             ("main", main),
         ],
@@ -414,7 +414,7 @@ if (direct.list[0] !== 2 || remote.box.value !== true) throw Error('nested gener
 
 #[test]
 fn captured_aliases_cannot_cross_opaque_record_boundaries() {
-    let secret = "opaque type Secret = { value: string }\nexport typealias Public = Secret\ntypealias Identity<T> = T\nexport typealias Generic = Identity<Secret>";
+    let secret = "opaque struct Secret { value: string }\nexport type Public = Secret\ntype Identity<T> = T\nexport type Generic = Identity<Secret>";
     let dir = compile_fixture(
         &[
             ("secret", secret),
@@ -440,7 +440,7 @@ if (typeof identity !== 'function' || typeof forwarded !== 'function') throw Err
         ("./barrel", "ViaGeneric"),
     ] {
         let diagnostics = compiler.check_file(&dir.path().join("bad.fl"), &format!(
-            "import {{ {name} as Hidden }} from \"{source}\"\ntype Secret = {{ value: string }}\nconst forged = Hidden {{ value: \"forged\" }}"
+            "import {{ {name} as Hidden }} from \"{source}\"\nstruct Secret {{ value: string }}\nconst forged = Hidden {{ value: \"forged\" }}"
         ));
         assert!(
             diagnostics
@@ -455,7 +455,7 @@ if (typeof identity !== 'function' || typeof forwarded !== 'function') throw Err
 fn renamed_unions_keep_one_nominal_variant_owner() {
     let dir = compile_fixture(
         &[
-            ("status", "export type Status = Ready(number) | Waiting"),
+            ("status", "export enum Status { Ready(number), Waiting, }"),
             ("barrel", "export { Status as State } from \"./status\""),
             (
                 "main",
@@ -494,20 +494,20 @@ if (read(value) !== 3 || read(forwarded) !== 4) throw Error('union alias identit
 #[test]
 fn nested_opaque_inputs_keep_their_producer_identity() {
     let producer = r#"
-opaque type Secret = { value: string }
+opaque struct Secret { value: string }
 opaque type Token = string
-export typealias PublicSecret = Secret
-export typealias PublicToken = Token
-export type Envelope = { secret: Secret, token: Token }
+export type PublicSecret = Secret
+export type PublicToken = Token
+export struct Envelope { secret: Secret, token: Token }
 export fn token(value: string): Token { value }
 export fn carry(secret: Secret, token: Token): Envelope { Envelope { secret, token } }
 "#;
     let main = r#"
 import { Envelope as Remote, PublicSecret as Proof, PublicToken as Ticket, token, carry } from "./producer"
 import { Forwarded } from "./barrel"
-typealias Secret = number
-typealias Token = number
-typealias Envelope = number
+type Secret = number
+type Token = number
+type Envelope = number
 export fn rebuild(secret: Proof): Remote { Remote { secret, token: token("issued") } }
 export fn forwarded(secret: Proof): Forwarded { Forwarded { secret, token: token("forwarded") } }
 export fn typed(secret: Proof, ticket: Ticket): Remote { Remote { secret, token: ticket } }
@@ -538,8 +538,8 @@ if (rebuild(secret).token !== 'issued' || forwarded(secret).token !== 'forwarded
     );
     let compiler = PackageCompiler::new(dir.path().to_owned()).in_revision();
     for source in [
-        "import { Envelope as Remote, token } from \"./producer\"\ntypealias Secret = number\nconst bad = Remote { secret: 42, token: token(\"ok\") }",
-        "import { Envelope as Remote, PublicSecret as Proof } from \"./producer\"\ntypealias Token = number\nexport fn bad(secret: Proof): Remote { Remote { secret, token: 42 } }",
+        "import { Envelope as Remote, token } from \"./producer\"\ntype Secret = number\nconst bad = Remote { secret: 42, token: token(\"ok\") }",
+        "import { Envelope as Remote, PublicSecret as Proof } from \"./producer\"\ntype Token = number\nexport fn bad(secret: Proof): Remote { Remote { secret, token: 42 } }",
         "import { Forwarded as Remote } from \"./barrel\"\nimport { PublicSecret as Proof } from \"./producer\"\nimport { issue } from \"./other\"\nexport fn bad(secret: Proof): Remote { Remote { secret, token: issue() } }",
     ] {
         let diagnostics = compiler.check_file(&dir.path().join("bad.fl"), source);
@@ -556,10 +556,10 @@ if (rebuild(secret).token !== 'issued' || forwarded(secret).token !== 'forwarded
 #[test]
 fn nested_union_and_recursive_inputs_keep_nominal_identity() {
     let producer = r#"
-type State = Ready(number) | Waiting
-type Node = { value: number, children: Array<Node> }
-export typealias PublicNode = Node
-export type Envelope = { state: State, node: Node }
+enum State { Ready(number), Waiting, }
+struct Node { value: number, children: Array<Node> }
+export type PublicNode = Node
+export struct Envelope { state: State, node: Node }
 export fn state(): State { Ready(7) }
 export fn node(): Node { Node { value: 3, children: [] } }
 export fn take(node: Node): number { node.value }
@@ -568,9 +568,9 @@ export fn echo(value: Envelope): Envelope { value }
     let main = r#"
 import { Envelope as Remote, PublicNode as ImportedNode, state, node, take, echo } from "./producer"
 import { Forwarded } from "./barrel"
-type State = Other(number) | OtherEmpty
-type Node = { value: number, children: Array<Node> }
-type Envelope = { wrong: boolean }
+enum State { Other(number), OtherEmpty, }
+struct Node { value: number, children: Array<Node> }
+struct Envelope { wrong: boolean }
 export const actual = Remote { state: state(), node: node() }
 export const forwarded = Forwarded { state: state(), node: node() }
 export fn rebuilt(): number { take(ImportedNode { value: 4, children: [] }) }

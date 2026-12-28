@@ -85,8 +85,15 @@ impl FloeLsp {
         let is_member_access =
             word_start > 0 && doc.content.as_bytes().get(word_start - 1) == Some(&b'.');
 
+        if let Some(method) = doc.method_at_offset(offset) {
+            return Ok(Some(markdown_hover(format!("```floe\n{}\n```", method.detail))));
+        }
         // Check symbol index — for definitions, imports, and bindings at the cursor.
-        let symbols = doc.index.find_by_name(word);
+        let symbols: Vec<_> = doc.index.find_by_name(word).into_iter()
+            .filter(|symbol| symbol.owner_type.is_none()
+                || (symbol.import_source.is_none()
+                    && super::is_cursor_on_def_name(&doc.content, offset, symbol)))
+            .collect();
         let best_sym = symbols
             .iter()
             .find(|s| offset >= s.start && offset <= s.end);
@@ -328,7 +335,12 @@ impl FloeLsp {
                 let start = word_start_at_offset(prefix, prefix.len());
                 prefix[..start].trim_end().ends_with("|>")
             });
-        let signature = if local {
+        let method = doc.method_at_offset(callee);
+        let implicit_self = method.is_some_and(|symbol| symbol.has_receiver
+            && member != symbol.owner_type.as_deref());
+        let signature = if let Some(method) = method {
+            Some(method.detail.clone())
+        } else if local {
             symbol.map(|symbol| symbol.detail.clone())
                 .or_else(|| doc.type_map.get(name).cloned())
         } else if let Some(foreign) = doc.foreign.get(name) {
@@ -357,7 +369,7 @@ impl FloeLsp {
         };
         let Some(signature) = signature else { return Ok(None); };
         let Some(parameters) = signature_parameters(&signature) else { return Ok(None); };
-        let active = (active + u32::from(piped)).min(parameters.len().saturating_sub(1) as u32);
+        let active = (active + u32::from(piped || implicit_self)).min(parameters.len().saturating_sub(1) as u32);
         Ok(Some(SignatureHelp {
             signatures: vec![SignatureInformation {
                 label: signature,

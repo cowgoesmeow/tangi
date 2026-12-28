@@ -37,6 +37,10 @@ compile_version() {
   bin=$("${installer[@]}" which --tool "http:floe@$release" floe | tr -d '\r')
   local cli=("${runner[@]}" "$bin")
   [[ $("${cli[@]}" --version | tr -d '\r') == "floe $release" ]]
+  if [[ $output == upgrade/dist ]]; then
+    "${cli[@]}" migrate --from-035 "source files" --dry-run
+    "${cli[@]}" migrate --from-035 "source files"
+  fi
   if [[ $release != 0.21.* ]]; then
     "${cli[@]}" check "source files" --fix --dry-run
     "${cli[@]}" check "source files" --fix

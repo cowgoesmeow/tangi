@@ -7,6 +7,20 @@ use super::{
 
 /// Search this document's symbol index. Imports resolve to their own module,
 /// never to an unrelated open document with a coincidentally matching name.
+fn symbol_range(source: &str, symbol: &super::index::Symbol) -> tower_lsp::lsp_types::Range {
+    if symbol.kind == tower_lsp::lsp_types::SymbolKind::FUNCTION && symbol.owner_type.is_some() {
+        use floe_core::lexer::{Lexer, token::TokenKind};
+        let tokens = Lexer::new(&source[symbol.start..symbol.end]).tokenize();
+        if let Some(pair) = tokens.windows(2).find(|pair| {
+            pair[0].kind == TokenKind::Fn
+                && matches!(&pair[1].kind, TokenKind::Identifier(name) if name == &symbol.name)
+        }) {
+            return offset_to_range(source, symbol.start + pair[1].span.start, symbol.start + pair[1].span.end);
+        }
+    }
+    offset_to_range(source, symbol.start, symbol.end)
+}
+
 fn find_def_in_doc(
     documents: &std::collections::HashMap<Url, Document>,
     doc: &Document,
@@ -26,6 +40,9 @@ fn find_def_in_doc(
         ));
     }
     for sym in doc.index.find_by_name(word) {
+        if sym.owner_type.is_some() {
+            continue;
+        }
         if let Some(source_spec) = &sym.import_source {
             if cursor_offset.is_some()
                 && let Some(location) = FloeLsp::resolve_import_location(
@@ -48,7 +65,7 @@ fn find_def_in_doc(
 
         return Some(Location {
             uri: doc_uri.clone(),
-            range: offset_to_range(&doc.content, sym.start, sym.end),
+            range: symbol_range(&doc.content, sym),
         });
     }
     None
@@ -64,6 +81,41 @@ pub(super) fn imported_name<'a>(sym: &'a super::index::Symbol, source: &'a str) 
         })
         .filter(|name| name.bytes().all(super::is_word_char))
         .unwrap_or(&sym.name)
+}
+
+impl FloeLsp {
+    fn imported_method_location(
+        docs: &std::collections::HashMap<Url, Document>,
+        uri: &Url,
+        specifier: &str,
+        owner: &str,
+        word: &str,
+    ) -> Option<Location> {
+        let path = Self::resolve_editor_import(docs, uri, specifier)?;
+        let target_uri = Url::from_file_path(&path).ok()?;
+        let disk;
+        let source = if let Some(doc) = docs.get(&target_uri) {
+            doc.content.as_ref()
+        } else {
+            disk = std::fs::read_to_string(path).ok()?;
+            &disk
+        };
+        let program = floe_core::parser::Parser::new(source).parse_program().ok()?;
+        for item in &program.items {
+            let floe_core::parser::ast::ItemKind::ForBlock(block) = &item.kind else { continue };
+            if block.trait_name.is_some() || block.type_name.base_name().as_deref() != Some(owner) {
+                continue;
+            }
+            use floe_core::lexer::{Lexer, token::TokenKind};
+            let tokens = Lexer::new(&source[item.span.start..item.span.end]).tokenize();
+            if let Some(pair) = tokens.windows(2).find(|pair| pair[0].kind == TokenKind::Fn
+                && matches!(&pair[1].kind, TokenKind::Identifier(name) if name == word)) {
+                return Some(Location::new(target_uri, offset_to_range(source,
+                    item.span.start + pair[1].span.start, item.span.start + pair[1].span.end)));
+            }
+        }
+        None
+    }
 }
 
 impl FloeLsp {
@@ -126,18 +178,36 @@ impl FloeLsp {
         if word.is_empty() {
             return Ok(None);
         }
+        if let Some(method) = doc.method_at_offset(offset) {
+            if let Some(source) = &method.import_source {
+                return Ok(Self::imported_method_location(&docs, &uri, source,
+                    method.owner_type.as_deref().unwrap(), word).map(GotoDefinitionResponse::Scalar));
+            }
+            return Ok(Some(GotoDefinitionResponse::Scalar(Location::new(
+                uri.clone(), symbol_range(&doc.content, method),
+            ))));
+        }
 
         if let Some(member) = doc.member_at_offset(offset) {
-            let owner = member.receiver_type.to_string();
-            let owner = owner.split('<').next().unwrap_or(&owner);
+            if let Some(def_span) = doc.references.definition_at_offset(offset)
+                && !doc.index.covers_import(def_span.start, def_span.end)
+            {
+                return Ok(Some(GotoDefinitionResponse::Scalar(Location::new(
+                    uri.clone(), offset_to_range(&doc.content, def_span.start, def_span.end),
+                ))));
+            }
+            let owner = super::completion::type_base_name(&member.receiver_type);
             if let Some(field) = doc.index.symbols.iter().find(|symbol| {
-                symbol.kind == tower_lsp::lsp_types::SymbolKind::PROPERTY
+                matches!(symbol.kind, tower_lsp::lsp_types::SymbolKind::PROPERTY | tower_lsp::lsp_types::SymbolKind::FUNCTION)
                     && symbol.owner_type.as_deref() == Some(owner)
                     && symbol.name == word
             }) {
+                if let Some(source) = &field.import_source {
+                    return Ok(Self::resolve_import_location(&docs, &uri, source, word)
+                        .map(GotoDefinitionResponse::Scalar));
+                }
                 return Ok(Some(GotoDefinitionResponse::Scalar(Location::new(
-                    uri.clone(),
-                    offset_to_range(&doc.content, field.start, field.end),
+                    uri.clone(), symbol_range(&doc.content, field),
                 ))));
             }
             if let Some(location) = Self::imported_field_location(&docs, doc, owner, word) {
@@ -157,7 +227,7 @@ impl FloeLsp {
                 && let Ok(target_uri) = Url::from_file_path(path)
                 && let Some(target) = docs.get(&target_uri)
                 && let Some(field) = target.index.symbols.iter().find(|symbol| {
-                    symbol.kind == tower_lsp::lsp_types::SymbolKind::PROPERTY
+                    matches!(symbol.kind, tower_lsp::lsp_types::SymbolKind::PROPERTY | tower_lsp::lsp_types::SymbolKind::FUNCTION)
                         && symbol.owner_type.as_deref()
                             == Some(imported_name(binding, &doc.content))
                         && symbol.name == word
@@ -165,7 +235,7 @@ impl FloeLsp {
             {
                 return Ok(Some(GotoDefinitionResponse::Scalar(Location::new(
                     target_uri.clone(),
-                    offset_to_range(&target.content, field.start, field.end),
+                    symbol_range(&target.content, field),
                 ))));
             }
             // A field is not an unrelated value with the same spelling.

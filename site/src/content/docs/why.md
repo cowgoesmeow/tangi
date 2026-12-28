@@ -12,7 +12,7 @@ We wanted to describe the valid combinations once and have the compiler point ou
 A checkout is a cart, a payment in progress, **or** a completed payment with a receipt. A tagged type (also called an algebraic data type, or ADT) gives each case its own data. Here is the same decision in both languages.
 
 ```floe title="status.fl"
-export type Status = Cart | Paying | Paid(string)
+export enum Status { Cart, Paying, Paid(string), }
 
 export fn message(status: Status): string {
     match status {

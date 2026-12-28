@@ -1,17 +1,17 @@
 // Adapted from fast-string-truncated-width 3.0.3 (see LICENSE).
-export type Cursor = {
+export struct Cursor {
     width: number,
     cut: number,
     truncated: boolean,
 }
 
-export type Bounds = {
+export struct Bounds {
     limit: number,
     available: number,
     ellipsisWidth: number,
 }
 
-export type Measured = {
+export struct Measured {
     width: number,
     index: number,
     truncated: boolean,

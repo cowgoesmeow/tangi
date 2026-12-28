@@ -8,8 +8,8 @@ use std::process::Command;
 #[test]
 fn conditionals_evaluate_once_and_only_selected_branches_in_both_modes() {
     let source = r#"
-type TraceRecord = { x: number, y: number }
-typealias TraceCall = (number, number) -> number
+struct TraceRecord { x: number, y: number }
+type TraceCall = (number, number) -> number
 export fn orderedCall(get: () -> TraceCall, tick: (number) -> number) {
     get()(tick(1), tick(2))
 }

@@ -147,7 +147,7 @@ Parameters, `const` bindings, fields and array elements cannot be reassigned.
 Functions remain ordinary first-class values:
 
 ```floe
-typealias Transform = (number) -> number
+type Transform = (number) -> number
 fn increment(value: number): number { value + 1 }
 fn selectedResult(): number {
     const original: Transform = increment
@@ -161,42 +161,81 @@ fn selectedResult(): number {
 Older Floe migration: `let f(x: T) -> U = { ... }` becomes
 `fn f(x: T): U { ... }`; immutable value bindings become `const`; closures change
 from `(x) -> expr` to `(x) => expr`. Apply this to async/exported/generic functions
-and for/trait/impl methods. Result annotations remain optional. Match-arm and
+and trait and impl methods. Result annotations remain optional. Match-arm and
 function-type `->` arrows stay unchanged. See the migration guide:
 `docs/site/src/content/docs/docs/guide/from-typescript.md#migrating-older-floe-syntax`.
 
+## Inherent methods: dot and pipe
+
+Group methods with `impl`, including generic and primitive receivers. `self` is explicit and first; its type comes from the receiver:
+
+```floe
+struct User { name: string }
+impl User {
+    fn display(self): string { self.name }
+}
+const user = User { name: "Ada" }
+const dotted = user.display()
+const piped = user |> display
+
+impl Array<User> {
+    fn names(self): Array<string> { self |> map(.name) }
+}
+impl string {
+    fn excited(self): string { `${self}!` }
+}
+```
+
+On a struct, `user.display()`, `User.display(user)` and `user |> display` select the same method. The receiver is evaluated once. A method doesn't define a free function: `display(user)` needs its own declaration. A callable field wins on dot calls. Use pipes for trait methods and extensions on primitives and collections.
+
+## Generic structs and associated functions
+
+An `impl` repeats the struct's type parameters. A method can add its own, like `U` below. Without `self`, a function belongs to the type: call `Box.new(21)`, not `box.new(21)`.
+
+```floe
+export struct Box<T> { value: T }
+export impl Box<T> {
+    fn new(value: T): Box<T> { Box { value } }
+    fn get(self): T { self.value }
+    fn map<U>(self, f: (T) -> U): Box<U> { Box { value: f(self.value) } }
+}
+
+const box = Box.new(21)
+const doubled = box.map((n) => n * 2)
+const answer = doubled.get()
+```
+
+Floe calls standalone functions; instances are plain objects with no prototype changes. Export the struct and its methods to give TypeScript callers a value like `Box.get(box)` alongside the `Box<T>` type. Use `export fn` for individual methods or `export impl` for the whole block. Import the struct to use its exported methods; `import { for User }` imports extensions separately.
+
 ## Types
 
-Floe has two type-declaration keywords:
+Floe separates structural aliases from nominal data:
 
-- `type Name = RHS` — **nominal**. `Name` is a distinct new type. Use for records, tagged sums, newtypes.
-- `typealias Name = RHS` — **structural**. `Name` is just another name for the RHS shape. Use for function types, generic applications, intersections, `typeof`, or naming a structural record shape.
+- `type Name = RHS` names an existing **structural** type: record shapes, function types, generic applications, intersections, `typeof`, nullable types and `OneOf<"a", "b">` string unions.
+- `struct Name<T> { field: T }` declares a **nominal record**, constructed with `Name { field: value }`. There is no `=`.
+- `enum Name<T> { A, B(T), C { value: T }, }` declares **nominal variants**, separated by commas. A single-variant wrapper is `enum Id { Id(string), }`.
+- `opaque type Name = string` brands a structural representation; `opaque struct` and `opaque enum` hide nominal fields and constructors outside the defining module.
 
-The RHS picks what is legal under each keyword:
+**Upgrading from 0.35:** old `type` records and tagged sums must become `struct` and `enum`, not structural aliases. Rename old `typealias` to `type`, and inherent `for Foo` blocks to `impl Foo`. Trait implementations (`impl Trait for Foo`) and imports (`import { for Foo }`) do not change. There are no legacy syntax aliases.
 
-- `{ ... }` — record. `type` → nominal; `typealias` → structural shape alias.
-- `Variant | Variant | ...` — nominal tagged sum. **Requires `type`** (leading `|` optional).
-- `Name(T)` — newtype (single-value wrapper). **Requires `type`**.
-- `(T, ...) -> Ret` — structural function-type alias. **Requires `typealias`**. Parameter labels are optional documentation (LSP hover surfaces them; they never affect assignability).
-- `A & B` — structural intersection. **Requires `typealias`**.
-- `typeof someValue` — structural typeof alias. **Requires `typealias`**.
-- `Partial<T>` / `Pick<T, K>` / `Omit<T, K>` / `ReturnType<...>` / any generic application — TS utility alias. **Requires `typealias`**.
-- `"a" | "b" | ...` — string-literal union. Either keyword is accepted (same codegen).
+Preview the explicit one-time source migration with `floe migrate --from-035 --dry-run <path>`, then run `floe migrate --from-035 <path>`. Review the changes before formatting. Run this once, only on original 0.35 `.fl` files: `type A = { ... }` is valid in both versions and the migration treats it as an old nominal record.
 
-`opaque type Name = RHS` is a special form: nominal on the outside, wrapping an arbitrary structural shape inside — so `opaque type HashedPw = string` is valid even though bare `type HashedPw = string` is not.
+After migration, run `floe check`. The syntax migration does not guess which struct owns a bare call. Rewrite `display(user)` as `user.display()` or `User.display(user)` if it was a struct method. If an ordinary function shares the name, `user |> display` uses that function; qualify the method to disambiguate.
+
+Aliases must expand to a finite type. For recursive records, use a nominal definition such as `struct Tree { children: Array<Tree> }`.
 
 An inline record in a function signature (e.g. `fn f(x: { a: T })`) is **E202** — name the type.
 
 ```floe
 // Record type
-type User = {
+struct User {
     id: string,
     name: string,
     email: string,
 }
 
 // Record type with default values
-type Config = {
+struct Config {
     baseUrl: string,
     timeout: number = 5000,
     retries: number = 3,
@@ -209,7 +248,7 @@ type Config = {
 // A skipped nonfinal argument uses undefined to preserve later positions.
 // A required TS field x: T | null | undefined is Option<T | null>; its key is required.
 // Settable<T> — three-state type for partial updates (PATCH-style)
-type UpdateUser = {
+struct UpdateUser {
     name: Settable<string> = Unchanged,
     email: Settable<string> = Unchanged,
 }
@@ -218,43 +257,36 @@ type UpdateUser = {
 // UpdateUser { name: Value("Ryan"), email: Clear }  → { name: "Ryan", email: null }
 // UpdateUser { name: Value("Ryan") }                → { name: "Ryan" }
 
-// Tagged sum type (nominal — `|` declares fresh constructors)
+// Nominal enum: comma-separated constructors
 // Positional fields use ( ), named fields use { }
 // Variant fields: `(Type, ...)` is positional-only (no field names);
 // `{ name: Type, ... }` is named-only. Mixing the two forms is a parse error.
-// The leading `|` is optional.
+// Variants are enclosed in braces and separated by commas.
 //
 // `floe fmt` keeps the declaration on one line when the whole `type Foo = ...`
 // fits in 100 columns; otherwise it splits every variant onto its own `|` line.
-type Route =
-    | Home
-    | Profile(string)
-    | Settings { tab: string }
-    | NotFound
+enum Route { Home, Profile(string), Settings { tab: string }, NotFound, }
 
 // Short unions stay inline
-type Validation = Valid(string) | TooShort | TooLong | Empty
+enum Validation { Valid(string), TooShort, TooLong, Empty, }
 
 // Nested sums
-type NetworkError = Timeout(number) | DnsFailure(string)
+enum NetworkError { Timeout(number), DnsFailure(string), }
 
-type ApiError =
-    | Network(NetworkError)
-    | NotFound
-    | ServerError { status: number }
+enum ApiError { Network(NetworkError), NotFound, ServerError { status: number }, }
 
 // Newtype (single-value wrapper) — parens mirror construction syntax
-type OrderId = OrderId(number)
-type UserId = UserId(string)
-type Email = Email(string)
+enum OrderId { OrderId(number), }
+enum UserId { UserId(string), }
+enum Email { Email(string), }
 
 // Record composition with spread
-type BaseProps = {
+struct BaseProps {
     className: string,
     disabled: boolean,
 }
 
-type ButtonProps = {
+struct ButtonProps {
     ...BaseProps,
     onClick: () -> (),
     label: string,
@@ -262,29 +294,29 @@ type ButtonProps = {
 // ButtonProps has: className, disabled, onClick, label
 
 // Multiple spreads
-type A = { x: number }
-type B = { y: string }
-type C = { ...A, ...B, z: boolean }
+struct A { x: number }
+struct B { y: string }
+struct C { ...A, ...B, z: boolean }
 
-// Function-type alias — structural, so it uses `typealias`. Labels on
+// Function-type alias — structural, so it uses `type`. Labels on
 // parameters are optional documentation and do not affect assignability.
-typealias Handler = (req: Request) -> Promise<Response>
-typealias Predicate<T> = (T) -> boolean
+type Handler = (req: Request) -> Promise<Response>
+type Predicate<T> = (T) -> boolean
 
 // Opaque types (only defining module can create/read)
-opaque type HashedPassword = HashedPassword(string)
+opaque enum HashedPassword { HashedPassword(string), }
 
 // ── Structural string-literal unions / intersections ──
 
-// String-literal union — either keyword works
-type HttpMethod = "GET" | "POST" | "PUT" | "DELETE"
+// String-literal union for TypeScript interop
+type HttpMethod = OneOf<"GET", "POST", "PUT", "DELETE">
 
-// Intersection — structural, so `typealias`
-typealias AdminCard = ButtonProps & { role: "admin" }
+// Intersection — structural, so `type`
+type AdminCard = ButtonProps & { role: "admin" }
 
 // Structural record alias — names a shape without a nominal wrap,
 // so records coming from TS interop assign to it by shape
-typealias SnippetRow = {
+type SnippetRow = {
     id: number,
     code: string,
     content: string,
@@ -292,12 +324,12 @@ typealias SnippetRow = {
 
 // String literal type arguments (for npm interop)
 import { ComponentProps } from "react"
-typealias DivProps = ComponentProps<"div">
+type DivProps = ComponentProps<"div">
 
 // Spread with generic types and typeof (npm interop)
 import { tv, VariantProps } from "tailwind-variants"
 const variants = tv({ base: "rounded", variants: { size: { sm: "p-2" } } })
-type Props = {
+struct Props {
     ...VariantProps<typeof variants>,
     className: string,
 }
@@ -309,11 +341,11 @@ type Props = {
 // Record, Extract, Exclude, InstanceType,
 // Uppercase, Lowercase, Capitalize, Uncapitalize
 fn createDb(id: string): string { id }
-typealias Database = ReturnType<typeof createDb>
-typealias DbArgs = Parameters<typeof createDb>
+type Database = ReturnType<typeof createDb>
+type DbArgs = Parameters<typeof createDb>
 
-typealias PartialUser = Partial<User>
-typealias ReadOnlyUser = Readonly<User>
+type PartialUser = Partial<User>
+type ReadOnlyUser = Readonly<User>
 
 // Tuples
 const point: (number, number) = (10, 20)
@@ -342,7 +374,7 @@ const nothing = Empty {}
 const err = ApiError.Network(NetworkError.Timeout(ms: 3000))
 
 // Qualified variants required when ambiguous:
-// type Color = | Red | Green and type Light = | Red | Yellow
+// enum Color { Red, Green, } and enum Light { Red, Yellow, }
 // const c = Red          // Error: ambiguous
 const c = Color.Red     // OK — qualified
 // Bare variants work when unambiguous or in match arms
@@ -454,7 +486,7 @@ match route {
 }
 
 // Match guards must be boolean. Tuple patterns require a compatible tuple subject.
-type AgeGroup = Adult(number) | Child(number)
+enum AgeGroup { Adult(number), Child(number), }
 match group {
     Adult(age) when age >= 65 -> "senior",
     Adult(age) -> "adult",
@@ -475,7 +507,7 @@ match status {
 }
 
 // Match on string literal union (exhaustive)
-typealias HttpMethod = OneOf<"GET", "POST", "PUT", "DELETE">
+type HttpMethod = OneOf<"GET", "POST", "PUT", "DELETE">
 match method {
     "GET" -> "fetching",
     "POST" -> "creating",
@@ -549,7 +581,7 @@ fn loadProfile(id: string): Result<Profile, Error> {
 // None emits undefined. Some(null) is present in Option<T | null>.
 // Some(x) and Value(x) erase to x. Reject undefined-capable Some payloads,
 // and null- or undefined-capable Value payloads. Wrap ambiguous states in a record.
-type User = {
+struct User {
     name: string,
     nickname: Option<string>,
 }
@@ -674,8 +706,8 @@ const user = json |> parse<User>?
 const items = data |> parse<Array<Product>>?
 const point = raw |> parse<{ x: number, y: number }>?
 // parse<T> returns Result<T, Error> — validates unknown data matches the type
-// parse<T> resolves a `typealias` and an `opaque type` before it checks, so
-// `typealias Id = string` validates as a string, not as an object
+// parse<T> resolves a `type` and an `opaque type` before it checks, so
+// `type Id = string` validates as a string, not as an object
 // Records (including nominal): validate own fields recursively; extra fields allowed.
 // An absent Option field is None. OneOf checks exact membership. No coercion.
 // E001: recursive aliases. E058: no finite validator (recursive schemas,
@@ -807,15 +839,15 @@ const data = fetchData()         // Result<T, Error> — auto-wrapped (untrusted
 // Use ? to unwrap untrusted results
 const parsed = fetchData()?      // unwraps or returns Err early
 
-// Importing types + their for-blocks
-import { User } from "./types"                  // User + any for User { ... } in types.fl
+// Importing types + their impl-blocks
+import { User } from "./types"                  // User + any impl User { ... } in types.fl
 import { Todo, Filter } from "./todo"           // named imports
 
 // Importing a trait activates every `impl Trait for T { ... }` in the
 // same module — no `for` prefix needed on the trait name.
 import { Display, Eq } from "./std"
 
-// `import { for X }` — pull inherent `for X { ... }` extensions from a
+// `import { for X }` — pull inherent `impl X { ... }` extensions from a
 // specific module. Needed when X is foreign (e.g. `Array<T>`, `string`)
 // or when a type defined elsewhere has extra extensions in THIS module.
 import { for Array, for string } from "./todo"
@@ -825,7 +857,7 @@ import { for Product } from "./product"         // product.fl adds more methods
 
 Rule of thumb:
 - `import { Name }` — type / trait / function / value (traits auto-activate impls)
-- `import { for Type }` — bring in `for Type { ... }` inherent extensions from the named source module
+- `import { for Type }` — bring in `impl Type { ... }` inherent extensions from the named source module
 
 With `bun add zod`, use `import trusted { z } from "zod"` and `const schema = z.object({ label: z.string().min(2) })`. The checker and LSP infer `schema.parse({ label: "Ada" }).label` as `string`. Trusted `parse` throws on invalid input. For nonthrowing validation use `schema.safeParse(input).success`.
 
@@ -836,7 +868,7 @@ TS imports: omit optional trailing arguments or pass `Some(value)` for an `Optio
 ```floe
 // Named exports — prefix any top-level declaration with `export`.
 export fn greet(name: string): string { "hi ${name}" }
-export type User = { id: string, name: string }
+export struct User { id: string, name: string }
 export const PI = 3.14
 
 // Default export — promote a named binding to the module's `default` slot.
@@ -910,11 +942,11 @@ use data <- Result.guard(fetchResult, (e) => <ErrorPage error={e} />)
 
 `guard` functions are just stdlib functions — no new syntax. They combine with `use` to give linear early-return flow without nesting. Inspired by Gleam's `bool.guard`.
 
-## For Blocks (Extension Methods)
+## Impl Blocks (Extension Methods)
 
 ```floe
 // Block form — group multiple functions under a type
-for Array<Todo> {
+impl Array<Todo> {
     export fn filterBy(self, f: Filter): Array<Todo> {
         match f {
             All -> self,
@@ -928,7 +960,7 @@ for Array<Todo> {
     }
 }
 
-for string {
+impl string {
     export fn validate(self): Validation {
         const trimmed = self |> trim
         const len = trimmed |> String.length
@@ -946,7 +978,7 @@ todos |> filterBy(Filter.Active)
 "hello" |> validate
 
 // Block-level export — exports every method in the block
-export for User {
+export impl User {
     fn display(self): string { self.name }
     fn shout(self): string { self.name |> String.toUpperCase }
 }
@@ -993,8 +1025,8 @@ impl Eq for User
 // where both are foreign is rejected (E055 OrphanImpl) — wrap in a
 // newtype or implement the trait where the type is defined.
 //
-// Inherent `for Type { ... }` has no orphan rule — always legal. See
-// "For Blocks" above.
+// Inherent `impl Type { ... }` has no orphan rule — always legal. See
+// "Impl Blocks" above.
 ```
 
 ## JSX / React Components
@@ -1002,7 +1034,7 @@ impl Eq for User
 ```floe
 import { useState } from "react"
 
-type Todo = {
+struct Todo {
     id: string,
     text: string,
     done: boolean,
@@ -1122,8 +1154,8 @@ word may also name a **value**.
 | Role | Words | May name a value |
 |---|---|---|
 | Binding | `type`, `opaque`, `trusted`, `collect`, `parse`, `mock`, `todo`, `unreachable`, `clear`, `unchanged` | Yes |
-| Property only | `for`, `const`, `class`, `throw`, `null`, `undefined`, `any`, `as`, `enum`, `void`, `function`, `return` | No binding: null is a literal |
-| Keyword | `const`, `let`, `fn`, `if`, `else`, `match`, `impl`, `when`, `self`, `import`, `export`, `trait`, and the rest | No: Floe reserves it |
+| Property only | `for`, `enum`, `class`, `throw`, `null`, `undefined`, `any`, `as`, `void`, `function`, `return` | No binding: null is a literal |
+| Keyword | `const`, `let`, `fn`, `if`, `else`, `match`, `struct`, `impl`, `when`, `self`, `import`, `export`, `trait`, and the rest | No: Floe reserves it |
 
 One exception to "any word": `true` and `false` are literals, not words, so
 `{ true: 1 }` is legal JavaScript and is not legal Floe.
@@ -1137,7 +1169,7 @@ else they parse as ordinary identifiers so names don't collide with user code
 | Keyword | Keyword only when… | Identifier elsewhere (examples) |
 |---|---|---|
 | `type` | At item start (`type X = ...`) | `{ type: "click" }`, `<input type="text" />`, `fn f(type: string)` |
-| `opaque` | Before `type` (`opaque type X = ...`) | `const opaque = 1` |
+| `opaque` | Before `type`, `struct` or `enum` | `const opaque = 1` |
 | `trusted` | In imports (`import trusted { ... }`) | `const trusted = true` |
 | `deriving` | After a record type (`... deriving (Display)`) | `const deriving = []` |
 | `mock` | Followed by `<` (`mock<User>(...)`) | `const mock = fakeUser()` |
@@ -1153,7 +1185,7 @@ out of scope.
 ### Any word names a property
 
 ```floe
-type Payload = { for: string, class: string, function: string, if: string }
+struct Payload { for: string, class: string, function: string, if: string }
 
 fn target(p: Payload): string { p.for }
 fn view(p: Payload): JSX.Element { <label for="name" class="row" /> }
@@ -1173,8 +1205,8 @@ narrower. `{ for }` and `Form { for }` both read back as `for: for`, and the
 error tells you to write the field out. `{ self }` and `{ match ... }` stay
 blocks, not object literals.
 
-`for` stays a keyword in three positions: `for Type { ... }` at item start,
-`import { for Type }`, and `impl Trait for Type { ... }`.
+`impl` starts inherent implementation blocks. `for` remains in
+`import { for Type }` and `impl Trait for Type { ... }`.
 
 ## Differences from TypeScript
 
@@ -1184,7 +1216,7 @@ blocks, not object literals.
 | `undefined` | `None`; nullable data uses `T | null`, not Option |
 | `let`, `const` | `const` for immutable bindings; `let` for mutable function-local bindings |
 | `class` | Functions + types |
-| `enum` | `type Name = { \| A \| B }` variants |
+| `enum` | `enum Name { A, B }` tagged variants |
 | `throw` | Return `Result<T, E>` |
 | `if`/`else` | `if` / `else` expression (boolean condition, braced branches, final `else`) |
 | `? :` (ternary) | `if` / `else` expression |
@@ -1518,7 +1550,7 @@ Mappings do not bypass runtime checks. Shared declarations must agree across tar
 6. **Bracket indexing** — `xs[i]` on `Array<T>` returns `Option<T>` like `Array.at(xs, i)`. Use a record around optional elements to distinguish a missing index from a present `None`. Fixed tuples require an in-range integer literal and return the element itself. Use `Map.get(map, key)` or `Record.get(obj, key)` for dynamic keys.
 7. **npm imports are untrusted by default** — calls auto-wrap in `Result<T, Error>`. `import trusted` changes error handling, not type checking. Missing package: **E013**. Native direct calls require declarations (including `@types/node` for Node); overloads and generic results are resolved per call. Validate `any` or `unknown` in a typed wrapper (**E059**). Compatibility-only calls may still warn **W004**. A destructured `error` field is not necessarily an `Error`; validate unknown values with `parse<{ message: string }>` before reading `.message`.
    For a TypeScript result like `[string, ...number[]]`, expose `{ name: string, values: number[] }` in an adapter. The rest can be empty, so never claim a second element is required.
-8. **`self` is explicit** in for blocks — no implicit `this`
+8. **`self` is explicit** in impl blocks — no implicit `this`
 9. **No mutation** of function parameters
 10. **Unused variables/imports are compile errors** (prefix with `_` to suppress)
 11. **`Console.log`** not `console.log` (capital C in Floe)
@@ -1527,6 +1559,6 @@ Mappings do not bypass runtime checks. Shared declarations must agree across tar
 14. **Blank line before final expression** — `floe fmt` inserts a blank line before the last expression in multi-statement blocks (2+ statements) to visually separate the return value
 15. **Call argument rules** — positional must precede named; named may be in any order (reordered at compile time); every required param must be covered; no slot can be covered twice; defaulted params must be passed by name, not positionally
 16. **No array destructure in bindings** — `[a, b]` is a parse error in a `const` or `let` binding because it would lie about runtime length on arrays and hide the shape on tuples. Tuples: `const (a, b) = pair`. Arrays: `Array.at(arr, i)` (returns `Option<T>`) or `match arr { [a, b, ..] -> ..., _ -> ... }`. `useState(0)` returns a tuple, so `const (count, setCount) = useState(0)`
-17. **`__` is Floe's fingerprint in emitted TypeScript** — tagged-union discriminators compile to `__tag`, for-block methods mangle to `Type__method`. User records are free to use a plain `tag` field without colliding
+17. **`__` is Floe's fingerprint in emitted TypeScript** — tagged-union discriminators compile to `__tag`, impl-block methods mangle to `Type__method`. User records are free to use a plain `tag` field without colliding
 
 Neovim: rerun `floe install-neovim` after changing CLI versions, restart Neovim and run `:checkhealth floe`. `vim.g.floe_lsp = false` disables automatic attachment. `vim.g.floe_format_on_save = true` enables save formatting. `:FloeUpdateParser` is for source checkouts only. Use `:FloeDefinition` on a TypeScript import and `:FloeReferences` or `:FloeGenerated` at a Floe export in a saved, built, trusted project with Node and TypeScript installed.

@@ -90,12 +90,13 @@ pub(crate) struct TypeContext {
     pub test_mode: bool,
     pub value_used_names: HashSet<String>,
     pub for_block_fns: HashMap<(String, String), ForBlockFn>,
+    pub public_methods: HashMap<String, Vec<(String, String)>>,
     pub for_block_type_names: HashSet<String>,
     pub constructor_used_names: HashSet<String>,
     pub trait_decls: HashMap<String, TypedTraitDecl>,
     pub type_trait_impls: HashMap<String, Vec<String>>,
     pub traits_needing_interface: HashSet<String>,
-    /// All local `for T: Trait { ... }` blocks grouped by the implementing
+    /// All local `impl Trait for T { ... }` blocks grouped by the implementing
     /// type name. Used to emit a single `T__make` factory per type that
     /// wires up every trait method, rather than one factory per for-block
     /// (which would collide when a type has multiple trait impls).
@@ -128,6 +129,7 @@ impl TypeContext {
             test_mode,
             value_used_names: collect_value_used_names(program),
             for_block_fns: HashMap::new(),
+            public_methods: HashMap::new(),
             for_block_type_names: HashSet::new(),
             constructor_used_names: collect_constructor_names(program),
             trait_decls: HashMap::new(),
@@ -195,6 +197,11 @@ impl TypeContext {
                     for func in &block.functions {
                         ctx.local_for_block_fn_names
                             .insert(for_block_fn_name(&block.type_name, &func.name));
+                        if func.exported && block.trait_name.is_none()
+                            && let Some(owner) = for_block_base_type_name(&block.type_name)
+                        {
+                            ctx.public_methods.entry(owner.to_owned()).or_default().push((func.name.clone(), for_block_fn_name(&block.type_name, &func.name)));
+                        }
                     }
                     if let Some(trait_name) = &block.trait_name
                         && let Some(name) = for_block_base_type_name(&block.type_name)
@@ -412,7 +419,7 @@ impl TypeContext {
 
     /// The annotation a type name stands for, when the name is an alias.
     ///
-    /// `typealias Id = string` gives back `string`, and `opaque type Pw =
+    /// `type Id = string` gives back `string`, and `opaque type Pw =
     /// string` gives back `string` too, because both lower to
     /// `TypeDef::Alias`. A record, a tagged union or a string-literal union
     /// declares its own shape, so the answer is `None`. A chain of aliases
@@ -840,11 +847,11 @@ mod tests {
     #[test]
     fn field_defaults_follow_aliases_and_terminate_on_cycles() {
         let program = crate::parser::Parser::new(
-            "type Base = { required: Settable<string>, optional: Settable<string> = Unchanged }\n\
-             typealias Alias = Base\n\
-             typealias CycleA = CycleB\n\
-             typealias CycleB = CycleA\n\
-             type Loop = { ...Loop, required: Settable<string>, optional: Settable<string> = Unchanged }\n",
+            "struct Base { required: Settable<string>, optional: Settable<string> = Unchanged }\n\
+             type Alias = Base\n\
+             type CycleA = CycleB\n\
+             type CycleB = CycleA\n\
+             struct Loop { ...Loop, required: Settable<string>, optional: Settable<string> = Unchanged }\n",
         )
         .parse_program()
         .expect("parse metadata fixture");

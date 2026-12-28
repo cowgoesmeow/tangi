@@ -1,6 +1,6 @@
 import trusted { useState } from "react"
 
-type CounterProps = {
+struct CounterProps {
     label: string,
 }
 

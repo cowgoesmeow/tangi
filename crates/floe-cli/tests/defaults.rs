@@ -1394,7 +1394,7 @@ fn single_file_js_build_keeps_type_only_declaration_dependencies() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     put(root, "package.json", "{}");
-    put(root, "types.fl", "export type Shape = { width: number }\n");
+    put(root, "types.fl", "export struct Shape { width: number }\n");
     put(
         root,
         "main.fl",

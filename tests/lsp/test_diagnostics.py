@@ -116,8 +116,8 @@ def test_unfinished_mock_arguments_respond_and_recover(lsp, source):
 
 
 VALID_SOURCES = [
-    ("user Ok constructor", "type Left = Ok(number, number) | Missing\nexport fn pair(): Left { Ok(3, 5) }"),
-    ("generic structural record", 'typealias Box<T> = { value: T }\nexport const box: Box<string> = { value: "ok" }'),
+    ("user Ok constructor", "enum Left { Ok(number, number), Missing, }\nexport fn pair(): Left { Ok(3, 5) }"),
+    ("generic structural record", 'type Box<T> = { value: T }\nexport const box: Box<string> = { value: "ok" }'),
     ("contextual name in template", "const type = 5\nexport const text = `${type}`\n"),
     ("simple", F.SIMPLE),
     ("types + unions", F.TYPES),
@@ -183,12 +183,12 @@ def test_branching_generic_expansion_reports_complexity(lsp):
     nested = "number"
     for _ in range(25):
         nested = f"Pair<{nested}>"
-    result = open_doc(lsp, URI, f"typealias Pair<T> = {{ left: T, right: T }}\nfn identity(value: {nested}): {nested} {{ value }}")
+    result = open_doc(lsp, URI, f"type Pair<T> = {{ left: T, right: T }}\nfn identity(value: {nested}): {nested} {{ value }}")
     assert any("structural complexity budget" in error["message"] and error["range"]["start"]["line"] == 1 for error in result.errors)
 
 
 def test_generic_structural_record_checks_payload_and_scopes_parameter(lsp):
-    source = 'typealias Box<T> = { value: T }\nconst bad: Box<number> = { value: "wrong" }\nconst leaked: T = 1'
+    source = 'type Box<T> = { value: T }\nconst bad: Box<number> = { value: "wrong" }\nconst leaked: T = 1'
     result = open_doc(lsp, URI, source)
     assert any("number" in error["message"] and "string" in error["message"] for error in result.errors)
     unknown = [error for error in result.errors if "unknown type `T`" in error["message"]]
@@ -309,10 +309,10 @@ def test_type_mismatch(lsp):
 
 @pytest.mark.parametrize("source, code, target", [
     ('fn bad(): Array<number> { [1, 2] |> Array.take("two") }', "E001", '"two"'),
-    ("typealias Tree = Array<Tree>", "E001", "Array<Tree>"),
+    ("type Tree = Array<Tree>", "E001", "Array<Tree>"),
     ("const _read = ({ error }) => error.message", "E025", "message"),
-    ("type Tree = | Leaf | λ", "E028", "| λ"),
-    ("typealias Handler = (number) -> number\nfn bad(x: unknown): Result<Handler, Error> { parse<Handler>(x) }", "E058", "Handler"),
+    ("enum Tree { Leaf, λ, }", "E028", "λ"),
+    ("type Handler = (number) -> number\nfn bad(x: unknown): Result<Handler, Error> { parse<Handler>(x) }", "E058", "Handler"),
 ])
 def test_invalid_contract_points_at_the_offending_type_or_value(lsp, source, code, target):
     result = open_doc(lsp, URI, source)
@@ -373,7 +373,7 @@ def test_ambiguous_variant_with_qualification_ok(lsp):
 
 def test_bare_ambiguous_variant_errors(lsp):
     """Using a bare ambiguous variant should error."""
-    source = 'type Color = | Red | Green | Blue\ntype Light = | Red | Yellow | Green\nconst _x = Red\n'
+    source = 'enum Color { Red, Green, Blue, }\nenum Light { Red, Yellow, Green }\nconst _x = Red\n'
     result = open_doc(lsp, URI, source)
     messages = " ".join(e.get("message", "").lower() for e in result.errors)
     assert "ambiguous" in messages, f"Expected ambiguous error, got: {[e.get('message','') for e in result.errors]}"

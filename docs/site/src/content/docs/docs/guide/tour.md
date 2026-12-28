@@ -49,14 +49,13 @@ match route {
 ## Types
 
 ```floe
-type User = { id: string, name: string, email: string }
+struct User { id: string, name: string, email: string }
 
-type Shape = | Circle { radius: number }
-    | Rectangle { width: number, height: number }
+enum Shape { Circle { radius: number }, Rectangle { width: number, height: number }, }
 
 const u = User { id: "1", name: "Alice", email: "a@t.com" }
 const updated = User { name: "Bob", ..u }
-type UserId = UserId(string)   // newtype
+enum UserId { UserId(string), }   // newtype
 ```
 
 ## Error Handling
@@ -75,10 +74,10 @@ match user.nickname {
 }
 ```
 
-## For Blocks & Traits
+## Impl Blocks & Traits
 
 ```floe
-for Array<Todo> {
+impl Array<Todo> {
     export fn remaining(self): number {
         self |> filter(.done == false) |> length
     }
@@ -110,7 +109,7 @@ import { Todo } from "./types"
 import { parseYaml } from "yaml-lib"           // untrusted by default
 const data = parseYaml(input)?              // auto-wrapped in Result, ? unwraps
 import trusted { useState } from "react"    // trusted = direct call, no wrapping
-import { for Array } from "./helpers"       // import for-block extensions
+import { for Array } from "./helpers"       // import impl-block extensions
 
 fn fetchUser(id: string): Promise<Result<User, Error>> {
     const response = Http.get(`/api/users/${id}`) |> Promise.await?
