@@ -47,6 +47,14 @@ export fn tokenSize(): number {
 export async fn load(path: string): string {
     readText(path) |> await
 }
+
+export fn displayName(value: Option<string | null>): string {
+    match value {
+        None -> "not loaded",
+        Some(null) -> "anonymous",
+        Some(name) -> name,
+    }
+}
 ```
 
 ```ts title="load.ts"
@@ -68,6 +76,11 @@ export async function load(path: string): Promise<string> {
     return "Unavailable";
   }
 }
+
+export function displayName(value: string | null | undefined): string {
+  if (value === undefined) return "not loaded";
+  return value === null ? "anonymous" : value;
+}
 ```
 
 The `await` stays inside TypeScript's `try`: returning the promise without awaiting it would not catch a rejection. The local adapter handles async rejection before Floe receives its value. This example deliberately maps all read failures to a public message; a real service should keep structured internal diagnostics without exposing paths or secrets.
@@ -75,12 +88,18 @@ The `await` stays inside TypeScript's `try`: returning the promise without await
 Build with `floe fmt src/load.fl`, `floe check src` and `bun run build`. Save this root-level consumer and run `bun main.ts`:
 
 ```ts title="main.ts"
-import { load, tokenSize } from "#floe/load";
+import { load, tokenSize, displayName } from "#floe/load";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 if (tokenSize() !== 8) throw new Error("npm call contract changed");
+if (
+  displayName(undefined) !== "not loaded" ||
+  displayName(null) !== "anonymous" ||
+  displayName("") !== ""
+)
+  throw new Error("Name changed");
 
 const dir = await mkdtemp(join(tmpdir(), "floe-load-"));
 try {
@@ -110,31 +129,13 @@ Compare the exhaustive route match and TypeScript switch in the [backend tutoria
 ## Nullable data is not a patch
 
 A nullable display name may mean “anonymous”, while a missing value means “not
-loaded”. Preserve both states rather than applying a nullish fallback:
+loaded”. The displayName function above preserves both states instead of applying a nullish fallback.
 
-```floe
-export fn displayName(value: Option<string | null>): string {
-    match value {
-        None -> "not loaded",
-        Some(null) -> "anonymous",
-        Some(name) -> name,
-    }
-}
-```
-
-```ts
-export function displayName(value: string | null | undefined): string {
-  if (value === undefined) return "not loaded";
-  return value === null ? "anonymous" : value;
-}
-```
-
-Both preserve `""` and distinguish null from undefined. If your application
+If your application
 instead treats null as missing, call `Option.fromNullable` explicitly before
 using Option helpers. Use `Option.toNullable` only at a null-only destination.
 For PATCH input, choose explicit `Settable<string>`: `Clear` writes null and
 `Unchanged` leaves the field alone. Do not feed patch values into Option helpers.
-
 
 ## Preview a migration
 

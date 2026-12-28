@@ -111,7 +111,7 @@ The new [sibling TypeScript layout](/projects/modules/#generate-a-sibling-tree-f
 
 ### Upgrade from 0.27 or a 1.0 preview
 
-The 1.0 previews have been retired. Replace any preview pin explicitly. If you installed a 1.x editor preview, [install the 0.34 extension](/projects/editor/) manually because its version is lower.
+The 1.0 previews have been retired. Replace any preview pin explicitly. If you installed a 1.x editor preview, [install the 0.35 extension](/projects/editor/) manually because its version is lower.
 
 Keep your previous application artifact, lockfile, compiler and editor together. Change only the Floe pin to `0.35.0-privfloe.1`, run `mise install`, and refresh the pin in your lockfile with `mise lock github:cowgoesmeow/floe-releases@0.35.0-privfloe.1`. Rebuild the producer, typecheck downstream callers and restart the language server. On rollback, restore the previous application before rebuilding with the old pin.
 

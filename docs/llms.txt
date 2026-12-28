@@ -1189,12 +1189,12 @@ blocks, not object literals.
 | `if`/`else` | `if` / `else` expression (boolean condition, braced branches, final `else`) |
 | `? :` (ternary) | `if` / `else` expression |
 | `?.` (optional chain) | `match` on `Option` or `?` |
-| `??` (nullish coalesce) | `Option.unwrapOr` |
+| `??` (nullish coalesce) | `Option.unwrapOrElse` for lazy absence fallback; use `Option.fromNullable` first to collapse null. `unwrapOr` evaluates its fallback eagerly. |
 | `=>` (arrow function) | `(x) => expr` closure; function types use `->`: `(T) -> U` |
 | `function` keyword | `fn` (named) or `(params) => body` (anonymous) |
 | `void` | Unit type `()` |
 | `as` (type assertion) | Type guards or `match` |
-| `return` | Implicit returns — last expression is the return value |
+| `return` | Implicit returns — complex tail branches emit statements and direct returns; simple choices can remain ternaries |
 | `async`/`await` | `\|> await` (or `\|> Promise.await`); return type `Promise<T>` or `async fn f(): T` (sugar) |
 
 ## Compilation Examples

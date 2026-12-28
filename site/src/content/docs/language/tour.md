@@ -28,6 +28,8 @@ export function state(celsius: number): string {
 
 Both return `"ice"` for `state(-5)` and `"water"` for `state(0)`. Floe's `if` is an expression: both branches produce a value, and a value-producing `if` needs an `else`. TypeScript uses a ternary here; ordinary `if` statements work too, with explicit returns.
 
+Open the [checkout example](/) and compare the emitted TypeScript. A branch that computes a subtotal before returning a string gets a normal block with a return. A simple choice such as free or paid shipping stays a ternary. Inside a call or a lazy operation, an expression may still need a function wrapper to keep evaluation in the right place.
+
 Floe requires a boolean condition. TypeScript also permits truthiness checks on numbers and strings. In Floe, write the comparison you mean rather than relying on `0` or `""` being falsy. See [condition diagnostics](/reference/cli/#condition-diagnostics).
 
 ## Pipeline order
