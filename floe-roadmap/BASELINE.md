@@ -34,6 +34,43 @@ bun run qualify:performance compare PREVIOUS CANDIDATE controls.json > qualifica
 
 Six alternating pairs cover the first and repeat builds of 1,000 files, a shared dependency watch edit, editor latency and peak RSS with many open documents and dependency churn, and eight generated workloads plus bundle size. Each workload uses the median candidate/control ratio. Its limit is the largest symmetric variation in the control pairs, capped at 1.20. Missing observations or an obsolete calibration fail the run. Schema 2 uses 15 rounds of 32,768 calls per generated workload.
 
+## 0.37 qualification
+
+Compared the staged Linux x64 executable (SHA-256 `df2dee2732d4d4defc6e6f612105697b7683835f5140a2d13de6928dc2647f26`) with the published 0.36.0-privfloe.2 control on CPUs 0 and 1, Bun 1.4.5, Node 26.15.1. Both independent six-pair runs passed all nine fast budgets. First-run values are median / p95. See the [control and library experiment](#037-control-and-library-experiment) for the host and toolchains.
+
+| Fast workload | 0.36 | 0.37 | Decision |
+|---|---:|---:|---|
+| cold build ms | 16.7888 / 17.8571 | 16.6795 / 18.0909 | Pass |
+| check 25 ms | 17.1909 / 18.3895 | 17.5376 / 18.2484 | Pass |
+| runtime 250k ms | 0.7102 / 0.9883 | 0.6361 / 0.9988 | Pass |
+| warm edit ms | 0.126 / 0.302 | 0.1355 / 0.2816 | Pass |
+| foreign edit ms | 0.3626 / 0.6171 | 0.3536 / 0.4389 | Pass |
+| hover ms | 0.0416 / 0.2345 | 0.0442 / 0.1667 | Pass |
+| peak rss kib | 49240 / 49624 | 49546 / 49788 | Pass |
+| test 50 ms | 164.2591 / 186.0927 | 161.1141 / 182.653 | Pass |
+| test 50 peak rss kib | 30692 / 30960 | 30680 / 30980 | Pass |
+
+Six previous-release self-pairs set the limits before comparison. The first six candidate pairs missed one: nested control flow was 1.0873× against 1.0844×. The isolated minified nested export and the complete 723-byte ESM bundle were each byte-identical across compilers. The twelve-pair run passed all 16 unchanged limits, including nested at 1.051×. No speedup claim. Values are medians (ranges); ratios are medians of individual pairs.
+
+| Scale workload | 0.36 | 0.37 | Ratio | Limit | Decision |
+|---|---:|---:|---:|---:|---|
+| directory first ms | 336.45 (324.81–345.99) | 332.51 (319.41–345.04) | 0.987 | 1.063 | Pass |
+| directory repeat ms | 22.73 (20.33–24.37) | 23.14 (21.11–24.37) | 1.019 | 1.091 | Pass |
+| incremental watch ms | 161.89 (156.84–165.46) | 160.45 (156.72–164.47) | 0.992 | 1.064 | Pass |
+| open documents peak kib | 546654 (535700–555772) | 542002 (516852–555504) | 0.990 | 1.069 | Pass |
+| open documents edit ms | 33.34 (31.15–35.03) | 33.1 (30.41–35.28) | 0.995 | 1.087 | Pass |
+| dependency churn peak kib | 153760 (151452–191820) | 157598 (150120–186496) | 1.003 | 1.200 | Pass |
+| dependency churn ms | 81.01 (77.67–83.76) | 80.42 (77.99–86.02) | 1.002 | 1.200 | Pass |
+| generated matching ms | 0.09 (0.09–0.12) | 0.09 (0.09–0.11) | 0.960 | 1.200 | Pass |
+| generated nested ms | 0.12 (0.11–0.13) | 0.12 (0.11–0.14) | 1.051 | 1.084 | Pass |
+| generated pipes ms | 0.11 (0.1–0.14) | 0.11 (0.1–0.11) | 0.988 | 1.096 | Pass |
+| generated partials ms | 0.1 (0.1–0.11) | 0.1 (0.1–0.11) | 1.011 | 1.200 | Pass |
+| generated collections ms | 1.87 (1.81–1.92) | 1.9 (1.8–2.14) | 1.000 | 1.136 | Pass |
+| generated records ms | 0.24 (0.24–0.26) | 0.24 (0.23–0.25) | 1.005 | 1.048 | Pass |
+| generated propagation ms | 2.15 (2.05–2.26) | 2.15 (2.05–2.22) | 0.998 | 1.048 | Pass |
+| generated strings ms | 0.75 (0.74–0.8) | 0.76 (0.74–0.82) | 1.010 | 1.200 | Pass |
+| generated bundle bytes | 723 (723–723) | 723 (723–723) | 1.000 | 1.000 | Pass |
+
 ## 0.36 qualification
 
 Compared the stripped Linux x64 candidate from compiler revision `0dfa512f` with the installed 0.35.0-privfloe.1 release on CPUs 0 and 1 (Bun 1.5.0). Six alternating pairs per run. A separate six-pair 0.35 versus 0.35 control set the scale limits before comparison. All nine fast budgets and all sixteen calibrated checks passed. These are local observations, not speedup claims.
