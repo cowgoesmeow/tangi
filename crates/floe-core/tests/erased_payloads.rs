@@ -24,10 +24,10 @@ fn generic_union_annotations_validate_specialized_erased_fields() {
     for (field, argument) in [
         ("Settable<T>", "null"),
         ("Settable<T>", "number | null"),
-        ("Option<T>", "undefined"),
+        ("Option<T>", "()"),
         ("Option<T>", "Option<number>"),
         ("Array<{ value: Settable<T> }>", "null"),
-        ("() -> Option<T>", "undefined"),
+        ("() -> Option<T>", "()"),
     ] {
         assert_checked(
             &format!(
@@ -61,7 +61,7 @@ fn safe_generic_union_specializations_remain_valid() {
         ("Option<T>", "null"),
         ("Option<T>", "number | null"),
         ("Settable<{ value: T }>", "null"),
-        ("Option<{ value: T }>", "undefined"),
+        ("Option<{ value: T }>", "()"),
     ] {
         assert_checked(
             &format!(
@@ -81,8 +81,7 @@ fn opaque_alias_representations_cannot_hide_erased_collisions() {
     for (base, wrapper) in [
         ("null", "Settable"),
         ("number | null", "Settable"),
-        ("undefined", "Option"),
-        ("unit", "Option"),
+        ("()", "Option"),
         ("Option<number>", "Option"),
         ("Settable<number>", "Option"),
     ] {
@@ -98,7 +97,7 @@ fn opaque_alias_representations_cannot_hide_erased_collisions() {
         true,
     );
     assert_checked(
-        "opaque type Missing = undefined\nconst missing: Missing = undefined\nexport const bad = Some(missing)",
+        "opaque type Missing = ()\nconst missing: Missing = ()\nexport const bad = Some(missing)",
         true,
     );
     assert_checked(
@@ -106,7 +105,7 @@ fn opaque_alias_representations_cannot_hide_erased_collisions() {
         true,
     );
     assert_checked(
-        "opaque type Hidden<T> = T\nexport fn pass(x: Option<Hidden<undefined>>): Option<Hidden<undefined>> { x }",
+        "opaque type Hidden<T> = T\nexport fn pass(x: Option<Hidden<()>>): Option<Hidden<()>> { x }",
         true,
     );
     assert_checked(
@@ -122,7 +121,7 @@ fn opaque_aliases_preserve_safe_erased_payloads() {
         ("number | null", "Option"),
         ("number", "Settable"),
         ("{ value: null }", "Settable"),
-        ("{ value: undefined }", "Option"),
+        ("{ value: () }", "Option"),
     ] {
         assert_checked(
             &format!(
