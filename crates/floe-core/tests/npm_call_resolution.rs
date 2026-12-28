@@ -189,7 +189,7 @@ export fn qualified(): boolean { flag(Filter.All) }
 export fn bare(): boolean { flag(All) }
 export fn member(value: Reply<number>): boolean { api.accept(value) }
 export fn optional(value: Reply<Option<number>>): boolean { nullable(value) }
-export fn optionalMember(value: Reply<Option<number>>): boolean { api.nullable(value) }
+export fn optionalMember(value: Reply<Option<number | null>>): boolean { api.nullable(value) }
 export fn memberBare(): boolean { api.flag(All) }
 export fn memberQualified(): boolean { api.flag(Filter.All) }
 "#;

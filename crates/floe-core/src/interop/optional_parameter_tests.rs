@@ -34,7 +34,7 @@ fn optional_nullable_parameters_use_settable_without_changing_required_nullable(
         panic!("function")
     };
     assert_eq!(required_params, 1);
-    assert_eq!(params[0], Type::option_of(Type::Bool));
+    assert_eq!(params[0], Type::option_of(Type::TsUnion(vec![Type::Bool, Type::Null])));
     assert_eq!(params[1], Type::Settable(std::sync::Arc::new(Type::Bool)));
     assert_eq!(params[2], Type::option_of(Type::Number));
     let Type::Record(fields) = wrap_boundary_type(&TsType::Object(vec![ObjectField {

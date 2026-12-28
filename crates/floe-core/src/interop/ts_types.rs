@@ -9,11 +9,9 @@ pub struct ObjectField {
 }
 
 impl ObjectField {
-    /// A nullable field can distinguish Clear from absence when its key is
-    /// optional or its required value explicitly admits undefined.
+    /// Optional nullable writes distinguish Clear from omission.
     pub(crate) fn preserves_clear(&self) -> bool {
-        matches!(&self.ty, TsType::Union(parts) if parts.contains(&TsType::Null)
-            && (self.optional || parts.contains(&TsType::Undefined)))
+        self.optional && matches!(&self.ty, TsType::Union(parts) if parts.contains(&TsType::Null))
     }
 }
 

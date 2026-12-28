@@ -226,7 +226,7 @@ fn exported_structural_types_preserve_precedence() {
 export typealias OptionalCallback = Option<() -> string>
 export typealias CallbackUnion = OneOf<() -> string, number>
 export typealias Combined = Intersect<OneOf<{ left: string }, { right: number }>, { tag: boolean }>
-export typealias NullableArray = Array<Option<string>>
+export typealias NullableArray = Array<Option<string | null>>
 export typealias CallbackArray = Array<() -> string>
 "#;
     let path = root.path().join("producer.fl");
@@ -237,7 +237,9 @@ export typealias CallbackArray = Array<() -> string>
     std::fs::write(root.path().join("producer.ts"), output.code).unwrap();
     let consumer = r#"
 import type { OptionalCallback, CallbackUnion, Combined, NullableArray, CallbackArray } from './producer';
-const absent: OptionalCallback = null;
+const absent: OptionalCallback = undefined;
+// @ts-expect-error null is present and not a callback
+const invalid: OptionalCallback = null;
 const callback: OptionalCallback = () => 'ok';
 const numeric: CallbackUnion = 1;
 const combined: Combined = { left: 'ok', tag: true };

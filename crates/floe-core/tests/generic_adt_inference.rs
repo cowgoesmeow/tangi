@@ -271,7 +271,7 @@ fn generic_adt_substitution_covers_payload_containers() {
     let containers = [
         ("Promise", "Promise<T>", "Promise<string>", "Promise.resolve('promise')"),
         ("Array", "Array<T>", "Array<string>", "['array']"),
-        ("Option", "Option<T>", "string | null | undefined", "'option'"),
+        ("Option", "Option<T>", "string | undefined", "'option'"),
         ("Result", "Result<T, string>", "{ ok: true; value: string }", "{ ok: true, value: 'result' }"),
         ("Settable", "Settable<T>", "string | null | undefined", "'settable'"),
         ("Map", "Map<string, T>", "Map<string, string>", "new Map([['key', 'map']])"),
@@ -280,7 +280,7 @@ fn generic_adt_substitution_covers_payload_containers() {
         ("Callback", "(T) -> T", "(value: string) => string", "(value: string) => value"),
         ("Record", "Box<T>", "payload.Box<string>", "{ value: 'record' }"),
         ("Alias", "BoxAlias<T>", "payload.Box<string>", "{ value: 'alias' }"),
-        ("Nested", "Promise<Option<Box<T>>>", "Promise<payload.Box<string> | null | undefined>", "Promise.resolve({ value: 'nested' })"),
+        ("Nested", "Promise<Option<Box<T>>>", "Promise<payload.Box<string> | undefined>", "Promise.resolve({ value: 'nested' })"),
     ];
     let declarations = "export type Box<T> = { value: T }\nexport typealias BoxAlias<T> = Box<T>\n";
     let mut source = declarations.to_string();

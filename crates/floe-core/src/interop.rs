@@ -3,9 +3,9 @@
 //! Resolve foreign modules in-process and wrap their types at the Floe boundary.
 //!
 //! Boundary conversions:
-//! - `T | null`          -> `Option<T>`
+//! - `T | null`          -> `T | null`
 //! - `T | undefined`     -> `Option<T>`
-//! - `T | null | undefined` -> `Option<T>`
+//! - `T | null | undefined` -> `Option<T | null>`
 //! - `any`               -> `unknown`
 
 pub mod ambient;

@@ -11,18 +11,18 @@ use crate::type_layout;
 fn wrap_parameter(param: &TsType, optional: bool) -> Type {
     let ty = wrap_boundary_type(param);
     if optional && matches!(param, TsType::Union(parts) if parts.contains(&TsType::Null)) {
-        Type::Settable(Arc::new(ty.unwrap_option()))
-    } else if optional && !param.is_nullable() && !matches!(param, TsType::Rest(_)) {
-        Type::option_of(ty)
+        Type::Settable(Arc::new(wrap_non_null_inner(param)))
+    } else if optional && !matches!(param, TsType::Rest(_)) {
+        Type::option_of(ty.unwrap_option())
     } else {
         ty
     }
 }
 
 /// Converts a TypeScript type to a Floe type, applying boundary wrapping:
-/// - `T | null` -> `Option<T>`
+/// - `T | null` -> `T | null`
 /// - `T | undefined` -> `Option<T>`
-/// - `T | null | undefined` -> `Option<T>`
+/// - `T | null | undefined` -> `Option<T | null>`
 /// - `any` -> `unknown`
 pub fn wrap_boundary_type(ts_type: &TsType) -> Type {
     match ts_type {
@@ -34,7 +34,8 @@ pub fn wrap_boundary_type(ts_type: &TsType) -> Type {
             _ => Type::Unknown,
         },
 
-        TsType::Null | TsType::Undefined => Type::Undefined,
+        TsType::Null => Type::Null,
+        TsType::Undefined => Type::Undefined,
 
         // any/unknown/this -> unknown (forces narrowing in Floe;
         // `this` falls back to Unknown when unresolved)
@@ -107,11 +108,11 @@ pub fn wrap_boundary_type(ts_type: &TsType) -> Type {
             let mut wrapped: Vec<(String, Type)> = fields
                 .iter()
                 .map(|f| {
-                    let ty = if f.preserves_clear() {
-                        Type::Settable(Arc::new(wrap_boundary_type(&f.ty).unwrap_option()))
+                    let ty = if f.optional && f.preserves_clear() {
+                        Type::Settable(Arc::new(wrap_non_null_inner(&f.ty)))
                     } else if f.optional {
-                        // x?: T → Option<T>
-                        Type::option_of(wrap_non_null_inner(&f.ty))
+                        // Optional reads retain null, while absence is undefined.
+                        Type::option_of(wrap_boundary_type(&f.ty).unwrap_option())
                     } else {
                         wrap_boundary_type(&f.ty)
                     };
@@ -261,43 +262,26 @@ pub fn inject_implicit_object_methods(fields: &mut Vec<(String, Type)>) {
     }
 }
 
-/// Wraps a union type at the boundary, converting null/undefined members to Option.
+/// Preserve null as a value; only undefined introduces Option.
 fn wrap_union_boundary(parts: &[TsType]) -> Type {
-    let has_null = parts.iter().any(|p| matches!(p, TsType::Null));
-    let has_undefined = parts.iter().any(|p| matches!(p, TsType::Undefined));
-    let nullable = has_null || has_undefined;
-
-    // Filter out null and undefined from the union
-    let non_null_parts: Vec<&TsType> = parts
+    let has_undefined = parts.contains(&TsType::Undefined);
+    let payload: Vec<&TsType> = parts
         .iter()
-        .filter(|p| !matches!(p, TsType::Null | TsType::Undefined))
+        .filter(|p| !matches!(p, TsType::Undefined))
         .collect();
-
-    // Check for Result pattern: { ok: true, value: T } | { ok: false, error: E }
-    if non_null_parts.len() == 2
-        && let Some(result_type) = try_parse_result_union(&non_null_parts)
+    let inner = if payload.len() == 1 {
+        wrap_boundary_type(payload[0])
+    } else if payload.is_empty() {
+        return Type::Undefined;
+    } else if payload.len() == 2
+        && let Some(result) = try_parse_result_union(&payload)
     {
-        return if nullable {
-            Type::option_of(result_type)
-        } else {
-            result_type
-        };
-    }
-
-    let inner_type = if non_null_parts.len() == 1 {
-        wrap_boundary_type(non_null_parts[0])
-    } else if non_null_parts.is_empty() {
-        // `null | undefined` -> Option<Void> (shouldn't happen in practice)
-        Type::Unit
-    } else if let Some(merged) = try_merge_object_union(&non_null_parts) {
-        // All union members are objects — merge common fields for destructuring
+        result
+    } else if let Some(merged) = try_merge_object_union(&payload) {
         merged
     } else {
-        // Distinct TS literals can wrap to the same Floe type (true/false
-        // both become Bool). Normalize after wrapping, including unions
-        // assembled from common fields of record variants.
-        let mut members = Vec::with_capacity(non_null_parts.len());
-        for part in non_null_parts {
+        let mut members = Vec::with_capacity(payload.len());
+        for part in payload {
             let member = wrap_boundary_type(part);
             if !members.contains(&member) {
                 members.push(member);
@@ -309,12 +293,7 @@ fn wrap_union_boundary(parts: &[TsType]) -> Type {
             Type::TsUnion(members)
         }
     };
-
-    if nullable {
-        Type::option_of(inner_type)
-    } else {
-        inner_type
-    }
+    if has_undefined { Type::option_of(inner) } else { inner }
 }
 
 /// Try to merge a union of object types into a single Record with common fields.
@@ -453,7 +432,13 @@ fn wrap_non_null_inner(ty: &TsType) -> Type {
         // Use the same normalization as required fields: native projection can
         // supply boolean while declaration decoding supplies false | true.
         // Both must retain the same payload after optionality is removed.
-        TsType::Union(parts) => wrap_union_boundary(parts).unwrap_option(),
+        TsType::Union(parts) => {
+            let payload: Vec<_> = parts.iter()
+                .filter(|part| !matches!(part, TsType::Null | TsType::Undefined))
+                .cloned()
+                .collect();
+            if payload.is_empty() { Type::Unit } else { wrap_union_boundary(&payload) }
+        }
         TsType::Null | TsType::Undefined => Type::Unit,
         other => wrap_boundary_type(other),
     }
