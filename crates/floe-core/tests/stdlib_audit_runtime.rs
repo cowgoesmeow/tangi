@@ -419,6 +419,7 @@ fn stdlib_options_preserve_null_and_only_omit_undefined() {
     strict_run(
         r#"
 typealias Payload = number | null
+const defaultPayload: Payload = 9
 export fn mapped(x: Option<Payload>) { Option.map(x, (v) => v) }
 export fn flatMapped(x: Option<Payload>) { Option.flatMap(x, (v) => Some(v)) }
 export fn fallback(x: Option<Payload>) { Option.unwrapOr(x, 9) }
@@ -431,13 +432,13 @@ export fn filtered(x: Option<Payload>) { Option.filter(x, (v) => true) }
 export fn rejected(x: Option<Payload>) { Option.filter(x, (v) => false) }
 export fn alternative(x: Option<Payload>) { Option.or(x, Some(9)) }
 export fn lazyAlternative(x: Option<Payload>, f: () -> Option<Payload>) { Option.orElse(x, f) }
-export fn mapOr(x: Option<Payload>) { Option.mapOr(x, 9, (v) => v) }
-export fn guard(x: Option<Payload>) { Option.guard(x, 9, (v) => v) }
+export fn mapOr(x: Option<Payload>) { Option.mapOr(x, defaultPayload, (v) => v) }
+export fn guard(x: Option<Payload>) { Option.guard(x, defaultPayload, (v) => v) }
 export fn zipped(x: Option<Payload>, y: Option<Payload>) { Option.zip(x, y) }
 export fn inspected(x: Option<Payload>, f: (Payload) -> ()) { Option.inspect(x, f) }
 export fn error(x: Option<Payload>) { Option.toErr(x) }
 export fn all(xs: Array<Option<Payload>>) { Option.all(xs) }
-export fn any(xs: Array<Option<Payload>>) { Option.any(xs) }
+export fn firstPresent(xs: Array<Option<Payload>>) { Option.any(xs) }
 export fn values(xs: Array<Option<Payload>>) { Option.values(xs) }
 export fn find(xs: Array<Option<Payload>>) { Array.findMap(xs, (v) => v) }
 export fn collect(xs: Array<Option<Payload>>) { Array.filterMap(xs, (v) => v) }
@@ -482,8 +483,8 @@ assert(zipped(null, undefined) === undefined);
 equal(all([null, 0]), [null, 0]);
 assert(all([null, undefined]) === undefined);
 equal(all([]), []);
-assert(any([undefined, null, 0]) === null);
-assert(any([]) === undefined);
+assert(firstPresent([undefined, null, 0]) === null);
+assert(firstPresent([]) === undefined);
 equal(values([undefined, null, 0]), [null, 0]);
 assert(find([undefined, null, 0]) === null);
 assert(find([]) === undefined);
