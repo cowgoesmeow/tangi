@@ -1170,8 +1170,8 @@ impl Checker {
     fn exclude_null_pattern(&mut self, ty: &Type, pattern: &Pattern) -> Type {
         let ty = self.normalize_nullable_type(ty, 0);
         match (&pattern.kind, &ty) {
-            (PatternKind::Wildcard | PatternKind::Binding(_), _) => Type::Never,
-            (PatternKind::Literal(LiteralPattern::Null), Type::Null) => Type::Never,
+            (PatternKind::Wildcard | PatternKind::Binding(_), _)
+            | (PatternKind::Literal(LiteralPattern::Null), Type::Null) => Type::Never,
             (PatternKind::Literal(LiteralPattern::Null), Type::TsUnion(members)) => {
                 Self::union_members(members.iter().filter(|ty| !matches!(ty, Type::Null)).cloned().collect())
             }
@@ -1294,11 +1294,8 @@ impl Checker {
     fn narrow_null_condition(&mut self, condition: &Expr, truth: bool) {
         let ExprKind::Binary { left, op, right } = &condition.kind else { return };
         if !matches!(op, BinOp::Eq | BinOp::NotEq) { return; }
-        let name = match (&left.kind, &right.kind) {
-            (ExprKind::Identifier(name), ExprKind::Null)
-            | (ExprKind::Null, ExprKind::Identifier(name)) => name,
-            _ => return,
-        };
+        let ((ExprKind::Identifier(name), ExprKind::Null)
+            | (ExprKind::Null, ExprKind::Identifier(name))) = (&left.kind, &right.kind) else { return };
         let Some(ty) = self.env.lookup(name).cloned() else { return };
         let ty = self.normalize_nullable_type(&ty, 0);
         let equal = truth == (*op == BinOp::Eq);
@@ -1439,7 +1436,7 @@ impl Checker {
         self.ctx.collect_err_type = outer_errors;
         self.env.pop_scope();
 
-        let e = err_type.unwrap_or(Type::Unknown);
+        let e = err_type.unwrap_or(Type::Never);
         Type::result_of(last_type, Type::Array(Arc::new(e)))
     }
 
@@ -2891,7 +2888,7 @@ impl Checker {
             Self::visit_generic_evidence(expected, &actual, params, &mut |name, evidence| {
                 // Missing payloads are refinable evidence, not wildcard solutions.
                 let evidence = if type_var::any_nested(evidence, &|ty| {
-                    matches!(ty, Type::Unknown)
+                    matches!(ty, Type::Unknown | Type::Never)
                         || matches!(ty, Type::Var(var) if matches!(
                             type_var::snapshot(var), type_var::TypeVar::Link { .. }
                         ))
@@ -3001,7 +2998,7 @@ impl Checker {
                 let element = match elements.as_slice() {
                     [] => Type::Never,
                     [only] => validate(only),
-                    many => Type::TsUnion(many.iter().map(validate).collect()),
+                    many => Self::union_members(many.iter().map(validate).collect()),
                 };
                 Type::Array(Arc::new(element))
             }
@@ -3101,7 +3098,7 @@ impl Checker {
     fn fresh_record_evidence(&mut self, ty: &Type) -> Type {
         use super::type_var::{self, TypeVar};
         type_var::map_children(ty, &mut |ty| match ty {
-            Type::Unknown => {
+            Type::Unknown | Type::Never => {
                 let ty = Type::unbound(self.next_var);
                 self.next_var += 1;
                 Some(ty)

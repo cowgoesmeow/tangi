@@ -127,8 +127,8 @@ impl Checker {
             return true;
         }
         match (a, b) {
-            (Type::Null, _) | (_, Type::Null) => true,
-            (Type::StringLiteral(_), Type::StringLiteral(_) | Type::String)
+            (Type::Null, _) | (_, Type::Null)
+            | (Type::StringLiteral(_), Type::StringLiteral(_) | Type::String)
             | (Type::String, Type::StringLiteral(_)) => true,
             (a, b) if a.is_string_literal_union() && b.is_string_literal_union() => true,
             (a, b) if a.is_result() && b.is_result() => {
@@ -345,9 +345,9 @@ impl Checker {
                         |(_, actual)| self.types_compatible(expected, actual)
                             || self.native_argument_compatible(expected, actual, None, native_verified),
                     )
-            }) && actual_fields.iter().all(|(name, _)|
+            }) && (native_verified || argument.is_some_and(|arg| matches!(arg.kind, crate::parser::ast::ExprKind::Identifier(_))) || actual_fields.iter().all(|(name, _)|
                 fields.iter().any(|(expected, _)| expected == name) || is_implicit_object_method(name)
-            );
+            ));
         }
         let Some((_, tag)) = fields
             .iter()
@@ -691,7 +691,8 @@ impl Checker {
             },
 
             Type::Array(a) => match actual {
-                Type::Array(b) => self.types_compatible_inner(a, b, unknown_is_absence),
+                Type::Array(b) => self.types_compatible_inner(a, b, unknown_is_absence)
+                    && (unknown_is_absence || self.types_compatible_inner(b, a, false)),
                 _ => false,
             },
 

@@ -43,19 +43,14 @@ fn unify_slot(a: &Type, b: &Type, invariant: bool) -> Result<(), UnifyError> {
     let a = a.resolved();
     let b = b.resolved();
 
-    // Errors suppress cascading diagnostics — unify with anything.
-    if matches!(a, Type::Error) || matches!(b, Type::Error) {
+    // Errors prevent cascades; bottom is compatible with every slot.
+    if matches!(a, Type::Error | Type::Never) || matches!(b, Type::Error | Type::Never) {
         return Ok(());
     }
 
     // In a mutable Map, unknown is the actual key/value type. Bind a
     // fresh variable to it before later arguments can narrow the map.
     if !invariant && (matches!(a, Type::Unknown) || matches!(b, Type::Unknown)) {
-        return Ok(());
-    }
-
-    // Never is the bottom type and unifies with anything.
-    if matches!(a, Type::Never) || matches!(b, Type::Never) {
         return Ok(());
     }
 

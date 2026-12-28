@@ -424,7 +424,7 @@ impl Checker {
                 .iter()
                 .flat_map(|variant| &variant.fields)
                 .any(|field| reaches(&field.type_ann)),
-            _ => false,
+            super::TypeDef::StringLiteralUnion(_) => false,
         };
         active.pop();
         reachable
@@ -467,6 +467,85 @@ impl Checker {
         }
     }
 
+    fn check_named_erased_payloads(
+        &mut self,
+        name: &str,
+        ty: &Type,
+        span: Span,
+        active: &mut Vec<ErasedApplication>,
+        remaining: &mut usize,
+    ) {
+        if let Type::Applied { args, .. } = ty {
+            for arg in args.iter() {
+                self.check_specialized_erased_payloads(arg, span, active, remaining);
+            }
+        }
+        let Some(info) = self.env.lookup_type(name).cloned() else {
+            return;
+        };
+        let mut reachability_budget = TYPE_STRUCTURE_BUDGET;
+        if !self.type_def_reaches_erased_payload(
+            name,
+            &mut Vec::new(),
+            &mut reachability_budget,
+        ) {
+            return;
+        }
+        let application = ErasedApplication {
+            name: name.to_owned(),
+            arguments: match ty {
+                Type::Applied { args, .. } => args
+                    .iter()
+                    .map(|arg| (self.may_be_absent(arg), self.may_be_null(arg)))
+                    .collect(),
+                _ => Vec::new(),
+            },
+        };
+        if active.contains(&application) {
+            return;
+        }
+        active.push(application);
+        let mut check = |expression: &TypeExpr| {
+            let resolved = expr::simple_resolve_type_expr(expression);
+            let resolved = if let Type::Applied { args, .. } = ty {
+                let substitutions = info
+                    .type_params
+                    .iter()
+                    .cloned()
+                    .zip(args.iter().cloned())
+                    .collect();
+                if !charge_substituted_type_structure(
+                    &resolved,
+                    remaining,
+                    &substitutions,
+                    0,
+                ) {
+                    self.type_expansion_error(span);
+                    return;
+                }
+                type_var::substitute_params(&resolved, &info.type_params, args)
+            } else {
+                resolved
+            };
+            self.check_specialized_erased_payloads(&resolved, span, active, remaining);
+        };
+        match &info.def {
+            super::TypeDef::Alias(alias) => check(alias),
+            super::TypeDef::Record(entries) => {
+                for field in entries.iter().filter_map(|entry| entry.as_field()) {
+                    check(&field.type_ann);
+                }
+            }
+            super::TypeDef::Union(variants) => {
+                for field in variants.iter().flat_map(|variant| &variant.fields) {
+                    check(&field.type_ann);
+                }
+            }
+            super::TypeDef::StringLiteralUnion(_) => {}
+        }
+        active.pop();
+    }
+
     fn check_specialized_erased_payloads(
         &mut self,
         ty: &Type,
@@ -490,75 +569,7 @@ impl Checker {
         }
         match ty {
             Type::Named(name) | Type::Applied { name, .. } => {
-                if let Type::Applied { args, .. } = ty {
-                    for arg in args.iter() {
-                        self.check_specialized_erased_payloads(arg, span, active, remaining);
-                    }
-                }
-                let Some(info) = self.env.lookup_type(name).cloned() else {
-                    return;
-                };
-                let mut reachability_budget = TYPE_STRUCTURE_BUDGET;
-                if !self.type_def_reaches_erased_payload(
-                    name,
-                    &mut Vec::new(),
-                    &mut reachability_budget,
-                ) {
-                    return;
-                }
-                let application = ErasedApplication {
-                    name: name.clone(),
-                    arguments: match ty {
-                        Type::Applied { args, .. } => args
-                            .iter()
-                            .map(|arg| (self.may_be_absent(arg), self.may_be_null(arg)))
-                            .collect(),
-                        _ => Vec::new(),
-                    },
-                };
-                if active.contains(&application) {
-                    return;
-                }
-                active.push(application);
-                let mut check = |expression: &TypeExpr| {
-                    let resolved = expr::simple_resolve_type_expr(expression);
-                    let resolved = if let Type::Applied { args, .. } = ty {
-                        let substitutions = info
-                            .type_params
-                            .iter()
-                            .cloned()
-                            .zip(args.iter().cloned())
-                            .collect();
-                        if !charge_substituted_type_structure(
-                            &resolved,
-                            remaining,
-                            &substitutions,
-                            0,
-                        ) {
-                            self.type_expansion_error(span);
-                            return;
-                        }
-                        type_var::substitute_params(&resolved, &info.type_params, args)
-                    } else {
-                        resolved
-                    };
-                    self.check_specialized_erased_payloads(&resolved, span, active, remaining);
-                };
-                match &info.def {
-                    super::TypeDef::Alias(alias) => check(alias),
-                    super::TypeDef::Record(entries) => {
-                        for field in entries.iter().filter_map(|entry| entry.as_field()) {
-                            check(&field.type_ann);
-                        }
-                    }
-                    super::TypeDef::Union(variants) => {
-                        for field in variants.iter().flat_map(|variant| &variant.fields) {
-                            check(&field.type_ann);
-                        }
-                    }
-                    _ => {}
-                }
-                active.pop();
+                self.check_named_erased_payloads(name, ty, span, active, remaining);
             }
             Type::Settable(inner) => {
                 self.check_erased_payload(type_layout::TYPE_SETTABLE, inner, span);
