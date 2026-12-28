@@ -17,6 +17,8 @@ export function first(values: readonly [string, number]): string { return values
 export const dictionary: { [key: string]: number } = { zero: 0 };
 export const mixed: { [key: string]: number; named: number } = { named: 1 };
 export const readonlyDictionary: { readonly [key: string]: number } = { zero: 0 };
+export function read(input: { readonly [key: string]: number }): number { return input.zero ?? -1; }
+export function readText(input: { readonly [key: string]: string }): string { return input.zero ?? ''; }
 export const numeric: { [key: number]: number } = { 0: 0 };
 // A typed adapter, not a cast: copy only own keys and preserve missing lookups.
 export function dictionaryAdapter(): Record<string, number> {
@@ -152,7 +154,7 @@ fn unsafe_missing_property_and_shape_assumptions_are_rejected() {
         "import trusted { dictionaryAdapter } from \"./foreign\"\nexport fn bad(key: string): number { Record.get(dictionaryAdapter(), key) }",
         "import trusted { dictionary } from \"./foreign\"\nexport fn bad(key: string): number { Record.get(dictionary, key) }",
         "import trusted { mixed } from \"./foreign\"\nexport fn bad(key: string) { Record.get(mixed, key) }",
-        "import trusted { readonlyDictionary } from \"./foreign\"\nexport fn bad(key: string) { Record.get(readonlyDictionary, key) }",
+        "import trusted { dictionary, readText } from \"./foreign\"\nexport fn bad() { readText(dictionary) }",
         "import trusted { numeric } from \"./foreign\"\nexport fn bad(key: string) { Record.get(numeric, key) }",
     ] {
         let compiled = compile(root, source);
@@ -168,7 +170,9 @@ fn pure_string_index_signatures_support_checked_record_lookup_directly() {
     let compiled = compile(
         root,
         r#"
-import trusted { dictionary } from "./foreign"
+import trusted { dictionary, readonlyDictionary, read } from "./foreign"
+export fn forwarded(): number { read(dictionary) }
+export fn readonlyLookup(key: string) { Record.get(readonlyDictionary, key) }
 export fn lookup(key: string) { Record.get(dictionary, key) }
 export fn present(key: string): boolean { Record.has(dictionary, key) }
 "#,
@@ -178,12 +182,17 @@ export fn present(key: string): boolean { Record.has(dictionary, key) }
     strict_and_runtime(
         root,
         r#"
-import { lookup, present } from './main.ts';
+import { lookup, present, forwarded, readonlyLookup } from './main.ts';
+import { read, readText, dictionary } from './foreign.ts';
+if (forwarded() !== read(dictionary) || forwarded() !== 0) throw Error('readonly reader lost a value');
+if (readonlyLookup('zero') !== 0 || readonlyLookup('missing') !== undefined) throw Error('readonly lookup');
 if (lookup('zero') !== 0 || !present('zero')) throw Error('falsy entry lost');
 for (const key of ['missing', 'toString', '__proto__']) {
   if (lookup(key) !== undefined || present(key)) throw Error('missing entry assumed present');
 }
 if (false) {
+  // @ts-expect-error Readonly access does not relax the element type.
+  readText(dictionary);
   // @ts-expect-error Checked index lookup still carries absence.
   const required: number = lookup('missing');
 }

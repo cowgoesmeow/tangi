@@ -7,7 +7,7 @@ from .conftest import open_doc
 
 @pytest.mark.parametrize("annotation,accepted", [
     ("{ [key: string]: number }", True),
-    ("{ readonly [key: string]: number }", False),
+    ("{ readonly [key: string]: number }", True),
     ("{ [key: number]: number }", False),
     ("{ [key: string]: number; named: number }", False),
 ])

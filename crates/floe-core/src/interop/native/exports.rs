@@ -381,12 +381,11 @@ impl<'a> View<'a> {
                 return_type: Box::new(self.project(ret, depth + 1)),
             };
         }
-        // Only anonymous, pure mutable string dictionaries have Record's
-        // contract. Preserve named references and mixed/readonly index shapes.
+        // Record operations only read. Project both mutable and readonly
+        // string indexes so a mutable dictionary can flow to a readonly reader.
         if name.is_none() {
             let indexes = self.checker.get_index_infos_of_type_exported(t);
             if indexes.len() == 1
-                && !indexes[0].is_readonly()
                 && indexes[0].key_type().flags() == F::String
                 && self.checker.get_properties_of_type_exported(t).is_empty()
                 && self
