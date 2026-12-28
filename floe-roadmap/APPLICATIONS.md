@@ -44,3 +44,4 @@ Counts below are source counts, including blank lines; they do not measure gener
 | Candidate | Checkout evidence | Confirmation/readings evidence | Decision |
 | --- | --- | --- | --- |
 | Derive traits | Receipt labels and error messages contain domain-specific wording; a mechanical display would not implement that policy. | Report formatting fixes units, precision and threshold wording; confirmation needs no display trait. | No derive feature requested by either scenario. Keep explicit formatting; do not infer a compiler requirement from boilerplate alone. |
+| Record shorthand and updates | Unchanged state shorthand; normalized shipping update preserves untouched fields. | Station record payloads survive generic traversal without reconstruction. | Use existing syntax; no new form proposed. |
