@@ -3927,8 +3927,9 @@ impl Checker {
                 self.record_input_type(Some(expression), &actual, RecordInputPurpose::Validation);
             let mut consistent_evidence = true;
             Self::visit_generic_evidence(template, &actual, &inferred_params, &mut |name, evidence| {
-                consistent_evidence &= self.record_types_compatible(
-                    evidence, &Self::finish_record_inference(&substitutions[name]));
+                // The solution may still be a caller parameter awaiting generalization.
+                // Keep its identity instead of finalizing it to unknown.
+                consistent_evidence &= self.record_types_compatible(evidence, &substitutions[name]);
             });
             if conflict || !consistent_evidence || !self.record_types_compatible(&expected, &actual) {
                 let (message, label) = self.type_mismatch_detail(&expected, &actual);
