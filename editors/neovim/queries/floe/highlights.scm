@@ -106,6 +106,7 @@
 "->" @operator
 "?" @operator
 (nullable_type "|" @operator)
+(intersection_type "&" @operator)
 ".." @operator
 "..." @operator
 (operator) @operator

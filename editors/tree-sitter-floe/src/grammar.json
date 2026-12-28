@@ -1580,6 +1580,10 @@
         {
           "type": "SYMBOL",
           "name": "nullable_type"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "intersection_type"
         }
       ]
     },
@@ -1600,6 +1604,27 @@
           {
             "type": "STRING",
             "value": "null"
+          }
+        ]
+      }
+    },
+    "intersection_type": {
+      "type": "PREC_LEFT",
+      "value": 2,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "SYMBOL",
+            "name": "_type_expression"
+          },
+          {
+            "type": "STRING",
+            "value": "&"
+          },
+          {
+            "type": "SYMBOL",
+            "name": "_type_expression"
           }
         ]
       }

@@ -364,9 +364,12 @@ module.exports = grammar({
         $.grouped_type,
         $.record_type,
         $.nullable_type,
+        $.intersection_type,
       ),
 
     nullable_type: ($) => prec.left(1, seq($._type_expression, "|", "null")),
+
+    intersection_type: ($) => prec.left(2, seq($._type_expression, "&", $._type_expression)),
 
     grouped_type: ($) => seq("(", $._type_expression, ")"),
 
