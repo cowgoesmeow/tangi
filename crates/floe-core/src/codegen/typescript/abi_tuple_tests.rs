@@ -26,7 +26,7 @@ fn fixed_tuple_optional_fields_are_exact_and_evaluated_once() {
 let calls = 0;
 let positions = [0, 0];
 let fields = [0, 0, 0, 0];
-function produce(): [{ label?: string | null | undefined; count?: number | null | undefined }, { enabled?: boolean | null | undefined; note?: string | null | undefined }] {
+function produce(): [{ label?: string | undefined; count?: number | undefined }, { enabled?: boolean | undefined; note?: string | undefined }] {
   calls++;
   return [
     { get label() { fields[0]++; return undefined; }, get count() { fields[1]++; return 0; } },
@@ -45,7 +45,7 @@ if (wire.length !== 2 || Object.hasOwn(wire[0], 'label') || wire[0].count !== 0 
 wire[0] = { label: 'mutable' };
 // @ts-expect-error position one must retain its distinct fields and payloads
 wire[1] = { enabled: 'wrong' };
-const empty: [{ label?: string; count?: number }, { enabled?: boolean; note?: string }] = outbound([{ label: null, count: undefined }, { enabled: null, note: undefined }]);
+const empty: [{ label?: string; count?: number }, { enabled?: boolean; note?: string }] = outbound([{ label: undefined, count: undefined }, { enabled: undefined, note: undefined }]);
 if (Object.keys(empty[0]).length || Object.keys(empty[1]).length) throw Error('absent own keys');
 fields = [0, 0, 0, 0];
 const expr = expression();

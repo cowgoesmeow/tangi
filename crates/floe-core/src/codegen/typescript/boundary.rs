@@ -137,8 +137,7 @@ impl TypeScriptGenerator<'_> {
                 if p.optional {
                     let nullable = matches!(&p.ty, TsType::Union(parts) if parts.contains(&TsType::Null))
                         || matches!(p.ty, TsType::Null);
-                    let nullable = nullable && !source.is_some_and(|(_, ty)| ty.resolved().is_option());
-                    let absent = if nullable { "=== undefined" } else { "== null" };
+                    let absent = "=== undefined";
                     let converted = convert_with_source(&p.ty, &value, true, source);
                     let present = if nullable {
                         format!("({value} === null ? null : {converted})")
