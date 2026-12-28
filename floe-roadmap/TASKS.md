@@ -72,9 +72,20 @@ Admit additions for a broken contract or the same nontrivial need in two applica
 - [x] 45. Run the [candidate gates](../.claude/skills/floe-release/references/candidate.md) on the combined head: compiler, LSP, grammars, editors, packages, browsers, examples and mixed consumers.
 - [x] 46. Run all nine fast and 16 calibrated budgets on stripped binaries against 0.36. Retain raw results and first failures. Require two comparable runs for stretch claims and explicit disposition of misses.
 - [x] 47. Verify all three archives, VSIX pins, compatibility and rollback. Compare locally packaged and clean-source hashes before tagging.
-- [ ] 48. Review the exact integrated head independently, resolve findings and reverify. Report evidence by milestone, unresolved external dependencies and upgrade risks. Stop for explicit release approval.
+- [x] 48. Review the exact integrated head independently, resolve findings and reverify. Report evidence by milestone, unresolved external dependencies and upgrade risks. Stop for explicit release approval.
 
 If native hosts or production authorization are missing, mark the affected work blocked and keep the issue open. Do not count simulations as native or production evidence. Neither a 0.37 release nor this plan authorizes an RC.
+
+### Integrated review and release decision
+
+Independent review of `51f24c1b` found five issues. The reviewer rechecked all five against `97446ac7`: explicit JSON utility arguments, startup with a broken package link, link retargeting, inherited JSONC settings and late external overlay membership. The subsequent installer hash update was checked against rebuilt binaries and a clean-source matrix. No open findings from that review.
+
+- **Library:** the strict boundary and snapshot run passed 55 tests. Untyped JSON parsing yields unknown; an explicit parse type is an assertion, not input validation. Check downstream assumptions about callback results and optional values.
+- **Build:** semantic checks, publication recovery, watch comparisons and strict emitted-body checks passed. Configured repeats may still perform full semantic work. See [measurements](BASELINE.md#037-qualification) for the initial timing miss and longer pass.
+- **Editors:** 736 Python LSP tests, 237 server unit tests, four protocol checks and 32 VS Code checks passed. Installed profiles passed upgrade and rollback. Stale requests may need a fresh response after an edit.
+- **Adoption:** [staged assets and consumers](COMPATIBILITY.md#037-staged-matrix) passed locally. The two remaining unchecked tasks need external participants. Neither native ARM64 and Windows signoff nor a production rollout is implied.
+
+The 25 regression budgets passed; all eight stretch goals remain open. Accepting residual costs, merging and publishing require explicit approval.
 
 ## Source audit
 
