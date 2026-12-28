@@ -3,6 +3,86 @@ use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
 #[test]
+fn nullable_match_narrows_subject_and_remaining_binding() {
+    let diagnostics = check(
+        "fn normalize(value: number | null): number {
+            match value {
+                null -> 0
+                n -> n + value
+            }
+        }
+        fn choose(flag: boolean): number | null {
+            if flag { 1 } else { null }
+        }",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
+fn nullable_values_remain_distinct_from_option_absence() {
+    let diagnostics = check(
+        "fn classify(value: Option<number | null>): number {
+            match value {
+                Some(null) -> 0
+                Some(n) -> n + 1
+                None -> 2
+            }
+        }
+        const present: Option<number | null> = Some(null)
+        const absent: Option<number | null> = None",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
+fn nullable_conditions_narrow_both_sides_without_leaking() {
+    for condition in ["value == null", "null == value", "value != null", "null != value"] {
+        let body = if condition.contains("!=") {
+            "if CONDITION { value + 1 } else { 0 }"
+        } else {
+            "if CONDITION { 0 } else { value + 1 }"
+        };
+        let diagnostics = check(&format!(
+            "fn increment(value: number | null): number {{ {} }}",
+            body.replace("CONDITION", condition),
+        ));
+        assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{condition}: {diagnostics:?}");
+    }
+    let diagnostics = check(
+        "fn increment(value: number | null) {
+            const narrowed = if value == null { 0 } else { value + 1 }
+            value + 1
+        }",
+    );
+    assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
+fn nullable_patterns_require_null_coverage() {
+    for source in [
+        "fn f(value: Option<number | null>) { match value { Some(null) -> 0 None -> 1 } }",
+        "fn f(value: number | null) { match value { null -> 0 } }",
+    ] {
+        let diagnostics = check(source);
+        assert!(has_error_containing(&diagnostics, "non-exhaustive match"), "{diagnostics:?}");
+    }
+}
+
+#[test]
+fn nullable_erasure_rejects_only_colliding_payloads() {
+    for source in [
+        "const bad: Settable<number | null> = Unchanged",
+        "const bad: Option<undefined> = None",
+        "const bad: Option<Option<number>> = None",
+        "const bad: number = null",
+        "const bad: Option<number> = Some(null)",
+    ] {
+        let diagnostics = check(source);
+        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{source}: {diagnostics:?}");
+    }
+}
+
+#[test]
 fn collect_rejects_incompatible_rigid_generic_errors() {
     for (first, second) in [
         ("E", "string"),
