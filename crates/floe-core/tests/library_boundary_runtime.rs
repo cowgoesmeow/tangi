@@ -165,3 +165,46 @@ for (const operation of [all, allPipe, collect, collectPipe]) {
 "#);
 }
 
+#[test]
+fn nested_options_are_rejected_instead_of_erasing_present_absence() {
+    for source in [
+        "const nested: Option<Option<number>> = None",
+        "const nested = Some(None)",
+        "const nested = Some(Some(1))",
+        "const nested = Option.map(Some(1), (n) => Some(n))",
+        "const nested = Option.flatMap(Some(1), (n) => Some(Some(n)))",
+        "fn lookup(xs: Map<string, Option<number>>) { Map.get(xs, \"key\") }",
+        "fn lookup(xs: Record<string, Option<number>>) { Record.get(xs, \"key\") }",
+    ] {
+        let program = Parser::new(source).parse_program().expect("parse");
+        let (diagnostics, _, _, _) = Checker::new().check_full(&program);
+        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error && d.message.contains("cannot distinguish")), "{source}: {diagnostics:?}");
+    }
+}
+
+#[test]
+fn option_flatmap_null_and_membership_remain_representable() {
+    strict_run(r#"
+export fn chain(value: Option<number>, next: (number) -> Option<number>): Option<number> { Option.flatMap(value, next) }
+export fn nullValue(): Option<string | null> { Some(null) }
+export fn nullMap(next: (string | null) -> number): Option<number> { Option.map(nullValue(), next) }
+export fn mapHas(xs: Map<string, Option<number>>, key: string): boolean { Map.has(xs, key) }
+export fn recordHas(xs: Record<string, Option<number>>, key: string): boolean { Record.has(xs, key) }
+export fn mapGet(xs: Map<string, number>, key: string): Option<number> { Map.get(xs, key) }
+export fn recordGet(xs: Record<string, number>, key: string): Option<number> { Record.get(xs, key) }
+"#, r#"
+let calls = 0;
+const next = (value: number) => { calls++; return value === 0 ? undefined : value * 2; };
+assert(chain(undefined, next) === undefined && calls === 0);
+assert(chain(0, next) === undefined && calls === 1);
+assert(chain(2, next) === 4 && calls === 2);
+assert(nullValue() === null);
+assert(nullMap(value => { assert(value === null); return 0; }) === 0);
+const map = new Map<string, number>([['stored', undefined as never]]);
+assert(mapHas(map, 'stored') && !mapHas(map, 'missing'));
+assert(mapGet(map, 'stored') === undefined && mapGet(map, 'missing') === undefined);
+const record: Record<string, number> = { stored: undefined as never };
+assert(recordHas(record, 'stored') && !recordHas(record, 'missing'));
+assert(recordGet(record, 'stored') === undefined && recordGet(record, 'missing') === undefined);
+"#);
+}

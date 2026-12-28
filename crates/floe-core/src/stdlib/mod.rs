@@ -1036,13 +1036,6 @@ mod tests {
     }
 
     #[test]
-    fn lookup_option_flatten() {
-        let reg = StdlibRegistry::new();
-        let f = reg.lookup("Option", "flatten").unwrap();
-        assert_eq!(f.codegen, "$0");
-    }
-
-    #[test]
     fn lookup_option_zip() {
         let reg = StdlibRegistry::new();
         let f = reg.lookup("Option", "zip").unwrap();

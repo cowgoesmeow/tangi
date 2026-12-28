@@ -27,3 +27,21 @@ def test_json_output_requires_absence_handling(lsp):
     assert 'Option<string>' in text, text
     errors = open_doc(lsp, URI, 'const serialized: string = JSON.stringify(None)\n').errors
     assert errors, 'stringify cannot promise a string for undefined'
+
+
+def test_nested_option_diagnostic_and_flatmap_inference(lsp):
+    errors = open_doc(lsp, URI, 'const nested = Some(Some(1))\n').errors
+    assert any('cannot distinguish' in error['message'] for error in errors), errors
+    source = 'const chained = Option.flatMap(Some(1), (n) => Some(n + 1))\n'
+    assert not open_doc(lsp, URI, source).errors
+    text = hover_text(lsp.hover(URI, *at(source, 'chained =')))
+    assert 'Option<number>' in text, text
+
+
+def test_unrepresentable_flatten_is_not_suggested(lsp):
+    from .conftest import completion_labels
+
+    source = 'const value = Option.fla'
+    open_doc(lsp, URI, source + '\n')
+    labels = completion_labels(lsp.completion(URI, 0, len(source)))
+    assert 'flatten' not in labels, labels
