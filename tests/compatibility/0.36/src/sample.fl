@@ -1,0 +1,35 @@
+export struct Sample {
+    value: number,
+    offset: number,
+}
+
+export type Offset = {
+    offset: number,
+}
+
+export enum Sign { Negative, NonNegative }
+
+struct Box<T> {
+    value: T,
+}
+
+impl Box<T> {
+    fn get(self): T {
+        self.value
+    }
+}
+
+internal fn adjust(sample: Sample): Result<number, string> {
+    const n = sample.value + sample.offset
+    const boxed = Box { value: n }
+    const sign = if n < 0 {
+        Negative
+    } else {
+        NonNegative
+    }
+
+    match sign {
+        Negative -> Err("negative"),
+        NonNegative -> Ok(boxed.get()),
+    }
+}

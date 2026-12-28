@@ -29,11 +29,11 @@ for stage in install upgrade; do
     select_cli "$previous"
   else
     select_cli "$candidate"
-    "$cli" migrate --from-035 src
     printf '%s\n' 'import { greet } from "#floe/index"; console.log(greet("Ada").message);' > main.mjs
   fi
   "$cli" test src --filter greeting
   "$cli" build
+  diff -r ../original-src src
   bun run tsc --noEmit
   mkdir "../$stage"
   cp -R package.json main.mjs dist "../$stage/"

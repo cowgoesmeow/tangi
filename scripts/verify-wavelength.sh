@@ -4,8 +4,8 @@ set -euo pipefail
 source_root=$(realpath -e "${1:?pass the wavelength-floe workspace}")
 [[ $source_root == "$(realpath -e "$HOME/hobby/wavelength-floe")" ]]
 previous=$(realpath -e "${2:?pass the previous compiler}")
-[[ $("$previous" --version) == "floe 0.35.0-privfloe.1" ]] || {
-  echo 'The control must be the published Floe 0.35.0-privfloe.1 compiler' >&2
+[[ $("$previous" --version) == "floe 0.36.0-privfloe.2" ]] || {
+  echo 'The control must be the published Floe 0.36.0-privfloe.2 compiler' >&2
   exit 1
 }
 stages=(install)
@@ -117,14 +117,6 @@ for stage in "${stages[@]}"; do
   if [[ $stage == upgrade || $stage == mixed ]]; then cli=$candidate; fi
   ln -sfn "$cli" bin/floe
   echo "$stage: $(floe --version)"
-  if [[ $stage == upgrade ]]; then
-    # One migration pass over the disposable original-source copy.
-    floe migrate --from-035 packages
-  elif [[ $stage == rollback ]]; then
-    rm -rf packages/core/src/floe packages/testcore/src
-    cp -R "$work/original-sources/core" packages/core/src/floe
-    cp -R "$work/original-sources/testcore" packages/testcore/src
-  fi
   # Never let a successful prior stage's outputs satisfy the next compiler.
   rm -rf internal packages/core/dist packages/core/.floe packages/testcore/dist packages/testcore/.floe
   (
@@ -182,5 +174,7 @@ for stage in "${stages[@]}"; do
     mv packages/core/src/generated "$work/mixed-output"
     mv "$work/legacy" packages/core/src/generated
   fi
+  diff -r "$work/original-sources/core" packages/core/src/floe
+  diff -r "$work/original-sources/testcore" packages/testcore/src
   echo "PASS Wavelength $stage"
 done
