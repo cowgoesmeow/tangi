@@ -275,15 +275,17 @@ impl LanguageServer for FloeLsp {
         let Some(def_span) = resolve_def_span(doc, offset, word) else {
             return Ok(None);
         };
+        let method = super::rename::resolve_method(doc, offset, word).cloned();
 
-        let local = !doc.index.symbols.iter().any(|symbol| {
-            symbol.start == def_span.start
-                && symbol.end == def_span.end
-                && (symbol.owner_type.is_some()
-                    || symbol.detail.starts_with("export ")
-                    || symbol.detail.starts_with("internal ")
-                    || symbol.import_source.is_some())
-        });
+        let local = method.is_none()
+            && !doc.index.symbols.iter().any(|symbol| {
+                symbol.start == def_span.start
+                    && symbol.end == def_span.end
+                    && (symbol.owner_type.is_some()
+                        || symbol.detail.starts_with("export ")
+                        || symbol.detail.starts_with("internal ")
+                        || symbol.import_source.is_some())
+            });
         let open_docs = if local { Some(open_docs) } else { None };
         let snapshot;
         let docs = if local {
@@ -297,6 +299,7 @@ impl LanguageServer for FloeLsp {
             docs,
             &uri,
             def_span,
+            method.as_ref(),
             include_decl,
             false,
             |site_uri, source, start, end| {

@@ -77,7 +77,8 @@ impl FloeLsp {
         }
         // Never reinterpret an unresolved imported name as its local alias.
         let mut origin = (&uri, def_span);
-        if let Some(sym) = import_at(doc, def_span)
+        if resolve_method(doc, offset, word).is_none()
+            && let Some(sym) = import_at(doc, def_span)
             && sym.name != word
         {
             let Some(target) = import_target(docs, &uri, sym) else {
@@ -92,6 +93,7 @@ impl FloeLsp {
             docs,
             origin.0,
             origin.1,
+            resolve_method(doc, offset, word),
             true,
             true,
             |site_uri, source, start, end| {
@@ -123,14 +125,21 @@ impl FloeLsp {
         // The tracker records binding identities, not lexical scope extents.
         // Without proof that an existing spelling is outside every affected
         // scope, refuse the operation instead of silently capturing it.
-        let method = doc.index.symbols.iter().find(|symbol| {
-            symbol.owner_type.is_some()
-                && symbol.start == def_span.start
-                && symbol.end == def_span.end
-        });
+        let method = resolve_method(doc, offset, word);
         let collision = if let Some(method) = method {
             doc.index.symbols.iter().any(|symbol| {
                 symbol.owner_type == method.owner_type && symbol.name == params.new_name
+            }) || changes.iter().any(|(uri, edits)| {
+                let document = &docs[uri];
+                edits.iter().any(|edit| {
+                    let offset = position_to_offset(&document.content, edit.range.start);
+                    super::completion::is_pipe_context(&document.content, offset)
+                        && document
+                            .index
+                            .completions_at(offset)
+                            .iter()
+                            .any(|symbol| symbol.name == params.new_name)
+                })
             })
         } else {
             changes.keys().any(|uri| {
@@ -287,12 +296,17 @@ fn reference_spelling(source: &str) -> &str {
 }
 
 /// Resolve tracker uses or the exact declaration name token.
-pub(super) fn resolve_def_span(doc: &Document, offset: usize, word: &str) -> Option<Span> {
+pub(super) fn resolve_method<'a>(
+    doc: &'a Document,
+    offset: usize,
+    word: &str,
+) -> Option<&'a super::index::Symbol> {
     if let Some(method) = doc.method_at_offset(offset) {
-        return Some(Span::new(method.start, method.end, 0, 0));
+        return Some(method);
     }
-    if let Some(method) = doc.index.symbols.iter().find(|symbol| {
-        symbol.owner_type.is_some()
+    doc.index.symbols.iter().find(|symbol| {
+        symbol.kind == tower_lsp::lsp_types::SymbolKind::FUNCTION
+            && symbol.owner_type.is_some()
             && symbol.import_source.is_none()
             && name_range_in_def(
                 &doc.content,
@@ -301,8 +315,13 @@ pub(super) fn resolve_def_span(doc: &Document, offset: usize, word: &str) -> Opt
             )
             .is_some_and(|(start, end)| start <= offset && offset <= end)
             && symbol.name == word
-    }) {
-        return Some(Span::new(method.start, method.end, 0, 0));
+    })
+}
+
+pub(super) fn resolve_def_span(doc: &Document, offset: usize, word: &str) -> Option<Span> {
+    if resolve_method(doc, offset, word).is_some() {
+        let (start, end) = word_range_at_offset(&doc.content, offset)?;
+        return Some(Span::new(start, end, 0, 0));
     }
     if let Some(span) = doc.references.definition_at_offset(offset)
         && doc.references.find_references(span).iter().any(|site| {
@@ -473,7 +492,7 @@ fn is_export(doc: &Document, span: Span) -> bool {
         sym.start == span.start
             && sym.end == span.end
             && sym.import_source.is_none()
-            && sym.detail.starts_with("export ")
+            && (sym.detail.starts_with("export ") || sym.detail.starts_with("internal "))
     })
 }
 
@@ -482,17 +501,14 @@ pub(super) fn for_each_symbol_site<F>(
     docs: &HashMap<Url, Document>,
     origin_uri: &Url,
     origin_span: Span,
+    method: Option<&super::index::Symbol>,
     include_decl: bool,
     preserve_aliases: bool,
     mut visit: F,
 ) where
     F: FnMut(&Url, &str, usize, usize),
 {
-    if let Some(method) = docs[origin_uri].index.symbols.iter().find(|symbol| {
-        symbol.owner_type.is_some()
-            && symbol.start == origin_span.start
-            && symbol.end == origin_span.end
-    }) {
+    if let Some(method) = method {
         for_each_method_site(docs, origin_uri, method, include_decl, &mut visit);
         return;
     }
@@ -605,7 +621,8 @@ fn for_each_method_site(
     for (site_uri, doc) in docs {
         if include_decl && site_uri == &identity.0 {
             for declaration in &doc.index.symbols {
-                if declaration.import_source.is_none()
+                if declaration.kind == tower_lsp::lsp_types::SymbolKind::FUNCTION
+                    && declaration.import_source.is_none()
                     && declaration.owner_type.as_ref() == Some(&identity.1)
                     && declaration.name == identity.2
                     && let Some((start, end)) = name_range_in_def(
@@ -620,16 +637,30 @@ fn for_each_method_site(
         }
         // Tokenization excludes strings/comments; typed receiver resolution
         // distinguishes same-spelled methods, fields and lexical functions.
-        for token in floe_core::lexer::Lexer::new(&doc.content).tokenize() {
-            if doc.content.get(token.span.start..token.span.end) != Some(identity.2.as_str()) {
-                continue;
-            }
-            if let Some(candidate) = doc.method_at_offset(token.span.start)
-                && method_identity(docs, site_uri, candidate).as_ref() == Some(&identity)
-            {
-                visit(site_uri, &doc.content, token.span.start, token.span.end);
+        fn tokens(entries: &[floe_core::lexer::token::Token], visit: &mut impl FnMut(Span)) {
+            use floe_core::lexer::token::{TemplatePart, TokenKind};
+            for token in entries {
+                visit(token.span);
+                if let TokenKind::TemplateLiteral(parts) = &token.kind {
+                    for part in parts {
+                        if let TemplatePart::Interpolation(nested) = part {
+                            tokens(nested, visit);
+                        }
+                    }
+                }
             }
         }
+        tokens(
+            &floe_core::lexer::Lexer::new(&doc.content).tokenize(),
+            &mut |span| {
+                if doc.content.get(span.start..span.end) == Some(identity.2.as_str())
+                    && let Some(candidate) = doc.method_at_offset(span.start)
+                    && method_identity(docs, site_uri, candidate).as_ref() == Some(&identity)
+                {
+                    visit(site_uri, &doc.content, span.start, span.end);
+                }
+            },
+        );
     }
 }
 
