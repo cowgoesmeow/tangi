@@ -1328,7 +1328,13 @@ impl Checker {
                     format!("expected `{first}`"),
                 );
             }
-            *result = Some(Self::merge_types(first, &ty));
+            // A branch evaluates to a real value, not a missing constructor slot.
+            // In particular, unknown can still be undefined beside a null arm.
+            *result = Some(if matches!(first, Type::Unknown) || matches!(ty, Type::Unknown) {
+                Type::Unknown
+            } else {
+                Self::merge_types(first, &ty)
+            });
         } else {
             *result = Some(ty);
         }
@@ -1414,6 +1420,10 @@ impl Checker {
         let mut last_type = Type::Unit;
 
         for (i, item) in items.iter().enumerate() {
+            // Even immutable collect locals can throw a readiness sentinel on read.
+            if matches!(item.kind, ItemKind::Const(_)) {
+                self.expr_types.resolution_mut().unstable_bindings.insert(item.span);
+            }
             let is_last = i == items.len() - 1;
             if is_last {
                 if let ItemKind::Expr(e) = &item.kind {
@@ -2748,6 +2758,7 @@ impl Checker {
     ) -> Option<Type> {
         use super::{type_resolve, type_var};
 
+        let first_local = self.next_var;
         let substitutions: HashMap<_, _> = params
             .iter()
             .map(|name| {
@@ -2777,7 +2788,7 @@ impl Checker {
             }
             let substitutions: HashMap<_, _> = substitutions
                 .iter()
-                .map(|(name, ty)| (name.clone(), Self::finish_record_inference(ty)))
+                .map(|(name, ty)| (name.clone(), Self::finish_record_inference(ty, first_local)))
                 .collect();
             std::borrow::Cow::Owned(
                 fields
@@ -2812,7 +2823,7 @@ impl Checker {
             let mut consistent_evidence = true;
             Self::visit_generic_evidence(template, &actual, params, &mut |name, evidence| {
                 consistent_evidence &= self.record_types_compatible(
-                    evidence, &Self::finish_record_inference(&substitutions[name]));
+                    evidence, &Self::finish_record_inference(&substitutions[name], first_local));
             });
             if conflicts[index] || !consistent_evidence || !self.record_types_compatible(expected, &actual) {
                 let origin = if input.expr.is_none() {
@@ -3120,13 +3131,13 @@ impl Checker {
         })
     }
 
-    fn finish_record_inference(ty: &Type) -> Type {
+    fn finish_record_inference(ty: &Type, first_local: u64) -> Type {
         use super::type_var::{self, TypeVar};
         type_var::map_children(ty, &mut |ty| match ty {
             Type::Var(var) => match type_var::snapshot(var) {
-                TypeVar::Link { type_ } => Some(Self::finish_record_inference(&type_)),
-                TypeVar::Unbound { .. } => Some(Type::Unknown),
-                TypeVar::Generic { .. } => None,
+                TypeVar::Link { type_ } => Some(Self::finish_record_inference(&type_, first_local)),
+                TypeVar::Unbound { id } if id >= first_local => Some(Type::Unknown),
+                TypeVar::Unbound { .. } | TypeVar::Generic { .. } => None,
             },
             _ => None,
         })

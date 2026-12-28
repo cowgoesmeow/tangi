@@ -324,6 +324,7 @@ fn annotation(
         Type::Union { .. } if ty.is_result() => {
             named("Result", &[ty.result_ok()?, ty.result_err()?])?
         }
+        Type::TsUnion(items) => named(crate::type_layout::TYPE_ONE_OF, &items.iter().collect::<Vec<_>>())?,
         Type::Tuple(items) => TypeExprKind::Tuple(
             items
                 .iter()
@@ -366,7 +367,6 @@ fn annotation(
         | Type::Error
         | Type::Foreign { .. }
         | Type::Union { .. }
-        | Type::TsUnion(_)
         | Type::Function { .. } => return None,
     };
     Some(TypeExpr { kind, span })

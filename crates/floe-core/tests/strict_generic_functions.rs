@@ -39,6 +39,9 @@ export type Reply<T> = Ready(T) | Missing
 export fn identity(value) { value }
 export fn wrap(value) { Ready(value) }
 export fn pair<T>(left: T, right) { (left, right) }
+export type Box<T> = { value: T }
+export fn boxed(value) { Box { value: value } }
+export fn usePair(x: number | null) { pair<string>("hello", x) }
 export fn numeric(value) { value + 1 }
 export fn defaulted(value = 1) { value }
 export fn annotated(value): number { value + 1 }
@@ -65,6 +68,13 @@ export fn defaultGreeting({ name } = { name: "Ada" }, greeting = name) { greetin
     std::fs::write(root.path().join("producer.ts"), output.code).unwrap();
     let consumer = r#"
 import { identity, wrap, pair, numeric, defaulted, annotated, asynchronous, explicitlyGeneric, leadingDefault, forwardPromise, forwardNested, positive, negative, atLeast, atMost, before, field, defaultField, defaultGreeting, type Reply, type Awaited } from './producer';
+import { boxed, usePair } from './producer';
+const boxedNumber: number = boxed(5).value;
+// @ts-expect-error a generic record field keeps the caller's type
+const boxedText: string = boxed(5).value;
+const nullablePair: readonly [string, number | null] = usePair(null);
+// @ts-expect-error nullable trailing arguments cannot lose their null member
+const nonnullPair: readonly [string, number] = usePair(1);
 const text: string = identity('hello');
 const number: number = identity(42);
 const record: { id: number } = identity({ id: 1 });

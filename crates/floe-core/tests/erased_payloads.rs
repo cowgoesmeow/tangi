@@ -20,6 +20,14 @@ fn assert_checked(source: &str, collision: bool) {
 }
 
 #[test]
+fn unknown_branches_cannot_be_erased_to_present_null() {
+    for value in ["if flag { x } else { null }", "if flag { null } else { x }",
+                  "match flag { true -> x, false -> null }"] {
+        assert_checked(&format!("fn bad(x: unknown, flag: boolean): Option<null> {{ Some({value}) }}"), true);
+    }
+}
+
+#[test]
 fn generic_union_annotations_validate_specialized_erased_fields() {
     for (field, argument) in [
         ("Settable<T>", "null"),

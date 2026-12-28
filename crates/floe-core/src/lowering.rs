@@ -111,7 +111,7 @@ pub(crate) fn stable_operand(hir: &Resolution, expr: &TypedExpr) -> bool {
                         .span
                         .is_some_and(|span| {
                             !hir.imports.contains_key(&span)
-                                && !hir.mutable_bindings.contains(&span)
+                                && !hir.unstable_bindings.contains(&span)
                         })
             }),
         _ => false,

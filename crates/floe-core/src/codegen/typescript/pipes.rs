@@ -225,26 +225,6 @@ impl TypeScriptGenerator<'_> {
             .collect()
     }
 
-    fn collect_partial_bindings(&self, plan: &Invocation, args: &[TypedArg], partial: bool) -> Option<Vec<Input>> {
-        if !partial || self.collect_reads.is_empty() || !matches!(plan.target, Target::Direct | Target::Static) {
-            return None;
-        }
-        Some(std::iter::once(Input::Callee)
-            .chain(args.iter().enumerate().filter_map(|(i, arg)| {
-                (!matches!(
-                    value(arg).kind,
-                    ExprKind::Placeholder
-                        | ExprKind::Number(_)
-                        | ExprKind::String(_)
-                        | ExprKind::Bool(_)
-                        | ExprKind::Null
-                        | ExprKind::Unit
-                ))
-                .then_some(Input::Argument(i))
-            }))
-            .collect())
-    }
-
     fn needs_parameter_capture(&self, stage: &TypedExpr) -> bool {
         match stage.ty.as_ref() {
             Type::Function { params, .. } => params.iter().any(|ty| self.callback_input(ty).is_none()),
@@ -348,12 +328,6 @@ impl TypeScriptGenerator<'_> {
         } else {
             plan.bindings.as_slice()
         };
-        // A collect-local read is also an eager readiness check. Keeping it
-        // inside a partial's body would make dependent closures appear ready
-        // before their inputs succeeded. Retain the original capture boundary
-        // while a collect dependency environment is active.
-        let collect_bindings = self.collect_partial_bindings(plan, args, partial);
-        let bindings = collect_bindings.as_deref().unwrap_or(bindings);
         // Direct partials need precise hole annotations. If the checked type
         // cannot be named here, retain the callee and recover its parameter
         // type instead of widening an argument to unknown.

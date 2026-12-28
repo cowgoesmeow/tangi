@@ -189,6 +189,27 @@ if (leadingImport() !== 23) throw Error('pipe before live leading read');
 }
 
 #[test]
+fn pipe_input_runs_before_guarded_collect_reads() {
+    run(r#"
+fn pair(first: number, second: number): number { first * 10 + second }
+export fn gathered(next: () -> Result<number, string>, effect: () -> number): Result<number, Array<string>> {
+    collect {
+        const value = next()?
+        effect() |> pair(value, _)
+        0
+    }
+}
+"#, r#"
+let calls = 0;
+const effect = () => { calls++; return 3; };
+const failure = gathered(() => ({ ok: false, error: 'failed' }), effect);
+if (failure.ok || failure.error.length !== 1 || calls !== 1) throw Error('skipped pipe input');
+const success = gathered(() => ({ ok: true, value: 2 }), effect);
+if (!success.ok || success.value !== 0 || calls !== 2) throw Error('repeated pipe input');
+"#);
+}
+
+#[test]
 fn partials_in_collect_eagerly_check_all_captured_dependencies() {
     run(r#"
 fn pair(first: number, second: number): number { first * 10 + second }
