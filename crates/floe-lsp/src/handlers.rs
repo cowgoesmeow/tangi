@@ -235,9 +235,14 @@ impl LanguageServer for FloeLsp {
     // ── Completion ──────────────────────────────────────────────
 
     async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
-        self.await_document(&params.text_document_position.text_document.uri)
+        self.await_completion_providers(&params.text_document_position.text_document.uri)
             .await;
-        self.handle_completion(params).await
+        let epoch = self.snapshot_epoch.load(std::sync::atomic::Ordering::Relaxed);
+        let result = self.handle_completion(params).await?;
+        if self.snapshot_epoch.load(std::sync::atomic::Ordering::Relaxed) != epoch {
+            return Err(tower_lsp::jsonrpc::Error::invalid_params("Completion inputs changed; retry"));
+        }
+        Ok(result)
     }
 
     // ── Go to Definition ────────────────────────────────────────

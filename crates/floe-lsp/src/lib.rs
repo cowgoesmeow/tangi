@@ -1127,6 +1127,22 @@ impl FloeLsp {
         }
     }
 
+    // Providers are not dependencies until an import is inserted.
+    async fn await_completion_providers(&self, uri: &Url) {
+        loop {
+            let ready = {
+                let inputs = self.inputs.lock().await;
+                let root = inputs.open.get(uri).map(|input| &input.root);
+                inputs.pending.iter().find_map(|(provider, notify)| {
+                    let input = inputs.open.get(provider)?;
+                    (Some(&input.root) == root).then(|| notify.clone().notified_owned())
+                })
+            };
+            let Some(ready) = ready else { return };
+            ready.await;
+        }
+    }
+
     /// Called under the input gate so edits cannot race a version's publication.
     async fn publish_document(
         &self,
