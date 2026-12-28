@@ -1,0 +1,5 @@
+export fn parse(value: string) { Number.parse(value) }
+export fn finite(value: number) { Number.isFinite(value) }
+export fn integer(value: number) { Number.isInteger(value) }
+export fn fixed(value: number, digits: number) { Number.toFixed(value, digits) }
+export fn text(value: number) { Number.toString(value) }
