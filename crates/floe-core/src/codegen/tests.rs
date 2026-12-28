@@ -1869,7 +1869,7 @@ fn stdlib_option_is_none() {
 #[test]
 fn stdlib_result_is_ok() {
     let result = emit("Result.isOk(Ok(1))");
-    assert!(result.contains(".ok;"));
+    assert!(result.contains(".ok"));
 }
 
 #[test]
@@ -2592,7 +2592,7 @@ fn f(): Result<number, Array<string>> {
         result.contains("$errors"),
         "expected error accumulator, got: {result}"
     );
-    assert!(result.contains("(() => {"), "expected IIFE, got: {result}");
+    assert!(!result.contains("return (() => {"), "unexpected collect frame: {result}");
     assert!(
         result.contains("ok: true as const"),
         "expected ok result, got: {result}"
@@ -2622,11 +2622,7 @@ fn f(): Result<number, Array<string>> {
 }
 
 #[test]
-fn collect_awaiting_inside_an_array_emits_async_iife() {
-    // The await sits inside an array literal. Codegen used to carry its own
-    // walk, and that walk never entered an array, so it emitted `await`
-    // inside a plain `(() => {` arrow while the checker read the same body
-    // as async. Both passes now read `body_has_promise_await` (glb #1516).
+fn collect_awaiting_inside_an_array_uses_the_enclosing_async_function() {
     let result = emit_with_types(
         r#"
 async fn g(): number { 1 }
@@ -2639,8 +2635,8 @@ async fn f(): Result<number, Array<Error>> {
 "#,
     );
     assert!(
-        result.contains("(async () => {"),
-        "collect block that awaits inside an array must emit an async IIFE, got: {result}"
+        !result.contains("(async () => {"),
+        "tail collect must not insert a second async frame: {result}"
     );
     assert!(
         result.contains("await g()"),
@@ -2737,12 +2733,12 @@ fn parse_in_pipe() {
 }
 
 #[test]
-fn parse_with_awaited_value_emits_async_iife() {
+fn parse_with_awaited_value_uses_its_enclosing_async_frame() {
     let result =
         emit_with_types("fn f(): Promise<unknown> { fetchData() |> await |> parse<string> }");
     assert!(
-        result.contains("await (async () => {"),
-        "parse with awaited value must wrap in async IIFE that is awaited, got: {result}"
+        !result.contains("await (async () => {"),
+        "tail validation should reuse the enclosing async frame, got: {result}"
     );
     assert!(
         result.contains("await fetchData()"),
@@ -3466,8 +3462,8 @@ const u = User { id, name }
 "#,
     );
     assert!(
-        output.contains("id: id") && output.contains("name: name"),
-        "expected punning to expand to `id: id`, got:\n{output}"
+        output.contains("const u = { id, name }") ,
+        "expected shorthand record fields, got:\n{output}"
     );
 }
 

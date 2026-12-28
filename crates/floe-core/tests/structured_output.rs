@@ -44,6 +44,44 @@ if (Object.keys(obj).join() !== 'first,__proto__,second' || reads.join() !== '1,
     assert!(!code.contains("first: first"), "{code}");
 }
 
+#[test]
+fn discarded_record_access_and_writable_literal_unions_remain_valid_typescript() {
+    let code = execute(r#"
+type User = { name: string }
+export fn choose(flag: boolean) {
+    let value = if flag { const n = 1
+ "a" } else { "b" }
+    if flag { User { name: "Alice" }.name } else { "unknown" }
+    value = "c"
+    value
+}
+"#, "if (choose(true) !== 'c' || choose(false) !== 'c') throw Error('reassignment');");
+    assert!(code.contains("let value: string;"), "{code}");
+}
+
+#[test]
+fn terminal_validation_preserves_error_and_collection_boundaries() {
+    let code = execute(r#"
+export fn read(__v: unknown): Result<number, Error> { parse<number>(__v) }
+export fn collectBoth(next: () -> Result<number, string>): Result<number, Array<string>> {
+    collect {
+        const a = next()?
+        const b = next()?
+        a + b
+    }
+}
+"#, r#"
+if (read(3).value !== 3 || !(read('x').error instanceof Error)) throw Error('parse');
+let calls = 0;
+const failure = collectBoth(() => ({ ok: false, error: String(++calls) }));
+if (failure.ok || failure.error.join() !== '1,2') throw Error('collect errors');
+if (collectBoth(() => ({ ok: true, value: 3 })).value !== 6) throw Error('collect success');
+const sentinel = Error('external');
+try { collectBoth(() => { throw sentinel }); throw Error('did not throw'); } catch (e) { if (e !== sentinel) throw e; }
+"#);
+    assert!(!code.contains("(() => { const __v") && !code.contains("return (() => {"), "{code}");
+}
+
 fn execute(source: &str, driver: &str) -> String {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

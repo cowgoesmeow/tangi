@@ -31,6 +31,17 @@ pub(super) fn needs_statements(expr: &TypedExpr) -> bool {
     }
 }
 
+// Look through zero-width source marks without rendering the expression.
+fn starts_with_brace(doc: &Document) -> Option<bool> {
+    match doc {
+        Document::Str { value, .. } => value.trim_start().chars().next().map(|ch| ch == '{'),
+        Document::Vec(parts) => parts.iter().find_map(starts_with_brace),
+        Document::Group(inner) | Document::Nest { doc: inner, .. } | Document::ForceBroken(inner) => starts_with_brace(inner),
+        Document::IfBroken { broken, unbroken } => Some(starts_with_brace(broken) == Some(true) || starts_with_brace(unbroken) == Some(true)),
+        Document::Line | Document::Origin(_) | Document::Break { .. } => None,
+    }
+}
+
 fn shadows(expr: &TypedExpr, name: &str) -> bool {
     let mut found = false;
     crate::walk::walk_expr(expr, &mut |node| {
@@ -61,6 +72,8 @@ impl TypeScriptGenerator<'_> {
         }
         let ty = match &decl.type_ann {
             Some(ty) => self.emit_type_expr(ty),
+            None if decl.mutable && (decl.value.ty.is_string_literal_union()
+                || matches!(decl.value.ty.as_ref(), crate::checker::Type::StringLiteral(_))) => pretty::str("string"),
             None => pretty::str(self.callback_input(&decl.value.ty)?),
         };
         Some(pretty::concat([
@@ -93,6 +106,12 @@ impl TypeScriptGenerator<'_> {
             ]);
         }
         let doc = match &expr.kind {
+            ExprKind::Collect(items) if matches!(dest, Return) => self.emit_collect_block(items, true),
+            ExprKind::Parse { type_arg, value } if matches!(dest, Return) => self.emit_validation(type_arg, value, expr.id, true),
+            ExprKind::Pipe { left, right } if matches!(dest, Return) && matches!(right.kind, ExprKind::Parse { .. }) => {
+                let ExprKind::Parse { type_arg, .. } = &right.kind else { unreachable!() };
+                self.emit_validation(type_arg, left, right.id, true)
+            }
             ExprKind::If { branches, otherwise }
                 if matches!(dest, Discard) || needs_statements(expr) => {
                 let mut docs = Vec::new();
@@ -118,9 +137,8 @@ impl TypeScriptGenerator<'_> {
                 return match dest {
                     Return => pretty::concat([pretty::str("return "), value, pretty::str(";")]),
                     Assign(name) => pretty::concat([pretty::str(format!("{name} = ")), value, pretty::str(";")]),
-                    Discard if matches!(expr.kind, ExprKind::Construct { .. } | ExprKind::Object(_))
-                        || matches!(self.ctx.resolution.constructors.get(&expr.id),
-                            Some(crate::hir::Constructor::Variant { fields, .. }) if fields.is_empty()) =>
+                    // A record at the left edge of a chain starts a statement block.
+                    Discard if matches!(expr.kind, ExprKind::Construct { .. }) || starts_with_brace(&value) == Some(true) =>
                         pretty::concat([pretty::str("("), value, pretty::str(");")]),
                     Discard => pretty::concat([value, pretty::str(";")]),
                     Expression | Condition => unreachable!(),
