@@ -112,7 +112,13 @@ impl Checker {
                                 "reduce method visibility or expose the owner",
                             );
                         } else if !hidden.is_empty() && f.exported && !f.internal {
-                            self.check_function_surface(f, &hidden, item.span);
+                            let owner_params = match &b.type_name.kind {
+                                crate::parser::ast::TypeExprKind::Named { type_args, .. } => {
+                                    type_args.as_slice()
+                                }
+                                _ => &[],
+                            };
+                            self.check_function_surface(f, owner_params, &hidden, item.span);
                         }
                     }
                 }
@@ -134,7 +140,7 @@ impl Checker {
                 ItemKind::Function(d)
                     if !d.internal && (d.exported || default == Some(d.name.as_str())) =>
                 {
-                    self.check_function_surface(d, &hidden, item.span)
+                    self.check_function_surface(d, &[], &hidden, item.span)
                 }
                 ItemKind::Const(d)
                     if !d.internal
@@ -177,11 +183,17 @@ impl Checker {
     fn check_function_surface(
         &mut self,
         f: &FunctionDecl,
+        owner_params: &[crate::parser::ast::TypeExpr],
         hidden: &HashSet<&str>,
         span: super::Span,
     ) {
         let mut refs = HashSet::new();
         collect_fn_type_names(f, &mut refs);
+        for param in owner_params {
+            if let Some(name) = param.base_name() {
+                refs.remove(&name);
+            }
+        }
         for param in &f.type_params {
             refs.remove(&param.name);
             refs.extend(param.bounds.iter().cloned());

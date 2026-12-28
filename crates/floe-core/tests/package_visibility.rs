@@ -99,3 +99,15 @@ fn public_signatures_and_reexports_cannot_leak_package_contracts() {
         );
     }
 }
+
+#[test]
+fn receiver_parameter_shadows_an_alias_with_a_hidden_dependency() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = r#"internal struct Row { label: string }
+type Wrapper = { row: Row }
+export struct Box<Wrapper> { value: Wrapper }
+export impl Box<Wrapper> { fn get(self): Wrapper { self.value } }"#;
+    let output = PackageCompiler::new(tmp.path().to_owned())
+        .compile_file(&tmp.path().join("box.fl"), source.into());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+}
