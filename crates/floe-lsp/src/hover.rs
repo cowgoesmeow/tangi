@@ -86,13 +86,32 @@ impl FloeLsp {
             word_start > 0 && doc.content.as_bytes().get(word_start - 1) == Some(&b'.');
 
         if let Some(method) = doc.method_at_offset(offset) {
-            return Ok(Some(markdown_hover(format!("```floe\n{}\n```", method.detail))));
+            if let Some((_, ty @ Type::Function { .. })) = doc
+                .typed_program
+                .as_ref()
+                .and_then(|program| find_expr_type_at_offset(program, offset))
+                && !ty.to_string().contains("?T")
+            {
+                return Ok(Some(markdown_hover(format!(
+                    "```floe\n{}\n\n{word}: {ty}\n```",
+                    method.detail
+                ))));
+            }
+            return Ok(Some(markdown_hover(format!(
+                "```floe\n{}\n```",
+                method.detail
+            ))));
         }
         // Check symbol index — for definitions, imports, and bindings at the cursor.
-        let symbols: Vec<_> = doc.index.find_by_name(word).into_iter()
-            .filter(|symbol| symbol.owner_type.is_none()
-                || (symbol.import_source.is_none()
-                    && super::is_cursor_on_def_name(&doc.content, offset, symbol)))
+        let symbols: Vec<_> = doc
+            .index
+            .find_by_name(word)
+            .into_iter()
+            .filter(|symbol| {
+                symbol.owner_type.is_none()
+                    || (symbol.import_source.is_none()
+                        && super::is_cursor_on_def_name(&doc.content, offset, symbol))
+            })
             .collect();
         let best_sym = symbols
             .iter()
@@ -324,9 +343,15 @@ impl FloeLsp {
             return Ok(None);
         };
         let binding = doc.references.definition_at_offset(callee);
-        let symbol = binding.and_then(|span| doc.index.symbols.iter()
-            .find(|symbol| symbol.start == span.start && symbol.end == span.end));
-        let member = doc.content[..callee].trim_end().strip_suffix('.')
+        let symbol = binding.and_then(|span| {
+            doc.index
+                .symbols
+                .iter()
+                .find(|symbol| symbol.start == span.start && symbol.end == span.end)
+        });
+        let member = doc.content[..callee]
+            .trim_end()
+            .strip_suffix('.')
             .map(|prefix| word_at_offset(prefix.trim_end(), prefix.trim_end().len()));
         let local = binding.is_some_and(|span| !doc.index.covers_import(span.start, span.end));
         let piped = doc.content[..callee].trim_end().ends_with("|>")
@@ -336,46 +361,72 @@ impl FloeLsp {
                 prefix[..start].trim_end().ends_with("|>")
             });
         let method = doc.method_at_offset(callee);
-        let implicit_self = method.is_some_and(|symbol| symbol.has_receiver
-            && member != symbol.owner_type.as_deref());
+        let implicit_self = method
+            .is_some_and(|symbol| symbol.has_receiver && member != symbol.owner_type.as_deref());
         let signature = if let Some(method) = method {
             Some(method.detail.clone())
         } else if local {
-            symbol.map(|symbol| symbol.detail.clone())
+            symbol
+                .map(|symbol| symbol.detail.clone())
                 .or_else(|| doc.type_map.get(name).cloned())
         } else if let Some(foreign) = doc.foreign.get(name) {
-            let active = (active + u32::from(piped)).min(foreign.parameters.len().saturating_sub(1) as u32);
+            let active =
+                (active + u32::from(piped)).min(foreign.parameters.len().saturating_sub(1) as u32);
             return Ok(Some(SignatureHelp {
                 signatures: vec![SignatureInformation {
                     label: foreign.signature.clone(),
                     documentation: Some(Documentation::MarkupContent(MarkupContent {
-                        kind: MarkupKind::Markdown, value: foreign.documentation.clone(),
+                        kind: MarkupKind::Markdown,
+                        value: foreign.documentation.clone(),
                     })),
-                    parameters: Some(foreign.parameters.iter().cloned().map(|label| ParameterInformation {
-                        label: ParameterLabel::Simple(label), documentation: None,
-                    }).collect()),
+                    parameters: Some(
+                        foreign
+                            .parameters
+                            .iter()
+                            .cloned()
+                            .map(|label| ParameterInformation {
+                                label: ParameterLabel::Simple(label),
+                                documentation: None,
+                            })
+                            .collect(),
+                    ),
                     active_parameter: Some(active),
                 }],
-                active_signature: Some(0), active_parameter: Some(active),
+                active_signature: Some(0),
+                active_parameter: Some(active),
             }));
         } else if binding.is_some() {
-            symbol.and_then(|symbol| imported_floe_signature(&docs, &uri, doc, symbol))
-                .or_else(|| doc.type_map.get(name).map(|signature| signature
-                    .replace("&gt;", ">").replace("&lt;", "<").replace("&amp;", "&")))
+            symbol
+                .and_then(|symbol| imported_floe_signature(&docs, &uri, doc, symbol))
+                .or_else(|| {
+                    doc.type_map.get(name).map(|signature| {
+                        signature
+                            .replace("&gt;", ">")
+                            .replace("&lt;", "<")
+                            .replace("&amp;", "&")
+                    })
+                })
         } else {
             let receiver = (piped && member.is_none())
-                .then(|| super::completion::pipe_receiver_type(doc, offset)).flatten();
+                .then(|| super::completion::pipe_receiver_type(doc, offset))
+                .flatten();
             stdlib_signature(name, member, receiver.as_deref())
         };
-        let Some(signature) = signature else { return Ok(None); };
-        let Some(parameters) = signature_parameters(&signature) else { return Ok(None); };
-        let active = (active + u32::from(piped || implicit_self)).min(parameters.len().saturating_sub(1) as u32);
+        let Some(signature) = signature else {
+            return Ok(None);
+        };
+        let Some(parameters) = signature_parameters(&signature) else {
+            return Ok(None);
+        };
+        let active = (active + u32::from(piped || implicit_self))
+            .min(parameters.len().saturating_sub(1) as u32);
         Ok(Some(SignatureHelp {
             signatures: vec![SignatureInformation {
                 label: signature,
                 documentation: None,
                 parameters: Some(
-                    parameters.into_iter()
+                    parameters
+                        .into_iter()
                         .map(|label| ParameterInformation {
                             label: ParameterLabel::Simple(label),
                             documentation: None,
@@ -472,7 +523,8 @@ fn exported_floe_signature(
     for item in &program.items {
         match &item.kind {
             ItemKind::Function(function) if function.exported && function.name == name => {
-                return source.get(item.span.start..function.body.span.start)
+                return source
+                    .get(item.span.start..function.body.span.start)
                     .map(|declaration| declaration.trim().to_owned());
             }
             ItemKind::ReExport(export) => {
@@ -497,15 +549,25 @@ fn stdlib_signature(name: &str, module: Option<&str>, receiver: Option<&str>) ->
     } else {
         let candidates = registry.lookup_by_name(name);
         if let Some(receiver) = receiver {
-            candidates.into_iter().find(|function| function.params.first().is_some_and(|parameter| {
-                super::completion::is_pipe_compatible(&stdlib_hover::format_type(parameter), receiver)
-            }))?
+            candidates.into_iter().find(|function| {
+                function.params.first().is_some_and(|parameter| {
+                    super::completion::is_pipe_compatible(
+                        &stdlib_hover::format_type(parameter),
+                        receiver,
+                    )
+                })
+            })?
         } else {
             *candidates.first()?
         }
     };
-    Some(format!("{}.{}({}) -> {}", function.module, function.name,
-        stdlib_hover::format_params(function), stdlib_hover::format_type(&function.return_type)))
+    Some(format!(
+        "{}.{}({}) -> {}",
+        function.module,
+        function.name,
+        stdlib_hover::format_params(function),
+        stdlib_hover::format_type(&function.return_type)
+    ))
 }
 
 fn signature_parameters(signature: &str) -> Option<Vec<String>> {
@@ -531,7 +593,9 @@ fn signature_parameters(signature: &str) -> Option<Vec<String>> {
             '"' | '\'' | '`' => quote = Some(ch),
             ')' if depth == 0 => {
                 let last = signature[parameter..offset].trim();
-                if !last.is_empty() { parameters.push(last.to_owned()); }
+                if !last.is_empty() {
+                    parameters.push(last.to_owned());
+                }
                 return Some(parameters);
             }
             '>' if signature.as_bytes().get(offset.wrapping_sub(1)) == Some(&b'-') => {}
@@ -555,10 +619,16 @@ mod signature_tests {
     async fn signatures_cover_local_imported_stdlib_and_pipes() {
         use tower_lsp::lsp_types::Url;
         let directory = tempfile::tempdir().unwrap();
-        std::fs::write(directory.path().join("dependency.fl"),
-            "export fn imported(value: number, extra: number): number { value + extra }\n").unwrap();
-        std::fs::write(directory.path().join("barrel.fl"),
-            "export { imported as forwarded } from \"./dependency\"\n").unwrap();
+        std::fs::write(
+            directory.path().join("dependency.fl"),
+            "export fn imported(value: number, extra: number): number { value + extra }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            directory.path().join("barrel.fl"),
+            "export { imported as forwarded } from \"./dependency\"\n",
+        )
+        .unwrap();
         let uri = Url::from_file_path(directory.path().join("main.fl")).unwrap();
         let source = std::sync::Arc::<str>::from(concat!(
             "import { imported } from \"./dependency\"\n",
@@ -576,7 +646,8 @@ mod signature_tests {
             "const tapped = [1, 2, 3] |> tap(Console.log)\n",
         ));
         let sources = std::collections::HashMap::from([(uri.clone(), source.clone())]);
-        let (document, _) = FloeLsp::analyse_document(&mut None, &sources, &uri, &source, 1, || false).unwrap();
+        let (document, _) =
+            FloeLsp::analyse_document(&mut None, &sources, &uri, &source, 1, || false).unwrap();
         let mut client = None;
         let (_service, _socket) = tower_lsp::LspService::new(|value| {
             client = Some(value.clone());
@@ -584,23 +655,51 @@ mod signature_tests {
         });
         let server = FloeLsp::new(client.unwrap());
         server.documents.write().await.insert(uri.clone(), document);
-        for (marker, active) in [("local(1, ", 1), ("imported(1, ", 1), ("aliased(1, ", 1), ("Array.map(", 0), ("|> Array.map(", 1), ("tap(", 1)] {
+        for (marker, active) in [
+            ("local(1, ", 1),
+            ("imported(1, ", 1),
+            ("aliased(1, ", 1),
+            ("Array.map(", 0),
+            ("|> Array.map(", 1),
+            ("tap(", 1),
+        ] {
             let offset = source.find(marker).unwrap() + marker.len();
-            let help = server.handle_signature_help(serde_json::from_value(serde_json::json!({
-                "textDocument": {"uri": uri},
-                "position": super::super::offset_to_position(&source, offset),
-            })).unwrap()).await.unwrap().expect(marker);
+            let help = server
+                .handle_signature_help(
+                    serde_json::from_value(serde_json::json!({
+                        "textDocument": {"uri": uri},
+                        "position": super::super::offset_to_position(&source, offset),
+                    }))
+                    .unwrap(),
+                )
+                .await
+                .unwrap()
+                .expect(marker);
             assert_eq!(help.active_parameter, Some(active), "{marker}: {help:?}");
-            assert!(help.signatures[0].parameters.as_ref().unwrap().len() >= 2, "{marker}: {help:?}");
+            assert!(
+                help.signatures[0].parameters.as_ref().unwrap().len() >= 2,
+                "{marker}: {help:?}"
+            );
             if marker == "tap(" {
                 assert!(help.signatures[0].label.contains(".tap("), "{help:?}");
             }
             if marker == "imported(1, " || marker == "aliased(1, " {
-                assert!(help.signatures[0].label.contains("imported(value: number, extra: number): number"), "{help:?}");
+                assert!(
+                    help.signatures[0]
+                        .label
+                        .contains("imported(value: number, extra: number): number"),
+                    "{help:?}"
+                );
                 assert!(!help.signatures[0].label.contains("&gt;"), "{help:?}");
                 let parameters = help.signatures[0].parameters.as_ref().unwrap();
-                assert_eq!(parameters[0].label, tower_lsp::lsp_types::ParameterLabel::Simple("value: number".into()));
-                assert_eq!(parameters[1].label, tower_lsp::lsp_types::ParameterLabel::Simple("extra: number".into()));
+                assert_eq!(
+                    parameters[0].label,
+                    tower_lsp::lsp_types::ParameterLabel::Simple("value: number".into())
+                );
+                assert_eq!(
+                    parameters[1].label,
+                    tower_lsp::lsp_types::ParameterLabel::Simple("extra: number".into())
+                );
             }
         }
         for (offset, module) in [
@@ -615,13 +714,23 @@ mod signature_tests {
             assert_eq!(help.active_parameter, Some(1));
         }
         let offset = source.find("delimit(\"hello\", ").unwrap() + "delimit(\"hello\", ".len();
-        let help = server.handle_signature_help(serde_json::from_value(serde_json::json!({
-            "textDocument": {"uri": uri},
-            "position": super::super::offset_to_position(&source, offset),
-        })).unwrap()).await.unwrap().unwrap();
+        let help = server
+            .handle_signature_help(
+                serde_json::from_value(serde_json::json!({
+                    "textDocument": {"uri": uri},
+                    "position": super::super::offset_to_position(&source, offset),
+                }))
+                .unwrap(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
         let parameters = help.signatures[0].parameters.as_ref().unwrap();
         assert_eq!(parameters.len(), 2, "{parameters:?}");
-        assert_eq!(parameters[1].label, tower_lsp::lsp_types::ParameterLabel::Simple("separator: string = \",\"".into()));
+        assert_eq!(
+            parameters[1].label,
+            tower_lsp::lsp_types::ParameterLabel::Simple("separator: string = \",\"".into())
+        );
         assert_eq!(help.active_parameter, Some(1));
     }
 
