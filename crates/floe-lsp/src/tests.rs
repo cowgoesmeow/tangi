@@ -5361,3 +5361,149 @@ async fn code_actions_allow_unrelated_project_pending_inputs() {
     }
     transport.abort();
 }
+
+#[tokio::test]
+async fn lifecycle_reference_queue_rejects_changed_definition_before_scanning() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (_directory, uri) = scheduling_project();
+    server.edit_document(uri.clone(), "export const answer = 1", 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    let permit = server.snapshot_worker.clone().acquire_owned().await.unwrap();
+    let mut snapshot = Box::pin(server.reference_snapshot());
+    std::future::poll_fn(|cx| {
+        assert!(snapshot.as_mut().poll(cx).is_pending());
+        std::task::Poll::Ready(())
+    }).await;
+    server.edit_document(uri.clone(), "\nexport const answer = 2", 2, false).await;
+    drop(permit);
+    assert!(snapshot.await.is_err());
+    assert_eq!(server.snapshot_worker.available_permits(), 1);
+    transport.abort();
+}
+
+#[tokio::test]
+async fn lifecycle_unimported_provider_waits_without_blocking_other_roots() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (directory, consumer) = scheduling_project();
+    let provider = Url::from_file_path(directory.path().join("provider.fl")).unwrap();
+    server.edit_document(consumer.clone(), "const value = 1", 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    server.edit_document(provider.clone(), "export const before = 1", 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    let project = server.inputs.lock().await.open[&provider].project.clone();
+    let (reached, resume) = scheduling_pause(&project).await;
+    let editing = {
+        let server = server.clone();
+        let provider = provider.clone();
+        tokio::spawn(async move {
+            server.edit_document(provider, "export const after = 2", 2, false).await;
+        })
+    };
+    reached.await.unwrap();
+    let mut waiting = Box::pin(server.await_completion_providers(&consumer));
+    std::future::poll_fn(|cx| {
+        assert!(waiting.as_mut().poll(cx).is_pending());
+        std::task::Poll::Ready(())
+    }).await;
+    let (_unrelated_directory, unrelated) = scheduling_project();
+    server.await_completion_providers(&unrelated).await;
+    resume.send(()).unwrap();
+    editing.await.unwrap();
+    waiting.await;
+    assert_eq!(server.documents.read().await[&provider].version, 2);
+    transport.abort();
+}
+
+#[tokio::test]
+async fn lifecycle_live_state_releases_trees_text_and_projects_after_close() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (_directory, uri) = scheduling_project();
+    for version in 1..=4 {
+        server.edit_document(uri.clone(), "export const answer = 1", version, true).await;
+        scheduling_diagnostic(&mut wire).await;
+        let state = server.live_state(()).await.unwrap();
+        assert_eq!(state["openDocuments"], 1);
+        assert_eq!(state["publishedTrees"], 1);
+        assert!(state["sourceBytes"].as_u64().unwrap() > 0);
+        server.forget_document(&uri).await;
+        scheduling_diagnostic(&mut wire).await;
+        let state = server.live_state(()).await.unwrap();
+        assert_eq!(state["openDocuments"], 0);
+        assert_eq!(state["publishedTrees"], 0);
+        assert_eq!(state["sourceBytes"], 0);
+        assert_eq!(state["indexSymbols"], 0);
+        assert_eq!(state["roots"], serde_json::json!([]));
+        assert_eq!(state["analysisSnapshots"], 0);
+    }
+    transport.abort();
+}
+
+#[tokio::test]
+async fn lifecycle_formatting_uses_latest_accepted_version_after_out_of_order_edit() {
+    use tower_lsp::LanguageServer;
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (_directory, uri) = scheduling_project();
+    server.edit_document(uri.clone(), "const answer=1\n", 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    server.edit_document(uri.clone(), "const answer=2\n", 3, false).await;
+    scheduling_diagnostic(&mut wire).await;
+    server.edit_document(uri.clone(), "const answer=0\n", 2, false).await;
+    let edits = server.formatting(serde_json::from_value(serde_json::json!({
+        "textDocument": {"uri": uri},
+        "options": {"tabSize": 2, "insertSpaces": true}
+    })).unwrap()).await.unwrap().unwrap();
+    assert!(edits.iter().any(|edit| edit.new_text.contains("= 2")));
+    assert!(!edits.iter().any(|edit| edit.new_text.contains("= 0")));
+    transport.abort();
+}
+
+#[tokio::test]
+async fn lifecycle_shutdown_cancels_pending_edits_and_releases_readers() {
+    use tower_lsp::LanguageServer;
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (_directory, uri) = scheduling_project();
+    server.edit_document(uri.clone(), "const answer = 1", 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    let project = server.inputs.lock().await.open[&uri].project.clone();
+    let (reached, resume) = scheduling_pause(&project).await;
+    let editing = {
+        let server = server.clone();
+        let uri = uri.clone();
+        tokio::spawn(async move {
+            server.edit_document(uri, "const answer = 2", 2, false).await;
+        })
+    };
+    reached.await.unwrap();
+    let mut reader = Box::pin(server.await_document(&uri));
+    std::future::poll_fn(|cx| {
+        assert!(reader.as_mut().poll(cx).is_pending());
+        std::task::Poll::Ready(())
+    }).await;
+    server.shutdown().await.unwrap();
+    reader.await;
+    resume.send(()).unwrap();
+    editing.await.unwrap();
+    assert!(server.documents.read().await.is_empty());
+    assert!(server.inputs.lock().await.in_flight.is_empty());
+    transport.abort();
+}
+
+#[tokio::test]
+async fn lifecycle_unrelated_json_write_does_not_fan_out_configured_root() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (directory, uri) = scheduling_project();
+    std::fs::write(directory.path().join("floe.jsonc"),
+        r#"{"environments":{"core":{"runtime":"es","types":[]}}}"#).unwrap();
+    server.edit_document(uri, "const answer = 1", 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    let projects = server.projects.lock().await.clone();
+    let affected = server.watched_documents(&projects, vec![
+        tower_lsp::lsp_types::FileEvent {
+            uri: Url::from_file_path(directory.path().join("unrelated.json")).unwrap(),
+            typ: tower_lsp::lsp_types::FileChangeType::CHANGED,
+        }
+    ]).await;
+    assert!(affected.is_empty());
+    assert!(server.inputs.lock().await.pending.is_empty());
+    transport.abort();
+}
