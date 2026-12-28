@@ -5,7 +5,7 @@ use crate::pretty::{self, Document};
 
 use super::generator::TypeScriptGenerator;
 
-// `$` cannot occur in a source binding. Each capture has its own lexical scope.
+// Captures have their own lexical scopes; colliding source names stay outside.
 fn name(input: Input) -> String {
     match input {
         Input::Pipe => "$pipe".into(),
@@ -135,6 +135,10 @@ impl TypeScriptGenerator<'_> {
                 ))
             }
             Type::String | Type::Number | Type::Bool | Type::Null => Some(intrinsic_parameter(ty)),
+            Type::Settable(inner) => Some(format!(
+                "({}) | null | undefined",
+                self.callback_input(inner)?,
+            )),
             Type::Union { .. } if ty.is_option() => Some(format!(
                 "({}) | undefined",
                 self.callback_input(ty.option_inner()?)?,
@@ -313,6 +317,27 @@ impl TypeScriptGenerator<'_> {
             &[][..]
         } else {
             plan.bindings.as_slice()
+        };
+        // Direct partials need precise hole annotations. If the checked type
+        // cannot be named here, retain the callee and recover its parameter
+        // type instead of widening an argument to unknown.
+        let typed_bindings;
+        let bindings = if partial
+            && matches!(plan.target, Target::Direct | Target::Static)
+            && !bindings.contains(&Input::Callee)
+            && match stage.ty.as_ref() {
+                Type::Function { params, .. } => {
+                    params.iter().any(|ty| self.callback_input(ty).is_none())
+                }
+                _ => true,
+            }
+        {
+            typed_bindings = std::iter::once(Input::Callee)
+                .chain(bindings.iter().copied())
+                .collect::<Vec<_>>();
+            typed_bindings.as_slice()
+        } else {
+            bindings
         };
         let inferred_capture = Self::captures_receiver(plan, callee);
         let inference = inferred_capture || matches!(plan.target, Target::Guarded { .. });

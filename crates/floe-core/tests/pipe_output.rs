@@ -96,5 +96,94 @@ const make = () => { log.push('factory'); return (a, b) => { log.push('call'); r
 if (callbackFactory(make, () => { log.push('pipe'); return 2; }) !== 12 || log.join() !== 'pipe,factory,call') throw Error('callee factory');
 const api = { base: 100, call(a, b) { if (this !== api) throw Error('receiver identity'); return this.base + a + b; } };
 if (receiver(api, () => 2) !== 112 || methodPartial(api)(3) !== 113) throw Error('receiver value');
+let gets = 0;
+const getterApi = { base: 20, get call() { gets++; return function(a, b) { if (this !== getterApi) throw Error('getter receiver'); return this.base + a + b; }; } };
+const captured = methodPartial(getterApi);
+if (gets !== 1 || captured(2) !== 32 || captured(3) !== 33 || gets !== 1) throw Error('getter evaluation count');
 "#);
+}
+
+#[test]
+fn partials_preserve_nontrivial_types_source_names_and_delayed_callee_identity() {
+    run(r#"
+fn pair(first: number, second: number): number { first * 10 + second }
+fn plus(first: number, second: number): number { first + second }
+fn minus(first: number, second: number): number { first - second }
+fn pass(value: Settable<number>): Settable<number> { value }
+export fn nontrivial(): (Settable<number>) -> Settable<number> { pass(_) }
+type Box<T> = { value: T }
+fn passGeneric<T>(witness: T, value: Settable<Box<T>>): Settable<Box<T>> { value }
+export fn nontrivialGeneric<T>(value: T): (Settable<Box<T>>) -> Settable<Box<T>> { passGeneric(value, _) }
+export fn argumentCollision($hole0: number): (number) -> number { pair(_, $hole0) }
+export fn calleeCollision($hole0: (number, number) -> number): (number) -> number { $hole0(_, 10) }
+export fn generatedNames($arg0: number, $fn: number, $pipe: number): (number) -> number {
+    const value = pair($arg0, $fn) + $pipe
+    pair(_, value)
+}
+export fn mutableCallee(): number {
+    let current = plus
+    const bound = current(_, 10)
+    current = minus
+    bound(3)
+}
+"#, r#"
+const partial = nontrivial();
+for (const value of [undefined, null, 0, 7]) if (partial(value) !== value) throw Error('Settable identity');
+const identity = {};
+const box = { value: identity };
+const genericPartial = nontrivialGeneric(identity);
+for (const value of [undefined, null, box]) if (genericPartial(value) !== value) throw Error('generic Settable identity');
+if (argumentCollision(7)(3) !== 37) throw Error('argument shadowing');
+if (calleeCollision((left, right) => left + right)(3) !== 13) throw Error('callee shadowing');
+if (generatedNames(1, 2, 3)(4) !== 55) throw Error('generated source names');
+if (mutableCallee() !== 13) throw Error('callee identity delayed');
+"#);
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn live_import_reads_and_callee_identity_follow_source_invocation_order() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("sdk.ts"), r#"
+export let leading = 1;
+export let current = (left: number, right: number): number => left + right;
+export function reset(): void { leading = 1; current = (left, right) => left + right; }
+export function replace(): number { current = (left, right) => left - right; leading = 2; return 3; }
+"#).unwrap();
+    let source = r#"
+import trusted { leading, current, replace } from "./sdk"
+fn pair(first: number, second: number): number { first * 10 + second }
+export fn partialImport(): number {
+    const bound = current(_, 10)
+    replace()
+    bound(3)
+}
+export fn pipeImport(): number { replace() |> current(10, _) }
+export fn leadingImport(): number { replace() |> pair(leading, _) }
+"#;
+    let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&dir.path().join("main.fl"), source.to_owned());
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+    let main = dir.path().join("main.ts");
+    std::fs::write(&main, &compiled.code).unwrap();
+    let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../node_modules/typescript/bin/tsc");
+    let checked = Command::new("bun").arg(tsc)
+        .args(["--strict", "--noEmit", "--skipLibCheck", "--target", "ES2022", "--module", "ESNext", "--moduleResolution", "bundler"])
+        .arg(&main).output().expect("TypeScript required");
+    assert!(checked.status.success(), "{}{}\n{}", String::from_utf8_lossy(&checked.stdout), String::from_utf8_lossy(&checked.stderr), compiled.code);
+    let driver = dir.path().join("driver.ts");
+    std::fs::write(&driver, r#"
+import { reset } from './sdk.ts';
+import { partialImport, pipeImport, leadingImport } from './main.ts';
+reset();
+if (partialImport() !== 13) throw Error('partial live callee identity');
+reset();
+if (pipeImport() !== 7) throw Error('pipe before live callee read');
+reset();
+if (leadingImport() !== 23) throw Error('pipe before live leading read');
+"#).unwrap();
+    let result = Command::new("bun").arg(driver).output().expect("Bun required");
+    assert!(result.status.success(), "{}\n{}", String::from_utf8_lossy(&result.stderr), compiled.code);
 }

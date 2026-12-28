@@ -84,12 +84,23 @@ fn literal(expr: &TypedExpr) -> bool {
     )
 }
 
+// Uncaptured operands move into generated continuation/placeholder scopes.
+// Keep source bindings in that namespace outside those scopes.
+fn capture_name(name: &str) -> bool {
+    matches!(name, "$pipe" | "$fn")
+        || ["$arg", "$hole"].iter().any(|prefix| {
+            name.strip_prefix(prefix)
+                .is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
+        })
+}
+
 /// Only local immutable bindings and primitive literals can be read again
 /// or later without observing a different value. Imports are live bindings;
 /// members and indexes may invoke getters.
 pub(crate) fn stable_operand(hir: &Resolution, expr: &TypedExpr) -> bool {
     match &expr.kind {
         ExprKind::Number(_) | ExprKind::String(_) | ExprKind::Bool(_) | ExprKind::Null => true,
+        ExprKind::Identifier(name) if capture_name(name) => false,
         ExprKind::Identifier(_) => hir
             .references
             .get(&expr.id)
