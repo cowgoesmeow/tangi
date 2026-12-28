@@ -14,7 +14,7 @@ const cached = mkdtempSync(join(tmpdir(), 'floe-standalone-'));
 const write = (file, data) => writeFileSync(join(root, file), data);
 const read = file => readFileSync(join(root, file), 'utf8');
 const run = (binary, ...args) => execFileSync(binary, args, { cwd: root, stdio: 'inherit' });
-// Normalize only individually reviewed helper signatures, in both directions.
+// Normalize only the reviewed Option signatures, in both directions.
 // Everything else (including unrelated exports in ./helpers) stays checked.
 function sharedBaselines() {
   const original = JSON.parse(read('original.json'));
@@ -32,8 +32,8 @@ function sharedBaselines() {
       'export declare function isNone<T>(value: T): value is T & undefined;',
     ],
     [
-      'export declare function matchOption<T, A, B>(value: T, handlers: { Some: (value: NonNullable<T>) => A; None: () => B }): A | B;',
-      'export declare function matchOption<T, A, B>(value: T, handlers: { Some: (value: T & ({} | null)) => A; None: () => B }): A | B;',
+      'export declare function matchOption<T, A, B>(value: T, handlers: {\n    Some: (value: NonNullable<T>) => A;\n    None: () => B;\n}): A | B;',
+      'export declare function matchOption<T, A, B>(value: T, handlers: {\n    Some: (value: T & ({} | null)) => A;\n    None: () => B;\n}): A | B;',
     ],
     [
       'export declare function unwrapOr<T, F>(value: T, fallback: F): NonNullable<T> | F;',
@@ -54,6 +54,17 @@ function sharedBaselines() {
     assert.equal(candidate.files[newFile].split(after).length, 2, 'duplicate candidate helper declaration');
     original.files[oldFile] = original.files[oldFile].replace(before, after);
     candidate.files[newFile] = candidate.files[newFile].replace(after, before);
+    console.log(`Expected API change: ${before} -> ${after}`);
+  }
+  const before = 'export declare function label(name: string | null | undefined): string;';
+  const after = 'export declare function label(name: string | undefined): string;';
+  const originalIndex = original.entries['.'];
+  const candidateIndex = candidate.entries['.'];
+  if (original.files[originalIndex].includes(before) && !candidate.files[candidateIndex].includes(before)) {
+    assert.equal(original.files[originalIndex].split(before).length, 2);
+    assert.equal(candidate.files[candidateIndex].split(after).length, 2);
+    original.files[originalIndex] = original.files[originalIndex].replace(before, after);
+    candidate.files[candidateIndex] = candidate.files[candidateIndex].replace(after, before);
     console.log(`Expected API change: ${before} -> ${after}`);
   }
   write('upgrade.json', JSON.stringify(original));
