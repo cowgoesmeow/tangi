@@ -98,7 +98,7 @@ impl<'a> TypeScriptGenerator<'a> {
         if !arms.last().is_some_and(|arm| arm.guard.is_none()
             && matches!(arm.pattern.kind, PatternKind::Wildcard | PatternKind::Binding(_)))
         {
-            docs.push(pretty::str("throw new globalThis.Error(\"non-exhaustive match\");"));
+            docs.push(self.match_failure("non-exhaustive match"));
         }
         pretty::concat(docs)
     }

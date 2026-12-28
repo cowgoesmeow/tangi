@@ -1410,7 +1410,7 @@ impl TypeScriptGenerator<'_> {
                 if !arms.last().is_some_and(|arm| arm.guard.is_none()
                     && matches!(arm.original.pattern.kind, crate::parser::ast::PatternKind::Wildcard | crate::parser::ast::PatternKind::Binding(_)))
                 {
-                    docs.push(pretty::str("throw new globalThis.Error('Non-exhaustive match');"));
+                    docs.push(self.match_failure("Non-exhaustive match"));
                 }
             }
             Some(Step::Scope { body, .. }) => docs.extend([
@@ -1634,7 +1634,7 @@ impl TypeScriptGenerator<'_> {
             && matches!(arm.original.pattern.kind, crate::parser::ast::PatternKind::Wildcard | crate::parser::ast::PatternKind::Binding(_)))
         {
             arm_docs.push(pretty::line());
-            arm_docs.push(pretty::str("throw new globalThis.Error('Non-exhaustive match');"));
+            arm_docs.push(self.match_failure("Non-exhaustive match"));
         }
         docs.push(pretty::concat([
             self.emit_control_flow_binding(name, ty),

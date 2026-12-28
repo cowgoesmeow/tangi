@@ -472,6 +472,7 @@ pub(crate) struct TypeScriptGenerator<'a> {
     pub(super) needs_deep_equal: bool,
     /// One module-local helper, named against bindings in every nested scope.
     pub(super) filter_map_helper: Option<String>,
+    error_constructor: Option<String>,
     pub(super) has_jsx: bool,
     /// Set when a type annotation emitted the name `JSX.Element`. It
     /// decides whether the file gets `type_layout::JSX_TYPE_IMPORT`.
@@ -506,6 +507,7 @@ impl<'a> TypeScriptGenerator<'a> {
             current_type_param_bounds: HashMap::new(),
             needs_deep_equal: false,
             filter_map_helper: None,
+            error_constructor: None,
             has_jsx: false,
             wrote_jsx_element: false,
             emitted_factories: HashSet::new(),
@@ -551,7 +553,7 @@ impl<'a> TypeScriptGenerator<'a> {
             .map(|item| self.emit_item(item))
             .collect();
         let mut prefix = Vec::new();
-        if (self.filter_map_helper.is_some() || !self.projection_bindings.is_empty())
+        if (self.error_constructor.is_some() || self.filter_map_helper.is_some() || !self.projection_bindings.is_empty())
             && !program.items.iter().any(|item| match &item.kind {
                 ItemKind::Import(_) | ItemKind::ReExport(_) | ItemKind::DefaultExport(_) => true,
                 ItemKind::Const(decl) => decl.exported,
@@ -570,6 +572,10 @@ impl<'a> TypeScriptGenerator<'a> {
         if let Some(declarations) = self.take_projection_declarations() {
             prefix.push(declarations);
             prefix.push(pretty::str("\n\n"));
+        }
+        if let Some(name) = &self.error_constructor {
+            let constructor = if self.ctx.local_names.contains("globalThis") { "Error" } else { "globalThis.Error" };
+            prefix.push(pretty::str(format!("const {name} = {constructor};\n\n")));
         }
         if self.needs_deep_equal {
             prefix.push(deep_equal_doc());
@@ -610,6 +616,18 @@ impl<'a> TypeScriptGenerator<'a> {
             has_jsx: self.has_jsx,
             diagnostics: std::mem::take(&mut self.diagnostics),
         }
+    }
+
+    pub(super) fn match_failure(&mut self, message: &str) -> Document {
+        let constructor = if self.reserved_capture_names.contains("globalThis") {
+            if self.error_constructor.is_none() {
+                self.error_constructor = Some(self.fresh_capture_name());
+            }
+            self.error_constructor.as_deref().expect("allocated constructor alias")
+        } else {
+            "globalThis.Error"
+        };
+        pretty::str(format!("throw new {constructor}(\"{message}\");"))
     }
 
     pub(super) fn fresh_capture_name(&mut self) -> String {

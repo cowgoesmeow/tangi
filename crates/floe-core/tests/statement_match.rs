@@ -15,6 +15,7 @@ export fn fields(value: Pair) {
 }
 type Boxed = { value: number }
 export fn identity(next: () -> Boxed) { match true { true -> next(), false -> next() } }
+export fn scoped(globalThis: number, Error: number, flag: boolean) { match flag { true -> globalThis, false -> Error } }
 export fn switchError(Error: number, x: number) { match x { 1 -> Error, _ -> 0 } }
 export fn orderedError(Error: number, x: number) { match x { n when n > 0 -> Error, x -> x } }
 export fn wildcardError(Error: number, x: number) { match x { n when n > 0 -> Error, _ -> 0 } }
@@ -37,6 +38,7 @@ const seen: number[] = [];
 assert(guarded(() => 4, n => { seen.push(n); return n === 5; }) === 14, 'guard fallthrough');
 assert(seen.join(',') === '4,5', 'ordered guards');
 assert(shadow(7) === 8 && shadow(-1) === 0, 'shadow subject');
+assert(scoped(1, 2, true) === 1 && scoped(1, 2, false) === 2, 'shadowed globals');
 assert(switchError(7, 1) === 7 && switchError(7, 2) === 0, 'switch default with Error shadow');
 assert(orderedError(7, 1) === 7 && orderedError(7, -2) === -2, 'ordered binding with subject shadow');
 assert(wildcardError(7, 1) === 7 && wildcardError(7, -2) === 0, 'ordered wildcard with Error shadow');
