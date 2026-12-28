@@ -221,14 +221,21 @@ pub(super) fn convert_with_source(
             if !needs_conversion(t) {
                 return value.into();
             }
+            // Exclude declared keys from the rest copy before converting them:
+            // spreading the original object would read their accessors twice.
+            let bindings = fields.iter().enumerate().map(|(i, f)| {
+                let key = serde_json::Value::from(f.name.as_str());
+                format!("[{key}]: $value{i}")
+            }).collect::<Vec<_>>().join(", ");
             format!(
-                "(($object: {}) => ({{ {} }}))({value})",
+                "(($object: {}) => {{ const {{ {bindings}, ...$rest }} = $object; return {{ ...$rest, {} }}; }})({value})",
                 ty(t, outbound),
                 fields
                     .iter()
-                    .map(|f| {
+                    .enumerate()
+                    .map(|(i, f)| {
                         let key = serde_json::Value::from(f.name.as_str());
-                        let field = format!("$object[{key}]");
+                        let field = format!("$value{i}");
                         let projected = source.filter(|_| needs_conversion(&f.ty))
                             .map(|(ctx, ty)| (ctx, project_pattern_type(ctx, ty, None, Some(&f.name), 0)));
                         let source = projected.as_ref().map(|(ctx, ty)| (*ctx, ty));
@@ -386,6 +393,22 @@ if (!wire.tuple || wire.tuple[0].label !== null) throw Error('outbound tuple');
 wire.tuple[0] = { label: 'writable' };
 if (wire.tuple[0].label !== 'writable') throw Error('mutable outbound tuple');
 if (missing.object !== undefined || missing.array !== undefined || missing.tuple !== undefined) throw Error('missing payload');
+const extraSymbol = Symbol('extra');
+for (const outboundDirection of [false, true]) {
+  let declaredReads = 0, extraReads = 0, symbolReads = 0;
+  const wider = {
+    get object() { if (++declaredReads !== 1) throw Error('repeated declared accessor'); return { label: 'kept' }; },
+    get extra() { if (++extraReads !== 1) throw Error('repeated extra accessor'); return 42; },
+    get [extraSymbol]() { if (++symbolReads !== 1) throw Error('repeated symbol accessor'); return 'kept'; },
+  };
+  Object.defineProperty(wider, 'hidden', { get() { throw Error('read hidden property'); } });
+  Object.setPrototypeOf(wider, { get inherited() { throw Error('read inherited property'); } });
+  const result = outboundDirection ? outbound(wider) : bridge(wider);
+  if (result.object?.label !== 'kept' || declaredReads !== 1 || extraReads !== 1 || symbolReads !== 1) throw Error('width getter counts');
+  if (Object.getOwnPropertyDescriptor(result, 'extra')?.value !== 42 ||
+      Object.getOwnPropertyDescriptor(result, extraSymbol)?.value !== 'kept') throw Error('extra own property lost');
+  if (Object.hasOwn(result, 'hidden') || Object.hasOwn(result, 'inherited')) throw Error('copied hidden or inherited key');
+}
 for (const key of ['object', 'array', 'tuple']) {
   if (Object.hasOwn(missing, key)) throw Error('missing optional key must remain omitted');
 }
