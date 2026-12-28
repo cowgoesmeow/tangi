@@ -40,8 +40,11 @@ function validateDiagnostics(diagnostic: Message, incompatible = false) {
 const binary = process.argv[2];
 if (!binary) throw new Error("Pass the release floe binary path");
 const root = await mkdtemp(join(tmpdir(), "floe-lsp-edits-"));
+let independentRoot: string | undefined;
 await writeFile(join(root, "package.json"), "{}");
-if (process.env.FLOE_LSP_AMBIENT === "1") {
+const lifecycle = process.env.FLOE_LSP_LIFECYCLE === "1";
+const ambient = lifecycle || process.env.FLOE_LSP_AMBIENT === "1";
+if (ambient) {
   await writeFile(join(root, "tsconfig.json"), JSON.stringify({
     compilerOptions: { strict: true, target: "es2022", types: [], noEmit: true },
     files: ["identity.ts"],
@@ -91,7 +94,7 @@ try {
   const burst = Number(process.env.FLOE_LSP_BURST ?? 16);
   const trials = Number(process.env.FLOE_LSP_TRIALS ?? 5);
   if (![functions, burst, trials].every(value => Number.isSafeInteger(value) && value >= 1)) throw new Error("Expected positive function, burst and trial counts");
-  const foreign = process.env.FLOE_LSP_AMBIENT === "1"
+  const foreign = ambient
     ? 'import { identity } from "./identity"\nconst foreign: number = identity(42)\n'
     : "";
   const source = foreign + Array.from({ length: functions }, (_, i) => `export fn f${i}(x: number): number { x + ${i} }`).join("\n") + "\n";
@@ -112,11 +115,26 @@ try {
     validateDiagnostics(diagnostic);
   }
   // Opt in separately: never change the serial calibrated workload.
-  const lifecycle = process.env.FLOE_LSP_LIFECYCLE === "1";
-  const cycles: { idleState?: unknown; openKiB: number; closedKiB: number; idleKiB: number; tailMs: number }[] = [];
+  const cycles: { openState?: unknown; idleState?: unknown; openKiB: number; closedKiB: number; idleKiB: number; tailMs: number }[] = [];
   const rss = async () => Number(/VmRSS:\s+(\d+)/.exec(await readFile(`/proc/${child.pid}/status`, "utf8"))![1]);
   if (lifecycle) {
-    const unrelated = await mkdtemp(join(root, "independent-"));
+    const sample = async (id: number, documents: number) => {
+      if (process.env.FLOE_LSP_PROFILE !== "1") return;
+      send("floe/liveState", null, id);
+      await flush();
+      const state = (await receive(m => m.id === id)).result;
+      if (!state || typeof state !== "object" || !("openDocuments" in state) || state.openDocuments !== documents) {
+        throw new Error("Unexpected live document count: " + JSON.stringify(state));
+      }
+      if (!("roots" in state) || !Array.isArray(state.roots) || state.roots.length !== (documents === 1 ? 1 : 2)) {
+        throw new Error("Measured and unrelated projects must have independent lifetimes: " + JSON.stringify(state));
+      }
+      if (documents === 1 && (state.roots[0].root !== independentRoot || state.roots[0].pendingWork || state.roots[0].activeWorkers || state.roots[0].compilerBusy)) {
+        throw new Error("Root retained or work not idle after close: " + JSON.stringify(state));
+      }
+      return state;
+    };
+    const unrelated = independentRoot = await mkdtemp(join(tmpdir(), "floe-independent-"));
     await writeFile(join(unrelated, "package.json"), "{}");
     const independent = pathToFileURL(join(unrelated, "other.fl")).href;
     send("textDocument/didOpen", { textDocument: { uri: independent, languageId: "floe", version: 1, text: "const unrelated = 1\n" } });
@@ -147,21 +165,14 @@ try {
       await flush();
       validateDiagnostics(await receive(m => m.params?.uri === uri && m.params.version === version), invalid);
       const tailMs = performance.now() - start;
+      const openState = await sample(2 * cycle + 2, documents + 1);
       for (const uri of documentUris) send("textDocument/didClose", { textDocument: { uri } });
       await flush();
       for (const uri of documentUris) await receive(m => m.method === "textDocument/publishDiagnostics" && m.params?.uri === uri && m.params.version == null);
       const closedKiB = await rss();
       await Bun.sleep(250); // Defined idle sampling window, not a synchronization barrier.
-      let idleState: unknown;
-      if (process.env.FLOE_LSP_PROFILE === "1") {
-        send("floe/liveState", null, cycle + 2);
-        await flush();
-        idleState = (await receive(m => m.id === cycle + 2)).result;
-        if (!idleState || typeof idleState !== "object" || !("openDocuments" in idleState) || idleState.openDocuments !== 1) {
-          throw new Error("Expected only the independent sibling to remain open: " + JSON.stringify(idleState));
-        }
-      }
-      cycles.push({openKiB, closedKiB, idleKiB: await rss(), tailMs, idleState});
+      const idleState = await sample(2 * cycle + 3, 1);
+      cycles.push({openKiB, closedKiB, idleKiB: await rss(), tailMs, openState, idleState});
     }
   }
   const tails: number[] = [];
@@ -210,4 +221,5 @@ try {
   await child.exited;
   await reader;
   await rm(root, { recursive: true, force: true });
+  if (independentRoot) await rm(independentRoot, {recursive: true, force: true});
 }
