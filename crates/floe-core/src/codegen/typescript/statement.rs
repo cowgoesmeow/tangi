@@ -1073,7 +1073,11 @@ impl<'a> TypeScriptGenerator<'a> {
                     continue;
                 }
                 if !decl.type_params.is_empty() {
-                    docs.push(pretty::str(format!("<{}>", decl.type_params.join(", "))));
+                    let trailing = if decl.type_params.len() == 1 { "," } else { "" };
+                    docs.push(pretty::str(format!(
+                        "<{}{trailing}>",
+                        decl.type_params.join(", ")
+                    )));
                 }
                 docs.push(pretty::str("("));
                 for (index, field) in variant.fields.iter().enumerate() {

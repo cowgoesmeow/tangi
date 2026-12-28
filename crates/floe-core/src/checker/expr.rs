@@ -3560,6 +3560,48 @@ impl Checker {
                 .lookup_type(owner)
                 .map(|info| info.type_params.clone())
                 .unwrap_or_default();
+            if let Some(spread) = spread {
+                self.check_expr_with_expected(spread, None);
+                self.emit_error(
+                    "enum variant constructors do not support spread arguments",
+                    spread.span,
+                    ErrorCode::TypeMismatch,
+                    "supply the variant's declared fields explicitly",
+                );
+                return Type::Error;
+            }
+            if args.is_empty()
+                && let Some((fields, _)) = self.generic_variant_signature(owner, variant, &params)
+                && !fields.is_empty()
+            {
+                let substitutions: HashMap<_, _> = params
+                    .iter()
+                    .map(|name| {
+                        let generic = Type::generic(self.next_var);
+                        self.next_var += 1;
+                        (name.clone(), generic)
+                    })
+                    .collect();
+                let return_type = if params.is_empty() {
+                    union
+                } else {
+                    Type::Applied {
+                        name: owner.to_owned(),
+                        args: params
+                            .iter()
+                            .map(|name| substitutions[name].clone())
+                            .collect(),
+                    }
+                };
+                return Type::Function {
+                    required_params: fields.len(),
+                    params: fields
+                        .iter()
+                        .map(|field| Self::substitute_generics(field, &substitutions))
+                        .collect(),
+                    return_type: Arc::new(return_type),
+                };
+            }
             let result = self.check_generic_variant(variant, &union, &params, args, span);
             return if params.is_empty() { union } else { result };
         }

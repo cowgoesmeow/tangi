@@ -459,3 +459,105 @@ if (run() !== 42 || Cell.get(Cell.map(Cell.CellValue(21), n => n * 2)) !== 42) {
 "#,
     );
 }
+
+#[test]
+fn qualified_constructor_references_preserve_payloads_and_polymorphism() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"
+enum Other { Failed(number), }
+export enum Status { Pending, Failed(string), }
+export enum Cell<T> { CellValue(T), }
+export fn run(): boolean {
+    const make = Status.Failed
+    const cell = Cell.CellValue
+    const text: Cell<string> = cell("generic")
+    const number: Cell<number> = cell(42)
+    const valid = match make("failure") {
+        Status.Pending -> false,
+        Status.Failed(message) -> message == "failure",
+    }
+    valid && (match text { Cell.CellValue(value) -> value == "generic" })
+        && (match number { Cell.CellValue(value) -> value == 42 })
+}
+"#;
+    let output = PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&dir.path().join("main.fl"), source.into());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    fs::write(dir.path().join("main.tsx"), output.code).unwrap();
+    run_driver(
+        dir.path(),
+        r#"
+import { Cell, Status, run } from "./main.tsx";
+if (!run() || Status.Failed("payload").value !== "payload" || Cell.CellValue(42).value !== 42) {
+    throw Error("qualified constructor reference");
+}
+"#,
+    );
+}
+
+#[test]
+fn copied_qualified_enum_defaults_keep_unqualified_runtime_tags() {
+    let dir = tempfile::tempdir().unwrap();
+    let producer = r#"
+export enum Status { Pending, Failed(string), }
+export struct Config {
+    status: Status = Status.Pending,
+    failed: Status = Status.Failed("copied"),
+    make: (string) -> Status = Status.Failed,
+}
+"#;
+    let consumer = r#"
+import { Config, Status } from "./config"
+export fn run(): boolean {
+    const config = Config {}
+    const pending = match config.status { Status.Pending -> true, Status.Failed(_) -> false }
+    const failed = match config.failed { Status.Pending -> false, Status.Failed(message) -> message == "copied" }
+    const made = match config.make("made") { Status.Pending -> false, Status.Failed(message) -> message == "made" }
+    pending && failed && made
+}
+"#;
+    fs::write(dir.path().join("config.fl"), producer).unwrap();
+    fs::write(dir.path().join("main.fl"), consumer).unwrap();
+    let compiler = PackageCompiler::new(dir.path().to_owned()).in_revision();
+    for (name, source) in [("config", producer), ("main", consumer)] {
+        let output = compiler.compile_file(&dir.path().join(format!("{name}.fl")), source.into());
+        assert!(!output.has_errors(), "{:?}", output.diagnostics);
+        fs::write(dir.path().join(format!("{name}.ts")), output.code).unwrap();
+    }
+    run_driver(
+        dir.path(),
+        r#"
+import { run } from "./main.ts";
+if (!run()) throw Error("copied qualified enum default");
+"#,
+    );
+}
+
+#[test]
+fn qualified_enum_spreads_are_checked_and_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"
+enum Status { Pending, Failed(string), }
+fn invalid(): Status { Status.Pending(..missing) }
+"#;
+    let output = PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&dir.path().join("main.fl"), source.into());
+    assert!(
+        output
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("missing")),
+        "{:?}",
+        output.diagnostics
+    );
+    assert!(
+        output
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("do not support spread")),
+        "{:?}",
+        output.diagnostics
+    );
+}
