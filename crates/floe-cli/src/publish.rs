@@ -815,6 +815,7 @@ fn publish_excluding_with<T>(
     prefix: &Path,
     committed: impl FnOnce(&BTreeMap<PathBuf, Entry>) -> T,
 ) -> Result<T> {
+    let _publication = floe_core::timings::PUBLICATION.start();
     relative(scope, true)?;
     relative(prefix, true)?;
     validate_output_root(root)?;
@@ -833,6 +834,7 @@ fn publish_excluding_with<T>(
 // Check the current destination through fresh ancestors and current bytes.
 fn validate_destination(target: &Path, owned: Option<&Entry>) -> Result<()> {
     inspect(target)?;
+    let _ownership = floe_core::timings::OWNERSHIP.start();
     match fs::read(target) {
         Ok(bytes) => match owned {
             Some(entry) if entry.fingerprint == fingerprint(&bytes) => Ok(()),
@@ -868,6 +870,7 @@ fn publish_prepared(
     next: &BTreeMap<PathBuf, Entry>,
     artifacts: &BTreeMap<PathBuf, String>,
 ) -> Result<()> {
+    let _writes = floe_core::timings::WRITES.start();
     // Stage only changed or missing bodies. Borrow the watch cache throughout
     // publication so its complete output set survives both success and failure.
     let changed: Vec<_> = artifacts.iter()

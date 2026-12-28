@@ -277,18 +277,39 @@ impl TimingFormat {
     fn report(self, command: &str, success: bool, elapsed: std::time::Duration) {
         let total_ms = elapsed.as_secs_f64() * 1000.0;
         let phases = floe_core::timings::PHASES.map(|p| (p.name, p.milliseconds()));
+        let exclusive_ms: std::collections::BTreeMap<_, _> = floe_core::timings::PHASES
+            .map(|p| (p.name, p.exclusive_milliseconds())).into_iter().collect();
+        let main_thread_ms: std::collections::BTreeMap<_, _> = floe_core::timings::PHASES
+            .map(|p| (p.name, p.main_thread_milliseconds())).into_iter().collect();
+        let main_thread_covered_ms: f64 = main_thread_ms.values().sum();
+        let worker_exclusive_ms: std::collections::BTreeMap<_, _> = exclusive_ms.iter()
+            .map(|(name, ms)| (*name, (ms - main_thread_ms[name]).max(0.0))).collect();
+        let worker_time_ms: f64 = worker_exclusive_ms.values().sum();
+        // Only non-overlapping spans on the measurement thread cover wall time.
+        // Worker work overlaps that coverage; never subtract it from the residual.
+        let unattributed_ms = (total_ms - main_thread_covered_ms).max(0.0);
+        let counters: std::collections::BTreeMap<_, _> = floe_core::timings::COUNTERS
+            .map(|counter| (counter.name, counter.value())).into_iter().collect();
+        let paths = floe_core::timings::paths();
         match self {
             Self::Text => {
                 eprintln!("Timings: {command} {total_ms:.3} ms total");
                 for (name, ms) in phases {
                     eprintln!("  {name}: {ms:.3} ms");
                 }
+                eprintln!("  unattributed wall time: {unattributed_ms:.3} ms; worker work: {worker_time_ms:.3} ms");
+                for (name, value) in counters {
+                    eprintln!("  {name}: {value}");
+                }
+                for (work, files) in paths {
+                    eprintln!("  {work}: {} file(s)", files.len());
+                }
             }
             Self::Json => {
                 let phases_ms: std::collections::BTreeMap<_, _> = phases.into_iter().collect();
                 eprintln!(
                     "\n{}",
-                    serde_json::json!({ "command": command, "success": success, "total_ms": total_ms, "phases_ms": phases_ms })
+                    serde_json::json!({ "command": command, "success": success, "total_ms": total_ms, "phases_ms": phases_ms, "exclusive_ms": exclusive_ms, "main_thread_ms": main_thread_ms, "worker_exclusive_ms": worker_exclusive_ms, "main_thread_covered_ms": main_thread_covered_ms, "worker_time_ms": worker_time_ms, "unattributed_ms": unattributed_ms, "counters": counters, "paths": paths })
                 );
             }
         }
@@ -671,6 +692,7 @@ fn compile_project_inputs(
     mut standalone: Option<&mut build_cache::Standalone>,
 ) -> Result<Vec<CompiledFile>> {
     let mut compilers = Compilers::default();
+    let _inputs = floe_core::timings::INPUTS.start();
     let mut service = service::Client::connect(inputs.is_none());
     // Validate the entire input before publishing even the first module.
     let mut pending = Vec::with_capacity(files.len());
@@ -701,6 +723,7 @@ fn compile_project_inputs(
             inputs.as_ref().unwrap().checked(file);
             continue;
         }
+        floe_core::timings::record_path("requested", &canonical);
         let output = match service::request(&mut service, file, true, &mut compilers.warned_configs)
         {
             Some(output) => output,
@@ -1058,6 +1081,7 @@ fn package<'a>(
 /// Read a .fl source file with error context.
 fn read_fl_file(path: &Path) -> Result<String> {
     std::fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))
+        .inspect(|_| floe_core::timings::record_path("read", path))
 }
 
 fn package_compiler(root: PathBuf) -> PackageCompiler {
@@ -1118,8 +1142,10 @@ fn discover_fl_files(
     implicit: bool,
     skip_package: &mut dyn FnMut(&Path) -> Result<()>,
 ) -> Result<Vec<PathBuf>> {
+    let _discovery = floe_core::timings::DISCOVERY.start();
     if path.is_file() {
         if path.extension().is_some_and(|ext| ext == "fl") {
+            floe_core::timings::record_path("discovered", path);
             return Ok(vec![path.to_path_buf()]);
         }
         bail!("{} is not a .fl file", path.display());
@@ -1132,6 +1158,11 @@ fn discover_fl_files(
     let mut files = Vec::new();
     collect_fl_files(path, &mut files, implicit, skip_package)?;
     files.sort();
+    if floe_core::timings::enabled() {
+        for file in &files {
+            floe_core::timings::record_path("discovered", file);
+        }
+    }
     Ok(files)
 }
 

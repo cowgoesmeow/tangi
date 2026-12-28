@@ -168,6 +168,7 @@ struct SourceGraph<'a> {
 
 impl SourceGraph<'_> {
     fn selected(&self, cwd: &Path, cache: &Cache, dirty: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
+        let _selection = floe_core::timings::SELECTION.start();
         let original = |path: &Path| {
             self.originals
                 .get(path)
@@ -472,6 +473,7 @@ fn source_graph<'a>(
     prefix: &Path,
     environment: Option<&Environment>,
 ) -> Result<SourceGraph<'a>> {
+    let _graph = floe_core::timings::GRAPH.start();
     let mut sources = Sources::new();
     let mut originals = BTreeMap::new();
     let mut pending = BTreeSet::new();
@@ -529,6 +531,7 @@ fn source_graph<'a>(
             } else {
                 originals.insert(rel.to_owned(), file.clone());
                 sources.insert(rel.to_owned(), Cow::Owned(std::fs::read_to_string(&file)?));
+                floe_core::timings::record_path("read", &file);
                 rel.to_owned()
             };
             let code = sources.get_mut(&path).context("missing module body")?;
@@ -1145,6 +1148,9 @@ fn artifacts_with_selection<'cache>(
         {
             continue;
         }
+        if let Some(original) = originals.get(path) {
+            floe_core::timings::record_path("emitted", original);
+        }
         if copied_module(path) {
             outputs.insert(output_path(path, prefix)?.to_owned(), code.to_string());
             continue;
@@ -1704,6 +1710,7 @@ fn compose(
     outer: String,
     location: Option<&SourceMapLocation<'_>>,
 ) -> Result<String> {
+    let _maps = floe_core::timings::MAPS.start();
     let Some(mut inner) = inline_map(code)? else {
         if let Some(location) = location {
             let mut map = SourceMap::from_json_string(&outer)?;
