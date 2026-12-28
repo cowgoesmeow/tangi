@@ -55,7 +55,7 @@ AST nodes fell from 457 to 404. Minified bytes went from 928 to 912, bundled byt
 
 ### Release budgets
 
-Compared the Linux x64 0.34.0-privfloe.1 executable with the extracted 0.35.0-privfloe.1 binary (SHA-256 `411267d322dcef361c4badcd9e49f72f5d04ae8d17121cbd234f179fdf87dcd1`). Both paired gates used CPUs 0 and 1, Bun 1.4.5 and Node 26.15.1.
+Compared the Linux x64 0.34.0-privfloe.1 executable with the extracted 0.35.0-privfloe.1 qualification candidate before the final record-adapter review (SHA-256 `411267d322dcef361c4badcd9e49f72f5d04ae8d17121cbd234f179fdf87dcd1`). Both paired gates used CPUs 0 and 1, Bun 1.4.5 and Node 26.15.1.
 
 All nine fast budgets passed at six and 36 alternating pairs. At 36 pairs, median cold build was 16.920 → 16.943 ms, 25-file check 17.423 → 17.298 ms, emitted runtime 0.666 → 0.662 ms, local edit 0.119 → 0.119 ms, TypeScript-backed edit 0.361 → 0.354 ms and hover 0.036 → 0.036 ms. Server peak RSS was 49,448 → 49,650 KiB. The 50-test run took 156.688 → 157.134 ms with peak RSS of 30,462 → 30,448 KiB.
 
@@ -84,6 +84,8 @@ Six 0.34 self-pairs calibrated the limits. All 16 scale and generated-code budge
 | Burst peak RSS (MiB) | 62.740 (43.137–79.969) | 66.832 (53.746–85.277) | — | — |
 
 The largest paired runtime increase was collections (+3.5%, below the 8.2% limit); its individual medians moved in the opposite direction. Strings improved 10.4%. Burst RSS rose 4.1 MiB with overlapping ranges; the larger 64-buffer and churn memory checks stayed within their controls. These measurements do not support an across-the-board speedup.
+
+After the review fixes for nested getters and shadowed names, the final Linux x64 archive (executable SHA-256 `888463744a8b23117a6723590563bc0fd109c0415147f68e654a796f164d3772`) passed all nine fast budgets again at six pairs. Median cold build was 17.111 → 16.921 ms, 25-file check 17.879 → 17.447 ms and local edit 0.132 → 0.143 ms. The five output examples were unchanged.
 
 ## 0.34 qualification
 

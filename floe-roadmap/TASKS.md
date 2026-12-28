@@ -44,7 +44,7 @@ Produce ordinary JavaScript that a TypeScript team can debug. Keep the existing 
 - [x] 331. Use direct calls for safe pipes and placeholders.
 - [x] 332. Simplify library expansions without changing callback semantics.
 - [x] 333. Use native validation and exception statements where boundaries permit.
-- [x] 334. Remove redundant interop adapters without losing receivers or identity.
+- [x] 334. Remove redundant interop adapters without losing receivers, identity, nested getter order or extra enumerable keys.
 - [x] 335. Share substantial repeated helpers and emit none when unused.
 - [x] 336. Preserve readable literals and grouping in final output.
 
