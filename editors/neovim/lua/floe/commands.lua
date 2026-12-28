@@ -60,15 +60,20 @@ local task_generation = 0
 local function run(buf, command, extra)
   -- CLI tasks operate on disk; never silently discard or ignore modified inputs.
   local root = require('floe.lsp').project_root(buf)
+  local inputs = require('floe.inputs')
+  local snapshot = inputs.snapshot(root)
+  local function relevant(path)
+    return require('floe.lsp').contains(path, root) or snapshot[path] ~= nil
+  end
   task_generation = task_generation + 1
   local generation = task_generation
   local ticks = {}
   for _, candidate in ipairs(api.nvim_list_bufs()) do
     local path = api.nvim_buf_get_name(candidate)
-    if vim.bo[candidate].modified and require('floe.lsp').contains(path, root) then
+    if vim.bo[candidate].modified and relevant(path) then
       warn('save modified project buffers before running ' .. command); return
     end
-    if api.nvim_buf_is_loaded(candidate) and path ~= '' and require('floe.lsp').contains(path, root) then
+    if api.nvim_buf_is_loaded(candidate) and path ~= '' and relevant(path) then
       ticks[candidate] = { tick = api.nvim_buf_get_changedtick(candidate), path = path }
     end
   end
@@ -78,13 +83,14 @@ local function run(buf, command, extra)
   local structured = false
   local function current_run()
     if generation ~= task_generation then return false end
+    if not inputs.same(snapshot, inputs.snapshot(root)) then return false end
     for candidate, previous in pairs(ticks) do
       if not api.nvim_buf_is_loaded(candidate) or api.nvim_buf_get_name(candidate) ~= previous.path
         or api.nvim_buf_get_changedtick(candidate) ~= previous.tick or vim.bo[candidate].modified then return false end
     end
     for _, candidate in ipairs(api.nvim_list_bufs()) do
       local path = api.nvim_buf_get_name(candidate)
-      if api.nvim_buf_is_loaded(candidate) and path ~= '' and require('floe.lsp').contains(path, root)
+      if api.nvim_buf_is_loaded(candidate) and path ~= '' and relevant(path)
         and not ticks[candidate] then return false end
     end
     return true

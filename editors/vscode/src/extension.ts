@@ -5,6 +5,7 @@ import { discover, type Compiler } from "./discovery";
 import { bundledVersion, cachedCompiler, installCompiler } from "./install";
 import { contains, diagnostics, nearestTest, projectRoot, run } from "./tasks";
 import { projectMiddleware } from "./ownership";
+import { inputSnapshot, sameInputs } from "./inputs";
 
 const docs = "https://floe.cowgoesmoo.org";
 const { window, workspace, commands } = vscode;
@@ -318,8 +319,9 @@ export async function activate(context: vscode.ExtensionContext) {
     const versions = new Map(workspace.textDocuments.map(document => [document.uri.toString(), document.version]));
     function current() {
       if (changes !== taskChanges || closing) return false;
-      for (const file of changes) if (contains(root, file)) return false;
-      return workspace.textDocuments.every(document => !contains(root, document.uri.fsPath) ||
+      for (const file of changes) if (contains(root, file) || inputs.has(file)) return false;
+      if (!sameInputs(inputs, inputSnapshot(root))) return false;
+      return workspace.textDocuments.every(document => !(contains(root, document.uri.fsPath) || inputs.has(document.uri.fsPath)) ||
         (!document.isDirty && (!versions.has(document.uri.toString()) ||
           versions.get(document.uri.toString()) === document.version)));
     }
@@ -327,8 +329,9 @@ export async function activate(context: vscode.ExtensionContext) {
     if (!editor || editor.document.languageId !== "floe" || editor.document.uri.scheme !== "file")
       throw new Error("Open a saved Floe file first.");
     const root = await projectRoot(editor.document.uri.fsPath);
+    const inputs = inputSnapshot(root);
     if (workspace.textDocuments.some(document => document.isDirty &&
-      (document.isUntitled || contains(root, document.uri.fsPath))))
+      (document.isUntitled || contains(root, document.uri.fsPath) || inputs.has(document.uri.fsPath))))
       throw new Error(`Save modified project buffers before running ${kind}.`);
     const config = workspace.getConfiguration("floe", editor.document.uri);
     const requested = config.get<string>("compiler.version", "bundled");

@@ -88,6 +88,11 @@ mock.module('../src/tasks', () => ({
     return promise;
   },
 }));
+const linkedInputs = new Map([['/linked/dependency.fl', 'const value = 1']]);
+mock.module('../src/inputs', () => ({
+  inputSnapshot: () => new Map(linkedInputs),
+  sameInputs: (a: Map<string, string>, b: Map<string, string>) => a.size === b.size && [...a].every(([key, value]) => b.get(key) === value),
+}));
 // Load after installing editor/process mocks; a static import binds real APIs.
 const { activate, deactivate } = await import('../src/extension');
 // The extension context is intentionally limited to the APIs exercised here.
@@ -140,6 +145,12 @@ await setImmediate();
 listeners.close(documents[0]);
 pending[4](null, 'closed input result', '');
 await closed;
+assert.deepEqual(outputs, ['new result', 'unrelated changes preserved']);
+const linked = handlers.get('floe.check')!();
+await setImmediate();
+linkedInputs.set('/linked/dependency.fl', 'const value = 2');
+pending[5](null, 'stale linked result', '');
+await linked;
 assert.deepEqual(outputs, ['new result', 'unrelated changes preserved']);
 
 const nested = { name: 'nested', uri: uri('/projects/a/nested') };

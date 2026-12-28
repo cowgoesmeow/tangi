@@ -47,4 +47,23 @@ vim.g.floe_navigation = true
 vim.cmd('runtime plugin/floe_navigation.lua')
 vim.cmd('FloeReferences')
 assert(vim.deep_equal(pending[6].argv, { 'mise', 'exec', 'floe@0.32.0', '--', 'floe', 'navigate', 'references', root .. '/main.fl', '1', '0' }))
+local linked = root .. '-linked.fl'
+local unrelated = root .. '-unrelated.fl'
+vim.fn.writefile({ 'import { value } from "../' .. vim.fs.basename(linked) .. '"' }, root .. '/main.fl')
+vim.fn.writefile({ 'const value = 1' }, linked)
+vim.cmd('FloeCheck')
+finish(7, { stdout = '--diagnostics-json', code = 0 })
+local count = #messages
+vim.fn.setqflist({}, ' ', { title = 'previous result', items = {} })
+vim.fn.writefile({ 'const value = 2' }, linked)
+finish(8, { stdout = 'stale linked result', stderr = '', code = 0 })
+assert(#messages == count, 'closed linked edit published stale success')
+assert(vim.fn.getqflist({ title = 0 }).title == 'previous result', 'stale linked task replaced quickfix')
+vim.cmd('FloeCheck')
+finish(9, { stdout = '--diagnostics-json', code = 0 })
+vim.fn.writefile({ 'const other = 1' }, unrelated)
+finish(10, { stdout = '', stderr = '', code = 0 })
+assert(messages[#messages] == 'Floe check exited 0', 'unrelated sibling discarded valid task')
+vim.fn.delete(linked)
+vim.fn.delete(unrelated)
 vim.fn.delete(root, 'rf')
