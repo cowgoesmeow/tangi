@@ -83,6 +83,23 @@ A second independent six-pair comparison passed all sixteen limits. The compiled
 
 The 0.37 Option.values experiment reproduced the 0.36 size and evaluation traces. Template, composition and shared helper medians were 2.51, 2.45 and 2.46 ms within this run. These unpaired observations do not support replacing the intrinsic. All three shake out completely when unused.
 
+### Build and watch stretch targets
+
+The two six-pair runs below are independent of the longer decision run. Each warm check group used ten subsequent processes with no daemon, including the GNU time launcher; control order reversed for B. Medians (ranges) in ms.
+
+| Workload | 0.36 A | 0.37 A | 0.36 B | 0.37 B | Target |
+|---|---:|---:|---:|---:|---:|
+| First, 1,000 files | 331.35 (326.24–361.38) | 331.8 (325.08–342.77) | 336.29 (330.65–344.03) | 337.07 (316.7–360.56) | <250 |
+| Repeat | 22.84 (21.56–23.87) | 23.21 (21.19–24.14) | 22.48 (21.64–24.17) | 22.76 (21.26–25.13) | <20 |
+| Shared watch edit | 160.71 (158.36–163.21) | 159.85 (157.61–165.96) | 161.66 (158.57–165.42) | 160.54 (159.63–162.68) | <100 |
+| Warm check, 50 files | 4.42 (4.03–4.93) | 4.47 (4.25–4.91) | 4.51 (4.24–5.37) | 4.5 (4.09–4.98) | <4 |
+
+A separate instrumented first build read, checked and emitted 1,000 modules. Main-thread exclusive time included discovery 0.77 ms, resolution 9.17, checking 23.03, native probes 0.48, codegen 15.00, native setup 38.00, combined native emit 47.69, publication 75.17, ownership 13.11 and staging writes 64.21. The combined native call does not expose a diagnostic/JS/declaration split. Sharing read-only ancestor inspection keeps the independent mutation checks. The unchanged run still read 1,000 sources and checked ownership of 3,000 outputs but performed no semantic checks, emits or writes. All artifact bytes and mtimes matched. An explicit runtime configuration bypassed that receipt; its repeat still checked and emitted 1,000 modules.
+
+A private edit read 1,000 sources, checked and emitted one, and wrote two files. A public signature change checked and emitted all 1,000 and wrote three. The private edit still paid 40.37 ms native setup and 11.07 ms diagnostics. A 64-source traversal with eight common predecessors reduced allocations from 1,152 to 134; a first variant with an owned frontier was about 4% slower and was discarded. This is a traversal result, not a watch speedup.
+
+All four stretch goals remain open. Proposed disposition, pending approval: preserve atomic recovery, ownership validation and complete native diagnostics rather than skipping checks. Revisit with a persistent native project or a safe receipt for configured projects, or if repeat exceeds 25 ms, watch 175 ms, first build 350 ms or warm check 5 ms in two comparable runs. These are investigation triggers, not replacement targets.
+
 ## 0.36 qualification
 
 Compared the stripped Linux x64 candidate from compiler revision `0dfa512f` with the installed 0.35.0-privfloe.1 release on CPUs 0 and 1 (Bun 1.5.0). Six alternating pairs per run. A separate six-pair 0.35 versus 0.35 control set the scale limits before comparison. All nine fast budgets and all sixteen calibrated checks passed. These are local observations, not speedup claims.

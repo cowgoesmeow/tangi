@@ -43,7 +43,7 @@ Admit additions for a broken contract or the same nontrivial need in two applica
 - [x] 25. Replay rename, deletion, dependency, config and lockfile changes. Compare files, diagnostics, declarations and runtime results against a clean build.
 - [x] 26. Inject a failed build, preserve the last successful output, then verify recovery removes obsolete artifacts.
 - [x] 27. Measure emitted runtime, startup and bundle size independently of compiler throughput. Reject optimizations that shift cost or change effects.
-- [ ] 28. Report first and repeat 1,000-file builds, warm 50-file checks and shared watch edits against the [numerical targets](README.md#performance-targets). Record rejected tradeoffs.
+- [x] 28. Report first and repeat 1,000-file builds, warm 50-file checks and shared watch edits against the [numerical targets](README.md#performance-targets). Record rejected tradeoffs.
 
 ## L — [Editor responsiveness and correctness](README.md#l--bound-editor-cost-and-stale-state)
 
