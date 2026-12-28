@@ -328,10 +328,7 @@ impl FloeLsp {
         &self,
         params: tower_lsp::lsp_types::SignatureHelpParams,
     ) -> Result<Option<tower_lsp::lsp_types::SignatureHelp>> {
-        use tower_lsp::lsp_types::{
-            Documentation, ParameterInformation, ParameterLabel, SignatureHelp,
-            SignatureInformation,
-        };
+        use tower_lsp::lsp_types::Documentation;
         let uri = params.text_document_position_params.text_document.uri;
         let docs = self.documents.read().await;
         let Some(doc) = docs.get(&uri) else {
@@ -370,31 +367,16 @@ impl FloeLsp {
                 .map(|symbol| symbol.detail.clone())
                 .or_else(|| doc.type_map.get(name).cloned())
         } else if let Some(foreign) = doc.foreign.get(name) {
-            let active =
-                (active + u32::from(piped)).min(foreign.parameters.len().saturating_sub(1) as u32);
-            return Ok(Some(SignatureHelp {
-                signatures: vec![SignatureInformation {
-                    label: foreign.signature.clone(),
-                    documentation: Some(Documentation::MarkupContent(MarkupContent {
-                        kind: MarkupKind::Markdown,
-                        value: foreign.documentation.clone(),
-                    })),
-                    parameters: Some(
-                        foreign
-                            .parameters
-                            .iter()
-                            .cloned()
-                            .map(|label| ParameterInformation {
-                                label: ParameterLabel::Simple(label),
-                                documentation: None,
-                            })
-                            .collect(),
-                    ),
-                    active_parameter: Some(active),
-                }],
-                active_signature: Some(0),
-                active_parameter: Some(active),
-            }));
+            let docs = Documentation::MarkupContent(MarkupContent {
+                kind: MarkupKind::Markdown,
+                value: foreign.documentation.clone(),
+            });
+            return Ok(Some(signature_help(
+                foreign.signature.clone(),
+                foreign.parameters.iter().cloned(),
+                active + u32::from(piped),
+                Some(docs),
+            )));
         } else if binding.is_some() {
             symbol
                 .and_then(|symbol| imported_floe_signature(&docs, &uri, doc, symbol))
@@ -418,26 +400,41 @@ impl FloeLsp {
         let Some(parameters) = signature_parameters(&signature) else {
             return Ok(None);
         };
-        let active = (active + u32::from(piped || implicit_self))
-            .min(parameters.len().saturating_sub(1) as u32);
-        Ok(Some(SignatureHelp {
-            signatures: vec![SignatureInformation {
-                label: signature,
-                documentation: None,
-                parameters: Some(
-                    parameters
-                        .into_iter()
-                        .map(|label| ParameterInformation {
-                            label: ParameterLabel::Simple(label),
-                            documentation: None,
-                        })
-                        .collect(),
-                ),
-                active_parameter: Some(active),
-            }],
-            active_signature: Some(0),
+        Ok(Some(signature_help(
+            signature,
+            parameters.into_iter(),
+            active + u32::from(piped || implicit_self),
+            None,
+        )))
+    }
+}
+
+fn signature_help(
+    signature: String,
+    parameters: impl ExactSizeIterator<Item = String>,
+    active: u32,
+    documentation: Option<tower_lsp::lsp_types::Documentation>,
+) -> tower_lsp::lsp_types::SignatureHelp {
+    use tower_lsp::lsp_types::{
+        ParameterInformation, ParameterLabel, SignatureHelp, SignatureInformation,
+    };
+    let active = active.min(parameters.len().saturating_sub(1) as u32);
+    SignatureHelp {
+        signatures: vec![SignatureInformation {
+            label: signature,
+            documentation,
+            parameters: Some(
+                parameters
+                    .map(|label| ParameterInformation {
+                        label: ParameterLabel::Simple(label),
+                        documentation: None,
+                    })
+                    .collect(),
+            ),
             active_parameter: Some(active),
-        }))
+        }],
+        active_signature: Some(0),
+        active_parameter: Some(active),
     }
 }
 

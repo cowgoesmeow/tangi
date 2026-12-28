@@ -87,6 +87,36 @@ pub(super) fn diagnostic_keys(diagnostics: &[Diagnostic]) -> Box<[u64]> {
     keys
 }
 
+fn visible_export_path(uri: &Url, target: &Url, other: &Document, name: &str) -> Option<String> {
+    if target == uri || !other.value_exports.iter().any(|export| export == name) {
+        return None;
+    }
+    let from = uri.to_file_path().ok()?;
+    let to = target.to_file_path().ok()?;
+    let same_package = floe_core::resolve::workspace::same_package(&from, &to);
+    let program = other.typed_program.as_ref()?;
+    if !super::completion::workspace::exported_names(program, same_package)
+        .iter()
+        .any(|(export, _)| export == name)
+    {
+        return None;
+    }
+    relative_import_path(from.parent()?, &to)
+}
+
+fn applicable_diagnostic(
+    doc: &Document,
+    params: &CodeActionParams,
+    diagnostic: &Diagnostic,
+) -> bool {
+    diagnostic.range.end >= params.range.start
+        && diagnostic.range.start <= params.range.end
+        && doc
+            .action_diagnostics
+            .binary_search(&diagnostic_key(diagnostic))
+            .is_ok()
+}
+
 impl FloeLsp {
     #[allow(clippy::too_many_lines)]
     pub(super) async fn handle_code_action(
@@ -134,13 +164,7 @@ impl FloeLsp {
             if !quickfix {
                 break;
             }
-            if diagnostic.range.end < params.range.start
-                || diagnostic.range.start > params.range.end
-                || doc
-                    .action_diagnostics
-                    .binary_search(&diagnostic_key(diagnostic))
-                    .is_err()
-            {
+            if !applicable_diagnostic(doc, &params, diagnostic) {
                 continue;
             }
             let start = position_to_offset(&doc.content, diagnostic.range.start);
@@ -218,27 +242,7 @@ impl FloeLsp {
                 }
                 method_call_actions(uri, doc, program, diagnostic, start, name, &mut actions);
                 for (target, other) in &*docs {
-                    if target == uri {
-                        continue;
-                    }
-                    if !other.value_exports.iter().any(|export| export == name) {
-                        continue;
-                    }
-                    let (Ok(from), Ok(to)) = (uri.to_file_path(), target.to_file_path()) else {
-                        continue;
-                    };
-                    let same_package = floe_core::resolve::workspace::same_package(&from, &to);
-                    if !other.typed_program.as_ref().is_some_and(|program| {
-                        super::completion::workspace::exported_names(program, same_package)
-                            .iter()
-                            .any(|(export, _)| export == name)
-                    }) {
-                        continue;
-                    }
-                    let Some(path) = from
-                        .parent()
-                        .and_then(|base| relative_import_path(base, &to))
-                    else {
+                    let Some(path) = visible_export_path(uri, target, other, name) else {
                         continue;
                     };
                     if let Some(suggestion) = suggestions::suggest(

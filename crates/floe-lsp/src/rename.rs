@@ -125,33 +125,13 @@ impl FloeLsp {
         // The tracker records binding identities, not lexical scope extents.
         // Without proof that an existing spelling is outside every affected
         // scope, refuse the operation instead of silently capturing it.
-        let method = resolve_method(doc, offset, word);
-        let collision = if let Some(method) = method {
-            doc.index.symbols.iter().any(|symbol| {
-                symbol.owner_type == method.owner_type && symbol.name == params.new_name
-            }) || changes.iter().any(|(uri, edits)| {
-                let document = &docs[uri];
-                edits.iter().any(|edit| {
-                    let offset = position_to_offset(&document.content, edit.range.start);
-                    super::completion::is_pipe_context(&document.content, offset)
-                        && document
-                            .index
-                            .completions_at(offset)
-                            .iter()
-                            .any(|symbol| symbol.name == params.new_name)
-                })
-            })
-        } else {
-            changes.keys().any(|uri| {
-                let doc = &docs[uri];
-                contains_name(doc, &params.new_name)
-                    && changes[uri].iter().any(|edit| {
-                        let start = position_to_offset(&doc.content, edit.range.start);
-                        let end = position_to_offset(&doc.content, edit.range.end);
-                        doc.content.get(start..end) != Some(params.new_name.as_str())
-                    })
-            })
-        };
+        let collision = Self::rename_collision(
+            docs,
+            doc,
+            resolve_method(doc, offset, word),
+            &changes,
+            &params.new_name,
+        );
         if collision {
             return Err(Error::invalid_params(format!(
                 "`{}` already occurs in an affected document",
@@ -169,6 +149,42 @@ impl FloeLsp {
 
         self.refactor_edit(snapshot, changes).await
     }
+    fn rename_collision(
+        docs: &HashMap<Url, Document>,
+        doc: &Document,
+        method: Option<&super::index::Symbol>,
+        changes: &HashMap<Url, Vec<TextEdit>>,
+        new_name: &str,
+    ) -> bool {
+        if let Some(method) = method {
+            doc.index
+                .symbols
+                .iter()
+                .any(|symbol| symbol.owner_type == method.owner_type && symbol.name == new_name)
+                || changes.iter().any(|(uri, edits)| {
+                    let document = &docs[uri];
+                    edits.iter().any(|edit| {
+                        let offset = position_to_offset(&document.content, edit.range.start);
+                        super::completion::is_pipe_context(&document.content, offset)
+                            && document
+                                .index
+                                .completions_at(offset)
+                                .iter()
+                                .any(|symbol| symbol.name == new_name)
+                    })
+                })
+        } else {
+            changes.keys().any(|uri| {
+                let doc = &docs[uri];
+                contains_name(doc, new_name)
+                    && changes[uri].iter().any(|edit| {
+                        let start = position_to_offset(&doc.content, edit.range.start);
+                        let end = position_to_offset(&doc.content, edit.range.end);
+                        doc.content.get(start..end) != Some(new_name)
+                    })
+            })
+        }
+    }
 }
 
 /// The typed tree retains the value's source span for shorthand fields.
@@ -182,37 +198,36 @@ fn object_shorthand_sites(doc: &Document) -> HashSet<(usize, usize)> {
         })
 }
 
+fn collect_after_colon(tokens: &[floe_core::lexer::token::Token], offsets: &mut HashSet<usize>) {
+    use floe_core::lexer::token::{TemplatePart, TokenKind};
+    offsets.extend(
+        tokens
+            .windows(2)
+            .filter(|pair| pair[0].kind == TokenKind::Colon)
+            .map(|pair| pair[1].span.start),
+    );
+    for token in tokens {
+        if let TokenKind::TemplateLiteral(parts) = &token.kind {
+            for part in parts {
+                if let TemplatePart::Interpolation(tokens) = part {
+                    collect_after_colon(tokens, offsets);
+                }
+            }
+        }
+    }
+}
+
 fn shorthand_sites(
     source: &str,
     program: &floe_core::parser::ast::TypedProgram,
 ) -> HashSet<(usize, usize)> {
-    use floe_core::lexer::{
-        Lexer,
-        token::{TemplatePart, Token, TokenKind},
-    };
+    use floe_core::lexer::Lexer;
     use floe_core::parser::ast::{
         Arg, ExprKind, Pattern, PatternKind, TypedExpr, VariantPatternFields,
     };
 
     let mut sites = HashSet::new();
     let tokens = Lexer::new(source).tokenize();
-    fn collect_after_colon(tokens: &[Token], offsets: &mut HashSet<usize>) {
-        offsets.extend(
-            tokens
-                .windows(2)
-                .filter(|pair| pair[0].kind == TokenKind::Colon)
-                .map(|pair| pair[1].span.start),
-        );
-        for token in tokens {
-            if let TokenKind::TemplateLiteral(parts) = &token.kind {
-                for part in parts {
-                    if let TemplatePart::Interpolation(tokens) = part {
-                        collect_after_colon(tokens, offsets);
-                    }
-                }
-            }
-        }
-    }
     let mut after_colon = HashSet::new();
     collect_after_colon(&tokens, &mut after_colon);
     fn pattern_sites(

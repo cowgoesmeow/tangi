@@ -318,15 +318,14 @@ impl Document {
         } else if pipe {
             receiver = completion::pipe_receiver_type(self, offset)?;
             completion::base_type_name(&receiver)
-        } else if let Some(name) = completion::identifier_before_dot(&self.content, offset) {
+        } else {
+            let name = completion::identifier_before_dot(&self.content, offset)?;
             receiver = self
                 .type_map
                 .get(name)
                 .cloned()
                 .unwrap_or_else(|| name.to_owned());
             completion::base_type_name(&receiver)
-        } else {
-            return None;
         };
         if pipe
             && self
