@@ -40,6 +40,7 @@ struct Call<'a> {
 struct Plan<'a> {
     source: String,
     regions: Vec<(Range<usize>, Span)>,
+    bound_args: HashMap<ExprId, Range<usize>>,
     jsx: Vec<(Range<usize>, Span)>,
     calls: Vec<Call<'a>>,
     nested: HashMap<ExprId, usize>,
@@ -318,6 +319,10 @@ impl<'a> Plan<'a> {
                 continue;
             }
             let offset = self.source.len();
+            let bound = matches!(&arg.kind, ExprKind::Identifier(name) if scope.contains(&name.as_str()));
+            if bound {
+                self.source.push_str("             "); // $w + u32 + (
+            }
             super::render::render_variants(
                 &mut self.source,
                 arg,
@@ -326,6 +331,10 @@ impl<'a> Plan<'a> {
                 &mut self.regions,
                 &self.unit_variants,
             )?;
+            if bound {
+                self.source.push(' ');
+                self.bound_args.insert(arg.id, offset..self.source.len());
+            }
             self.regions.push((offset..self.source.len(), arg.span));
             self.source.push(',');
         }
@@ -913,6 +922,42 @@ impl<'a> Plan<'a> {
         }
     }
 
+    // Keep source offsets stable across retries. The first query uses the
+    // original argument, so an exact overload always wins. On TS2379 model
+    // just the keys the selected ABI omits when their value is undefined.
+    fn adapt_optional_writes(
+        &self,
+        snapshot: &crate::interop::native::Snapshot<'_>,
+        problems: &[crate::interop::native::Problem],
+        source: &str,
+    ) -> Option<String> {
+        let mut adjusted = None;
+        for problem in problems.iter().filter(|p| matches!(p.code, 2379 | 2769)) {
+            for call in &self.calls {
+                for (slot, arg) in call.args.iter().enumerate() {
+                    let Some(range) = self.bound_args.get(&arg.id) else { continue };
+                    if !range.contains(&problem.start) || source.as_bytes()[range.start] != b' ' {
+                        continue;
+                    }
+                    let Ok((params, _)) = snapshot.project_signature(call.end, call.args.iter(), Some(slot)) else { continue };
+                    let Some(TsType::Object(fields) | TsType::NamedIntersection { fields, .. }) = params.get(slot).map(|p| &p.ty) else { continue };
+                    let keys: Vec<_> = fields.iter().filter(|f| f.optional).map(|f| {
+                        serde_json::to_string(&f.name).expect("field names are strings")
+                    }).collect();
+                    if keys.is_empty() { continue; }
+                    let out = adjusted.get_or_insert_with(|| source.to_owned());
+                    let prefix = format!("$w{}(", arg.id.0);
+                    out.replace_range(range.start..range.start + prefix.len(), &prefix);
+                    out.replace_range(range.end - 1..range.end, ")");
+                    let keys = keys.join(" | ");
+                    writeln!(out, "\ndeclare function $w{}<T>(arg:T): Omit<T, {keys}> & {{ [P in keyof T & ({keys})]?: Exclude<T[P], undefined> }};", arg.id.0).expect("infallible write");
+
+                }
+            }
+        }
+        adjusted
+    }
+
     fn optional_omissions(
         &self,
         snapshot: &crate::interop::native::Snapshot<'_>,
@@ -963,10 +1008,12 @@ impl<'a> Plan<'a> {
         for _ in 0..self.regions.len() {
             let source = adjusted.as_deref().unwrap_or(&self.source);
             let omissions = self.optional_omissions(&snapshot, &problems, source);
-            let progress = !omissions.is_empty();
+            let writes = self.adapt_optional_writes(&snapshot, &problems, source);
+            let progress = writes.is_some() || !omissions.is_empty();
             if !progress {
                 break;
             }
+            if writes.is_some() { adjusted = writes; }
             for range in omissions {
                 adjusted
                     .get_or_insert_with(|| self.source.clone())

@@ -28,6 +28,22 @@ fn check(root: &std::path::Path, source: &str) -> floe_core::analyse::AnalysedMo
 }
 
 #[test]
+fn exact_optional_bound_writes_preserve_required_and_nullable_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("tsconfig.json"), r#"{"compilerOptions":{"strict":true,"exactOptionalPropertyTypes":true,"types":[]}}"#).unwrap();
+    fs::write(dir.path().join("sdk.ts"), r#"
+export function send(input: { label?: string; clear?: string | null; key: number | undefined }): boolean { return 'key' in input; }
+"#).unwrap();
+    for (field, valid) in [("Option<string>", true), ("Option<number>", false), ("Option<string | null>", false)] {
+        let source = format!(r#"import trusted {{ send }} from "./sdk"
+type Input = {{ label: {field}, clear: Settable<string>, key: Option<number> }}
+export fn pass(input: Input): boolean {{ send(input) }}"#);
+        let result = check(dir.path(), &source);
+        assert_eq!(result.diagnostics.is_empty(), valid, "{field}: {:?}", result.diagnostics);
+    }
+}
+
+#[test]
 fn rest_overloads_preserve_literal_dispatch_in_strict_typescript() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
