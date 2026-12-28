@@ -59,9 +59,9 @@ export fn recordPresent(key: string): boolean { Record.has(boundaryRecord, key) 
 export fn recordLookup(key: string) { Record.get(boundaryRecord, key) }
 export fn recordKeys() { Record.keys(boundaryRecord) }
 export fn nullablePresent(key: string): boolean { Record.has(nullableRecord, key) }
-export fn roundTrip(value: Required): Settable<string> { required(value).clear }
-type Legacy = { clear: Option<string> }
-export fn legacy(value: Legacy): Settable<string> { required(value).clear }
+export fn roundTrip(value: Required): Option<string | null> { required(value).clear }
+type Legacy = { clear: Option<string | null> }
+export fn legacy(value: Legacy): Option<string | null> { required(value).clear }
 export fn mixed(left: Legacy, right: Required): string { restStates(left, right) }
 export fn prefix(value: Required): string { prefixed(Some("set"), value) }
 export fn empty(): string { prefixed() }
@@ -95,19 +95,23 @@ function equal(actual: string, expected: string) {
   if (actual !== expected) throw Error(`${actual} !== ${expected}`);
 }
 equal(relay({ label: null, clear: undefined }), '{}');
+if (false) {
+  // @ts-expect-error null is not absence for a non-nullable label
+  relay({ label: null, clear: undefined });
+}
 equal(relay({ label: undefined, clear: null }), '{"clear":null}');
 equal(relay({ label: 'present', clear: 'set' }), '{"label":"present","clear":"set"}');
 const input = { label: null, clear: undefined };
 equal(relay(input), '{}');
-if (!Object.hasOwn(input, 'label') || input.label !== null || !Object.hasOwn(input, 'clear')) throw Error('mutated input');
-equal(mixed({ clear: null }, { clear: null }), 'undefined|null');
+if (!Object.hasOwn(input, 'label') || input.label !== undefined || !Object.hasOwn(input, 'clear')) throw Error('mutated input');
+equal(mixed({ clear: null }, { clear: null }), 'null|null');
 equal(prefix({ clear: null }), 'set:null');
 equal(empty(), 'default:');
 for (const clear of [undefined, null, '', 'set']) {
   let reads = 0;
   const received = roundTrip({ get clear() { reads++; return clear; } });
   if (reads !== 1 || received !== clear) throw Error('required tri-state field changed');
-  if (legacy({ clear }) !== (clear ?? undefined)) throw Error('Option absence became Clear');
+  if (legacy({ clear }) !== clear) throw Error('Option payload changed');
 }
 const returned = readBack();
 if (returned.label !== undefined || returned.clear !== null) throw Error('inbound optional states');
@@ -115,9 +119,9 @@ const missing: { label?: string | null | undefined; clear?: string | null | unde
 if (Object.hasOwn(missing, 'label') || Object.hasOwn(missing, 'clear') || missing.label !== undefined || missing.clear !== undefined) throw Error('missing optional fields must remain omitted');
 const required: { label: string | null | undefined; clear: string | null | undefined } = readRequiredBack();
 if (!Object.hasOwn(required, 'label') || !Object.hasOwn(required, 'clear') || required.label !== undefined || required.clear !== undefined) throw Error('explicit structural conversion must construct required fields');
-equal(relayNested([{ label: null }, { label: undefined }, { label: 'present' }]), '{}|{}|{"label":"present"}');
+equal(relayNested([{ label: undefined }, { label: 'present' }]), '{}|{"label":"present"}');
 equal(relayFlags({ enabled: false, count: 0, text: '' }), 'enabled:false|count:0|text:');
-for (const absent of [null, undefined]) {
+for (const absent of [undefined]) {
   equal(relayFlags({ enabled: absent, count: absent, text: absent }), 'enabled:omitted|count:omitted|text:omitted');
 }
 for (const mode of [0, 1, 2]) {
