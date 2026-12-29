@@ -1,5 +1,10 @@
 # Changelog
 
+## [Tangi 0.41.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.41.0)
+
+- Inspect expected types, applicable functions and revision-bound repairs without running project code.
+- Limit concurrent work, propagate cancellation, and catch discarded promises with W009.
+
 ## [Tangi 0.40.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.40.0)
 
 - Run a module with Bun or Node, explain checker errors offline and preview unsaved TypeScript without writing build files.
