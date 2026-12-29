@@ -10,7 +10,7 @@ import type { Manifest } from "./manifest";
 
 declare const __TANGI_RELEASE_VERSION__: string;
 export const bundledVersion =
-  typeof __TANGI_RELEASE_VERSION__ === "undefined" ? "0.41.0" : __TANGI_RELEASE_VERSION__;
+  typeof __TANGI_RELEASE_VERSION__ === "undefined" ? "0.42.0" : __TANGI_RELEASE_VERSION__;
 
 export type ReleasePins = Record<string, { archive: string; sha256: string; binarySha256: string }>;
 // Source checkouts have no trusted downloads. Release packaging injects digests

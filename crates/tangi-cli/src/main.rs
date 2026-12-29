@@ -1,11 +1,13 @@
 mod api;
 mod build_cache;
+mod docs;
 mod doctor;
 mod emit;
 mod env;
 mod execute;
 mod fixes;
 mod helpers;
+mod impact;
 mod inspect;
 mod migrate;
 mod migrate_035;
@@ -96,6 +98,10 @@ enum Command {
     },
     /// Query checked source and preview local repairs without executing it
     Inspect(inspect::Options),
+    /// Search this compiler’s signatures and examples offline
+    Docs(docs::Options),
+    /// Trace dependencies, affected tests and exports before changing a package
+    Impact(impact::Options),
     /// Explain a checker diagnostic without loading a project
     Explain {
         code: String,
@@ -230,24 +236,7 @@ enum Command {
     #[command(subcommand)]
     Api(api::ApiCommand),
     /// Convert TypeScript to Tangi, or upgrade Tangi 0.35 declarations in place
-    Migrate {
-        path: PathBuf,
-        /// Treat all .tg inputs as 0.35 sources (old record declarations become structs)
-        #[arg(long = "from-035", conflicts_with_all = ["analyze", "interactive", "json"])]
-        from_035: bool,
-        /// Preview the validated conversion without writing files
-        #[arg(long)]
-        dry_run: bool,
-        /// Report per-file readiness and dependency order without writing
-        #[arg(long)]
-        analyze: bool,
-        /// Ask before creating each validated candidate (EOF denies)
-        #[arg(long)]
-        interactive: bool,
-        /// Emit a machine-readable analysis report (never writes candidates)
-        #[arg(long, requires = "analyze", conflicts_with_all = ["dry_run", "interactive"])]
-        json: bool,
-    },
+    Migrate(migrate::Options),
     /// Resolve saved Tangi and TypeScript locations for editors (JSON)
     Navigate {
         #[arg(value_parser = ["definition", "references", "generated"])]
@@ -418,6 +407,8 @@ fn run(command: Command) -> Result<()> {
         Command::Upgrade { check } => upgrade(check),
         Command::Explain { code, json } => explain(&code, json),
         Command::Inspect(options) => options.run(),
+        Command::Docs(options) => options.run(),
+        Command::Impact(options) => options.run(),
         Command::Serve => service::serve(),
         Command::Run { path, host, args } => execute::run(&path, host, &args),
         Command::Preview { path } => execute::preview(&path),
@@ -452,22 +443,7 @@ fn run(command: Command) -> Result<()> {
             ..
         } => fixes::check(path, watch, fix, dry_run),
         Command::Api(command) => command.run(),
-        Command::Migrate {
-            path,
-            from_035,
-            dry_run,
-            analyze,
-            interactive,
-            json,
-        } => {
-            if from_035 {
-                migrate_035::run(&path, dry_run)
-            } else if json {
-                migrate::report_json(&path, &mut std::io::stdout().lock())
-            } else {
-                migrate::run(&path, dry_run, analyze, interactive)
-            }
-        }
+        Command::Migrate(options) => options.run(),
         Command::Navigate {
             kind,
             source,
@@ -507,10 +483,12 @@ fn run(command: Command) -> Result<()> {
             template,
             workspace,
             dry_run,
-        } => {
-            let target = path.as_deref().unwrap_or(Path::new("."));
-            scaffold::init(target, template, workspace, dry_run)
-        }
+        } => scaffold::init(
+            path.as_deref().unwrap_or(Path::new(".")),
+            template,
+            workspace,
+            dry_run,
+        ),
         Command::Add { targets, dry_run } => scaffold::add(&targets, dry_run),
         Command::Lsp => run_lsp(),
     }

@@ -18,6 +18,37 @@ fn run_driver(root: &std::path::Path, driver: &str) {
 }
 
 #[test]
+fn structural_equality_compares_data_and_callbacks_not_fresh_trait_wrappers() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"
+struct Row { id: number, read: () -> number }
+trait Named { fn key(self): number }
+impl Named for Row { fn key(self): number { self.id } }
+export fn same(a: () -> number, b: () -> number, id: number): boolean {
+    const first = Row { id: 1, read: a }
+    const second = Row { id, read: b }
+    first == second
+}
+"#;
+    let output = PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&dir.path().join("main.tg"), source.into());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    fs::write(dir.path().join("main.ts"), output.code).unwrap();
+    run_driver(
+        dir.path(),
+        r#"
+import { same, Row__make } from './main.ts';
+const read = () => 1;
+if (!same(read,read,1) || same(read,read,2) || same(read,()=>1,1)) throw Error('structural comparison');
+const first = Row__make({ id: 1, read }).key;
+const second = Row__make({ id: 2, read }).key;
+if (first() === second() || same(first,second,1) || !same(first,first,1)) throw Error('extracted callback identity');
+"#,
+    );
+}
+
+#[test]
 fn direct_struct_calls_preserve_receiver_evaluation_and_select_the_right_overload() {
     let dir = tempfile::tempdir().unwrap();
     let source = r#"

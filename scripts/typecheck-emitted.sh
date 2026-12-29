@@ -26,6 +26,10 @@ for example in store todo-app hono-api stream-chat; do
   while IFS= read -r source; do
     body="$out/${source#"$app/"}"
     body=${body%.tg}
+    if [[ ${source##*/} == *.test.* ]]; then
+      [[ ! -e $body.ts && ! -e $body.tsx && ! -e $body.d.tg.ts ]] || fail "test module shipped: $source"
+      continue
+    fi
     if [[ -s $body.tsx ]]; then body+=.tsx; else body+=.ts; fi
     [[ -s $body ]] || fail "missing emitted body for $source"
     if grep -Eiq '^[[:space:]]*//+([[:space:]]*)@ts-(nocheck|ignore|expect-error)' "$body"; then

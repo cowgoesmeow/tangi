@@ -27,7 +27,12 @@ fn exercise(root: &Path) {
     let map: serde_json::Value =
         serde_json::from_slice(&fs::read(root.join("dist/index.js.map")).unwrap()).unwrap();
     assert_eq!(map["sources"][0], "../src/index.tg");
-    assert_eq!(map["sourcesContent"][0], SOURCE);
+    assert!(
+        map["sourcesContent"].is_null()
+            || map["sourcesContent"]
+                .as_array()
+                .is_some_and(|entries| entries.iter().all(serde_json::Value::is_null))
+    );
     assert!(!map["mappings"].as_str().unwrap().is_empty());
 
     fs::write(

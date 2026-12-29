@@ -521,6 +521,18 @@ fn navigation_follows_scaffolded_package_imports() {
         "import { twice } from '#tangi/math';\nexport const value = twice(2);\n",
     )
     .unwrap();
+    // The emitted peer rewrites './leaf' to './leaf.js'. Freshness must use the disk text.
+    fs::write(root.join("src/leaf.ts"), "export const value = 2;\n").unwrap();
+    fs::write(
+        root.join("src/peer.ts"),
+        "export { value } from './leaf';\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/other.tg"),
+        "import trusted { value } from \"./peer\"\nexport fn read(): number { value }\n",
+    )
+    .unwrap();
     let build = command(root, &["build"]);
     assert!(
         build.status.success(),
@@ -549,6 +561,16 @@ fn navigation_follows_scaffolded_package_imports() {
             .unwrap()
             .ends_with("dist/math.js")
     );
+    let map = fs::read_to_string(root.join("dist/math.js.map")).unwrap();
+    assert!(!map.contains("export fn twice"));
+    fs::write(
+        root.join("src/math.tg"),
+        "export fn twice(n: number): number { n * 3 }\n",
+    )
+    .unwrap();
+    let stale = command(root, &["navigate", "definition", "src/app.tsx", "2", "22"]);
+    assert!(!stale.status.success());
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("Stale build"));
 }
 
 #[cfg(unix)]

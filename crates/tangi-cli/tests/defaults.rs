@@ -210,6 +210,7 @@ fn standalone_incremental_build_preserves_outputs_and_recovers_from_errors() {
             .unwrap();
     }
     let main = fs::read(root.join("dist/main.js.map")).unwrap();
+    let leaf = fs::read(root.join("dist/leaf.js.map")).unwrap();
     let warm = success(
         root,
         &[
@@ -243,11 +244,7 @@ fn standalone_incremental_build_preserves_outputs_and_recovers_from_errors() {
             .unwrap()
             .contains("42")
     );
-    assert!(
-        fs::read_to_string(root.join("dist/leaf.js.map"))
-            .unwrap()
-            .contains("42")
-    );
+    assert_ne!(fs::read(root.join("dist/leaf.js.map")).unwrap(), leaf);
     assert_eq!(fs::read(root.join("dist/main.js.map")).unwrap(), main);
     put(
         root,

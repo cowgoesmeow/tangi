@@ -8,18 +8,23 @@ Run `tangi help` to list commands and `tangi help build` for flags. Examples ass
 
 For editor integration, `tangi check --diagnostics-json src/` writes one JSON object per source diagnostic to stderr. Look for `"type": "diagnostic"`. Both `line` and the UTF-8 byte `column` start at 1. Check the exit status too: failures outside a source file can still be plain text.
 
-| Command                              | Purpose                                                     |
-| ------------------------------------ | ----------------------------------------------------------- |
-| `tangi fmt --check src/`             | Check formatting without writing.                           |
-| `tangi check src/`                   | Check types without emitting modules.                       |
-| `tangi check --fix src/`             | Apply safe corrections, including unambiguous field typos.  |
-| `tangi build src/`                   | Build using the package output settings.                    |
-| `tangi build src/ --emit js -o dist` | Generate deployable ESM.                                    |
-| `tangi watch src/`                   | Recompile on edits.                                         |
-| `tangi test`                         | Run generated suites on configured hosts.                   |
-| `tangi doctor`                       | Inspect settings, imports and integrations without writing. |
-| `tangi lsp`                          | Start the language server.                                  |
-| `tangi inspect src/checkout.tg`      | Show declarations, diagnostics and local repairs.           |
+| Command                                 | Purpose                                                     |
+| --------------------------------------- | ----------------------------------------------------------- |
+| `tangi fmt --check src/`                | Check formatting without writing.                           |
+| `tangi check src/`                      | Check types without emitting modules.                       |
+| `tangi check --fix src/`                | Apply safe corrections, including unambiguous field typos.  |
+| `tangi build src/`                      | Build using the package output settings.                    |
+| `tangi build src/ --emit js -o dist`    | Generate deployable ESM.                                    |
+| `tangi watch src/`                      | Recompile on edits.                                         |
+| `tangi test`                            | Run generated suites on configured hosts.                   |
+| `tangi doctor`                          | Inspect settings, imports and integrations without writing. |
+| `tangi lsp`                             | Start the language server.                                  |
+| `tangi inspect src/checkout.tg`         | Show declarations, diagnostics and local repairs.           |
+| `tangi docs Promise.retry`              | Search this release’s signatures and examples offline.      |
+| `tangi impact src/delivery.tg`          | List affected modules, tests and exports without execution. |
+| `tangi test --expect-error E001 bad.tg` | Check exactly the expected compiler errors.                 |
+
+[Trace a pricing change](/projects/change/) before changing a shared module. Deployment maps omit source bodies unless you set `TANGI_INLINE_SOURCES=1`. Bundler inputs still carry source for debugging.
 
 When you’re deciding whether to run someone else’s example, [ask the compiler what a call expects](/projects/inspection/). If a promise fails a type check, `tangi explain E005` gives you the rule offline. To inspect what will run, use `tangi preview reading.tg < reading.tg`. It writes TypeScript to the terminal without running the program or replacing your build. The filename tells Tangi where to resolve imports, even when the editor sends different text on stdin.
 

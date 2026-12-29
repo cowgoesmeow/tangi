@@ -2,8 +2,8 @@
   "name": "tangi",
   "displayName": "Tangi",
   "description": "Write Tangi alongside TypeScript with inline diagnostics, completions, go to definition, rename and formatting for .tg files.",
-  "version": "0.41.0",
-  "tangiRelease": "0.41.0",
+  "version": "0.42.0",
+  "tangiRelease": "0.42.0",
   "homepage": "https://tangi.cowgoesmoo.org/projects/editor/",
   "capabilities": {
     "untrustedWorkspaces": {
@@ -109,7 +109,7 @@
           "scope": "resource",
           "default": "bundled",
           "pattern": "^(bundled|(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*))$",
-          "description": "Use the extension-matched release (bundled) or require an exact Tangi version, e.g. 0.41.0. Only releases with embedded checksums can be downloaded."
+          "description": "Use the extension-matched release (bundled) or require an exact Tangi version, e.g. 0.42.0. Only releases with embedded checksums can be downloaded."
         },
         "tangi.compiler.useMise": {
           "type": "boolean",

@@ -57,6 +57,23 @@ impl StdlibFn {
     }
 }
 
+impl std::fmt::Display for StdlibFn {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(out, "{}.{}(", self.module, self.name)?;
+        if self.is_variadic() {
+            out.write_str("...args")?;
+        } else {
+            for (index, param) in self.params.iter().enumerate() {
+                if index > 0 {
+                    out.write_str(", ")?;
+                }
+                write!(out, "{}", param.display_for_stdlib())?;
+            }
+        }
+        write!(out, ") -> {}", self.return_type.display_for_stdlib())
+    }
+}
+
 /// Registry of all standard library functions.
 #[derive(Default)]
 pub struct StdlibRegistry {
