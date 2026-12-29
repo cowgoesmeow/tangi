@@ -14,8 +14,8 @@ if [[ -n ${3:-} ]]; then
   candidate=$(realpath -e "$3")
   previous_version=$("$previous" --version)
   candidate_version=$("$candidate" --version)
-  if [[ $previous_version == "$candidate_version" ]]; then
-    echo 'Pass distinct previous and candidate versions' >&2
+  if [[ $candidate_version != "floe 0.38.0-privfloe.1" ]]; then
+    echo 'Pass the Floe 0.38 candidate for the upgrade rehearsal' >&2
     exit 1
   fi
   stages+=(upgrade mixed rollback)
