@@ -828,6 +828,23 @@ impl<'a> TypeScriptGenerator<'a> {
         template: &str,
         arg_strings: &[String],
     ) -> String {
+        if template.starts_with("$tangiProperty<") {
+            if self.property_helper.is_none() {
+                self.property_helper = Some(self.fresh_capture_name());
+            }
+            let name = self
+                .property_helper
+                .as_deref()
+                .expect("allocated property helper");
+            return super::super::expand_codegen_template(
+                &template.replacen("$tangiProperty", name, 1),
+                arg_strings,
+            );
+        }
+        if template.contains("$tangiContractError") {
+            let template = template.replacen("$tangiContractError", self.host_error(), 1);
+            return super::super::expand_codegen_template(&template, arg_strings);
+        }
         if template.contains(DEEP_EQUAL_FN) {
             self.needs_deep_equal = true;
         }

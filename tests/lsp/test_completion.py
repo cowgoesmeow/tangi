@@ -40,6 +40,12 @@ class TestCompletionPipe:
         labels = completion_labels(lsp.completion(URI, 1, len("const result = nums |> ")))
         assert {"map", "Array"} <= set(labels)
 
+    def test_correctness_methods(self, lsp):
+        for module, methods in [("Contract", {"requires", "ensures", "invariant"}), ("Property", {"integers", "arrays"})]:
+            line = f"const r = {module}."
+            open_doc(lsp, URI, line)
+            assert methods <= set(completion_labels(lsp.completion(URI, 0, len(line))))
+
     def test_array_module_methods(self, lsp):
         line = "const r = nums |> Array."
         open_doc(lsp, URI, f"const nums = [1, 2, 3]\n{line}\n")

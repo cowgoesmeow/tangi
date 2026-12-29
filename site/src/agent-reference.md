@@ -1,6 +1,12 @@
-# Tangi 0.43 — compiler and interop contracts
+# Tangi 0.44 — compiler and interop contracts
 
-Compiler `0.43.0`, extension `cowgoesmoo.tangi@0.43.0`, sources `.tg`. Pin with `mise use github:cowgoesmeow/tangi@0.43.0`. [Runnable propagation and chaining cases](https://tangi.cowgoesmoo.org/language/chains/) · [Examples and command reference](https://tangi.cowgoesmoo.org/llms-full.txt)
+Compiler `0.44.0`, extension `cowgoesmoo.tangi@0.44.0`, sources `.tg`. Pin with `mise use github:cowgoesmeow/tangi@0.44.0`. [Runnable propagation and chaining cases](https://tangi.cowgoesmoo.org/language/chains/) · [Examples and command reference](https://tangi.cowgoesmoo.org/llms-full.txt)
+
+## Executable correctness checks
+
+- `Contract.requires(condition, label)`, `Contract.ensures(condition, label)` and `Contract.invariant(condition, label)` take `boolean, string`, return unit and throw a labelled host Error unless the condition is true. Always enabled, including production. Place explicitly at entry, before returning, or after each transition. Use Result for expected errors.
+- `Property.integers(seed, count, (n) => predicate)` checks signed 16-bit integers. Scalar cases 2–6 cover -1, 0, 1, -32768 and 32767 before resuming the seeded sequence. `Property.arrays(seed, count, (xs) => predicate)` checks arrays of 0–16 such integers, starting empty. Seed: uint32. Count: integer 1–10000. Invalid bounds throw RangeError. Pure synchronous boolean predicates only. A passing run returns unit, not proof.
+- Replay the same seed and count with the same compiler. First failure reports 1-based case, original input, reduced input and reason. Shrinking drops array elements and reduces magnitude towards zero, retaining the same failure message; no global minimum guaranteed. Turn the reduced input into a fixed regression. [Worked example](https://tangi.cowgoesmoo.org/projects/change/#what-if-the-price-goes-negative)
 
 ## Effects and failure
 
@@ -84,4 +90,4 @@ export fn load(read: (AbortSignal) -> Promise<string>): Promise<string> {
 - [Editor](https://tangi.cowgoesmoo.org/projects/editor/#check-and-test-while-editing): restart the matching language server after upgrading. Run `tangi check --watch` and `tangi test --watch` in separate terminals. The test watcher does not check every module. In trusted folders, `tangi.compiler.autoInstall` defaults to `always` (verified managed compiler on supported platforms); use `prompt` or `never` in user settings. Explicit paths and project pins take precedence.
 - Execute: `tangi run FILE [--host bun|node] [-- ARGS...]` compiles the saved runtime graph in a temporary directory, forwards arguments and status, defaults to Bun, and never installs a host. Do not execute untrusted code. `tangi preview FILE` reads unsaved source on stdin, resolves imports relative to FILE, and writes checked TypeScript to stdout without replacing artifacts.
 - Editor: VS Code family (Open VSX or VSIX), Neovim, Zed and Helix. Single-file VS Code Restricted Mode is isolated; full projects require trust. LSP: `textDocument/inlayHint` and operator hover report pipeline input and propagation types. Version pins take precedence over managed patch updates.
-- [Release and checksums](https://github.com/cowgoesmeow/tangi/releases/tag/v0.43.0): if mise has not indexed the tag, use `MISE_USE_VERSIONS_HOST=false mise install github:cowgoesmeow/tangi@0.43.0`. Verify `mise exec -- tangi --version` prints `tangi 0.43.0`.
+- [Release and checksums](https://github.com/cowgoesmeow/tangi/releases/tag/v0.44.0): if mise has not indexed the tag, use `MISE_USE_VERSIONS_HOST=false mise install github:cowgoesmeow/tangi@0.44.0`. Verify `mise exec -- tangi --version` prints `tangi 0.44.0`.

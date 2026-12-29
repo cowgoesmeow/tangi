@@ -1,5 +1,10 @@
 # Changelog
 
+## [Tangi 0.44.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.44.0)
+
+- Check input assumptions, state invariants and result guarantees with `Contract`.
+- Generate reproducible integer and array cases with `Property`. A failure includes its seed, original case and reduced example.
+
 ## [Tangi 0.43.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.43.0)
 
 - Use a nullable saved value directly as the fallback for `Option` and `Result`. The return type includes null; a present false or null stays present.

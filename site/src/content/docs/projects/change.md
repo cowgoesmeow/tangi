@@ -35,7 +35,51 @@ console.log([4999, 5000, 5001].map(delivery).join(", "));
 350, 0, 0
 ```
 
-One row below, one on the boundary and one above catch a change from `>=` to `>`. The expected array is a small **inline snapshot**: a reviewer sees what changed without opening a separate file. For a rule that should always hold, try the [todo validation tests](https://github.com/cowgoesmeow/tangi/blob/v0.42.0/examples/todo-app/src/validation.test.tg). They check a property over a fixed set of inputs: normalizing an already normalized task must leave it unchanged. That’s a repeatable sample, not a proof over all strings.
+One row below, one on the boundary and one above catch a change from `>=` to `>`. The expected array is a small **inline snapshot**: a reviewer sees what changed without opening a separate file. For a rule that should always hold, try the [todo validation tests](https://github.com/cowgoesmeow/tangi/blob/v0.44.0/examples/todo-app/src/validation.test.tg). They check a property over a fixed set of inputs: normalizing an already normalized task must leave it unchanged. That’s a repeatable sample, not a proof over all strings.
+
+## What if the price goes negative?
+
+A discount can exceed a small order. The checkout screen might catch it, but a batch import can call the same calculator directly. Put the assumptions where both paths meet. Keep invalid coupon submissions in the normal `Result` flow; a broken internal calculation is different. You want it to stop before anyone charges the card.
+
+```tangi title="discount.tg"
+export fn discounted(cents: number, credit: number): number {
+    Contract.requires(cents >= 0 && credit >= 0, "negative input")
+    const due = Number.clamp(cents - credit, 0, cents)
+    Contract.invariant(due >= 0, "negative charge")
+    Contract.ensures(due <= cents, "discount increased the price")
+    due
+}
+```
+
+```ts title="discount.ts"
+export function discounted(cents: number, credit: number): number {
+  if (!(cents >= 0 && credit >= 0)) throw new Error("negative input");
+  const due = Math.min(Math.max(cents - credit, 0), cents);
+  if (!(due >= 0)) throw new Error("negative charge");
+  if (!(due <= cents)) throw new Error("discount increased the price");
+  return due;
+}
+```
+
+The caller owes the function valid inputs (`requires`). The function owes the caller a result no larger than the original price (`ensures`). The amount must stay nonnegative after _each_ adjustment (`invariant`). Add that check again after applying store credit or fees. These are explicit runtime checks, even in production. They don’t monitor later assignments or replace input validation.
+
+Now try to break the calculation. Save the function in `src/discount.tg` and put this next to it in `src/discount.test.tg`:
+
+```tg
+import { discounted } from "./discount"
+
+test "a credit cannot turn a small purchase into a payout" {
+    Property.integers(17, 200, (n) => discounted(Math.abs(n), 500) >= 0)
+}
+
+test "ordering the receipts cannot change their total" {
+    Property.arrays(17, 100, (xs) => Array.sum(Array.reverse(xs)) == Array.sum(xs))
+}
+```
+
+Run `tangi test src/discount.test.tg`. Then replace the clamp with `cents - credit` and run it again. The invariant fails. The runner reports the seed, failing case, original value and a smaller example. A zero-cent order and a 500-cent credit are enough to explain the bug. Keep that case as an ordinary regression test before restoring the clamp.
+
+The first integer depends on the seed. The next five cases try −1, 0, 1 and both ends of the signed 16-bit range before drawing more numbers. The same seed replays the same inputs. Keep callbacks synchronous and deterministic: shrinking calls them again and won’t undo a charge or reset a database. Arrays start empty, then vary in size, so code that assumes a first element gets challenged right away. Passing samples aren’t proof; keep the exact 5,000-cent boundary test too.
 
 ## Find the people relying on that rule
 

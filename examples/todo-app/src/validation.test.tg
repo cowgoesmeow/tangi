@@ -1,6 +1,15 @@
 import { validateTodo, parseTodo, parseTodos } from "./todo"
 import { Todo, Display } from "./types"
 
+test "normalizing a reminder twice is the same as applying it once" {
+    Property.integers(73, 100, (minutes) => {
+            const once = Number.clamp(minutes, 0, 1440)
+            Contract.invariant(once >= 0 && once <= 1440, "reminder outside the day")
+
+            Number.clamp(once, 0, 1440) == once
+        })
+}
+
 fn applyReminder(edit: Option<boolean>, saved: boolean | null): boolean | null {
     edit |> Option.unwrapOr(saved)
 }

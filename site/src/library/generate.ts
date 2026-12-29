@@ -80,6 +80,13 @@ function type(expression: string): string {
   throw new Error(`Unknown compiler type: ${s}`);
 }
 const descriptions: Record<string, string> = {
+  requires: "Check an input assumption. False throws with the supplied label.",
+  ensures: "Check a result before returning it. False throws with the supplied label.",
+  invariant: "Check a state rule at this point. Repeat it after each transition.",
+  integers:
+    "Check signed 16-bit integers using a uint32 seed and 1–10,000 cases. Shrink the first failure.",
+  arrays:
+    "Check arrays of up to 16 signed integers, starting empty. Supply a uint32 seed and 1–10,000 cases.",
   sort: "Return a copy sorted numerically in ascending order.",
   sortBy: "Sort a copy by a numeric key returned by the callback.",
   sortWith: "Sort a copy using a comparator: negative before, positive after, zero equal.",

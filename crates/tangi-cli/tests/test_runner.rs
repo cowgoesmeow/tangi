@@ -28,6 +28,35 @@ fn text(output: &Output) -> String {
 }
 
 #[test]
+fn property_and_contract_failures_reach_the_json_report() {
+    let root = fixture(&[(
+        "suite.tg",
+        r#"
+test "range" { Property.integers(17, 100, (n) => n == 0) }
+test "empty" { Property.arrays(5, 8, (xs) => Array.length(xs) > 0) }
+test "stock" { Contract.invariant(false, "negative stock") }
+"#,
+    )]);
+    for host in ["node", "bun"] {
+        let output = command(root.path())
+            .args(["--reporter", "json", "--host", host])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let text = report.to_string();
+        for message in [
+            "seed=17 case=1 original=",
+            "reduced=-1:",
+            "seed=5 case=1 original=[] reduced=[]",
+            "Contract.invariant: negative stock",
+        ] {
+            assert!(text.contains(message), "{text}");
+        }
+    }
+}
+
+#[test]
 fn import_free_helper_locations_survive_node_source_maps_in_generated_runners() {
     let root = fixture(&[
         (
