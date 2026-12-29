@@ -15,12 +15,18 @@ pub(super) struct Options {
     /// Preview the validated conversion without writing files
     #[arg(long)]
     dry_run: bool,
-    /// Report per-file readiness and dependency order without writing
-    #[arg(long)]
-    analyze: bool,
+    #[command(flatten)]
+    analysis: Analysis,
     /// Ask before creating each validated candidate (EOF denies)
     #[arg(long)]
     interactive: bool,
+}
+
+#[derive(clap::Args)]
+struct Analysis {
+    /// Report per-file readiness and dependency order without writing
+    #[arg(long)]
+    analyze: bool,
     /// Emit a machine-readable analysis report (never writes candidates)
     #[arg(long, requires = "analyze", conflicts_with_all = ["dry_run", "interactive"])]
     json: bool,
@@ -30,10 +36,15 @@ impl Options {
     pub(super) fn run(self) -> Result<()> {
         if self.from_035 {
             crate::migrate_035::run(&self.path, self.dry_run)
-        } else if self.json {
+        } else if self.analysis.json {
             report_json(&self.path, &mut std::io::stdout().lock())
         } else {
-            run(&self.path, self.dry_run, self.analyze, self.interactive)
+            run(
+                &self.path,
+                self.dry_run,
+                self.analysis.analyze,
+                self.interactive,
+            )
         }
     }
 }
