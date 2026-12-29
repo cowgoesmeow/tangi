@@ -122,7 +122,7 @@
       "patterns": [
         {
           "comment": "Member name: form.for, node.class",
-          "match": "(\\.)\\s*(for|const|class|throw|null|undefined|any|as|enum|void|function|if|else|return|let|fn|export|internal|import|from|match|struct|impl|trait|assert|when|typeof|async|self|type|opaque|trusted|collect|parse|mock|todo|unreachable)\\b",
+          "match": "(\\.)\\s*(for|const|class|throw|null|undefined|any|as|enum|void|function|if|else|return|let|fn|export|internal|import|from|match|struct|impl|trait|assert|when|typeof|async|self|type|opaque|trusted|collect|parse|mock|todo|unreachable|requires|ensures|invariant|implies|property)\\b",
           "captures": {
             "1": { "name": "punctuation.accessor.tangi" },
             "2": { "name": "variable.other.property.tangi" }
@@ -130,7 +130,7 @@
         },
         {
           "comment": "Record field name or named-argument label: for: string",
-          "match": "\\b(for|const|class|throw|null|undefined|any|as|enum|void|function|if|else|return|let|fn|export|internal|import|from|match|struct|impl|trait|assert|when|typeof|async|self|type|opaque|trusted|collect|parse|mock|todo|unreachable)\\b(?=\\s*:)",
+          "match": "\\b(for|const|class|throw|null|undefined|any|as|enum|void|function|if|else|return|let|fn|export|internal|import|from|match|struct|impl|trait|assert|when|typeof|async|self|type|opaque|trusted|collect|parse|mock|todo|unreachable|requires|ensures|invariant|implies|property)\\b(?=\\s*:)",
           "captures": {
             "1": { "name": "variable.other.property.tangi" }
           }
@@ -146,6 +146,18 @@
         {
           "name": "keyword.control.tangi",
           "match": "\\b(if|else|match|return|collect|for|impl|trait|test|assert|when|todo|unreachable|parse|mock)\\b"
+        },
+        {
+          "name": "keyword.control.property.tangi",
+          "match": "\\bproperty\\b(?=\\s*\")"
+        },
+        {
+          "name": "keyword.control.contract.tangi",
+          "match": "(?<![.\\w])(?:requires|ensures|invariant)\\b(?!\\s*[:=]|\\()(?=\\s+\\S)"
+        },
+        {
+          "name": "keyword.operator.logical.tangi",
+          "match": "(?<![.\\w])implies\\b(?!\\s*[:=]|\\()"
         },
         {
           "name": "keyword.control.use.tangi",

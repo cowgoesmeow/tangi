@@ -14,9 +14,9 @@ use tower_lsp::lsp_types::{CompletionItemKind, SymbolKind};
 use tangi_core::checker::{Type, simple_resolve_type_expr};
 use tangi_core::formatter;
 use tangi_core::parser::ast::{
-    Arg, ConstBinding, ExprKind, FunctionDecl, ItemKind, JsxChild, JsxElementKind, JsxProp,
-    LiteralPattern, PatternKind, RecordEntry, TypeDef, TypeExpr, TypeExprKind, TypedArg, TypedExpr,
-    TypedItem, TypedJsxElement, TypedParam, TypedProgram, UnaryOp, VariantField,
+    Arg, ConstBinding, ContractKind, ExprKind, FunctionDecl, ItemKind, JsxChild, JsxElementKind,
+    JsxProp, LiteralPattern, PatternKind, RecordEntry, TypeDef, TypeExpr, TypeExprKind, TypedArg,
+    TypedExpr, TypedItem, TypedJsxElement, TypedParam, TypedProgram, UnaryOp, VariantField,
 };
 
 pub(super) fn symbol_kind_to_completion(kind: SymbolKind) -> CompletionItemKind {
@@ -100,6 +100,14 @@ impl SymbolIndex {
                     completion_starts
                         .insert((item.span.start, item.span.end), declaration.value.span.end);
                 }
+                if let ItemKind::TestBlock(block) = &item.kind {
+                    completion_scopes.push((block.span.start, block.span.end));
+                    for statement in &block.body {
+                        if let tangi_core::parser::ast::TestStatement::Let(decl, span) = statement {
+                            completion_starts.insert((span.start, span.end), decl.value.span.end);
+                        }
+                    }
+                }
                 let functions = match &item.kind {
                     ItemKind::Function(function) => std::slice::from_ref(function),
                     ItemKind::ForBlock(block) => block.functions.as_slice(),
@@ -108,6 +116,12 @@ impl SymbolIndex {
                 for function in functions {
                     if let Some(param) = function.params.first() {
                         completion_scopes.push((param.span.start, function.body.span.end));
+                    }
+                    for contract in &function.contracts {
+                        if contract.kind == ContractKind::Ensures {
+                            completion_scopes
+                                .push((contract.condition.span.start, contract.condition.span.end));
+                        }
                     }
                 }
             }
@@ -307,6 +321,128 @@ impl SymbolIndex {
     }
 }
 
+fn push_contract_result(
+    function: &FunctionDecl<Arc<Type>>,
+    contract: &tangi_core::parser::ast::Contract<Arc<Type>>,
+    symbols: &mut Vec<Symbol>,
+) {
+    if contract.kind != ContractKind::Ensures {
+        return;
+    }
+    let ty = function
+        .return_type
+        .as_ref()
+        .map(type_expr_to_string)
+        .unwrap_or_else(|| function.body.ty.to_string());
+    symbols.push(Symbol {
+        name: "result".to_owned(),
+        kind: SymbolKind::VARIABLE,
+        start: contract.condition.span.start,
+        end: contract.condition.span.start,
+        import_source: None,
+        detail: format!("result: {ty}"),
+        first_param_type: None,
+        owner_type: None,
+        has_receiver: false,
+        variant_shape: None,
+        infer_return: false,
+    });
+}
+
+fn collect_const(
+    decl: &tangi_core::parser::ast::ConstDecl<Arc<Type>>,
+    span: tangi_core::lexer::span::Span,
+    symbols: &mut Vec<Symbol>,
+) {
+    let keyword = if decl.mutable { "let" } else { "const" };
+    let name = match &decl.binding {
+        ConstBinding::Name(n) => n.clone(),
+        ConstBinding::Object(fields) => format!(
+            "{{ {} }}",
+            fields
+                .iter()
+                .map(|f| match &f.alias {
+                    Some(a) => format!("{}: {}", f.field, a),
+                    None => f.field.clone(),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        ConstBinding::Tuple(names) => format!("({})", names.join(", ")),
+    };
+    let vis = if decl.internal {
+        "internal "
+    } else if decl.exported {
+        "export "
+    } else {
+        ""
+    };
+    let type_ann = decl
+        .type_ann
+        .as_ref()
+        .map(|t| format!(": {}", type_expr_to_string(t)))
+        .unwrap_or_default();
+    symbols.push(Symbol {
+        name: name.clone(),
+        kind: if decl.mutable {
+            SymbolKind::VARIABLE
+        } else {
+            SymbolKind::CONSTANT
+        },
+        start: span.start,
+        end: span.end,
+        import_source: None,
+        detail: format!("{vis}{keyword} {name}{type_ann}"),
+        first_param_type: None,
+        owner_type: None,
+        has_receiver: false,
+        variant_shape: None,
+        infer_return: false,
+    });
+
+    // Also index destructured names.
+    match &decl.binding {
+        ConstBinding::Tuple(names) => {
+            for n in names {
+                symbols.push(Symbol {
+                    name: n.clone(),
+                    kind: SymbolKind::VARIABLE,
+                    start: span.start,
+                    end: span.end,
+                    import_source: None,
+                    detail: format!("{keyword} {{ {n} }}"),
+                    first_param_type: None,
+                    owner_type: None,
+                    has_receiver: false,
+                    variant_shape: None,
+                    infer_return: false,
+                });
+            }
+        }
+        ConstBinding::Object(fields) => {
+            for f in fields {
+                let n = f.bound_name();
+                symbols.push(Symbol {
+                    name: n.to_string(),
+                    kind: SymbolKind::VARIABLE,
+                    start: span.start,
+                    end: span.end,
+                    import_source: None,
+                    detail: format!("{keyword} {{ {n} }}"),
+                    first_param_type: None,
+                    owner_type: None,
+                    has_receiver: false,
+                    variant_shape: None,
+                    infer_return: false,
+                });
+            }
+        }
+        ConstBinding::Name(_) => {}
+    }
+
+    collect_expr(&decl.value, symbols);
+}
+
 #[allow(clippy::too_many_lines)]
 #[allow(clippy::cognitive_complexity)]
 fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
@@ -353,95 +489,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                 }
             }
             ItemKind::Const(decl) => {
-                let keyword = if decl.mutable { "let" } else { "const" };
-                let name = match &decl.binding {
-                    ConstBinding::Name(n) => n.clone(),
-                    ConstBinding::Object(fields) => format!(
-                        "{{ {} }}",
-                        fields
-                            .iter()
-                            .map(|f| {
-                                match &f.alias {
-                                    Some(a) => format!("{}: {}", f.field, a),
-                                    None => f.field.clone(),
-                                }
-                            })
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ),
-                    ConstBinding::Tuple(names) => format!("({})", names.join(", ")),
-                };
-                let vis = if decl.internal {
-                    "internal "
-                } else if decl.exported {
-                    "export "
-                } else {
-                    ""
-                };
-                let type_ann = decl
-                    .type_ann
-                    .as_ref()
-                    .map(|t| format!(": {}", type_expr_to_string(t)))
-                    .unwrap_or_default();
-                symbols.push(Symbol {
-                    name: name.clone(),
-                    kind: if decl.mutable {
-                        SymbolKind::VARIABLE
-                    } else {
-                        SymbolKind::CONSTANT
-                    },
-                    start: item.span.start,
-                    end: item.span.end,
-                    import_source: None,
-                    detail: format!("{vis}{keyword} {name}{type_ann}"),
-                    first_param_type: None,
-                    owner_type: None,
-                    has_receiver: false,
-                    variant_shape: None,
-                    infer_return: false,
-                });
-
-                // Also index destructured names
-                match &decl.binding {
-                    ConstBinding::Tuple(names) => {
-                        for n in names {
-                            symbols.push(Symbol {
-                                name: n.clone(),
-                                kind: SymbolKind::VARIABLE,
-                                start: item.span.start,
-                                end: item.span.end,
-                                import_source: None,
-                                detail: format!("{keyword} {{ {n} }}"),
-                                first_param_type: None,
-                                owner_type: None,
-                                has_receiver: false,
-                                variant_shape: None,
-                                infer_return: false,
-                            });
-                        }
-                    }
-                    ConstBinding::Object(fields) => {
-                        for f in fields {
-                            let n = f.bound_name();
-                            symbols.push(Symbol {
-                                name: n.to_string(),
-                                kind: SymbolKind::VARIABLE,
-                                start: item.span.start,
-                                end: item.span.end,
-                                import_source: None,
-                                detail: format!("{keyword} {{ {n} }}"),
-                                first_param_type: None,
-                                owner_type: None,
-                                has_receiver: false,
-                                variant_shape: None,
-                                infer_return: false,
-                            });
-                        }
-                    }
-                    ConstBinding::Name(_) => {}
-                }
-
-                collect_expr(&decl.value, symbols);
+                collect_const(decl, item.span, symbols);
             }
             ItemKind::Function(decl) => {
                 let vis = if decl.internal {
@@ -496,6 +544,10 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
 
                 for param in &decl.params {
                     push_param_symbol(param, symbols);
+                }
+                for contract in &decl.contracts {
+                    push_contract_result(decl, contract, symbols);
+                    collect_expr(&contract.condition, symbols);
                 }
 
                 // Recurse into function body
@@ -736,6 +788,10 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                         }
                     }
 
+                    for contract in &func.contracts {
+                        push_contract_result(func, contract, symbols);
+                        collect_expr(&contract.condition, symbols);
+                    }
                     collect_expr(&func.body, symbols);
                 }
             }
@@ -805,10 +861,25 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                     }
                 }
             }
-            ItemKind::ReExport(_) | ItemKind::DefaultExport(_) | ItemKind::TestBlock(_) => {
-                // Re-exports, default re-exports, and test blocks don't
-                // contribute symbols on their own — the target binding is
-                // already indexed where it was originally declared.
+            ItemKind::TestBlock(block) => {
+                for param in &block.params {
+                    push_param_symbol(param, symbols);
+                }
+                for statement in &block.body {
+                    match statement {
+                        tangi_core::parser::ast::TestStatement::Assert(expr, _)
+                        | tangi_core::parser::ast::TestStatement::Expr(expr) => {
+                            collect_expr(expr, symbols)
+                        }
+                        tangi_core::parser::ast::TestStatement::Let(decl, span) => {
+                            collect_const(decl, *span, symbols);
+                        }
+                    }
+                }
+            }
+            ItemKind::ReExport(_) | ItemKind::DefaultExport(_) => {
+                // Re-exports contribute no local symbols; the target binding is
+                // indexed in its defining module.
             }
             ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => {
                 collect_expr(expr, symbols);

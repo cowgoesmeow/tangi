@@ -24,6 +24,9 @@
 "when" @keyword
 "collect" @keyword
 "use" @keyword
+(property_block "property" @keyword)
+(contract_clause kind: _ @keyword)
+(implies_expression "implies" @operator)
 
 ; ── Self ────────────────────────────────────────────────
 (self) @variable.builtin

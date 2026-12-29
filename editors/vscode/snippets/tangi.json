@@ -1,8 +1,28 @@
 {
   "Check a property": {
     "prefix": "property",
-    "body": ["test \"${1:property}\" {", "\tProperty.integers(${2:17}, ${3:100}, (n) => ${4:Number.clamp(n, 0, 100) >= 0})", "}"],
-    "description": "Run a seeded property with a reproducible failure witness"
+    "body": ["property \"${1:name}\" (${2:value}: ${3:number},) {", "\tassert ${0:value == value}", "}"],
+    "description": "Typed property checked with generated parameter values"
+  },
+  "Function Contract": {
+    "prefix": "fncontract",
+    "body": ["fn ${1:name}(${2:value}: ${3:number}): ${4:number}", "  requires ${5:value >= 0}", "  ensures ${6:result >= 0}", "{", "\t${0:value}", "}"],
+    "description": "Function with runtime precondition and postcondition checks"
+  },
+  "Requires Contract": {
+    "prefix": "requires",
+    "body": ["requires ${0:condition}"],
+    "description": "Function entry condition"
+  },
+  "Ensures Contract": {
+    "prefix": "ensures",
+    "body": ["ensures ${0:result == value}"],
+    "description": "Function normal-exit condition with result"
+  },
+  "Invariant Contract": {
+    "prefix": "invariant",
+    "body": ["invariant ${0:condition}"],
+    "description": "Parameter condition checked at entry and normal exit"
   },
   "Record Parameter Function": {
     "prefix": "fnrecord",

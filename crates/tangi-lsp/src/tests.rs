@@ -29,6 +29,36 @@ fn build_index(source: &str) -> SymbolIndex {
 }
 
 #[test]
+fn contract_completion_scopes_result_to_each_postcondition() {
+    let source = "fn identity(value: number): number\nrequires value >= 0\nensures result == value\ninvariant value >= 0\nensures result >= value\n{ value }\nconst outside = 0";
+    let index = build_index(source);
+    for offset in [source.find("result ==").unwrap() + 3, source.find("result >=").unwrap() + 3] {
+        let visible = index.completions_at(offset);
+        assert!(visible.iter().any(|symbol| symbol.name == "value"));
+        assert!(visible.iter().any(|symbol| symbol.name == "result" && symbol.detail == "result: number"));
+    }
+    for offset in [
+        source.find("value >=").unwrap() + 3,
+        source.rfind("value >=").unwrap() + 3,
+        source.find("{ value").unwrap() + 5,
+        source.find("outside").unwrap(),
+    ] {
+        assert!(!index.completions_at(offset).iter().any(|symbol| symbol.name == "result"));
+    }
+}
+
+#[test]
+fn property_completion_keeps_parameters_and_locals_inside_the_property() {
+    let source = "property \"identity\" (sample: number,) {\nconst once = sample\nassert once == sample\n}\nconst outside = 0";
+    let index = build_index(source);
+    let visible = index.completions_at(source.find("once ==").unwrap() + 3);
+    assert!(visible.iter().any(|symbol| symbol.name == "sample" && symbol.detail.contains("number")));
+    assert!(visible.iter().any(|symbol| symbol.name == "once"));
+    let outside = index.completions_at(source.find("outside").unwrap());
+    assert!(!outside.iter().any(|symbol| symbol.name == "sample" || symbol.name == "once"));
+}
+
+#[test]
 fn pattern_admissibility_editor_diagnostics_preserve_nested_ranges() {
     for (ty, pattern, offending, message) in [
         ("number", "Ready(n)", "Ready(n)", "does not belong to type"),

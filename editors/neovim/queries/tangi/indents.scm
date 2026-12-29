@@ -1,5 +1,6 @@
 [
   (block)
+  (property_block)
   (object_literal)
   (record_type)
   (enum_declaration)
