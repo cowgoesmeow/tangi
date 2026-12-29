@@ -21,7 +21,7 @@ The CLI bundles the plugin, native parser and queries for Linux x64/ARM64 and Wi
 | Jump from a TypeScript import to Tangi                           | `:TangiDefinition`                                              |
 | Find TypeScript callers or view generated code at a Tangi export | `:TangiReferences`, `:TangiGenerated`                           |
 
-Test Nearest requires a unique test name in the file. With a pre-0.31 compiler, editor tasks show plain output instead of source locations.
+Test Nearest requires a unique test name in the file.
 
 Use `:copen` to inspect diagnostics from a check. Press Enter on a quickfix entry to jump to the reported source location.
 
@@ -29,11 +29,11 @@ For cross-language navigation, use a trusted project with Node and a local `type
 
 In `init.lua`, set `vim.g.tangi_format_on_save = true` to opt in to formatting. Set `vim.g.tangi_lsp = false` if you manage the server yourself, `vim.g.tangi_navigation = false` to disable navigation or `vim.g.tangi_executable` to an absolute CLI path.
 
-After switching compiler versions, rerun `tangi install-neovim` and restart the editor. When moving from Floe, uninstall its bundled plugin with the old compiler before switching and disable other Floe clients. If the CLI reports local edits, move the package aside before retrying.
+After switching compiler versions, rerun `tangi install-neovim` and restart the editor.
 
 ## Install from Open VSX
 
-Install [Tangi on Open VSX](https://open-vsx.org/extension/cowgoesmoo/tangi) (`cowgoesmoo.tangi`) or [install the VSIX](#install-the-vsix). Disable the Floe extension when moving a project so only one language server is running.
+Install [Tangi on Open VSX](https://open-vsx.org/extension/cowgoesmoo/tangi) (`cowgoesmoo.tangi`) or [install the VSIX](#install-the-vsix).
 
 Open a `.tg` file in a trusted folder and choose **Install compiler** if prompted. The extension verifies both the archive and executable, and stores the compiler privately without modifying `PATH`. Managed downloads require system `tar` and support Linux x64 and ARM64 (glibc) and Windows x64. Highlighting and snippets also work in Restricted Mode.
 
@@ -53,7 +53,7 @@ Download `tangi-vscode-0.39.0.vsix` and `SHA256SUMS` from [Tangi 0.39.0](https:/
 code --install-extension ./tangi-vscode-0.39.0.vsix --force
 ```
 
-The Tangi VSIX (`cowgoesmoo.tangi` version `0.39.0`) targets compiler `0.39.0`. Disable old Floe extensions, including `cowgoesmeow.floe` and `cowgoesmoo.floe`. They do not provide Tangi support.
+The Tangi VSIX (`cowgoesmoo.tangi` version `0.39.0`) targets compiler `0.39.0`.
 
 Install the matching CLI with the [project pin](/start/). Make it available on the editor's `PATH`, or set `tangi.serverPath` to the absolute path of that executable. Run **Developer: Reload Window** or **Tangi: Restart Language Server** after upgrades. To roll back to a release with a VSIX, install that verified VSIX with `--force`, restore its matching CLI and project artifact, and restart again.
 
@@ -63,9 +63,9 @@ Run `tangi --version` in the environment your editor inherits. If the editor can
 
 Associate `*.tg` with the `tangi` language ID and use standard input and output for the server. Open the [temperature example](/start/) and hover over `aboveZero` to inspect its signature. Go to definition follows a reference to its binding. Signature help shows the active argument for Tangi, standard library and imported TypeScript functions. Completions respect lexical scope and existing aliases. You can import an export without opening its file first, and Find References includes closed project files.
 
-After a dependency changes on disk, hover and completion can briefly wait for the refreshed analysis instead of showing the old types. If you edit the open file immediately after the dependency changes, the language server can check both changes together. Version 0.17 can reuse loaded TypeScript libraries when a dependency is edited; package discovery and configuration changes still invalidate the session.
+After a dependency changes on disk, hover and completion can briefly wait for the refreshed analysis instead of showing the old types. If you edit the open file immediately after the dependency changes, the language server can check both changes together.
 
-After upgrading the compiler, restart the language server so the editor uses the new version. In 0.17, conflicting `if` branch diagnostics highlight the result expression. Quick fixes can unquote `"true"` or `"false"` used directly as conditions, but do not convert arbitrary strings or numbers. Preview the same corrections with [the CLI](/reference/cli/#condition-diagnostics).
+After upgrading the compiler, restart the language server so the editor uses the new version. Conflicting `if` branch diagnostics highlight the result expression. Quick fixes can unquote `"true"` or `"false"` used directly as conditions, but do not convert arbitrary strings or numbers. Preview the same corrections with [the CLI](/reference/cli/#condition-diagnostics).
 
 Match-arm snippets follow the subject’s type, including variants imported from another module. Renaming a local binding expands constructor and pattern shorthand when necessary to preserve the original field name.
 

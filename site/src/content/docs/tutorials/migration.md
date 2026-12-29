@@ -169,4 +169,4 @@ In the Tangi repository with its development dependencies installed and candidat
 
 Before switching, retain the previous deployable artifact, package mappings, runtime version and dependency lockfile together. For a source-level rollback, restore the caller's `./pricing` import, run its tests and rebuild with the original pinned compiler. Leave the parallel test in place while investigating the difference.
 
-For an already-deployed regression, redeploy that previous complete artifact first. Rebuilding old source with a newer compiler is not the same rollback. Do not delete the TypeScript implementation until the new boundary has passed your release checks and rollback window. See [version recovery](/start/#upgrade) and the [backend deployment tutorial](/tutorials/backend/#debug-and-deploy).
+For an already-deployed regression, redeploy that previous complete artifact first. Rebuilding old source with a newer compiler is not the same rollback. Do not delete the TypeScript implementation until the new boundary has passed your release checks and rollback window. See the [backend deployment tutorial](/tutorials/backend/#debug-and-deploy).
