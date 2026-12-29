@@ -25,14 +25,14 @@ The [0.13 client](../tests/compatibility/0.13/consumer.mts) consumes the frozen 
 
 ## 0.38 candidate — staged artifacts
 
-Compiler source `1f97432643ae`, editor pins `51f6d8289b09`. The release matrix checked the archive allowlist, extracted compiler identities and bundled VSIX installer pins. The extracted x64 compiler passed the cache acceptance and tamper-rejection exercise.
+Compiler source `641a5b0d79b5`, editor pins `037f6e88ce3e`. The release matrix checked the archive allowlist, extracted compiler identities and bundled VSIX installer pins. The extracted x64 compiler passed the cache acceptance and tamper-rejection exercise.
 
 | Asset | SHA-256 |
 |---|---|
-| floe-linux-arm64.tar.gz | `322ca1e1a50c226b4c12dfdc5037fc91fd7f96e0a62e74bc1014e6c5e5aef411` |
-| floe-linux-x64.tar.gz | `0b8e0c73059f0a0ddf9e47935d29086709ff34aba0d90c60405fe71d36499b45` |
-| floe-vscode-0.38.0-privfloe.1.vsix | `1f88daacac0135fc2e22da338bd5350f148d20a1848bd535eb3db66f5242d2c0` |
-| floe-windows-x64.zip | `38c4b4bca6c4777a442da3b4d451742be6c0be44973f1b68a2b0c4aca59e9c54` |
+| floe-linux-arm64.tar.gz | `422a5eb59b383051198fe6386af6f28cb00da48d939cf8afd29b0e044853753f` |
+| floe-linux-x64.tar.gz | `d3658340aab92859cbb2e3e936a305a3e04453060792b23b3c4fabedc39d0fc0` |
+| floe-vscode-0.38.0-privfloe.1.vsix | `536fb3f94fc5fbef1f834277fb72f9497ca272f3ebf6692146c3f2a1f087aff0` |
+| floe-windows-x64.zip | `b43a176d52bd705009e901b3dab479b49a1ab44bc1a87132dae367cf6f1b0bc3` |
 
 - Staged Linux x64 and native ARM64: 0.37 install → 0.38 upgrade → 0.37 rollback, preserving the last good output across errors and repair. Kiri additionally exercised ARM64 and Windows x64 under emulation. The frozen 0.36 declarations, API snapshot and Node/Bun consumers passed all three stages on all three targets. Native Windows remains [#439](https://github.com/cowgoesmeow/privfloe/issues/439).
 - VS Code: packaged 0.38.1 clean profile and 0.37.1 → 0.38.1 → 0.37.1, with diagnostics, completion, formatting and restart. Isolated Neovim startup, parser, task commands, reinstall, upgrade and rollback passed.

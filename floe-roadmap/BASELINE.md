@@ -36,42 +36,42 @@ Six alternating pairs cover the first and repeat builds of 1,000 files, a shared
 
 ## 0.38 qualification
 
-Staged Linux x64 (`3bc330f90bd87c5e088b96d45c16e422eafd8c8989d4c185eb1fb2115dd9a7fe`) against published 0.37.0-privfloe.1, CPUs 0,1, Bun 1.4.5, Node 26.15.1. Fast rows use 6 alternating pairs, median / p95. See the [candidate decisions](TASKS.md#evidence-and-decisions) for cache eligibility and allocation experiments.
+Staged Linux x64 (`8acf15d543afc8a026e332cceae11f536c14cd780b852aeba12c9272d7ed9b06`) against published 0.37.0-privfloe.1, CPUs 0,1, Bun 1.4.5, Node 26.15.1. Fast rows use 6 alternating pairs, median / p95. See the [candidate decisions](TASKS.md#evidence-and-decisions) for cache eligibility and allocation experiments.
 
 | Fast workload | 0.37 | 0.38 | Decision |
 |---|---:|---:|---|
-| cold build ms | 16.6441 / 18.1157 | 16.8637 / 18.466 | Pass |
-| check 25 ms | 17.5051 / 18.839 | 17.6916 / 19.5413 | Pass |
-| runtime 250k ms | 0.7315 / 0.9749 | 0.5197 / 0.8665 | Pass |
-| warm edit ms | 0.1326 / 0.2865 | 0.1484 / 0.2665 | Pass |
-| foreign edit ms | 0.414 / 0.637 | 0.3521 / 0.4417 | Pass |
-| hover ms | 0.0434 / 0.1871 | 0.0445 / 0.0975 | Pass |
-| peak rss kib | 49746 / 50020 | 49834 / 50504 | Pass |
-| test 50 ms | 164.134 / 190.6617 | 166.8817 / 188.4912 | Pass |
-| test 50 peak rss kib | 30648 / 30976 | 30700 / 30972 | Pass |
+| cold build ms | 17.3185 / 19.0756 | 16.5203 / 18.089 | Pass |
+| check 25 ms | 17.4523 / 19.4783 | 17.1763 / 18.9269 | Pass |
+| runtime 250k ms | 0.6938 / 0.942 | 0.6131 / 0.8822 | Pass |
+| warm edit ms | 0.1314 / 0.3404 | 0.1428 / 0.2599 | Pass |
+| foreign edit ms | 0.3702 / 0.5777 | 0.3601 / 0.5423 | Pass |
+| hover ms | 0.042 / 0.2433 | 0.0445 / 0.1849 | Pass |
+| peak rss kib | 49672 / 50088 | 50154 / 50712 | Pass |
+| test 50 ms | 158.1261 / 184.3681 | 158.2022 / 183.5858 | Pass |
+| test 50 peak rss kib | 30712 / 30992 | 30710 / 31064 | Pass |
 
 Six self-pairs of 0.37 established the scale limits before comparison. 6 candidate pairs; columns are medians (ranges). The ratio is the median of individual paired ratios, not the quotient of the medians.
 
 | Scale workload | 0.37 | 0.38 | Ratio | Limit | Decision |
 |---|---:|---:|---:|---:|---|
-| directory first ms | 329.6799 (317.1222–338.3625) | 336.1454 (326.512–344.1441) | 1.0168 | 1.0613 | Pass |
-| directory repeat ms | 23.3258 (22.0493–23.7796) | 22.798 (21.0026–23.5341) | 0.9781 | 1.1827 | Pass |
-| incremental watch ms | 161.7414 (159.0437–164.9949) | 163.4312 (160.0264–169.3474) | 1.0198 | 1.1691 | Pass |
-| open documents peak kib | 537576 (521004–567408) | 547110 (542612–552120) | 1.0157 | 1.017 | Pass |
-| open documents edit ms | 31.4902 (28.4051–34.8189) | 33.0118 (31.3643–35.2533) | 1.0491 | 1.1143 | Pass |
-| dependency churn peak kib | 153714 (150280–156876) | 153874 (150632–160136) | 1.0105 | 1.2 | Pass |
-| dependency churn ms | 80.4999 (78.272–85.957) | 81.5449 (78.417–91.4134) | 1.0129 | 1.0294 | Pass |
-| generated matching ms | 0.091 (0.0887–0.1105) | 0.0922 (0.0892–0.1104) | 1.0117 | 1.2 | Pass |
-| generated nested ms | 0.1215 (0.116–0.1233) | 0.1209 (0.1125–0.1267) | 0.999 | 1.1003 | Pass |
-| generated pipes ms | 0.1051 (0.1037–0.1078) | 0.1046 (0.1035–0.1109) | 1.0026 | 1.2 | Pass |
-| generated partials ms | 0.1004 (0.0988–0.1062) | 0.1012 (0.0986–0.1052) | 1.0157 | 1.0687 | Pass |
-| generated collections ms | 1.8492 (1.8102–1.8943) | 1.8865 (1.808–2.0558) | 1.0152 | 1.0475 | Pass |
-| generated records ms | 0.2425 (0.2376–0.2532) | 0.246 (0.2372–0.2755) | 1.0118 | 1.0672 | Pass |
-| generated propagation ms | 2.1804 (2.0834–2.2494) | 2.173 (2.1118–2.2952) | 1.0007 | 1.1716 | Pass |
-| generated strings ms | 0.754 (0.7387–0.8006) | 0.7806 (0.7418–0.8117) | 1.0153 | 1.2 | Pass |
+| directory first ms | 340.1459 (329.3989–385.723) | 339.0396 (334.437–346.7116) | 0.9901 | 1.052 | Pass |
+| directory repeat ms | 22.6933 (20.4976–23.1973) | 22.8186 (20.6849–24.9318) | 1.04 | 1.1263 | Pass |
+| incremental watch ms | 159.8691 (158.5781–164.7618) | 162.3735 (157.3925–163.048) | 1.0123 | 1.0524 | Pass |
+| open documents peak kib | 540098 (520700–556400) | 550858 (542936–561596) | 1.0221 | 1.0229 | Pass |
+| open documents edit ms | 32.6922 (31.7656–33.7767) | 33.6332 (32.1456–37.3848) | 1.043 | 1.1083 | Pass |
+| dependency churn peak kib | 153086 (150144–160548) | 150962 (150804–155484) | 0.9933 | 1.2 | Pass |
+| dependency churn ms | 80.0517 (78.0573–85.6939) | 80.0892 (78.8232–82.8715) | 1.0005 | 1.0841 | Pass |
+| generated matching ms | 0.0898 (0.0878–0.105) | 0.1025 (0.0901–0.1176) | 1.1376 | 1.2 | Pass |
+| generated nested ms | 0.1228 (0.1084–0.1273) | 0.1166 (0.1113–0.1279) | 0.9612 | 1.1016 | Pass |
+| generated pipes ms | 0.1091 (0.1047–0.1131) | 0.1091 (0.104–0.1122) | 1.0008 | 1.1703 | Pass |
+| generated partials ms | 0.1017 (0.0984–0.1095) | 0.1026 (0.0987–0.1063) | 1.0129 | 1.0908 | Pass |
+| generated collections ms | 1.8795 (1.8338–1.9026) | 1.9157 (1.8339–2.1134) | 1.0277 | 1.0896 | Pass |
+| generated records ms | 0.2461 (0.238–0.2485) | 0.2444 (0.2353–0.2478) | 0.9969 | 1.2 | Pass |
+| generated propagation ms | 2.152 (2.0929–2.3905) | 2.1613 (2.0777–2.3741) | 0.9968 | 1.0804 | Pass |
+| generated strings ms | 0.7843 (0.7518–1.0692) | 0.7884 (0.7485–0.8137) | 0.9999 | 1.0811 | Pass |
 | generated bundle bytes | 723 (723–723) | 723 (723–723) | 1 | 1 | Pass |
 
-All 25 budgets passed on the first six alternating pairs. The closest was peak memory at 64 open documents (1.0157× against 1.0170×). The generated bundle remained 723 bytes. Warm-edit median rose from 0.133 ms to 0.148 ms while its p95 fell from 0.287 ms to 0.267 ms. These measurements do not support a general speedup claim.
+All 25 budgets passed in six pairs against 0.37. Generated propagation was close to parity (0.997× elapsed time). Generated matching took 13.8% longer, the largest paired increase, within its calibrated limit.
 
 ## 0.37 qualification
 
