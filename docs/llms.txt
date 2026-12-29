@@ -1463,7 +1463,7 @@ excluding variants from the false branch.
 
 `tangi build`, `check` and `test` accept `--timings` or `--timings=json` for one run. Read the JSON line from stderr (`command`, `success`, `total_ms`, `phases_ms`); inclusive phase times can overlap.
 
-Build from source with `cargo install --locked --path crates/tangi-cli`. Pin `mise use github:cowgoesmeow/tangi@0.39.0` and verify `mise exec -- tangi --version`. Targets: Linux x64/ARM64 glibc and Windows x64.
+Build from source with `cargo install --locked --path crates/tangi-cli`. Pin `mise use github:cowgoesmeow/tangi@0.39.1` and verify `mise exec -- tangi --version`. Targets: Linux x64/ARM64 glibc and Windows x64.
 
 Upgrade bundler plugins and CLI together. Plugins reuse short-lived compiler processes. Restart the dev server and LSP after upgrading. If editor file watching is unavailable, edit the importer to refresh changed declarations or project inputs.
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## [Tangi 0.39.1](https://github.com/cowgoesmeow/tangi/releases/tag/v0.39.1)
+
+- Jump from a TypeScript or TSX import to its original Tangi declaration even when the module includes inline tests. Production maps keep test bodies private. Edits to the shipped code still require a rebuild.
+
 ## [Tangi 0.39.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.39.0)
 
 - Rename the compiler and command to `tangi`, source files to `.tg`, configuration to `tangi.jsonc`, and build output to `.tangi/`. Use `@tangilang/*` integrations and rebuild generated declarations.

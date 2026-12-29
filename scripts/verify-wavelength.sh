@@ -15,8 +15,8 @@ if [[ -n ${3:-} ]]; then
   candidate=$(realpath -e "$3")
   previous_version=$("$previous" --version)
   candidate_version=$("$candidate" --version)
-  if [[ $candidate_version != "tangi 0.39.0" ]]; then
-    echo 'Pass the Tangi 0.39.0 candidate for the upgrade rehearsal' >&2
+  if [[ $candidate_version != "tangi 0.39.1" ]]; then
+    echo 'Pass the Tangi 0.39.1 candidate for the upgrade rehearsal' >&2
     exit 1
   fi
   stages+=(upgrade mixed rollback)

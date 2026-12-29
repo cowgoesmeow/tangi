@@ -376,7 +376,7 @@ checksum = "37909eebbb50d72f9059c3b6d82c0463f2ff062c9e95845c43a6c9c0355411be"
 
 [[package]]
 name = "tangi"
-version = "0.39.0"
+version = "0.39.1"
 dependencies = [
  "anyhow",
  "base64-simd",
@@ -402,7 +402,7 @@ dependencies = [
 
 [[package]]
 name = "tangi-core"
-version = "0.39.0"
+version = "0.39.1"
 dependencies = [
  "ariadne",
  "base64-simd",
@@ -434,7 +434,7 @@ dependencies = [
 
 [[package]]
 name = "tangi-doc-check"
-version = "0.39.0"
+version = "0.39.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -444,7 +444,7 @@ dependencies = [
 
 [[package]]
 name = "tangi-lsp"
-version = "0.39.0"
+version = "0.39.1"
 dependencies = [
  "tangi-core",
  "insta",
@@ -457,14 +457,14 @@ dependencies = [
 
 [[package]]
 name = "tangi-test-helpers"
-version = "0.39.0"
+version = "0.39.1"
 dependencies = [
  "tangi-core",
 ]
 
 [[package]]
 name = "tangi-wasm"
-version = "0.39.0"
+version = "0.39.1"
 dependencies = [
  "tangi-core",
  "serde",
