@@ -38,7 +38,7 @@ fn deferred_application(expr: &Expr, call: Option<&crate::hir::ResolvedCall>) ->
 }
 
 fn has_eager_function_body(function: &FunctionDecl) -> bool {
-    if function.async_fn {
+    if function.async_fn || super::body_has_promise_await(&function.body) {
         return false;
     }
     let mut propagates = false;
@@ -764,25 +764,44 @@ impl Checker {
         }
         let functions: super::HashMap<_, _> = program.items.iter().filter_map(|item| {
             let ItemKind::Function(function) = &item.kind else { return None };
-            Some((item.span, (function, has_eager_function_body(function))))
+            Some((item.span, function))
         }).collect();
         if functions.is_empty() {
             return;
         }
         let hir = self.expr_types.resolution();
         let mut errors = Vec::new();
+        // Source order makes the first caller the strictest one. Once a body
+        // or a particular omitted default is safe, all later callers are safe;
+        // otherwise report the earliest unsafe caller once.
+        let mut visited = super::HashSet::new();
+        let mut pending = Vec::new();
+        let mut reported = super::HashSet::new();
         for item in &program.items {
             let initializer = match &item.kind {
                 ItemKind::Const(decl) => &decl.value,
                 ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => expr,
                 _ => continue,
             };
-            let mut pending = vec![initializer];
-            let mut visited = super::HashSet::new();
-            let mut reported = super::HashSet::new();
+            pending.push(initializer);
+            reported.clear();
             while let Some(expr) = pending.pop() {
                 let call = hir.calls.get(&expr.id);
-                if deferred_application(expr, call) {
+                if let ExprKind::Call { callee, args, .. } = &expr.kind
+                    && deferred_application(expr, call)
+                {
+                    // A partial defers the target body, not the operands that
+                    // the call plan must capture while constructing its closure.
+                    let target = crate::lowering::Invocation::target(hir, expr, callee);
+                    if !crate::lowering::stable_operand(hir, callee) {
+                        pending.push(callee);
+                    }
+                    for arg in args {
+                        let (Arg::Positional(value) | Arg::Named { value, .. }) = arg;
+                        if target.captures_partial_argument(hir, value) {
+                            pending.push(value);
+                        }
+                    }
                     continue;
                 }
                 if let ExprKind::Identifier(name) = &expr.kind
@@ -801,9 +820,9 @@ impl Checker {
                 if let Some(call) = call {
                     let declaration = hir.declaration(call.target.0);
                     if declaration.module == crate::hir::Module::Local
-                        && let Some((function, eager)) = declaration.span.and_then(|s| functions.get(&s))
+                        && let Some(function) = declaration.span.and_then(|s| functions.get(&s))
                     {
-                        if *eager && visited.insert(function.body.id) {
+                        if visited.insert(function.body.id) && has_eager_function_body(function) {
                             pending.push(&function.body);
                         }
                         for (param, slot) in function.params.iter().zip(&call.arguments) {

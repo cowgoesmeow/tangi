@@ -13450,6 +13450,9 @@ fn forward_module_initializers_reject_transitive_eager_reads() {
         ("fn start(): number { later() }", "fn later(): number { seed }"),
         ("fn start() { later() }", "fn later() { seed }"),
         ("fn start(): number { later() }", "fn later(n: number = seed): number { n }"),
+        ("fn start() { later() }", "fn later() { Option.unwrapOr(_, seed) }"),
+        ("fn add(a: number, b: number): number { a + b }
+fn start(): (number) -> number { add(later(), _) }", "fn later(): number { seed }"),
     ] {
         let source = format!("{start}
 export const early = start()
@@ -13501,6 +13504,19 @@ async fn later(): number {
     const _ready = Promise.resolve(1) |> await
     seed
 }",
+        "fn start() { later() }
+export const pending = start()
+const seed = 42
+fn later(): Promise<number> {
+    const _ready = Promise.resolve(1) |> await
+    seed
+}",
+        "fn start() { later(n: 2) }
+fn again() { later() }
+const value = start()
+const seed = 42
+fn later(n: number = seed): number { n }
+export const other = again()",
     ] {
         let errors = check(source);
         assert!(
@@ -13508,4 +13524,15 @@ async fn later(): number {
             "{source}: {errors:?}"
         );
     }
+}
+
+#[test]
+fn forward_repeated_calls_still_check_newly_omitted_defaults() {
+    let diagnostics = check("fn first() { later(n: 2) }
+fn second() { later() }
+const safe = first()
+export const early = second()
+const seed = 42
+fn later(n: number = seed): number { n }");
+    assert!(diagnostics.iter().any(|d| d.message.contains("initializer reads `seed`")), "{diagnostics:?}");
 }
