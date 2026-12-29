@@ -26,6 +26,8 @@ On repeat builds, Floe can skip checking and emitting unchanged, self-contained 
 
 Projects with external configuration or declaration inputs still use the normal compiler path: this includes `extends`, project references, explicit root-file lists, path mappings, nonempty `types`, custom `lib`/type roots, installed ambient types or TypeScript libraries, and Floe environment configuration. Unsupported or malformed options also disable this fast path rather than trusting an incomplete dependency fingerprint.
 
+Use `floe build --timings=json` to distinguish unchanged-build reuse from changed-source compilation. A cache hit can report zero parse, check, code-generation and emit time, but the command still validates inputs and published outputs. Changed-source builds do not promise incremental TypeScript compilation; keeping a command running is not by itself a guarantee of faster TypeScript emission.
+
 Input errors include the selected path and a suggested correction. Explicit source paths are relative to the invocation directory; omitted paths use the project's `floe.source` setting or default source directory. If no sources are found, check that selection before changing compiler settings. Discovery excludes hidden directories, `node_modules` and `target`; select a symlink target directly rather than traversing a linked directory inside the source tree.
 
 If TypeScript rejects generated code during a build or test run, the error points back to the original Floe source when a source-map location is available, and retains the generated TypeScript coordinates in parentheses. Handwritten TypeScript errors keep their own file location. Errors without a usable map keep the generated location rather than guessing a Floe location.

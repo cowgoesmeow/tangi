@@ -2378,3 +2378,44 @@ mod source_map_tests {
         assert!(composed.get_source_content(0).is_none());
     }
 }
+
+#[cfg(test)]
+mod project_reuse_measurement {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    #[ignore = "manual small-input measurement; no timing thresholds"]
+    fn profile_native_emit_project_reuse() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let iterations = 6;
+        let measure = |reuse: bool| {
+            let started = Instant::now();
+            let shared = reuse.then(|| Project::open(root).unwrap());
+            for value in 0..iterations {
+                let fresh;
+                let project = match &shared {
+                    Some(project) => project,
+                    None => {
+                        fresh = Project::open(root).unwrap();
+                        &fresh
+                    }
+                };
+                let sources = BTreeMap::from([(
+                    PathBuf::from("value.ts"),
+                    format!("export const value: number = {value};\n"),
+                )]);
+                let outputs = project.emit_batch(&sources, true, None).unwrap();
+                assert!(outputs[Path::new("value.js")].contains(&format!("= {value};")));
+                assert!(outputs[Path::new("value.d.ts")].contains("value: number"));
+            }
+            started.elapsed()
+        };
+        let fresh = measure(false);
+        let reused = measure(true);
+        eprintln!(
+            "{iterations} changed one-module JS/declaration emits: fresh Project {fresh:?}; shared Project/session {reused:?}; both create a fresh TS snapshot per emit"
+        );
+    }
+}
