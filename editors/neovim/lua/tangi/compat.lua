@@ -1,4 +1,4 @@
-local M = { version = "0.48.0", compatibility = "tangi-0.48" }
+local M = { version = "0.49.0", compatibility = "tangi-0.49" }
 
 -- Exercise the loaded language, not a sidecar beside a possibly shadowed parser.
 M.samples = {

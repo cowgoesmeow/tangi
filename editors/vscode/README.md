@@ -57,7 +57,7 @@ Managed installation is available in release builds. If you built the extension 
 For terminal builds and CI, [install mise and Bun](https://tangi.cowgoesmoo.org/start/) and pin the same release in your project:
 
 ```sh
-mise use github:cowgoesmeow/tangi@0.48.0
+mise use github:cowgoesmeow/tangi@0.49.0
 mise exec -- tangi --version
 ```
 
