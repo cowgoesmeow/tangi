@@ -225,7 +225,6 @@ impl Receipt {
             &project.output,
             &project.prefix,
             project.emit == Emit::Js,
-            project.emit == Emit::Js && crate::emit::inline_sources(),
             helpers,
         )
             .hash(&mut key);
@@ -233,6 +232,7 @@ impl Receipt {
             .root
             .join(".tangi/cache")
             .join(format!("build-{:016x}.stamp", key.finish()));
+        (project.emit == Emit::Js && crate::emit::inline_sources()).hash(&mut key);
         publish::inspect(&path).ok()?;
         let (roots, mut outputs) = root_outputs(project, inputs)?;
         if helpers {
@@ -391,7 +391,6 @@ impl Standalone {
             &project.output,
             &project.prefix,
             project.emit == Emit::Js,
-            project.emit == Emit::Js && crate::emit::inline_sources(),
         ));
         let path = project
             .root
@@ -479,6 +478,8 @@ impl Standalone {
         let _inventory = tangi_core::timings::INVENTORY.start();
         let mut key = DefaultHasher::new();
         slot.hash(&mut key);
+        // Disclosure changes the output in this slot, not the identity of the slot.
+        (project.emit == Emit::Js && crate::emit::inline_sources()).hash(&mut key);
         for module in modules {
             module.path.hash(&mut key);
             // A sibling implementation can compete with directory-index
