@@ -7,6 +7,13 @@ from . import fixtures as F
 
 
 
+def test_nullable_fallback_requires_nullable_output(lsp):
+    source = "export fn update(x: Option<boolean>, old: boolean | null): boolean { x |> Option.unwrapOr(old) }"
+    assert "E001" in open_doc(lsp, URI, source).codes
+    assert not open_doc(lsp, URI, source.replace(": boolean {", ": boolean | null {")).errors
+
+
+
 def test_bool_payload_is_not_a_whole_arm_capture(lsp):
     source = "export fn read(x: Option<boolean>) { match x { Some(enabled) -> enabled, None -> false } }"
     assert "W005" not in open_doc(lsp, URI, source).codes

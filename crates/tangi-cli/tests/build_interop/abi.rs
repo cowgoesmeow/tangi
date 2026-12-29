@@ -2,6 +2,37 @@
 use super::{compile, fixture, run_checked};
 
 #[test]
+fn nullable_defaults_distinguish_omission_from_present_values() {
+    let dir = fixture(&[(
+        "main.tg",
+        r#"
+export fn patch(edits: Record<string, boolean>, old: boolean | null) {
+    Record.get(edits, "email") |> Option.unwrapOr(old)
+}
+export fn read(x: Option<boolean | null>) { Option.unwrapOr(x, true) }
+export fn lazy(x: Option<boolean>, fallback: () -> boolean | null) { x |> Option.unwrapOrElse(fallback) }
+export fn recover(x: Result<number, string>) { x |> Result.unwrapOrElse((_) => null) }
+"#,
+    )]);
+    compile(dir.path(), "main.tg");
+    let output = run_checked(
+        dir.path(),
+        r#"
+import { patch, read, lazy, recover } from './main';
+for (const old of [true, false, null]) {
+  const saved: boolean | null = patch({}, old);
+  if (saved !== old || patch({email:false}, old) !== false || patch({email:true}, old) !== true) throw Error('patch');
+}
+if (read(null) !== null || read(undefined) !== true) throw Error('present null');
+if (lazy(false, () => { throw Error('unexpected fallback') }) !== false || lazy(undefined, () => null) !== null) throw Error('lazy');
+if (recover({ok:false, error:'missing'}) !== null || recover({ok:true, value:0}) !== 0) throw Error('result');
+console.log('preserved');
+"#,
+    );
+    assert_eq!(output.trim(), "preserved");
+}
+
+#[test]
 fn null_only_undefined_optional_and_nested_generic_boundaries() {
     let dir = fixture(&[
         (
