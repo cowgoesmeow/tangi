@@ -225,6 +225,7 @@ impl Receipt {
             &project.output,
             &project.prefix,
             project.emit == Emit::Js,
+            project.emit == Emit::Js && crate::emit::inline_sources(),
             helpers,
         )
             .hash(&mut key);
@@ -390,6 +391,7 @@ impl Standalone {
             &project.output,
             &project.prefix,
             project.emit == Emit::Js,
+            project.emit == Emit::Js && crate::emit::inline_sources(),
         ));
         let path = project
             .root

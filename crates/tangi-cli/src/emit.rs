@@ -645,7 +645,7 @@ pub(super) fn test_artifacts(
                     .get(&path)
                     .is_some_and(|p| p.extension().is_some_and(|e| e == "tg"))
                 {
-                    compose(&js, &code, map, None)?
+                    compose(&js, &code, map, None, true)?
                 } else if let Some(inner) = graph.rewrite_maps.get(&path) {
                     relocate_helper_sources(&compose_maps(&js, inner, &map, true)?)?
                 } else {
@@ -1115,6 +1115,11 @@ fn helper_outputs(helpers: bool) -> Result<Files> {
     Ok(outputs)
 }
 
+// The CLI reads this process setting for deployment only. Cache keys include it.
+pub(super) fn inline_sources() -> bool {
+    std::env::var_os("TANGI_INLINE_SOURCES").is_some_and(|value| value == "1")
+}
+
 fn artifacts_with_selection<'cache>(
     cwd: &Path,
     inputs: Vec<SourceInput<'_>>,
@@ -1149,6 +1154,7 @@ fn artifacts_with_selection<'cache>(
     let SourceGraph {
         sources, originals, ..
     } = graph;
+    let include_sources = mode == Emit::Js && inline_sources();
     let mut outputs = Files::new();
     for (path, code) in &sources {
         if selected
@@ -1187,7 +1193,7 @@ fn artifacts_with_selection<'cache>(
             }
             Emit::Js => {
                 let js = path.with_extension("js");
-                let map = compose(&js, code, take("js.map")?, Some(&location))?;
+                let map = compose(&js, code, take("js.map")?, Some(&location), include_sources)?;
                 outputs.insert(path.with_extension("js.map"), map);
                 outputs.insert(path.with_extension("d.ts"), declaration);
                 outputs.insert(js, take("js")?);
@@ -1718,18 +1724,25 @@ fn compose(
     code: &str,
     outer: String,
     location: Option<&SourceMapLocation<'_>>,
+    include_sources: bool,
 ) -> Result<String> {
     let _maps = tangi_core::timings::MAPS.start();
     let Some(mut inner) = inline_map(code)? else {
         if let Some(location) = location {
             let mut map = SourceMap::from_json_string(&outer)?;
             map.set_sources([location.source_name(location.module, None)?]);
+            if !include_sources {
+                map.set_source_contents(Vec::new());
+            }
             return Ok(map.to_json_string());
         }
         return Ok(outer);
     };
     if let Some(location) = location {
         inner.set_sources(location.sources(&inner)?);
+    }
+    if !include_sources {
+        inner.set_source_contents(Vec::new());
     }
     compose_maps(js, &inner, &outer, false)
 }

@@ -730,6 +730,7 @@ fn peer_inline_maps_preserve_each_original_source_and_its_content() {
         success(
             Command::new(env!("CARGO_BIN_EXE_tangi"))
                 .current_dir(root)
+                .env("TANGI_INLINE_SOURCES", "1")
                 .args(["build", "src", "--emit", "js", "--out-dir", "dist"])
                 .output()
                 .unwrap(),
