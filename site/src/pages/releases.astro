@@ -33,6 +33,19 @@ const current = existsSync(feed) ? authenticate(readFileSync(feed, "utf8")) : un
         <a href="/releases/stable.json">Signed checksums</a>
       </section>
     )}
+    <section id="v0.41.0">
+      <h2>0.41.0 · Check the next step before you take it</h2>
+      <p>
+        Before changing a checkout calculation, ask <code>tangi inspect</code> what the call
+        expects. Review a proposed fix and apply it only to the file you read.
+      </p>
+      <p>
+        Fetch several orders at once without overwhelming the server. Keep their original order, set
+        a deadline and see a warning if a promise slips past without anyone waiting for it.
+      </p>
+      <a href="/projects/inspection/">Review a one-character fix →</a>{" "}
+      <a href="/language/concurrency/">Limit concurrent work →</a>
+    </section>
     <section id="v0.40.0">
       <h2>0.40.0 · From an open file to a running program</h2>
       <p>

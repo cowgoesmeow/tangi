@@ -9,5 +9,5 @@ expression: output
  [38;5;240m  │[0m [31m─[0m[31m─[0m[31m─[0m[31m┬[0m[31m─[0m[31m─[0m  
  [38;5;240m  │[0m    [31m╰[0m[31m─[0m[31m─[0m[31m─[0m[31m─[0m this `Result` is not used
  [38;5;240m  │[0m 
- [38;5;240m  │[0m [38;5;115mHelp[0m: use `?`, `match`, or assign to `_`
+ [38;5;240m  │[0m [38;5;115mHelp[0m: handle with `match`, propagate with `?`, or return the result; use `const _ignored = expression` to intentionally discard it
 [38;5;246m───╯[0m

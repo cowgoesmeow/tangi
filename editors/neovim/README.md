@@ -1,6 +1,6 @@
 # tangi.nvim
 
-Neovim plugin for [Tangi](https://tangi.cowgoesmoo.org): filetype detection, LSP, and tree-sitter highlighting. Tangi 0.40.0 is an unpublished release candidate; use a local build until release artifacts are available.
+Neovim plugin for [Tangi](https://tangi.cowgoesmoo.org): filetype detection, LSP, and tree-sitter highlighting. Tangi 0.41.0 is an unpublished release candidate; use a local build until release artifacts are available.
 
 ## Neovim
 

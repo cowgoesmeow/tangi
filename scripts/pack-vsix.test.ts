@@ -95,7 +95,8 @@ test("release allowlist fails closed for missing, stale, leaked and duplicate as
     }
     await expect(verifyInstallerPins(dir, { ...linux, "win32-x64": { ...windows, sha256: binarySha256 } })).rejects.toThrow("Installer archive mismatch");
     await expect(verifyInstallerPins(dir, { ...linux, "win32-x64": { ...windows, binarySha256: windows.sha256 } })).rejects.toThrow("Installer binary mismatch");
-    await verifyCurrentVsix(join(dir, asset));
+    // The publisher verifies from the archive directory, outside the source tree.
+    execFileSync(process.execPath, ["-e", 'import {verifyCurrentVsix} from ' + JSON.stringify(join(repo, 'scripts/pack-vsix.ts')) + '; await verifyCurrentVsix(' + JSON.stringify(join(dir, asset)) + ')'], { cwd: dir });
     const bundle = execFileSync("unzip", ["-p", join(dir, asset), "extension/out/extension.js"], { encoding: "utf8" });
     expect(bundle).not.toContain(repo);
     const helper = execFileSync("unzip", ["-p", join(dir, asset), "extension/out/terminateProcess.sh"]);

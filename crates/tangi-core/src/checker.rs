@@ -251,6 +251,17 @@ enum SignatureScope {
     Imported,
 }
 
+/// A single source query. Keep lexical scope information only for the selected expression.
+#[derive(Debug)]
+pub struct ExpressionInfo {
+    pub span: Span,
+    pub actual: Type,
+    pub expected: Option<Type>,
+    pub functions: std::collections::BTreeMap<String, String>,
+    // Function bodies can refer to later functions, unlike module initializers.
+    forward_locals: Option<std::collections::HashSet<String>>,
+}
+
 /// The Tangi type checker.
 pub struct Checker {
     env: TypeEnv,
@@ -379,6 +390,8 @@ pub struct Checker {
     /// program. LSP features (go-to-definition, find-references, rename)
     /// query this side-table instead of re-walking the AST.
     pub(crate) references: crate::reference::ReferenceTracker,
+    pub(crate) query_offset: Option<usize>,
+    pub(crate) expression_info: Option<Box<ExpressionInfo>>,
     /// Names of types declared in the current module (not imported). Used
     /// by the orphan rule on `impl Trait for Type { ... }` — at least one
     /// of Trait or Type must be local to avoid coherence chaos.
@@ -639,6 +652,8 @@ impl Checker {
             type_resolution_budget: Some(4096),
             type_resolution_span: Span::new(0, 0, 0, 0),
             references: crate::reference::ReferenceTracker::new(),
+            query_offset: None,
+            expression_info: None,
             local_type_names: HashSet::new(),
             local_trait_names: HashSet::new(),
             impl_sources: HashMap::new(),
@@ -819,6 +834,30 @@ impl Checker {
 
     pub fn take_shadowed_keyword_exprs(&mut self) -> HashMap<ExprId, &'static str> {
         std::mem::take(&mut self.shadowed_keyword_exprs)
+    }
+
+    fn complete_query(&mut self, program: &Program) {
+        let Some(query) = self.expression_info.as_mut() else {
+            return;
+        };
+        let Some(locals) = query.forward_locals.take() else {
+            return;
+        };
+        if query.actual.is_undetermined() {
+            return;
+        }
+        for item in &program.items {
+            if let ItemKind::Function(function) = &item.kind
+                && !locals.contains(&function.name)
+                && let Some(signature) = self.name_type_map.get(&function.name)
+                && let Type::Function { params, .. } = signature.as_ref()
+                && params.first() == Some(&query.actual)
+            {
+                query
+                    .functions
+                    .insert(function.name.clone(), signature.to_string());
+            }
+        }
     }
 
     /// Run all checks and return all maps. Takes `&mut self` so callers
@@ -1275,6 +1314,7 @@ impl Checker {
                     .or_insert_with(|| std::sync::Arc::new(ty.clone()));
             }
         }
+        self.complete_query(program);
 
         self.check_visibility(program);
         self.problems.sort();

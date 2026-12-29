@@ -1,30 +1,17 @@
-# 0.40.0 · Open a file and start working
+# 0.41.0 · Make intent checkable
 
-[Previous plan](https://github.com/cowgoesmeow/tangi/blob/v0.39.2/tangi-roadmap/TASKS.md) · [Baseline](BASELINE.md) · [Long-term targets](README.md)
+[Previous plan](https://github.com/cowgoesmeow/tangi/blob/v0.40.0/tangi-roadmap/TASKS.md) · [Baseline](BASELINE.md) · [Roadmap](README.md)
 
-One release, one candidate. A new user installs the extension, opens `price.tg` without a project and gets useful feedback. A team opening a pinned TypeScript monorepo keeps its chosen compiler. Neither workflow should require an editor settings file.
+- Compare checkout and account confirmation with existing syntax. Evaluate typed holes, named/default arguments, guards, multi-value matching, newtypes, explicit discards, error accumulation and type assertions. Record exclusions and reasons. Diagnose discarded promises and results without warning on returned or handled values.
+- Bound parallel execution. Verify input order, cancellation and cleanup, timeouts, limited retry, domain failures and rejected promises on Node and Bun. Keep existing chains sequential.
+- Give agents deterministic, versioned compiler answers: capabilities, affected declarations, expected types, applicable functions, error causes and safe edits. Use relative files and UTF-8 byte ranges. Refuse stale and overlapping edits without writes and check repairs twice. Never run project code during inspection.
+- Compare cold-start tasks with 0.40.0. Document examples for humans and exact contracts for tools. Verify editor parity, qualification, signed artifacts, upgrade and rollback. Verify release assets from outside the source tree as well as inside it.
 
-## Distribution and updates
+## Language decisions
 
-- [ ] Generate a versioned `manifest.json` from verified release archives. Reuse the existing VSIX pin generator. Include schema version, compiler version, channel, host, architecture, libc where relevant, archive name, byte size and archive/executable SHA-256 digests. Sign the manifest and embed the matching copy in the extension. Publish immutable `/releases/<version>/manifest.json` and a signed `/releases/stable.json` pointer only after the referenced downloads pass verification. Use the same data in the CLI updater, installers, Neovim, extension and downloads page.
-- [ ] Ship Linux x64 and ARM64 (glibc) and Windows x64, distinguishing emulated from native checks. Accept macOS only with SDK access, signing, notarization and native CLI and parser tests. Do not list a target without verified artifacts.
-- [ ] Publish to Open VSX and provide a standalone VSIX for VS Code. Keep editor version, compatible range and default compiler independent. Verify downloaded extension contents and pins.
-- [ ] Check for updates in the background at most once per 24 hours, with HTTP caching, offline startup and a manual check. Verify signatures and reject unsupported schemas, mismatched hosts, corrupt downloads and stale release metadata. Keep installed versions side by side. Switch atomically only after the new server starts; recover the previous working version on failure.
-- [ ] Default to compatible patch updates for managed compilers only. Offer a release-notes link and explicit upgrade or defer for new minor/major releases. Never rewrite a project pin, configured executable or PATH installation. Support disabling checks and automatic updates independently.
+Both the checkout and confirmation programs in the [inspection guide](../site/src/content/docs/projects/inspection.md) checked on 0.40 and 0.41. Keep named arguments for an exceptional fee and default parameters for common policy; never default a missing confirmation code. Use an ordered guard for a code match, and a single enum/tuple subject for paired state transitions. A second multi-subject syntax adds no coverage. Keep nominal or opaque IDs at cross-module boundaries, not a wrapper for every local number. A type annotation checks the boundary; a cast would conceal a wrong unit or unchecked code.
 
-## First use and everyday work
+Use `collect` for independent checkout field errors, but stop at the first missing confirmation prerequisite with `?`. Preserve E006 for ignored failures. Use explicit bindings for intentional discards rather than new punctuation. Context queries work on incomplete types without adding a hole that could reach production code. Do not promise completion where parsing failed.
 
-- [ ] Start with no project, CLI, runtime or settings. Reuse a verified cache offline. Show download progress, then the active version. Detect the extension host, not the UI machine, in SSH, WSL and development containers. Explain unsupported systems, unavailable pins and failed downloads with actionable recovery options.
-- [ ] In Restricted Mode provide isolated single-file diagnostics, completion and formatting without running project code, resolving workspace executables, reading project configuration or following imports outside the open document. Keep builds, tests and workspace execution trust-gated. Test trust transitions and ensure only one server owns the file.
-- [ ] Make the status bar a compiler menu: active/latest version, origin, server state, check, update, switch, pin with confirmation, restart, release notes and logs. Preserve `tangi.compiler.autoInstall`, `tangi.compiler.version`, `tangi.compiler.useMise` and `tangi.serverPath`. Add `tangi.compiler.autoUpdate` (default `patch`) and `tangi.compiler.checkForUpdates` (default `true`). Use native format-on-save settings.
-- [ ] Add Run and Test CodeLens for runnable entry points and tests. Explain unavailable runtimes before execution. Offer edits for missing match arms, imports and invalid error propagation. Show a live, read-only TypeScript preview of unsaved Tangi code. Drop outdated results and never overwrite project files to render a preview.
-- [ ] Follow definitions and references between `.tg`, `.ts` and `.tsx`, including package re-exports, inline tests and stale builds. Keep normal TypeScript navigation intact. Exercise the same checkout example in VS Code and Neovim.
-- [ ] **VS Code file icon:** verify the existing `.tg` language icon in Explorer and tabs in light and dark themes. Check readability at 16 px. Respect file icon theme overrides; document how to enable language icons without replacing the user's theme.
-- [ ] **Neovim file icon:** provide an optional `.tg` glyph and color for `nvim-web-devicons` and `mini.icons`. Preserve user overrides, support lazy loading, provide a plain-text fallback and require no icon plugin or special font for editing. Verify both providers and a bare Neovim install.
-- [ ] Support Zed and Helix with the same grammar, highlighting and language server. Group Windsurf, VSCodium, RSCode, Cursor and VS Code in the installation guide.
-- [ ] Run saved programs on Bun or Node with mapped errors and exact exit status. Test unsaved previews, Test Explorer, pipeline and propagation hints, type-directed completion, actionable explanations and cross-language navigation.
+Cold CLI comparison: both compilers diagnosed the extra `?` as E005 and offered the same dry-run edit. Only 0.41 returned the enclosing function, explanation, byte edit and revision together. On the minimal 105-byte confirmation fixture, the report took 795 bytes. Applying one deletion passed a fresh check; a stale revision preserved newer source. This measures the compiler loop, not autonomous task completion. Compare actual agents in 0.42.
 
-## Release evidence
-
-- [ ] Test fresh install, offline restart, patch upgrade, manual version switch, rollback, pinned and unsupported platforms, failed verification, multi-root isolation and remote hosts. Record real host coverage, first diagnostic latency and warm-start cost against 0.39.2.
-- [ ] Keep the human guide extension-first, then Neovim, then standalone LSP. Verify the listing, snippets, screenshots, site examples and agent references against the packaged release. After publication verify the local CLI, Neovim, `floe-test` and `wavelength-floe` upgrades.

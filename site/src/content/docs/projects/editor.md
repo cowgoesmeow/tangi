@@ -4,7 +4,7 @@ title: Editor setup
 
 ## VS Code, Windsurf, VSCodium, RSCode and Cursor
 
-1. **Install Tangi.** In Windsurf, VSCodium or [RSCode](https://rscode.app/), search Extensions for [Tangi on Open VSX](https://open-vsx.org/extension/cowgoesmoo/tangi) (`cowgoesmoo.tangi`). In VS Code or Cursor, or if your gallery doesn’t show it, [download the VSIX](https://github.com/cowgoesmeow/tangi/releases/download/v0.40.0/tangi-vscode-0.40.0.vsix) and choose **Extensions → … → Install from VSIX…**. A gallery listing alone doesn’t guarantee that a third-party host implements every VS Code API.
+1. **Install Tangi.** In Windsurf, VSCodium or [RSCode](https://rscode.app/), search Extensions for [Tangi on Open VSX](https://open-vsx.org/extension/cowgoesmoo/tangi) (`cowgoesmoo.tangi`). In VS Code or Cursor, or if your gallery doesn’t show it, [download the VSIX](https://github.com/cowgoesmeow/tangi/releases/download/v0.41.0/tangi-vscode-0.41.0.vsix) and choose **Extensions → … → Install from VSIX…**. A gallery listing alone doesn’t guarantee that a third-party host implements every VS Code API.
 2. **Open a `.tg` file** or save a new one as `price.tg`. No project, terminal or settings file is required. In Restricted Mode you can check and format this file without trusting the folder.
 3. **Start typing.** Try the function below. Once **Tangi** appears in the status bar with a version, hover over `priceLabel` to see its signature.
 
@@ -43,13 +43,13 @@ Run **Tangi: Create Project** to choose a starter and a new folder. **Tangi: Ope
 
 ### Install the VSIX
 
-Download `tangi-vscode-0.40.0.vsix` and `SHA256SUMS` from [Tangi 0.40.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.40.0). Compare `sha256sum tangi-vscode-0.40.0.vsix` with its entry in `SHA256SUMS` before installing. Then run:
+Download `tangi-vscode-0.41.0.vsix` and `SHA256SUMS` from [Tangi 0.41.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.41.0). Compare `sha256sum tangi-vscode-0.41.0.vsix` with its entry in `SHA256SUMS` before installing. Then run:
 
 ```sh
-code --install-extension ./tangi-vscode-0.40.0.vsix --force
+code --install-extension ./tangi-vscode-0.41.0.vsix --force
 ```
 
-The Tangi VSIX (`cowgoesmoo.tangi` version `0.40.0`) targets compiler `0.40.0`.
+The Tangi VSIX (`cowgoesmoo.tangi` version `0.41.0`) targets compiler `0.41.0`.
 
 The VSIX uses the same automatic setup as Open VSX. After an upgrade, run **Developer: Reload Window** or **Tangi: Restart Language Server**. To roll back, install the earlier verified VSIX with `--force` and restore any explicit compiler selection or project pin.
 
@@ -86,7 +86,7 @@ If you already use `nvim-web-devicons` or `mini.icons`, Tangi supplies a glyph f
 
 ## Zed and Helix
 
-Both integrations use your installed CLI. In the project shell, check `tangi --version` first. Use a [checkout of the matching release](https://github.com/cowgoesmeow/tangi/tree/v0.40.0/editors) for these steps.
+Both integrations use your installed CLI. In the project shell, check `tangi --version` first. Use a [checkout of the matching release](https://github.com/cowgoesmeow/tangi/tree/v0.41.0/editors) for these steps.
 
 **Zed.** Install Rust and run `rustup target add wasm32-wasip1`. In the command palette choose **zed: install dev extension** and select `editors/zed`. If your GUI doesn’t inherit your shell environment, set `lsp.tangi.binary.path` to the absolute path of your CLI in Zed settings.
 

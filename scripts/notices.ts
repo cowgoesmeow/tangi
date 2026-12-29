@@ -4,6 +4,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const cargo = (...args: string[]) => execFileSync("cargo", [...args, "--locked"], {
+  cwd: join(import.meta.dir, ".."),
   encoding: "utf8", maxBuffer: 32 * 1024 * 1024,
 }).trim();
 const read = (file: string) => readFileSync(file, "utf8");
@@ -25,7 +26,7 @@ export function notices(host: string, crate: "tangi" | "tangi-wasm" = "tangi") {
       const repo = new URL(pkg.repository).pathname;
       const name = repo.startsWith("/oxc-project/") ? "oxc" : repo === "/Nugine/simd" ? "simd" : repo === "/ebkalderon/tower-lsp" ? "tower-lsp" : null;
       assert(name && pkg.license.includes("MIT"), "No license found for " + id);
-      paths.push("scripts/licenses/" + name + "-MIT");
+      paths.push(join(import.meta.dir, "licenses", name + "-MIT"));
     }
     const text = paths.map(read).join("\n");
     assert(text.trim(), "Empty notice for " + id);

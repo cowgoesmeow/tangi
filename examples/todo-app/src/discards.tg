@@ -1,0 +1,26 @@
+// Validation must be handled before reporting success.
+export fn checkedTodo(validation: Result<string, string>): Result<string, string> {
+    const title = validation?
+
+    Ok(title)
+}
+
+// A final expression returns the promise; the caller owns completion and rejection.
+export fn saveTodo(save: () -> Promise<Result<string, string>>) {
+    save()
+}
+
+// Awaiting handles completion, but the resolved Result still needs handling.
+export async fn confirmedTodo(save: () -> Promise<Result<string, string>>): Result<string, string> {
+    const title = save().await?
+
+    Ok(title)
+}
+
+// An explicit binding records a deliberate choice to ignore a validation result.
+// This neither handles failure nor makes it successful.
+export fn ignoreValidation(validation: Result<string, string>): number {
+    const _ignoredValidation = validation
+
+    0
+}

@@ -21,7 +21,7 @@ pub enum ErrorCode {
     // ── Operator / expression errors ─────────────────────────────────
     /// `?` used on non-Result/Option, or outside a function returning Result/Option.
     InvalidTryOperator,
-    /// Result value not handled (must use `?`, `match`, or assign to `_`).
+    /// Result value not handled or retained.
     UnhandledResult,
     /// Cannot access field on Result - use `match` or `?` first.
     FieldAccessOnResult,
@@ -154,6 +154,8 @@ pub enum ErrorCode {
     UnemittableExpression,
     InvalidAssignment,
     UnnecessaryMutability,
+    /// A promise in statement position is neither awaited nor retained.
+    DiscardedPromise,
 }
 
 // The forward mapping stays exhaustive; adding a variant requires an explanation.
@@ -182,7 +184,7 @@ diagnostics! {
     OpaqueConstruction => "E003", "Construct the value through a public function in the module that defines the opaque type.";
     NonExhaustiveMatch => "E004", "Handle each missing case. For Option, cover both Some(value) and None, including when a present value is false.";
     InvalidTryOperator => "E005", "Use ? on a Result or Option in a compatible return context. For a promised Result, use value.await?; for a plain value, remove ?. A rejected promise is distinct from Err.";
-    UnhandledResult => "E006", "Match Ok and Err locally or propagate with ?. Do not discard the result just to silence this error.";
+    UnhandledResult => "E006", "Match Ok and Err locally, propagate with ?, return the result, or retain it in a binding. Use const _ignored = expression only when intentionally ignoring success and failure.";
     FieldAccessOnResult => "E007", "Handle the failure before accessing the success value. Use match when the caller must choose a fallback.";
     InvalidComparison => "E008", "Compare values of compatible types; convert external strings before comparing them to numbers.";
     UnusedImport => "E009", "Remove the unused binding. Preserve a side-effect-only import if initialization matters.";
@@ -238,6 +240,7 @@ diagnostics! {
     UnemittableExpression => "E059", "Fix the earlier source diagnostic before retrying emission.";
     InvalidAssignment => "E060", "Assign only to mutable bindings; create a new binding for a derived value.";
     UnnecessaryMutability => "W008", "Use an immutable binding when the value is never reassigned.";
+    DiscardedPromise => "W009", "Await or return the promise, or retain it in a binding. Use const _ignored = expression to intentionally discard it; this does not catch rejection or wait for completion.";
 }
 
 impl fmt::Display for ErrorCode {

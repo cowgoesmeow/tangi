@@ -38,6 +38,12 @@ function type(expression: string): string {
     "Type::Null": "null",
     "t.clone()": "T",
     "u.clone()": "U",
+    signal: "AbortSignal",
+    "signal.clone()": "AbortSignal",
+    worker: "(T, AbortSignal) -> Promise<U>",
+    "worker.clone()": "(T, AbortSignal) -> Promise<U>",
+    task: "(AbortSignal) -> Promise<T>",
+    "task.clone()": "(AbortSignal) -> Promise<T>",
     "response.clone()": "Response",
     "error.clone()": "Error",
     "re()": "RegExp",
@@ -266,6 +272,18 @@ const overrides: Record<string, string> = {
     "Parse a query string. Accepts arbitrary input and does not return a Result.",
   "Promise.all": "Wait for every promise; reject as soon as any promise rejects.",
   "Promise.any": "Fulfill with the first fulfilled promise; reject if every input rejects.",
+  "Promise.mapConcurrent":
+    "Run at most the given number of workers at once and preserve input order. Rejection aborts siblings.",
+  "Promise.mapConcurrentWithSignal":
+    "Bound concurrent work and stop scheduling when the parent signal aborts.",
+  "Promise.retry":
+    "Retry rejected tasks sequentially. The attempt limit includes the first call. An Err is a value.",
+  "Promise.retryWithSignal": "Retry rejected tasks until the attempt limit or parent cancellation.",
+  "Promise.timeout":
+    "Abort the task signal and reject with TimeoutError when the millisecond deadline expires.",
+  "Promise.delayWithSignal": "Wait the specified milliseconds or reject when the signal aborts.",
+  "AbortSignal.aborted": "Check whether cancellation has been requested.",
+  "AbortSignal.throwIfAborted": "Throw the signal's reason if cancellation has been requested.",
   "Option.any": "Return the first Some, or None if no value is present.",
   "Option.filter": "Keep Some only if its value satisfies the predicate.",
   "Result.filter":

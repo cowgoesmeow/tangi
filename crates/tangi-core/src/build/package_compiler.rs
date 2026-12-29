@@ -30,6 +30,13 @@ pub fn is_test_module(path: &Path) -> bool {
             .is_some_and(|name| name.to_string_lossy().contains(".test."))
 }
 
+fn first_test_import(dependencies: &std::collections::HashSet<PathBuf>) -> Option<&PathBuf> {
+    dependencies
+        .iter()
+        .filter(|path| is_test_module(path))
+        .min()
+}
+
 /// One compiled file's outputs.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct CompiledFile {
@@ -63,6 +70,7 @@ pub struct PackageCompiler {
     config: Result<Option<Config>, String>,
     emit_target: Option<String>,
     resolvers: Option<RefCell<HashMap<String, TsrsResolver>>>,
+    query_offset: Option<usize>,
 }
 
 impl PackageCompiler {
@@ -88,10 +96,17 @@ impl PackageCompiler {
             syntax: RefCell::default(),
             checks: RefCell::default(),
             resolvers: None,
+            query_offset: None,
         }
     }
 
     /// Reuse TSRS sessions, validating loaded disk inputs before each query.
+    /// Capture the checker context at one UTF-8 byte in the entry module.
+    pub fn at_offset(mut self, offset: usize) -> Self {
+        self.query_offset = Some(offset);
+        self
+    }
+
     /// Start a new compiler on config/package discovery changes.
     pub fn in_revision(mut self) -> Self {
         self.resolvers = Some(RefCell::default());
@@ -567,9 +582,7 @@ impl PackageCompiler {
         };
         dep_paths.extend(tsrs_result.dependencies);
         if !is_test_module(path)
-            && let Some(test) = dep_paths
-                .iter()
-                .find(|dependency| is_test_module(dependency))
+            && let Some(test) = first_test_import(&dep_paths)
         {
             graph_diagnostics.push(Diagnostic::error(
                 format!(
@@ -583,7 +596,7 @@ impl PackageCompiler {
         if crate::timings::enabled() {
             crate::timings::record_path("checked", &crate::environment::absolute(path));
         }
-        let mut analysed = analyse::analyse_parsed(
+        let mut analysed = analyse::analyse_at(
             program,
             ModuleInputs {
                 resolved_imports: resolved,
@@ -596,6 +609,7 @@ impl PackageCompiler {
                     missing_npm_packages: tsrs_result.missing_npm_packages,
                 },
             },
+            self.query_offset,
         );
         analysed.diagnostics.extend(graph_diagnostics);
         AnalysePass {

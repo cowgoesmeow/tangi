@@ -74,6 +74,12 @@ impl TypeEnv {
             .any(|scope| scope.contains_key(name))
     }
 
+    pub(super) fn local_names(&self) -> impl Iterator<Item = &String> {
+        self.scopes[self.module_scope + 1..]
+            .iter()
+            .flat_map(|scope| scope.keys())
+    }
+
     pub(crate) fn push_scope(&mut self) {
         self.scopes.push(HashMap::new());
         self.def_spans.push(HashMap::new());

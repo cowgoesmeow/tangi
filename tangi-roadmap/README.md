@@ -1,6 +1,6 @@
 # Tangi roadmap
 
-[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility and rollback](COMPATIBILITY.md) · [Previous release](https://github.com/cowgoesmeow/tangi/releases/tag/v0.39.2)
+[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility and rollback](COMPATIBILITY.md) · [Previous release](https://github.com/cowgoesmeow/tangi/releases/tag/v0.40.0)
 
 **Goal:** A TypeScript team can move a domain module to Tangi, use it from an unchanged application, debug it in its normal editor, and ship or roll it back without maintaining a second implementation. Tangi should earn its place through precise types, readable data transformations, exhaustive matching and explicit failure handling. Keep JavaScript's ecosystem, framework tooling and deployment model.
 
@@ -18,7 +18,7 @@ These are related failures, not proof of a single implementation defect. Plan th
 
 ## Sequence and status
 
-**0.40: Open a file and start working.** One release covers compiler distribution, editor setup, updates and everyday editing. Use 0.39.2 as the upgrade and rollback control.
+**0.41: Make intent checkable.** Compare human and agent workflows on the same programs. Use 0.40.0 as the upgrade and rollback control.
 
 | ID | Proposed slot | Outcome | Depends on | Status |
 |---|---|---|---|---|
@@ -32,9 +32,9 @@ These are related failures, not proof of a single implementation defect. Plan th
 | A | 0.37 | [Prove adoption and recovery](#a--prove-adoption-and-recovery) | C–L: supported workflows and budgets | Staged rehearsals shipped; native Windows and production evidence remain open |
 | E2 | 0.38 | Everyday Floe | Mixed application and editor regressions | Shipped |
 | T2 | 0.39 | [Tangi identity and onboarding](https://github.com/cowgoesmeow/tangi/tree/v0.39.2/tangi-roadmap) | Source, editor and distribution migration | Shipped 0.39.2 |
-| E4 | 0.41 | Language ergonomics and agent-readable semantics | E3 | After 0.40 upgrade and rollback |
+| E3 | 0.40 | [Open a file and start working](https://github.com/cowgoesmeow/tangi/tree/v0.40.0/tangi-roadmap) | T2, L, A | Shipped |
+| E4 | 0.41 | Language ergonomics and agent-readable semantics | E3 | [Current](TASKS.md) |
 | A2 | 0.42 | Production adoption and autonomous programming | E4 | After 0.41 upgrade and rollback |
-| E3 | 0.40 | [Open a file and start working](TASKS.md) | T2, L, A | Planned together for 0.40.0 |
 
 
 ## 0.41 — Make intent checkable, including for agents
