@@ -87,6 +87,9 @@ Preview is not a consumer-test substitute: run the same consumer tests before re
 ```floe
 // Named functions use fn. The : return type is optional, even on exports.
 // Closures use =>; match arms and function types use ->.
+// Module functions may call later functions. Declare values before use.
+// Named record parameters can destructure: fn show({ name: label }: User): string { label }
+// Object keys may be quoted, e.g. { "Content-Type": "application/json" }.
 fn add(a: number, b: number): number {
     a + b
 }
@@ -620,6 +623,12 @@ Option.zip(firstName, lastName)        // Option<(string, string)>
 Option.all([Some(1), Some(2), None])   // None
 Option.any([None, Some(1), None])      // Some(1)
 maybeUser |> Option.orElse(() => fetchDefaultUser())  // lazy fallback
+// Some(_) narrows an immutable subject. Some(null) is present. For arbitrary
+// T use enum Maybe<T> { Present(T), Missing }: T could be undefined.
+text |> JSON.parse<unknown> |> Result.withError("Malformed JSON.") // eager
+items |> Array.toMap((p) => (p.sku, p.stock)) // Map; duplicate keys keep last value
+items |> Array.indexBy((p) => p.sku) // Map of original items
+items |> Array.groupBy((p) => p.category) // record, needs Object.groupBy
 // Annotate collections with Map<K, V> and Set<T>.
 scores |> Map.mapValues((value, key) => value + 1) // Map.filter also receives value, key
 ids |> Set.filter((n) => n > 0) |> Set.map((n) => n + 1)

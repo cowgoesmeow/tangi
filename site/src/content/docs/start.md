@@ -70,6 +70,12 @@ Next: [build a readings CLI](/tutorials/readings/), take the [language tour](/la
 
 ## Upgrade
 
+### Upgrade from 0.37
+
+Update the CLI and editor together. Recheck every caller that passes a promise-returning function to Result or Option combinators. For example, `result.map(load)` now returns a promise of the result, not a result containing a promise. Await it at the boundary, or construct `Ok(promise)` to keep a promise as data. See [async transformations and flow](/language/errors/#chain-sync-and-async-transformations).
+
+Rebuild package producers before their consumers. Imported fields and enum payloads now get stricter checks. For rollback, restore the 0.37.0-privfloe.1 compiler, editor 0.37.1, sources, lockfile and previous artifacts together.
+
 ### Upgrade from 0.36
 
 Update the project pin and editor together. **Do not rerun `migrate --from-035`.** It is for the original pre-0.36 sources only. Run `floe check`, rebuild each producer and typecheck its TypeScript callers.

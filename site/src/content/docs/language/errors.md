@@ -131,6 +131,20 @@ export fn quote(order: Result<number, string>, lookup: (number) -> Promise<numbe
 }
 ```
 
+```ts title="quote.ts"
+type Result<T, E> = { ok: true; value: T } | { ok: false; error: E };
+export async function quote(
+  order: Result<number, string>,
+  lookup: (n: number) => Promise<number>,
+  discount: (n: number) => number,
+  save: (n: number) => Promise<number>,
+): Promise<Result<number, string>> {
+  if (!order.ok) return order;
+  const price = await lookup(order.value);
+  return { ok: true, value: await save(discount(price)) };
+}
+```
+
 The equivalent pipe is `order |> Result.map(lookup) |> Result.map(discount) |> Result.map(save)`. Append `|> await?` inside an async function to propagate the first failure. Rejections still reject. To store a promise as data, construct `Ok(promise)` explicitly. Array mapping keeps its normal JavaScript behavior: an async callback returns an array of promises, without an implicit wait.
 
 ## Bind dependent steps locally
@@ -147,16 +161,20 @@ export fn shipping(input: Result<number, string>, lookup: (number) -> Promise<Op
 }
 ```
 
-`input` fails before lookup runs. Otherwise the block awaits the promised option. `None` becomes `Err({ kind: "UnwrappedNone" })`, while zero is a valid price. The final expression becomes `Ok(cents + 300)`. Floe infers the union of possible failures. Use `Option.toResult` before `?` to supply a domain error instead.
-
 ```ts title="shipping.ts"
-export async function shipping(input: Result<number, string>, lookup: (id: number) => Promise<number | undefined>) {
+type Result<T, E> = { ok: true; value: T } | { ok: false; error: E };
+export async function shipping(
+  input: Result<number, string>,
+  lookup: (id: number) => Promise<number | undefined>,
+) {
   if (!input.ok) return input;
   const cents = await lookup(input.value);
   if (cents === undefined) return { ok: false, error: { kind: "UnwrappedNone" } } as const;
   return { ok: true, value: cents + 300 } as const;
 }
 ```
+
+`input` fails before lookup runs. Otherwise the block awaits the promised option. `None` becomes `Err({ kind: "UnwrappedNone" })`, while zero is a valid price. The final expression becomes `Ok(cents + 300)`. Floe infers the union of possible failures. Use `Option.toResult` before `?` to supply a domain error instead.
 
 ## Report independent failures together
 

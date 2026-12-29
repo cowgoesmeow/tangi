@@ -304,6 +304,22 @@ Call rules:
 - A slot cannot be covered twice (positional + name for the same slot, or two named args with the same label).
 - Defaulted parameters must be passed by name (not positionally) so a skipped default cannot silently shift a later value into the wrong slot.
 
+### Flow block
+
+```floe
+export fn shipping(input: Result<number, string>, lookup: (number) -> Promise<Option<number>>) {
+    flow {
+        const id = input?
+        const cents = lookup(id)?
+        cents + 300
+    }
+}
+```
+
+Each `?` binds a successful Result or Option. Promised containers are awaited automatically. An Err stops just the block, and None becomes an error tagged `UnwrappedNone`. The final value becomes Ok. Throws and rejections are not converted.
+
+For a single chain use `order.map(load).map(price).map(save)`. Result supports map, mapErr, flatMap and orElse; Option supports map, flatMap and orElse. A promised receiver or callback result lifts the chain. Arrays still map to arrays, including arrays of promises.
+
 ### Collect Block
 
 ```floe
