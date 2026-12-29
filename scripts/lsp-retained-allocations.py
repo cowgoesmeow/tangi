@@ -48,6 +48,14 @@ def main():
             assert lines[0] == "dropped 0", lines[0]
             totals.append(sum(int(line.split()[0]) for line in lines[1:]))
         assert totals[0] - totals[1] == 123457, totals
+        # A dropped pointer must not hang free() after churn fills every slot.
+        fixture.write_text(
+            '#include "lsp-retained-allocations.c"\n'
+            'int main(void) { entered = 1;\n'
+            '  for (unsigned i = 0; i < SLOTS; ++i) allocations[i].pointer = (void *)1;\n'
+            '  forget(&snapshot); return 0; }\n')
+        subprocess.run(["cc", "-O0", "-I", str(ROOT / "scripts"), str(fixture), "-o", str(probe)], check=True)
+        subprocess.run([str(probe)], check=True, timeout=5)
         (root / "package.json").write_text("{}")
         output = root / "snapshot"
         old = {key: os.environ.get(key) for key in ["LD_PRELOAD", "FLOE_ALLOC_OUTPUT"]}

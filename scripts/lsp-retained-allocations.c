@@ -41,7 +41,7 @@ static unsigned hash_pointer(void *p) { return ((uintptr_t)p >> 4) & (SLOTS - 1)
 static void forget(void *pointer) {
     if (!pointer) return;
     unsigned slot = hash_pointer(pointer);
-    while (allocations[slot].pointer) {
+    for (unsigned attempt = 0; attempt < SLOTS && allocations[slot].pointer; attempt++) {
         if (allocations[slot].pointer == pointer) {
             struct stack *stack = &stacks[allocations[slot].stack];
             stack->bytes -= allocations[slot].bytes;
