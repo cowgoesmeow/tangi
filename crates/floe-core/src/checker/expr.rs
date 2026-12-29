@@ -712,9 +712,15 @@ impl Checker {
     /// chooses the container; propagation never wraps a plain value.
     pub(super) fn finish_propagation(&mut self, expr: &Expr, body: Type, asynchronous: bool) -> Type {
         let Some(mut pending) = self.ctx.propagation.take() else { return body };
+        // Publish the uninhabited slot even for a helper that never uses ?.
+        // Its caller can then join a returned Ok with its own early errors.
+        let body = if body.is_result() {
+            self.normalize_value_evidence(expr, body)
+        } else {
+            body
+        };
         let Some(span) = pending.first else { return body };
         let tail = if asynchronous { body.awaited_type() } else { body.resolved() };
-        let tail = self.normalize_value_evidence(expr, tail);
         if matches!(tail, Type::Error) {
             return body;
         }

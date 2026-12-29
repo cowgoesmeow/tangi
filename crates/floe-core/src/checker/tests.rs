@@ -13311,6 +13311,8 @@ fn propagation_distinguishes_absent_and_unknown_errors() {
         const n = x?
         tail
     }
+    fn success(n: number) { Ok(n) }
+    export fn viaHelper(x: Result<number, string>) { success(x?) }
     export fn onlyString(x: Result<number, string>) {
         const n = Ok(1)?
         Ok(x? + n)
@@ -13320,6 +13322,7 @@ fn propagation_distinguishes_absent_and_unknown_errors() {
     assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
     assert!(names["anyError"].contains("unknown"), "{names:?}");
     assert!(names["onlyString"].contains("Result<number, string>"), "{names:?}");
+    assert!(names["viaHelper"].contains("Result<number, string>"), "{names:?}");
 }
 
 #[test]
