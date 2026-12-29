@@ -971,6 +971,9 @@ impl Checker {
         // unifying `return_var` with `Array<return_var>` would build an
         // infinite type.
         let effective_body_type = if decl.async_fn || uses_await {
+            if self.check_async_option_payload(&body_type.awaited_type(), last_expr_span(&decl.body)) {
+                self.check_async_option_payload(&return_type.awaited_type(), last_expr_span(&decl.body));
+            }
             body_type.async_return_type()
         } else {
             body_type.clone()
@@ -1328,6 +1331,8 @@ impl Checker {
         return_type: &Type,
     ) {
         // Check the function body
+        let outer_function_cutoff =
+            std::mem::replace(&mut self.env.function_cutoff, usize::MAX);
         let prev_return_type = self.ctx.current_return_type.take();
         let outer_callback = self.ctx.callback.take();
         let prev_expected = self.ctx.expected_type.take();
@@ -1381,6 +1386,9 @@ impl Checker {
             let _ = super::unify::unify(&effective_return, &body_type);
         }
         let body_type = if is_async {
+            if self.check_async_option_payload(&body_type.awaited_type(), last_expr_span(&func.body)) {
+                self.check_async_option_payload(&effective_return.awaited_type(), last_expr_span(&func.body));
+            }
             body_type.awaited_type()
         } else {
             body_type
@@ -1434,6 +1442,7 @@ impl Checker {
         self.ctx.current_return_type = prev_return_type;
         self.ctx.callback = outer_callback;
         self.ctx.expected_type = prev_expected;
+        self.env.function_cutoff = outer_function_cutoff;
     }
 
     pub(crate) fn check_test_block(&mut self, block: &TestBlock) {

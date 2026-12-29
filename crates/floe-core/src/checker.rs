@@ -177,14 +177,13 @@ enum CallbackKind {
 }
 
 /// Transient context flags that change during recursive expression checking.
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct FlowContext {
     suspends: bool,
     errors: Vec<Type>,
 }
 
-/// Bundled together so they can be saved/restored as a unit via `with_context`.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub(crate) struct CheckContext {
     callback: Option<CallbackKind>,
     /// The return type of the current function (for ? validation).
@@ -745,25 +744,6 @@ impl Checker {
         }
     }
 
-    /// Run `f` with modified context flags, then restore the previous context.
-    /// This replaces manual save/restore patterns like:
-    /// ```ignore
-    /// let prev = self.ctx.inside_collect;
-    /// self.ctx.inside_collect = true;
-    /// // ... work ...
-    /// self.ctx.inside_collect = prev;
-    /// ```
-    pub(crate) fn with_context<T>(
-        &mut self,
-        modify: impl FnOnce(&mut CheckContext),
-        f: impl FnOnce(&mut Self) -> T,
-    ) -> T {
-        let saved = self.ctx.clone();
-        modify(&mut self.ctx);
-        let result = f(self);
-        self.ctx = saved;
-        result
-    }
 
     /// True if `name` was brought in by any `import` declaration — Floe, npm,
     /// or relative TS. Used when `resolve_named_type` needs to distinguish a

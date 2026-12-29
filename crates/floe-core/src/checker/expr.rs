@@ -229,13 +229,14 @@ impl Checker {
                     ExprKind::String(value) => Some(value.clone()),
                     _ => None,
                 };
-                self.with_context(
-                    |ctx| {
-                        ctx.pipe_input_literal = literal;
-                        ctx.checked_pipe_callee = checked_callee;
-                    },
-                    |this| this.check_pipe_right(&left_ty, right, array_literal),
-                )
+                // Pipe hints are lexical; errors and suspension collected by a
+                // surrounding flow must survive the right-hand expression.
+                let prev_literal = std::mem::replace(&mut self.ctx.pipe_input_literal, literal);
+                let prev_callee = std::mem::replace(&mut self.ctx.checked_pipe_callee, checked_callee);
+                let result = self.check_pipe_right(&left_ty, right, array_literal);
+                self.ctx.pipe_input_literal = prev_literal;
+                self.ctx.checked_pipe_callee = prev_callee;
+                result
             }
             ExprKind::Unwrap(inner) => self.check_unwrap(inner, expr.span),
             ExprKind::Call {
@@ -719,13 +720,13 @@ impl Checker {
     }
 
     fn check_flow_bind(&mut self, ty: Type, span: Span) -> Type {
+        let promised = matches!(ty, Type::Promise(_));
+        let ty = if promised { ty.awaited_type() } else { ty };
+        if promised && !self.check_async_option_payload(&ty, span) {
+            return Type::Error;
+        }
         let flow = self.ctx.flow.as_mut().expect("inside flow");
-        let ty = if matches!(ty, Type::Promise(_)) {
-            flow.suspends = true;
-            ty.awaited_type()
-        } else {
-            ty
-        };
+        flow.suspends |= promised;
         if let Some(error) = ty.result_err() {
             flow.errors.push(error.clone());
             return ty.result_ok().cloned().unwrap_or(Type::Unknown);
@@ -1031,7 +1032,7 @@ impl Checker {
         }
     }
 
-    fn check_arrow(&mut self, params: &[Param], body: &Expr, _async_fn: bool) -> Type {
+    fn check_arrow(&mut self, params: &[Param], body: &Expr, async_fn: bool) -> Type {
         self.env.push_scope();
         let param_hints = std::mem::take(&mut self.ctx.lambda_param_hints);
         let param_types: Vec<_> = params
@@ -1083,7 +1084,19 @@ impl Checker {
                 Type::Function { return_type, .. } => Some((*return_type).clone()),
                 _ => None,
             });
+        let asynchronous = async_fn || super::body_has_promise_await(body);
+        let contract_valid = !asynchronous || expected.as_ref().is_none_or(|expected| {
+            self.check_async_option_payload(&expected.awaited_type(), body.span)
+        });
         let return_type = self.check_expr_with_expected(body, expected);
+        let return_type = if asynchronous {
+            if contract_valid {
+                self.check_async_option_payload(&return_type.awaited_type(), body.span);
+            }
+            return_type.async_return_type()
+        } else {
+            return_type
+        };
         self.ctx.inside_collect = outer_collect;
         self.ctx.flow = outer_flow;
         self.ctx.collect_err_type = outer_errors;
@@ -4972,11 +4985,9 @@ impl Checker {
             };
 
         // Default: check normally, with pipe context for arg validation
-        let left_ty_clone = left_ty.clone();
-        let right_ty = self.with_context(
-            |ctx| ctx.pipe_input_type = Some(left_ty_clone),
-            |this| this.check_expr_with_pipe_literal(right, array_literal),
-        );
+        let previous = self.ctx.pipe_input_type.replace(left_ty.clone());
+        let right_ty = self.check_expr_with_pipe_literal(right, array_literal);
+        self.ctx.pipe_input_type = previous;
 
         if has_overload || has_trait_method {
             self.env.pop_scope();
@@ -5250,7 +5261,13 @@ impl Checker {
     }
 
     fn lift_argument(&mut self, lift: &mut Lift, slot: usize, actual: Type, expected: Option<&Type>, span: Span) -> Type {
-        if slot != 1 { return lift.argument(slot, actual); }
+        if slot != 1 {
+            let actual = lift.argument(slot, actual);
+            if slot == 0 && lift.input {
+                self.check_async_option_payload(&actual, span);
+            }
+            return actual;
+        }
         let actual = self.specialize_callback(actual);
         if let Type::Function { params, return_type, .. } = &actual {
             // Resolve identity-like generic callbacks from their input before

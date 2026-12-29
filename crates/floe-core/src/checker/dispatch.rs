@@ -56,9 +56,44 @@ impl Lift {
 }
 
 impl Checker {
+    fn option_payload_is_adopted(&self, ty: &Type, depth: usize) -> bool {
+        if depth >= 64 {
+            return true;
+        }
+        let ty = ty.resolved();
+        if let Some(concrete) = self.resolve_named_to_concrete(&ty) {
+            return self.option_payload_is_adopted(&concrete, depth + 1);
+        }
+        match ty {
+            Type::Promise(_) => true,
+            Type::TsUnion(parts) => parts.iter().any(|part| self.option_payload_is_adopted(part, depth + 1)),
+            Type::Opaque { base, .. } => self.option_payload_is_adopted(&base, depth + 1),
+            _ => false,
+        }
+    }
+
+    pub(super) fn check_async_option_payload(&mut self, ty: &Type, span: Span) -> bool {
+        if ty.option_inner().is_some_and(|payload| self.option_payload_is_adopted(payload, 0)) {
+            self.emit_error_with_help(
+                format!("async `{ty}` cannot preserve a promise as a present Option payload"),
+                span,
+                super::ErrorCode::TypeMismatch,
+                "Promise adoption would erase the payload's promise identity",
+                "await the payload before constructing Some, or wrap the promise in a record or tagged enum; synchronous Option and Result payloads may still store promises",
+            );
+            return false;
+        }
+        true
+    }
+
     pub(super) fn lifted_result(&mut self, id: ExprId, lift: Lift, result: Type) -> Type {
         if lift.input || lift.callback {
-            self.expr_types.resolution_mut().dispatch.get_mut(&id).expect("checked intrinsic").lift = lift;
+            let dispatch = self.expr_types.resolution_mut().dispatch.get_mut(&id).expect("checked intrinsic");
+            dispatch.lift = lift;
+            let span = dispatch.span;
+            if !self.check_async_option_payload(&result, span) {
+                return Type::Error;
+            }
             return result.async_return_type();
         }
         result
