@@ -645,6 +645,8 @@ const rows = data |> Option.unwrapOr([])
 // promised receiver or callback result. Dot and module calls work alike.
 // r.map(load).map(normalize).map(save) |> await? — no implicit catching.
 // Array.map(asyncFn) still produces Array<Promise<T>>. Ok(p) keeps p as data.
+// An arrow containing |> await is async. A promised Option cannot hold a
+// promise as data: use a record field instead so JS won't adopt the promise.
 // flow: stop locally on Err; None -> Err({ kind: "UnwrappedNone" }); await
 // promised containers at ?, union the errors, wrap the last value in Ok.
 export fn shipping(input: Result<number, string>, lookup: (number) -> Promise<Option<number>>) {

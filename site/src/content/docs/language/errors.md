@@ -147,6 +147,8 @@ export async function quote(
 
 The equivalent pipe is `order |> Result.map(lookup) |> Result.map(discount) |> Result.map(save)`. Append `|> await?` inside an async function to propagate the first failure. Rejections still reject. To store a promise as data, construct `Ok(promise)` explicitly. Array mapping keeps its normal JavaScript behavior: an async callback returns an array of promises, without an implicit wait.
 
+An arrow that uses `|> await` is async, even without an explicit `async`. When an async function, lifted chain or `flow` step returns `Promise<Option<T>>`, `T` must not itself be a promise. JavaScript would wait for that promise because `Some(x)` is just `x` at runtime. If the promise really is data, use a record such as `{ pending: task }` to preserve it.
+
 ## Bind dependent steps locally
 
 A `flow` block gives `?` its own return boundary. Use it when the next step needs earlier values or when a failure should stop only part of the function.
