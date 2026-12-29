@@ -1235,6 +1235,17 @@ impl Checker {
                         remaining.clone()
                     };
                 self.refine_immutable(name, narrowed);
+            } else if let ExprKind::Identifier(name) = &subject.kind
+                && let Some(payload) = remaining.option_inner()
+                && let PatternKind::Variant { name: variant, fields: VariantPatternFields::Positional(fields) } = &arm.pattern.kind
+                && variant.rsplit('.').next() == Some(type_layout::VARIANT_SOME)
+            {
+                let present = if matches!(fields.as_slice(), [Pattern { kind: PatternKind::Literal(LiteralPattern::Null), .. }]) {
+                    Type::Null
+                } else {
+                    payload.clone()
+                };
+                self.refine_immutable(name, present);
             }
             if !Self::null_pattern_possible(&remaining, &arm.pattern) {
                 self.emit_error(

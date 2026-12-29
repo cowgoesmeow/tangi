@@ -13342,3 +13342,16 @@ fn nested_lift_requires_a_consistent_effect_and_checks_the_awaited_input() {
     let bad = check("fn f(r: Result<number, string>, load: (number) -> Promise<string>, double: (number) -> number) { r.map(load).map(double) }");
     assert!(has_error(&bad, ErrorCode::TypeMismatch), "{bad:?}");
 }
+
+#[test]
+fn optional_match_does_not_drop_guarded_null_or_narrow_mutable_subjects() {
+    for source in [
+        "fn f(x: Option<number | null>, yes: boolean): number { match x { Some(null) when yes -> 0, Some(_) -> x, None -> 0 } }",
+        "fn f(x: Option<number>): number { let y = x
+ match y { Some(_) -> y, None -> 0 } }",
+        "fn f(x: Option<number>): number { match x { Some(_) -> 1, None -> x } }",
+    ] {
+        let diagnostics = check(source);
+        assert!(has_error(&diagnostics, ErrorCode::TypeMismatch), "{source}: {diagnostics:?}");
+    }
+}

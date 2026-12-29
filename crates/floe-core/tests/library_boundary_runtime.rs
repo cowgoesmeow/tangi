@@ -557,3 +557,22 @@ void (async () => {
 })();
 "#);
 }
+
+#[test]
+fn optional_match_narrows_the_immutable_subject_only_on_present_paths() {
+    strict_run(r#"
+export fn scale(value: Option<number | null>): number {
+    match value {
+        None -> -1,
+        Some(null) -> 0,
+        Some(_) -> value * 2,
+    }
+}
+export fn label(value: Option<string>): string {
+    match value { Some(_) when value == "" -> "empty", Some(_) -> value, None -> "missing" }
+}
+"#, r#"
+equal(scale(null), 0); equal(scale(undefined), -1); equal(scale(4), 8);
+equal(label(''), 'empty'); equal(label('abc'), 'abc'); equal(label(undefined), 'missing');
+"#);
+}
