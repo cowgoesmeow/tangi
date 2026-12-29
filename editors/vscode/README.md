@@ -4,7 +4,7 @@ Language support for Tangi, an independent continuation of [Floe](https://github
 
 [Try the playground](https://tangi.cowgoesmoo.org/playground/) · [Get started](https://tangi.cowgoesmoo.org/start/) · [Editor guide](https://tangi.cowgoesmoo.org/projects/editor/) · [Downloads](https://github.com/cowgoesmeow/tangi/releases)
 
-Tangi 0.39.0 is the first release under the Tangi name. Use `.tg` for source files and `tangi` for the CLI. Keep the matching Floe toolchain for projects that still use `.fl`.
+Use `.tg` for source files and `tangi` for the CLI. Keep the compiler and editor extension on the same release.
 
 ## Start with one file
 
@@ -43,7 +43,7 @@ Source and unqualified candidate builds contain no download pins and refuse mana
 For terminal builds and CI, [install mise and Bun](https://tangi.cowgoesmoo.org/start/) and pin the same release in your project:
 
 ```sh
-mise use github:cowgoesmeow/tangi@0.39.0
+mise use github:cowgoesmeow/tangi@0.39.1
 mise exec -- tangi --version
 ```
 
@@ -70,7 +70,7 @@ Tasks rediscover the compiler from the project root, honoring the project mise p
 | --- | --- | --- |
 | `tangi.serverPath` | Empty | Automatic discovery. Set an absolute executable path to override it. |
 | `tangi.compiler.autoInstall` | `prompt` | Ask first, download automatically (`always`), or do neither (`never`). User setting only. |
-| `tangi.compiler.version` | `bundled` | Target this extension’s release, or require an exact version such as `0.39.0`. Only the matched release has download checksums; supply other versions yourself. |
+| `tangi.compiler.version` | `bundled` | Target this extension’s release, or require an exact version such as `0.39.1`. Only the matched release has download checksums; supply other versions yourself. |
 | `tangi.compiler.useMise` | `true` | Consult project mise pins before PATH. |
 | `tangi.trace.server` | `off` | Set to `messages` or `verbose` to trace language-server communication. |
 

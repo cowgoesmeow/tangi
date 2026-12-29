@@ -47,13 +47,13 @@ Run **Tangi: Create Project** to choose a starter and a new folder. **Tangi: Ope
 
 ## Install the VSIX
 
-Download `tangi-vscode-0.39.0.vsix` and `SHA256SUMS` from [Tangi 0.39.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.39.0). Compare `sha256sum tangi-vscode-0.39.0.vsix` with its entry in `SHA256SUMS` before installing. Then run:
+Download `tangi-vscode-0.39.1.vsix` and `SHA256SUMS` from [Tangi 0.39.1](https://github.com/cowgoesmeow/tangi/releases/tag/v0.39.1). Compare `sha256sum tangi-vscode-0.39.1.vsix` with its entry in `SHA256SUMS` before installing. Then run:
 
 ```sh
-code --install-extension ./tangi-vscode-0.39.0.vsix --force
+code --install-extension ./tangi-vscode-0.39.1.vsix --force
 ```
 
-The Tangi VSIX (`cowgoesmoo.tangi` version `0.39.0`) targets compiler `0.39.0`.
+The Tangi VSIX (`cowgoesmoo.tangi` version `0.39.1`) targets compiler `0.39.1`.
 
 Install the matching CLI with the [project pin](/start/). Make it available on the editor's `PATH`, or set `tangi.serverPath` to the absolute path of that executable. Run **Developer: Reload Window** or **Tangi: Restart Language Server** after upgrades. To roll back to a release with a VSIX, install that verified VSIX with `--force`, restore its matching CLI and project artifact, and restart again.
 

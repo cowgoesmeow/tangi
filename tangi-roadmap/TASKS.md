@@ -1,8 +1,7 @@
-# 0.39 · Tangi
+# 0.39.1 · Mixed-language navigation
 
-[Previous plan](https://github.com/cowgoesmeow/privfloe/blob/v0.38.0-privfloe.1/floe-roadmap/TASKS.md) · [Baseline](BASELINE.md) · [Long-term targets](README.md)
+[Previous plan](https://github.com/cowgoesmeow/tangi/blob/v0.39.0/tangi-roadmap/TASKS.md) · [Baseline](BASELINE.md) · [Long-term targets](README.md)
 
-Preserve program semantics while moving from Floe to Tangi. Use the [upgrade and rollback guide](COMPATIBILITY.md#upgrade-and-rollback) to migrate complete projects.
-
-- Check the CLI, package integrations, editors and website against the same source revision.
-- Qualify the release archives and packaged extension together before publishing. Keep the Floe downloads available for rollback.
+- Resolve TSX imports through built packages containing inline tests without exposing test bodies in production maps.
+- Reject stale implementation edits and preserve ordinary TypeScript definition jumps.
+- Verify compiler archives and the matching editor extension together.
