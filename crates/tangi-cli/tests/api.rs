@@ -553,3 +553,49 @@ fn api_freezes_commonjs_import_equals_aliases() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("escapes declaration snapshot"));
 }
+
+#[test]
+fn rollback_checks_consumers_of_the_new_tangi_package() {
+    let dir = package();
+    let root = dir.path();
+    fs::write(
+        root.join("index.ts"),
+        "export function fee(n:number):number {return n}",
+    )
+    .unwrap();
+    ok(root, &["api", "snapshot"]);
+    let entry = ".=fee.tg";
+    let candidate = root.join("fee.tg");
+    let check = ["api", "check", "--entry", entry, "--rollback", "--json"];
+    fs::write(&candidate, "export fn fee(n: number): number { n }").unwrap();
+    let output = run(root, &check);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report, serde_json::json!({"compatible":true, "changes":[]}));
+    fs::write(
+        &candidate,
+        "export fn fee(n: number): number { n }\nexport fn waive(): number { 0 }",
+    )
+    .unwrap();
+    ok(root, &["api", "check", "--entry", entry]);
+    let output = run(root, &check);
+    assert!(!output.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["compatible"], false);
+    for change in report["changes"].as_array().unwrap() {
+        assert_eq!(change["direction"], "rollback");
+        assert_eq!(change["export"], "waive");
+        assert_eq!(change["after"], "<removed>");
+    }
+    assert_eq!(report["changes"][0]["path"], ".");
+    fs::write(&candidate, "export fn fee(n: string): string { n }").unwrap();
+    let output = run(root, &check[..5]);
+    assert!(!output.status.success());
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert!(text.contains("upgrade: . :: fee"), "{text}");
+    assert!(text.contains("rollback: . :: fee"), "{text}");
+}

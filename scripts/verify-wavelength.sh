@@ -4,8 +4,8 @@ set -euo pipefail
 source_root=$(realpath -e "${1:?pass the wavelength-floe workspace}")
 [[ $source_root == "$(realpath -e "$HOME/hobby/wavelength-floe")" ]]
 previous=$(realpath -e "${2:?pass the previous compiler}")
-[[ $("$previous" --version) == "tangi 0.46.0" ]] || {
-  echo 'The control must be the published Tangi 0.46.0 compiler' >&2
+[[ $("$previous" --version) == "tangi 0.47.0" ]] || {
+  echo 'The control must be the published Tangi 0.47.0 compiler' >&2
   exit 1
 }
 stages=(install)
@@ -14,8 +14,8 @@ if [[ -n ${3:-} ]]; then
   candidate=$(realpath -e "$3")
   previous_version=$("$previous" --version)
   candidate_version=$("$candidate" --version)
-  if [[ $candidate_version != "tangi 0.47.0" ]]; then
-    echo 'Pass the Tangi 0.47.0 candidate for the upgrade rehearsal' >&2
+  if [[ $candidate_version != "tangi 0.48.0" ]]; then
+    echo 'Pass the Tangi 0.48.0 candidate for the upgrade rehearsal' >&2
     exit 1
   fi
   stages+=(upgrade mixed rollback)
@@ -152,6 +152,18 @@ for stage in "${stages[@]}"; do
     --outDir internal packages/core/src/generated/experience.ts
   sha256sum internal/experience.d.ts >> "$work/$stage.types"
   (cd packages/testcore && bun run test)
+  # Resolve the built TypeScript surface explicitly: the package also advertises Tangi source.
+  if [[ -n $candidate ]]; then
+    (
+      cd packages/testcore
+      api=(--entry .=dist/index.d.ts)
+      if [[ $stage == install ]]; then
+        "$previous" api snapshot "${api[@]}" --output "$work/installed.json"
+      else
+        "$candidate" api check "$work/installed.json" "${api[@]}" --rollback --json
+      fi
+    )
+  fi
   "$source_root/packages/testcore/node_modules/.bin/tsc" -p consumer/tsconfig.json
   for runtime in node bun; do
     "$runtime" --input-type=module -e '
