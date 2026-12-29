@@ -44,6 +44,8 @@ export fn ready(): string {
     describe(value)
 }
 export fn failed(): string { describe(Failed(message: "missing")) }
+export fn index(): Map<string, string> { Array.indexBy(read().items, (s) => s) }
+export fn entries(): Map<string, number> { read().items |> Array.toMap((s) => (s, String.length(s))) }
 "#);
     assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
 }
