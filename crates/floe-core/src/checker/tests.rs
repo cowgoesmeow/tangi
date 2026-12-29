@@ -13371,6 +13371,10 @@ fn forward_inference_checks_transitive_inputs_and_results_in_dependency_order() 
 fn forward_calls_keep_each_declarations_lexical_captures() {
     for source in [
         "export fn first(): number { later() }
+fn make(useLater: boolean): number { if useLater { later() } else { 1 } }
+const seed = make(false)
+fn later(): number { seed }",
+        "export fn first(): number { later() }
 fn make(): number { 1 }
 const seed = make()
 fn later(): number { seed }",

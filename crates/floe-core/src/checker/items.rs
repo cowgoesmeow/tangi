@@ -613,6 +613,7 @@ impl Checker {
             .iter()
             .filter(|item| matches!(item.kind, ItemKind::Const(_)))
             .peekable();
+        let mut headers = super::HashMap::new();
         let mut visited = super::HashSet::new();
         let mut stack = Vec::new();
         for item_origin in &program.items {
@@ -653,7 +654,9 @@ impl Checker {
                                 continue;
                             }
                             functions.remove(decl.name.as_str());
-                            let header = self.declare_function(decl, item.span);
+                            let header = headers
+                                .remove(&item.span)
+                                .unwrap_or_else(|| self.declare_function(decl, item.span));
                             stack.push(Work::Body(decl, item.span, header));
                         }
                         ItemKind::ForBlock(_) => stack.push(Work::Check(item)),
@@ -667,11 +670,23 @@ impl Checker {
                 if !functions.is_empty() {
                     crate::walk::walk_item(item, &mut |expr| {
                         if let ExprKind::Identifier(name) = &expr.kind
-                            && let Some(dependency) = functions.get(name.as_str())
+                            && let Some(&dependency) = functions.get(name.as_str())
                             && (!matches!(item.kind, ItemKind::Const(_))
                                 || dependency.span.start < item.span.start)
                         {
-                            stack.push(Work::Visit(dependency));
+                            // A complete contract breaks function/value cycles. In
+                            // particular an initializer can call a function whose
+                            // body refers back to the value being initialized.
+                            if let ItemKind::Function(decl) = &dependency.kind
+                                && decl.return_type.is_some()
+                                && decl.params.iter().all(|p| p.type_ann.is_some())
+                            {
+                                let signature = self.declare_function(decl, dependency.span);
+                                headers.insert(dependency.span, signature);
+                                functions.remove(name.as_str());
+                            } else {
+                                stack.push(Work::Visit(dependency));
+                            }
                         }
                     });
                 }
