@@ -1,10 +1,10 @@
 # Tangi
 
-Language support for Tangi, an independent continuation of [Floe](https://github.com/floeorg/floe). The extension identity is [`cowgoesmoo.tangi`](https://open-vsx.org/extension/cowgoesmoo/tangi). Disable Floe extensions when migrating a project to Tangi.
+Tangi compiles to TypeScript. Write a function in a `.tg` file, import it from your TypeScript app, and use the extension to check types, follow definitions and rename symbols as you work.
 
 [Try the playground](https://tangi.cowgoesmoo.org/playground/) · [Get started](https://tangi.cowgoesmoo.org/start/) · [Editor guide](https://tangi.cowgoesmoo.org/projects/editor/) · [Downloads](https://github.com/cowgoesmeow/tangi/releases)
 
-Use `.tg` for source files and `tangi` for the CLI. Keep the compiler and editor extension on the same release.
+The example below handles two cases: a visitor with a name and a guest without one. Try removing the guest case. The editor shows which input you missed before you run the app.
 
 ## Start with one file
 
@@ -20,8 +20,22 @@ export fn greeting(name: Option<string>): string {
 }
 ```
 
-3. Choose **Install compiler** if prompted, or use **Tangi: Select Compiler** to select an existing `tangi` executable.
+3. Wait for **Tangi** in the status bar. On supported systems a missing compiler installs automatically. No terminal setup or project scaffold is needed to edit this file.
 4. Hover over `greeting`, try **Format Document**, or remove the `None` arm to see an exhaustiveness diagnostic. Click **Tangi** in the status bar to see the running compiler, its path and how it was selected.
+
+Run **Tangi: Check** from the Command Palette, then **Tangi: Build** to generate TypeScript. Both commands use the editor’s compiler.
+
+## Test the guest case (optional)
+
+For this test, install [Bun](https://bun.sh/) and restart your editor so it can find `bun`. Add the test below the function, save, place the cursor inside the test and run **Tangi: Test Nearest**. Change the fallback message and run it again to see what would break for guests.
+
+```tangi
+test "guests get a welcome" {
+    assert greeting(None) == "Welcome!"
+}
+```
+
+Type `efn`, `matcho` or `test` and choose the snippet from completions to insert an exported function, an optional-value match or a test. Use **Tab** to move between fields.
 
 Syntax highlighting and snippets work without the compiler. Diagnostics, completions, hover, navigation, rename and formatting use `tangi lsp`. In Restricted Mode the extension does not start executables or download a compiler.
 
@@ -36,14 +50,14 @@ In a trusted workspace the extension checks, in order:
 3. A compatible `tangi` on the editor’s `PATH` (same major and minor by default).
 4. A verified compiler in the editor’s extension storage.
 
-If none is available, the default is to **ask**. Managed installs support **Linux x64 and ARM64 (glibc)** and **Windows x64**, with system `tar`. The extension downloads the matching release from GitHub over HTTPS, verifies the archive and executable against SHA-256 digests shipped in the extension, and keeps the executable in editor storage. The VSIX contains no compiler. No shell profile or global `PATH` is changed. Other platforms require a compatible local build.
+If none is available, the extension installs a verified compiler automatically in trusted folders. Managed installs support **Linux x64 and ARM64 (glibc)** and **Windows x64**, with system `tar`. The extension downloads the matching release from GitHub over HTTPS, verifies the archive and executable against SHA-256 digests shipped in the extension, and keeps the executable in editor storage. The VSIX contains no compiler. No shell profile or global `PATH` is changed. Other platforms require a compatible local build.
 
-Source and unqualified candidate builds contain no download pins and refuse managed installation. Release packaging derives pins from the real archives beside the VSIX; it never reuses historical Floe checksums.
+Managed installation is available in release builds. If you built the extension from source, select an existing compiler instead.
 
 For terminal builds and CI, [install mise and Bun](https://tangi.cowgoesmoo.org/start/) and pin the same release in your project:
 
 ```sh
-mise use github:cowgoesmeow/tangi@0.39.1
+mise use github:cowgoesmeow/tangi@0.39.2
 mise exec -- tangi --version
 ```
 
@@ -69,16 +83,23 @@ Tasks rediscover the compiler from the project root, honoring the project mise p
 | Setting | Default | Behavior |
 | --- | --- | --- |
 | `tangi.serverPath` | Empty | Automatic discovery. Set an absolute executable path to override it. |
-| `tangi.compiler.autoInstall` | `prompt` | Ask first, download automatically (`always`), or do neither (`never`). User setting only. |
-| `tangi.compiler.version` | `bundled` | Target this extension’s release, or require an exact version such as `0.39.1`. Only the matched release has download checksums; supply other versions yourself. |
+| `tangi.compiler.autoInstall` | `always` | Automatically install a missing compiler in trusted folders. Set `prompt` to ask first or `never` to disable automatic downloads. User setting only. |
+| `tangi.compiler.version` | `bundled` | Target this extension’s release, or require an exact version such as `0.39.2`. Only the matched release has download checksums; supply other versions yourself. |
 | `tangi.compiler.useMise` | `true` | Consult project mise pins before PATH. |
 | `tangi.trace.server` | `off` | Set to `messages` or `verbose` to trace language-server communication. |
 
-Use the editor’s native `editor.formatOnSave` setting under `[tangi]` for format on save.
+No settings are required. To format only Tangi files on save and ask before downloading a compiler, add these entries to your **User Settings (JSON)**:
+
+```json
+{
+  "[tangi]": { "editor.formatOnSave": true },
+  "tangi.compiler.autoInstall": "prompt"
+}
+```
 
 ## Troubleshooting
 
 - **Highlighting only?** Check workspace trust, then run **Tangi: Show Compiler Information**. For a missing pin review the mise configuration before trusting it, run `mise install`, and restart the server.
 - **Wrong version?** Check `tangi.serverPath` and `tangi.compiler.version`. Explicit paths and project pins take precedence; other minor versions may not support all features.
 - **Offline or download blocked?** Select an existing binary. For a checksum failure, do not bypass verification. Check the [release downloads](https://github.com/cowgoesmeow/tangi/releases) and retry.
-- **Still stuck?** Check **Output → Tangi Language Server**. Disable `floeorg.floe` and the historical `cowgoesmeow.floe` extension if installed.
+- **Still stuck?** Check **Output → Tangi Language Server** for the selected compiler and startup errors.
