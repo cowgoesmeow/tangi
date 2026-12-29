@@ -118,6 +118,13 @@ impl Checker {
     fn check_expr_with_pipe_literal(&mut self, expr: &Expr, pipe_array_literal: bool) -> Type {
         let error_count = self.problems.error_count();
         let ty = self.check_expr_inner(expr, pipe_array_literal);
+        // Promise adoption happens before consumers see a value, regardless of
+        // whether it is bound with ?, explicitly awaited, or used by a mapper.
+        if let Type::Promise(inner) = &ty
+            && self.problems.error_count() == error_count
+        {
+            self.check_async_option_payload(inner, expr.span);
+        }
         if self.problems.error_count() == error_count
             && matches!(expr.kind, ExprKind::Call { .. } | ExprKind::Pipe { .. })
             && let Some(inner) = (match &ty { Type::Promise(t) => t.option_inner(), _ => ty.option_inner() })
@@ -722,9 +729,6 @@ impl Checker {
     fn check_flow_bind(&mut self, ty: Type, span: Span) -> Type {
         let promised = matches!(ty, Type::Promise(_));
         let ty = if promised { ty.awaited_type() } else { ty };
-        if promised && !self.check_async_option_payload(&ty, span) {
-            return Type::Error;
-        }
         let flow = self.ctx.flow.as_mut().expect("inside flow");
         flow.suspends |= promised;
         if let Some(error) = ty.result_err() {
@@ -2053,10 +2057,16 @@ impl Checker {
                     .filter(|(arg, _)| is_hole(arg))
                     .map(|(_, p)| p.deep_resolved())
                     .collect();
+                let output = self.lifted_result(callee.id, lift, inst_ret.deep_resolved());
+                // The enclosing expression is a function, not the promised
+                // value that will be created when its holes are supplied.
+                if let Type::Promise(inner) = &output {
+                    self.check_async_option_payload(inner, span);
+                }
                 return Type::Function {
                     required_params: params.len(),
                     params,
-                    return_type: Arc::new(self.lifted_result(callee.id, lift, inst_ret.deep_resolved())),
+                    return_type: Arc::new(output),
                 };
             }
             let null_only = non_arrow_args.first().is_some_and(|(_, ty, _)| {
@@ -5262,11 +5272,7 @@ impl Checker {
 
     fn lift_argument(&mut self, lift: &mut Lift, slot: usize, actual: Type, expected: Option<&Type>, span: Span) -> Type {
         if slot != 1 {
-            let actual = lift.argument(slot, actual);
-            if slot == 0 && lift.input {
-                self.check_async_option_payload(&actual, span);
-            }
-            return actual;
+            return lift.argument(slot, actual);
         }
         let actual = self.specialize_callback(actual);
         if let Type::Function { params, return_type, .. } = &actual {

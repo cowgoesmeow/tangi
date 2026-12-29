@@ -90,10 +90,6 @@ impl Checker {
         if lift.input || lift.callback {
             let dispatch = self.expr_types.resolution_mut().dispatch.get_mut(&id).expect("checked intrinsic");
             dispatch.lift = lift;
-            let span = dispatch.span;
-            if !self.check_async_option_payload(&result, span) {
-                return Type::Error;
-            }
             return result.async_return_type();
         }
         result

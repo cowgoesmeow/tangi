@@ -8,6 +8,15 @@ fn lifted_options_reject_promise_payload_assimilation() {
     let tmp = tempfile::tempdir().unwrap();
     let compiler = PackageCompiler::new(tmp.path().to_owned());
     for source in [
+        r#"export fn make(fallback: () -> Promise<Option<Promise<number>>>) { Option.orElse(_, fallback) }"#,
+        r#"export fn pending(value: Option<Promise<number>>): Promise<Option<Promise<number>>> { value }"#,
+        r#"export fn f(r: Promise<Option<Promise<number>>>, h: (Promise<number>) -> string) {
+    flow {
+        const x = r |> await
+        h(x?)
+    }
+}"#,
+        r#"export fn f(r: Promise<Option<Promise<number>>>) { Promise.await(r) }"#,
         r#"export fn f(r: Promise<Option<number>>, g: (number) -> Option<Promise<number>>, h: (Promise<number>) -> string) { r.flatMap(g).map(h) }"#,
         r#"export fn f(r: Promise<Option<Promise<number>>>, h: (Promise<number>) -> string) { r.map(h) }"#,
         r#"export fn f(r: Option<Promise<number>>, g: () -> Promise<Option<Promise<number>>>) { r.orElse(g) }"#,
