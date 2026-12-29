@@ -29,8 +29,10 @@ pub(super) struct Options {
     json: bool,
 }
 
-fn revision(source: &str) -> String {
-    format!("{:016x}", ModuleInterface::fingerprint(source.as_bytes()))
+fn revision(path: &str, source: &str, edits: &[Edit]) -> Result<String> {
+    let input = ModuleInterface::fingerprint(source.as_bytes());
+    let proposal = serde_json::to_vec(&(path, input, edits))?;
+    Ok(format!("{:016x}", ModuleInterface::fingerprint(&proposal)))
 }
 
 impl Options {
@@ -76,14 +78,14 @@ impl Options {
             .to_str()
             .context("path must be UTF-8")?
             .replace(std::path::MAIN_SEPARATOR, "/");
-        let current = revision(&source);
+        let mut report = Report::read(&compiler, &file, &source);
+        let current = revision(&relative, &source, &report.edits)?;
         if let Some(requested) = &self.apply {
             ensure!(
                 *requested == current,
-                "stale source revision; inspect again"
+                "stale source revision or changed proposal; inspect again"
             );
         }
-        let mut report = Report::read(&compiler, &file, &source);
         let mut applied = false;
         let mut final_revision = current;
         if self.apply.is_some() && !report.edits.is_empty() {
@@ -94,8 +96,8 @@ impl Options {
                 checked.clean() && checked.edits.is_empty(),
                 "repair does not converge to a clean check; no changes written"
             );
+            final_revision = revision(&relative, &candidate, &checked.edits)?;
             crate::fixes::replace(&file, &source, &candidate)?;
-            final_revision = revision(&candidate);
             report = checked;
             applied = true;
         } else if self.apply.is_some() && !report.clean() {
@@ -166,15 +168,12 @@ impl Report {
                 }
                 _ => continue,
             };
-            let mut uses = module
-                .references
-                .definition_for_name(name)
-                .map(|span| module.references.find_references(span).to_vec())
-                .unwrap_or_default();
+            let mut uses = module.references.find_references(item.span).to_vec();
+            let signature = module.name_type_map.get(name).map(ToString::to_string);
             uses.sort_by_key(|span| (span.start, span.end));
             self.declarations
                 .push(json!({"name": name, "kind": kind, "exported": exported,
-                "span": item.span, "type": module.name_types.get(name), "uses": uses}));
+                "span": item.span, "type": signature, "uses": uses}));
         }
         if let Some(query) = &module.expression {
             self.expression = json!({"span": query.span, "actual": query.actual.to_string(),

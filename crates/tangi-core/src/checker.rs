@@ -258,6 +258,8 @@ pub struct ExpressionInfo {
     pub actual: Type,
     pub expected: Option<Type>,
     pub functions: std::collections::BTreeMap<String, String>,
+    // Function bodies can refer to later functions, unlike module initializers.
+    forward_locals: Option<std::collections::HashSet<String>>,
 }
 
 /// The Tangi type checker.
@@ -834,6 +836,30 @@ impl Checker {
         std::mem::take(&mut self.shadowed_keyword_exprs)
     }
 
+    fn complete_query(&mut self, program: &Program) {
+        let Some(query) = self.expression_info.as_mut() else {
+            return;
+        };
+        let Some(locals) = query.forward_locals.take() else {
+            return;
+        };
+        if query.actual.is_undetermined() {
+            return;
+        }
+        for item in &program.items {
+            if let ItemKind::Function(function) = &item.kind
+                && !locals.contains(&function.name)
+                && let Some(signature) = self.name_type_map.get(&function.name)
+                && let Type::Function { params, .. } = signature.as_ref()
+                && params.first() == Some(&query.actual)
+            {
+                query
+                    .functions
+                    .insert(function.name.clone(), signature.to_string());
+            }
+        }
+    }
+
     /// Run all checks and return all maps. Takes `&mut self` so callers
     /// that need additional state off the checker (references, traits,
     /// etc.) can read it afterward.
@@ -1288,6 +1314,7 @@ impl Checker {
                     .or_insert_with(|| std::sync::Arc::new(ty.clone()));
             }
         }
+        self.complete_query(program);
 
         self.check_visibility(program);
         self.problems.sort();

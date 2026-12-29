@@ -193,6 +193,8 @@ impl Checker {
                 .clone()
                 .filter(|ty| !ty.is_undetermined()),
             functions,
+            forward_locals: (self.env.function_cutoff == usize::MAX)
+                .then(|| self.env.local_names().cloned().collect()),
         }));
     }
 

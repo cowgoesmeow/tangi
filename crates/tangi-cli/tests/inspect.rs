@@ -87,6 +87,68 @@ fn repair_is_revision_bound_checked_and_idempotent() {
     assert_eq!(std::fs::read_to_string(file).unwrap(), partial);
 }
 
+#[test]
+fn a_changed_import_cannot_authorize_a_different_repair() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("main.tg");
+    let dependency = root.path().join("types.tg");
+    let source =
+        "import { User } from \"./types\"\nexport fn label(user: User): string { user.nam }\n";
+    std::fs::write(&file, source).unwrap();
+    std::fs::write(&dependency, "export struct User { name: string }\n").unwrap();
+    let before = record(&inspect(root.path(), &["main.tg"]));
+    assert_eq!(before["edits"][0]["replacement"], "name");
+    std::fs::write(&dependency, "export struct User { num: string }\n").unwrap();
+    let after = record(&inspect(root.path(), &["main.tg"]));
+    assert_eq!(after["edits"][0]["replacement"], "num");
+    let result = inspect(
+        root.path(),
+        &["main.tg", "--apply", before["revision"].as_str().unwrap()],
+    );
+    assert!(!result.status.success());
+    assert_eq!(std::fs::read_to_string(file).unwrap(), source);
+}
+
+#[test]
+fn forward_functions_respect_scope_and_top_level_identity() {
+    let root = tempfile::tempdir().unwrap();
+    let source = "const amount = 23\nfn first(): number { 24 }\nfn local(): string { const amount = \"local\" amount }\nfn shadow(double: string): number { 25 }\nfn double(n: number): number { n + n }\n";
+    std::fs::write(root.path().join("main.tg"), source).unwrap();
+    for (needle, visible) in [("23", false), ("24", true), ("25", false)] {
+        let offset = source.find(needle).unwrap().to_string();
+        let report = record(&inspect(root.path(), &["main.tg", "--at", &offset]));
+        assert_eq!(
+            report["expression"]["functions"]["double"].is_string(),
+            visible,
+            "{report}"
+        );
+        assert_eq!(report["declarations"][0]["type"], "number");
+        assert_eq!(report["declarations"][0]["uses"], serde_json::json!([]));
+    }
+}
+
+#[test]
+fn first_test_only_dependency_is_deterministic() {
+    let root = tempfile::tempdir().unwrap();
+    for name in ["a", "b"] {
+        std::fs::write(
+            root.path().join(format!("{name}.test.tg")),
+            format!("export const {name} = 1\n"),
+        )
+        .unwrap();
+    }
+    std::fs::write(root.path().join("main.tg"),"import { b } from \"./b.test\"\nimport { a } from \"./a.test\"\nexport const sum = a + b\n").unwrap();
+    let result = record(&inspect(root.path(), &["main.tg"]));
+    assert!(
+        result["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["message"].as_str().unwrap().ends_with("a.test.tg")),
+        "{result}"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn inspection_refuses_symlinked_parents_and_out_of_scope_paths() {

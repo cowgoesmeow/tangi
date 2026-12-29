@@ -577,7 +577,8 @@ impl PackageCompiler {
         if !is_test_module(path)
             && let Some(test) = dep_paths
                 .iter()
-                .find(|dependency| is_test_module(dependency))
+                .filter(|dependency| is_test_module(dependency))
+                .min()
         {
             graph_diagnostics.push(Diagnostic::error(
                 format!(
