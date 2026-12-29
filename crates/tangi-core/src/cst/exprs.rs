@@ -4,7 +4,20 @@ impl<'src> CstParser<'src> {
     // ── Expressions ─────────────────────────────────────────────
 
     pub(super) fn parse_expr(&mut self) {
-        self.nested(Self::parse_or_expr);
+        self.nested(Self::parse_implies_expr);
+    }
+
+    fn parse_implies_expr(&mut self) {
+        let checkpoint = self.builder.checkpoint();
+        self.parse_or_expr();
+        if self.at_identifier("implies") {
+            self.builder
+                .start_node_at(checkpoint, SyntaxKind::IMPLIES_EXPR.into());
+            self.bump();
+            self.eat_trivia();
+            self.nested(Self::parse_implies_expr);
+            self.builder.finish_node();
+        }
     }
 
     /// Generic left-associative binary parser. Parses `next (op next)*`,

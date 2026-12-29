@@ -795,6 +795,92 @@ mod tests {
     }
 
     #[test]
+    fn contracts_preserve_body_and_clause_order() {
+        let ItemKind::Function(function) = first_item(
+            "fn keep(x: boolean): boolean\nensures x implies result\nrequires x\ninvariant x\nensures result { x }",
+        ) else {
+            panic!("expected function")
+        };
+        assert_eq!(
+            function
+                .contracts
+                .iter()
+                .map(|clause| clause.kind)
+                .collect::<Vec<_>>(),
+            vec![
+                ContractKind::Ensures,
+                ContractKind::Requires,
+                ContractKind::Invariant,
+                ContractKind::Ensures
+            ],
+        );
+        assert!(matches!(function.body.kind, ExprKind::Block(_)));
+        assert!(matches!(
+            function.contracts[0].condition.kind,
+            ExprKind::Binary { op: BinOp::Or, .. }
+        ));
+    }
+
+    #[test]
+    fn implication_is_right_associative_and_below_disjunction() {
+        let ExprKind::Binary {
+            left,
+            op: BinOp::Or,
+            right,
+        } = first_expr("a || b implies c implies d")
+        else {
+            panic!("expected lowered implication")
+        };
+        let ExprKind::Unary {
+            op: UnaryOp::Not,
+            operand,
+        } = left.kind
+        else {
+            panic!("expected negated antecedent")
+        };
+        assert!(matches!(
+            operand.kind,
+            ExprKind::Binary { op: BinOp::Or, .. }
+        ));
+        assert!(matches!(right.kind, ExprKind::Binary { op: BinOp::Or, .. }));
+        let ExprKind::Binary { left, right, .. } = first_expr("implies implies implies") else {
+            panic!("expected implication with contextual names")
+        };
+        let ExprKind::Unary { operand, .. } = left.kind else {
+            panic!("expected negated identifier")
+        };
+        assert!(matches!(&operand.kind, ExprKind::Identifier(name) if name == "implies"));
+        assert!(matches!(&right.kind, ExprKind::Identifier(name) if name == "implies"));
+    }
+
+    #[test]
+    fn properties_lower_typed_parameters_and_assertions() {
+        let ItemKind::TestBlock(property) = first_item(
+            "property \"identity\" (x: boolean, y: boolean,) { const once = x assert once implies y }",
+        ) else {
+            panic!("expected property")
+        };
+        assert_eq!(property.name, "identity");
+        assert_eq!(
+            property
+                .params
+                .iter()
+                .map(|param| param.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["x", "y"]
+        );
+        assert!(property.params.iter().all(|param| param.type_ann.is_some()));
+        assert!(matches!(
+            property.body.as_slice(),
+            [TestStatement::Let(..), TestStatement::Assert(_, _)]
+        ));
+        let ItemKind::TestBlock(test) = first_item("test \"ordinary\" { assert true }") else {
+            panic!("expected test")
+        };
+        assert!(test.params.is_empty());
+    }
+
+    #[test]
     fn expression_columns_count_bytes_after_crlf_and_utf8() {
         let source = "const n = 1\r\nconst text = \"é\" + suffix\n";
         let mut position = None;

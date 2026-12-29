@@ -29,12 +29,21 @@ impl Formatter<'_> {
         let Some(name) = name else {
             return self.fmt_verbatim(node);
         };
-        pretty::concat(vec![
-            pretty::str("test "),
+        let mut parts = vec![
+            pretty::str(if node.kind() == SyntaxKind::PROPERTY_BLOCK {
+                "property "
+            } else {
+                "test "
+            }),
             pretty::str(name.text()),
-            pretty::str(" "),
-            self.fmt_body(node, true),
-        ])
+        ];
+        if node.kind() == SyntaxKind::PROPERTY_BLOCK {
+            parts.push(pretty::str(" "));
+            parts.push(pretty::group(self.fmt_list_body(node, "(", ")", false)));
+        }
+        parts.push(pretty::str(" "));
+        parts.push(self.fmt_body(node, true));
+        pretty::concat(parts)
     }
 
     fn fmt_body(&mut self, node: &SyntaxNode, test: bool) -> Document {
@@ -558,6 +567,9 @@ impl Formatter<'_> {
                         SyntaxKind::GREATER_EQUAL => Some(">="),
                         SyntaxKind::AMP_AMP => Some("&&"),
                         SyntaxKind::PIPE_PIPE => Some("||"),
+                        SyntaxKind::IDENT if phase == 1 && tok.text() == "implies" => {
+                            Some("implies")
+                        }
                         _ => None,
                     };
                     if let Some(op) = op_str {
