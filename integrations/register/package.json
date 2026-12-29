@@ -1,6 +1,6 @@
 {
   "name": "@tangilang/register",
-  "version": "0.45.0",
+  "version": "0.46.0",
   "description": "Node.js loader hook for Tangi - resolve .tg imports at runtime",
   "type": "module",
   "main": "dist/index.js",
