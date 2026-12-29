@@ -1,9 +1,10 @@
-local M = { version = "0.37.0-privfloe.1", compatibility = "floe-0.37" }
+local M = { version = "0.38.0-privfloe.1", compatibility = "floe-0.38" }
 
 -- Exercise the loaded language, not a sidecar beside a possibly shadowed parser.
 M.samples = {
   { "use", "use resource <- open()" },
   { "collect", "const xs = collect { 1 }" },
+  { "await", "const result = input.await?" },
   { "type", "type Count = number" },
   { "struct", "struct Point { x: number }" },
   { "enum", "enum Id { Id(string), }" },

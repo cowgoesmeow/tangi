@@ -1,0 +1,7 @@
+type User = { name: string, age: number }
+
+export fn greeting({ name: display, age }: User): string {
+    if age >= 18 { display } else { "young" }
+}
+
+export const message = greeting({ name: "Ada", age: 37 })

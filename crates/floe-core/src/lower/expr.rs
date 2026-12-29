@@ -188,6 +188,7 @@ impl Lowerer<'_> {
                 // Find the field name: the token AFTER the DOT
                 let mut found_dot = false;
                 let mut field = String::new();
+                let mut field_span = span;
                 for token in node.children_with_tokens() {
                     if let Some(token) = token.as_token() {
                         if token.kind() == SyntaxKind::DOT {
@@ -196,9 +197,28 @@ impl Lowerer<'_> {
                             && !matches!(token.kind(), SyntaxKind::WHITESPACE | SyntaxKind::COMMENT)
                         {
                             field = token.text().to_string();
+                            field_span = self.token_span(token);
                             break;
                         }
                     }
+                }
+                // A called `.await()` is an ordinary JavaScript member call.
+                // Bare `.await` is the postfix spelling of the await pipe.
+                let called = node.parent().is_some_and(|parent| {
+                    parent.kind() == SyntaxKind::CALL_EXPR
+                        && parent.children().next().as_ref() == Some(node)
+                });
+                let named_await =
+                    matches!(&object.kind, ExprKind::Identifier(name) if name == "Promise");
+                if field == "await" && !called && !named_await {
+                    let rhs = self.expr(ExprKind::Identifier("await".into()), field_span);
+                    return Some(self.expr(
+                        ExprKind::Pipe {
+                            left: Box::new(object),
+                            right: Box::new(rhs),
+                        },
+                        span,
+                    ));
                 }
                 Some(self.expr(
                     ExprKind::Member {
@@ -560,8 +580,18 @@ impl Lowerer<'_> {
                 let mut fields = Vec::new();
                 for child in node.children() {
                     if child.kind() == SyntaxKind::OBJECT_FIELD {
-                        let idents = self.collect_idents(&child);
-                        if let Some(key) = idents.first() {
+                        let key = child.children_with_tokens().find_map(|element| {
+                            let token = element.into_token()?;
+                            if token.kind().is_trivia() {
+                                return None;
+                            }
+                            Some(if token.kind() == SyntaxKind::STRING {
+                                self.unquote_string(token.text())
+                            } else {
+                                token.text().to_string()
+                            })
+                        });
+                        if let Some(key) = key {
                             let value =
                                 self.lower_object_field_value(&child).unwrap_or_else(|| {
                                     // Shorthand: { name } means { name: name }
@@ -570,7 +600,7 @@ impl Lowerer<'_> {
                                         self.node_span(&child),
                                     )
                                 });
-                            fields.push((key.clone(), value));
+                            fields.push((key, value));
                         }
                     }
                 }

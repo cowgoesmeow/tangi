@@ -956,6 +956,25 @@ fn simulate_hover(source: &str, name: &str) -> Option<String> {
 }
 
 #[test]
+fn hover_record_destructuring_function_parameter_alias() {
+    let source = "type User = { name: string, age: number }\n\
+        fn greet({ name: display, age }: User): string { display }";
+    let detail = simulate_hover(source, "display").expect("alias is indexed");
+    assert!(detail.contains("string"), "{detail}");
+    let (index, _) = build_index_and_types(source);
+    assert!(!index.find_by_name("name").iter().any(|symbol|
+        symbol.kind == tower_lsp::lsp_types::SymbolKind::VARIABLE), "field key is not a local binding");
+    assert!(index.find_by_name("_display_age").is_empty(), "synthetic parameter is hidden");
+    let analysis = analyse::analyse_module(source, ModuleInputs::default());
+    let use_offset = source.rfind("display").unwrap();
+    let definition = analysis.references.definition_at_offset(use_offset).expect("alias definition");
+    let binding_offset = source.find("display").unwrap();
+    assert_eq!((definition.start, definition.end), (binding_offset, binding_offset + "display".len()));
+    assert!(analysis.references.find_references(definition).iter()
+        .any(|reference| reference.start == use_offset));
+}
+
+#[test]
 fn hover_destructured_const_shows_type() {
     let source = r#"
 import { useState } from "react"

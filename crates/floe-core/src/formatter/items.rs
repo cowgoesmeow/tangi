@@ -353,9 +353,9 @@ impl Formatter<'_> {
         if has_self {
             parts.push(pretty::str("self"));
         } else if has_lbrace {
-            let idents = self.collect_idents_before_colon_or_eq(node);
+            let fields = self.collect_destructure_fields(node);
             parts.push(pretty::str("{ "));
-            parts.push(pretty::str(idents.join(", ")));
+            parts.push(pretty::str(fields.join(", ")));
             parts.push(pretty::str(" }"));
         } else if has_lparen {
             let idents = self.collect_idents_before_colon_or_eq(node);

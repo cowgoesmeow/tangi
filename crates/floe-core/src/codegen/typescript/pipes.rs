@@ -239,6 +239,83 @@ impl TypeScriptGenerator<'_> {
         }
     }
 
+    fn contextual_hole_types(
+        &self,
+        stage: &TypedExpr,
+        args: &[TypedArg],
+        inference: bool,
+    ) -> Vec<Option<String>> {
+        // Parameters<typeof fn> loses the instantiation of a generic function.
+        // Keep the checked inputs when a captured callback constrains the holes.
+        if (inference
+                || args
+                    .iter()
+                    .any(|arg| self.ctx.resolution.callback_hints.contains(&value(arg).id)))
+            && let Type::Function { params, .. } = stage.ty.as_ref()
+        {
+            params
+                .iter()
+                .map(|ty| self.callback_input(ty))
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn emit_intrinsic_template(
+        &mut self,
+        dispatch: Option<&crate::checker::Dispatch>,
+        template: &str,
+        values: &[String],
+    ) -> String {
+        if let Some(d) = dispatch
+            && d.lift.input
+        {
+            let binding = self.fresh_capture_name();
+            let awaited;
+            let body = if d.lift.callback {
+                awaited = template.replace("($1)(", "await ($1)(");
+                &awaited
+            } else {
+                template
+            };
+            let prefix = if d.lift.callback { "async " } else { "" };
+            let body = self.apply_stdlib_template(body, &[binding.clone(), values[1].clone()]);
+            format!("({}).then({prefix}{binding} => {body})", values[0])
+        } else if let Some(d) = dispatch
+            && d.lift.callback
+        {
+            // Invoke immediately on the selected track. A skipped callback
+            // still has a promise result, even for an already-known Err.
+            let mapping = match (d.receiver.as_str(), d.method.as_str()) {
+                ("Result", "map") => {
+                    "$0.ok ? ($1)($0.value).then(value => ({ ok: true as const, value })) : Promise.resolve($0)"
+                }
+                ("Result", "mapErr") => {
+                    "$0.ok ? Promise.resolve($0) : ($1)($0.error).then(error => ({ ok: false as const, error }))"
+                }
+                ("Result", "flatMap") => "$0.ok ? ($1)($0.value) : Promise.resolve($0)",
+                ("Result", "orElse") => "$0.ok ? Promise.resolve($0) : ($1)($0.error)",
+                ("Option", "orElse") => "$0 !== undefined ? Promise.resolve($0) : ($1)()",
+                ("Option", _) => "$0 !== undefined ? ($1)($0) : Promise.resolve(undefined)",
+                _ => unreachable!("checked lifting operation"),
+            };
+            if !self.reserved_capture_names.contains("Promise") {
+                return self.apply_stdlib_template(mapping, values);
+            }
+            // Avoid capturing a source binding on the skipped track. Even
+            // globalThis can be shadowed; an async identity needs no globals.
+            let resolve = if self.reserved_capture_names.contains("globalThis") {
+                "(async <T,>(value: T) => value)"
+            } else {
+                "globalThis.Promise.resolve"
+            };
+            self.apply_stdlib_template(&mapping.replace("Promise.resolve", resolve), values)
+        } else {
+            self.apply_stdlib_template(template, values)
+        }
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(super) fn emit_invocation(
         &mut self,
@@ -266,6 +343,7 @@ impl TypeScriptGenerator<'_> {
             }
             _ => (stage, &[], &[]),
         };
+        let pipe = pipe.or_else(|| Invocation::intrinsic_receiver(&ctx.resolution, callee));
         let intrinsic = (plan.target == Target::Intrinsic).then(|| {
             let dispatch = &ctx.resolution.dispatch[&callee.id];
             ctx.stdlib
@@ -311,6 +389,7 @@ impl TypeScriptGenerator<'_> {
         // A callback literal may be created in the absent branch, but callback
         // factories must still run eagerly, even when the option is present.
         let coalesce = !partial
+            && !dispatch.is_some_and(|d| d.lift.input || d.lift.callback)
             && dispatch.is_some_and(|d| {
                 d.receiver == "Option"
                     && matches!(d.method.as_str(), "unwrapOr" | "unwrapOrElse" | "or" | "orElse")
@@ -323,25 +402,25 @@ impl TypeScriptGenerator<'_> {
                 Input::Argument(i) => self.coalescible_operand(value(&args[*i])),
                 _ => false,
             });
-        if coalesce {
-            template = Some(if lazy_fallback {
-                "(($0) ?? ($1)())"
-            } else {
-                "(($0) ?? ($1))"
-            });
-        }
+        let guard = dispatch.is_some_and(|d| d.receiver == "Bool" && d.method == "guard");
+        template = match (coalesce, lazy_fallback, guard) {
+            (true, true, _) => Some("(($0) ?? ($1)())"),
+            (true, false, _) => Some("(($0) ?? ($1))"),
+            (_, _, true) => Some("(($0) ? ($2)() : ($1))"),
+            _ => template,
+        };
         // Bool.guard reads its condition exactly once before branching. Only
         // inert defaults/callbacks can move into the branch; eager factories
         // and mutable reads retain the invocation's ordered captures.
-        let boolean_guard = !partial
-            && dispatch.is_some_and(|d| d.receiver == "Bool" && d.method == "guard")
-            && plan.slots.iter().skip(1).copied().all(inert);
-        if dispatch.is_some_and(|d| d.receiver == "Bool" && d.method == "guard") {
-            template = Some("(($0) ? ($2)() : ($1))");
-        }
+        let boolean_guard = !partial && guard && plan.slots.iter().skip(1).copied().all(inert);
+        // A .then receiver occurs once before its continuation. Only inert
+        // callbacks can move into it; factories and mutable reads stay eager.
+        let continuation = dispatch.is_some_and(|d| d.lift.input)
+            && matches!(plan.slots.as_slice(), [Input::Pipe, Input::Argument(0)] | [Input::Argument(0), Input::Argument(1)])
+            && inert(plan.slots[1]);
         let bindings = if !partial
             && !plan.bindings.is_empty()
-            && (coalesce || boolean_guard
+            && (coalesce || boolean_guard || continuation
                 || ((pipe.is_none()
                     || (plan.slots.first() == Some(&Input::Pipe)
                         && !plan.slots[1..].contains(&Input::Pipe)))
@@ -369,20 +448,8 @@ impl TypeScriptGenerator<'_> {
         };
         let inferred_capture = Self::captures_receiver(plan, callee);
         let inference = inferred_capture || matches!(plan.target, Target::Guarded { .. });
-        // Parameters<typeof fn> loses the instantiation of a generic function.
-        // Keep the checked inputs when a captured callback constrains the holes.
-        let contextual_holes = if partial
-            && bindings.contains(&Input::Callee)
-            && (inference
-                || args
-                    .iter()
-                    .any(|arg| ctx.resolution.callback_hints.contains(&value(arg).id)))
-            && let Type::Function { params, .. } = stage.ty.as_ref()
-        {
-            params
-                .iter()
-                .map(|ty| self.callback_input(ty))
-                .collect::<Vec<_>>()
+        let contextual_holes = if partial && bindings.contains(&Input::Callee) {
+            self.contextual_hole_types(stage, args, inference)
         } else {
             Vec::new()
         };
@@ -506,7 +573,8 @@ impl TypeScriptGenerator<'_> {
             let values = slots
                 .map(|s| Self::doc_to_string(&operand(s, false)))
                 .collect::<Vec<_>>();
-            docs.push(pretty::str(self.apply_stdlib_template(template, &values)));
+            let code = self.emit_intrinsic_template(dispatch, template, &values);
+            docs.push(pretty::str(code));
         } else {
             if plan.target == Target::Trait {
                 let dispatch = &ctx.resolution.dispatch[&callee.id];

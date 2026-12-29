@@ -1,6 +1,6 @@
 # Floe roadmap
 
-[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility and rollback](COMPATIBILITY.md) · [Last shipped plan: 0.36](https://github.com/cowgoesmeow/privfloe/tree/v0.36.0-privfloe.2/floe-roadmap)
+[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility and rollback](COMPATIBILITY.md) · [Last shipped plan: 0.37](https://github.com/cowgoesmeow/privfloe/tree/v0.37.0-privfloe.1/floe-roadmap)
 
 **Goal:** A TypeScript team can move a domain module to Floe, use it from an unchanged application, debug it in its normal editor, and ship or roll it back without maintaining a second implementation. Floe should earn its place through precise types, readable data transformations, exhaustive matching and explicit failure handling. Keep JavaScript's ecosystem, framework tooling and deployment model.
 
@@ -18,7 +18,7 @@ These are related failures, not proof of a single implementation defect. Plan th
 
 ## Sequence and status
 
-**0.37 is one release.** The four milestones previously scheduled for 0.37–0.40 are internal checkpoints in [one task list](TASKS.md). Start measurements and external access requests early, then work through S → P → L → A. Keep every exit criterion and compare the integrated candidate against 0.36.0-privfloe.2. No intermediate releases or task cap. Fix confirmed regressions immediately.
+**0.38: Everyday Floe.** Prioritize type-directed async composition and fail-fast workflows. Reopen specific contracts exposed by the mixed storefront, including [discarded callback arguments](https://github.com/cowgoesmeow/privfloe/issues/532). Compare with 0.37.0-privfloe.1. No RC or new runtime.
 
 | ID | Proposed slot | Outcome | Depends on | Status |
 |---|---|---|---|---|
@@ -26,10 +26,11 @@ These are related failures, not proof of a single implementation defect. Plan th
 | T | 0.34 | [Move a module across the TypeScript boundary](#t--move-a-module-across-the-typescript-boundary) | C: values, effects, failure paths | [Shipped 0.34](https://github.com/cowgoesmeow/privfloe/tree/v0.34.0-privfloe.1/floe-roadmap) |
 | J | 0.35 | [Idiomatic output and precise absence](https://github.com/cowgoesmeow/privfloe/tree/v0.35.0-privfloe.1/floe-roadmap) | C and T: evaluation and public boundaries | Shipped 0.35 |
 | E | 0.36 | [Simplify application code](#e--simplify-application-code) | T: distinguish inference problems from missing syntax | [Shipped 0.36](https://github.com/cowgoesmeow/privfloe/blob/v0.36.0-privfloe.2/floe-roadmap/TASKS.md) |
-| S | 0.37 | [Finish the core library](#s--finish-the-core-library) | E: repeated application needs; C: semantics | Planned |
-| P | 0.37 | [Meet build and watch budgets](#p--meet-build-and-watch-budgets) | C: clean-build equivalence; T: real projects | Planned |
-| L | 0.37 | [Bound editor cost and stale state](#l--bound-editor-cost-and-stale-state) | P: dependency evidence; T: mixed workspaces | Planned |
-| A | 0.37 | [Prove adoption and recovery](#a--prove-adoption-and-recovery) | C–L: supported workflows and budgets | Planned |
+| S | 0.37 | [Finish the core library](#s--finish-the-core-library) | E: repeated application needs; C: semantics | Shipped 0.37 |
+| P | 0.37 | [Meet build and watch budgets](#p--meet-build-and-watch-budgets) | C: clean-build equivalence; T: real projects | Shipped 0.37 |
+| L | 0.37 | [Bound editor cost and stale state](#l--bound-editor-cost-and-stale-state) | P: dependency evidence; T: mixed workspaces | Shipped 0.37 |
+| A | 0.37 | [Prove adoption and recovery](#a--prove-adoption-and-recovery) | C–L: supported workflows and budgets | Staged rehearsals shipped; native Windows and production evidence remain open |
+| E2 | 0.38 | [Everyday Floe](TASKS.md) | Mixed application and editor regressions | Candidate |
 
 Test the same workflows throughout. Start recording costs and friction in C, not six releases later. Run existing regression gates every release. Reserve deep optimization for P and L unless a gate fails. Start arranging native host access and an authorized production rehearsal now; neither is permission to deploy.
 

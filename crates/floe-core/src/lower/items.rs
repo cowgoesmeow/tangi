@@ -353,6 +353,10 @@ impl Lowerer<'_> {
             let fields: Vec<String> = idents.clone();
             let synthetic_name = format!("_{}", fields.join("_"));
             (synthetic_name, Some(ParamDestructure::Array(fields)))
+        } else if self.has_token(node, SyntaxKind::UNDERSCORE) {
+            // Discard the binding, not its positional slot. The emitter gives
+            // repeated discards distinct, non-capturing parameter names.
+            ("_".to_owned(), None)
         } else {
             (idents.first()?.clone(), None)
         };

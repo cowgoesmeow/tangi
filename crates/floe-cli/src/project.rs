@@ -59,13 +59,21 @@ impl Project {
         let source = project
             .source
             .canonicalize()
-            .with_context(|| format!("{} does not exist", project.source.display()))?;
+            .with_context(|| format!(
+                "cannot resolve source {}\nhelp: check the input path or floe.source in {}; paths are relative to {}",
+                project.source.display(),
+                project.root.join("package.json").display(),
+                project.root.display()
+            ))?;
         let base = match root_dir {
             Some(dir) => project
                 .root
                 .join(&dir)
                 .canonicalize()
-                .with_context(|| format!("invalid --root-dir {}", dir.display()))?,
+                .with_context(|| format!(
+                    "invalid --root-dir {}\nhelp: select an existing directory containing {} (relative to {})",
+                    dir.display(), source.display(), project.root.display()
+                ))?,
             None if source.is_file() => {
                 source.parent().context("missing source parent")?.to_owned()
             }
@@ -78,7 +86,7 @@ impl Project {
         );
         ensure!(
             source.starts_with(&base),
-            "{} is outside --root-dir {}",
+            "{} is outside --root-dir {}\nhelp: choose a root directory containing every selected source file",
             source.display(),
             base.display()
         );

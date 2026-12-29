@@ -56,7 +56,7 @@ try {
   consume();
   assert.equal(
     previousVersion,
-    "floe 0.36.0-privfloe.2",
+    "floe 0.37.0-privfloe.1",
     "Use the verified current control, not a relabelled candidate",
   );
   cpSync(app, saved, { recursive: true, filter: (path) => !path.includes("node_modules") });

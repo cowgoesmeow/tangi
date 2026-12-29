@@ -11,13 +11,16 @@ type Whole = (A & B) | null
     (type_identifier)
     (intersection_type
       (grouped_type
-        (nullable_type (type_identifier)))
+        (nullable_type
+          (type_identifier)))
       (type_identifier)))
   (type_declaration
     (type_identifier)
     (nullable_type
       (grouped_type
-        (intersection_type (type_identifier) (type_identifier))))))
+        (intersection_type
+          (type_identifier)
+          (type_identifier))))))
 
 ===
 Intersection binds tighter than nullable suffix
@@ -31,9 +34,13 @@ type Chained = A & B & C
   (type_declaration
     (type_identifier)
     (nullable_type
-      (intersection_type (type_identifier) (type_identifier))))
+      (intersection_type
+        (type_identifier)
+        (type_identifier))))
   (type_declaration
     (type_identifier)
     (intersection_type
-      (intersection_type (type_identifier) (type_identifier))
+      (intersection_type
+        (type_identifier)
+        (type_identifier))
       (type_identifier))))

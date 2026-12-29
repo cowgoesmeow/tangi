@@ -127,7 +127,7 @@ impl Checker {
             return true;
         }
         match (a, b) {
-            (Type::Null, _) | (_, Type::Null)
+            (Type::Never | Type::Null, _) | (_, Type::Never | Type::Null)
             | (Type::StringLiteral(_), Type::StringLiteral(_) | Type::String)
             | (Type::String, Type::StringLiteral(_)) => true,
             (a, b) if a.is_string_literal_union() && b.is_string_literal_union() => true,
@@ -439,6 +439,8 @@ impl Checker {
             {
                 return self.types_compatible_inner(expected, &type_, false);
             }
+            // During generic evidence comparison, an absent slot on either
+            // side contributes no constraint. Assignments are directional below.
             if matches!(expected, Type::Unknown | Type::Error | Type::Never)
                 || matches!(actual, Type::Error | Type::Never)
             {
@@ -497,9 +499,10 @@ impl Checker {
             return false;
         }
 
-        // `never` is compatible with any type (it means "this code never returns")
+        // A non-returning expression fits every target. The converse would
+        // permit writing an inhabited payload into an impossible variant.
         if matches!(actual, Type::Never) || matches!(expected, Type::Never) {
-            return true;
+            return matches!(actual, Type::Never);
         }
 
         // Structural alias unfolding: `type F = () -> string` names a

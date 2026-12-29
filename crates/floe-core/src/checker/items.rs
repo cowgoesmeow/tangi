@@ -7,6 +7,13 @@ use super::{
     type_layout,
 };
 
+struct FunctionHeader {
+    parameters: Vec<Type>,
+    result: Type,
+    required: usize,
+    generics: super::HashMap<String, Type>,
+}
+
 /// Returns the span of the last item in a block body, falling back to the body's own span.
 /// Used to point return-type errors at the actual return value instead of the whole function.
 fn last_expr_span(body: &Expr) -> Span {
@@ -19,6 +26,59 @@ fn last_expr_span(body: &Expr) -> Span {
         };
     }
     body.span
+}
+
+fn deferred_application(expr: &Expr, call: Option<&crate::hir::ResolvedCall>) -> bool {
+    let ExprKind::Call { args, .. } = &expr.kind else { return false };
+    args.iter().enumerate().any(|(index, arg)| {
+        let (Arg::Positional(value) | Arg::Named { value, .. }) = arg;
+        matches!(value.kind, ExprKind::Placeholder)
+            && call.is_none_or(|call| call.arguments.contains(&crate::hir::Argument::Source(index)))
+    })
+}
+
+fn has_eager_function_body(function: &FunctionDecl) -> bool {
+    if function.async_fn || super::body_has_promise_await(&function.body) {
+        return false;
+    }
+    let mut propagates = false;
+    crate::walk::walk_expr(&function.body, &mut |expr| {
+        if matches!(expr.kind, ExprKind::Arrow { .. } | ExprKind::DotShorthand { .. }) {
+            return false;
+        }
+        propagates |= matches!(expr.kind, ExprKind::Unwrap(_));
+        !propagates
+    });
+    !propagates
+}
+
+fn queue_eager_children<'a>(expr: &'a Expr, pending: &mut Vec<&'a Expr>) {
+    match &expr.kind {
+        ExprKind::Arrow { .. } | ExprKind::DotShorthand { .. }
+        | ExprKind::Collect(_) => {}
+        ExprKind::If { branches, .. } => {
+            if let Some(first) = branches.first() {
+                pending.push(&first.condition);
+            }
+        }
+        ExprKind::Match { subject, .. } => pending.push(subject),
+        ExprKind::Binary { left, op: crate::parser::ast::BinOp::And | crate::parser::ast::BinOp::Or, .. } => {
+            pending.push(left);
+        }
+        ExprKind::Block(items) => {
+            for item in items {
+                match &item.kind {
+                    ItemKind::Const(decl) => pending.push(&decl.value),
+                    ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => pending.push(expr),
+                    _ => {}
+                }
+            }
+        }
+        _ => crate::walk::walk_expr_children(expr, &mut |child| {
+            pending.push(child);
+            false
+        }),
+    }
 }
 
 impl Checker {
@@ -578,10 +638,225 @@ impl Checker {
         }
     }
 
+    /// Check dependencies before their callers so inferred constraints and
+    /// return types are available, even across a chain of forward references.
+    /// Register the signature on entry to break cycles, then check the body
+    /// on exit. An explicit stack keeps long call chains off the Rust stack.
+    pub(super) fn check_module_items(&mut self, program: &Program) {
+        enum Work<'a> {
+            Visit(&'a Item),
+            Body(&'a FunctionDecl, Span, FunctionHeader),
+            Check(&'a Item),
+        }
+        let mut functions: super::HashMap<_, _> = program
+            .items
+            .iter()
+            .filter_map(|item| {
+                let ItemKind::Function(decl) = &item.kind else {
+                    return None;
+                };
+                Some((decl.name.as_str(), item))
+            })
+            .collect();
+        self.env.module_functions = functions.values().map(|item| item.span.start).collect();
+        // A later declaration sees the preceding module values, even if a
+        // caller pulled its body forward. Check each initializer once, in
+        // source order. The caller must not inherit the callee's captures.
+        let mut values = program
+            .items
+            .iter()
+            .filter(|item| matches!(item.kind, ItemKind::Const(_)))
+            .peekable();
+        let mut headers = super::HashMap::new();
+        let mut visited = super::HashSet::new();
+        let mut stack = Vec::new();
+        for item_origin in &program.items {
+            stack.push(Work::Visit(item_origin));
+            while let Some(work) = stack.pop() {
+                let item = match work {
+                    Work::Visit(item) => item,
+                    Work::Body(decl, span, header) => {
+                        self.env.value_cutoff = span.start;
+                        self.check_function_body(decl, span, header);
+                        continue;
+                    }
+                    Work::Check(item) => {
+                        self.env.set_module_position(item.span.start);
+                        self.check_item(item);
+                        continue;
+                    }
+                };
+                if matches!(item.kind, ItemKind::Import(_)) {
+                    continue;
+                }
+                let item = if let Some(value) = values.next_if(|v| v.span.start <= item.span.start)
+                {
+                    if value.span.start > item_origin.span.start {
+                        self.env.deferred_values.insert(value.span.start);
+                    }
+                    if value.span != item.span {
+                        stack.push(Work::Visit(item));
+                    }
+                    stack.push(Work::Check(value));
+                    value
+                } else {
+                    self.env.set_module_position(item.span.start);
+                    match &item.kind {
+                        ItemKind::Const(_) => continue,
+                        ItemKind::Function(decl) => {
+                            if !visited.insert(item.span) {
+                                continue;
+                            }
+                            functions.remove(decl.name.as_str());
+                            let header = headers
+                                .remove(&item.span)
+                                .unwrap_or_else(|| self.declare_function(decl, item.span));
+                            stack.push(Work::Body(decl, item.span, header));
+                        }
+                        ItemKind::ForBlock(_) => stack.push(Work::Check(item)),
+                        _ => {
+                            self.check_item(item);
+                            continue;
+                        }
+                    }
+                    item
+                };
+                if !functions.is_empty() {
+                    crate::walk::walk_item(item, &mut |expr| {
+                        if let ExprKind::Identifier(name) = &expr.kind
+                            && let Some(&dependency) = functions.get(name.as_str())
+                            && (!matches!(item.kind, ItemKind::Const(_))
+                                || dependency.span.start < item.span.start)
+                        {
+                            // A complete contract breaks function/value cycles. In
+                            // particular an initializer can call a function whose
+                            // body refers back to the value being initialized.
+                            if let ItemKind::Function(decl) = &dependency.kind
+                                && decl.return_type.is_some()
+                                && decl.params.iter().all(|p| p.type_ann.is_some())
+                            {
+                                let signature = self.declare_function(decl, dependency.span);
+                                headers.insert(dependency.span, signature);
+                                functions.remove(name.as_str());
+                            } else {
+                                stack.push(Work::Visit(dependency));
+                            }
+                        }
+                    });
+                }
+            }
+        }
+        self.env.clear_module_visibility();
+        self.check_eager_module_initializers(program);
+    }
+
+    /// Catch eager reads through resolved module-function targets, not arbitrary
+    /// whole-program TDZ violations. Unknown indirect calls, conditional branches,
+    /// deferred closures/partials, async bodies and propagation paths are not
+    /// followed. No branch reachability or callback execution is inferred.
+    fn check_eager_module_initializers(&mut self, program: &Program) {
+        let values: super::HashSet<_> = program.items.iter()
+            .filter(|item| matches!(item.kind, ItemKind::Const(_)))
+            .map(|item| item.span)
+            .collect();
+        if values.is_empty() {
+            return;
+        }
+        let functions: super::HashMap<_, _> = program.items.iter().filter_map(|item| {
+            let ItemKind::Function(function) = &item.kind else { return None };
+            Some((item.span, function))
+        }).collect();
+        if functions.is_empty() {
+            return;
+        }
+        let hir = self.expr_types.resolution();
+        let mut errors = Vec::new();
+        // Source order makes the first caller the strictest one. Once a body
+        // or a particular omitted default is safe, all later callers are safe;
+        // otherwise report the earliest unsafe caller once.
+        let mut visited = super::HashSet::new();
+        let mut pending = Vec::new();
+        let mut reported = super::HashSet::new();
+        for item in &program.items {
+            let initializer = match &item.kind {
+                ItemKind::Const(decl) => &decl.value,
+                ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => expr,
+                _ => continue,
+            };
+            pending.push(initializer);
+            reported.clear();
+            while let Some(expr) = pending.pop() {
+                let call = hir.calls.get(&expr.id);
+                if let ExprKind::Call { callee, args, .. } = &expr.kind
+                    && deferred_application(expr, call)
+                {
+                    // A partial defers the target body, not the operands that
+                    // the call plan must capture while constructing its closure.
+                    let target = crate::lowering::Invocation::target(hir, expr, callee);
+                    if !crate::lowering::stable_operand(hir, callee) {
+                        pending.push(callee);
+                    }
+                    for arg in args {
+                        let (Arg::Positional(value) | Arg::Named { value, .. }) = arg;
+                        if target.captures_partial_argument(hir, value) {
+                            pending.push(value);
+                        }
+                    }
+                    continue;
+                }
+                if let ExprKind::Identifier(name) = &expr.kind
+                    && let Some(symbol) = hir.references.get(&expr.id)
+                {
+                    let declaration = hir.declaration(*symbol);
+                    if declaration.module == crate::hir::Module::Local
+                        && let Some(span) = declaration.span
+                        && span.start >= item.span.start
+                        && values.contains(&span)
+                        && reported.insert(span)
+                    {
+                        errors.push((initializer.span, name.as_str()));
+                    }
+                }
+                if let Some(call) = call {
+                    let declaration = hir.declaration(call.target.0);
+                    if declaration.module == crate::hir::Module::Local
+                        && let Some(function) = declaration.span.and_then(|s| functions.get(&s))
+                    {
+                        if visited.insert(function.body.id) && has_eager_function_body(function) {
+                            pending.push(&function.body);
+                        }
+                        for (param, slot) in function.params.iter().zip(&call.arguments) {
+                            if *slot == crate::hir::Argument::Default
+                                && let Some(default) = &param.default
+                                && visited.insert(default.id)
+                            {
+                                pending.push(default);
+                            }
+                        }
+                    }
+                }
+                queue_eager_children(expr, &mut pending);
+            }
+        }
+        for (span, name) in errors {
+            self.emit_error_with_help(
+                format!("module initializer reads `{name}` before its declaration"),
+                span,
+                ErrorCode::UndefinedName,
+                "this initializer reaches an uninitialized module binding",
+                format!("declare `{name}` before this initializer, or defer the call until module initialization finishes"),
+            );
+        }
+    }
+
+    fn check_function(&mut self, decl: &FunctionDecl, span: Span) {
+        let header = self.declare_function(decl, span);
+        self.check_function_body(decl, span, header);
+    }
+
     #[allow(clippy::too_many_lines)]
     #[allow(clippy::cognitive_complexity)]
-    pub(crate) fn check_function(&mut self, decl: &FunctionDecl, span: Span) {
-        let outer_inferred_inputs = std::mem::take(&mut self.inferred_input_requirements);
+    fn declare_function(&mut self, decl: &FunctionDecl, span: Span) -> FunctionHeader {
         // Hydrate the fn's generic type parameters into `Generic` vars. Each
         // unconstrained name (`T`, `U`, …) becomes a unique Generic variable
         // shared across every occurrence inside the signature. Trait-bounded
@@ -728,12 +1003,28 @@ impl Checker {
             self.unused.used_names.insert(decl.name.clone());
         }
         self.unused.defined_names.push((decl.name.clone(), span));
+        FunctionHeader {
+            parameters: param_types,
+            result: return_type,
+            required: required_params,
+            generics: std::mem::replace(&mut self.active_type_params, prev_type_params),
+        }
+    }
+
+    #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
+    fn check_function_body(&mut self, decl: &FunctionDecl, span: Span, header: FunctionHeader) {
+        let FunctionHeader { parameters: param_types, result: return_type, required: required_params, generics } = header;
+        let prev_type_params = std::mem::replace(&mut self.active_type_params, generics);
+        let outer_inferred_inputs = std::mem::take(&mut self.inferred_input_requirements);
+        let outer_function_cutoff =
+            std::mem::replace(&mut self.env.function_cutoff, usize::MAX);
 
         // Set up scope for function body
         let prev_return_type = self.ctx.current_return_type.take();
         let outer_callback = self.ctx.callback.take();
         let outer_collect = std::mem::take(&mut self.ctx.inside_collect);
         let outer_errors = self.ctx.collect_err_type.take();
+        let outer_propagation = self.ctx.propagation.take();
         let prev_expected = self.ctx.expected_type.take();
         let prev_function = self.ctx.current_function.replace(decl.name.clone());
         // For Promise<T> return types, unwrap so ? sees the inner type
@@ -764,21 +1055,11 @@ impl Checker {
         // Type-check default parameter values
         for (param, ty) in decl.params.iter().zip(param_types.iter()) {
             if let Some(default_expr) = &param.default {
-                let default_ty = self.check_expr_with_expected(default_expr, Some(ty.clone()));
+                let default_ty = self.check_parameter_default(default_expr, ty);
                 if param.type_ann.is_none() {
                     let _ = super::unify::unify(ty, &default_ty);
                 }
-                if !self.types_compatible(ty, &default_ty) {
-                    self.emit_error(
-                        format!(
-                            "default value for `{}`: expected `{}`, found `{}`",
-                            param.name, ty, default_ty
-                        ),
-                        default_expr.span,
-                        ErrorCode::TypeMismatch,
-                        format!("expected `{ty}`"),
-                    );
-                }
+                self.check_default_type(&param.name, ty, &default_ty, default_expr.span);
             }
             if let Some(destructure) = &param.destructure {
                 let resolved = ty.resolved();
@@ -796,6 +1077,7 @@ impl Checker {
         }
 
         // Check body
+        self.ctx.propagation = decl.return_type.is_none().then(super::Propagation::default);
         let body_type =
             if self.ctx.current_return_type.as_ref().is_some_and(|ty| {
                 ty.is_string_literal_union() || matches!(ty, Type::StringLiteral(_))
@@ -805,6 +1087,7 @@ impl Checker {
                 self.check_expr(&decl.body)
             };
         let uses_await = super::body_has_promise_await(&decl.body);
+        let body_type = self.finish_propagation(&decl.body, body_type, decl.async_fn || uses_await);
         // An explicit async payload contract constrains a still-unknown value
         // before adoption turns it into a deferred `Awaited` application.
         if decl.async_fn
@@ -828,6 +1111,9 @@ impl Checker {
         // unifying `return_var` with `Array<return_var>` would build an
         // infinite type.
         let effective_body_type = if decl.async_fn || uses_await {
+            if self.check_async_option_payload(&body_type.awaited_type(), last_expr_span(&decl.body)) {
+                self.check_async_option_payload(&return_type.awaited_type(), last_expr_span(&decl.body));
+            }
             body_type.async_return_type()
         } else {
             body_type.clone()
@@ -859,6 +1145,7 @@ impl Checker {
             && matches!(return_type.resolved(), Type::Promise(_))
             && !matches!(body_type.resolved(), Type::Promise(_))
         {
+            self.check_async_option_payload(&return_type.awaited_type(), last_expr_span(&decl.body));
             self.expr_types
                 .resolution_mut()
                 .implicit_async
@@ -998,9 +1285,11 @@ impl Checker {
         self.ctx.callback = outer_callback;
         self.ctx.inside_collect = outer_collect;
         self.ctx.collect_err_type = outer_errors;
+        self.ctx.propagation = outer_propagation;
         self.ctx.expected_type = prev_expected;
         self.ctx.current_function = prev_function;
         self.active_type_params = prev_type_params;
+        self.env.function_cutoff = outer_function_cutoff;
     }
 
     #[allow(clippy::too_many_lines)]
@@ -1176,6 +1465,35 @@ impl Checker {
         }
     }
 
+    fn check_parameter_default(&mut self, expr: &Expr, ty: &Type) -> Type {
+        // A parameter initializer cannot suspend or return from the function.
+        // Nested callbacks own their own async and propagation boundaries.
+        if super::body_has_promise_await(expr) {
+            self.emit_error_with_help(
+                "cannot await in a parameter default",
+                expr.span,
+                ErrorCode::MissingPromiseReturn,
+                "parameter initializers must be synchronous",
+                "move the await into the function body",
+            );
+        }
+        let outer = self.ctx.current_return_type.take();
+        let result = self.check_expr_with_expected(expr, Some(ty.clone()));
+        self.ctx.current_return_type = outer;
+        result
+    }
+
+    fn check_default_type(&mut self, name: &str, ty: &Type, default_ty: &Type, span: Span) {
+        if !self.types_compatible(ty, default_ty) {
+            self.emit_error(
+                format!("default value for `{name}`: expected `{ty}`, found `{default_ty}`"),
+                span,
+                ErrorCode::TypeMismatch,
+                format!("expected `{ty}`"),
+            );
+        }
+    }
+
     pub(super) fn check_method_body(
         &mut self,
         func: &FunctionDecl,
@@ -1183,8 +1501,12 @@ impl Checker {
         return_type: &Type,
     ) {
         // Check the function body
+        let outer_function_cutoff =
+            std::mem::replace(&mut self.env.function_cutoff, usize::MAX);
         let prev_return_type = self.ctx.current_return_type.take();
         let outer_callback = self.ctx.callback.take();
+        let outer_propagation = self.ctx.propagation.take();
+        let outer_collect = std::mem::take(&mut self.ctx.inside_collect);
         let prev_expected = self.ctx.expected_type.take();
         let is_async = func.async_fn || super::body_has_promise_await(&func.body);
         // For Promise<T> return types, unwrap so ? sees the inner type
@@ -1216,26 +1538,21 @@ impl Checker {
         // Type-check default parameter values
         for (param, ty) in func.params.iter().zip(param_types.iter()) {
             if let Some(default_expr) = &param.default {
-                let default_ty = self.check_expr_with_expected(default_expr, Some(ty.clone()));
-                if !self.types_compatible(ty, &default_ty) {
-                    self.emit_error(
-                        format!(
-                            "default value for `{}`: expected `{}`, found `{}`",
-                            param.name, ty, default_ty
-                        ),
-                        default_expr.span,
-                        ErrorCode::TypeMismatch,
-                        format!("expected `{ty}`"),
-                    );
-                }
+                let default_ty = self.check_parameter_default(default_expr, ty);
+                self.check_default_type(&param.name, ty, &default_ty, default_expr.span);
             }
         }
 
+        self.ctx.propagation = func.return_type.is_none().then(super::Propagation::default);
         let body_type = self.check_expr(&func.body);
+        let body_type = self.finish_propagation(&func.body, body_type, is_async);
         if func.return_type.is_none() {
             let _ = super::unify::unify(&effective_return, &body_type);
         }
         let body_type = if is_async {
+            if self.check_async_option_payload(&body_type.awaited_type(), last_expr_span(&func.body)) {
+                self.check_async_option_payload(&effective_return.awaited_type(), last_expr_span(&func.body));
+            }
             body_type.awaited_type()
         } else {
             body_type
@@ -1288,7 +1605,10 @@ impl Checker {
         self.env.pop_scope();
         self.ctx.current_return_type = prev_return_type;
         self.ctx.callback = outer_callback;
+        self.ctx.propagation = outer_propagation;
+        self.ctx.inside_collect = outer_collect;
         self.ctx.expected_type = prev_expected;
+        self.env.function_cutoff = outer_function_cutoff;
     }
 
     pub(crate) fn check_test_block(&mut self, block: &TestBlock) {

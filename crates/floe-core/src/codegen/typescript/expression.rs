@@ -210,6 +210,7 @@ impl<'a> TypeScriptGenerator<'a> {
                         }
                         docs.push(self.emit_param(param));
                         if param.type_ann.is_none()
+                            && param.name != "_"
                             && param.default.is_none()
                             && let Some(input) = inputs.get(i)
                             && let Some(name) = self.callback_input(input)
@@ -1003,6 +1004,7 @@ impl<'a> TypeScriptGenerator<'a> {
         ])
     }
 
+
     // ── Collect Block ───────────────────────────────────────────
 
     fn collect_definition(&self, expr: &TypedExpr) -> Option<Span> {
@@ -1501,11 +1503,15 @@ fn record_collect_binding<'a>(
 }
 
 // A colon-form __proto__ would set the prototype, not an own data field.
-pub(super) fn property_key(name: &str) -> &str {
+pub(super) fn property_key(name: &str) -> std::borrow::Cow<'_, str> {
     if name == "__proto__" {
-        r#"["__proto__"]"#
+        std::borrow::Cow::Borrowed(r#"["__proto__"]"#)
+    } else if name.chars().enumerate().all(|(index, ch)| {
+        ch == '_' || ch == '$' || ch.is_ascii_alphabetic() || (index > 0 && ch.is_ascii_digit())
+    }) && !name.is_empty() {
+        std::borrow::Cow::Borrowed(name)
     } else {
-        name
+        std::borrow::Cow::Owned(format!("\"{}\"", escape_string(name)))
     }
 }
 

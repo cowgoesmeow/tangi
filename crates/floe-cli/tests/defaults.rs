@@ -282,6 +282,59 @@ fn standalone_incremental_build_preserves_outputs_and_recovers_from_errors() {
 }
 
 #[test]
+fn configured_repeats_recheck_source_config_deletion_and_ineligible_transitions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "package.json", "{}");
+    put(root, "src/main.fl", SOURCE);
+    put(root, "src/other.fl", SOURCE);
+    let config = r#"{"compilerOptions":{"strict":true,"target":"es2022","rootDir":"src"}}"#;
+    put(root, "tsconfig.json", config);
+    let args = ["build", "--emit", "js", "--out-dir", "dist", "--timings=json"];
+    let build = || {
+        let output = success(root, &args);
+        serde_json::from_slice::<serde_json::Value>(&output.stderr).unwrap()
+    };
+    let assert_hit = |timings: serde_json::Value| {
+        for phase in ["parse", "check", "codegen", "emit"] {
+            assert_eq!(timings["phases_ms"][phase], 0.0, "{timings}");
+        }
+    };
+    build();
+    assert_hit(build());
+    put(root, "tsconfig.json", &config.replace("es2022", "es2020"));
+    assert!(build()["phases_ms"]["emit"].as_f64().unwrap() > 0.0);
+    assert_hit(build());
+    fs::remove_file(root.join("tsconfig.json")).unwrap();
+    assert!(build()["phases_ms"]["emit"].as_f64().unwrap() > 0.0);
+    assert_hit(build());
+    put(root, "tsconfig.json", config);
+    build();
+    assert_hit(build());
+    put(root, "src/main.fl", INVALID);
+    assert!(!run(root, &args).status.success());
+    assert!(root.join("dist/main.js").is_file());
+    put(root, "src/main.fl", SOURCE);
+    build();
+    fs::remove_file(root.join("src/other.fl")).unwrap();
+    build();
+    assert!(!root.join("dist/other.js").exists());
+    assert_hit(build());
+    put(root, "base.json", r#"{"compilerOptions":{"strict":true}}"#);
+    put(root, "tsconfig.json", r#"{"extends":"./base.json","compilerOptions":{"rootDir":"src"}}"#);
+    for _ in 0..2 {
+        assert!(build()["phases_ms"]["emit"].as_f64().unwrap() > 0.0);
+    }
+    put(root, "base.json", "invalid");
+    assert!(!run(root, &args).status.success());
+    put(root, "tsconfig.json", config);
+    build();
+    assert_hit(build());
+    put(root, "floe.jsonc", "invalid");
+    assert!(!run(root, &args).status.success());
+}
+
+#[test]
 fn parent_relative_incremental_build_rechecks_shared_dependency_changes() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -961,6 +1014,9 @@ fn formatting_check_fails_for_skipped_files_without_writing() {
         assert!(!output.status.success());
         let err = String::from_utf8_lossy(&output.stderr);
         assert!(err.contains("bad.fl"), "{err}");
+        assert!(err.contains("bad.fl:2:1: parse error:"), "{err}");
+        assert!(err.contains("fix the syntax error"), "{err}");
+        assert!(err.contains("file left unchanged"), "{err}");
         assert!(err.contains(&format!(
             "{count} file(s) would be reformatted, 1 file(s) skipped"
         )));
@@ -968,6 +1024,51 @@ fn formatting_check_fails_for_skipped_files_without_writing() {
     assert_eq!(fs::read_to_string(root.join("main.fl")).unwrap(), raw);
     success(root, &["fmt", "."]);
     assert_eq!(fs::read_to_string(root.join("bad.fl")).unwrap(), broken);
+}
+
+#[test]
+fn formatting_reports_unsafe_comment_location_without_writing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let source = "\nconst x = 1 /* middle */ + 2\n";
+    put(root, "comment.fl", source);
+    for args in [vec!["fmt", "--check", "."], vec!["fmt", "."]] {
+        let output = run(root, &args);
+        assert_eq!(output.status.success(), !args.contains(&"--check"));
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(err.contains("comment.fl:2:13: unsafe comment change:"), "{err}");
+        assert!(!err.contains("parse error"), "{err}");
+        assert!(err.contains("move the comment to its own line"), "{err}");
+        assert_eq!(fs::read_to_string(root.join("comment.fl")).unwrap(), source);
+    }
+}
+
+#[test]
+fn input_errors_identify_the_path_and_suggest_a_concrete_fix() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "notes.txt", "not a Floe module");
+    fs::create_dir(root.join("empty")).unwrap();
+    for (input, message, suggestion, commands) in [
+        ("absent.fl", "does not exist", "pass an existing .fl file", &["check", "fmt", "build"][..]),
+        ("notes.txt", "not a .fl file", "ending in .fl", &["check", "fmt", "build"][..]),
+        // Explicit empty builds are allowed so they can prune old output.
+        ("empty", "no .fl files found", "directory containing Floe sources", &["check", "fmt"][..]),
+    ] {
+        for command in commands {
+            let output = run(root, &[command, input]);
+            assert!(!output.status.success());
+            let err = String::from_utf8_lossy(&output.stderr);
+            assert!(err.contains(input), "{err}");
+            assert!(err.contains(message), "{err}");
+            assert!(err.contains(suggestion), "{err}");
+        }
+    }
+    put(root, "package.json", r#"{"floe":{"source":"empty"}}"#);
+    let output = run(root, &["check"]);
+    assert!(!output.status.success());
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(err.contains("floe.source in package.json"), "{err}");
 }
 
 #[test]

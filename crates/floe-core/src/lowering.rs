@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use crate::hir::{Argument, Boundary, Resolution};
 use crate::lexer::span::Span;
-use crate::parser::ast::{Arg, ExprId, ExprKind, TypedArg, TypedExpr, TypedProgram};
+use crate::parser::ast::{Arg, Expr, ExprId, ExprKind, TypedArg, TypedExpr, TypedProgram};
 use crate::walk;
 
 pub(crate) struct Lowering {
@@ -77,7 +77,7 @@ pub(crate) fn value(arg: &TypedArg) -> &TypedExpr {
     value
 }
 
-fn literal(expr: &TypedExpr) -> bool {
+fn literal<T>(expr: &Expr<T>) -> bool {
     matches!(
         expr.kind,
         ExprKind::Number(_) | ExprKind::String(_) | ExprKind::Bool(_) | ExprKind::Null | ExprKind::Unit
@@ -97,23 +97,11 @@ fn capture_name(name: &str) -> bool {
 /// Only local immutable bindings and primitive literals can be read again
 /// or later without observing a different value. Imports are live bindings;
 /// members and indexes may invoke getters.
-pub(crate) fn stable_operand(hir: &Resolution, expr: &TypedExpr) -> bool {
+pub(crate) fn stable_operand<T>(hir: &Resolution, expr: &Expr<T>) -> bool {
     match &expr.kind {
         ExprKind::Number(_) | ExprKind::String(_) | ExprKind::Bool(_) | ExprKind::Null => true,
         ExprKind::Identifier(name) if capture_name(name) => false,
-        ExprKind::Identifier(_) => hir
-            .references
-            .get(&expr.id)
-            .map(|symbol| hir.declaration(*symbol))
-            .is_some_and(|declaration| {
-                declaration.module == crate::hir::Module::Local
-                    && declaration
-                        .span
-                        .is_some_and(|span| {
-                            !hir.imports.contains_key(&span)
-                                && !hir.unstable_bindings.contains(&span)
-                        })
-            }),
+        ExprKind::Identifier(_) => hir.stable_local(expr.id),
         _ => false,
     }
 }
@@ -134,8 +122,16 @@ fn stable(hir: &Resolution, expr: &TypedExpr) -> bool {
     }
 }
 
+impl Target {
+    pub(crate) fn captures_partial_argument<T>(self, hir: &Resolution, expr: &Expr<T>) -> bool {
+        !matches!(expr.kind, ExprKind::Placeholder)
+            && !literal(expr)
+            && !(matches!(self, Self::Direct | Self::Static) && stable_operand(hir, expr))
+    }
+}
+
 impl Invocation {
-    fn target(hir: &Resolution, stage: &TypedExpr, callee: &TypedExpr) -> Target {
+    pub(crate) fn target<T>(hir: &Resolution, stage: &Expr<T>, callee: &Expr<T>) -> Target {
         if let Some(dispatch) = hir.dispatch.get(&callee.id) {
             if dispatch.stdlib {
                 Target::Intrinsic
@@ -155,6 +151,14 @@ impl Invocation {
             }
         }
     }
+    pub fn intrinsic_receiver<'a>(hir: &Resolution, callee: &'a TypedExpr) -> Option<&'a TypedExpr> {
+        if let ExprKind::Member { object, .. } = &callee.kind
+            && hir.dispatch.get(&callee.id).is_some_and(|d| d.stdlib && d.receiver_argument)
+        {
+            return Some(object);
+        }
+        None
+    }
 
     pub fn lower(hir: &Resolution, stage: &TypedExpr, pipe: Option<&TypedExpr>) -> Self {
         let (callee, args): (_, &[TypedArg]) = match &stage.kind {
@@ -163,6 +167,7 @@ impl Invocation {
         };
         let call = hir.calls.get(&stage.id);
         let target = Self::target(hir, stage, callee);
+        let pipe = pipe.or_else(|| Self::intrinsic_receiver(hir, callee));
         let source = |i: usize| {
             if matches!(value(&args[i]).kind, ExprKind::Placeholder) {
                 if pipe.is_some() {
@@ -239,13 +244,10 @@ impl Invocation {
         }
         for (i, arg) in args.iter().enumerate() {
             let expr = value(arg);
-            if !matches!(expr.kind, ExprKind::Placeholder)
-                && ((partial
-                    && !(matches!(target, Target::Direct | Target::Static)
-                        && stable_operand(hir, expr))
-                    && !literal(expr))
-                    || ((reordered || capture_call || target == Target::Intrinsic)
-                        && !stable(hir, expr)))
+            if (partial && target.captures_partial_argument(hir, expr))
+                || ((reordered || capture_call || target == Target::Intrinsic)
+                    && !matches!(expr.kind, ExprKind::Placeholder)
+                    && !stable(hir, expr))
             {
                 bindings.push(Input::Argument(i));
             }

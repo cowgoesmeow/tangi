@@ -16,13 +16,25 @@ use crate::syntax::{SyntaxKind, SyntaxNode};
 /// threshold, instead of keeping a parallel number in sync by convention.
 pub const MAX_WIDTH: usize = 100;
 
+/// Why formatting was refused. The original source is always left intact.
+#[derive(Debug)]
+pub enum FormatError {
+    Parse(crate::cst::CstError),
+    UnsafeComment { offset: usize },
+}
+
 /// Format a parseable file, refusing to write if any comment would be lost.
 pub fn format(source: &str) -> Option<String> {
+    format_with_error(source).ok()
+}
+
+/// Format with the first parse error or the first comment that would change.
+pub fn format_with_error(source: &str) -> Result<String, FormatError> {
     let tokens = Lexer::new(source).tokenize_with_trivia();
     let extra = ModuleExtra::from_tokens(source, &tokens);
     let parse = CstParser::new(source, tokens).parse();
-    if !parse.errors.is_empty() {
-        return None;
+    if let Some(error) = parse.errors.first() {
+        return Err(FormatError::Parse(error.clone()));
     }
     let root = parse.syntax();
     let mut formatter = Formatter::new(source, extra);
@@ -46,16 +58,21 @@ pub fn format(source: &str) -> Option<String> {
                 )
             })
             .map(|t| result[t.span.start..t.span.end].trim_end());
-        if !formatter
-            .comments
-            .iter()
-            .map(|&s| formatter.text(s).trim_end())
-            .eq(after)
-        {
-            return None;
+        let mut after = after;
+        for &span in &formatter.comments {
+            if after.next() != Some(formatter.text(span).trim_end()) {
+                return Err(FormatError::UnsafeComment {
+                    offset: span.start as usize,
+                });
+            }
+        }
+        if after.next().is_some() {
+            return Err(FormatError::UnsafeComment {
+                offset: formatter.comments.last().unwrap().start as usize,
+            });
         }
     }
-    Some(result)
+    Ok(result)
 }
 
 fn strip_trailing_whitespace(s: &str) -> String {

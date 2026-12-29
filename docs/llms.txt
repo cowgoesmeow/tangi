@@ -87,6 +87,9 @@ Preview is not a consumer-test substitute: run the same consumer tests before re
 ```floe
 // Named functions use fn. The : return type is optional, even on exports.
 // Closures use =>; match arms and function types use ->.
+// Module functions may call later functions. Declare values before use.
+// Named record parameters can destructure: fn show({ name: label }: User): string { label }
+// Object keys may be quoted, e.g. { "Content-Type": "application/json" }.
 fn add(a: number, b: number): number {
     a + b
 }
@@ -620,6 +623,12 @@ Option.zip(firstName, lastName)        // Option<(string, string)>
 Option.all([Some(1), Some(2), None])   // None
 Option.any([None, Some(1), None])      // Some(1)
 maybeUser |> Option.orElse(() => fetchDefaultUser())  // lazy fallback
+// Some(_) narrows an immutable subject. Some(null) is present. For arbitrary
+// T use enum Maybe<T> { Present(T), Missing }: T could be undefined.
+text |> JSON.parse<unknown> |> Result.withError("Malformed JSON.") // eager
+items |> Array.toMap((p) => (p.sku, p.stock)) // Map; duplicate keys keep last value
+items |> Array.indexBy((p) => p.sku) // Map of original items
+items |> Array.groupBy((p) => p.category) // record, needs Object.groupBy
 // Annotate collections with Map<K, V> and Set<T>.
 scores |> Map.mapValues((value, key) => value + 1) // Map.filter also receives value, key
 ids |> Set.filter((n) => n > 0) |> Set.map((n) => n + 1)
@@ -631,6 +640,22 @@ text |> String.replaceAll("-", "") |> String.isEmpty
 const { data, error } = supabase.rpc("get_entries", { query }) |> Promise.await
 error |> Option.toErr?              // bail if error exists
 const rows = data |> Option.unwrapOr([])
+
+// Result.map/mapErr/flatMap/orElse and Option.map/flatMap/orElse lift a
+// promised receiver or callback result. Dot and module calls work alike.
+// r.map(load).map(normalize).map(save) |> await? — no implicit catching.
+// Array.map(asyncFn) still produces Array<Promise<T>>. Ok(p) keeps p as data.
+// An arrow containing |> await is async. A promised Option cannot hold a
+// promise as data: use a record field instead so JS won't adopt the promise.
+// ? propagates to the enclosing function. For a promised Result or Option,
+// use .await? (equivalent to |> await?). Bare ? never awaits or converts None.
+// For a field named await, destructure { await: value }. A direct obj.await() is still a call.
+export fn shipping(input: Result<number, string>, lookup: (number) -> Promise<Option<number>>) {
+    const id = input?
+    const price = lookup(id).await
+    const cents = price |> Option.toResult("missing price")?
+    Ok(cents + 300)
+}
 
 // collect block — accumulate all errors instead of short-circuiting
 fn validateForm(input: FormInput): Result<ValidForm, Array<ValidationError>> {

@@ -4,8 +4,8 @@ set -euo pipefail
 source_root=$(realpath -e "${1:?pass the floe-test workspace}")
 [[ $source_root == "$(realpath -e "$HOME/hobby/floe-test")" ]]
 candidate=$(realpath -e "${2:?pass the candidate compiler}")
-[[ $("$candidate" --version) == floe\ 0.37.* ]] || {
-  echo 'Pass the Floe 0.37 candidate compiler' >&2
+[[ $("$candidate" --version) == "floe 0.38.0-privfloe.1" ]] || {
+  echo 'Pass the Floe 0.38 candidate compiler' >&2
   exit 1
 }
 work=$(mktemp -d)

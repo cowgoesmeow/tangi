@@ -63,6 +63,8 @@ Pass a stdlib operation directly as a callback when its data-first signature mat
 | `Array.from` | `(Array<T>, (T, number) -> U) -> Array<U>` | Map array elements with their zero-based index |
 | `Array.partition` | `(Array<T>, (T) -> boolean) -> (Array<T>, Array<T>)` | Split into (matching, non-matching) |
 | `Array.partitionMap` | `(Array<T>, (T) -> Result<U, E>) -> (Array<U>, Array<E>)` | Map once per item, keeping successes and errors separately |
+| `Array.toMap` | `(Array<T>, (T) -> (K, V)) -> Map<K, V>` | Visit present elements once, last value wins; keys retain first insertion order |
+| `Array.indexBy` | `(Array<T>, (T) -> K) -> Map<K, T>` | Keep the last item for each key. Use `groupBy` to keep every item per string key. |
 | `Array.intersperse` | `(Array<T>, T) -> Array<T>` | Insert element between every pair |
 | `Array.mapResult` | `(Array<T>, (T) -> Result<U, E>) -> Result<Array<U>, E>` | Map fallible function, short-circuit on first Err |
 

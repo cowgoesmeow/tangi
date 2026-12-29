@@ -79,15 +79,19 @@ impl Returns {
         if !needs_plan(expr) {
             return None;
         }
+        Some(self.build(expr))
+    }
+
+    fn build(&self, expr: &TypedExpr) -> Plan {
         let mut builder = Builder {
             next: &self.next,
             reserved_names: &self.reserved_names,
             resolution: &self.resolution,
         };
-        Some(match &expr.kind {
+        match &expr.kind {
             ExprKind::Block(items) => builder.block(expr, items),
             _ => builder.lower(expr),
-        })
+        }
     }
 }
 
@@ -151,6 +155,14 @@ impl Builder<'_> {
     ) -> TypedExpr {
         let mut value = expr.clone();
         if let ExprKind::Call { callee, args, .. } = &mut value.kind {
+            // Intrinsic dot dispatch consumes the member object as argument
+            // zero. It is an evaluated receiver, not the static module name
+            // that ordinary dispatched callees intentionally skip.
+            if super::Invocation::intrinsic_receiver(self.resolution, callee).is_some()
+                && let ExprKind::Member { object, .. } = &mut callee.kind
+            {
+                **object = self.capture(object, steps);
+            }
             if !self.resolution.dispatch.contains_key(&callee.id)
                 && !self.resolution.constructors.contains_key(&callee.id)
             {
@@ -204,7 +216,7 @@ impl Builder<'_> {
                     // Keep the synthetic name for the distinct failure carrier.
                     if !decl.mutable && !decl.exported && decl.type_ann.is_none()
                         && let crate::parser::ast::ConstBinding::Name(target) = &decl.binding
-                        && let Some(Step::Unwrap { name, binding, value }) = plan.steps.last_mut()
+                        && let Some(Step::Unwrap { name, binding, value, .. }) = plan.steps.last_mut()
                         // A hoisted function cannot use narrowing of an outer Option.
                         && !value.ty.is_option()
                         && matches!(&plan.value.kind, ExprKind::Identifier(id) if id == name)

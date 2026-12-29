@@ -372,3 +372,285 @@ for (const head of [heads, piped, partial]) {
 }
 "#);
 }
+
+#[test]
+fn lifted_combinators_sequence_effects_and_preserve_skipped_tracks() {
+    strict_run(r#"
+export fn run(r: Result<number, string>, step: (number) -> Promise<number>, next: (number) -> number): Promise<Result<number, string>> {
+    r.map(step).map(next).map(step)
+}
+export fn pipeline(r: Result<number, string>, step: (number) -> Promise<number>): Promise<Result<number, string>> {
+    r |> Result.map(step) |> Result.map((n) => n + 1) |> Result.map(step)
+}
+export fn recover(r: Promise<Result<number, string>>, fix: (string) -> Promise<Result<number, string>>): Promise<Result<number, string>> {
+    r |> Result.orElse(fix)
+}
+export fn change(r: Result<number, string>, f: (string) -> Promise<number>): Promise<Result<number, number>> { Result.mapErr(r, f) }
+export fn bind(r: Result<number, string>, f: (number) -> Promise<Result<number, string>>): Promise<Result<number, string>> { r.flatMap(f) }
+export fn option(o: Option<number>, f: (number) -> Promise<number>, g: () -> Promise<Option<number>>): Promise<Option<number>> {
+    Option.map(o, f).orElse(g)
+}
+"#, r#"
+(async () => {
+    const events: number[] = [];
+    const step = async (x: number) => { events.push(x); return x + 1; };
+    const next = (x: number) => { events.push(-x); return x + 1; };
+    const failed = {ok: false, error: 'bad'} as const;
+    const ok = {ok: true, value: 1} as const;
+    const skipped = run(failed, step, next);
+    assert(skipped instanceof Promise && await skipped === failed);
+    equal(events, []);
+    equal(await run(ok, step, next), {ok: true, value: 4});
+    equal(events, [1,-2,3]);
+    equal(await pipeline(ok, step), {ok: true, value: 4});
+    equal(await recover(Promise.resolve(failed), async () => ok), ok);
+    equal(await change(failed, async e => e.length), {ok: false, error: 3});
+    equal(await bind(ok, async () => failed), failed);
+    equal(await option(undefined, step, async () => 10), 10);
+    equal(await option(1, step, async () => { throw Error('skipped'); }), 2);
+    const rejection = Error('rejected');
+    await run(ok, async () => { throw rejection; }, next).then(() => assert(false), e => assert(e === rejection));
+})();
+"#);
+}
+
+#[test]
+fn propagation_stops_at_the_first_failure_and_explicit_functions_scope_returns() {
+    strict_run(r#"
+export fn run(first: Result<number, string>, next: (number) -> Promise<Option<number>>, finish: (number) -> Result<number, number>) {
+    const n = first?
+    const m = next(n).await |> Option.toResult("missing")?
+    Ok(finish(m)? + 1)
+}
+export fn local(r: Result<number, string>): number {
+    const inner = (() => { Ok(r? + 1) })()
+    inner |> Result.unwrapOr(99)
+}
+export fn sync(r: Result<number, string>): Result<number, string> { Ok(r? + 1) }
+"#, r#"
+(async () => {
+    const err = {ok: false, error: 'stop'} as const;
+    const ok = {ok: true, value: 1} as const;
+    const never = (): never => { throw Error('unreachable'); };
+    const typed: Promise<{ok: true; value: number} | {ok: false; error: number | string}> = run(err, never, never);
+    assert(await typed === err);
+    equal(await run(ok, async () => undefined, never), {ok:false, error:'missing'});
+    equal(await run(ok, async n => n+1, n => ({ok:false, error:n})), {ok:false,error:2});
+    equal(await run(ok, async n => n+1, n => ({ok:true, value:n})), {ok:true,value:3});
+    equal(sync(ok), {ok:true, value:2});
+    equal(local(err), 99);
+})();
+"#);
+}
+
+#[test]
+fn discarded_arguments_preserve_positions_and_arity() {
+    strict_run(r#"
+export fn parseText(text: string): Result<unknown, string> {
+    JSON.parse<unknown>(text) |> Result.mapErr((_) => "Malformed JSON.")
+}
+export fn last(xs: Array<number>): number { xs |> Array.reduce((_, item) => item, 0) }
+export fn ignore(xs: Array<number>): number { xs |> Array.reduce((_, _) => 123, 0) }
+"#, r#"
+equal(parseText("!"), {ok:false, error:"Malformed JSON."});
+equal(parseText("0"), {ok:true, value:0});
+equal(last([1, 2, 3]), 3);
+equal(ignore([1, 2, 3]), 123);
+"#);
+}
+
+#[test]
+fn with_error_evaluates_replacement_once_and_preserves_success() {
+    strict_run(r#"
+export fn convert(r: Result<number, string>, replacement: () -> number): Result<number, number> {
+    r |> Result.withError(replacement())
+}
+export fn parseValue(text: string): Result<unknown, string> {
+    JSON.parse<unknown>(text) |> Result.withError("Malformed JSON.")
+}
+"#, r#"
+let calls = 0;
+const ok = {ok:true, value:0} as const;
+assert(convert(ok, () => ++calls) === ok);
+equal(convert({ok:false, error:'bad'}, () => ++calls), {ok:false, error:2});
+equal(parseValue('!'), {ok:false, error:'Malformed JSON.'});
+"#);
+}
+
+#[test]
+fn map_builders_use_last_value_and_original_insertion_order() {
+    strict_run(r#"
+export fn entries(xs: Array<number>): Map<number, number> { xs |> Array.toMap((n) => (n % 2, n * 10)) }
+export fn index(xs: Array<number>, key: (number) -> string): Map<string, number> { Array.indexBy(xs, key) }
+"#, r#"
+equal([...entries([3,2,1])], [[1,10],[0,20]]);
+equal([...entries([])], []);
+const seen: number[] = [];
+equal([...index([1,2,3], x => { seen.push(x); return String(x % 2); })], [['1',3],['0',2]]);
+equal(seen, [1,2,3]);
+"#);
+}
+
+#[test]
+fn awaited_maps_preserve_each_continuation_and_short_circuit() {
+    let source = r#"
+export async fn run(r: Result<number, string>, first: (number) -> Promise<number>, next: (number) -> number, last: (number) -> Promise<Result<number, string>>): Result<number, string> {
+    const n = r |> Result.map(first) |> Result.map(next) |> Result.flatMap(last) |> await?
+    Ok(n + 1)
+}
+"#;
+    strict_run(source, r#"
+(async () => {
+    const ok = {ok: true, value: 1} as const;
+    const err = {ok:false, error:'stop'} as const;
+    const never = (): never => { throw Error('unreachable'); };
+    assert(await run(err, never, never, never) === err);
+    assert(await run(ok, async n => n, n => n, async () => err) === err);
+    equal(await run(ok, async n => n+1, n => n*2, async value => ({ok:true, value})), {ok:true, value:5});
+    let changed = false;
+    const result = await run(ok, async n => n, n => {
+        queueMicrotask(() => { changed = true; });
+        return n;
+    }, async n => ({ok:true, value: changed ? n : 0}));
+    equal(result, {ok:true, value:2});
+})();
+"#);
+}
+
+#[test]
+fn forward_calls_keep_generic_defaults_and_recursive_signatures() {
+    strict_run(r#"
+export fn preview(n: number): number { quote(identity(n)) }
+fn quote(n: number, extra: number = 2): number { n + extra }
+fn identity<T>(n: T): T { n }
+export fn even(n: number): boolean { if n == 0 { true } else { odd(n - 1) } }
+fn odd(n: number): boolean { if n == 0 { false } else { even(n - 1) } }
+"#, "equal(preview(4), 6); equal(even(12), true); equal(even(3), false);");
+}
+
+#[test]
+fn generic_presence_preserves_even_an_explicit_undefined() {
+    strict_run(r#"
+export enum Maybe<T> { Present(T), Missing }
+export fn wrap<T>(x: T): Maybe<T> { Present(x) }
+export fn isPresent<T>(x: Maybe<T>): boolean {
+    match x { Present(_) -> true, Missing -> false }
+}
+export fn missing(): Maybe<number> { Missing }
+"#, "assert(isPresent(wrap(undefined))); assert(isPresent(wrap(null))); assert(!isPresent(missing()));");
+}
+
+#[test]
+fn nested_lift_specializes_each_callback_against_its_input() {
+    strict_run(r#"
+fn identity<T>(value: T): T { value }
+export fn nested(input: Result<Array<number>, string>, load: (number) -> Promise<number>): Promise<Result<number, string>> {
+    input
+        |> Result.map((items) => items |> Array.map((item) => item + 1) |> Array.length)
+        |> Result.map(identity)
+        |> Result.map(load)
+        |> Result.map((n) => n * 2)
+}
+export fn sync(input: Result<string, string>): Result<string, string> { input.map(identity) }
+"#, r#"
+void (async () => {
+    equal(await nested({ok:true, value:[0,1]}, async n => n + 4), {ok:true, value:12});
+    equal(sync({ok:true, value:'A'}), {ok:true, value:'A'});
+})();
+"#);
+}
+
+#[test]
+fn optional_match_narrows_the_immutable_subject_only_on_present_paths() {
+    strict_run(r#"
+export fn scale(value: Option<number | null>): number {
+    match value {
+        None -> -1,
+        Some(null) -> 0,
+        Some(_) -> value * 2,
+    }
+}
+export fn label(value: Option<string>): string {
+    match value { Some(_) when value == "" -> "empty", Some(_) -> value, None -> "missing" }
+}
+"#, r#"
+equal(scale(null), 0); equal(scale(undefined), -1); equal(scale(4), 8);
+equal(label(''), 'empty'); equal(label('abc'), 'abc'); equal(label(undefined), 'missing');
+"#);
+}
+
+#[test]
+fn explicit_await_uses_the_function_promise_boundary() {
+    let source = r#"
+export fn fetchOrder(order: Promise<Result<number, string>>) {
+    Ok(order.await? + 1)
+}
+export fn withDefault(order: Promise<Result<number, string>>, prepare: () -> number, n: number = prepare()) {
+    Ok(order.await? + n)
+}
+export fn callback() { (order: Promise<Result<number, string>>) => Ok(order.await? + 1) }
+export struct Loader { order: Promise<Result<number, string>> }
+export impl Loader { fn load(self) { Ok(self.order.await? + 1) } }
+"#;
+    let output = emit(source);
+    assert!(output.contains("async function fetchOrder("), "{output}");
+    assert!(output.contains("async function withDefault("), "{output}");
+    assert!(!output.contains("await (async"), "{output}");
+    strict_run(source, r#"
+(async () => {
+const order = Promise.resolve({ok: true as const, value: 1});
+let caught = false;
+try { await withDefault(order, () => { throw Error('prepare'); }); } catch { caught = true; }
+assert(caught);
+equal(await fetchOrder(order), {ok:true, value:2});
+equal(await callback()(order), {ok:true, value:2});
+equal(await Loader.load({order}), {ok:true, value:2});
+})();
+"#);
+}
+
+#[test]
+fn explicit_await_binds_the_full_lifted_expression_and_preserves_pipe_effects() {
+    strict_run(r#"
+fn plus(a: number, b: number): number { a + b }
+export fn piped(r: Promise<Result<number, string>>) { Ok(1 |> plus(r.await?)) }
+export fn pipedAwait(r: Promise<Result<number, string>>) {
+    const n = r |> await?
+    Ok(n + 1)
+}
+export fn mapped(r: Result<number, string>, next: (number) -> Promise<number>) {
+    Ok(r.map(next).await? + 1)
+}
+export fn optional(r: Option<number>, next: (number) -> Promise<number>) {
+    Some(r.map(next).await? + 1)
+}
+export fn skipped(o: Option<number>, step: (number) -> Promise<number>, Promise: number) { o.map(step) }
+export fn shadowed(r: Result<number, string>, step: (number) -> Promise<number>, Promise: number, globalThis: number) { r.map(step) }
+"#, r#"
+(async () => {
+    const failed = {ok: false, error: 'bad'} as const;
+    const initial = {ok: true, value: 1} as const;
+    const next = async (x: number) => x + 1;
+    const later: Promise<{ok:false, error:string} | {ok:true, value:number}> = piped(Promise.resolve(failed));
+    assert(await later === failed);
+    equal(await piped(Promise.resolve(initial)), {ok: true, value: 2});
+    equal(await mapped(initial, next), {ok: true, value: 3});
+    assert(await mapped(failed, next) === failed);
+    equal(await optional(0, next), 2);
+    equal(await pipedAwait(Promise.resolve(initial)), {ok: true, value: 2});
+    equal(await optional(undefined, next), undefined);
+    assert(await skipped(undefined, next, 1) === undefined);
+    assert(await shadowed(failed, next, 1, 2) === failed);
+})();
+"#);
+    for (input, output) in [
+        ("Promise<Result<number, string>>", "Result<number, string>"),
+        ("Result<number, string>", "Result<number, number>"),
+    ] {
+        let source = format!("fn plus(x: number, y: number): number {{ x + y }}
+export fn invalid(r: {input}): {output} {{ Ok(1 |> plus(r?)) }}");
+        let program = Parser::new(&source).parse_program().expect("parse");
+        let (diagnostics, ..) = Checker::new().check_full(&program);
+        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error && d.code.as_deref() == Some("E005")), "{diagnostics:?}");
+    }
+}

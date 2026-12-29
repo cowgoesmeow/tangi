@@ -36,7 +36,7 @@ run(root, join(repo, "scripts/verify-refresh.ts"), apps);
 run(root, join(repo, "scripts/verify-adoption-debug.ts"));
 const previous = process.env.FLOE_PREVIOUS_BIN;
 const staged = process.env.FLOE_STAGED_INSTALL;
-assert(previous, "Set FLOE_PREVIOUS_BIN to the verified 0.36.0-privfloe.2 compiler");
+assert(previous, "Set FLOE_PREVIOUS_BIN to the verified 0.37.0-privfloe.1 compiler");
 assert(staged, "Set FLOE_STAGED_INSTALL to the candidate native installation for isolated mise rehearsal");
 run(root, join(repo, "scripts/verify-adoption-mise.ts"), version, resolve(staged));
 run(root, join(repo, "scripts/verify-adoption-rollback.ts"), resolve(previous), join(bin, "floe"));

@@ -1,0 +1,26 @@
+==================
+Ordinary flow calls and postfix await
+==================
+fn run(n: number) { flow(n).await? }
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (identifier)
+        (primitive_type)))
+    (block
+      (expression_statement
+        (unwrap_expression
+          (member_expression
+            (call_expression
+              (primary_expression
+                (identifier))
+              (argument_list
+                (argument
+                  (primary_expression
+                    (identifier)))))
+            (identifier)))))))

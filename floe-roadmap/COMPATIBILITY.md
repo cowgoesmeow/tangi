@@ -1,8 +1,8 @@
 # What a 1.0 freeze would cover
 
-0.37 compares against [`0.36.0-privfloe.2`](https://github.com/cowgoesmeow/floe-releases/releases/tag/v0.36.0-privfloe.2). The 1.0 rehearsals below are historical; development continues on 0.x. The freeze starts only after the [RC blockers](#rc-blockers) are cleared. Review changes against the last published compiler, even if current examples still build.
+0.38 compares against [`0.37.0-privfloe.1`](https://github.com/cowgoesmeow/floe-releases/releases/tag/v0.37.0-privfloe.1). The 1.0 rehearsals below are historical; development continues on 0.x. The freeze starts only after the [RC blockers](#rc-blockers) are cleared. Review changes against the last published compiler, even if current examples still build.
 
-The frozen [0.36 package](../tests/compatibility/0.36) is a normal upgrade, not a migration. Check its [entry point snapshot](../tests/compatibility/0.36/api.json) with consumer-installed TypeScript. The control Linux x64 executable has SHA-256 `44472d4d4871a705e088deedaa965d5e24645ba7beffc48500801073461dcba1`. The published VSIX is 0.36.101. Verify both before running editor upgrades.
+The frozen [0.36 package](../tests/compatibility/0.36) is a normal upgrade, not a migration. Check its [entry point snapshot](../tests/compatibility/0.36/api.json) with consumer-installed TypeScript. The control Linux x64 executable has SHA-256 `df2dee2732d4d4defc6e6f612105697b7683835f5140a2d13de6928dc2647f26`. The published VSIX is 0.37.1. Verify both before running editor upgrades.
 
 | Surface | Keep compatible | Outside the promise |
 |---|---|---|
@@ -22,6 +22,22 @@ The [0.27 client](../tests/compatibility/0.27/consumer.mts) runs the earlier con
 For each change, record whether existing valid source still checks, emitted values and effects still agree, and strict callers still compile. Treat an intentional rejection of invalid input separately: keep a negative regression and explain the correction. A dependency on new syntax or a new export requires rolling the consumer back with its compiler. No change to the standard library, layout or configuration defaults is implicit in a major version number.
 
 The [0.13 client](../tests/compatibility/0.13/consumer.mts) consumes the frozen 0.12 library through its package exports. Run `node scripts/verify-contracts.mjs /absolute/candidate/floe /absolute/previous/floe` on Linux. It keeps the same project and caches through install, upgrade and rollback, checks the public API in both directions and compiles the strict client each time. Each stage changes and restores an implementation without changing the source length or public API, checks successful and failed timing reports, compares every published file after a broken edit, runs the client with Bun, repairs the source and reruns it with Node. The single-binary form checks one stage during `bun run verify`. CLI helper tests also cover opt-out, collisions and variant exhaustiveness.
+
+## 0.38 candidate — staged artifacts
+
+Compiler source `641a5b0d79b5`, editor pins `037f6e88ce3e`. The release matrix checked the archive allowlist, extracted compiler identities and bundled VSIX installer pins. The extracted x64 compiler passed the cache acceptance and tamper-rejection exercise.
+
+| Asset | SHA-256 |
+|---|---|
+| floe-linux-arm64.tar.gz | `422a5eb59b383051198fe6386af6f28cb00da48d939cf8afd29b0e044853753f` |
+| floe-linux-x64.tar.gz | `d3658340aab92859cbb2e3e936a305a3e04453060792b23b3c4fabedc39d0fc0` |
+| floe-vscode-0.38.0-privfloe.1.vsix | `536fb3f94fc5fbef1f834277fb72f9497ca272f3ebf6692146c3f2a1f087aff0` |
+| floe-windows-x64.zip | `b43a176d52bd705009e901b3dab479b49a1ab44bc1a87132dae367cf6f1b0bc3` |
+
+- Staged Linux x64 and native ARM64: 0.37 install → 0.38 upgrade → 0.37 rollback, preserving the last good output across errors and repair. Kiri additionally exercised ARM64 and Windows x64 under emulation. The frozen 0.36 declarations, API snapshot and Node/Bun consumers passed all three stages on all three targets. Native Windows remains [#439](https://github.com/cowgoesmeow/privfloe/issues/439).
+- VS Code: packaged 0.38.1 clean profile and 0.37.1 → 0.38.1 → 0.37.1, with diagnostics, completion, formatting and restart. Isolated Neovim startup, parser, task commands, reinstall, upgrade and rollback passed.
+- Disposable floe-test: 24 integration tests (100 assertions), three checkout cases and the real editor probe. Wavelength: install, upgrade, mixed and rollback. Existing and fresh React/TanStack projects exercised refresh, recovery and dependency changes. Real packages passed strict TypeScript 5.9/6/7 consumers. Production-owner evidence remains [#440](https://github.com/cowgoesmeow/privfloe/issues/440).
+- This is staged evidence. Test published GitHub and Open VSX downloads separately after promotion.
 
 ## 0.36 nominal data and package visibility
 
