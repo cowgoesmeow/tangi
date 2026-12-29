@@ -63,8 +63,8 @@ async function inspect(
   options: Options,
 ): Promise<Compiler> {
   const output = await run(path, ["--version"], options.cwd);
-  const version = /^floe\s+(\d+\.\d+\.\d+-privfloe\.\d+)\s*$/.exec(output)?.[1];
-  if (!version) throw new Error(`Not a privfloe compiler: ${path} (${output}).`);
+  const version = /^tangi\s+((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))\s*$/.exec(output)?.[1];
+  if (!version) throw new Error(`Not a tangi compiler: ${path} (${output}).`);
   if (options.exact && version !== options.version) {
     throw new Error(
       `Compiler ${path} is ${version}, but compiler.version requires ${options.version}. Update the compiler selection or compiler.version.`,
@@ -100,9 +100,9 @@ export async function discover(options: Options): Promise<Compiler | undefined> 
           if (error.code !== "ENOENT") throw error;
           return "";
         });
-        if (/^\s*['"]?(?:github:cowgoesmeow\/floe-releases|floe)['"]?\s*(?:=|\s+\d)/m.test(text)) {
+        if (/^\s*['"]?(?:github:cowgoesmeow\/tangi-releases|tangi)['"]?\s*(?:=|\s+\d)/m.test(text)) {
           throw new Error(
-            `This project pins Floe in ${file}. Install mise or explicitly select its compiler.`,
+            `This project pins Tangi in ${file}. Install mise or explicitly select its compiler.`,
           );
         }
       }
@@ -119,7 +119,7 @@ export async function discover(options: Options): Promise<Compiler | undefined> 
         );
       }
       const pins = Object.entries(records).filter(([tool]) =>
-        /(^|[:/])floe(?:-releases)?$/.test(tool),
+        /(^|[:/])tangi(?:-releases)?$/.test(tool),
       );
       if (pins.length) {
         const [tool, versions] = pins[0]!;
@@ -131,7 +131,7 @@ export async function discover(options: Options): Promise<Compiler | undefined> 
         try {
           const selected = await run(
             mise,
-            ["which", "floe", "--tool", `${tool}@${pin.version}`],
+            ["which", "tangi", "--tool", `${tool}@${pin.version}`],
             options.cwd,
           );
           const path = isAbsolute(selected) ? await executable(selected) : undefined;
@@ -145,7 +145,7 @@ export async function discover(options: Options): Promise<Compiler | undefined> 
       }
     }
   }
-  for (const path of await onPath("floe")) {
+  for (const path of await onPath("tangi")) {
     try {
       const compiler = await inspect(path, "PATH", options);
       if (

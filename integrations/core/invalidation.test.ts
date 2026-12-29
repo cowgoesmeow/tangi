@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createModuleHost } from "./src/index";
 
 test("invalidation and close/reopen preserve the identity of newer in-flight loads", async () => {
-  const root = await mkdtemp(join(tmpdir(), "floe-host-boundary-"));
+  const root = await mkdtemp(join(tmpdir(), "tangi-host-boundary-"));
   const host = createModuleHost();
   const watchers: FSWatcher[] = [];
   const marker = (name: string) => new Promise<void>(resolve => {
@@ -15,7 +15,7 @@ test("invalidation and close/reopen preserve the identity of newer in-flight loa
     });
     watchers.push(watcher);
   });
-  const file = join(root, "entry.fl");
+  const file = join(root, "entry.tg");
   const compiler = join(root, "compiler");
   try {
     await writeFile(compiler, `#!${process.execPath}

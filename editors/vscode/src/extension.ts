@@ -7,12 +7,12 @@ import { contains, diagnostics, nearestTest, projectRoot, run } from "./tasks";
 import { projectMiddleware, applyCurrentAction } from "./ownership";
 import { ownerRoot, collectInputs } from "./inputs";
 
-const docs = "https://floe.cowgoesmoo.org";
+const docs = "https://tangi.cowgoesmoo.org";
 const { window, workspace, commands } = vscode;
 
 async function createProject(compiler: Compiler) {
   const template = await window.showQuickPick(["standalone", "library", "react", "tanstack"], {
-    title: "Floe: Create Project",
+    title: "Tangi: Create Project",
     placeHolder: "Choose a starter. Web templates install dependencies with Bun.",
   });
   if (!template) return;
@@ -23,9 +23,9 @@ async function createProject(compiler: Compiler) {
   });
   if (!parent?.length) return;
   const name = await window.showInputBox({
-    title: "New Floe project",
+    title: "New Tangi project",
     prompt: "New folder name",
-    value: "my-floe-app",
+    value: "my-tangi-app",
     validateInput: async (value) => {
       if (!/^[a-z0-9][a-z0-9_-]*$/.test(value))
         return "Use lowercase letters, digits, hyphens or underscores. Start with a letter or digit.";
@@ -73,10 +73,10 @@ interface ProjectClient {
 export async function activate(context: vscode.ExtensionContext) {
   const storage = context.globalStorageUri.fsPath;
   const status = window.createStatusBarItem(vscode.StatusBarAlignment.Left, 5);
-  status.name = "Floe compiler";
-  status.command = "floe.compilerInfo";
+  status.name = "Tangi compiler";
+  status.command = "tangi.compilerInfo";
   context.subscriptions.push(status);
-  context.subscriptions.push(commands.registerCommand("floe.applyCurrentAction", applyCurrentAction));
+  context.subscriptions.push(commands.registerCommand("tangi.applyCurrentAction", applyCurrentAction));
   function activeFolder() {
     const document = window.activeTextEditor?.document;
     return document ? workspace.getWorkspaceFolder(document.uri) : workspace.workspaceFolders?.[0];
@@ -84,14 +84,14 @@ export async function activate(context: vscode.ExtensionContext) {
   function report(error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
     void window
-      .showErrorMessage(`Floe: ${message}`, "Select compiler", "Installation guide")
+      .showErrorMessage(`Tangi: ${message}`, "Select compiler", "Installation guide")
       .then(handleAction);
   }
   async function handleAction(action: string | undefined) {
     if (action === "Installation guide")
       return vscode.env.openExternal(vscode.Uri.parse(`${docs}/projects/editor/`));
-    if (action === "Select compiler") return commands.executeCommand("floe.selectCompiler");
-    if (action === "Install compiler") return commands.executeCommand("floe.installCompiler");
+    if (action === "Select compiler") return commands.executeCommand("tangi.selectCompiler");
+    if (action === "Install compiler") return commands.executeCommand("tangi.installCompiler");
   }
   let closing = false;
   const projects = new Map<string, ProjectClient>();
@@ -135,10 +135,10 @@ export async function activate(context: vscode.ExtensionContext) {
   function update(message: string) {
     state = message;
     if (disposed || (window.activeTextEditor ? owner(window.activeTextEditor.document.uri).uri.toString() : activeFolder()?.uri.toString()) !== folder?.uri.toString()) return;
-    status.text = compiler ? `Floe ${compiler.version.split("-")[0]}` : `Floe: ${message}`;
+    status.text = compiler ? `Tangi ${compiler.version.split("-")[0]}` : `Tangi: ${message}`;
     status.tooltip = compiler
       ? `${compiler.version} · ${compiler.source}\n${compiler.path}\nLanguage server: ${state}`
-      : `Floe: ${state}`;
+      : `Tangi: ${state}`;
     status.backgroundColor =
       message === "Failed" ? new vscode.ThemeColor("statusBarItem.errorBackground") : undefined;
   }
@@ -157,7 +157,7 @@ export async function activate(context: vscode.ExtensionContext) {
     if (closing || disposed) return;
     await stop();
     if (!workspace.isTrusted) return update("Restricted mode");
-    const config = workspace.getConfiguration("floe", folder?.uri);
+    const config = workspace.getConfiguration("tangi", folder?.uri);
     const requested = config.get<string>("compiler.version", "bundled");
     const exact = requested !== "bundled";
     const version = exact ? requested : bundledVersion;
@@ -166,7 +166,7 @@ export async function activate(context: vscode.ExtensionContext) {
       window.withProgress(
         {
           location: vscode.ProgressLocation.Notification,
-          title: `Downloading and verifying Floe ${version}…`,
+          title: `Downloading and verifying Tangi ${version}…`,
         },
         () => installCompiler(storage, version),
       );
@@ -175,7 +175,7 @@ export async function activate(context: vscode.ExtensionContext) {
       const existing = mode === "update" && (await cachedCompiler(storage, version));
       if (!existing) await download();
       void window.showInformationMessage(
-        `Managed Floe ${version} ${existing ? "is already current" : "installed"}. Project pins and configured compilers still take priority.`,
+        `Managed Tangi ${version} ${existing ? "is already current" : "installed"}. Project pins and configured compilers still take priority.`,
       );
     }
     compiler = await discover({
@@ -188,7 +188,7 @@ export async function activate(context: vscode.ExtensionContext) {
     });
     if (!compiler && mode === "project" && policy !== "always") {
       const action = await window.showInformationMessage(
-        `Creating a project requires Floe ${version}.`,
+        `Creating a project requires Tangi ${version}.`,
         { modal: true },
         "Install compiler",
         "Select compiler",
@@ -208,7 +208,7 @@ export async function activate(context: vscode.ExtensionContext) {
       if (policy !== "never") {
         void window
           .showInformationMessage(
-            `Floe compiler not found. Install ${version} for diagnostics, completions and formatting?`,
+            `Tangi compiler not found. Install ${version} for diagnostics, completions and formatting?`,
             "Install compiler",
             "Select compiler",
             "Installation guide",
@@ -220,11 +220,11 @@ export async function activate(context: vscode.ExtensionContext) {
     if (closing || disposed) return;
     if (compiler.version.split(".", 2).join(".") !== bundledVersion.split(".", 2).join(".")) {
       void window.showWarningMessage(
-        `Using ${compiler.source} Floe ${compiler.version}. This extension targets ${bundledVersion}; some features may differ.`,
+        `Using ${compiler.source} Tangi ${compiler.version}. This extension targets ${bundledVersion}; some features may differ.`,
       );
     }
     const discoverInputs = () => folder && collectInputs(folder.uri.fsPath, new Map(
-      workspace.textDocuments.filter(doc => doc.languageId === "floe" && doc.isDirty && !doc.isClosed)
+      workspace.textDocuments.filter(doc => doc.languageId === "tangi" && doc.isDirty && !doc.isClosed)
         .map(doc => [doc.uri.fsPath, doc.getText()] as const),
     ));
     let inputs = await discoverInputs();
@@ -234,11 +234,11 @@ export async function activate(context: vscode.ExtensionContext) {
       (synchronizationRoot !== undefined && contains(synchronizationRoot, uri.fsPath));
     update("Starting…");
     watcher = workspace.createFileSystemWatcher(
-      folder ? new vscode.RelativePattern(folder, "**/*.{fl,json,jsonc}") : "**/*.{fl,json,jsonc}",
+      folder ? new vscode.RelativePattern(folder, "**/*.{tg,json,jsonc}") : "**/*.{tg,json,jsonc}",
     );
     const server: LanguageClient = new LanguageClient(
-      `floe:${folder?.uri.toString() ?? "standalone"}`,
-      `Floe Language Server${folder ? ` (${folder.name})` : ""}`,
+      `tangi:${folder?.uri.toString() ?? "standalone"}`,
+      `Tangi Language Server${folder ? ` (${folder.name})` : ""}`,
       {
         command: compiler.path,
         args: ["lsp"],
@@ -248,8 +248,8 @@ export async function activate(context: vscode.ExtensionContext) {
         documentSelector: [
           {
             scheme: "file",
-            language: "floe",
-            // Select all Floe overlays; middleware retains exclusive feature
+            language: "tangi",
+            // Select all Tangi overlays; middleware retains exclusive feature
             // ownership while sharing linked/workspace text with consumers.
           },
         ],
@@ -285,7 +285,7 @@ export async function activate(context: vscode.ExtensionContext) {
     let generation = 0;
     refreshInputs = path => {
       if (!folder || (path && !inputs?.affects(path))) return;
-      const external = () => workspace.textDocuments.filter(doc => doc.languageId === "floe" &&
+      const external = () => workspace.textDocuments.filter(doc => doc.languageId === "tangi" &&
         doc.uri.scheme === "file" && !doc.isClosed && !local(doc.uri));
       if (!external().length) return;
       const revision = ++generation;
@@ -341,9 +341,9 @@ export async function activate(context: vscode.ExtensionContext) {
   }
   function command(id: string, handler: () => PromiseLike<unknown>, trusted = true) {
     context.subscriptions.push(
-      commands.registerCommand(`floe.${id}`, async () => {
+      commands.registerCommand(`tangi.${id}`, async () => {
         if (trusted && !workspace.isTrusted)
-          return window.showWarningMessage("Trust this workspace before running Floe.");
+          return window.showWarningMessage("Trust this workspace before running Tangi.");
         try {
           await handler();
         } catch (error) {
@@ -352,8 +352,8 @@ export async function activate(context: vscode.ExtensionContext) {
       }),
     );
   }
-  const taskDiagnostics = vscode.languages.createDiagnosticCollection("Floe tasks");
-  const taskOutput = window.createOutputChannel("Floe tasks");
+  const taskDiagnostics = vscode.languages.createDiagnosticCollection("Tangi tasks");
+  const taskOutput = window.createOutputChannel("Tangi tasks");
   context.subscriptions.push(taskDiagnostics, taskOutput);
   let taskChanges: Set<string> | undefined;
   context.subscriptions.push(
@@ -362,14 +362,14 @@ export async function activate(context: vscode.ExtensionContext) {
       for (const value of projects.values()) value.refreshInputs(event.document.uri.fsPath);
     }),
     workspace.onDidOpenTextDocument(document => {
-      if (document.languageId === "floe") for (const value of projects.values()) value.refreshInputs();
+      if (document.languageId === "tangi") for (const value of projects.values()) value.refreshInputs();
     }),
     workspace.onDidCloseTextDocument(document => {
       taskChanges?.add(document.uri.fsPath);
       for (const value of projects.values()) value.refreshInputs(document.uri.fsPath);
-      if (document.languageId !== "floe" || document.uri.scheme !== "file") return;
+      if (document.languageId !== "tangi" || document.uri.scheme !== "file") return;
       const key = owner(document.uri).uri.toString();
-      if (workspace.textDocuments.some(candidate => candidate.languageId === "floe" &&
+      if (workspace.textDocuments.some(candidate => candidate.languageId === "tangi" &&
         !candidate.isClosed && candidate.uri.toString() !== document.uri.toString() &&
         owner(candidate.uri).uri.toString() === key)) return;
       const removed = projects.get(key);
@@ -395,8 +395,8 @@ export async function activate(context: vscode.ExtensionContext) {
           versions.get(document.uri.toString()) === document.version)));
     }
     const editor = window.activeTextEditor;
-    if (!editor || editor.document.languageId !== "floe" || editor.document.uri.scheme !== "file")
-      throw new Error("Open a saved Floe file first.");
+    if (!editor || editor.document.languageId !== "tangi" || editor.document.uri.scheme !== "file")
+      throw new Error("Open a saved Tangi file first.");
     const root = await projectRoot(editor.document.uri.fsPath);
     const inputs = await collectInputs(root);
     if (workspace.textDocuments.some(document => document.isDirty &&
@@ -404,7 +404,7 @@ export async function activate(context: vscode.ExtensionContext) {
       throw new Error(`Save modified project buffers before running ${kind}.`);
     const owning = project(owner(editor.document.uri));
     await owning.busy;
-    const config = workspace.getConfiguration("floe", editor.document.uri);
+    const config = workspace.getConfiguration("tangi", editor.document.uri);
     const requested = config.get<string>("compiler.version", "bundled");
     const version = requested === "bundled" ? bundledVersion : requested;
     let selected = await discover({
@@ -449,7 +449,7 @@ export async function activate(context: vscode.ExtensionContext) {
       const point = new vscode.Position(line, character);
       const diagnostic = new vscode.Diagnostic(new vscode.Range(point, point), entry.message,
         entry.severity === "Error" ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning);
-      diagnostic.source = "Floe tasks";
+      diagnostic.source = "Tangi tasks";
       const entries = grouped.get(file) ?? [];
       entries.push(diagnostic);
       grouped.set(file, entries);
@@ -460,8 +460,8 @@ export async function activate(context: vscode.ExtensionContext) {
     if (grouped.size) void commands.executeCommand("workbench.actions.view.problems");
     if (!current()) return;
     if (!grouped.size && result.failed) taskOutput.show(true);
-    if (result.failed) void window.showErrorMessage(`Floe ${kind} failed. See Problems or Floe tasks output.`);
-    else void window.showInformationMessage(`Floe ${kind} passed.`);
+    if (result.failed) void window.showErrorMessage(`Tangi ${kind} failed. See Problems or Tangi tasks output.`);
+    else void window.showInformationMessage(`Tangi ${kind} passed.`);
   }
   command("check", () => task("check"));
   command("build", () => task("build"));
@@ -484,7 +484,7 @@ export async function activate(context: vscode.ExtensionContext) {
       ? `${compiler.source}: ${compiler.path}\nLanguage server: ${state}`
       : `Language server: ${state}`;
     const action = await window.showInformationMessage(
-      `Floe ${compiler?.version ?? "compiler"}`,
+      `Tangi ${compiler?.version ?? "compiler"}`,
       { modal: true, detail: details },
       ...(compiler ? [] : ["Install compiler"]),
       "Select compiler",
@@ -493,9 +493,9 @@ export async function activate(context: vscode.ExtensionContext) {
     await handleAction(action);
   });
   command("selectCompiler", async () => {
-    const config = workspace.getConfiguration("floe", activeFolder()?.uri);
+    const config = workspace.getConfiguration("tangi", activeFolder()?.uri);
     const choice = await window.showQuickPick(["Browse for executable…", "Automatic discovery"], {
-      title: "Floe: Select Compiler",
+      title: "Tangi: Select Compiler",
     });
     if (!choice) return;
     let path: string | undefined;
@@ -503,7 +503,7 @@ export async function activate(context: vscode.ExtensionContext) {
       const files = await window.showOpenDialog({
         canSelectMany: false,
         canSelectFolders: false,
-        openLabel: "Use Floe executable",
+        openLabel: "Use Tangi executable",
       });
       if (!files?.length) return;
       path = files[0].fsPath;
@@ -524,7 +524,7 @@ export async function activate(context: vscode.ExtensionContext) {
     if (selected.compiler) await createProject(selected.compiler);
   });
   function showEditor(editor: vscode.TextEditor | undefined) {
-    if (editor?.document.languageId !== "floe") return status.hide();
+    if (editor?.document.languageId !== "tangi") return status.hide();
     status.show();
     const selected = project();
     selected.refresh();
@@ -543,7 +543,7 @@ export async function activate(context: vscode.ExtensionContext) {
       // Re-register selectors and synchronization against the new ownership map.
       for (const value of projects.values()) void value.restart();
       for (const document of workspace.textDocuments) {
-        if (document.languageId !== "floe") continue;
+        if (document.languageId !== "tangi") continue;
         const selected = owner(document.uri);
         if (!projects.has(selected.uri.toString())) void project(selected).restart();
       }
@@ -551,13 +551,13 @@ export async function activate(context: vscode.ExtensionContext) {
     }),
     workspace.onDidChangeConfiguration((event) => {
       if (
-        event.affectsConfiguration("floe.serverPath") ||
-        event.affectsConfiguration("floe.compiler")
+        event.affectsConfiguration("tangi.serverPath") ||
+        event.affectsConfiguration("tangi.compiler")
       )
         for (const [key, value] of projects) {
           const scope = key ? vscode.Uri.parse(key) : undefined;
-          if (event.affectsConfiguration("floe.serverPath", scope) ||
-            event.affectsConfiguration("floe.compiler", scope)) void value.restart();
+          if (event.affectsConfiguration("tangi.serverPath", scope) ||
+            event.affectsConfiguration("tangi.compiler", scope)) void value.restart();
         }
     }),
   );

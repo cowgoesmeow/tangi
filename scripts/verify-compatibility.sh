@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(bun -p 'require("./integrations/core/package.json").version')
-previous=0.37.0-privfloe.1
+previous=0.38.0-privfloe.1
 if [[ $previous == "$version" ]]; then
   echo 'The control and candidate need distinct mise versions' >&2
   exit 1
@@ -11,7 +11,7 @@ fi
 root=$PWD
 archives=$PWD/dist/release
 (cd "$archives" && sha256sum -c SHA256SUMS)
-image=$(kiri image inspect floe-cross:gnu --format '{{.Id}}')
+image=$(kiri image inspect tangi-cross:gnu --format '{{.Id}}')
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
@@ -33,10 +33,10 @@ SUMS
   for archive in floe-linux-{x64,arm64}.tar.gz floe-windows-x64.zip; do
     curl -fsSL "https://github.com/cowgoesmeow/floe-releases/releases/download/v$previous/$archive" -o "$archive"
   done
-  cat >SHA256SUMS <<'SUMS'
-667d61a8dc3217e31f0a2c920721e2d778a75ad5b7aa768a79c3d68457e0a985  floe-linux-arm64.tar.gz
-f9c261912788014c9e61bd654e6058ebb1f11d1635e30c4f5e077f0ba174b0da  floe-linux-x64.tar.gz
-4ecd54654fe7b0ef92178446dc4ea79884f4a57971c99f6083d0acf16d0705fb  floe-windows-x64.zip
+  cat > SHA256SUMS <<'SUMS'
+422a5eb59b383051198fe6386af6f28cb00da48d939cf8afd29b0e044853753f  floe-linux-arm64.tar.gz
+d3658340aab92859cbb2e3e936a305a3e04453060792b23b3c4fabedc39d0fc0  floe-linux-x64.tar.gz
+b43a176d52bd705009e901b3dab479b49a1ab44bc1a87132dae367cf6f1b0bc3  floe-windows-x64.zip
 SUMS
   sha256sum -c SHA256SUMS
 )
@@ -45,7 +45,7 @@ for platform in linux-x64 linux-arm64 windows-x64; do
   cp -R tests/compatibility/0.36 "$app"
   cp -R tests/compatibility/0.12/src "$app/legacy"
   echo '{"type":"module","exports":{".":{"types":"./dist/index.d.ts","import":"./dist/index.js"}}}' > "$app/package.json"
-  echo '{"runtime":"browser"}' > "$app/floe.jsonc"
+  echo '{"runtime":"browser"}' > "$app/tangi.jsonc"
   if [[ $platform == linux-x64 ]]; then
     (cd "$app" && env -i PATH="$PATH" bash "$root/scripts/kiri/qualify.sh" "$platform" "$version" "$archives" "$work/previous" "$previous")
   else
@@ -54,8 +54,8 @@ for platform in linux-x64 linux-arm64 windows-x64; do
       -v "$work/mise/bin:/tools:ro" -v "$archives:/archives:ro" -v "$app:/app" -w /app \
       -v "$PWD/scripts/kiri/qualify.sh:/qualify.sh:ro" "$image" bash /qualify.sh "$platform" "$version" /archives /previous "$previous"
   fi
-  api_cli=$(cd "$work/linux-x64/home" && env -i PATH="$PATH" HOME="$PWD" mise which --tool "http:floe@$version" floe)
-  [[ $("$api_cli" --version) == "floe $version" ]]
+  api_cli=$(cd "$work/linux-x64/home" && env -i PATH="$PATH" HOME="$PWD" mise which --tool "http:tangi@$version" tangi)
+  [[ $("$api_cli" --version) == "tangi $version" ]]
   for stage in install upgrade rollback; do
     cp "$app/consumer.mts" "$app/$stage/"
     cp "$app/package.json" "$app/$stage/"

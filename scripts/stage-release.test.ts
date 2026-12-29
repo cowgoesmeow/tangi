@@ -6,12 +6,12 @@ import { join } from "node:path";
 import { stageRelease } from "./stage-release";
 
 test("refresh removes the previous VSIX only with a complete owned destination", () => {
-  const root = mkdtempSync(join(tmpdir(), "floe-stage-"));
+  const root = mkdtempSync(join(tmpdir(), "tangi-stage-"));
   const old = join(root, "release"), next = join(root, "out");
   try {
-    for (const [dir, minor] of [[old, 36], [next, 37]] as const) {
+    for (const [dir, minor] of [[old, 39], [next, 40]] as const) {
       mkdirSync(dir);
-      const files = ["floe-linux-x64.tar.gz", "floe-linux-arm64.tar.gz", "floe-windows-x64.zip", "floe-vscode-0." + minor + ".0-privfloe.1.vsix"];
+      const files = ["tangi-linux-x64.tar.gz", "tangi-linux-arm64.tar.gz", "tangi-windows-x64.zip", "tangi-vscode-0." + minor + ".0.vsix"];
       writeFileSync(join(dir, "SHA256SUMS"), files.map(name => {
         const bytes = name + minor;
         writeFileSync(join(dir, name), bytes);

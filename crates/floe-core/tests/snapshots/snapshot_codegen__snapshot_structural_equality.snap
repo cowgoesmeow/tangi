@@ -1,9 +1,0 @@
----
-source: crates/floe-core/tests/snapshot_codegen.rs
-expression: output
----
-const _a = (((1) as number) === (2));
-
-const _b = ((("hello") as string) !== ("world"));
-
-const _c = (((1) as number) === (1));

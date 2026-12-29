@@ -1,7 +1,7 @@
 -- Run: nvim --headless -u NONE -l editors/neovim/tests/inputs.lua
 vim.opt.runtimepath:prepend(vim.fn.getcwd() .. '/editors/neovim')
 local root = vim.fn.tempname()
-local inputs = require('floe.inputs')
+local inputs = require('tangi.inputs')
 local function collect(path)
   local completed, failure, tracker
   inputs.track(path, function(err, value) completed, failure, tracker = true, err, value end)
@@ -18,15 +18,15 @@ local function current(tracker)
 end
 local function verify()
   for _, name in ipairs({ '/app', '/shared', '/shared/declarations', '/shared/components' }) do vim.fn.mkdir(root .. name, 'p') end
-  vim.fn.writefile({ '{"floe":{"outDir":"generated"},"exports":{".":"./dist/index.js","types":"./dist/index.d.ts"}}' }, root .. '/app/package.json')
-  vim.fn.writefile({ '{"floe":{"outDir":"generated"}}' }, root .. '/shared/package.json')
+  vim.fn.writefile({ '{"tangi":{"outDir":"generated"},"exports":{".":"./dist/index.js","types":"./dist/index.d.ts"}}' }, root .. '/app/package.json')
+  vim.fn.writefile({ '{"tangi":{"outDir":"generated"}}' }, root .. '/shared/package.json')
   vim.fn.writefile({
     'import { Value } from "../shared/types"',
     'import { Declaration } from "../shared/declarations"',
     'import { Component } from "../shared/components"',
     'import { Built } from "../shared/generated/index"',
     'import { LocalBuilt } from "./dist/index.js"',
-  }, root .. '/app/main.fl')
+  }, root .. '/app/main.tg')
   local dependencies = { '/shared/types.d.ts', '/shared/declarations/index.d.ts', '/shared/components/index.tsx' }
   for _, name in ipairs(dependencies) do vim.fn.writefile({ 'export type Value = number' }, root .. name) end
   local tracker = collect(root .. '/app')
@@ -37,7 +37,7 @@ local function verify()
   end
   assert(current(tracker), 'build outputs invalidated their own result')
   assert(not tracker.affects(root .. '/app/generated/index.d.ts'), 'generated declarations became task inputs')
-  vim.fn.writefile({ 'unrelated' }, root .. '/unrelated.fl')
+  vim.fn.writefile({ 'unrelated' }, root .. '/unrelated.tg')
   assert(current(tracker), 'unrelated sibling invalidated the task')
   for _, name in ipairs(dependencies) do
     tracker = collect(root .. '/app')
@@ -46,9 +46,9 @@ local function verify()
     assert(not current(tracker), 'closed declaration edit remained current: ' .. name)
   end
   tracker = collect(root .. '/app')
-  vim.fn.writefile({ 'const added = 1' }, root .. '/app/new.fl')
+  vim.fn.writefile({ 'const added = 1' }, root .. '/app/new.tg')
   assert(not current(tracker), 'new source file remained current')
-  local config = root .. '/app/floe.jsonc'
+  local config = root .. '/app/tangi.jsonc'
   local base = root .. '/base.jsonc'
   vim.fn.writefile({ '{ "extends": "../base.jsonc", }' }, config)
   tracker = collect(root .. '/app')
@@ -57,7 +57,7 @@ local function verify()
   assert(not current(tracker), 'created inherited configuration remained current')
   vim.fn.mkdir(root .. '/app/node_modules', 'p')
   local link = root .. '/app/node_modules/pkg'
-  vim.fn.writefile({ 'import { x } from "pkg"' }, root .. '/app/main.fl')
+  vim.fn.writefile({ 'import { x } from "pkg"' }, root .. '/app/main.tg')
   assert(vim.uv.fs_symlink(root .. '/missing', link))
   tracker = collect(root .. '/app')
   assert(current(tracker))

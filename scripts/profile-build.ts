@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { scaleFixture } from "./performance-scale";
 
 const compiler = resolve(process.argv[2]);
-const root = mkdtempSync(join(tmpdir(), "floe-attribution-"));
+const root = mkdtempSync(join(tmpdir(), "tangi-attribution-"));
 function profile(label: string) {
   const start = performance.now();
   const run = Bun.spawnSync([compiler, "build", "src", "--emit", "js", "--out-dir", "lib", "--timings=json"], { cwd: root, maxBuffer: 16 << 20 });
@@ -39,20 +39,20 @@ try {
   assert.equal(repeat.paths.emitted?.length ?? 0, 0);
   assert(repeat.paths.ownership_checked.length >= 3000);
   assert.deepEqual(snapshot(), before);
-  writeFileSync(join(root, "src/file-0.fl"), "export fn step(x: number): number { x + 1 }\n");
+  writeFileSync(join(root, "src/file-0.tg"), "export fn step(x: number): number { x + 1 }\n");
   const body = profile("body");
   for (const phase of ["checked", "emitted"]) {
     assert.equal(body.paths[phase].length, 1);
-    assert.match(body.paths[phase][0], /file-0\.fl$/);
+    assert.match(body.paths[phase][0], /file-0\.tg$/);
   }
   assert.equal(execFileSync(process.execPath, ["-e", "import('./lib/file-999.js').then(m=>console.log(m.use999(1)))"], { cwd: root, encoding:"utf8" }).trim(), "1001");
   // Widening the input is source-compatible, but changes the public declaration.
-  writeFileSync(join(root, "src/file-0.fl"), "export fn step(x: number | null): number { 1 }\n");
+  writeFileSync(join(root, "src/file-0.tg"), "export fn step(x: number | null): number { 1 }\n");
   const signature = profile("signature");
   assert.equal(signature.paths.checked.length, 1000);
   assert.equal(signature.paths.emitted.length, 1000);
   assert.match(readFileSync(join(root, "lib/file-0.d.ts"), "utf8"), /null/);
-  writeFileSync(join(root, "floe.jsonc"), '{"runtime":"es"}');
+  writeFileSync(join(root, "tangi.jsonc"), '{"runtime":"es"}');
   profile("configured");
   profile("configured-repeat");
 } finally { rmSync(root, { recursive:true, force:true }); }

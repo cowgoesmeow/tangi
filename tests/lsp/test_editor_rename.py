@@ -9,18 +9,18 @@ from .test_rename import apply_edits, edits_for
 
 @pytest.fixture
 def lsp(request):
-    client = LspClient(request.config.getoption("--floe-bin"))
+    client = LspClient(request.config.getoption("--tangi-bin"))
     client.initialize()
     yield client
     client.shutdown()
 
 
-def test_linked_floe_rename_uses_unsaved_source_and_preserves_aliases(lsp, tmp_path):
+def test_linked_tangi_rename_uses_unsaved_source_and_preserves_aliases(lsp, tmp_path):
     app, package, _ = workspace_package(tmp_path)
-    dep = package / "src" / "index.fl"
+    dep = package / "src" / "index.tg"
     dep.write_text("export fn stale(): number { 0 }\n")
     live = "// value and fresh are not edits\nexport fn value(): number { 1 }\n"
-    main = app / "main.fl"
+    main = app / "main.tg"
     source = ('import { value } from "@demo/shared"\n'
               'import { value as alias } from "@demo/shared/extra"\n'
               'const result = value() + alias()\n'
@@ -50,8 +50,8 @@ def test_linked_floe_rename_uses_unsaved_source_and_preserves_aliases(lsp, tmp_p
 
 
 def test_unsaved_only_relative_module_participates_in_rename(lsp, tmp_path):
-    dep = tmp_path / "new.fl"
-    main = tmp_path / "main.fl"
+    dep = tmp_path / "new.tg"
+    main = tmp_path / "main.tg"
     live = "export const value = 1\n"
     source = 'import { value } from "./new"\nconst result = value\n'
     open_doc(lsp, dep.as_uri(), live)
@@ -69,7 +69,7 @@ def test_unsaved_only_relative_module_participates_in_rename(lsp, tmp_path):
     "const other = 1\nfn inner(value: number): number { value + other }\n",
 ])
 def test_rename_rejects_collisions_and_capture(lsp, tmp_path, source):
-    uri = (tmp_path / "capture.fl").as_uri()
+    uri = (tmp_path / "capture.tg").as_uri()
     open_doc(lsp, uri, source)
     line, col = at(source, "value")
     response = lsp.rename(uri, line, col, "other")
@@ -79,11 +79,11 @@ def test_rename_rejects_collisions_and_capture(lsp, tmp_path, source):
 
 def test_export_rename_rejects_capture_in_linked_importer(lsp, tmp_path):
     app, package, _ = workspace_package(tmp_path)
-    dep = package / "src" / "index.fl"
+    dep = package / "src" / "index.tg"
     live = "export const value = 1\n"
     dep.write_text(live)
     open_doc(lsp, dep.as_uri(), live)
-    main = (app / "main.fl").as_uri()
+    main = (app / "main.tg").as_uri()
     source = ('import { value } from "@demo/shared"\n'
               'fn run(other: number): number { value + other }\n')
     open_doc(lsp, main, source)
@@ -95,7 +95,7 @@ def test_export_rename_rejects_capture_in_linked_importer(lsp, tmp_path):
 @pytest.mark.parametrize("extension", ["ts", "d.ts"])
 def test_foreign_imported_spelling_cannot_be_renamed(lsp, tmp_path, extension):
     (tmp_path / f"sdk.{extension}").write_text("export declare function value(): number;\n")
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     source = 'import { value } from "./sdk"\nconst result = value()\n'
     open_doc(lsp, uri, source)
     for nth in (0, 1):
@@ -106,7 +106,7 @@ def test_foreign_imported_spelling_cannot_be_renamed(lsp, tmp_path, extension):
 
 def test_foreign_explicit_alias_can_be_renamed_locally(lsp, tmp_path):
     (tmp_path / "sdk.ts").write_text("export declare function value(): number;\n")
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     source = 'import { value as local } from "./sdk"\nconst result = local()\n'
     open_doc(lsp, uri, source)
     line, col = at(source, "value")
@@ -120,7 +120,7 @@ def test_foreign_explicit_alias_can_be_renamed_locally(lsp, tmp_path):
 
 @pytest.mark.parametrize("new_name", ["let", "import", "class", "true"])
 def test_reserved_binding_names_are_rejected(lsp, tmp_path, new_name):
-    uri = (tmp_path / "keywords.fl").as_uri()
+    uri = (tmp_path / "keywords.tg").as_uri()
     source = "const value = 1\nconst result = value\n"
     open_doc(lsp, uri, source)
     line, col = at(source, "value")
@@ -129,7 +129,7 @@ def test_reserved_binding_names_are_rejected(lsp, tmp_path, new_name):
 
 
 def test_comments_and_strings_are_neither_sites_nor_collisions(lsp, tmp_path):
-    uri = (tmp_path / "comments.fl").as_uri()
+    uri = (tmp_path / "comments.tg").as_uri()
     source = '// value fresh\nconst value = "value fresh"\nconst result = value\n'
     open_doc(lsp, uri, source)
     line, col = at(source, "value")
@@ -145,10 +145,10 @@ def test_comments_and_strings_are_neither_sites_nor_collisions(lsp, tmp_path):
 
 
 def test_changed_importer_references_and_edits_use_current_buffer(lsp, tmp_path):
-    dep = tmp_path / "dep.fl"
+    dep = tmp_path / "dep.tg"
     dep.write_text("export const value = 1\n")
     open_doc(lsp, dep.as_uri(), dep.read_text())
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     initial = 'import { value } from "./dep"\nconst first = value\n'
     open_doc(lsp, uri, initial)
     current = '// unsaved\n' + initial + 'const second = value\n'
@@ -168,10 +168,10 @@ def test_changed_importer_references_and_edits_use_current_buffer(lsp, tmp_path)
     assert apply_edits(dep.read_text(), edits_for(response, dep.as_uri())) == "export const fresh = 1\n"
 
 
-def test_references_of_foreign_alias_stay_in_floe_buffer(lsp, tmp_path):
+def test_references_of_foreign_alias_stay_in_tangi_buffer(lsp, tmp_path):
     foreign = tmp_path / "sdk.ts"
     foreign.write_text("export declare function value(): number;\n")
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     source = 'import { value as local } from "./sdk"\nconst result = local()\n'
     open_doc(lsp, uri, source)
     line, col = at(source, "local", nth=1)

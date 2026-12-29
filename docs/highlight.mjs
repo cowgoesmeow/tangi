@@ -1,4 +1,4 @@
-import grammar from '../editors/vscode/syntaxes/floe.tmLanguage.json' with { type: 'json' };
+import grammar from '../editors/vscode/syntaxes/tangi.tmLanguage.json' with { type: 'json' };
 
 export const palette = {
   light: { keyword: '#6935aa', pipe: '#00629d', placeholder: '#ac285a', operator: '#864406', type: '#00675e', constructor: '#913917', fn: '#174eb2', string: '#276629', number: '#9b2652', comment: '#516479' },
@@ -11,22 +11,22 @@ const scopes = {
   placeholder: ['constant.language.underscore', 'variable.language.pipe-input'],
   operator: ['keyword.operator'],
   type: ['support.type', 'entity.name.type'],
-  constructor: ['support.constant.constructor', 'variable.language.floe'],
+  constructor: ['support.constant.constructor', 'variable.language.tangi'],
   fn: ['entity.name.function'],
   string: ['string'],
   number: ['constant.numeric', 'constant.language.boolean'],
   comment: ['comment'],
 };
 
-export const floe = {
+export const tangi = {
   ...grammar,
-  name: 'floe',
-  aliases: ['fl', 'floe,ignore'],
+  name: 'tangi',
+  aliases: ['tg', 'tangi,ignore'],
   repository: {
     ...grammar.repository,
     types: {
       patterns: [
-        { name: 'support.constant.constructor.floe', match: '\\b(?:Some|None|Ok|Err)\\b' },
+        { name: 'support.constant.constructor.tangi', match: '\\b(?:Some|None|Ok|Err)\\b' },
         ...grammar.repository.types.patterns,
       ],
     },
@@ -35,21 +35,21 @@ export const floe = {
 
 function settings(mode) {
   return Object.entries(scopes).map(([role, names]) => ({
-    scope: names.map(name => `source.floe ${name}`),
+    scope: names.map(name => `source.tangi ${name}`),
     settings: { foreground: palette[mode][role] },
   }));
 }
 
 export const expressiveCode = {
   themes: ['github-dark', 'github-light'],
-  shiki: { langs: [floe] },
+  shiki: { langs: [tangi] },
   customizeTheme(theme) {
     theme.settings.push(...settings(theme.type));
   },
 };
 
-// Inline Markdown has no language tag. Select Floe expressions, never shell commands or paths.
-export function inlineFloe(createHighlighter) {
+// Inline Markdown has no language tag. Select Tangi expressions, never shell commands or paths.
+export function inlineTangi(createHighlighter) {
   let engine;
   return () => async tree => {
     const nodes = [];
@@ -65,16 +65,16 @@ export function inlineFloe(createHighlighter) {
     collect(tree);
     if (!nodes.length) return;
     engine ??= createHighlighter({
-      langs: [floe],
+      langs: [tangi],
       themes: ['light', 'dark'].map(type => ({ name: type, type, settings: settings(type) })),
     });
     const shiki = await engine;
     for (const node of nodes) {
-      const [tokens] = shiki.codeToTokensWithThemes(node.children[0].value, { lang: 'floe', themes: { light: 'light', dark: 'dark' } });
+      const [tokens] = shiki.codeToTokensWithThemes(node.children[0].value, { lang: 'tangi', themes: { light: 'light', dark: 'dark' } });
       node.children = tokens.map(({ content, variants }) => {
         const text = { type: 'text', value: content };
         if (variants.light.color === shiki.getTheme('light').fg) return text;
-        return { type: 'element', tagName: 'span', properties: { style: `--fl-light:${variants.light.color};--fl-dark:${variants.dark.color}` }, children: [text] };
+        return { type: 'element', tagName: 'span', properties: { style: `--tg-light:${variants.light.color};--tg-dark:${variants.dark.color}` }, children: [text] };
       });
     }
   };

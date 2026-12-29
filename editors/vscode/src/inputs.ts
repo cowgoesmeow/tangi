@@ -10,8 +10,8 @@ export function ownerRoot(file: string): string {
     if (dirname(dir) === dir) return fallback ?? dirname(file);
   }
 }
-const ignored: Record<string, true> = { node_modules: true, ".git": true, ".jj": true, ".floe": true, target: true, dist: true };
-const sourceFile = (file: string) => /\.(fl|tsx?|jsx?|jsonc?)$/.test(file) || /^(mise\.toml|\.mise\.toml|\.tool-versions)$/.test(file.split(/[\\/]/).pop()!);
+const ignored: Record<string, true> = { node_modules: true, ".git": true, ".jj": true, ".tangi": true, target: true, dist: true };
+const sourceFile = (file: string) => /\.(tg|tsx?|jsx?|jsonc?)$/.test(file) || /^(mise\.toml|\.mise\.toml|\.tool-versions)$/.test(file.split(/[\\/]/).pop()!);
 function within(root: string, file: string) {
   const path = relative(root, file);
   return path === "" || (!isAbsolute(path) && path !== ".." && !path.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`));
@@ -29,7 +29,7 @@ function candidates(base: string) {
   const extension = extname(base);
   const stem = [".js", ".jsx", ".ts", ".tsx"].includes(extension) ? base.slice(0, -extension.length) : base;
   return [...new Set([
-    ...(extension === ".fl" ? [base] : [base + ".fl", join(base, "index.fl")]),
+    ...(extension === ".tg" ? [base] : [base + ".tg", join(base, "index.tg")]),
     ...([".ts", ".tsx"].includes(extension) ? [base] : []),
     ...[".ts", ".tsx", ".d.ts"].map(suffix => stem + suffix),
     ...["index.ts", "index.tsx", "index.d.ts"].map(name => join(base, name)),
@@ -62,9 +62,9 @@ export async function collectInputs(root: string, overlays?: ReadonlyMap<string,
           if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
           return dirname(dir) === dir ? undefined : outputFor(dirname(dir));
         }
-        let output = join(dir, ".floe");
+        let output = join(dir, ".tangi");
         try {
-          const settings = JSON.parse(source).floe;
+          const settings = JSON.parse(source).tangi;
           if (typeof settings?.outDir === "string") output = resolve(dir, settings.outDir);
         } catch { /* Invalid manifests are diagnosed by the compiler. */ }
         outputs.add(output);
@@ -105,7 +105,7 @@ export async function collectInputs(root: string, overlays?: ReadonlyMap<string,
       }
       return;
     }
-    if (!/\.(fl|tsx?|jsx?)$/.test(path)) return;
+    if (!/\.(tg|tsx?|jsx?)$/.test(path)) return;
     const source = overlays?.get(path) ?? await readFile(path, "utf8");
     for (const match of source.matchAll(/\b(?:from\s*|import\s*\(?|require\s*\()\s*["']([^"']+)["']/g)) {
       if (!match[1].startsWith(".")) {
@@ -146,7 +146,7 @@ export async function collectInputs(root: string, overlays?: ReadonlyMap<string,
   }
   await walk(root);
   for (let dir = root; ; dir = dirname(dir)) {
-    const configs = ["floe.config.fl", "floe.jsonc", "package.json"].map(name => join(dir, name));
+    const configs = ["tangi.config.tg", "tangi.jsonc", "package.json"].map(name => join(dir, name));
     for (const file of configs) await visit(file);
     if (configs.some(file => files.get(file)) || dirname(dir) === dir) break;
   }

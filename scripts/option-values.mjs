@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { buildSync } from 'esbuild';
 
 const compiler = resolve(process.argv[2]);
-const root = mkdtempSync(join(tmpdir(), 'floe-values-'));
+const root = mkdtempSync(join(tmpdir(), 'tangi-values-'));
 const write = (name, body) => writeFileSync(join(root, name), body);
 const variants = {
   template: 'Option.values(xs)',
@@ -18,13 +18,13 @@ const native = 'export function values<T>(xs: (T | undefined)[]): T[] { const ou
 const names = Array.from({length: 8}, (_, i) => 'call' + i);
 try {
   write('package.json', '{"type":"module"}');
-  write('generic.fl', 'export fn values<T>(xs: Array<Option<T>>): Array<T> { Array.filterMap(xs, (x: Option<T>) => x) }');
-  const generic = spawnSync(compiler, ['check', 'generic.fl'], {cwd: root, encoding: 'utf8'});
+  write('generic.tg', 'export fn values<T>(xs: Array<Option<T>>): Array<T> { Array.filterMap(xs, (x: Option<T>) => x) }');
+  const generic = spawnSync(compiler, ['check', 'generic.tg'], {cwd: root, encoding: 'utf8'});
   assert.equal(generic.status, 1);
   assert.match(generic.stderr, /cannot distinguish a present value from absence/);
   for (const [kind, expression] of Object.entries(variants)) {
-    write(kind + '.fl', names.map(name => 'export fn ' + name + '(xs: Array<Option<number | null>>): Array<number | null> { ' + expression + ' }').join('\n') + '\nexport fn once(get: () -> Array<Option<number | null>>): Array<number | null> { ' + expression.replace('xs', 'get()') + ' }');
-    execFileSync(compiler, ['build', kind + '.fl', '--emit', 'js', '--out-dir', kind], { cwd: root });
+    write(kind + '.tg', names.map(name => 'export fn ' + name + '(xs: Array<Option<number | null>>): Array<number | null> { ' + expression + ' }').join('\n') + '\nexport fn once(get: () -> Array<Option<number | null>>): Array<number | null> { ' + expression.replace('xs', 'get()') + ' }');
+    execFileSync(compiler, ['build', kind + '.tg', '--emit', 'js', '--out-dir', kind], { cwd: root });
   }
   write('native.ts', native + '\n' + names.map(name => 'export function ' + name + '<T>(xs:(T|undefined)[]): T[] { return values(xs) }').join('\n'));
   const results = [];

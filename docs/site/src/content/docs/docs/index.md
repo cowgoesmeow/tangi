@@ -7,10 +7,10 @@ hero:
     - text: Get Started
       link: /docs/guide/introduction/
     - text: GitHub
-      link: https://github.com/floeorg/floe
+      link: https://github.com/cowgoesmeow/tangi
       variant: minimal
 ---
 
 :::caution[Experimental]
-Floe is pre-1.0 and under active development. Expect bugs, rough edges, and breaking changes to the syntax, compiler output, and public APIs between releases. Not yet recommended for production use.
+Tangi is pre-1.0 and under active development. Expect bugs, rough edges, and breaking changes to the syntax, compiler output, and public APIs between releases. Not yet recommended for production use.
 :::

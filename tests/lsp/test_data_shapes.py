@@ -17,7 +17,7 @@ def test_index_signature_record_lookup(lsp, tmp_path, annotation, accepted):
     )
     source = ('import trusted { dictionary } from "./foreign"\n'
               'export fn lookup(key: string) { Record.get(dictionary, key) }\n')
-    errors = open_doc(lsp, (tmp_path / "main.fl").as_uri(), source).errors
+    errors = open_doc(lsp, (tmp_path / "main.tg").as_uri(), source).errors
     if accepted:
         assert errors == [], errors
     else:
@@ -30,5 +30,5 @@ def test_index_lookup_cannot_be_assumed_present(lsp, tmp_path):
     )
     source = ('import trusted { dictionary } from "./foreign"\n'
               'export fn lookup(key: string): number { Record.get(dictionary, key) }\n')
-    errors = open_doc(lsp, (tmp_path / "main.fl").as_uri(), source).errors
+    errors = open_doc(lsp, (tmp_path / "main.tg").as_uri(), source).errors
     assert any("number" in error["message"] for error in errors), errors

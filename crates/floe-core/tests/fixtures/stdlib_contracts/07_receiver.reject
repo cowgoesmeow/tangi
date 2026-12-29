@@ -1,2 +1,0 @@
-// Native Array receiver methods are not registered Floe call forms; use Array.map or a pipe.
-fn invalid(xs: Array<number>) { xs.map((value: number) => value) }

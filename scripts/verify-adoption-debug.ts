@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-const root = mkdtempSync(join(tmpdir(), "floe-debug-"));
+const root = mkdtempSync(join(tmpdir(), "tangi-debug-"));
 try {
   const producer = join(root, "producer"),
     deployed = join(root, "deployed");
@@ -15,10 +15,10 @@ try {
     'export function fail(): number { throw new Error("mixed-language-failure"); }\n',
   );
   writeFileSync(
-    join(producer, "src/index.fl"),
+    join(producer, "src/index.tg"),
     'import trusted { fail } from "./foreign"\nexport fn invoke(): number { fail() }\nexport fn answer(): number { 42 }\n',
   );
-  execFileSync("floe", ["build", "src", "--emit", "js", "--out-dir", "dist"], {
+  execFileSync("tangi", ["build", "src", "--emit", "js", "--out-dir", "dist"], {
     cwd: producer,
     stdio: "inherit",
   });
@@ -33,7 +33,7 @@ try {
   assert.notEqual(failure.status, 0);
   assert.match(failure.stderr, /mixed-language-failure/);
   assert.match(failure.stderr, /foreign\.ts:1:/);
-  assert.match(failure.stderr, /index\.fl:2:/);
+  assert.match(failure.stderr, /index\.tg:2:/);
   rmSync(producer, { recursive: true });
   writeFileSync(
     join(deployed, "run.mjs"),

@@ -1,15 +1,15 @@
 ---
 title: Migrate one TypeScript boundary
-description: Run TypeScript and Floe side by side, retain a strict TypeScript caller and roll back without rebuilding.
+description: Run TypeScript and Tangi side by side, retain a strict TypeScript caller and roll back without rebuilding.
 ---
 
 Move one pure decision, not your whole application. Keep TypeScript responsible for framework code, effects and deployment. This exercise runs the old and new implementations against the same cases before changing the caller.
 
 ## Keep the TypeScript implementation
 
-Follow the [pinned installation](/start/), run `floe init migration-demo`, then `cd migration-demo` and `bun install`. Keep the generated package mappings and build script. Put `pricing.fl` in `src/` and keep the original `pricing.ts` at the project root:
+Follow the [pinned installation](/start/), run `tangi init migration-demo`, then `cd migration-demo` and `bun install`. Keep the generated package mappings and build script. Put `pricing.tg` in `src/` and keep the original `pricing.ts` at the project root:
 
-```floe title="pricing.fl"
+```tangi title="pricing.tg"
 export fn total(price: number, quantity: number): number {
     if quantity > 0 { price * quantity } else { 0 }
 }
@@ -43,7 +43,7 @@ export function nullableLabel(value: string | undefined): string | null {
 }
 ```
 
-The boundary accepts already-validated numbers. Neither a TypeScript signature nor a Floe signature validates incoming JSON; parse and validate requests before calling it.
+The boundary accepts already-validated numbers. Neither a TypeScript signature nor a Tangi signature validates incoming JSON; parse and validate requests before calling it.
 
 ## Retain a strict TypeScript caller
 
@@ -69,7 +69,7 @@ Keep both implementations reachable from a real TypeScript consumer:
 
 ```ts title="main.ts"
 import { total as original } from "./pricing";
-import { total as migrated, preserveLabel, optionalLabel, nullableLabel } from "#floe/pricing";
+import { total as migrated, preserveLabel, optionalLabel, nullableLabel } from "#tangi/pricing";
 import { clearRequired, sendOptional } from "./src/boundary";
 
 const implementations: ReadonlyArray<(price: number, quantity: number) => number> = [
@@ -107,7 +107,7 @@ Save the adapter below as `src/boundary.ts`.
 
 At an interop boundary, `note?: string` permits omission. With `exactOptionalPropertyTypes`, it does **not** permit `{ note: undefined }`; explicitly declare `note?: string | undefined` if that is the API's contract. A required `required: undefined` property is different again: the property must exist, even though its value is undefined.
 
-Keep a typed TypeScript wrapper for that last contract instead of constructing a Floe record with `None` and expecting the property to survive optional-field conversion:
+Keep a typed TypeScript wrapper for that last contract instead of constructing a Tangi record with `None` and expecting the property to survive optional-field conversion:
 
 ```ts title="boundary.ts"
 type RequiredClear = { required: undefined };
@@ -127,7 +127,7 @@ export function sendOptional(): boolean {
 }
 ```
 
-This wrapper can also be imported from Floe when moving the calling code later. Do not paper over a missing required field with a cast. Keep separate cases for omitted, undefined and null; preserve `false`, `0` and `""` rather than using a truthiness fallback. `None`/`Option` conversion is not a lossless representation of every JavaScript property-presence contract. A nullable API needs its own explicit conversion, as described in [TypeScript interop](/projects/interop/#returning-null-to-typescript).
+This wrapper can also be imported from Tangi when moving the calling code later. Do not paper over a missing required field with a cast. Keep separate cases for omitted, undefined and null; preserve `false`, `0` and `""` rather than using a truthiness fallback. `None`/`Option` conversion is not a lossless representation of every JavaScript property-presence contract. A nullable API needs its own explicit conversion, as described in [TypeScript interop](/projects/interop/#returning-null-to-typescript).
 
 ### Preserve or collapse null deliberately
 
@@ -142,12 +142,12 @@ read into a patch or use truthiness to decide presence.
 
 ### Fixed tuples are not records
 
-The 0.29 fix for [#496](https://github.com/cowgoesmeow/privfloe/issues/496) preserves fixed tuples during structural optional-field conversion. Keep tuple positions and length in the boundary type—for example `[number, string]`, not an object with `"0"` and `"1"` fields and not `(number | string)[]`. When importing React hooks, destructure their tuple result with `const (count, setCount) = useState(0)` in Floe. Test both strict TypeScript assignment and runtime `Array.isArray`, length and element values for your actual tuple-containing API. Do not use assertions to hide a tuple-to-object mismatch. This fix requires the matching 0.29 compiler; an installed 0.28 CLI does not acquire it by updating documentation or editor files.
+Fixed tuples retain their shape during structural optional-field conversion. Keep tuple positions and length in the boundary type—for example `[number, string]`, not an object with `"0"` and `"1"` fields and not `(number | string)[]`. When importing React hooks, destructure their tuple result with `const (count, setCount) = useState(0)` in Tangi. Test both strict TypeScript assignment and runtime `Array.isArray`, length and element values for your actual tuple-containing API. Do not use assertions to hide a tuple-to-object mismatch.
 
 ## Run both before switching
 
 ```sh
-floe check src
+tangi check src
 bun run build
 bunx --no-install tsc -p tsconfig.migration.json
 bun main.ts
@@ -159,11 +159,11 @@ Expected output:
 Both implementations agree; boundary presence preserved
 ```
 
-Build before the TypeScript check so `#floe/pricing` has generated declarations. Do not edit the generated implementation or declarations. Keep the project's generated `imports` mappings: TypeScript resolution settings alone do not teach a runtime how to load `.fl` files.
+Build before the TypeScript check so `#tangi/pricing` has generated declarations. Do not edit the generated implementation or declarations. Keep the project's generated `imports` mappings: TypeScript resolution settings alone do not teach a runtime how to load `.tg` files.
 
-In the application, switch only the selected boundary import from `./pricing` to `#floe/pricing`. Run the same consumer cases and your existing request/UI tests. Expand one boundary at a time; compare failures as well as successes. The [mixed playground application](https://github.com/cowgoesmeow/privfloe/tree/main/examples/mixed-playground) demonstrates a larger application consuming TypeScript from Floe and Floe from TypeScript. The [cookbook](/tutorials/cookbook/) covers throwing and asynchronous dependencies.
+In the application, switch only the selected boundary import from `./pricing` to `#tangi/pricing`. Run the same consumer cases and your existing request/UI tests. Expand one boundary at a time; compare failures as well as successes. The [mixed playground application](https://github.com/cowgoesmeow/tangi/tree/main/examples/mixed-playground) demonstrates a larger application consuming TypeScript from Tangi and Tangi from TypeScript. The [cookbook](/tutorials/cookbook/) covers throwing and asynchronous dependencies.
 
-In a checkout of the 0.29 repository with its development dependencies installed and candidate compiler built, run `node examples/mixed-playground/verify.mjs` from the repository root. Set `FLOE_BIN=/absolute/path/to/floe` to select another candidate binary. This checks the TypeScript catalog → Floe checkout → TypeScript receipt chain with strict TypeScript, runs it in Node and verifies rejected boundary cases; it does not deploy anything.
+In an authorized Tangi source checkout with its development dependencies installed and candidate compiler built, run `node examples/mixed-playground/verify.mjs` from the repository root. Set `TANGI_BIN=/absolute/path/to/tangi` to select another candidate binary. This checks the TypeScript catalog → Tangi checkout → TypeScript receipt chain with strict TypeScript, runs it in Node and verifies rejected boundary cases; it does not deploy anything. The private repository link above requires access.
 
 ## Roll back the boundary, not the toolchain accidentally
 

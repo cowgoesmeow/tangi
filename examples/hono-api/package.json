@@ -1,15 +1,15 @@
 {
-  "name": "floe-hono-api",
+  "name": "tangi-hono-api",
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "floe check src/ && floe build src/ && floe build src/ --emit js --out-dir dist && tsc --noEmit",
-    "build": "floe build src/ --emit js --out-dir dist && tsc -p tsconfig.deploy.json",
+    "check": "tangi check src/ && tangi build src/ && tangi build src/ --emit js --out-dir dist && tsc --noEmit",
+    "build": "tangi build src/ --emit js --out-dir dist && tsc -p tsconfig.deploy.json",
     "start": "node dist/server.js",
     "test": "bun run check && tsc -p tsconfig.deploy.json && node --experimental-strip-types --test tests/*.test.ts"
   },
   "dependencies": {
-    "@floeorg/hono": "workspace:*",
+    "@tangilang/hono": "workspace:*",
     "@hono/node-server": "2.1.11",
     "hono": "^4.13.1"
   },

@@ -1,7 +1,7 @@
 {
-  "name": "@floeorg/esbuild-plugin",
-  "version": "0.38.0-privfloe.1",
-  "description": "Compile Floe imports with esbuild, wrangler and tsup",
+  "name": "@tangilang/esbuild-plugin",
+  "version": "0.39.0",
+  "description": "Compile Tangi imports with esbuild, wrangler and tsup",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -14,7 +14,7 @@
     "prepublishOnly": "bun run build"
   },
   "keywords": [
-    "floe",
+    "tangi",
     "esbuild",
     "esbuild-plugin",
     "wrangler",
@@ -24,15 +24,15 @@
   "private": true,
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/floeorg/floe.git",
+    "url": "git+https://github.com/cowgoesmeow/tangi.git",
     "directory": "integrations/esbuild-plugin"
   },
-  "homepage": "https://github.com/floeorg/floe",
+  "homepage": "https://github.com/cowgoesmeow/tangi",
   "peerDependencies": {
     "esbuild": ">=0.17.0"
   },
   "dependencies": {
-    "@floeorg/core": "workspace:*"
+    "@tangilang/core": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^25.9.5",

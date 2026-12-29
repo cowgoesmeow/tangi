@@ -1,0 +1,5 @@
+import { greet, type Greeting } from "$NAME";
+
+const result: Greeting = greet("Tangi");
+if (result.message !== "Hello, Tangi!") throw new Error(result.message);
+console.log(result.message);

@@ -1,5 +1,5 @@
 // Explicitly select the emitted declaration, never the sibling implementation.
-import * as api from "./.floe/main.d.fl";
+import * as api from "./.tangi/main.d.tg";
 
 type Expected = {
   kysely: (id: number) => string;

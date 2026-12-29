@@ -15,7 +15,7 @@ Both layouts gave the expected diagnostic spans across 11 revisions per run. Eac
 
 **A browser project with `types: []` still accepts `process.pid` when an imported declaration references Node types.** Separate sessions do not prevent this. Check runtime capabilities against the profile's allowed declaration sources, not merely symbol visibility in the import program. Do not reject an entire package just because its declarations mention Node.
 
-The probe enters TSRS directly. It records zero Floe source-graph reads, not zero filesystem operations. Single-run [Phase 10 controls](semantic-baseline.md) on this revision recorded one cold and ten warm graph reads each, no declaration emits, 201.628 / 6.115 ms cold / warm for direct calls and 159.115 / 0.908 ms for imported values. The control fixtures do not toggle imports; compare them only to the same workload.
+The probe enters TSRS directly. It records zero Tangi source-graph reads, not zero filesystem operations. Single-run [Phase 10 controls](semantic-baseline.md) on this revision recorded one cold and ten warm graph reads each, no declaration emits, 201.628 / 6.115 ms cold / warm for direct calls and 159.115 / 0.908 ms for imported values. The control fixtures do not toggle imports; compare them only to the same workload.
 
 ## Reproduction
 
@@ -23,11 +23,11 @@ The probe enters TSRS directly. It records zero Floe source-graph reads, not zer
 (cd experiments/tsrs-interop && bun install --frozen-lockfile)
 for run in 1 2 3; do
   for mode in shared_session isolated_sessions; do
-    cargo test --locked --profile ci -p floe-core --lib "profile::environments::$mode" -- --ignored --nocapture
+    cargo test --locked --profile ci -p tangi-core --lib "profile::environments::$mode" -- --ignored --nocapture
   done
 done
 for mode in direct value; do
-  cargo test --locked --profile ci -p floe-core --lib "profile::profile_$mode" -- --ignored --nocapture
+  cargo test --locked --profile ci -p tangi-core --lib "profile::profile_$mode" -- --ignored --nocapture
 done
 ```
 
@@ -36,7 +36,7 @@ done
 Seven runs per case on Linux x64, pinned to CPU 3, with separate CI-profile
 builds at task 54 (`017ee565`) and the `.5` candidate. Alternate the order of
 the control, unconfigured and single-ES runs. Each process checks a fresh
-project once and then edits the same Floe caller ten times. Values are medians
+project once and then edits the same Tangi caller ten times. Values are medians
 across processes; each warm sample is the median of those ten edits.
 
 | Caller and profile | Cold ms | Warm ms | Peak KiB |
@@ -60,7 +60,7 @@ and 180 requests versus 10 and 60 for one target. These are tiny local
 fixtures, not whole-project throughput estimates.
 
 To reproduce, build each checkout with `cargo test --locked --profile ci -p
-floe-core --lib --no-run` and use the printed executable as `$bin`. Run
+tangi-core --lib --no-run` and use the printed executable as `$bin`. Run
 `taskset -c 3 "$bin" "profile::profile_$mode" --ignored --nocapture` for
 `direct` and `value` on both revisions, plus `single_direct`, `single_value`
 and `shared_direct` on the candidate. Choose an available CPU on other hosts.

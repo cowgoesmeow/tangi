@@ -5,9 +5,9 @@ import { resolve, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import * as linked from "./package";
 
-const cli = resolve(process.env.FLOE ?? "target/debug/floe");
+const cli = resolve(process.env.TANGI ?? "target/debug/tangi");
 const tsc = resolve(import.meta.dir, "../../node_modules/typescript/bin/tsc");
-const workspace = mkdtempSync(join(tmpdir(), "floe-language-"));
+const workspace = mkdtempSync(join(tmpdir(), "tangi-language-"));
 const failures: string[] = [];
 const run = (exe: string, args: string[]) => spawnSync(exe, args, { cwd: workspace, encoding: "utf8", timeout: 30000 });
 const clean = (text: string) => text.replace(/\x1b\[[0-9;]*m/g, "");
@@ -37,21 +37,21 @@ try {
   assert.equal(linked.fields().label, undefined);
   assert.equal(linked.nullable(null), null);
   const combined = positives.map(([name, type, expression]) => `export fn ${name}(): ${type} {\n    ${expression}\n}\n`).join('\n');
-  writeFileSync(join(workspace, 'combined.fl'), importsFor(combined) + combined);
+  writeFileSync(join(workspace, 'combined.tg'), importsFor(combined) + combined);
   for (const stage of ["fmt", "check"]) {
-    const result = run(cli, [stage, "combined.fl"]);
+    const result = run(cli, [stage, "combined.tg"]);
     assert.equal(result.status, 0, clean(result.stdout + result.stderr));
   }
-  const combinedBuild = run(cli, ['build', 'combined.fl']);
+  const combinedBuild = run(cli, ['build', 'combined.tg']);
   if (combinedBuild.status !== 0) failures.push('combined positive: ' + clean(combinedBuild.stdout + combinedBuild.stderr));
   else {
-    assert(readdirSync(join(workspace, '.floe')).includes('combined.d.fl.ts'));
+    assert(readdirSync(join(workspace, '.tangi')).includes('combined.d.tg.ts'));
     // This generated module's directory is selected at runtime.
-    const api = await import(join(workspace, '.floe/combined.ts'));
+    const api = await import(join(workspace, '.tangi/combined.ts'));
     for (const [name, , , expected] of positives) assert.equal(api[name](), expected, name);
   }
   {
-    writeFileSync(join(workspace, 'consumer.ts'), `import { ${positives.map(([name]) => name).join(', ')} } from "./.floe/combined.d.fl";
+    writeFileSync(join(workspace, 'consumer.ts'), `import { ${positives.map(([name]) => name).join(', ')} } from "./.tangi/combined.d.tg";
 import { constrained, defaulted, overloaded, contextual, fields, nullable, conditional, result, unsafeUnknown } from "@fixture/language";
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;
@@ -104,12 +104,12 @@ const unsafe: number = unsafeUnknown();
     ["unknown", "unsafeUnknown()", "E059"],
   ];
   for (const [name, expression, code, type = "number"] of negatives) {
-    const file = `${name}.fl`;
+    const file = `${name}.tg`;
     writeFileSync(join(workspace, file), importsFor(expression) + `export fn invalid(): ${type} {\n    ${expression}\n}\n`);
     const checked = run(cli, ['check', file]);
     const diagnostic = clean(checked.stdout + checked.stderr);
     if (checked.status !== 1 || !diagnostic.includes(`[${code}]`) || !diagnostic.includes(`${file}:3:`) || !diagnostic.includes(expression)) failures.push(`${name} negative: status=${checked.status}\n${diagnostic}`);
   }
   assert.deepEqual(failures, [], failures.join('\n'));
-  console.log('PASS: linked language package runtime, strict declaration consumer and Floe negatives');
+  console.log('PASS: linked language package runtime, strict declaration consumer and Tangi negatives');
 } finally { rmSync(workspace, { recursive: true, force: true }); }

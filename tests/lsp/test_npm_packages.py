@@ -1,6 +1,6 @@
-"""The editor and `floe check` answer an npm import the same way (#1465).
+"""The editor and `tangi check` answer an npm import the same way (#1465).
 
-E013 used to live in the language server alone. `floe check` warned W004
+E013 used to live in the language server alone. `tangi check` warned W004
 on the same file and exited 0, so continuous integration went green on a
 build the editor drew a red line under. The compiler owns the decision
 now, and these tests pin the editor half of it.
@@ -48,7 +48,7 @@ def project(tmp_path, packages):
     src = tmp_path / "src"
     src.mkdir()
 
-    return f"file://{src / 'main.fl'}"
+    return f"file://{src / 'main.tg'}"
 
 
 def test_absent_package_reports_e013(lsp, tmp_path):

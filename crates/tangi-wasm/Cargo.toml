@@ -1,0 +1,21 @@
+[package]
+name = "tangi-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "WASM build of the Tangi compiler for browser usage"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+tangi-core = { path = "../tangi-core", default-features = false }
+wasm-bindgen = "0.2"
+serde.workspace = true
+serde_json.workspace = true
+serde-wasm-bindgen = "0.6"
+
+[lints]
+workspace = true

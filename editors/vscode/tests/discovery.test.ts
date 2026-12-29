@@ -12,14 +12,14 @@ const installedMise = (originalPath ?? "")
   .filter(isAbsolute)
   .map((dir) => join(dir, "mise"))
   .find(existsSync);
-const releaseCompiler = process.env.FLOE_DISCOVERY_TEST_COMPILER ?? "";
+const releaseCompiler = process.env.TANGI_DISCOVERY_TEST_COMPILER ?? "";
 const dirs: string[] = [];
 afterEach(async () => {
   process.env.PATH = originalPath;
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 async function directory() {
-  const dir = await mkdtemp(join(tmpdir(), "floe-discovery-"));
+  const dir = await mkdtemp(join(tmpdir(), "tangi-discovery-"));
   dirs.push(dir);
   return dir;
 }
@@ -32,7 +32,7 @@ async function script(dir: string, name: string, body: string) {
 const options = () => ({
   serverPath: "",
   useMise: false,
-  version: "0.26.0-privfloe.1",
+  version: "0.26.0",
   exact: false,
   cached: async () => undefined,
 });
@@ -41,9 +41,9 @@ test("a project pin without mise cannot silently select a different PATH compile
   const cwd = await directory();
   await writeFile(
     join(cwd, "mise.toml"),
-    '[tools]\n"github:cowgoesmeow/floe-releases" = "0.25.0-privfloe.1"\n',
+    '[tools]\n"github:cowgoesmeow/tangi-releases" = "0.25.0"\n',
   );
-  await script(cwd, "floe", "echo floe 0.26.0-privfloe.1");
+  await script(cwd, "tangi", "echo tangi 0.26.0");
   process.env.PATH = cwd;
   await expect(discover({ ...options(), cwd, useMise: true })).rejects.toThrow("Install mise");
 });
@@ -60,16 +60,16 @@ describe("compiler discovery", () => {
       });
     },
   );
-  test("explicit floe resolves PATH and permits a different privfloe version unless exact", async () => {
+  test("explicit tangi resolves PATH and permits a different tangi version unless exact", async () => {
     const dir = await directory();
-    const path = await script(dir, "floe", "echo floe 0.25.0-privfloe.2");
+    const path = await script(dir, "tangi", "echo tangi 0.25.0");
     process.env.PATH = dir;
-    expect(await discover({ ...options(), serverPath: "floe" })).toEqual({
+    expect(await discover({ ...options(), serverPath: "tangi" })).toEqual({
       path,
-      version: "0.25.0-privfloe.2",
+      version: "0.25.0",
       source: "Configured",
     });
-    await expect(discover({ ...options(), serverPath: "floe", exact: true })).rejects.toThrow(
+    await expect(discover({ ...options(), serverPath: "tangi", exact: true })).rejects.toThrow(
       "compiler.version requires",
     );
   });
@@ -78,33 +78,33 @@ describe("compiler discovery", () => {
     const target = await script(
       dir,
       "tool",
-      'case "$0" in */floe) echo floe 0.26.0-privfloe.1 ;; *) echo wrong-tool ;; esac',
+      'case "$0" in */tangi) echo tangi 0.26.0 ;; *) echo wrong-tool ;; esac',
     );
-    await symlink(target, join(dir, "floe"));
+    await symlink(target, join(dir, "tangi"));
     process.env.PATH = dir;
-    expect((await discover(options()))?.path).toBe(join(dir, "floe"));
+    expect((await discover(options()))?.path).toBe(join(dir, "tangi"));
   });
   test("skips relative PATH entries and incompatible builds, then uses managed", async () => {
     const cwd = await directory();
     const bin = join(cwd, "bin");
     await mkdir(bin);
-    await script(cwd, "floe", "echo floe 0.26.0-privfloe.1");
-    await script(bin, "floe", "echo floe 0.25.0-privfloe.1");
-    const managed = await script(cwd, "managed", "echo floe 0.26.0-privfloe.1");
+    await script(cwd, "tangi", "echo tangi 0.26.0");
+    await script(bin, "tangi", "echo tangi 0.25.0");
+    const managed = await script(cwd, "managed", "echo tangi 0.26.0");
     process.env.PATH = `:.:bin:${bin}`;
     expect((await discover({ ...options(), cwd, cached: async () => managed }))?.source).toBe(
       "Managed",
     );
   });
-  test("accepts same minor privfloe PATH versions but exact falls back to managed", async () => {
+  test("accepts same minor tangi PATH versions but exact falls back to managed", async () => {
     const dir = await directory();
-    await script(dir, "floe", "echo floe 0.26.3-privfloe.5");
+    await script(dir, "tangi", "echo tangi 0.26.3");
     process.env.PATH = dir;
-    expect((await discover(options()))?.version).toBe("0.26.3-privfloe.5");
+    expect((await discover(options()))?.version).toBe("0.26.3");
     expect(await discover({ ...options(), exact: true })).toBeUndefined();
   });
   test("a broken explicit selection cannot silently fall back", async () => {
-    await expect(discover({ ...options(), serverPath: "/nonexistent/floe" })).rejects.toThrow(
+    await expect(discover({ ...options(), serverPath: "/nonexistent/tangi" })).rejects.toThrow(
       "Configured compiler not found",
     );
   });
@@ -118,7 +118,7 @@ describe("compiler discovery", () => {
     "real mise reports an uninstalled project pin with actionable installation steps",
     async () => {
       const cwd = await directory();
-      await writeFile(join(cwd, ".tool-versions"), "github:cowgoesmeow/floe-releases 0.0.0\n");
+      await writeFile(join(cwd, ".tool-versions"), "github:cowgoesmeow/tangi-releases 0.0.0\n");
       await symlink(installedMise!, join(cwd, "mise"));
       process.env.PATH = cwd;
       await expect(discover({ ...options(), cwd, useMise: true })).rejects.toThrow("mise install");
@@ -126,12 +126,12 @@ describe("compiler discovery", () => {
   );
   test("project selection wins over PATH and rejects an exact conflict", async () => {
     const cwd = await directory();
-    const compiler = await script(cwd, "project-floe", "echo floe 0.25.0-privfloe.2");
-    await script(cwd, "floe", "echo floe 0.26.0-privfloe.1");
+    const compiler = await script(cwd, "project-tangi", "echo tangi 0.25.0");
+    await script(cwd, "tangi", "echo tangi 0.26.0");
     await script(
       cwd,
       "mise",
-      `case "$1" in\nls) echo '{"github:cowgoesmeow/floe-releases":[{"installed":true,"version":"0.25.0-privfloe.2"}]}' ;;\nwhich) echo '${compiler}' ;;\nesac`,
+      `case "$1" in\nls) echo '{"github:cowgoesmeow/tangi-releases":[{"installed":true,"version":"0.25.0"}]}' ;;\nwhich) echo '${compiler}' ;;\nesac`,
     );
     process.env.PATH = cwd;
     expect((await discover({ ...options(), cwd, useMise: true }))?.source).toBe("mise");

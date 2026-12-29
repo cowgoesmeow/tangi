@@ -1,4 +1,4 @@
-import init, { compile } from "../.compiler/floe_wasm.js";
+import init, { compile } from "../.compiler/tangi_wasm.js";
 
 export interface Preview {
   output: string;

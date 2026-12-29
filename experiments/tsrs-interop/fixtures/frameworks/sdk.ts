@@ -7,7 +7,7 @@ import { z } from "zod";
 import { Elysia, t } from "elysia";
 import { Hono } from "hono";
 
-// Concrete adapters deliberately project generic framework APIs into Floe-friendly contracts.
+// Concrete adapters deliberately project generic framework APIs into Tangi-friendly contracts.
 export async function routerPath(id: string) {
   const root = createRootRoute();
   const item = createRoute({ getParentRoute: () => root, path: "/items/$id" });

@@ -2,11 +2,11 @@
 title: TypeScript and npm
 ---
 
-## Consume a Floe module
+## Consume a Tangi module
 
-The [first example](/start/) uses the package-private import `#floe/ice`. Node and Bun resolve it at runtime, and TypeScript finds declarations with `NodeNext`, `Node16` or `bundler` resolution. With a bundler that handles `.fl`, import the source instead. Preview the changes with `floe add vite --dry-run`, then run `floe add vite` and review the generated files. The command doesn't install dependencies.
+The [first example](/start/) uses the package-private import `#tangi/ice`. Node and Bun resolve it at runtime, and TypeScript finds declarations with `NodeNext`, `Node16` or `bundler` resolution. With a bundler that handles `.tg`, import the source instead. Preview the changes with `tangi add vite --dry-run`, then run `tangi add vite` and review the generated files. The command doesn't install dependencies.
 
-For TypeScript consumers beside `src/ice.fl`, merge these options into `tsconfig.json`:
+For TypeScript consumers beside `src/ice.tg`, merge these options into `tsconfig.json`:
 
 ```json
 {
@@ -14,16 +14,16 @@ For TypeScript consumers beside `src/ice.fl`, merge these options into `tsconfig
     "module": "ESNext",
     "moduleResolution": "bundler",
     "allowArbitraryExtensions": true,
-    "rootDirs": ["./src", "./.floe/src"]
+    "rootDirs": ["./src", "./.tangi/src"]
   }
 }
 ```
 
-Run `floe build src/` before checking the TypeScript consumer. An explicit `./ice.fl` import lets TypeScript find the generated `.d.fl.ts`. `rootDirs` only affects resolution during type checking; it doesn't teach Node to load `.fl` files.
+Run `tangi build src/` before checking the TypeScript consumer. An explicit `./ice.tg` import lets TypeScript find the generated `.d.tg.ts`. `rootDirs` only affects resolution during type checking; it doesn't teach Node to load `.tg` files.
 
 ## Trust at the boundary
 
-Install a dependency in the consuming package so Floe can read its TypeScript declarations. At SDK call sites, Floe checks imported record shapes and defaulted arguments. A callback accepting `...values: number[]` gives each positional input the type `number`. By default an npm function call is wrapped in a `Result` to represent exceptions. Handle it with [pattern matching](/language/errors/).
+Install a dependency in the consuming package so Tangi can read its TypeScript declarations. At SDK call sites, Tangi checks imported record shapes and defaulted arguments. A callback accepting `...values: number[]` gives each positional input the type `number`. By default an npm function call is wrapped in a `Result` to represent exceptions. Handle it with [pattern matching](/language/errors/).
 
 An explicit `import trusted { useState } from "react"` calls the hook directly. Exceptions then escape. Reserve this for APIs where the caller accepts that contract. A local TypeScript adapter can catch an exception and return a typed error instead.
 
@@ -31,7 +31,7 @@ An explicit `import trusted { useState } from "react"` calls the hook directly. 
 
 Start with the declaration your dependency ships. If you only need a product's SKU and stock, [use the imported row directly](#use-imported-rows-in-a-generic-lookup). That way a change in the SDK reaches the code that reads the field.
 
-Sometimes you need to make a decision that only the SDK understands. Keep that decision in a small TypeScript function and give Floe the result. For instance, a delivery service might return either a tracking number or a failure code. You want a label for the screen, without copying every possible response into your app.
+Sometimes you need to make a decision that only the SDK understands. Keep that decision in a small TypeScript function and give Tangi the result. For instance, a delivery service might return either a tracking number or a failure code. You want a label for the screen, without copying every possible response into your app.
 
 For example, if the SDK exports `Row` as `{ kind: "ready"; value: string } | { kind: "failed"; error: number }`, TypeScript can check both branches in one place:
 
@@ -43,9 +43,9 @@ export function label(row: Row): string {
 }
 ```
 
-Import `label` in Floe and pass it the SDK result. No cast or copy of `Row` is needed. This adapter assumes a typed SDK value; validate untrusted JSON first.
+Import `label` in Tangi and pass it the SDK result. No cast or copy of `Row` is needed. This adapter assumes a typed SDK value; validate untrusted JSON first.
 
-For an open intersection such as `{ label: string } & { [key: string]: string }`, an aliased call in Floe can miss an invalid label or extra value. Keep construction in TypeScript so it checks both constraints:
+For an open intersection such as `{ label: string } & { [key: string]: string }`, an aliased call in Tangi can miss an invalid label or extra value. Keep construction in TypeScript so it checks both constraints:
 
 ```ts
 export function submitLabel(label: string, extra: string) {
@@ -55,7 +55,7 @@ export function submitLabel(label: string, extra: string) {
 
 Before switching implementations, run the same consumer against the original package, the packed replacement and the restored original. Check declarations with `strict`, `exactOptionalPropertyTypes` and `noUncheckedIndexedAccess`, then execute the built JavaScript. An exact ESM export takes precedence over a wildcard; a `null` exclusion beats a broader wildcard even if the private file was packed.
 
-Helpers are opt-in. [Enable the helper export](#consume-tagged-results) with `floe config helpers` and rebuild. Import from the package subpath, for example `@acme/users/helpers`, not the package root.
+Helpers are opt-in. [Enable the helper export](#consume-tagged-results) with `tangi config helpers` and rebuild. Import from the package subpath, for example `@acme/users/helpers`, not the package root.
 
 ## Check a request before sending it
 
@@ -78,7 +78,7 @@ export function prepare(options: RequestOptions): string {
 }
 ```
 
-```floe title="request.fl"
+```tangi title="request.tg"
 import trusted { prepare } from "./boundary"
 
 export fn orderRequest(): string {
@@ -94,7 +94,7 @@ export function orderRequest() {
 ```
 
 ```ts title="main.ts"
-import { orderRequest } from "#floe/request";
+import { orderRequest } from "#tangi/request";
 console.log(orderRequest());
 ```
 
@@ -108,7 +108,7 @@ Quote the header because its hyphen is part of the wire name. The imported param
 
 Use the `states` map from `src/boundary.ts` above without rebuilding it from entries. The TypeScript equivalent lives at the project root.
 
-```floe title="lookup.fl"
+```tangi title="lookup.tg"
 import { states } from "./boundary"
 
 export fn stateName(code: string): Option<string> {
@@ -133,7 +133,7 @@ export function label(code: string): string {
 ```
 
 ```ts title="main.ts"
-import { label } from "#floe/lookup";
+import { label } from "#tangi/lookup";
 console.log(label("WA"), label("XX"));
 ```
 
@@ -147,9 +147,9 @@ Use a TypeScript adapter for `ReadonlyMap`, objects with similar methods, or map
 
 ## Use imported rows in a generic lookup
 
-An index can support different key types without redefining the product in Floe. Import the original type, put the lookup on a generic struct and give callers a simple function. The missing case stays visible in the generated declaration.
+An index can support different key types without redefining the product in Tangi. Import the original type, put the lookup on a generic struct and give callers a simple function. The missing case stays visible in the generated declaration.
 
-```floe title="inventory.fl"
+```tangi title="inventory.tg"
 import trusted { Product } from "./boundary"
 
 struct Inventory<K> { entries: Map<K, Product> }
@@ -182,7 +182,7 @@ export function stock(items: Product[], sku: string) {
 ```
 
 ```ts title="main.ts"
-import { stock } from "#floe/inventory";
+import { stock } from "#tangi/inventory";
 const rows = [{ sku: "tea", stock: 0, aisle: 4 }];
 console.log(stock(rows, "tea"), stock(rows, "rice") ?? "unknown");
 ```
@@ -197,7 +197,7 @@ The caller's row has an extra field, `aisle`. Its required fields still fit `Pro
 
 A warehouse can omit a note, explicitly clear it with null or supply text. These are three different instructions. Preserve them across the boundary rather than defaulting both missing values with `??`.
 
-```floe title="note.fl"
+```tangi title="note.tg"
 export fn action(note: Option<string | null>): string {
     match note {
         None -> "keep",
@@ -214,7 +214,7 @@ export function action(note: string | null | undefined) {
 ```
 
 ```ts title="main.ts"
-import { action } from "#floe/note";
+import { action } from "#tangi/note";
 console.log(action(undefined), action(null), action(""));
 ```
 
@@ -234,25 +234,25 @@ Nullable reads are not patches. Choose `Settable<number>` explicitly when `Uncha
 
 ## Ship a relative CommonJS loader
 
-Suppose `src/index.fl` imports `../native/index.cjs`, with `native/index.d.cts` beside it. Include both directories in the deployment root:
+Suppose `src/index.tg` imports `../native/index.cjs`, with `native/index.d.cts` beside it. Include both directories in the deployment root:
 
 ```sh
-floe build src/ --root-dir . --emit js --out-dir dist
+tangi build src/ --root-dir . --emit js --out-dir dist
 ```
 
-The generated ESM in `dist/src/` loads the CommonJS file in `dist/native/`. Floe copies the loader, its declaration and its explicit relative `.cjs` dependencies. Your native build still supplies `.node` binaries and dynamically selected assets. Stage them where the loader expects them, or install the add-on as a separate package.
+The generated ESM in `dist/src/` loads the CommonJS file in `dist/native/`. Tangi copies the loader, its declaration and its explicit relative `.cjs` dependencies. Your native build still supplies `.node` binaries and dynamically selected assets. Stage them where the loader expects them, or install the add-on as a separate package.
 
 ## Validate external data
 
-Floe uses the TypeScript signatures of Zod, ArkType and Valibot to infer the data returned by a successful parse. Keep throwing operations such as Zod’s `parse` untrusted. Use `?` inside a function returning `Result` to propagate a validation failure, or match the result to show a form error. A TypeScript annotation alone does not validate JSON.
+Tangi uses the TypeScript signatures of Zod, ArkType and Valibot to infer the data returned by a successful parse. Keep throwing operations such as Zod’s `parse` untrusted. Use `?` inside a function returning `Result` to propagate a validation failure, or match the result to show a form error. A TypeScript annotation alone does not validate JSON.
 
 ## Consume tagged results
 
-For a library emitting JavaScript, run `floe config helpers` and rebuild. Import `Variant` as a type and `assertNever` as a value from the package’s `/helpers` entry, not its root. For example, `Variant<Reply, "Ready">` selects the ready case from a tagged union. In TypeScript, use `return assertNever(reply)` in the default branch of a switch on `reply.__tag`. Adding a new case to the union then points TypeScript at the missing branch.
+For a library emitting JavaScript, run `tangi config helpers` and rebuild. Import `Variant` as a type and `assertNever` as a value from the package’s `/helpers` entry, not its root. For example, `Variant<Reply, "Ready">` selects the ready case from a tagged union. In TypeScript, use `return assertNever(reply)` in the default branch of a switch on `reply.__tag`. Adding a new case to the union then points TypeScript at the missing branch.
 
 ## Returning null to TypeScript
 
-Floe represents `None` as undefined; `Option<string>` does not admit null. `Option<string | null>` can carry present null. If the next API accepts only `string | null`, use `Option.toNullable` in Floe or the generated `toNullable` helper in TypeScript. With helpers enabled, you can pass it directly to `map`:
+Tangi represents `None` as undefined; `Option<string>` does not admit null. `Option<string | null>` can carry present null. If the next API accepts only `string | null`, use `Option.toNullable` in Tangi or the generated `toNullable` helper in TypeScript. With helpers enabled, you can pass it directly to `map`:
 
 ```ts
 import { toNullable } from "@acme/users/helpers";
@@ -264,6 +264,6 @@ For a single value without helpers, `user.nickname ?? null` does the same job. B
 
 ## React projects
 
-Start with a TypeScript component that owns events, hooks and rendering. Import a Floe function to decide what an action does. The [checkout tutorial](/tutorials/checkout/) shows how to keep state transitions independent of the UI framework.
+Start with a TypeScript component that owns events, hooks and rendering. Import a Tangi function to decide what an action does. The [checkout tutorial](/tutorials/checkout/) shows how to keep state transitions independent of the UI framework.
 
-Preview `floe init --template react --dry-run dashboard` for a React starter. The React and TanStack starters keep the publishing workflow in Floe and render it in TSX. In a component, destructure hook results as a tuple: `const (count, setCount) = useState(0)`. Keep browser-only APIs in a [browser environment](/reference/config/).
+Preview `tangi init --template react --dry-run dashboard` for a React starter. The React and TanStack starters keep the publishing workflow in Tangi and render it in TSX. In a component, destructure hook results as a tuple: `const (count, setCount) = useState(0)`. Keep browser-only APIs in a [browser environment](/reference/config/).

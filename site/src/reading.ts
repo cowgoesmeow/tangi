@@ -4,12 +4,12 @@ sections.open = !small.matches;
 small.onchange = () => {
   sections.open = !small.matches;
 };
-const modes = ["Floe", "TypeScript", "Both"];
+const modes = ["Tangi", "TypeScript", "Both"];
 const pairs: { first: HTMLElement; second: HTMLElement; buttons: HTMLButtonElement[] }[] = [];
 function choose(mode: string) {
   for (const { first, second, buttons } of pairs) {
     first.hidden = mode === "TypeScript";
-    second.hidden = mode === "Floe";
+    second.hidden = mode === "Tangi";
     buttons.forEach((b) => b.setAttribute("aria-pressed", String(b.textContent === mode)));
   }
 }
@@ -37,7 +37,7 @@ function frame(pre: HTMLElement) {
   };
   bar.append(
     pre.dataset.title ||
-      ({ ts: "TypeScript", floe: "Floe", sh: "Shell", bash: "Shell" } as Record<string, string>)[
+      ({ ts: "TypeScript", tangi: "Tangi", sh: "Shell", bash: "Shell" } as Record<string, string>)[
         pre.dataset.language ?? ""
       ] ||
       pre.dataset.language ||
@@ -53,7 +53,7 @@ for (const pre of document.querySelectorAll<HTMLElement>(".prose pre[data-langua
   const next = pre.nextElementSibling;
   const first = frame(pre);
   if (
-    pre.dataset.language !== "floe" ||
+    pre.dataset.language !== "tangi" ||
     !(next instanceof HTMLElement) ||
     !next.matches('pre[data-language="ts"],pre[data-language="typescript"]')
   )
@@ -67,7 +67,7 @@ for (const pre of document.querySelectorAll<HTMLElement>(".prose pre[data-langua
     const b = document.createElement("button");
     b.textContent = mode;
     b.onclick = () => {
-      localStorage.setItem("floe-compare", mode);
+      localStorage.setItem("tangi-compare", mode);
       choose(mode);
     };
     switcher.append(b);
@@ -76,7 +76,7 @@ for (const pre of document.querySelectorAll<HTMLElement>(".prose pre[data-langua
   first.before(switcher);
   pairs.push({ first, second, buttons });
 }
-choose(localStorage.getItem("floe-compare") || "Both");
+choose(localStorage.getItem("tangi-compare") || "Both");
 const outline = document.querySelectorAll<HTMLAnchorElement>('.outline a[href^="#"]');
 if (outline.length) {
   const observer = new IntersectionObserver(

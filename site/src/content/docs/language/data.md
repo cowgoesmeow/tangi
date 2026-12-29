@@ -9,7 +9,7 @@ For example, `string | null` accepts text or null; `Option<string | null>` also
 accepts `None`. `Some(null)` is present. Use [explicit conversions](/language/errors/)
 when an external API intentionally treats null as missing.
 
-Floe separates structural aliases from nominal data:
+Tangi separates structural aliases from nominal data:
 
 - `type Name = RHS` names an existing **structural** type: record shapes, function types, generic applications, intersections, `typeof`, nullable types and `OneOf<"a", "b">` string unions.
 - `struct Name<T> { field: T }` declares a **nominal record**, constructed with `Name { field: value }`. There is no `=`.
@@ -18,9 +18,9 @@ Floe separates structural aliases from nominal data:
 
 **Upgrading from 0.35:** old `type` records and tagged sums must become `struct` and `enum`, not structural aliases. Rename old `typealias` to `type`, and inherent `for Foo` blocks to `impl Foo`. Keep `impl Trait for Foo` and extension imports (`import { for Foo }`). Remove per-method `export` in trait implementations: visibility comes from the trait. The migrator handles redundant modifiers and unambiguous calls to local nominal methods; review imported calls separately. There are no legacy syntax aliases.
 
-Preview the explicit one-time source migration with `floe migrate --from-035 --dry-run <path>`, then run `floe migrate --from-035 <path>`. Review the changes before formatting. Run this once, only on original 0.35 `.fl` files: `type A = { ... }` is valid in both versions and the migration treats it as an old nominal record.
+Preview the explicit one-time source migration with `tangi migrate --from-035 --dry-run <path>`, then run `tangi migrate --from-035 <path>`. Review the changes before formatting. Run this once, only on original 0.35 `.tg` files: `type A = { ... }` is valid in both versions and the migration treats it as an old nominal record.
 
-After migration, run `floe check`. The syntax migration does not guess which struct owns a bare call. Rewrite `display(user)` as `user.display()` or `User.display(user)` if it was a struct method. If an ordinary function shares the name, `user |> display` uses that function; qualify the method to disambiguate.
+After migration, run `tangi check`. The syntax migration does not guess which struct owns a bare call. Rewrite `display(user)` as `user.display()` or `User.display(user)` if it was a struct method. If an ordinary function shares the name, `user |> display` uses that function; qualify the method to disambiguate.
 
 Aliases must expand to a finite type. For recursive records, use a nominal definition such as `struct Tree { children: Array<Tree> }`.
 
@@ -28,7 +28,7 @@ Aliases must expand to a finite type. For recursive records, use a nominal defin
 
 Group methods with `impl`, including generic and primitive receivers. `self` is explicit and first; its type comes from the receiver:
 
-```floe title="methods.fl"
+```tangi title="methods.tg"
 struct User { name: string }
 impl User {
     fn display(self): string { self.name }
@@ -68,7 +68,7 @@ On a struct, `user.display()`, `User.display(user)` and `user |> display` select
 
 An `impl` repeats the struct's type parameters. A method can add its own, like `U` below. Without `self`, a function belongs to the type: call `Box.new(21)`, not `box.new(21)`.
 
-```floe title="box.fl"
+```tangi title="box.tg"
 export struct Box<T> { value: T }
 export impl Box<T> {
     fn new(value: T): Box<T> { Box { value } }
@@ -100,13 +100,13 @@ const doubled = Box.map(box, (n) => n * 2);
 const answer = Box.get(doubled);
 ```
 
-Floe calls standalone functions; instances are plain objects with no prototype changes. Export the struct and its methods to give TypeScript callers a value like `Box.get(box)` alongside the `Box<T>` type. Use `export fn` for individual methods or `export impl` for the whole block. Import the struct to use its exported methods; `import { for User }` imports extensions separately.
+Tangi calls standalone functions; instances are plain objects with no prototype changes. Export the struct and its methods to give TypeScript callers a value like `Box.get(box)` alongside the `Box<T>` type. Use `export fn` for individual methods or `export impl` for the whole block. Import the struct to use its exported methods; `import { for User }` imports extensions separately.
 
 ## Package visibility
 
-An unmarked declaration stays in its file. Use `internal` for another file in the same package and `export` for public API. The nearest package.json owns the file. Without one, use the Floe project root. Import internal bindings normally. A public signature or re-export cannot expose an internal declaration.
+An unmarked declaration stays in its file. Use `internal` for another file in the same package and `export` for public API. The nearest package.json owns the file. Without one, use the Tangi project root. Import internal bindings normally. A public signature or re-export cannot expose an internal declaration.
 
-```floe title="account.fl"
+```tangi title="account.tg"
 export struct Account { name: string }
 internal struct AccountRow { fullName: string }
 
@@ -136,7 +136,7 @@ Publish a public entry module such as `export { Account } from "./account"` and 
 
 Inside a collection callback, `.active` reads the current element's field without naming the element.
 
-```floe title="stations.fl"
+```tangi title="stations.tg"
 export struct Station {
     name: string,
     active: boolean,
@@ -158,13 +158,13 @@ export function names(stations: Array<Station>): Array<string> {
 }
 ```
 
-Both return `["Bay"]` for `[{ name: "Bay", active: true }]` at the TypeScript boundary. Floe saves repeated callback parameters; TypeScript spells them out. A numeric `active` is rejected by both signatures. Within Floe, `struct Station` creates a nominal record, constructed with `Station { name: "Bay", active: true }`; the TypeScript alias is structural. Use Floe's `type` when you deliberately want structural assignment.
+Both return `["Bay"]` for `[{ name: "Bay", active: true }]` at the TypeScript boundary. Tangi saves repeated callback parameters; TypeScript spells them out. A numeric `active` is rejected by both signatures. Within Tangi, `struct Station` creates a nominal record, constructed with `Station { name: "Bay", active: true }`; the TypeScript alias is structural. Use Tangi's `type` when you deliberately want structural assignment.
 
 For a single field and an outer value, `filter(.active && enabled)` checks both conditions. To compare two fields of the same element, name it explicitly: `filter((s) => s.active && s.name != "")`.
 
 ## Read a position safely
 
-```floe title="reading.fl"
+```tangi title="reading.tg"
 export fn reading(xs: Array<number>, index: number): number {
     match xs[index] {
         Some(value) -> value,
@@ -179,7 +179,7 @@ export function reading(xs: number[], index: number): number {
 }
 ```
 
-Both preserve a reading of `0` and return `-1` for an absent index. Floe gives `xs[index]` the type `Option<number>` even without a TypeScript configuration. For a fixed tuple such as `("Bay", 0)`, `pair[1]` gives the number directly and `pair[2]` fails to compile. If the readings themselves can be absent, store each in a record so a missing row stays distinct from a missing reading.
+Both preserve a reading of `0` and return `-1` for an absent index. Tangi gives `xs[index]` the type `Option<number>` even without a TypeScript configuration. For a fixed tuple such as `("Bay", 0)`, `pair[1]` gives the number directly and `pair[2]` fails to compile. If the readings themselves can be absent, store each in a record so a missing row stays distinct from a missing reading.
 
 ## Search by value
 
@@ -191,7 +191,7 @@ Arrays compare by length and entries. Two maps need the same keys and structural
 
 Build an index once when several screens look up products by key. Use `Array.indexBy` to retain the whole row, or `Array.toMap` when a caller needs only one projected value. A single search may be cheaper than allocating an index.
 
-```floe title="stock.fl"
+```tangi title="stock.tg"
 export type Item = { sku: string, stock: number }
 
 export fn available(items: Array<Item>): Map<string, number> {
@@ -214,7 +214,7 @@ export function catalog(items: Item[]) {
 ```
 
 ```ts title="main.ts"
-import { available, catalog } from "#floe/stock";
+import { available, catalog } from "#tangi/stock";
 const rows = [
   { sku: "tea", stock: 5 },
   { sku: "rice", stock: 2 },
@@ -236,7 +236,7 @@ The last row for a key wins without moving the key. Zero means sold out; a missi
 
 Convert a string to Unicode code points before using an indexed mapper.
 
-```floe title="labels.fl"
+```tangi title="labels.tg"
 export fn labels(text: string): Array<string> {
     text |> String.toArray |> Array.from((ch, i) => `${i}:${ch}`)
 }
@@ -248,7 +248,7 @@ export function labels(text: string): Array<string> {
 }
 ```
 
-Both return `["0:A", "1:𝄞"]` for `"A𝄞"`: code points, not UTF-16 code units or user-perceived grapheme clusters. Floe's `Array.from` mapper accepts an array and its zero-based index, so the string conversion is explicit. TypeScript's native `Array.from` also accepts strings and other iterables directly. For other iterables in Floe, convert them in a typed TypeScript adapter first.
+Both return `["0:A", "1:𝄞"]` for `"A𝄞"`: code points, not UTF-16 code units or user-perceived grapheme clusters. Tangi's `Array.from` mapper accepts an array and its zero-based index, so the string conversion is explicit. TypeScript's native `Array.from` also accepts strings and other iterables directly. For other iterables in Tangi, convert them in a typed TypeScript adapter first.
 
 Two other array contracts worth knowing: `Array.zip` stops at the shorter input; `Array.chunk` returns `[]` unless its size is a positive finite integer.
 
@@ -256,7 +256,7 @@ Two other array contracts worth knowing: `Array.zip` stops at the shorter input;
 
 A comma between expressions creates a tuple. A comma inside an array stays part of that array.
 
-```floe title="batches.fl"
+```tangi title="batches.tg"
 export fn readings(): Array<number> { ([1, 2]) }
 export fn batch(): (Array<number>, number) { ([1, 2], 3) }
 ```
@@ -271,14 +271,14 @@ export function batch(): [Array<number>, number] {
 }
 ```
 
-`readings()` returns `[1, 2]`; `batch()` returns `[[1, 2], 3]`. Floe uses parentheses for tuple syntax, while TypeScript uses square brackets for both tuples and arrays. Both representations become JavaScript arrays; the distinction is in their static types. Commas nested inside records, matches or JSX text likewise do not create an outer Floe tuple.
+`readings()` returns `[1, 2]`; `batch()` returns `[[1, 2], 3]`. Tangi uses parentheses for tuple syntax, while TypeScript uses square brackets for both tuples and arrays. Both representations become JavaScript arrays; the distinction is in their static types. Commas nested inside records, matches or JSX text likewise do not create an outer Tangi tuple.
 
 ## Infer a reducer's accumulator
 
 The store example computes regular and discounted cart totals in one pass. A
 tuple seed supplies both accumulator types, even though it follows the callback:
 
-```floe title="cart.fl"
+```tangi title="cart.tg"
 struct CartItem { price: number, discountedPrice: number, quantity: number }
 
 export fn totals(items: Array<CartItem>): (number, number) {
@@ -314,14 +314,14 @@ error. This changes inference, not syntax or runtime evaluation order.
 For `[{ price: 12, discountedPrice: 10, quantity: 2 }]`, `totals` returns `[24, 20]`;
 an empty cart returns `[0, 0]`. Generated TypeScript preserves the readonly tuple
 result instead of widening it to `number[]`; TypeScript consumers must not rely
-on that accidental widening to mutate a Floe tuple. Inputs without a known
+on that accidental widening to mutate a Tangi tuple. Inputs without a known
 collection or seed shape can still need annotations.
 
 ## Pipe a record
 
 `.name` in `map(.name)` means each item. `_.name` means the pipe input itself.
 
-```floe title="reading-label.fl"
+```tangi title="reading-label.tg"
 export struct Reading { station: { name: string }, value: number }
 
 fn label(name: string, value: number): string {
@@ -353,7 +353,7 @@ export function describe(reading: Reading): string {
 }
 ```
 
-For `{ station: { name: "Bay" }, value: -2 }`, the exports return `"Bay"` and `"Bay: -2°C"`. Explicit placeholders replace normal first-argument insertion. Floe evaluates the pipe input once even when several placeholders use it. Direct property access is simpler for this small TypeScript example; placeholders become useful when a record arrives at the end of a longer pipeline.
+For `{ station: { name: "Bay" }, value: -2 }`, the exports return `"Bay"` and `"Bay: -2°C"`. Explicit placeholders replace normal first-argument insertion. Tangi evaluates the pipe input once even when several placeholders use it. Direct property access is simpler for this small TypeScript example; placeholders become useful when a record arrives at the end of a longer pipeline.
 
 ## Exhaustive matching
 
@@ -363,7 +363,7 @@ In a named variant pattern, use each declared label at most once. In `Packed { b
 
 Instead of a boolean flag plus a potentially stale measurement, make only the online state carry a reading.
 
-```floe title="sensor.fl"
+```tangi title="sensor.tg"
 export enum Sensor { Offline, Online(number), }
 
 export fn freezing(sensor: Sensor): boolean {
@@ -395,6 +395,6 @@ export function freezing(sensor: Sensor): boolean {
 export const alert = freezing({ __tag: "Online", value: -2 });
 ```
 
-Both export `alert` as `true`. Floe supplies constructors and checks match coverage. TypeScript can enforce the same coverage with a discriminated union and a `never` check; its tagged objects are written explicitly. Add a variant and both implementations need a new branch. If you only need presence or absence, use [Option](/language/errors/#optional-readings).
+Both export `alert` as `true`. Tangi supplies constructors and checks match coverage. TypeScript can enforce the same coverage with a discriminated union and a `never` check; its tagged objects are written explicitly. Add a variant and both implementations need a new branch. If you only need presence or absence, use [Option](/language/errors/#optional-readings).
 
 Use these shapes in the [readings tutorial](/tutorials/readings/), or model pricing decisions in [checkout](/tutorials/checkout/).

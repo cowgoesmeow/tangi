@@ -16,7 +16,7 @@ impl Company {
     fn greet(self): string { self.name }
 }
 const user = User { name: "Ada" }
-const company = Company { name: "Floe" }
+const company = Company { name: "Tangi" }
 const a = user.greet()
 const b = User.greet(user)
 const c = user |> greet
@@ -45,9 +45,9 @@ def test_receiver_references_and_rename(lsp):
 
 def test_imported_receiver_references(lsp, tmp_path):
     (tmp_path / "package.json").write_text("{}")
-    module = tmp_path / "user.fl"
+    module = tmp_path / "user.tg"
     module.write_text('export struct User { name: string }\nexport impl User { fn greet(self): string { self.name } }\n')
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     source = 'import { User } from "./user"\nconst user = User { name: "Ada" }\nconst a = user.greet()\nconst b = User.greet(user)\nconst c = user |> greet\n'
     open_doc(lsp, module.as_uri(), module.read_text())
     open_doc(lsp, uri, source)
@@ -59,12 +59,12 @@ def test_imported_receiver_references(lsp, tmp_path):
 
 @pytest.mark.parametrize('name', ['User', 'Customer'])
 def test_barrel_method_navigation_and_rename(lsp, tmp_path, name):
-    owner = tmp_path / 'user.fl'
+    owner = tmp_path / 'user.tg'
     owner.write_text('export struct User { name: string }\nexport impl User { fn greet(self): string { self.name } }\n')
     exported = 'User' if name == 'User' else f'User as {name}'
-    (tmp_path / 'barrel.fl').write_text(f'export {{ {exported} }} from "./user"')
-    (tmp_path / 'index.fl').write_text(f'export {{ {name} }} from "./barrel"')
-    uri = (tmp_path / 'main.fl').as_uri()
+    (tmp_path / 'barrel.tg').write_text(f'export {{ {exported} }} from "./user"')
+    (tmp_path / 'index.tg').write_text(f'export {{ {name} }} from "./barrel"')
+    uri = (tmp_path / 'main.tg').as_uri()
     source = f'import {{ {name} }} from "./index"\nconst user = {name} {{ name: "Ada" }}\nconst a = user.greet()\n'
     open_doc(lsp, owner.as_uri(), owner.read_text())
     assert not open_doc(lsp, uri, source).errors
@@ -115,28 +115,28 @@ const message = `${user.greet()}`
 def test_imported_methods_with_equal_source_spans_keep_identity(lsp, tmp_path):
     (tmp_path / "package.json").write_text("{}")
     for owner in ("User", "Team"):
-        module = tmp_path / f"{owner.lower()}.fl"
+        module = tmp_path / f"{owner.lower()}.tg"
         module.write_text(f'export struct {owner} {{ name: string }}\nexport impl {owner} {{ fn greet(self): string {{ self.name }} }}\n')
         open_doc(lsp, module.as_uri(), module.read_text())
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     source = '''import { User } from "./user"
 import { Team } from "./team"
 const user = User { name: "Ada" }
-const team = Team { name: "Floe" }
+const team = Team { name: "Tangi" }
 const a = user.greet()
 const b = team.greet()
 '''
     assert not open_doc(lsp, uri, source).errors
     locations = result_list(lsp.references(uri, 5, 16))
     assert {(item["uri"], item["range"]["start"]["line"]) for item in locations} == {
-        ((tmp_path / "team.fl").as_uri(), 1), (uri, 5),
+        ((tmp_path / "team.tg").as_uri(), 1), (uri, 5),
     }, locations
     response = lsp.rename(uri, 5, 16, "salute")
     assert "error" not in response, response
     fixed = apply_action(source, uri, {"edit": response["result"]})
     assert "team.salute()" in fixed and "user.greet()" in fixed, fixed
-    assert (tmp_path / "user.fl").as_uri() not in response["result"]["changes"]
-    team = tmp_path / "team.fl"
+    assert (tmp_path / "user.tg").as_uri() not in response["result"]["changes"]
+    team = tmp_path / "team.tg"
     fixed_team = apply_action(team.read_text(), team.as_uri(), {"edit": response["result"]})
     assert "fn salute(" in fixed_team, fixed_team
     open_doc(lsp, team.as_uri(), fixed_team)
@@ -145,9 +145,9 @@ const b = team.greet()
 
 def test_internal_declaration_rename_reaches_same_package_import(lsp, tmp_path):
     (tmp_path / "package.json").write_text("{}")
-    module = tmp_path / "secret.fl"
+    module = tmp_path / "secret.tg"
     module.write_text("internal fn secret(): number { 1 }\n")
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     source = 'import { secret } from "./secret"\nconst value = secret()\n'
     open_doc(lsp, module.as_uri(), module.read_text())
     assert not open_doc(lsp, uri, source).errors

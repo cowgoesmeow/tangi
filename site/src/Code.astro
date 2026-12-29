@@ -1,17 +1,17 @@
 ---
 import { Code } from "astro:components";
-import { floe } from "../../docs/highlight.mjs";
+import { tangi } from "../../docs/highlight.mjs";
 import type { LanguageRegistration } from "shiki";
 interface Props {
   code: string;
-  lang: "ts" | "floe";
+  lang: "ts" | "tangi";
 }
 const { code, lang } = Astro.props;
 ---
 
 <Code
   code={code}
-  lang={lang === "floe" ? (floe as LanguageRegistration) : lang}
+  lang={lang === "tangi" ? (tangi as LanguageRegistration) : lang}
   themes={{ light: "github-light", dark: "github-dark" }}
   defaultColor={false}
 />

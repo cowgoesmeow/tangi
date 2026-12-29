@@ -1,16 +1,16 @@
 ---
 title: Choose a project
-description: Build the same small applications in Floe and TypeScript, then run both with one caller.
+description: Build the same small applications in Tangi and TypeScript, then run both with one caller.
 ---
 
-Each project comes with a Floe implementation, a handwritten TypeScript equivalent and one caller. Run both against the same inputs to see what changes in the source and what stays the same at runtime.
+Each project comes with a Tangi implementation, a handwritten TypeScript equivalent and one caller. Run both against the same inputs to see what changes in the source and what stays the same at runtime.
 
 ## 01 · [Validate sensor readings](/tutorials/readings/)
 
 **Build a command-line tool.** Turn a batch of temperature readings into a report. A bad value must stop the calculation and tell the operator which input failed.
 
 - Learn pipes, `Result`, error propagation with `?` and fallible array traversal.
-- Compare Floe's short-circuiting pipeline with an explicit TypeScript loop.
+- Compare Tangi's short-circuiting pipeline with an explicit TypeScript loop.
 - Try this first if you already write small scripts in JavaScript.
 
 ## 02 · [Model a checkout](/tutorials/checkout/)
@@ -18,8 +18,8 @@ Each project comes with a Floe implementation, a handwritten TypeScript equivale
 **Build the decision logic for a UI.** Submit a cart, cancel a payment and confirm a receipt. Reject duplicate submissions and illegal transitions without changing the state.
 
 - Learn tagged types, exhaustive matching and domain boundaries.
-- Compare a Floe match with TypeScript discriminated unions and `never`.
-- Try this first if you're deciding which parts of an existing application to move into Floe.
+- Compare a Tangi match with TypeScript discriminated unions and `never`.
+- Try this first if you're deciding which parts of an existing application to move into Tangi.
 
 ## 03 · [Build a backend boundary](/tutorials/backend/)
 
@@ -35,4 +35,4 @@ Each project comes with a Floe implementation, a handwritten TypeScript equivale
 
 ## Before you begin
 
-Follow [Get started](/start/) to install the compiler and Bun. Activate mise so `floe --version` works from your project directory, or create each tutorial directory under the folder with your `mise.toml` and prefix compiler commands with `mise exec --`. No project requires a framework; the cookbook explicitly installs a pinned npm dependency.
+Follow [Get started](/start/) to install the compiler and Bun. Activate mise so `tangi --version` works from your project directory, or create each tutorial directory under the folder with your `mise.toml` and prefix compiler commands with `mise exec --`. No project requires a framework; the cookbook explicitly installs a pinned npm dependency.

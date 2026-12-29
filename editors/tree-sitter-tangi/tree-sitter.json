@@ -1,0 +1,18 @@
+{
+  "grammars": [
+    {
+      "name": "tangi",
+      "camelCase": false,
+      "scope": "source.tangi",
+      "path": ".",
+      "file-types": ["tg"],
+      "highlights": "queries/highlights.scm"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "links": {
+      "repository": "https://github.com/cowgoesmeow/tangi"
+    }
+  }
+}

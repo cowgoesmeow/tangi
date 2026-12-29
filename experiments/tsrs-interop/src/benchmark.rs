@@ -32,7 +32,7 @@ pub fn run(mode: Mode, root: &Path) -> Result<Value> {
         let (arg, flags) = if i % 2 == 0 {
             ("1", 64)
         } else {
-            ("'floe'", 32)
+            ("'tangi'", 32)
         };
         let source = format!(
             "import {{ identity }} from './identity';\nexport const probe = identity({arg}); // {i}"

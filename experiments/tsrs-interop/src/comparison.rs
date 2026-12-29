@@ -4,14 +4,14 @@ use std::path::Path;
 use std::time::Instant;
 
 use anyhow::{Context, Result, ensure};
-use floe_core::checker::{Checker, Type, lower_to_typed};
-use floe_core::codegen::Codegen;
-use floe_core::diagnostic::Severity;
-use floe_core::interop::{DtsExport, FunctionParam, TsType, parse_dts_exports};
-use floe_core::parser::Parser;
-use floe_core::parser::ast::{ExprKind, ItemKind, Program, TypeExprKind};
-use floe_core::resolve::ResolvedImports;
-use floe_core::walk::walk_program_mut;
+use tangi_core::checker::{Checker, Type, lower_to_typed};
+use tangi_core::codegen::Codegen;
+use tangi_core::diagnostic::Severity;
+use tangi_core::interop::{DtsExport, FunctionParam, TsType, parse_dts_exports};
+use tangi_core::parser::Parser;
+use tangi_core::parser::ast::{ExprKind, ItemKind, Program, TypeExprKind};
+use tangi_core::resolve::ResolvedImports;
+use tangi_core::walk::walk_program_mut;
 use serde_json::{Value, json};
 
 use crate::corpus::CASES;
@@ -148,7 +148,7 @@ fn contextualize(
         }
     });
     let Some((param, span)) = callback else {
-        // For zero-argument imports, capture the *raw* result, before Floe's
+        // For zero-argument imports, capture the *raw* result, before Tangi's
         // nullable conversion or its untrusted-call Result wrapping.
         let spec = program
             .items
@@ -371,7 +371,7 @@ fn origin(source: &str, program: &Program, code: &str, d: &Value) -> Result<(usi
     Ok((span.start, span.end))
 }
 
-// Two deliberately narrow Floe checks which structural assignability cannot
+// Two deliberately narrow Tangi checks which structural assignability cannot
 // supply: identity of a directly returned imported parameter, and ambiguity
 // of a bare piped method on a parameter with a written receiver type.
 fn restrictions(program: &Program, out: &mut Outcome) {

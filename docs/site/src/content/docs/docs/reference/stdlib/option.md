@@ -41,7 +41,7 @@ At a JavaScript boundary, lookup cannot distinguish a missing key from a stored 
 
 ## Examples
 
-```floe
+```tangi
 // Transform without unwrapping
 const upper = user.nickname
   |> Option.map((n) => String.toUpperCase(n))
@@ -92,7 +92,7 @@ const allNames = [Some("Alice"), Some("Bob"), None]
 
 `Option.guard` combines with [`use`](/docs/guide/use/) for early returns when a value is missing:
 
-```floe
+```tangi
 // Bail with fallback if None, continue with unwrapped value
 use user <- Option.guard(maybeUser, <LoginPage />)
 <ProfilePage user={user} />
@@ -106,7 +106,7 @@ All value operations remain data-first. The audit preserves `flatMap` (not `andT
 
 `unwrapOr` takes an eagerly evaluated default. `unwrapOrElse` calls its zero-argument fallback only for None, at most once. `orElse` remains the lazy operation when the fallback itself returns an Option. These operations test presence, not truthiness: Some(0), Some(false) and Some("") are present.
 
-```floe
+```tangi
 const display = nickname |> Option.unwrapOrElse(() => computeDisplayName())
 ```
 
@@ -114,7 +114,7 @@ const display = nickname |> Option.unwrapOrElse(() => computeDisplayName())
 
 Choose a domain error when absence becomes a failure:
 
-```floe
+```tangi
 enum InputError { Missing(string), }
 
 fn requireName(value: Option<string>): Result<string, InputError> {

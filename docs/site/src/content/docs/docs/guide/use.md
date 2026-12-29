@@ -8,7 +8,7 @@ The `use` keyword flattens nested callbacks into linear code. Combined with guar
 
 `use` takes the rest of the block and passes it as a callback to the function on the right:
 
-```floe
+```tangi
 use file <- File.open(path)
 use contents <- File.readAll(file)
 contents |> String.toUpper
@@ -30,7 +30,7 @@ File.open(path, (file) => {
 
 When the callback takes no arguments, omit the binding:
 
-```floe
+```tangi
 use <- Timer.delay(1000)
 Console.log("done")
 ```
@@ -64,9 +64,9 @@ function AdminPage({ auth, user, data }) {
 
 This works, but it's all imperative control flow with early returns.
 
-### The Floe way
+### The Tangi way
 
-```floe
+```tangi
 struct AdminPageProps {
     auth: Auth,
     maybeUser: Option<User>,
@@ -93,12 +93,12 @@ Same linear flow, but each guard also **narrows the type**:
 
 Continue if true, bail with a fallback value if false:
 
-```floe
+```tangi
 use <- Bool.guard(condition, fallbackValue)
 // only runs if condition is true
 ```
 
-```floe
+```tangi
 struct PremiumContentProps { isPaid: boolean }
 
 export fn PremiumContent(props: PremiumContentProps): JSX.Element {
@@ -112,12 +112,12 @@ export fn PremiumContent(props: PremiumContentProps): JSX.Element {
 
 Unwrap `Some`, bail on `None`:
 
-```floe
+```tangi
 use value <- Option.guard(optionValue, fallbackValue)
 // value is unwrapped here
 ```
 
-```floe
+```tangi
 struct ProfileProps { maybeUser: Option<User> }
 
 export fn Profile(props: ProfileProps): JSX.Element {
@@ -131,12 +131,12 @@ export fn Profile(props: ProfileProps): JSX.Element {
 
 Unwrap `Ok`, bail on `Err` with an error handler:
 
-```floe
+```tangi
 use value <- Result.guard(resultValue, (err) => fallbackValue)
 // value is the Ok value here
 ```
 
-```floe
+```tangi
 struct DataPageProps { result: Result<Data, ApiError> }
 
 export fn DataPage(props: DataPageProps): JSX.Element {
@@ -150,7 +150,7 @@ export fn DataPage(props: DataPageProps): JSX.Element {
 
 Guards compose naturally. Each one narrows the type for everything below it:
 
-```floe
+```tangi
 struct OrderPageProps {
     auth: Auth,
     maybeOrder: Option<Order>,
@@ -197,14 +197,14 @@ Use `?` when you want to bubble errors up. Use guards when you want to handle co
 
 When a callback's single parameter is a record, you can destructure it inline:
 
-```floe
+```tangi
 use { user, session } <- Context.guard(ctx, <LoginPage />)
 // user and session are unwrapped from the Context result
 ```
 
 Renames work the same way as in `const`:
 
-```floe
+```tangi
 use { user: currentUser, session: sess } <- Context.guard(ctx, fallback)
 ```
 
@@ -221,9 +221,9 @@ Note the distinction between the two parenthesised forms:
 
 ## Compatibility with React's `use()` hook
 
-`use` is a **contextual keyword** in Floe. It is only treated as the callback-flattening keyword when it appears at the start of a statement followed by `<-` (with or without a binding). In every other position it parses as a plain identifier, so you can still call React 19's `use()` hook:
+`use` is a **contextual keyword** in Tangi. It is only treated as the callback-flattening keyword when it appears at the start of a statement followed by `<-` (with or without a binding). In every other position it parses as a plain identifier, so you can still call React 19's `use()` hook:
 
-```floe
+```tangi
 import { use } from "react"
 
 export fn AsyncLabel(props: { promise: Promise<string> }): JSX.Element {

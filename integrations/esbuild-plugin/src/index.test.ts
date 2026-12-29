@@ -5,13 +5,13 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, symlinkSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import floe from "./index.ts";
+import tangi from "./index.ts";
 
-describe("@floeorg/esbuild-plugin", () => {
+describe("@tangilang/esbuild-plugin", () => {
   let projectDir: string;
 
   before(() => {
-    projectDir = mkdtempSync(join(tmpdir(), "floe-esbuild-test-"));
+    projectDir = mkdtempSync(join(tmpdir(), "tangi-esbuild-test-"));
     mkdirSync(join(projectDir, "src", "nested"), { recursive: true });
     writeFileSync(join(projectDir, "package.json"), `{"name":"test","type":"module"}`);
     writeFileSync(
@@ -19,7 +19,7 @@ describe("@floeorg/esbuild-plugin", () => {
       `import { hello } from "./nested/helper";\nexport const out = hello("world");\n`,
     );
     writeFileSync(
-      join(projectDir, "src", "nested", "helper.fl"),
+      join(projectDir, "src", "nested", "helper.tg"),
       `export fn hello(name: string): string {\n    \`Hello, \${name}!\`\n}\n`,
     );
   });
@@ -28,14 +28,14 @@ describe("@floeorg/esbuild-plugin", () => {
     rmSync(projectDir, { recursive: true, force: true });
   });
 
-  it("resolves extensionless imports to .fl and bundles the compiled TS", async () => {
+  it("resolves extensionless imports to .tg and bundles the compiled TS", async () => {
     const outfile = join(projectDir, "out.js");
     const result = await build({
       entryPoints: [join(projectDir, "src", "app.ts")],
       bundle: true,
       format: "esm",
       outfile,
-      plugins: [floe()],
+      plugins: [tangi()],
       absWorkingDir: projectDir,
       logLevel: "silent",
     });
@@ -46,15 +46,15 @@ describe("@floeorg/esbuild-plugin", () => {
     assert.match(bundle, /hello\("world"\)/);
   });
 
-  it("respects user-written .ts siblings over .fl", async () => {
+  it("respects user-written .ts siblings over .tg", async () => {
     mkdirSync(join(projectDir, "src", "ts-wins"), { recursive: true });
     writeFileSync(
       join(projectDir, "src", "ts-wins", "shared.ts"),
       `export const kind = "ts";\n`,
     );
     writeFileSync(
-      join(projectDir, "src", "ts-wins", "shared.fl"),
-      `export const _kind: string = "fl"\n`,
+      join(projectDir, "src", "ts-wins", "shared.tg"),
+      `export const _kind: string = "tg"\n`,
     );
     writeFileSync(
       join(projectDir, "src", "entry.ts"),
@@ -67,14 +67,14 @@ describe("@floeorg/esbuild-plugin", () => {
       bundle: true,
       format: "esm",
       outfile,
-      plugins: [floe()],
+      plugins: [tangi()],
       absWorkingDir: projectDir,
       logLevel: "silent",
     });
 
     const bundle = readFileSync(outfile, "utf8");
     assert.match(bundle, /kind = "ts"/);
-    assert.doesNotMatch(bundle, /_kind = "fl"/);
+    assert.doesNotMatch(bundle, /_kind = "tg"/);
   });
 
   it("uses compiler package resolutions, maps and fresh dependency results on rebuild", async () => {
@@ -84,16 +84,16 @@ describe("@floeorg/esbuild-plugin", () => {
     symlinkSync(library, join(projectDir, "node_modules", "@fixture", "library"), "dir");
     writeFileSync(join(library, "package.json"), JSON.stringify({
       name: "@fixture/library", type: "module",
-      exports: { ".": { floe: "./index.fl", import: "./index.js" } },
+      exports: { ".": { tangi: "./index.tg", import: "./index.js" } },
     }));
-    const dependency = join(library, "index.fl");
+    const dependency = join(library, "index.tg");
     writeFileSync(dependency, "export fn value(): number { 41 }\n");
     writeFileSync(join(library, "index.js"), "export const value = () => 999;\n");
-    const source = join(projectDir, "src", "mapped.fl");
+    const source = join(projectDir, "src", "mapped.tg");
     writeFileSync(source, 'import { value } from "@fixture/library"\nexport fn answer(): number { value() + 1 }\n');
     const entry = join(projectDir, "src", "mapped.ts");
-    writeFileSync(entry, 'export { answer } from "./mapped.fl"; export { answer as again } from "./mapped";\n');
-    const compiler = floe();
+    writeFileSync(entry, 'export { answer } from "./mapped.tg"; export { answer as again } from "./mapped";\n');
+    const compiler = tangi();
     const session = await context({
       entryPoints: [entry], bundle: true, format: "esm", write: false,
       sourcemap: "external", outfile: join(projectDir, "mapped.js"),
@@ -108,14 +108,14 @@ describe("@floeorg/esbuild-plugin", () => {
         assert.equal(module.answer(), expected);
         assert.equal(module.again(), expected);
         const map = JSON.parse(result.outputFiles!.find(file => file.path.endsWith(".map"))!.text);
-        assert.ok(map.sources.some((source: string) => source.endsWith("mapped.fl")));
+        assert.ok(map.sources.some((source: string) => source.endsWith("mapped.tg")));
         assert.ok(map.sourcesContent.includes(readFileSync(source, "utf8")));
       }
       await evaluate(42);
       writeFileSync(dependency, "export fn value(): number { 43 }\n");
       await evaluate(44);
       writeFileSync(source, "export fn answer( -> = {\n");
-      await assert.rejects(session.rebuild(), /mapped\.fl/);
+      await assert.rejects(session.rebuild(), /mapped\.tg/);
       writeFileSync(source, "export fn answer(): number { 45 }\n");
       await evaluate(45);
     } finally {

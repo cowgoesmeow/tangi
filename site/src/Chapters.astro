@@ -40,7 +40,7 @@ const snapshots = chapters.map((_, index) => {
     /^```\w+\s+title="([^"]+)"[^\n]*\n([\s\S]*?)^```/gm,
   )) {
     const name = match[1]!;
-    const path = name.endsWith(".fl") || name === "boundary.ts" ? `src/${name}` : name;
+    const path = name.endsWith(".tg") || name === "boundary.ts" ? `src/${name}` : name;
     files.set(path, { name: path, code: match[2]!.replace(/\n$/, "") });
   }
   return [...files.values()];
@@ -50,7 +50,7 @@ const snapshots = chapters.map((_, index) => {
 {!exercises || !chapters.length ? (
   <Fragment set:html={html} />
 ) : (
-  <floe-chapters data-slug={slug}>
+  <tangi-chapters data-slug={slug}>
     <div class="chapter-intro" set:html={intro} />
     <nav id="tutorial-checkpoints" class="chapter-map" aria-label="Tutorial chapters">
       <div class="map-heading">
@@ -99,7 +99,7 @@ const snapshots = chapters.map((_, index) => {
             </summary>
             <p>
               Complete authored files available at this point. TypeScript domain files are
-              alternatives to the Floe implementation, not additional files you must install. Setup
+              alternatives to the Tangi implementation, not additional files you must install. Setup
               and commands remain in the chapter above.
             </p>
             {snapshots[index]!.map((file) => (
@@ -158,11 +158,11 @@ const snapshots = chapters.map((_, index) => {
       Checkpoints are saved only in this browser when local storage is available. You can uncheck
       them to start again.
     </p>
-  </floe-chapters>
+  </tangi-chapters>
 )}
 
 <script>
-  class FloeChapters extends HTMLElement {
+  class TangiChapters extends HTMLElement {
     connectedCallback() {
       if (this.dataset.ready) return;
       this.dataset.ready = "true";
@@ -172,7 +172,7 @@ const snapshots = chapters.map((_, index) => {
       const progress = this.querySelector<HTMLElement>(".progress")!;
       const map = this.querySelector<HTMLElement>(".chapter-map")!;
       map.id = "tutorial-checkpoints";
-      const key = `floe:chapters:v1:${this.dataset.slug}`;
+      const key = `tangi:chapters:v1:${this.dataset.slug}`;
       let focused = false;
       let active = 0;
       const display = () => {
@@ -266,11 +266,11 @@ const snapshots = chapters.map((_, index) => {
       this.controller.abort();
     }
   }
-  if (!customElements.get("floe-chapters")) customElements.define("floe-chapters", FloeChapters);
+  if (!customElements.get("tangi-chapters")) customElements.define("tangi-chapters", TangiChapters);
 </script>
 
 <style>
-  floe-chapters {
+  tangi-chapters {
     display: block;
     min-width: 0;
   }

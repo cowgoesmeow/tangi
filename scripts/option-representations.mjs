@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Standalone design experiment, not a Floe runtime or a proposed wire ABI.
+// Standalone design experiment, not a Tangi runtime or a proposed wire ABI.
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import vm from 'node:vm';
@@ -15,7 +15,7 @@ const own = (value, key) => value !== null && typeof value === 'object'
 function representation(kind) {
   let allocations = 0;
   const box = value => { allocations++; return value; };
-  const sentinel = kind === 'symbol-global' ? Symbol.for('floe.option.experiment.none.v1')
+  const sentinel = kind === 'symbol-global' ? Symbol.for('tangi.option.experiment.none.v1')
     : Symbol('none');
   const isBox = value => own(value, '$option') && value.$option === 'some';
   const none = kind.startsWith('symbol') ? sentinel
@@ -87,7 +87,7 @@ const globalSymbol = representation('symbol-global');
 check(globalSymbol.isNone(globalSymbol.some(globalSymbol.none)), 'global sentinel is a valid generic payload');
 const localSymbol = representation('symbol-local');
 check(!representation('symbol-local').isNone(localSymbol.none), 'duplicate package changes local symbol identity');
-const foreignSymbol = vm.runInNewContext('Symbol.for("floe.option.experiment.none.v1")');
+const foreignSymbol = vm.runInNewContext('Symbol.for("tangi.option.experiment.none.v1")');
 check(globalSymbol.isNone(foreignSymbol), 'Symbol.for shares identity across VM contexts in one agent');
 check(!representation('symbol-local').isNone(structuredClone(undefined)), 'local symbol None is not undefined');
 assert.throws(() => structuredClone(globalSymbol.none), { name: 'DataCloneError' });

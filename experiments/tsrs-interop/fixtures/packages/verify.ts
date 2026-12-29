@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 
-const cli = process.env.FLOE
-  ? resolve(process.env.FLOE)
-  : resolve(import.meta.dir, "../../../../target/ci/floe");
+const cli = process.env.TANGI
+  ? resolve(process.env.TANGI)
+  : resolve(import.meta.dir, "../../../../target/ci/tangi");
 const dependencies = resolve(import.meta.dir, "../../node_modules");
-const workspace = mkdtempSync(join(tmpdir(), "floe-package-corpus-"));
+const workspace = mkdtempSync(join(tmpdir(), "tangi-package-corpus-"));
 function run(exe: string, args: string[], status = 0) {
   const result = spawnSync(exe, args, { cwd: workspace, encoding: "utf8", timeout: 30000 });
   const output = (result.stdout + result.stderr).replace(/\x1b\[[0-9;]*m/g, "");
@@ -79,20 +79,20 @@ try {
   symlinkSync(dependencies, join(workspace, "node_modules"), "dir");
   writeFileSync(join(workspace, "package.json"), '{"type":"module"}');
   writeFileSync(join(workspace, "sdk.ts"), sdk);
-  writeFileSync(join(workspace, "main.fl"), source);
+  writeFileSync(join(workspace, "main.tg"), source);
   writeFileSync(join(workspace, "tsconfig.json"), JSON.stringify({ compilerOptions: {
     strict: true, exactOptionalPropertyTypes: true, noUncheckedIndexedAccess: true,
     noEmit: true, target: "ES2022", module: "ESNext", moduleResolution: "bundler",
     types: [], skipLibCheck: true,
-  }, files: ["consumer.ts", ".floe/main.ts", "sdk.ts"] }));
-  run(cli, ["check", "main.fl"]);
-  run(cli, ["build", "main.fl"]);
-  const declaration = readFileSync(join(workspace, ".floe/main.d.fl.ts"), "utf8");
-  run(cli, ["build", "main.fl"]);
-  assert.equal(readFileSync(join(workspace, ".floe/main.d.fl.ts"), "utf8"), declaration,
+  }, files: ["consumer.ts", ".tangi/main.ts", "sdk.ts"] }));
+  run(cli, ["check", "main.tg"]);
+  run(cli, ["build", "main.tg"]);
+  const declaration = readFileSync(join(workspace, ".tangi/main.d.tg.ts"), "utf8");
+  run(cli, ["build", "main.tg"]);
+  assert.equal(readFileSync(join(workspace, ".tangi/main.d.tg.ts"), "utf8"), declaration,
     "repeated builds must preserve declaration bytes");
-  copyFileSync(join(workspace, "sdk.ts"), join(workspace, ".floe/sdk.ts"));
-  writeFileSync(join(workspace, "consumer.ts"), `import * as api from "./.floe/main.d.fl";
+  copyFileSync(join(workspace, "sdk.ts"), join(workspace, ".tangi/sdk.ts"));
+  writeFileSync(join(workspace, "consumer.ts"), `import * as api from "./.tangi/main.d.tg";
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;
 type Days = Assert<Equal<typeof api.days, () => number>>;
@@ -112,7 +112,7 @@ const wrong: string = api.state(1);
     run(process.execPath, [join(dependencies, compiler, "bin/tsc"), "-p", "."]);
   }
   // The generated module lives in a runtime-selected temporary directory.
-  const api = await import(join(workspace, ".floe/main.ts"));
+  const api = await import(join(workspace, ".tangi/main.ts"));
   assert.equal(api.days(), 5);
   assert.equal(api.label("Ada"), "Ada");
   assert.equal(api.state(41), 42);
@@ -126,9 +126,9 @@ const wrong: string = api.state(1);
     ["anyValue", "any or unknown"], ["symbolValue", "symbol"], ["bigintValue", "bigint"],
     ["uniqueSymbol", "unique symbol"], ["recursiveValue", "recursive or oversized"],
   ] as const) {
-    writeFileSync(join(workspace, "invalid.fl"), `import { ${name} } from "./sdk"\nexport fn invalid(): number { ${name}() }\n`);
-    const output = run(cli, ["check", "invalid.fl"], 1);
-    assert(output.includes("[E059]") && output.includes(detail) && output.includes("invalid.fl:2:"), output);
+    writeFileSync(join(workspace, "invalid.tg"), `import { ${name} } from "./sdk"\nexport fn invalid(): number { ${name}() }\n`);
+    const output = run(cli, ["check", "invalid.tg"], 1);
+    assert(output.includes("[E059]") && output.includes(detail) && output.includes("invalid.tg:2:"), output);
     assert(output.includes("wrapper"), output);
     if (name === "unsupported") assert(output.includes("field `payload`: field `count`"), output);
   }
@@ -139,14 +139,14 @@ const wrong: string = api.state(1);
     ["effectValue(value)", "effectValue(42)"],
     ["cachedReading(input)", 'cachedReading("bad")'],
   ] as const) {
-    writeFileSync(join(workspace, "invalid.fl"), source.replace(call, invalid));
-    const output = run(cli, ["check", "invalid.fl"], 1);
+    writeFileSync(join(workspace, "invalid.tg"), source.replace(call, invalid));
+    const output = run(cli, ["check", "invalid.tg"], 1);
     assert(output.includes("TS2345") || output.includes("E001"), output);
-    assert(output.includes("invalid.fl:"), output);
+    assert(output.includes("invalid.tg:"), output);
   }
-  writeFileSync(join(workspace, "invalid.fl"), source.replace("text.length", "text.missing"));
-  const callback = run(cli, ["check", "invalid.fl"], 1);
-  assert(callback.includes("missing") && callback.includes("invalid.fl:"), callback);
+  writeFileSync(join(workspace, "invalid.tg"), source.replace("text.length", "text.missing"));
+  const callback = run(cli, ["check", "invalid.tg"], 1);
+  assert(callback.includes("missing") && callback.includes("invalid.tg:"), callback);
   console.log("PASS: date-fns, Valibot, Zod transforms, TanStack Query, Zustand and Effect; runtime, stable declarations, three strict TS consumers and unsupported diagnostics");
 } finally {
   rmSync(workspace, { recursive: true, force: true });

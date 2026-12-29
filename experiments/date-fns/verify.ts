@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const dependencies = join(import.meta.dir, "node_modules");
-const binary = resolve(Bun.which(process.env.FLOE ?? "floe") ?? process.env.FLOE ?? "floe");
-const root = mkdtempSync(join(tmpdir(), "floe-date-fns-"));
+const binary = resolve(Bun.which(process.env.TANGI ?? "tangi") ?? process.env.TANGI ?? "tangi");
+const root = mkdtempSync(join(tmpdir(), "tangi-date-fns-"));
 const run = (command: string, ...args: string[]) => execFileSync(command, args, { cwd: root, stdio: "inherit" });
 console.log("date-fns/constants migration fixture:", root);
 symlinkSync(dependencies, join(root, "node_modules"));
@@ -18,7 +18,7 @@ copyFileSync(join(import.meta.dir, "upstream/constants.ts"), join(root, "constan
 run(binary, "migrate", "constants.ts", "--dry-run");
 run(binary, "migrate", "constants.ts");
 if (readFileSync(join(root, "constants.ts"), "utf8") !== original) throw Error("Original source changed");
-run(binary, "build", "constants.fl", "--emit", "js", "--out-dir", "lib");
+run(binary, "build", "constants.tg", "--emit", "js", "--out-dir", "lib");
 // Compare the real published declaration surface, not a handwritten approximation.
 for (const [from, to] of [
   ["node_modules/date-fns/constants.d.ts", "lib/constants.d.ts"],
@@ -56,4 +56,4 @@ try {
 console.log("PASS: original date-fns/constants API, every runtime export, and initializer call order");
 `);
 run("node", "runtime.mjs");
-if (process.env.FLOE_MIGRATION_KEEP !== "1") rmSync(root, { recursive: true, force: true });
+if (process.env.TANGI_MIGRATION_KEEP !== "1") rmSync(root, { recursive: true, force: true });

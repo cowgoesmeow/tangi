@@ -32,7 +32,7 @@ glb close <num>
 ## Step 3: Clean up worktree
 
 ```bash
-cd ~/Code/Projects/floe
+cd ~/Code/Projects/tangi
 mise run worktree:cleanup <num>
 ```
 

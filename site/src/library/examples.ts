@@ -29,7 +29,7 @@ export const examples: LibraryExample[] = [
     module: "Console",
     title: "Print a diagnostic",
     source: `export fn sample(): string {
-    Console.log("Hello from Floe")
+    Console.log("Hello from Tangi")
     "logged"
 }`,
     expected: "logged",
@@ -163,7 +163,7 @@ export const examples: LibraryExample[] = [
     module: "URL",
     title: "Read a URL's hostname",
     source: `export fn sample(): string {
-    match URL.parse("https://example.com/library?q=floe") {
+    match URL.parse("https://example.com/library?q=tangi") {
         Ok(url) -> URL.hostname(url),
         Err(_) -> "invalid URL",
     }

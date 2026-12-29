@@ -53,7 +53,7 @@ After the checker runs, `annotate_types()` walks the AST and fills in `expr.ty` 
 |---|---|
 | `type_layout.rs` | Runtime type representation - field names, variant discriminants, field accessors, type-to-stdlib-module mapping |
 | `stdlib.rs` | Standard library function registry - type signatures and codegen templates |
-| `resolve.rs` | Import resolution for .fl files |
+| `resolve.rs` | Import resolution for .tg files |
 | `interop/` | npm/.d.ts import resolution via TSRS |
 | `interop/ambient.rs` | Ambient type loading from tsconfig (lib files, @types packages, `declare global` blocks) |
 | `desugar.rs` | AST transforms between checker and codegen |

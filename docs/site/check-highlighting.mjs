@@ -1,12 +1,12 @@
 // With the built site running, use the same Playwright project as the browser tests.
-// FLOE_PLAYWRIGHT_PROJECT=/path/to/project node check-highlighting.mjs http://localhost:4321
+// TANGI_PLAYWRIGHT_PROJECT=/path/to/project node check-highlighting.mjs http://localhost:4321
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { palette } from '../highlight.mjs';
 
-const project = process.env.FLOE_PLAYWRIGHT_PROJECT;
-if (!project) throw new Error('Set FLOE_PLAYWRIGHT_PROJECT to the installed Playwright project');
+const project = process.env.TANGI_PLAYWRIGHT_PROJECT;
+if (!project) throw new Error('Set TANGI_PLAYWRIGHT_PROJECT to the installed Playwright project');
 const { chromium } = createRequire(resolve(project, 'package.json'))('@playwright/test');
 const baseURL = new URL(process.argv[2]).origin;
 const browser = await chromium.launch();
@@ -23,15 +23,15 @@ try {
   await page.goto('/docs/guide/pipes/');
   for (const theme of ['light', 'dark']) {
     await page.getByRole('combobox', { name: 'Select theme' }).selectOption(theme);
-    await check('pre[data-language="floe"] span', theme, { let: 'keyword', '|>': 'pipe', _: 'placeholder', number: 'type' });
+    await check('pre[data-language="tangi"] span', theme, { let: 'keyword', '|>': 'pipe', _: 'placeholder', number: 'type' });
     await check('p code span', theme, { '|>': 'pipe', _: 'placeholder' });
   }
   await page.goto('/docs/reference/syntax/');
-  await check('pre[data-language="floe,ignore"] span', 'dark', { let: 'keyword' });
+  await check('pre[data-language="tangi,ignore"] span', 'dark', { let: 'keyword' });
   await page.goto('/');
   for (const theme of ['dark', 'light']) {
     if (await page.locator('html').getAttribute('data-theme') !== theme) await page.locator('#theme-toggle').click();
-    await check('pre[data-language="floe"] span', theme, { export: 'keyword', '|>': 'pipe', Ok: 'constructor' });
+    await check('pre[data-language="tangi"] span', theme, { export: 'keyword', '|>': 'pipe', Ok: 'constructor' });
   }
   await page.goto('/playground/');
   const editor = page.locator('#editor-input .cm-content');

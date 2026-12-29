@@ -6,12 +6,12 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { buildSync } from 'esbuild';
 
-const root = mkdtempSync(join(tmpdir(), 'floe-startup-'));
+const root = mkdtempSync(join(tmpdir(), 'tangi-startup-'));
 try {
   const write = (file, body) => writeFileSync(join(root, file), body);
   write('package.json', '{"type":"module"}');
   write('host.js', 'export function run(source, make) { const xs = source(), f = make(), out = []; for (const x of xs) { const y = f(x); if (y !== undefined) out.push(y); } return out; }');
-  write('batch.fl', 'type Mapper = (number) -> Option<number>\nexport fn run(source: () -> Array<number>, make: () -> Mapper) { Array.filterMap(source(), make()) }\n');
+  write('batch.tg', 'type Mapper = (number) -> Option<number>\nexport fn run(source: () -> Array<number>, make: () -> Mapper) { Array.filterMap(source(), make()) }\n');
   write('measure.mjs', `const events = [];
 const source = () => { events.push('source'); return [1, 2, 3]; };
 const make = () => { events.push('make'); return n => { events.push(n); return n % 2 ? n * 2 : undefined; }; };
@@ -25,7 +25,7 @@ console.log(JSON.stringify({ importMs: loaded - start, firstCallMs: end - loaded
   assert(bins.length, 'Pass at least one compiler');
   const variants = ['host', ...bins.map(bin => execFileSync(resolve(bin), ['--version'], {encoding: 'utf8'}).trim())];
   const results = variants.map((name, i) => {
-    if (i) execFileSync(resolve(bins[i - 1]), ['build', 'batch.fl', '--emit', 'js', '--out-dir', 'out'], {cwd: root});
+    if (i) execFileSync(resolve(bins[i - 1]), ['build', 'batch.tg', '--emit', 'js', '--out-dir', 'out'], {cwd: root});
     const [bundle] = buildSync({ absWorkingDir: root, entryPoints: [i ? 'out/batch.js' : 'host.js'], bundle: true, minify: true, format: 'esm', write: false }).outputFiles;
     write(i + '.mjs', bundle.contents);
     return { name, bytes: bundle.contents.length, samples: [] };

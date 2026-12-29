@@ -30,7 +30,7 @@ async function withServer(runtime: string, database: string, run: (base: string)
 
 for (const runtime of ["node", "bun"]) {
   test(`${runtime}: mixed HTTP service validates, stores and reopens tasks`, async (t) => {
-    const dir = await mkdtemp(join(tmpdir(), "floe-tasks-"));
+    const dir = await mkdtemp(join(tmpdir(), "tangi-tasks-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
     const database = join(dir, "tasks.sqlite");
     const title = "O'Brien".padEnd(100, "x");

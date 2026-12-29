@@ -36,7 +36,7 @@ jobs:
         with:
           tool: nextest@0.9.152
 
-      # `crates/floe-core/tests/parse_runtime.rs` runs the emitted
+      # `crates/tangi-core/tests/parse_runtime.rs` runs the emitted
       # TypeScript to prove the `parse<T>` validation accepts a valid
       # value. Node strips the types, so the Rust job needs a pinned Node
       # rather than whatever the runner image ships.
@@ -61,20 +61,20 @@ jobs:
       - name: Build
         run: cargo build --locked --profile ci
 
-      - name: Check Floe code samples in docs
-        # User-facing docs + llms.txt (LLMs generate Floe code from these — they
+      - name: Check Tangi code samples in docs
+        # User-facing docs + llms.txt (LLMs generate Tangi code from these — they
         # MUST parse).
-        run: cargo run --locked --profile ci -p floe-doc-check -- docs/site/ docs/llms.txt README.md
+        run: cargo run --locked --profile ci -p tangi-doc-check -- docs/site/ docs/llms.txt README.md
 
       - name: Upload binary
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: floe-binary
-          path: target/ci/floe
+          name: tangi-binary
+          path: target/ci/tangi
           retention-days: 1
 
   integration:
-    name: Integration tests (floe check & build)
+    name: Integration tests (tangi check & build)
     needs: rust
     runs-on: ubuntu-latest
     steps:
@@ -83,10 +83,10 @@ jobs:
       - name: Download binary
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: floe-binary
+          name: tangi-binary
 
       - name: Make binary executable
-        run: chmod +x floe
+        run: chmod +x tangi
 
       - name: Setup Node.js
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
@@ -105,47 +105,47 @@ jobs:
       - name: Install example dependencies
         run: bun install --frozen-lockfile --linker hoisted
 
-      - name: Expose pinned tsrs to Floe
+      - name: Expose pinned tsrs to Tangi
         run: echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
 
-      - name: Floe format check
+      - name: Tangi format check
         run: |
-          ./floe fmt --check examples/todo-app/src/
-          ./floe fmt --check examples/store/src/
-          ./floe fmt --check examples/hono-api/src/
+          ./tangi fmt --check examples/todo-app/src/
+          ./tangi fmt --check examples/store/src/
+          ./tangi fmt --check examples/hono-api/src/
 
-      - name: Floe check examples
+      - name: Tangi check examples
         run: |
-          ./floe check examples/todo-app/src/
-          ./floe check examples/store/src/
-          ./floe check examples/hono-api/src/
+          ./tangi check examples/todo-app/src/
+          ./tangi check examples/store/src/
+          ./tangi check examples/hono-api/src/
 
-      - name: Floe build examples
+      - name: Tangi build examples
         # Run from inside each example, not from the repository root.
-        # `floe build` names the output after the source path relative to
+        # `tangi build` names the output after the source path relative to
         # the working directory, so a run from the root writes to
-        # `.floe/examples/store/src/`, and a run from the example writes to
-        # `examples/store/.floe/src/`. Only the second path is the one each
+        # `.tangi/examples/store/src/`, and a run from the example writes to
+        # `examples/store/.tangi/src/`. Only the second path is the one each
         # example's `rootDirs` reads, and the type-check step below needs it.
         run: |
-          floe="$PWD/floe"
-          (cd examples/todo-app && "$floe" build src/)
-          (cd examples/store && "$floe" build src/)
-          (cd examples/hono-api && "$floe" build src/)
+          tangi="$PWD/tangi"
+          (cd examples/todo-app && "$tangi" build src/)
+          (cd examples/store && "$tangi" build src/)
+          (cd examples/hono-api && "$tangi" build src/)
 
       - name: TypeScript type-check examples
         # This reads the output the step above just wrote. The examples
         # commit no emitted TypeScript any more (issue #1557), so Bun
-        # checks the hand-written React against fresh Floe declarations.
+        # checks the hand-written React against fresh Tangi declarations.
         # The emitted bodies carry `// @ts-nocheck`; the typecheck-emitted
         # job below is what checks those.
         run: |
           bun check --no-script --noEmit -p examples/store/tsconfig.json
           bun check --no-script --noEmit -p examples/todo-app/tsconfig.json
 
-      - name: Bundle Floe pages with Vite
+      - name: Bundle Tangi pages with Vite
         env:
-          FLOE: ${{ github.workspace }}/floe
+          TANGI: ${{ github.workspace }}/tangi
         run: |
           bun run --cwd examples/todo-app build
           bun run --cwd examples/store build
@@ -154,7 +154,7 @@ jobs:
     name: Type-check emitted TypeScript (ratchet)
     needs: rust
     runs-on: ubuntu-latest
-    # `floe build` writes `// @ts-nocheck` on every emitted file, so tsc has
+    # `tangi build` writes `// @ts-nocheck` on every emitted file, so tsc has
     # never checked any of it. The first run of this job found 89 diagnostics
     # across the store and todo-app examples, in 15 groups: dropped generic
     # type arguments on `useState<T>`, a literal `undefined /* type error */`
@@ -177,10 +177,10 @@ jobs:
       - name: Download binary
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: floe-binary
+          name: tangi-binary
 
       - name: Make binary executable
-        run: chmod +x floe
+        run: chmod +x tangi
 
       - name: Setup Node.js
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
@@ -199,13 +199,13 @@ jobs:
       - name: Install example dependencies
         run: bun install --frozen-lockfile --linker hoisted
 
-      - name: Expose pinned tsrs to Floe
+      - name: Expose pinned tsrs to Tangi
         run: echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
 
       - name: Emit without @ts-nocheck and run tsc against the ratchet
         # The script writes the per-code table to $GITHUB_STEP_SUMMARY, so
         # the counts show on the run page without opening the log.
-        run: ./scripts/typecheck-emitted.sh ./floe
+        run: ./scripts/typecheck-emitted.sh ./tangi
 
   lsp:
     name: LSP integration tests
@@ -217,10 +217,10 @@ jobs:
       - name: Download binary
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: floe-binary
+          name: tangi-binary
 
       - name: Make binary executable
-        run: chmod +x floe
+        run: chmod +x tangi
 
       - uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
         with:
@@ -230,7 +230,7 @@ jobs:
         run: python3 -m pip install pytest==8.4.2
 
       - name: LSP integration tests
-        run: python3 -m pytest tests/lsp/ --floe-bin=./floe -v --tb=short
+        run: python3 -m pytest tests/lsp/ --tangi-bin=./tangi -v --tb=short
 
   tree-sitter:
     name: Tree-sitter grammar (generate + test)
@@ -244,20 +244,20 @@ jobs:
           tool: tree-sitter-cli@0.26.8
 
       - name: Regenerate parser
-        working-directory: editors/tree-sitter-floe
+        working-directory: editors/tree-sitter-tangi
         run: tree-sitter generate
 
       - name: Fail if grammar.js drifted from committed artifacts
-        working-directory: editors/tree-sitter-floe
+        working-directory: editors/tree-sitter-tangi
         run: |
           if ! git diff --exit-code src/; then
             echo "::error::grammar.js has drifted from committed src/ artifacts."
-            echo "::error::Run 'cd editors/tree-sitter-floe && bun run regen' and commit src/."
+            echo "::error::Run 'cd editors/tree-sitter-tangi && bun run regen' and commit src/."
             exit 1
           fi
 
       - name: Run corpus tests
-        working-directory: editors/tree-sitter-floe
+        working-directory: editors/tree-sitter-tangi
         run: tree-sitter test
 
   install-script:
@@ -287,8 +287,8 @@ jobs:
         # and the binary runs. GITHUB_TOKEN lifts the API rate limit so
         # the shared-NAT macOS runner doesn't 403 on `releases/latest`.
         env:
-          INSTALL_DIR: ${{ runner.temp }}/floe-install
+          INSTALL_DIR: ${{ runner.temp }}/tangi-install
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           sh install.sh
-          "$INSTALL_DIR/floe" --version
+          "$INSTALL_DIR/tangi" --version

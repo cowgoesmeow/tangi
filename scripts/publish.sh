@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Publish only a released fork version, never a developer's working tree.
+# Publish only a released Tangi version, never a developer's working tree.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(bun -p 'require("./integrations/core/package.json").version')
 tag="v$version"
-source_repo=cowgoesmeow/privfloe
-public_repo=cowgoesmeow/floe-releases
+source_repo=cowgoesmeow/tangi
+public_repo=cowgoesmeow/tangi-releases
 for command in mise xvfb-run curl tar zip unzip zipinfo sha256sum; do
   command -v "$command" >/dev/null || { echo "Missing release prerequisite: $command" >&2; exit 1; }
 done
@@ -36,23 +36,23 @@ gh api "repos/$source_repo/tarball/refs/tags/$tag" | (
   bun run verify:release-assets
   smoke="$work/native"
   mkdir "$smoke"
-  tar -xzf dist/release/floe-linux-x64.tar.gz -C "$smoke"
-  unset FLOE_SMOKE_TASKS_ONLY
-  VSIX="$PWD/dist/release/floe-vscode-$version.vsix" FLOE="$smoke/floe" bun run verify:vsix
+  tar -xzf dist/release/tangi-linux-x64.tar.gz -C "$smoke"
+  unset TANGI_SMOKE_TASKS_ONLY
+  VSIX="$PWD/dist/release/tangi-vscode-$version.vsix" TANGI="$smoke/tangi" bun run verify:vsix
 )
 
 cd "$work/source/dist/release"
 bun run "$work/source/scripts/verify-release-assets.ts" .
 sha256sum -c SHA256SUMS
-gh release create "$tag" -R "$public_repo" --target main --title "Floe $version" \
-  --notes "Independent fork of https://github.com/floeorg/floe. Linux x64 and ARM64 (glibc), Windows x64, and the platform-independent Floe VS Code extension. Verify all downloads against SHA256SUMS." \
-  floe-linux-x64.tar.gz floe-linux-arm64.tar.gz floe-windows-x64.zip "floe-vscode-$version.vsix" SHA256SUMS
+gh release create "$tag" -R "$public_repo" --target main --title "Tangi $version" \
+  --notes "https://tangi.cowgoesmoo.org/ — Linux x64 and ARM64 (glibc), Windows x64, and the platform-independent Tangi VS Code extension. Verify all downloads against SHA256SUMS." \
+  tangi-linux-x64.tar.gz tangi-linux-arm64.tar.gz tangi-windows-x64.zip "tangi-vscode-$version.vsix" SHA256SUMS
 mkdir "$work/download"
 gh release download "$tag" -R "$public_repo" -D "$work/download"
 cmp SHA256SUMS "$work/download/SHA256SUMS"
 bun run "$work/source/scripts/verify-release-assets.ts" "$work/download"
 mkdir "$work/public-native"
-tar -xzf "$work/download/floe-linux-x64.tar.gz" -C "$work/public-native"
+tar -xzf "$work/download/tangi-linux-x64.tar.gz" -C "$work/public-native"
 (
   cd "$work/download"
   export MISE_DATA_DIR="$work/mise/data" MISE_CACHE_DIR="$work/mise/cache"
@@ -61,9 +61,9 @@ tar -xzf "$work/download/floe-linux-x64.tar.gz" -C "$work/public-native"
   export MISE_USE_VERSIONS_HOST=false
   tool="github:$public_repo@$version"
   mise install "$tool"
-  installed=$(mise which --tool "$tool" floe)
-  cmp "$work/public-native/floe" "$installed"
-  [[ $("$installed" --version) == "floe $version" ]]
-  VSIX="$work/download/floe-vscode-$version.vsix" FLOE="$installed" \
+  installed=$(mise which --tool "$tool" tangi)
+  cmp "$work/public-native/tangi" "$installed"
+  [[ $("$installed" --version) == "tangi $version" ]]
+  VSIX="$work/download/tangi-vscode-$version.vsix" TANGI="$installed" \
     bun run "$work/source/scripts/verify-vsix.ts"
 )

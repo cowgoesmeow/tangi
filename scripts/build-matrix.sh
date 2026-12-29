@@ -12,27 +12,27 @@ trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/out" "$work/src" "$work/native"
 (cd dist/linux-x64 && sha256sum -c SHA256SUMS)
 tar -xzf "dist/linux-x64/cli-$version.tgz" -C "$work/native" --strip-components=1 \
-  package/floe package/LICENSE package/THIRD-PARTY-NOTICES
-[[ $("$work/native/floe" --version) == "floe $version" ]]
+  package/tangi package/LICENSE package/THIRD-PARTY-NOTICES
+[[ $("$work/native/tangi" --version) == "tangi $version" ]]
 
 archive() {
   local platform=$1 dir=$2
   if [[ $platform == windows-x64 ]]; then
-    (cd "$dir" && touch -t 198001010000 floe.exe LICENSE THIRD-PARTY-NOTICES &&
-      zip -Xq "$work/out/floe-$platform.zip" floe.exe LICENSE THIRD-PARTY-NOTICES)
-    unzip -tq "$work/out/floe-$platform.zip"
+    (cd "$dir" && touch -t 198001010000 tangi.exe LICENSE THIRD-PARTY-NOTICES &&
+      zip -Xq "$work/out/tangi-$platform.zip" tangi.exe LICENSE THIRD-PARTY-NOTICES)
+    unzip -tq "$work/out/tangi-$platform.zip"
   else
     tar -C "$dir" --mtime=@0 --owner=0 --group=0 --numeric-owner -czf \
-      "$work/out/floe-$platform.tar.gz" floe LICENSE THIRD-PARTY-NOTICES
-    tar -tzf "$work/out/floe-$platform.tar.gz" >/dev/null
+      "$work/out/tangi-$platform.tar.gz" tangi LICENSE THIRD-PARTY-NOTICES
+    tar -tzf "$work/out/tangi-$platform.tar.gz" >/dev/null
   fi
 }
 archive linux-x64 "$work/native"
 
 # Only the toolchain bootstrap has network access. Don't mount host credentials,
 # the JJ workspace, or the user's Cargo home into the builder.
-kiri build -t floe-cross:gnu scripts/kiri
-image=$(kiri image inspect floe-cross:gnu --format '{{.Id}}')
+kiri build -t tangi-cross:gnu scripts/kiri
+image=$(kiri image inspect tangi-cross:gnu --format '{{.Id}}')
 container=(kiri run --rm --user "$(id -u):$(id -g)" -v "$cache:/cache"
   -e HOME=/cache -e RUSTUP_HOME=/cache/rustup -e CARGO_HOME=/cache/cargo
   -e RUSTUP_TOOLCHAIN="$toolchain" -e CARGO_TARGET_DIR=/cache/build)
@@ -42,7 +42,7 @@ targets=(x86_64-pc-windows-gnu aarch64-unknown-linux-gnu)
   --target "$(IFS=,; echo "${targets[*]}")"
 cp -a Cargo.toml Cargo.lock crates "$work/src/"
 cp -a --parents integrations/*/src/index.ts editors/neovim/{lua,plugin,ftdetect,queries} \
-  editors/tree-sitter-floe/src "$work/src/"
+  editors/tree-sitter-tangi/src "$work/src/"
 mkdir "$work/src/.cargo"
 if ! (cd "$work/src" && cargo vendor --locked vendor >.cargo/config.toml 2>"$work/vendor.log"); then
   cat "$work/vendor.log" >&2
@@ -61,7 +61,7 @@ for i in "${!targets[@]}"; do
     "$target" >"$dir/THIRD-PARTY-NOTICES"
   archive "$platform" "$dir"
 done
-bun run scripts/pack-vsix.ts "$work/out/$(bun -p '`floe-vscode-${require("./integrations/core/package.json").version}.vsix`')"
-(cd "$work/out" && sha256sum floe-* > SHA256SUMS && sha256sum -c SHA256SUMS)
+bun run scripts/pack-vsix.ts "$work/out/$(bun -p '`tangi-vscode-${require("./integrations/core/package.json").version}.vsix`')"
+(cd "$work/out" && sha256sum tangi-* > SHA256SUMS && sha256sum -c SHA256SUMS)
 bun run scripts/verify-release-assets.ts "$work/out"
 bun run scripts/stage-release.ts "$work/out" dist/release

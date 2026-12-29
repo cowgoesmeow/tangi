@@ -6,7 +6,7 @@ import { Code } from "@astrojs/starlight/components";
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Floe - A functional language for the TypeScript ecosystem</title>
+    <title>Tangi - A functional language for the TypeScript ecosystem</title>
     <meta
       name="description"
       content="A functional language that compiles to TypeScript. Use any npm package. Drop into any existing project. Eject to clean TypeScript anytime."
@@ -43,7 +43,7 @@ import { Code } from "@astrojs/starlight/components";
         --text-faint: #4d6178;
         --accent: #4d96e8;
         --accent-hover: #6aabf0;
-        --dot-fl: rgba(77, 150, 232, 0.5);
+        --dot-tg: rgba(77, 150, 232, 0.5);
         --dot-ts: rgba(49, 120, 198, 0.5);
         --code-bg: #0b1221;
         --pill-bg: #0b1221;
@@ -62,7 +62,7 @@ import { Code } from "@astrojs/starlight/components";
         --text-faint: #8a9bb0;
         --accent: #3075cc;
         --accent-hover: #2565b5;
-        --dot-fl: rgba(48, 117, 204, 0.45);
+        --dot-tg: rgba(48, 117, 204, 0.45);
         --dot-ts: rgba(49, 120, 198, 0.45);
         --code-bg: #f6f8fa;
         --pill-bg: #ffffff;
@@ -301,7 +301,7 @@ import { Code } from "@astrojs/starlight/components";
         border-radius: 50%;
       }
 
-      .dot-fl { background: var(--dot-fl); }
+      .dot-tg { background: var(--dot-tg); }
       .dot-ts { background: var(--dot-ts); }
 
       .cb :global(pre) {
@@ -443,14 +443,14 @@ import { Code } from "@astrojs/starlight/components";
 
     <nav class="wrap">
       <a href="/" class="logo">
-        <img src="/logo.svg" alt="Floe" />
-        Floe
+        <img src="/logo.svg" alt="Tangi" />
+        Tangi
       </a>
       <div class="nav-right">
         <a href="/docs/guide/tour/">Tour</a>
         <a href="/docs/guide/introduction/">Docs</a>
         <a href="/playground/">Playground</a>
-        <a href="https://github.com/floeorg/floe">GitHub</a>
+        <a href="https://github.com/cowgoesmeow/tangi">GitHub</a>
         <button class="theme-btn" id="theme-toggle" aria-label="Toggle theme">
           <svg class="icon-sun" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="5" /><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" />
@@ -469,7 +469,7 @@ import { Code } from "@astrojs/starlight/components";
       </a>
       <h1>A functional language for the TypeScript ecosystem</h1>
       <p>
-        Import any TypeScript library into Floe. Import Floe from TypeScript.
+        Import any TypeScript library into Tangi. Import Tangi from TypeScript.
         Types, functions, and React components work both ways.
       </p>
       <div class="btns">
@@ -482,16 +482,16 @@ import { Code } from "@astrojs/starlight/components";
     <section class="section wrap">
       <h2>Familiar syntax, stronger guarantees</h2>
       <p class="desc">
-        If you know TypeScript, you can read Floe. Union types, pattern matching,
+        If you know TypeScript, you can read Tangi. Union types, pattern matching,
         and pipes replace the boilerplate you already write — with exhaustive checking built in.
       </p>
       <div class="compare">
         <div class="cb">
           <div class="cb-head">
-            <span class="dot dot-fl"></span>
-            app.fl
+            <span class="dot dot-tg"></span>
+            app.tg
           </div>
-          {/* @floe-check */}
+          {/* @tangi-check */}
           <Code
             code={`import trusted { useState } from "react"
 
@@ -523,7 +523,7 @@ export fn Dashboard(): JSX.Element {
     },
   }
 }`}
-            lang="floe"
+            lang="tangi"
           />
         </div>
         <div class="cb">
@@ -586,10 +586,10 @@ export function Dashboard(): JSX.Element {
       </p>
       <div class="cb">
         <div class="cb-head">
-          <span class="dot dot-fl"></span>
-          pipeline.fl
+          <span class="dot dot-tg"></span>
+          pipeline.tg
         </div>
-        {/* @floe-check */}
+        {/* @tangi-check */}
         <Code
           code={`// Dot shorthand — .field becomes an accessor function
 const activeNames = users
@@ -606,7 +606,7 @@ users
   |> filter(.active)
   |> tap(Console.log)
   |> map(.name)`}
-          lang="floe"
+          lang="tangi"
         />
       </div>
     </section>
@@ -621,10 +621,10 @@ users
         </p>
         <div class="cb">
           <div class="cb-head">
-            <span class="dot dot-fl"></span>
-            route.fl
+            <span class="dot dot-tg"></span>
+            route.tg
           </div>
-          {/* @floe-check */}
+          {/* @tangi-check */}
           <Code
             code={`enum Route { Home, Profile(string), Settings, NotFound, }
 
@@ -636,7 +636,7 @@ fn render(route: Route): JSX.Element {
     NotFound -> <NotFoundPage />,
   }
 }`}
-            lang="floe"
+            lang="tangi"
           />
         </div>
       </section>
@@ -646,15 +646,15 @@ fn render(route: Route): JSX.Element {
     <section class="section wrap">
       <h2>Result and Option types</h2>
       <p class="desc">
-        Floe has no null, undefined, or exceptions.
+        Tangi has no null, undefined, or exceptions.
         Functions return <code>Result</code> or <code>Option</code>, and <code>?</code> propagates errors up.
       </p>
       <div class="cb">
         <div class="cb-head">
-          <span class="dot dot-fl"></span>
-          user.fl
+          <span class="dot dot-tg"></span>
+          user.tg
         </div>
-        {/* @floe-check */}
+        {/* @tangi-check */}
         <Code
           code={`fn getUser(id: string): Promise<Result<User, ApiError>> {
   const response = fetch("/api/users/{id}") |> await?
@@ -669,7 +669,7 @@ match getUser("123") |> await {
   Err(NotFound) -> <p>User not found</p>,
   Err(Unauthorized) -> redirect("/login"),
 }`}
-          lang="floe"
+          lang="tangi"
         />
       </div>
     </section>
@@ -678,7 +678,7 @@ match getUser("123") |> await {
     <section class="section wrap">
       <h2>Works inside existing projects</h2>
       <p class="desc">
-        Add the Vite plugin and write <code>.fl</code> files alongside <code>.ts</code>.
+        Add the Vite plugin and write <code>.tg</code> files alongside <code>.ts</code>.
         Import in either direction.
       </p>
       <div class="cb">
@@ -687,17 +687,17 @@ match getUser("123") |> await {
           vite.config.ts
         </div>
         <Code
-          code={`import floe from "@floeorg/vite-plugin"
+          code={`import tangi from "@tangilang/vite-plugin"
 import { defineConfig } from "vite"
 
 export default defineConfig({
-  plugins: [floe()],
+  plugins: [tangi()],
 })`}
           lang="ts"
         />
       </div>
       <div class="connector">
-        <span>then import .fl from TypeScript</span>
+        <span>then import .tg from TypeScript</span>
       </div>
       <div class="cb">
         <div class="cb-head">
@@ -705,7 +705,7 @@ export default defineConfig({
           main.tsx
         </div>
         <Code
-          code={`import { App } from "./app.fl"
+          code={`import { App } from "./app.tg"
 
 ReactDOM.createRoot(document.getElementById("root")!).render(<App />)`}
           lang="tsx"
@@ -717,7 +717,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(<App />)`}
     <section class="get-started wrap">
       <h2>Get started</h2>
       <div class="install-cmd">
-        <span class="install-prompt">$</span> cargo install floe
+        <span class="install-prompt">$</span> cargo install tangi
       </div>
       <div class="get-started-btns">
         <a href="/docs/guide/installation/" class="btn btn-accent">Installation Guide</a>
@@ -726,12 +726,12 @@ ReactDOM.createRoot(document.getElementById("root")!).render(<App />)`}
     </section>
 
     <footer class="wrap">
-      <span>Floe is open source under MIT.</span>
+      <span>Tangi is open source under MIT.</span>
       <div class="footer-links">
         <a href="/docs/guide/introduction/">Docs</a>
         <a href="/docs/guide/tour/">Tour</a>
         <a href="/playground/">Playground</a>
-        <a href="https://github.com/floeorg/floe">GitHub</a>
+        <a href="https://github.com/cowgoesmeow/tangi">GitHub</a>
       </div>
     </footer>
 

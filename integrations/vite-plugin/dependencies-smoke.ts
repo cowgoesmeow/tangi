@@ -3,11 +3,11 @@ import { mkdtemp, mkdir, writeFile, appendFile, symlink, rm } from "node:fs/prom
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, type ViteDevServer } from "vite";
-import floe from "./dist/index.js";
+import tangi from "./dist/index.js";
 
-// Run after building core, the plugin and CLI, with floe on PATH.
+// Run after building core, the plugin and CLI, with tangi on PATH.
 // Compiler-only inputs have no JavaScript import edges in Vite's graph.
-const workspace = await mkdtemp(join(tmpdir(), "floe-vite-dependencies-"));
+const workspace = await mkdtemp(join(tmpdir(), "tangi-vite-dependencies-"));
 const root = join(workspace, "packages/example app");
 const library = join(workspace, "packages/library");
 let server: ViteDevServer | undefined;
@@ -31,28 +31,28 @@ try {
   await writeFile(declaration, "export declare function value(): number;\n");
   await symlink(library, join(root, "node_modules/@fixture/library"), "dir");
   await mkdir(join(root, "src"));
-  await writeFile(join(root, "floe.jsonc"), '{"runtime":"browser"}');
-  await writeFile(join(root, "src/nested.fl"), "export fn title(): string { document.title }\n");
-  const source = join(root, "entry.fl");
+  await writeFile(join(root, "tangi.jsonc"), '{"runtime":"browser"}');
+  await writeFile(join(root, "src/nested.tg"), "export fn title(): string { document.title }\n");
+  const source = join(root, "entry.tg");
   const good = 'import trusted { value } from "@fixture/library"\nexport fn answer(): number { value() }\n';
   await writeFile(source, good);
   let onUpdate: ((file: string) => void) | undefined;
   const observer = { name: "observe-hmr", handleHotUpdate({ file }: { file: string }) { onUpdate?.(file); } };
-  const firstFailure = join(root, "broken.fl");
+  const firstFailure = join(root, "broken.tg");
   await writeFile(firstFailure, "export fn broken( = {\n");
   // Wait for stable saves so a fast parse failure and repair aren't collapsed
   // into a single change event by the filesystem watcher's throttle.
   server = await createServer({
-    root, configFile: false, plugins: [floe(), observer], logLevel: "silent",
+    root, configFile: false, plugins: [tangi(), observer], logLevel: "silent",
     server: { port: 0, watch: { awaitWriteFinish: { stabilityThreshold: 80, pollInterval: 10 } } },
   });
   await server.listen();
   // Missing intermediate configs must be watched without becoming JS imports.
-  assert.ok((await server.transformRequest("/src/nested.fl"))?.code.includes("document.title"));
+  assert.ok((await server.transformRequest("/src/nested.tg"))?.code.includes("document.title"));
   async function transform() {
-    const result = await server!.transformRequest("/entry.fl");
+    const result = await server!.transformRequest("/entry.tg");
     assert.ok(result?.code.includes("answer"));
-    assert.ok(result.map?.sources.some((file) => file.endsWith("entry.fl")), "HMR must preserve Floe maps");
+    assert.ok(result.map?.sources.some((file) => file.endsWith("entry.tg")), "HMR must preserve Tangi maps");
     return result;
   }
   async function edit(file: string, change: () => Promise<void>, importer = source) {
@@ -78,18 +78,18 @@ try {
     await transform();
   }
   await edit(declaration, () => writeFile(declaration, "export declare function value(): string;\n"));
-  await assert.rejects(() => server!.transformRequest("/entry.fl"), { message: /Floe compilation failed[\s\S]*expected return type/ });
+  await assert.rejects(() => server!.transformRequest("/entry.tg"), { message: /Tangi compilation failed[\s\S]*expected return type/ });
   await edit(declaration, () => writeFile(declaration, "export declare function value(): number;\n"));
   await transform();
   // Source failures must also recover without recreating the dev server.
   await edit(source, () => writeFile(source, "export fn answer( = {\n"));
-  await assert.rejects(() => server!.transformRequest("/entry.fl"), { message: /Floe compilation failed/ });
+  await assert.rejects(() => server!.transformRequest("/entry.tg"), { message: /Tangi compilation failed/ });
   await edit(source, () => writeFile(source, good));
   await transform();
   // Cover a module whose very first compile failed (no dependency metadata).
-  await assert.rejects(() => server!.transformRequest("/broken.fl"), { message: /Floe compilation failed/ });
+  await assert.rejects(() => server!.transformRequest("/broken.tg"), { message: /Tangi compilation failed/ });
   await edit(firstFailure, () => writeFile(firstFailure, "export fn broken(): number { 7 }\n"), firstFailure);
-  assert.ok((await server.transformRequest("/broken.fl"))?.code.includes("broken"));
+  assert.ok((await server.transformRequest("/broken.tg"))?.code.includes("broken"));
   console.log("Vite dependency smoke passed: declarations, configs, locks, workspace metadata, errors, recovery, maps");
 } finally {
   await server?.close();

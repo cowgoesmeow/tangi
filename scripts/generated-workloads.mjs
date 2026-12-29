@@ -1,6 +1,6 @@
-// Run via FLOE=/path/to/floe bun run bench:generated (Node executes the measurements).
-// Optional FLOE_BASELINE=/path/to/older/floe adds the same workloads for that compiler.
-// FLOE_BENCH_CALLS=4096 FLOE_BENCH_ROUNDS=5 gives a small repeatable local comparison.
+// Run via TANGI=/path/to/tangi bun run bench:generated (Node executes the measurements).
+// Optional TANGI_BASELINE=/path/to/older/tangi adds the same workloads for that compiler.
+// TANGI_BENCH_CALLS=4096 TANGI_BENCH_ROUNDS=5 gives a small repeatable local comparison.
 // Raw emitted bytes may include sourcemaps; unbundled_js_bytes strips TS and maps.
 // Runtime samples are observations, never pass/fail thresholds.
 import assert from 'node:assert/strict';
@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { Session } from 'node:inspector/promises';
 import { buildSync, transformSync } from 'esbuild';
 
-const floe = `
+const tangi = `
 fn add(a: number, b: number): number { a + b }
 export fn matching(source: () -> number): number {
     match source() {
@@ -169,9 +169,10 @@ export async function workloads(binary, root) {
   const version = execFileSync(resolve(binary), ['--version'], { encoding: 'utf8' }).trim();
   // Row is nominal in both releases; 0.35 typealias would change the workload.
   const fixture = Number(version.match(/\b0\.(\d+)\./)?.[1]) < 36
-    ? floe.replace('export struct Row {', 'export type Row = {') : floe;
-  writeFileSync(join(root, 'workloads.fl'), fixture);
-  execFileSync(resolve(binary), ['build', 'workloads.fl', '--emit', 'js', '--out-dir', 'workload-lib'],
+    ? tangi.replace('export struct Row {', 'export type Row = {') : tangi;
+  const inputFile = version.startsWith('floe ') ? 'workloads.fl' : 'workloads.tg';
+  writeFileSync(join(root, inputFile), fixture);
+  execFileSync(resolve(binary), ['build', inputFile, '--emit', 'js', '--out-dir', 'workload-lib'],
     { cwd: root, encoding: 'utf8' });
   writeFileSync(join(root, 'handwritten.ts'), handwritten);
   const variants = [];
@@ -182,8 +183,8 @@ export async function workloads(binary, root) {
     const { path: _, ...metrics } = size;
     variants.push({ label, api, ...metrics, cases: [] });
   }
-  const calls = positiveInteger('FLOE_BENCH_CALLS', 8192);
-  const rounds = positiveInteger('FLOE_BENCH_ROUNDS', 7);
+  const calls = positiveInteger('TANGI_BENCH_CALLS', 8192);
+  const rounds = positiveInteger('TANGI_BENCH_ROUNDS', 7);
   const xs = Array.from({ length: 64 }, (_, i) => i);
   const row = { value: 1, label: 'kept' };
   let current = 0;

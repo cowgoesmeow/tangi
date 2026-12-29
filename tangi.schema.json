@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Tangi runtime environments",
+  "description": "Configuration for tangi.jsonc (comments and trailing commas permitted). Tangi does not inherit runtime capabilities from tsconfig or package managers.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "extends": {
+      "type": "string",
+      "pattern": "^\\.{1,2}/.+\\.jsonc$",
+      "description": "Explicit relative base config. Cycles are errors. Child arrays replace inherited arrays; named environments merge by name. Local declarations resolve relative to the config that declares them."
+    },
+    "runtime": { "$ref": "#/$defs/runtime" },
+    "types": { "$ref": "#/$defs/types" },
+    "conditions": { "$ref": "#/$defs/strings" },
+    "environments": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "pattern": "^[A-Za-z0-9_-]+$" },
+      "additionalProperties": {
+        "oneOf": [
+          { "$ref": "#/$defs/runtime" },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "runtime": { "$ref": "#/$defs/runtime" },
+              "types": { "$ref": "#/$defs/types" },
+              "conditions": { "$ref": "#/$defs/strings" },
+              "include": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1, "pattern": "^(?!/)(?!.*\\\\)(?!.*(?:^|/)\\.\\.(?:/|$)).+$" },
+                "description": "Package-relative globset include patterns. Matching multiple environments or conflicting with a .name.tg suffix is an error. Unmatched files are shared."
+              }
+            },
+            "description": "runtime is required after inheritance. Top-level types and conditions are combined with these environment-specific extras."
+          }
+        ]
+      }
+    }
+  },
+  "anyOf": [ { "required": ["runtime"] }, { "required": ["environments"] }, { "required": ["extends"] } ],
+  "not": { "required": ["runtime", "environments"] },
+  "$defs": {
+    "runtime": { "enum": ["es", "browser", "node", "bun", "worker"] },
+    "strings": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "types": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^(?:\\.{1,2}/.+\\.d\\.ts|@[^/\\\\]+/[^/\\\\]+|[^/@.\\\\][^/\\\\]*)$" },
+      "description": "Only explicitly listed declaration packages or ./ and ../ local .d.ts files supplement the runtime profile. Imports and tsconfig types do not grant globals."
+    }
+  }
+}

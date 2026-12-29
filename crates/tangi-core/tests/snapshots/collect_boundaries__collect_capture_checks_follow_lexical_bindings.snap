@@ -1,0 +1,53 @@
+---
+source: crates/tangi-core/tests/collect_boundaries.rs
+expression: emitted.code
+---
+export function synchronous(next: () => { ok: true; value: string } | { ok: false; error: string }, transform: (_p0: string) => number, independent: () => { ok: true; value: number } | { ok: false; error: string }) {
+  {
+    const $projection0 = Object.assign(new Error("Unavailable collected value"), { active: true }); const $projection1 = <T,>(ready: boolean, value: () => T): T => { if (!ready) throw $projection0; return value(); };
+    try {
+      const $errors: Array<any> = [];
+      const $projection2 = next(); if (!$projection2.ok) $errors.push($projection2.error);
+      const x = $projection2.ok ? $projection2.value : undefined as never;
+      function thunk(): number {
+        return transform(x);
+      }
+      let $projection4 = true; const $projection3 = (() => { try { return (() => { return { ok: true as const, value: $projection1($projection2.ok, () => thunk)() }; })(); } catch ($error) { if ($error !== $projection0) throw $error; $projection4 = false; return { ok: true as const, value: undefined as never }; } })();
+      const alias = $projection4 && $projection3.ok ? $projection3.value : undefined as never;
+      const $projection5 = independent(); if (!$projection5.ok) $errors.push($projection5.error);
+      if ($errors.length) return { ok: false as const, error: $errors };
+      return { ok: true as const, value: $projection5.ok ? $projection5.value : undefined as never };
+    } finally { $projection0.active = false; }
+  }
+}
+
+export async function asynchronous(next: () => Promise<{ ok: true; value: string } | { ok: false; error: string }>, transform: (_p0: string) => number, independent: () => Promise<{ ok: true; value: number } | { ok: false; error: string }>) {
+  {
+    const $projection6 = Object.assign(new Error("Unavailable collected value"), { active: true }); const $projection7 = <T,>(ready: boolean, value: () => T): T => { if (!ready) throw $projection6; return value(); };
+    try {
+      const $errors: Array<any> = [];
+      const $projection8 = ((await next())); if (!$projection8.ok) $errors.push($projection8.error);
+      const x = $projection8.ok ? $projection8.value : undefined as never;
+      function thunk(): number {
+        return transform(x);
+      }
+      let $projection10 = true; const $projection9 = (() => { try { return (() => { return { ok: true as const, value: $projection7($projection8.ok, () => thunk)() }; })(); } catch ($error) { if ($error !== $projection6) throw $error; $projection10 = false; return { ok: true as const, value: undefined as never }; } })();
+      const alias = $projection10 && $projection9.ok ? $projection9.value : undefined as never;
+      const $projection11 = ((await independent())); if (!$projection11.ok) $errors.push($projection11.error);
+      if ($errors.length) return { ok: false as const, error: $errors };
+      return { ok: true as const, value: $projection11.ok ? $projection11.value : undefined as never };
+    } finally { $projection6.active = false; }
+  }
+}
+
+export function shadow(next: () => { ok: true; value: string } | { ok: false; error: string }, validate: (_p0: string) => { ok: true; value: number } | { ok: false; error: string }) {
+  {
+    const $errors: Array<any> = [];
+    const $projection14 = next(); if (!$projection14.ok) $errors.push($projection14.error);
+    const x = $projection14.ok ? $projection14.value : undefined as never;
+    const apply = (x: string) => validate(x);
+    const $projection15 = apply("independent"); if (!$projection15.ok) $errors.push($projection15.error);
+    if ($errors.length) return { ok: false as const, error: $errors };
+    return { ok: true as const, value: $projection15.ok ? $projection15.value : undefined as never };
+  }
+}

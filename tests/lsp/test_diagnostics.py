@@ -37,7 +37,7 @@ def test_match_and_collect_diagnostics_clear_after_repair(lsp, broken, replaceme
 
 def test_foreign_callback_pipe_uses_preceding_return_type(lsp, tmp_path):
     (tmp_path / "sdk.ts").write_text("export function transform<T,U>(xs:T[], cb:(v:T)=>U):U[] { return xs.map(cb) }")
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     source = ('import trusted { transform } from "./sdk"\n'
               'export fn sizes(xs: Array<string>) { xs |> transform((s) => s.length) |> transform((n) => n.missing) }')
     errors = open_doc(lsp, uri, source).errors
@@ -165,7 +165,7 @@ VALID_SOURCES = [
     ("use bind forms", F.USE_BIND),
     ("use as identifier", F.USE_AS_IDENT),
     ("reserved words as field names", F.RESERVED_WORD_FIELDS),
-    ("Floe keywords as property names", F.FLOE_KEYWORD_PROPERTIES),
+    ("Tangi keywords as property names", F.TANGI_KEYWORD_PROPERTIES),
     ("comparator sort", F.SORT_WITH),
 ]
 
@@ -232,13 +232,13 @@ def test_reserved_word_parameter_errors(lsp):
     assert "`for`" in result.errors[0].get("message", "")
 
 
-def test_floe_keyword_binding_errors(lsp):
+def test_tangi_keyword_binding_errors(lsp):
     """`const match = 1` should report one error that names the word."""
-    result = open_doc(lsp, URI, F.FLOE_KEYWORD_BINDING)
+    result = open_doc(lsp, URI, F.TANGI_KEYWORD_BINDING)
     assert len(result.errors) == 1, f"Expected one error, got: {result.errors}"
     message = result.errors[0].get("message", "")
     assert "`match`" in message, f"Error should name the word, got: {message}"
-    assert "keyword in Floe" in message, f"Error should say Floe reserves it, got: {message}"
+    assert "keyword in Tangi" in message, f"Error should say Tangi reserves it, got: {message}"
 
 
 def test_named_partial_keeps_hole_types_in_source_order(lsp):

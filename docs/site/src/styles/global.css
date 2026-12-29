@@ -1,6 +1,6 @@
-:root[data-theme="light"] :not(pre) > code > span[style*="--fl-light"] {
-  color: var(--fl-light);
+:root[data-theme="light"] :not(pre) > code > span[style*="--tg-light"] {
+  color: var(--tg-light);
 }
-:root[data-theme="dark"] :not(pre) > code > span[style*="--fl-dark"] {
-  color: var(--fl-dark);
+:root[data-theme="dark"] :not(pre) > code > span[style*="--tg-dark"] {
+  color: var(--tg-dark);
 }

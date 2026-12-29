@@ -8,7 +8,7 @@ from .test_code_actions import ACTION_CAPABILITIES, actions_for, apply_action
 
 @pytest.fixture(scope="module")
 def lsp(request):
-    client = LspClient(request.config.getoption("--floe-bin"))
+    client = LspClient(request.config.getoption("--tangi-bin"))
     client.initialize(ACTION_CAPABILITIES)
     yield client
     client.shutdown()
@@ -71,17 +71,17 @@ def test_annotation_checks_its_binding_without_blocking_on_unrelated_errors(lsp)
 
 
 def test_import_uses_unsaved_export_snapshot(lsp, tmp_path):
-    module = tmp_path / "helper.fl"
+    module = tmp_path / "helper.tg"
     module.write_text('export fn outdated(): number { 1 }\n')
     open_doc(lsp, module.as_uri(), 'export fn current(): number { 2 }\n')
-    uri = (tmp_path / "consumer.fl").as_uri()
+    uri = (tmp_path / "consumer.tg").as_uri()
     source = 'const answer = current()\n'
     diagnostics = open_doc(lsp, uri, source).all
     diagnostic = next(d for d in diagnostics if 'is not defined' in d['message'])
     action = next(a for a in actions_for(lsp, uri, diagnostic, only=["quickfix"])
                   if a['title'].startswith('Import `current`'))
     fixed = apply_action(source, uri, action)
-    assert 'from "./helper.fl"' in fixed
+    assert 'from "./helper.tg"' in fixed
     assert not open_doc(lsp, uri, fixed).errors
     # The published diagnostic no longer describes this buffer.
     assert actions_for(lsp, uri, diagnostic, only=["quickfix"]) == []
@@ -128,7 +128,7 @@ def test_annotation_selection_end_is_exclusive(lsp):
     ]
 
 
-def test_third_party_diagnostics_do_not_suppress_floe_fix(lsp):
+def test_third_party_diagnostics_do_not_suppress_tangi_fix(lsp):
     source = 'const answer: number = "hello"\n'
     diagnostic = next(d for d in open_doc(lsp, URI, source).all
                       if 'binding annotation' in d['message'])

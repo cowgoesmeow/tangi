@@ -1,17 +1,17 @@
-import { createModuleHost, findProjectRoot, type FloeOptions } from "@floeorg/core";
+import { createModuleHost, findProjectRoot, type TangiOptions } from "@tangilang/core";
 import { existsSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import type { Plugin } from "rolldown";
 
-export type { FloeOptions };
+export type { TangiOptions };
 
-/** Compile Floe imports with Rolldown or tsdown, preserving native TSX lowering. */
-export default function floe(options: FloeOptions = {}): Plugin {
+/** Compile Tangi imports with Rolldown or tsdown, preserving native TSX lowering. */
+export default function tangi(options: TangiOptions = {}): Plugin {
   const { loadModule, close } = createModuleHost();
   const roots = new Map<string, string>();
   const resolutions = new Map<string, Record<string, string>>();
   return {
-    name: "floe",
+    name: "tangi",
     closeBundle: close,
     buildStart() {
       roots.clear();
@@ -21,15 +21,15 @@ export default function floe(options: FloeOptions = {}): Plugin {
       if (imports && Object.hasOwn(imports, source)) return imports[source];
       if (!isAbsolute(source) && !/^\.\.?\//.test(source)) return;
       const base = resolve(importer ? dirname(importer) : process.cwd(), source);
-      if (base.endsWith(".fl")) return existsSync(base) ? base : undefined;
-      if (!existsSync(base + ".fl")) return;
-      // Let the bundler resolve conventional modules before trying Floe.
+      if (base.endsWith(".tg")) return existsSync(base) ? base : undefined;
+      if (!existsSync(base + ".tg")) return;
+      // Let the bundler resolve conventional modules before trying Tangi.
       const conventional = await this.resolve(source, importer, { skipSelf: true });
       if (conventional) return conventional;
-      return base + ".fl";
+      return base + ".tg";
     },
     async load(id) {
-      if (!id.endsWith(".fl")) return;
+      if (!id.endsWith(".tg")) return;
       const directory = dirname(id);
       let root = roots.get(directory);
       if (root === undefined) {

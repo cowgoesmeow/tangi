@@ -1,35 +1,34 @@
 #!/bin/sh
-# Install the Floe compiler by downloading a prebuilt binary from the latest
+# Install the Tangi compiler by downloading a prebuilt binary from the latest
 # (or a pinned) GitHub Release and dropping it into a bin directory on $PATH.
 #
-#   curl -fsSL https://raw.githubusercontent.com/floeorg/floe/main/install.sh | sh
+#   sh install.sh
 #
 # Environment overrides:
-#   FLOE_VERSION   tag to install (default: latest). Use e.g. "v0.5.4".
+#   TANGI_VERSION  tag to install (default: latest). Use e.g. "v0.39.0".
 #   INSTALL_DIR    where to write the binary (default: "$HOME/.local/bin").
 
 set -eu
 
-REPO="floeorg/floe"
-VERSION="${FLOE_VERSION:-latest}"
+REPO="cowgoesmeow/tangi-releases"
+VERSION="${TANGI_VERSION:-latest}"
 INSTALL_DIR="${INSTALL_DIR:-$HOME/.local/bin}"
 
 msg()  { printf '==> %s\n' "$*"; }
 die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 case "$(uname -s)" in
-    Darwin) os="apple-darwin" ;;
-    Linux)  os="unknown-linux-gnu" ;;
+    Linux)  os="linux" ;;
     *)      die "unsupported OS: $(uname -s). Download a prebuilt binary from https://github.com/$REPO/releases or build from source." ;;
 esac
 
 case "$(uname -m)" in
-    x86_64|amd64)   arch="x86_64" ;;
-    aarch64|arm64)  arch="aarch64" ;;
+    x86_64|amd64)   arch="x64" ;;
+    aarch64|arm64)  arch="arm64" ;;
     *)              die "unsupported architecture: $(uname -m)" ;;
 esac
 
-target="${arch}-${os}"
+archive="tangi-${os}-${arch}.tar.gz"
 
 if [ "$VERSION" = "latest" ]; then
     msg "Resolving latest release tag"
@@ -45,25 +44,30 @@ if [ "$VERSION" = "latest" ]; then
     VERSION=$(printf '%s' "$release_json" \
         | sed -n 's/.*"tag_name" *: *"\([^"]*\)".*/\1/p' \
         | head -n 1)
-    [ -n "$VERSION" ] || die "failed to resolve latest tag — GitHub API may be rate-limiting. Set FLOE_VERSION explicitly (e.g. FLOE_VERSION=v0.5.4) or export GITHUB_TOKEN."
+    [ -n "$VERSION" ] || die "failed to resolve latest tag; set TANGI_VERSION explicitly (e.g. v0.39.0)."
 fi
 
-url="https://github.com/$REPO/releases/download/$VERSION/floe-${target}.tar.gz"
+base="https://github.com/$REPO/releases/download/$VERSION"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-msg "Downloading $url"
-curl -fsSL "$url" -o "$tmp/floe.tar.gz" \
+msg "Downloading $base/$archive"
+curl -fsSL "$base/$archive" -o "$tmp/$archive" \
     || die "download failed. Check https://github.com/$REPO/releases/tag/$VERSION for available assets."
-
-tar -xzf "$tmp/floe.tar.gz" -C "$tmp"
-[ -f "$tmp/floe" ] || die "archive did not contain a 'floe' binary"
+curl -fsSL "$base/SHA256SUMS" -o "$tmp/SHA256SUMS"
+(
+    cd "$tmp"
+    awk -v file="$archive" '$2 == file { print $1 "  " file; count++ } END { exit count != 1 }' SHA256SUMS > selected
+    sha256sum --strict -c selected
+    tar -xzf "$archive" tangi
+)
+[ -f "$tmp/tangi" ] || die "archive did not contain a 'tangi' binary"
 
 mkdir -p "$INSTALL_DIR"
-mv "$tmp/floe" "$INSTALL_DIR/floe"
-chmod +x "$INSTALL_DIR/floe"
+mv "$tmp/tangi" "$INSTALL_DIR/tangi"
+chmod +x "$INSTALL_DIR/tangi"
 
-msg "Installed floe $VERSION to $INSTALL_DIR/floe"
+msg "Installed tangi $VERSION to $INSTALL_DIR/tangi"
 
 case ":$PATH:" in
     *":$INSTALL_DIR:"*) ;;
@@ -74,4 +78,4 @@ case ":$PATH:" in
         ;;
 esac
 
-"$INSTALL_DIR/floe" --version
+"$INSTALL_DIR/tangi" --version

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Execute emitted ESM, not a model or a snapshot of compiler output.
-// Usage: node scripts/output-effects.mjs [--baseline] [--compiler /path/to/floe]
+// Usage: node scripts/output-effects.mjs [--baseline] [--compiler /path/to/tangi]
 // Baseline mode pins documented 0.34 contracts, never excuses arbitrary failures.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -9,16 +9,16 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-let compiler = process.env.FLOE_BIN || 'floe';
+let compiler = process.env.TANGI_BIN || 'tangi';
 let baseline = false;
 for (let i = 2; i < process.argv.length; i++) {
   const arg = process.argv[i];
   if (arg === '--baseline') baseline = true;
   else if (arg === '--compiler' && process.argv[i + 1]) compiler = process.argv[++i];
-  else throw new Error('Usage: output-effects.mjs [--baseline] [--compiler /path/to/floe]');
+  else throw new Error('Usage: output-effects.mjs [--baseline] [--compiler /path/to/tangi]');
 }
 if (compiler.includes('/')) compiler = resolve(compiler);
-const root = mkdtempSync(join(tmpdir(), 'floe-output-effects-'));
+const root = mkdtempSync(join(tmpdir(), 'tangi-output-effects-'));
 const source = `
 ${baseline ? 'type Receiver =' : 'struct Receiver'} { value: number, invoke: (number) -> number }
 export fn lifted(mark: (string) -> number): number {
@@ -64,9 +64,9 @@ export fn option(value: Option<${baseline ? 'number' : 'number | null'}>, fallba
 try {
   const version = execFileSync(compiler, ['--version'], { encoding: 'utf8', timeout: 10000 }).trim();
   if (baseline) assert.match(version, /\b0\.34\./, '--baseline is only for installed 0.34');
-  writeFileSync(join(root, 'effects.fl'), source);
+  writeFileSync(join(root, 'effects.tg'), source);
   writeFileSync(join(root, 'package.json'), '{"type":"module"}');
-  execFileSync(compiler, ['build', 'effects.fl', '--emit', 'js', '--out-dir', 'out'], {
+  execFileSync(compiler, ['build', 'effects.tg', '--emit', 'js', '--out-dir', 'out'], {
     cwd: root, encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'],
   });
   const m = await import(pathToFileURL(join(root, 'out', 'effects.js')).href);

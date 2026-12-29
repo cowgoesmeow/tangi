@@ -2,11 +2,11 @@
 title: JSX & React
 ---
 
-Floe supports JSX natively. Write React components with Floe's type system.
+Tangi supports JSX natively. Write React components with Tangi's type system.
 
 ## Components
 
-```floe
+```tangi
 import { useState } from "react"
 
 export fn Counter(): JSX.Element {
@@ -23,7 +23,7 @@ Components are exported `fn` declarations with a `JSX.Element` return type. The 
 
 ## Props
 
-```floe
+```tangi
 struct ButtonProps {
   label: string,
   onClick: () -> (),
@@ -44,7 +44,7 @@ export fn Button(props: ButtonProps): JSX.Element {
 
 Use `if` / `else` expressions for boolean choices:
 
-```floe
+```tangi
 <div>
   {if isLoggedIn {
     <UserProfile user={user} />
@@ -60,7 +60,7 @@ Both branches are required. Use `match` when rendering by variant or another pat
 
 For the common "render if present, nothing if absent" pattern, use `Option.map`. Since `None` compiles to `undefined` and React ignores `undefined` children, `Option<JSX.Element>` works directly in JSX:
 
-```floe
+```tangi
 // Instead of matching with a None -> <></> arm:
 <div>
   {user.nickname |> Option.map((nick) => <span className="badge">{nick}</span>)}
@@ -73,7 +73,7 @@ This replaces the TypeScript `{x && <Component />}` pattern, without the [truthi
 
 Use pipes with `map`:
 
-```floe
+```tangi
 <ul>
   {items |> map((item) => <li key={item.id}>{item.name}</li>)}
 </ul>
@@ -83,7 +83,7 @@ Use pipes with `map`:
 
 Forward all props to a child element:
 
-```floe
+```tangi
 export fn Card(props: CardProps): JSX.Element {
     <div {...props} className="card" />
 }
@@ -95,7 +95,7 @@ Compiles to `<div {...props} className={"card"} />` in TypeScript.
 
 Compound component patterns using dot notation are supported:
 
-```floe
+```tangi
 import { Select, ListBox } from "ui"
 
 export fn Picker(): JSX.Element {
@@ -116,7 +116,7 @@ This is common in component libraries like React Aria, Radix UI, and similar. Th
 
 ## Fragments
 
-```floe
+```tangi
 <>
   <Header />
   <Main />
@@ -130,7 +130,7 @@ The compiler automatically emits `.tsx` when JSX is detected, and `.ts` otherwis
 
 ## The `JSX` namespace in the emitted file
 
-React 19 removed the global `JSX` namespace and moved it under `React.JSX`. You still write `JSX.Element` in Floe. The compiler adds the import the emitted file needs:
+React 19 removed the global `JSX` namespace and moved it under `React.JSX`. You still write `JSX.Element` in Tangi. The compiler adds the import the emitted file needs:
 
 ```typescript
 import type { JSX } from "react";

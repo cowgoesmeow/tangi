@@ -20,23 +20,33 @@ case $platform in
     installer=("${runner[@]}" /tools/mise.exe);;
   *) exit 2;;
 esac
-archive=floe-$platform.tar.gz
+archive=tangi-$platform.tar.gz
 prefix=file://
 if [[ $platform == windows-x64 ]]; then
-  archive=floe-$platform.zip
+  archive=tangi-$platform.zip
   prefix=file:///Z:
 fi
 install_version() {
-  local dir=$1 release=$2 checksum
-  checksum=$(awk -v file="$archive" '$2 == file { print $1 }' "$dir/SHA256SUMS")
+  local dir=$1 release=$2 checksum name=tangi file
+  if [[ $release == "$previous" ]]; then name=floe; fi
+  file=${archive/tangi-/$name-}
+  checksum=$(awk -v file="$file" '$2 == file { print $1 }' "$dir/SHA256SUMS")
   [[ $checksum =~ ^[a-f0-9]{64}$ ]]
-  "${installer[@]}" install "http:floe[url=$prefix$dir/$archive,checksum=sha256:$checksum]@$release"
+  "${installer[@]}" install "http:$name[url=$prefix$dir/$file,checksum=sha256:$checksum]@$release"
 }
 compile_version() {
-  local release=$1 output=$2 bin
-  bin=$("${installer[@]}" which --tool "http:floe@$release" floe | tr -d '\r')
+  local release=$1 output=$2 bin name=tangi ext=tg
+  if [[ $release == "$previous" ]]; then name=floe; ext=fl; fi
+  bin=$("${installer[@]}" which --tool "http:$name@$release" "$name" | tr -d '\r')
   local cli=("${runner[@]}" "$bin")
-  [[ $("${cli[@]}" --version | tr -d '\r') == "floe $release" ]]
+  [[ $("${cli[@]}" --version | tr -d '\r') == "$name $release" ]]
+  # Change only the disposable source suffixes; source text stays frozen.
+  for directory in "source files" original; do
+    for file in "$directory"/*.fl "$directory"/*.tg; do
+      [[ -f $file ]] || continue
+      [[ $file == *."$ext" ]] || mv "$file" "${file%.*}.$ext"
+    done
+  done
   diff -r original "source files"
   "${cli[@]}" check "source files"
   "${cli[@]}" build "source files" --emit js --out-dir "$output"
@@ -47,17 +57,17 @@ compile_version() {
     # Conversion is one-way. Never apply it to the frozen current package.
     "${cli[@]}" check legacy --fix
     "${cli[@]}" migrate --from-035 legacy
-    grep -q 'struct Sample' legacy/sample.fl
+    grep -q 'struct Sample' legacy/sample.tg
     "${cli[@]}" check legacy
     cp -R "$output" saved
-    echo 'export const rejected: number = "wrong"' > "source files/rejected.fl"
+    echo 'export const rejected: number = "wrong"' > "source files/rejected.tg"
     if "${cli[@]}" build "source files" --emit js --out-dir "$output" >failure.log 2>&1; then
       echo 'Invalid source replaced the staged release' >&2
       exit 1
     fi
-    grep -q 'rejected.fl' failure.log
+    grep -q 'rejected.tg' failure.log
     diff -r saved "$output"
-    rm "source files/rejected.fl"
+    rm "source files/rejected.tg"
     "${cli[@]}" build "source files" --emit js --out-dir "$output"
     diff -r saved "$output"
   fi

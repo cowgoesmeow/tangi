@@ -1,5 +1,0 @@
-import { greet, type Greeting } from "$NAME";
-
-const result: Greeting = greet("Floe");
-if (result.message !== "Hello, Floe!") throw new Error(result.message);
-console.log(result.message);

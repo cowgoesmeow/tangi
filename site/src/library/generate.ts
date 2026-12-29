@@ -2,7 +2,7 @@ import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 // Read the compiler registry rather than maintaining a second API inventory.
-const root = resolve(process.env.FLOE_ROOT ?? "..", "crates/floe-core/src/stdlib/");
+const root = resolve(process.env.TANGI_ROOT ?? "..", "crates/tangi-core/src/stdlib/");
 function split(text: string): string[] {
   const parts: string[] = [];
   let depth = 0,
@@ -241,7 +241,7 @@ const descriptions: Record<string, string> = {
   pathname: "Read the URL's path.",
   search: "Read the query string including its leading question mark, or an empty string.",
   hash: "Read the fragment including its leading hash, or an empty string.",
-  searchParams: "Read the URL's live query-parameter view; Floe exposes read-only operations.",
+  searchParams: "Read the URL's live query-parameter view; Tangi exposes read-only operations.",
   getAll: "Return all values for the named query parameter, or an empty array.",
 };
 const overrides: Record<string, string> = {

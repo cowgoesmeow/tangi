@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { $ } from "bun";
 
 const root = resolve(process.argv[2]);
-const session = `floe-refresh-${process.pid}`;
+const session = `tangi-refresh-${process.pid}`;
 const browser = (...args: string[]) => $`agent-browser --session ${session} ${args}`.quiet().text();
 const wait = async (text: string) => {
   try {
@@ -20,8 +20,8 @@ const origin = () => browser("eval", "performance.timeOrigin");
 for (const name of ["new react", "new tanstack", "existing-react", "existing-tanstack"]) {
   const app = resolve(root, name);
   process.chdir(app);
-  const component = "src/FloeReview.tsx";
-  const domain = "src/review.fl";
+  const component = "src/TangiReview.tsx";
+  const domain = "src/review.tg";
   const source = readFileSync(component, "utf8");
   const logic = readFileSync(domain, "utf8");
   const { createServer } = await import(Bun.resolveSync("vite", app));
@@ -29,7 +29,7 @@ for (const name of ["new react", "new tanstack", "existing-react", "existing-tan
   try {
     await server.listen();
     const url = server.resolvedUrls.local[0];
-    if (name.includes("tanstack")) assert.match(await (await fetch(url)).text(), /Publish with Floe/);
+    if (name.includes("tanstack")) assert.match(await (await fetch(url)).text(), /Publish with Tangi/);
     await browser("open", url);
     await wait("Remaining: Review the content");
     // Start can serve markup before React attaches the handlers.

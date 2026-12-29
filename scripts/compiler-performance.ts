@@ -10,22 +10,22 @@ interface ServiceRequest {
   resumed: boolean;
 }
 
-const size = Number(process.env.FLOE_COMPILER_SIZE ?? 40);
-const rounds = Number(process.env.FLOE_COMPILER_ROUNDS ?? 3);
+const size = Number(process.env.TANGI_COMPILER_SIZE ?? 40);
+const rounds = Number(process.env.TANGI_COMPILER_ROUNDS ?? 3);
 assert(Number.isInteger(size) && size >= 2 && size <= 100);
 assert(Number.isInteger(rounds) && rounds >= 2 && rounds <= 10);
-const binaries = [process.env.FLOE_BASELINE, process.env.FLOE ?? "target/ci/floe"]
+const binaries = [process.env.TANGI_BASELINE, process.env.TANGI ?? "target/ci/tangi"]
   .filter((binary): binary is string => !!binary).map(binary => resolve(binary));
 const results = [];
 const base = (value: number) => `export fn base(x: number): number { x + ${value} }\n`;
 for (const binary of binaries) {
-  const root = mkdtempSync(join(tmpdir(), "floe-compiler-perf-"));
+  const root = mkdtempSync(join(tmpdir(), "tangi-compiler-perf-"));
   const samples: Record<string, number[]> = {};
   const phases: unknown[] = [];
   const run = (key: string, args: string[], service?: string) => {
     const start = performance.now();
     const result = Bun.spawnSync([binary, ...args], {
-      cwd: root, env: { ...process.env, FLOE_SERVICE: service ?? "" },
+      cwd: root, env: { ...process.env, TANGI_SERVICE: service ?? "" },
       stdout: "pipe", stderr: "pipe", timeout: 30000,
     });
     (samples[key] ??= []).push(performance.now() - start);
@@ -36,11 +36,11 @@ for (const binary of binaries) {
   try {
     writeFileSync(join(root, "package.json"), "{}");
     mkdirSync(join(root, "src"));
-    writeFileSync(join(root, "src/base.fl"), base(1));
+    writeFileSync(join(root, "src/base.tg"), base(1));
     for (let n = 1; n < size; n++) {
       // Exercise shared ancestor probes as well as a shared dependency.
       mkdirSync(join(root, `src/group-${n}`));
-      writeFileSync(join(root, `src/group-${n}/use.fl`),
+      writeFileSync(join(root, `src/group-${n}/use.tg`),
         `import { base } from "../base"\nexport fn use${n}(x: number): number { base(x) + ${n} }\n`);
     }
     for (const command of ["check", "build"]) {
@@ -53,12 +53,12 @@ for (const binary of binaries) {
     const output = join(root, "out/src/base.ts");
     assert.match(readFileSync(output, "utf8"), /x \+ 1/);
     for (let n = 0; n < rounds; n++) {
-      writeFileSync(join(root, "src/base.fl"), base(10 + n));
+      writeFileSync(join(root, "src/base.tg"), base(10 + n));
       run("build_body_edit", ["build", "src", "--out-dir", "out"]);
       assert.match(readFileSync(output, "utf8"), new RegExp(`x \\+ ${10 + n}`));
     }
     // A real worker endpoint, never a synthetic protocol or warm-process proxy.
-    worker = spawn(binary, ["serve"], { cwd: root, env: { ...process.env, FLOE_SERVICE: "" }, stdio: ["ignore", "pipe", "pipe"] });
+    worker = spawn(binary, ["serve"], { cwd: root, env: { ...process.env, TANGI_SERVICE: "" }, stdio: ["ignore", "pipe", "pipe"] });
     const ready = Promise.withResolvers<string>();
     const timer = setTimeout(() => ready.reject(new Error("service startup timeout")), 10000);
     let text = "";
@@ -66,7 +66,7 @@ for (const binary of binaries) {
     worker.once("exit", code => { clearTimeout(timer); ready.reject(new Error(`service exited: ${code}`)); });
     worker.stdout!.on("data", chunk => {
       text += chunk;
-      const match = text.match(/^FLOE_SERVICE=(.+)\n/m);
+      const match = text.match(/^TANGI_SERVICE=(.+)\n/m);
       if (match) { clearTimeout(timer); ready.resolve(match[1]); }
     });
     const completed = Array.from({ length: rounds + 2 }, () =>
@@ -96,22 +96,22 @@ for (const binary of binaries) {
     const service = await ready.promise;
     for (let n = 0; n < rounds; n++) {
       // Remove only this disposable fixture's disk cache, outside the timer.
-      rmSync(join(root, ".floe/cache"), { recursive: true, force: true });
+      rmSync(join(root, ".tangi/cache"), { recursive: true, force: true });
       run("check_local_uncached", ["check", "src"]);
-      rmSync(join(root, ".floe/cache"), { recursive: true, force: true });
+      rmSync(join(root, ".tangi/cache"), { recursive: true, force: true });
       run(`check_service_${n === 0 ? "first" : "repeat"}`, ["check", "src"], service);
       await verifyService(n);
     }
-    writeFileSync(join(root, "src/base.fl"), 'export fn base(x: number): number { "wrong" }\n');
+    writeFileSync(join(root, "src/base.tg"), 'export fn base(x: number): number { "wrong" }\n');
     const failure = Bun.spawnSync([binary, "check", "src"], {
-      cwd: root, env: { ...process.env, FLOE_SERVICE: service }, stdout: "pipe", stderr: "pipe",
+      cwd: root, env: { ...process.env, TANGI_SERVICE: service }, stdout: "pipe", stderr: "pipe",
     });
     assert.notEqual(failure.exitCode, 0, "service must observe changed dependency errors");
     assert.match(failure.stderr.toString(), /E\d+|error/i);
     await verifyService(rounds);
     const before = readFileSync(output, "utf8");
     const failedBuild = Bun.spawnSync([binary, "build", "src", "--out-dir", "out"], {
-      cwd: root, env: { ...process.env, FLOE_SERVICE: service }, stdout: "pipe", stderr: "pipe",
+      cwd: root, env: { ...process.env, TANGI_SERVICE: service }, stdout: "pipe", stderr: "pipe",
     });
     assert.notEqual(failedBuild.exitCode, 0);
     assert.equal(readFileSync(output, "utf8"), before, "failed build must preserve output");

@@ -8,7 +8,7 @@
     "skipLibCheck": true,
     "lib": ["ES2022", "WebWorker"],
     "types": ["node"],
-    "rootDirs": ["src", ".floe/src"]
+    "rootDirs": ["src", ".tangi/src"]
   },
   "include": ["src/**/*.ts", "tests/**/*.ts"]
 }

@@ -1,24 +1,23 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { createHash } from "node:crypto";
+import type { ReleasePins } from "../editors/vscode/src/install";
 
 export const repo = resolve(import.meta.dir, "..");
 export const release = JSON.parse(readFileSync(join(repo, "integrations/core/package.json"), "utf8")).version as string;
 const editor = JSON.parse(readFileSync(join(repo, "editors/vscode/package.json"), "utf8"));
 export function editorVersion(version: string): string {
-  const match = /^(\d+)\.(\d+)\.(\d+)-privfloe\.([1-9]\d*)$/.exec(version);
-  assert(match, `Unsupported release version: ${version}`);
-  const [, major, minor, patch, rebuild] = match;
-  assert(Number(patch) < 1000 && Number(rebuild) < 1000, "VSIX version component overflow");
-  // Reserve 100 VSIX revisions per CLI rebuild for editor-only releases.
-  const first = Number(patch) * 100000 + (Number(rebuild) - 1) * 100 + 1;
-  const prefix = `${Number(major)}.${Number(minor)}.`;
-  if (version !== editor.floeRelease) return `${prefix}${first}`;
-  const revision = Number(editor.version.split(".")[2]);
-  assert(editor.version === `${prefix}${revision}` && revision >= first && revision < first + 100);
-  return editor.version as string;
+  assert(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version),
+    `Unsupported release version: ${version}`);
+  assert(version.split(".").every(part => Number.isSafeInteger(Number(part)) && Number(part) <= 2147483647),
+    "VSIX version component overflow");
+  if (version === editor.tangiRelease) {
+    assert.equal(editor.version, version, "Extension and CLI versions must match");
+  }
+  return version;
 }
 export function assertEditorUpgrade(previous: string, candidate: string) {
   const before = editorVersion(previous).split(".").map(Number);
@@ -27,14 +26,51 @@ export function assertEditorUpgrade(previous: string, candidate: string) {
   assert(differing !== -1 && before[differing] < after[differing],
     "Previous extension version must be strictly lower than the candidate");
 }
-export const asset = `floe-vscode-${release}.vsix`;
+export const asset = `tangi-vscode-${release}.vsix`;
 const helper = "extension/out/terminateProcess.sh";
-const legacyFiles = ["extension.vsixmanifest", "[Content_Types].xml", ...["package.json", "README.md", "out/extension.js", "LICENSE", "THIRD-PARTY-NOTICES", "language-configuration.json", "syntaxes/floe.tmLanguage.json", "snippets/floe.json", "icons/floe-icon.png", "icons/logo.svg"].map(p => `extension/${p}`)].sort();
-export const files = [...legacyFiles, helper].sort();
-const run = (command: string, args: string[], cwd = repo) => execFileSync(command, args, { cwd, encoding: "utf8" });
+const legacyFiles = ["extension.vsixmanifest", "[Content_Types].xml", ...["package.json", "README.md", "out/extension.js", "LICENSE", "THIRD-PARTY-NOTICES", "language-configuration.json", "syntaxes/tangi.tmLanguage.json", "snippets/tangi.json", "icons/tangi-icon.png", "icons/logo.svg"].map(p => `extension/${p}`)].sort();
+export const files = [...legacyFiles, helper, "extension/compiler-pins.json"].sort();
+const run = (command: string, args: string[], cwd = repo) =>
+  execFileSync(command, args, { cwd, encoding: "utf8", timeout: 30_000, maxBuffer: 8 * 1024 * 1024 });
+
+export const archives = {
+  "linux-x64": "tangi-linux-x64.tar.gz",
+  "linux-arm64": "tangi-linux-arm64.tar.gz",
+  "win32-x64": "tangi-windows-x64.zip",
+};
+/** Never extract paths or execute a candidate binary while computing pins. */
+export function archivePins(dir: string, required = false): ReleasePins {
+  if (!required && !Object.values(archives).some(name => existsSync(join(dir, name)))) return {};
+  return Object.fromEntries(Object.entries(archives).map(([platform, archive]) => {
+    const path = resolve(dir, archive);
+    const stat = lstatSync(path);
+    assert(stat.isFile() && stat.size <= 128 * 1024 * 1024, `Invalid release archive: ${archive}`);
+    const zip = archive.endsWith(".zip");
+    const binary = zip ? "tangi.exe" : "tangi";
+    const entries = run(zip ? "unzip" : "tar", zip ? ["-Z1", path] : ["-tzf", path]).trim().split("\n");
+    assert.deepEqual(entries.sort(), [binary, "LICENSE", "THIRD-PARTY-NOTICES"].sort(),
+      `Unexpected archive contents: ${archive}`);
+    const metadata = run(zip ? "zipinfo" : "tar", zip ? ["-l", path] : ["-tvzf", path])
+      .split("\n").filter(line => /^[bcdlps-][rwx-]{9}/.test(line));
+    assert.equal(metadata.length, 3, `Invalid archive metadata: ${archive}`);
+    assert(metadata.every(line => line.startsWith("-")), `Non-regular archive entry: ${archive}`);
+    const bytes = execFileSync(zip ? "unzip" : "tar",
+      zip ? ["-p", path, binary] : ["-xOzf", path, binary],
+      { timeout: 30_000, maxBuffer: 128 * 1024 * 1024 });
+    assert(bytes.length > 0, `Empty compiler: ${archive}`);
+    return [platform, { archive,
+      sha256: createHash("sha256").update(readFileSync(path)).digest("hex"),
+      binarySha256: createHash("sha256").update(bytes).digest("hex") }];
+  }));
+}
+export function vsixPins(path: string, version = release): ReleasePins {
+  const metadata = JSON.parse(run("unzip", ["-p", resolve(path), "extension/compiler-pins.json"]));
+  assert.equal(metadata.version, version, "Installer release differs from VSIX manifest");
+  return metadata.pins;
+}
 export function verifyVsix(path: string, version = release) {
   const entries = run("unzip", ["-Z1", resolve(path)]).trim().split("\n").sort();
-  const expected = version !== release && !entries.includes(helper) ? legacyFiles : files;
+  const expected = files;
   assert.deepEqual(entries, expected, "Unexpected or missing VSIX contents");
   const manifest = JSON.parse(run("unzip", ["-p", resolve(path), "extension/package.json"]));
   const metadata = run("zipinfo", ["-l", resolve(path)]).split("\n").filter(line => /^[bcdlps-][rwx-]{9}/.test(line));
@@ -44,10 +80,11 @@ export function verifyVsix(path: string, version = release) {
   }
   assert(metadata.every(line => line.startsWith("-")), "Non-regular VSIX entry");
   assert.equal(manifest.publisher, "cowgoesmoo");
-  assert.equal(manifest.name, "floe");
+  assert.equal(manifest.name, "tangi");
   assert.equal(manifest.version, editorVersion(version));
-  assert.equal(manifest.floeRelease, version);
+  assert.equal(manifest.tangiRelease, version);
   assert.equal(manifest.main, "./out/extension.js");
+  vsixPins(path, version);
   const xml = run("unzip", ["-p", resolve(path), "extension.vsixmanifest"]);
   assert(xml.includes(`Version="${editorVersion(version)}"`) && xml.includes(`Id="${manifest.name}" Publisher="${manifest.publisher}"`));
   assert(xml.includes(`<DisplayName>${Bun.escapeHTML(manifest.displayName)}</DisplayName>`));
@@ -58,10 +95,10 @@ export function verifyVsix(path: string, version = release) {
   run("unzip", ["-tq", resolve(path)]);
 }
 export async function verifyCurrentVsix(path: string) {
-  const dir = mkdtempSync(join(tmpdir(), "floe-vsix-reference-"));
+  const dir = mkdtempSync(join(tmpdir(), "tangi-vsix-reference-"));
   try {
     const reference = join(dir, "current.vsix");
-    await packVsix(reference);
+    await packVsix(reference, release, dirname(resolve(path)));
     for (const file of files) {
       const selector = file.replaceAll("[", "[[]");
       const actual = execFileSync("unzip", ["-p", resolve(path), selector]);
@@ -70,8 +107,9 @@ export async function verifyCurrentVsix(path: string) {
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
-export async function packVsix(out: string, version = release) {
-  const work = mkdtempSync(join(tmpdir(), "floe-vsix-"));
+export async function packVsix(out: string, version = release, archiveDirectory = dirname(resolve(out))) {
+  const pins = archivePins(archiveDirectory);
+  const work = mkdtempSync(join(tmpdir(), "tangi-vsix-"));
   try {
     const source = join(repo, "editors/vscode");
     const extension = join(work, "extension");
@@ -82,15 +120,18 @@ export async function packVsix(out: string, version = release) {
     }
     const manifest = JSON.parse(readFileSync(join(source, "package.json"), "utf8"));
     delete manifest.scripts; delete manifest.devDependencies; delete manifest.dependencies;
-    manifest.version = editorVersion(version); manifest.floeRelease = version;
+    manifest.version = editorVersion(version); manifest.tangiRelease = version;
     writeFileSync(join(extension, "package.json"), JSON.stringify(manifest, null, 2));
+    writeFileSync(join(extension, "compiler-pins.json"), JSON.stringify({ version, pins }));
     copyFileSync(join(repo, "LICENSE"), join(extension, "LICENSE"));
     // Resolve the language client's shutdown helper beside the installed
     // bundle. Bun otherwise inlines the build machine's node_modules path.
     const build = await Bun.build({
       entrypoints: [join(source, "src/extension.ts")], target: "node", format: "cjs",
       external: ["vscode"], minify: true,
-      define: { __dirname: "extensionDirectory" }, banner: "const extensionDirectory = __dirname;",
+      define: { __dirname: "extensionDirectory", __TANGI_RELEASE_PINS__: JSON.stringify(pins),
+        __TANGI_RELEASE_VERSION__: JSON.stringify(version) },
+      banner: "const extensionDirectory = __dirname;",
     });
     assert(build.success, String(build.logs));
     mkdirSync(join(extension, "out"));
@@ -114,7 +155,7 @@ export async function packVsix(out: string, version = release) {
     <Identity Language="en-US" Version="${manifest.version}" Id="${manifest.name}" Publisher="${manifest.publisher}"/>
     <DisplayName>${Bun.escapeHTML(manifest.displayName)}</DisplayName>
     <Description xml:space="preserve">${Bun.escapeHTML(manifest.description)}</Description>
-    <Tags>floe,language server,typescript</Tags><Categories>Programming Languages</Categories><GalleryFlags>Public</GalleryFlags>
+    <Tags>tangi,language server,typescript</Tags><Categories>Programming Languages</Categories><GalleryFlags>Public</GalleryFlags>
     <Properties>
       <Property Id="Microsoft.VisualStudio.Code.Engine" Value="${manifest.engines.vscode}"/>
       <Property Id="Microsoft.VisualStudio.Services.Links.Source" Value="${manifest.repository.url}"/>

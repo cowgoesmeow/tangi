@@ -3,7 +3,6 @@ import Code from "./Code.astro";
 import LiveLesson from "./LiveLesson";
 import { demos } from "./demos";
 import { version } from "../package.json";
-const releases = "https://github.com/cowgoesmeow/floe-releases/releases";
 const examples = ["delivery", "readings", "station", "ice", "bundles", "checkout"].map((file) =>
   demos.find((d) => d.file === file)!,
 );
@@ -37,7 +36,7 @@ const projects = [
   <section class="shelf">
     <div class="wrap intro">
       <a class="release" href="/releases/">
-        Floe {version.split("-")[0]} <span>Independent fork ↗</span>
+        Tangi {version} <span>In development ↗</span>
       </a>
       <h1 id="_top">
         Make every
@@ -45,7 +44,7 @@ const projects = [
         <em>case count.</em>
       </h1>
       <p>
-        Floe is a functional language that compiles to TypeScript. Model the states your app can be
+        Tangi is a functional language that compiles to TypeScript. Model the states your app can be
         in, and let the compiler catch the ones you missed.
       </p>
       <div class="actions">
@@ -70,7 +69,7 @@ const projects = [
   <section class="wrap compare" id="examples" aria-labelledby="compare-title">
     <div class="section-head">
       <h2 id="compare-title">
-        Floe <em>and</em> TypeScript
+        Tangi <em>and</em> TypeScript
       </h2>
       <a href="/compare/">See compiler output →</a>
     </div>
@@ -87,9 +86,9 @@ const projects = [
               <div>
                 <h3>
                   <img src="/mark.svg" width="20" height="20" alt="" />
-                  Floe <small>{demo.file}.fl</small>
+                  Tangi <small>{demo.file}.tg</small>
                 </h3>
-                <Code code={demo.source} lang="floe" />
+                <Code code={demo.source} lang="tangi" />
               </div>
               <div>
                 <h3>
@@ -135,13 +134,13 @@ const projects = [
         </p>
         <a href="/language/data/">How pattern matching works →</a>
       </div>
-      <LiveLesson client:visible initial={challenge} title="delivery.fl" />
+      <LiveLesson client:visible initial={challenge} title="delivery.tg" />
     </div>
   </section>
   <div class="wrap next-links">
     <a href="/tour/">Take the interactive tour →</a>
     <a href="/library/">Browse the standard library →</a>
-    <a href="/why/">Why Floe? →</a>
+    <a href="/why/">Why Tangi? →</a>
   </div>
   <section class="wrap projects" id="tutorials">
     <div class="section-head">
@@ -151,7 +150,7 @@ const projects = [
       <a href="/tutorials/">All tutorials →</a>
     </div>
     <p>
-      Each project pairs a Floe module with a TypeScript implementation. Run both with the same
+      Each project pairs a Tangi module with a TypeScript implementation. Run both with the same
       inputs.
     </p>
     <div class="paths">
@@ -176,8 +175,8 @@ const projects = [
     </div>
     <div>
       <p>
-        Move one decision into a <code>.fl</code> file. Import the built module from your existing
-        app. Keep your framework, npm packages and test runner. There’s no Floe runtime to ship.
+        Move one decision into a <code>.tg</code> file. Import the built module from your existing
+        app. Keep your framework, npm packages and test runner. There’s no Tangi runtime to ship.
       </p>
       <a href="/tutorials/migration/">Migrate one module →</a>
       <a href="/projects/interop/">TypeScript and npm →</a>
@@ -187,12 +186,11 @@ const projects = [
   <footer>
     <div class="wrap">
       <p>
-        Floe is an experimental, independent fork of{" "}
-        <a href="https://github.com/floeorg/floe">Floe by floeorg</a> (MIT). Private source, public
-        binaries. Not affiliated with the original project.
+        Tangi is based on <a href="https://github.com/floeorg/floe">Floe by floeorg</a> (MIT).
+        Source is private; public Tangi binaries are planned, not published yet.
       </p>
       <nav aria-label="Resources">
-        <a href={releases}>Downloads ↗</a>
+        <a href="/releases/">Release notes</a>
         <a href="/reference/cli/">CLI</a>
         <a href="/llms.txt">LLMs</a>
         <a href="/llms-full.txt">Full text</a>

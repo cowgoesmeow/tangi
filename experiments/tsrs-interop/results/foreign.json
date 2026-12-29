@@ -8,7 +8,7 @@
       "optionalNonNullAssertion": "accepted"
     },
     "limitations": [
-      "TypeScript accepts escape hatches; Floe must reject or explicitly fence them",
+      "TypeScript accepts escape hatches; Tangi must reject or explicitly fence them",
       "AI SDK types only; no provider requests",
       "No eager expansion of recursive package types"
     ],

@@ -1,9 +1,9 @@
 -- Run from the checkout: nvim --headless -u NONE -i NONE -l scripts/verify-editor.lua
 local root = vim.fn.tempname()
-local file = root .. '/main.fl'
-local cli = vim.fn.exepath('floe')
+local file = root .. '/main.tg'
+local cli = vim.fn.exepath('tangi')
 local function verify()
-  assert(cli ~= '', 'put the built floe CLI on PATH')
+  assert(cli ~= '', 'put the built tangi CLI on PATH')
   vim.opt.runtimepath:prepend(vim.fn.getcwd() .. '/editors/neovim')
   vim.cmd('filetype on')
   vim.fn.mkdir(root, 'p')
@@ -16,7 +16,7 @@ local function verify()
   local good = 'export fn answer(): number { identity(42) }'
   vim.fn.writefile({ import, good }, file)
   local client
-  require('floe').setup({
+  require('tangi').setup({
     cmd = { cli, 'lsp' },
     auto_install_parser = false,
     -- Neovim on Linux leaves recursive watching opt-in.
@@ -33,8 +33,8 @@ local function verify()
   })
   vim.cmd.edit(vim.fn.fnameescape(file))
   local buf = vim.api.nvim_get_current_buf()
-  assert(vim.bo[buf].filetype == 'floe', 'filetype detection')
-  assert(vim.wait(10000, function() return client ~= nil end), 'Floe did not attach')
+  assert(vim.bo[buf].filetype == 'tangi', 'filetype detection')
+  assert(vim.wait(10000, function() return client ~= nil end), 'Tangi did not attach')
   assert(client.config.root_dir == root, 'LSP did not select the package root')
   local function query(method, column)
     local response = assert(client:request_sync('textDocument/' .. method, {
@@ -78,7 +78,7 @@ local function verify()
   write(sdk, declaration, false)
   write(root .. '/package.json', { '{"name":"editor-smoke","version":"2.0.0"}' }, false)
   write(root .. '/bun.lock', { '{"lockfileVersion":1}' }, false)
-  write(root .. '/floe.jsonc', { '{"runtime":"es"}' }, false)
+  write(root .. '/tangi.jsonc', { '{"runtime":"es"}' }, false)
 
   -- A non-BMP character takes two LSP code units but four editor bytes.
   local bad = 'const result = ["𝄞", missing]'

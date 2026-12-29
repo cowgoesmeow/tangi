@@ -1,4 +1,4 @@
-import * as api from "./.floe/main.d.fl";
+import * as api from "./.tangi/main.d.tg";
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;
 type Contracts = [

@@ -1,6 +1,6 @@
-// FLOE=/path/to/candidate FLOE_BASELINE=/path/to/installed node scripts/output-quality.mjs
-// Baseline only: FLOE=/home/arslan/.local/bin/floe node scripts/output-quality.mjs --output /tmp/output-baseline.json
-// Later: FLOE=/path/to/candidate node scripts/output-quality.mjs --compare /tmp/output-baseline.json
+// TANGI=/path/to/candidate TANGI_BASELINE=/path/to/installed node scripts/output-quality.mjs
+// Baseline only: TANGI=/home/arslan/.local/bin/tangi node scripts/output-quality.mjs --output /tmp/output-baseline.json
+// Later: TANGI=/path/to/candidate node scripts/output-quality.mjs --compare /tmp/output-baseline.json
 // raw_bytes excludes inline source-map comments; gzip_bytes compresses the minified bundle.
 // generated_temporaries is a naming heuristic; variables counts all AST declarations.
 // Metrics are observations, not brittle snapshots or arbitrary performance thresholds.
@@ -83,7 +83,7 @@ async function measure(binary, root) {
   writeFileSync(join(root, 'package.json'), '{"type":"module"}');
   const cases = [];
   for (const fixture of fixtures) {
-    const source = `${fixture.name}.fl`;
+    const source = `${fixture.name}.tg`;
     writeFileSync(join(root, source), fixture.source);
     exec('build', source, '--emit', 'js', '--out-dir', 'lib');
     const emitted = readFileSync(join(root, 'lib', `${fixture.name}.js`), 'utf8');
@@ -144,15 +144,15 @@ let savedBaseline;
 if (options.compare) {
   const report = JSON.parse(readFileSync(options.compare, 'utf8'));
   assert.equal(report.measurement_schema, measurementSchema,
-    'incompatible measurement schema; regenerate the 0.34 baseline with FLOE=/home/arslan/.local/bin/floe node scripts/output-quality.mjs --output BASELINE.json');
+    'incompatible measurement schema; regenerate the 0.34 baseline with TANGI=/home/arslan/.local/bin/tangi node scripts/output-quality.mjs --output BASELINE.json');
   savedBaseline = report.builds.at(-1);
   assert(savedBaseline, 'saved baseline has no build; regenerate the baseline');
 }
 const roots = [];
 try {
   const builds = [];
-  for (const binary of [process.env.FLOE_BASELINE, process.env.FLOE ?? 'target/ci/floe'].filter(Boolean)) {
-    const root = mkdtempSync(join(tmpdir(), 'floe-output-quality-'));
+  for (const binary of [process.env.TANGI_BASELINE, process.env.TANGI ?? 'target/ci/tangi'].filter(Boolean)) {
+    const root = mkdtempSync(join(tmpdir(), 'tangi-output-quality-'));
     roots.push(root);
     builds.push(await measure(binary, root));
   }

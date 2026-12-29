@@ -40,7 +40,7 @@ export const demos = [
   );
   return index < 0 ? "Not stocked" : \`Bundle \${index + 1}\`;
 }`,
-    note: "The customer sends a fresh list of SKUs. Floe compares the contents in order, while JavaScript’s indexOf checks array identity. Matching on Option keeps the missing case separate from the first bundle at index zero.",
+    note: "The customer sends a fresh list of SKUs. Tangi compares the contents in order, while JavaScript’s indexOf checks array identity. Matching on Option keeps the missing case separate from the first bundle at index zero.",
     call: 'findBundle([["tea"], ["tea", "cup"]], ["tea", "cup"])',
     result: "Bundle 2",
     link: "/tutorials/migration/",
@@ -75,7 +75,7 @@ function describe(state: Delivery): string {
 
 export const label = (id: string) =>
   describe({ kind: "sent", id });`,
-    note: "Only a sent delivery has a tracking ID. Add a fourth state and Floe names the missing case. Strict TypeScript also catches the incomplete switch here because the function promises a string.",
+    note: "Only a sent delivery has a tracking ID. Add a fourth state and Tangi names the missing case. Strict TypeScript also catches the incomplete switch here because the function promises a string.",
     call: 'label("A42")',
     result: "Tracking: A42",
     link: "/language/data/",
@@ -130,7 +130,7 @@ export function report(total: number, count: number): string {
   const result = average(total, count);
   return result.ok ? \`Average: \${result.value}°C\` : result.error;
 }`,
-    note: "Zero readings and an average of zero mean different things. Result keeps that distinction explicit. Floe provides Ok and Err; TypeScript uses a discriminated union.",
+    note: "Zero readings and an average of zero mean different things. Result keeps that distinction explicit. Tangi provides Ok and Err; TypeScript uses a discriminated union.",
     call: "report(0, 0)",
     result: "No readings",
     link: "/language/errors/#recover-from-an-error",

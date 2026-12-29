@@ -10,16 +10,16 @@ def items(response):
     return result if isinstance(result, list) else result.get("items", [])
 
 
-def linked_package(tmp_path, source, extension="fl"):
+def linked_package(tmp_path, source, extension="tg"):
     package = tmp_path / "packages" / "widgets"
     package.mkdir(parents=True)
     (package / "package.json").write_text(json.dumps({
         "name": "@demo/widgets",
-        "exports": {".": {"floe": f"./index.{extension}"}, "./extra": {"source": "./extra.fl"}, "./private": None},
+        "exports": {".": {"tangi": f"./index.{extension}"}, "./extra": {"source": "./extra.tg"}, "./private": None},
     }))
     (package / f"index.{extension}").write_text(source)
-    (package / "extra.fl").write_text('export fn extraWidget(): number { 2 }\n')
-    (package / "private.fl").write_text('export fn hiddenWidget(): number { 3 }\n')
+    (package / "extra.tg").write_text('export fn extraWidget(): number { 2 }\n')
+    (package / "private.tg").write_text('export fn hiddenWidget(): number { 3 }\n')
     app = tmp_path / "app"
     app.mkdir()
     (app / "package.json").write_text(json.dumps({"dependencies": {"@demo/widgets": "workspace:*"}}))
@@ -31,7 +31,7 @@ def linked_package(tmp_path, source, extension="fl"):
 
 def test_unopened_linked_exports_use_bare_import_and_hide_private(lsp, tmp_path):
     app = linked_package(tmp_path, 'export fn publicWidget(): number { 1 }\nfn privateWidget(): number { 0 }\n')
-    uri = (app / "main.fl").as_uri()
+    uri = (app / "main.tg").as_uri()
     open_doc(lsp, uri, "\n")
     suggestions = items(lsp.completion(uri, 0, 0))
     public = [item for item in suggestions if item["label"] == "publicWidget"]
@@ -44,16 +44,16 @@ def test_unopened_linked_exports_use_bare_import_and_hide_private(lsp, tmp_path)
 
 def test_linked_completion_tracks_unsaved_public_names(lsp, tmp_path):
     app = linked_package(tmp_path, 'export const oldWidget = 1\n')
-    uri = (app / 'main.fl').as_uri()
+    uri = (app / 'main.tg').as_uri()
     open_doc(lsp, uri, '\n')
-    open_doc(lsp, (tmp_path / 'packages/widgets/index.fl').as_uri(), 'export const newWidget = 2\n')
+    open_doc(lsp, (tmp_path / 'packages/widgets/index.tg').as_uri(), 'export const newWidget = 2\n')
     labels = completion_labels(lsp.completion(uri, 0, 0))
     assert 'newWidget' in labels and 'oldWidget' not in labels
 
 
 def test_existing_import_is_not_duplicated(lsp, tmp_path):
     app = linked_package(tmp_path, 'export fn publicWidget(): number { 1 }\n')
-    uri = (app / "main.fl").as_uri()
+    uri = (app / "main.tg").as_uri()
     open_doc(lsp, uri, 'import { publicWidget } from "@demo/widgets"\n\n')
     matches = [item for item in items(lsp.completion(uri, 1, 0)) if item["label"] == "publicWidget"]
     assert len(matches) == 1
@@ -61,7 +61,7 @@ def test_existing_import_is_not_duplicated(lsp, tmp_path):
 
 
 def test_typed_component_attributes_are_not_dom_attributes(lsp, tmp_path):
-    uri = (tmp_path / "component.fl").as_uri()
+    uri = (tmp_path / "component.tg").as_uri()
     source = 'struct Props { caption: string, count: number }\nfn Card(props: Props): number { 1 }\nconst view = <Card ca\n'
     open_doc(lsp, uri, source)
     result = items(lsp.completion(uri, 2, len("const view = <Card ca")))
@@ -70,7 +70,7 @@ def test_typed_component_attributes_are_not_dom_attributes(lsp, tmp_path):
 
 
 def test_member_context_filters_fields_and_globals(lsp, tmp_path):
-    uri = (tmp_path / "member.fl").as_uri()
+    uri = (tmp_path / "member.tg").as_uri()
     source = 'struct Profile { caption: string, count: number }\nconst profile = Profile { caption: "x", count: 1 }\nconst globalCaption = 1\nconst result = profile.ca\n'
     open_doc(lsp, uri, source)
     labels = completion_labels(lsp.completion(uri, 3, len("const result = profile.ca")))
@@ -83,7 +83,7 @@ def test_linked_typescript_public_exports(lsp, tmp_path):
     app = linked_package(tmp_path, 'export * from "./public";\n', "ts")
     target = tmp_path / "packages/widgets/public.ts"
     target.write_text('export function typedWidget(value: number): number { return value; }\nfunction secretWidget() { return 0; }\n')
-    uri = (app / "main.fl").as_uri()
+    uri = (app / "main.tg").as_uri()
     open_doc(lsp, uri, "\n")
     suggestions = items(lsp.completion(uri, 0, 0))
     exported = next(item for item in suggestions if item["label"] == "typedWidget")
@@ -95,7 +95,7 @@ def test_linked_typescript_public_exports(lsp, tmp_path):
 
 
 def test_component_attribute_already_present_is_not_suggested(lsp, tmp_path):
-    uri = (tmp_path / "existing_prop.fl").as_uri()
+    uri = (tmp_path / "existing_prop.tg").as_uri()
     source = 'struct Props { caption: string, count: number }\nfn Card(props: Props): number { 1 }\nconst view = <Card caption={"x"} c\n'
     open_doc(lsp, uri, source)
     labels = completion_labels(lsp.completion(uri, 2, len('const view = <Card caption={"x"} c')))
@@ -104,27 +104,27 @@ def test_component_attribute_already_present_is_not_suggested(lsp, tmp_path):
 
 
 def test_incomplete_let_keyword(lsp, tmp_path):
-    uri = (tmp_path / "keyword.fl").as_uri()
+    uri = (tmp_path / "keyword.tg").as_uri()
     open_doc(lsp, uri, "le")
     suggestions = items(lsp.completion(uri, 0, 2))
     assert next(item for item in suggestions if item["label"] == "let")["insertText"].startswith("let ")
 
 
 def test_import_quote_offers_local_and_declared_dependencies(lsp, tmp_path):
-    (tmp_path / "helper.fl").write_text("export const helper = 1\n")
-    (tmp_path / "floe.config.fl").write_text("const config = 1\n")
+    (tmp_path / "helper.tg").write_text("export const helper = 1\n")
+    (tmp_path / "tangi.config.tg").write_text("const config = 1\n")
     (tmp_path / "package.json").write_text(json.dumps({"dependencies": {"demo-library": "*", "@demo/ui": "*"}}))
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     source = 'import { helper } from "'
     open_doc(lsp, uri, source)
     labels = completion_labels(lsp.completion(uri, 0, len(source)))
     assert {"helper", "demo-library", "@demo/ui"} <= set(labels)
-    assert "floe.config" not in labels
+    assert "tangi.config" not in labels
 
 
 def test_dependency_prefix_replaces_scoped_specifier(lsp, tmp_path):
     (tmp_path / "package.json").write_text(json.dumps({"dependencies": {"@demo/ui": "*"}}))
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     source = 'import { Widget } from "@demo/u'
     open_doc(lsp, uri, source)
     suggestion = next(item for item in items(lsp.completion(uri, 0, len(source))) if item["label"] == "@demo/ui")
@@ -133,14 +133,14 @@ def test_dependency_prefix_replaces_scoped_specifier(lsp, tmp_path):
 
 
 def test_jsx_space_offers_attributes(lsp, tmp_path):
-    uri = (tmp_path / "jsx.fl").as_uri()
+    uri = (tmp_path / "jsx.tg").as_uri()
     source = "const view = <button "
     open_doc(lsp, uri, source)
     assert "className" in completion_labels(lsp.completion(uri, 0, len(source)))
 
 
 def test_comparison_does_not_enter_jsx_context(lsp, tmp_path):
-    uri = (tmp_path / "compare.fl").as_uri()
+    uri = (tmp_path / "compare.tg").as_uri()
     source = "const limit = 10\nconst result = 1 < li"
     open_doc(lsp, uri, source)
     labels = completion_labels(lsp.completion(uri, 1, len("const result = 1 < li")))
@@ -151,7 +151,7 @@ def test_comparison_does_not_enter_jsx_context(lsp, tmp_path):
 def test_pipe_modules_take_precedence_over_ambient_globals(lsp, tmp_path):
     (tmp_path / "tsconfig.json").write_text('{"compilerOptions":{"lib":["ES2022","DOM"]}}')
     for suffix, expected in [("Arr", "Array"), ("Array.", "map"), ("Array.red", "reduce"), ("Option.", "unwrapOr")]:
-        uri = (tmp_path / f"{expected}.fl").as_uri()
+        uri = (tmp_path / f"{expected}.tg").as_uri()
         line = f"    const result = items |> {suffix}"
         open_doc(lsp, uri, f"fn quote(items: Array<number>) {{\n{line}\n    items\n}}\n")
         labels = completion_labels(lsp.completion(uri, 1, len(line)))
@@ -160,22 +160,22 @@ def test_pipe_modules_take_precedence_over_ambient_globals(lsp, tmp_path):
 
 
 def test_bound_module_name_keeps_its_own_fields(lsp, tmp_path):
-    uri = (tmp_path / "bound.fl").as_uri()
+    uri = (tmp_path / "bound.tg").as_uri()
     line = "    Array.ca"
     open_doc(lsp, uri, f"struct Profile {{ caption: string }}\nfn read(Array: Profile) {{\n{line}\n}}\n")
     assert completion_labels(lsp.completion(uri, 2, len(line))) == ["caption"]
 
 
 def test_unknown_module_member_prefix_does_not_leak_keywords(lsp, tmp_path):
-    uri = (tmp_path / "module.fl").as_uri()
+    uri = (tmp_path / "module.tg").as_uri()
     source = "const result = Array.zzz"
     open_doc(lsp, uri, source)
     assert completion_labels(lsp.completion(uri, 0, len(source))) == []
 
 
 def test_module_name_and_side_effect_import(lsp, tmp_path):
-    (tmp_path / "helper.fl").write_text("export const value = 42\n")
-    uri = (tmp_path / "main.fl").as_uri()
+    (tmp_path / "helper.tg").write_text("export const value = 42\n")
+    uri = (tmp_path / "main.tg").as_uri()
     source = 'import "./he"\nconst values = Arr'
     open_doc(lsp, uri, source)
     result = items(lsp.completion(uri, 0, len('import "./he')))
@@ -189,7 +189,7 @@ def test_imported_member_prefix_keeps_unused_siblings(lsp, tmp_path):
         "export declare const sdk: { foo: number; foobar: string; "
         "rest: [string, ...number[]] };\n"
     )
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     source = 'import trusted { sdk } from "./foreign"\nexport const value = sdk.foo\n'
     assert not open_doc(lsp, uri, source).errors
     labels = completion_labels(lsp.completion(uri, 1, len("export const value = sdk.fo")))

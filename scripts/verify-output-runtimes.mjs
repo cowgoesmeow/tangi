@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// FLOE=/path/to/floe FLOE_PLAYWRIGHT_PROJECT=/local/project node scripts/verify-output-runtimes.mjs
+// TANGI=/path/to/tangi TANGI_PLAYWRIGHT_PROJECT=/local/project node scripts/verify-output-runtimes.mjs
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -11,17 +11,17 @@ import { fileURLToPath } from 'node:url';
 import { fixtures } from './output-corpus.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const binary = resolve(process.env.FLOE || join(repo, 'target/ci/floe'));
-assert(process.env.FLOE_PLAYWRIGHT_PROJECT, 'Set FLOE_PLAYWRIGHT_PROJECT to a local project containing @playwright/test');
-const require = createRequire(join(resolve(process.env.FLOE_PLAYWRIGHT_PROJECT), 'package.json'));
+const binary = resolve(process.env.TANGI || join(repo, 'target/ci/tangi'));
+assert(process.env.TANGI_PLAYWRIGHT_PROJECT, 'Set TANGI_PLAYWRIGHT_PROJECT to a local project containing @playwright/test');
+const require = createRequire(join(resolve(process.env.TANGI_PLAYWRIGHT_PROJECT), 'package.json'));
 const { chromium } = require('@playwright/test');
-const root = mkdtempSync(join(tmpdir(), 'floe-output-runtimes-'));
+const root = mkdtempSync(join(tmpdir(), 'tangi-output-runtimes-'));
 let server;
 let browser;
 try {
   writeFileSync(join(root, 'package.json'), '{"type":"module"}');
-  for (const fixture of fixtures) writeFileSync(join(root, `${fixture.name}.fl`), fixture.source);
-  writeFileSync(join(root, 'boundary.fl'), `export fn nullable(value: Option<number | null>): string {
+  for (const fixture of fixtures) writeFileSync(join(root, `${fixture.name}.tg`), fixture.source);
+  writeFileSync(join(root, 'boundary.tg'), `export fn nullable(value: Option<number | null>): string {
     match value { None -> "missing", Some(present) -> if present == null { "null" } else { "value" } }
 }
 export fn step(source: () -> Result<number, string>): Result<number, string> {
@@ -33,13 +33,13 @@ export async fn later(source: () -> Promise<Result<number, string>>): Result<num
     Ok(value + 2)
 }
 `);
-  writeFileSync(join(root, 'consumer.fl'), `import { nullable, step, later } from "./boundary"
+  writeFileSync(join(root, 'consumer.tg'), `import { nullable, step, later } from "./boundary"
 export fn classify(value: Option<number | null>): string { nullable(value) }
 export fn run(source: () -> Result<number, string>): Result<number, string> { step(source) }
 export async fn runLater(source: () -> Promise<Result<number, string>>): Result<number, string> { later(source) |> await }
 `);
   for (const name of [...fixtures.map(f => f.name), 'boundary', 'consumer']) {
-    execFileSync(binary, ['build', `${name}.fl`, '--emit', 'js', '--out-dir', 'lib'], { cwd: root, stdio: 'pipe' });
+    execFileSync(binary, ['build', `${name}.tg`, '--emit', 'js', '--out-dir', 'lib'], { cwd: root, stdio: 'pipe' });
   }
   // The same assertions and original generated modules run unchanged in all three engines.
   const harness = `
@@ -97,7 +97,7 @@ export async function verify() {
   for (const f of fixtures) writeFileSync(join(root, `${f.name}-oracle.mjs`), f.oracle);
   writeFileSync(join(root, 'harness.mjs'), harness);
   writeFileSync(join(root, 'runner.mjs'), `import { verify } from './harness.mjs'; console.log(JSON.stringify(await verify()));\n`);
-  writeFileSync(join(root, 'index.html'), '<!doctype html><meta charset="utf-8"><title>Floe runtime verification</title>');
+  writeFileSync(join(root, 'index.html'), '<!doctype html><meta charset="utf-8"><title>Tangi runtime verification</title>');
   const expected = { fixtures: fixtures.length, crossModule: true, negativeControls: 4 };
   for (const runtime of [process.execPath, process.env.BUN || 'bun']) {
     const output = execFileSync(runtime, [join(root, 'runner.mjs')], { cwd: root, encoding: 'utf8', timeout: 30000 });

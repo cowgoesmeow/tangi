@@ -22,7 +22,7 @@ export const projects: Record<string, Exercise[]> = {
       task: "Run the four supplied CLI commands, then switch the consumer to the handwritten TypeScript version.",
       checkpoint:
         "Both implementations print the exact four reports shown, including all three error messages.",
-      hint: "Rebuild the Floe module before running it. Only the import changes for the TypeScript alternative.",
+      hint: "Rebuild the Tangi module before running it. Only the import changes for the TypeScript alternative.",
     },
     {
       task: "Try -50 and 60 together, a blank argument, and two invalid arguments in one batch.",
@@ -80,7 +80,7 @@ export const projects: Record<string, Exercise[]> = {
       task: "Identify the exact files and runtime needed to deploy, then describe how you would restore the previous release.",
       checkpoint:
         "Your artifact includes package mappings, dist, the server, dependencies and lockfile; rollback restores the complete prior artifact.",
-      hint: "Copying dist alone loses #floe/backend resolution. Do not rebuild old source with a different compiler and call that the same artifact.",
+      hint: "Copying dist alone loses #tangi/backend resolution. Do not rebuild old source with a different compiler and call that the same artifact.",
     },
   ],
   migration: [
@@ -94,7 +94,7 @@ export const projects: Record<string, Exercise[]> = {
       task: "Create the strict consumer configuration and inspect the shared pricing cases.",
       checkpoint:
         "Both implementations remain reachable, and positive, zero and negative quantities have explicit expected results.",
-      hint: "Generate Floe declarations before checking the TypeScript consumer. Keep strict optional-property checks enabled.",
+      hint: "Generate Tangi declarations before checking the TypeScript consumer. Keep strict optional-property checks enabled.",
     },
     {
       task: "Explain why {} and { required: undefined } satisfy different contracts, then inspect the adapter assertions.",

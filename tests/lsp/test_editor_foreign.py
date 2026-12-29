@@ -13,7 +13,7 @@ def _project(lsp, tmp_path, declaration, expression='identity<string>("a", "b")'
     target = tmp_path / "foreign.ts"
     target.write_text(declaration)
     source = 'import { identity as local } from "./foreign"\nconst value = ' + expression.replace("identity", "local") + '\n'
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     open_doc(lsp, uri, source)
     return uri, source, target
 
@@ -27,15 +27,15 @@ def test_rest_calls_are_independent_of_first_import_signature(lsp, tmp_path, cal
         "export function sum(...values: number[]): number { return values.length; }\n"
     )
     source = 'import trusted { sum } from "./foreign"\n' + calls
-    errors = open_doc(lsp, (tmp_path / "main.fl").as_uri(), source).errors
+    errors = open_doc(lsp, (tmp_path / "main.tg").as_uri(), source).errors
     assert errors == [], errors
 
 
 def test_production_import_cannot_reach_a_suite_through_typescript(lsp, tmp_path):
-    (tmp_path / "secret.test.fl").write_text("export const secret = 42\n")
+    (tmp_path / "secret.test.tg").write_text("export const secret = 42\n")
     (tmp_path / "bridge.ts").write_text("import './secret.test'; export const value = 42;\n")
     source = 'import trusted { value } from "./bridge"\nexport const answer = value\n'
-    errors = open_doc(lsp, (tmp_path / "main.fl").as_uri(), source).errors
+    errors = open_doc(lsp, (tmp_path / "main.tg").as_uri(), source).errors
     assert any("test-only module" in error["message"] for error in errors), errors
 
 
@@ -97,7 +97,7 @@ def test_declaration_file_multiline_identifier_range(lsp, tmp_path):
     target = tmp_path / 'foreign.d.ts'
     target.write_text('/** Generic declaration. */\nexport declare function\n  identity<T>(value: T): T;\n')
     source = 'import { identity } from "./foreign"\nconst value = identity(1)\n'
-    uri = (tmp_path / 'main.fl').as_uri()
+    uri = (tmp_path / 'main.tg').as_uri()
     open_doc(lsp, uri, source)
     locations = def_locations(lsp.goto_definition(uri, *at(source, 'identity', nth=1)))
     assert locations == [{'uri': target.as_uri(), 'range': {
@@ -135,7 +135,7 @@ def test_constant_hover_preserves_initializer_and_inferred_type(lsp, tmp_path, l
     target = tmp_path / "foreign.ts"
     target.write_text(f"/** Current count. */\nexport const count = {literal};\n")
     source = 'import { count as total } from "./foreign"\nconst value = total\n'
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     open_doc(lsp, uri, source)
     for occurrence in (0, 1):
         text = hover_text(lsp.hover(uri, *at(source, "total", nth=occurrence)))
@@ -148,7 +148,7 @@ def test_annotated_constant_hover_preserves_type_and_value(lsp, tmp_path):
     target = tmp_path / "foreign.ts"
     target.write_text('export const label: string = "ready";\n')
     source = 'import { label } from "./foreign"\nconst value = label\n'
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     open_doc(lsp, uri, source)
     text = hover_text(lsp.hover(uri, *at(source, "label", nth=1)))
     assert 'label: string = "ready"' in text
@@ -179,9 +179,9 @@ def _signature(lsp, uri, source, argument):
     return response["result"]
 
 
-def test_imported_floe_signature_help_includes_active_argument(lsp, tmp_path):
-    (tmp_path / "cost.fl").write_text("export fn cost(price: number, qty: number) { price * qty }")
-    uri = (tmp_path / "main.fl").as_uri()
+def test_imported_tangi_signature_help_includes_active_argument(lsp, tmp_path):
+    (tmp_path / "cost.tg").write_text("export fn cost(price: number, qty: number) { price * qty }")
+    uri = (tmp_path / "main.tg").as_uri()
     source = 'import { cost } from "./cost"\nconst total = cost(12, 3)'
     assert not open_doc(lsp, uri, source).errors
     help_info = _signature(lsp, uri, source, "3)")
@@ -201,7 +201,7 @@ def _foreign_editor_answer(lsp, uri, source, argument):
 def test_export_star_and_alias_preserve_foreign_editor_information(lsp, tmp_path):
     target = _barrel(tmp_path)
     source = 'import trusted { increment as local } from "./barrel"\nconst result = local(41)\n'
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     assert not open_doc(lsp, uri, source).errors
     locations, hover, signature = _foreign_editor_answer(lsp, uri, source, "41")
     assert locations == [{"uri": target.as_uri(), "range": {
@@ -224,7 +224,7 @@ def test_shadowed_foreign_alias_never_uses_foreign_definition_or_signature(
 ):
     target = _barrel(tmp_path)
     source = 'import { increment as local } from "./barrel"\n' + body
-    uri = (tmp_path / "shadow.fl").as_uri()
+    uri = (tmp_path / "shadow.tg").as_uri()
     open_doc(lsp, uri, source)
     locations, hover, signature = _foreign_editor_answer(lsp, uri, source, "1)")
     assert all(location["uri"] != target.as_uri() for location in locations)
@@ -239,7 +239,7 @@ def test_foreign_editor_recovers_after_broken_edit_and_matches_clean_diagnostics
     lsp, tmp_path, request
 ):
     _barrel(tmp_path)
-    path = tmp_path / "main.fl"
+    path = tmp_path / "main.tg"
     uri = path.as_uri()
     valid = 'import trusted { increment as local } from "./barrel"\nconst result = local(41)\n'
     path.write_text(valid)
@@ -260,7 +260,7 @@ def test_foreign_editor_recovers_after_broken_edit_and_matches_clean_diagnostics
         argument = "41" if version == 2 else '"wrong"'
         assert _foreign_editor_answer(lsp, uri, source, argument) == initial
 
-    clean_uri = (tmp_path / "clean.fl").as_uri()
+    clean_uri = (tmp_path / "clean.tg").as_uri()
     clean_errors = open_doc(lsp, clean_uri, invalid).errors
     assert errors == clean_errors
     assert _foreign_editor_answer(lsp, clean_uri, invalid, '"wrong"') == initial
@@ -269,7 +269,7 @@ def test_foreign_editor_recovers_after_broken_edit_and_matches_clean_diagnostics
     assert "string" in argument_error["message"] and "number" in argument_error["message"]
 
     path.write_text(invalid)
-    binary = Path(request.config.getoption("--floe-bin")).resolve()
+    binary = Path(request.config.getoption("--tangi-bin")).resolve()
     result = subprocess.run(
         [binary, "check", path], cwd=tmp_path, capture_output=True, text=True, timeout=10,
     )
@@ -303,7 +303,7 @@ def test_plain_object_tuple_diagnostics_follow_member_demand(
         'import trusted { sdk } from "./foreign"\n'
         f"export const value = {expression}\n"
     )
-    errors = open_doc(lsp, (tmp_path / "main.fl").as_uri(), source).errors
+    errors = open_doc(lsp, (tmp_path / "main.tg").as_uri(), source).errors
     assert len(errors) == expected_errors, errors
     if expected_errors:
         assert errors[0]["code"] == "E059", errors

@@ -5,7 +5,7 @@ import { createRef } from "react";
 import { Panel, buttonRef, clicks, onButtonClick } from "./sdk";
 
 build(import.meta.dir, "sdk.tsx");
-const api = await import("./.floe/main.tsx");
+const api = await import("./.tangi/main.tsx");
 assert.equal(renderToStaticMarkup(api.view("A&B")), '<button title="A&amp;B"><span>A&amp;B</span></button>');
 const event = new Event("click", { cancelable: true });
 api.prevent().props.onClick(event);

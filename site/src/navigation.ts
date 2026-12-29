@@ -1,11 +1,11 @@
 const root = document.documentElement;
 const mode = document.querySelector<HTMLSelectElement>("#mode")!;
-mode.value = localStorage.getItem("floe-theme") || "auto";
+mode.value = localStorage.getItem("tangi-theme") || "auto";
 mode.onchange = () => {
-  if (mode.value === "auto") localStorage.removeItem("floe-theme");
-  else localStorage.setItem("floe-theme", mode.value);
+  if (mode.value === "auto") localStorage.removeItem("tangi-theme");
+  else localStorage.setItem("tangi-theme", mode.value);
   root.dataset.theme =
-    localStorage.getItem("floe-theme") ||
+    localStorage.getItem("tangi-theme") ||
     (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
 };
 const menu = document.querySelector<HTMLButtonElement>("#menu")!;

@@ -5,8 +5,8 @@ set -euo pipefail
 
 NUM="$1"
 REPO_ROOT="$(git rev-parse --show-toplevel)"
-WT_DIR="$REPO_ROOT/../floe-worktrees/$NUM"
-DB_NAME="floe_wt_$NUM"
+WT_DIR="$REPO_ROOT/../tangi-worktrees/$NUM"
+DB_NAME="tangi_wt_$NUM"
 
 git worktree remove "$WT_DIR" 2>/dev/null || true
 dropdb "$DB_NAME" 2>/dev/null || true

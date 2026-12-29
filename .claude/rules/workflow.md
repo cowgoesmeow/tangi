@@ -66,7 +66,7 @@ feature/#409.llm-infrastructure -> main            <- one final PR
 ```
 
 **Epic workflow (only when explicitly requested):**
-1. Create the epic branch: `git worktree add ../floe-worktrees/<epic-num> -b feature/#<num>.<summary> main`
+1. Create the epic branch: `git worktree add ../tangi-worktrees/<epic-num> -b feature/#<num>.<summary> main`
 2. **Immediately create the epic PR** (even if empty) so progress is visible
 3. Sub-issue worktrees branch off the **epic branch**, not main
 4. Sub-issue PRs target the **epic branch** (`gh pr create --base feature/#<epic-num>.<summary>`)
@@ -112,7 +112,7 @@ Each task gets its own isolated worktree. See worktrees rule for the full workfl
 
 ```bash
 mise run worktree:setup <num> feature/#<num>.<summary>
-cd ../floe-worktrees/<num>
+cd ../tangi-worktrees/<num>
 ```
 
 Do all work — editing, building, testing, committing — from inside this directory.
@@ -122,7 +122,7 @@ Do all work — editing, building, testing, committing — from inside this dire
 Before touching any file or running any command, confirm you are in the right place:
 
 ```bash
-pwd                       # must be .../floe-worktrees/<num>
+pwd                       # must be .../tangi-worktrees/<num>
 git branch --show-current # must be your issue branch
 ```
 

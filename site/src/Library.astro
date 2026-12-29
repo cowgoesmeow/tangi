@@ -41,7 +41,7 @@ const summaries: Record<string, string> = {
         {api.length} functions · {modules.length} modules
       </strong>
       <br />
-      Compiler built-ins. Ordinary TypeScript output. No Floe runtime.
+      Compiler built-ins. Ordinary TypeScript output. No Tangi runtime.
     </p>
     <a href="#library-guide">
       How to read a signature <span aria-hidden="true">↘</span>
@@ -99,7 +99,7 @@ const summaries: Record<string, string> = {
       <code>values |&gt; Array.map((n) =&gt; n * 2)</code>
     </div>
     <p>
-      Examples below were compiled and executed with Floe {examples[0].compiler}. “Run example”
+      Examples below were compiled and executed with Tangi {examples[0].compiler}. “Run example”
       executes that compiler-produced JavaScript in a sandbox without network access. The TypeScript
       tab shows the real compiler output.
     </p>
@@ -131,7 +131,7 @@ const summaries: Record<string, string> = {
               <span class="example-kicker">Try it</span> {example.title}
             </summary>
             <div class="example-content">
-              <Code lang="floe" code={example.source} />
+              <Code lang="tangi" code={example.source} />
               {example.fixture && (
                 <p class="fixture-note">
                   Called with{" "}
@@ -191,7 +191,7 @@ const summaries: Record<string, string> = {
     </button>
   </div>
   <p class="source-note">
-    Signatures come from <code>crates/floe-core/src/stdlib</code>, the compiler's own registry.
+    Signatures come from <code>crates/tangi-core/src/stdlib</code>, the compiler's own registry.
     Collection callbacks, safe lookups, and return types match the registered API.
   </p>
 </section>

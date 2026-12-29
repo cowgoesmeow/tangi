@@ -17,7 +17,7 @@ export fn unchangedValue(): string { inspect(Unchanged, Value(0)) }
 export fn omitted(): string { inspect() }
 export fn bareLegacy(flag: Option<boolean>): string { flag |> inspect }
 '''
-    assert not open_and_diagnose(lsp, (tmp_path / "main.fl").as_uri(), source).errors
+    assert not open_and_diagnose(lsp, (tmp_path / "main.tg").as_uri(), source).errors
 
 
 def test_optional_nullable_arguments_reject_wrong_payload(lsp, tmp_path):
@@ -28,7 +28,7 @@ def test_optional_nullable_arguments_reject_wrong_payload(lsp, tmp_path):
     source = '''import trusted { inspect } from "./wire"
 export fn wrong(flag: Settable<string>): string { inspect(flag) }
 '''
-    assert open_and_diagnose(lsp, (tmp_path / "main.fl").as_uri(), source).errors
+    assert open_and_diagnose(lsp, (tmp_path / "main.tg").as_uri(), source).errors
 
 
 def test_required_nullable_argument_accepts_null(lsp, tmp_path):
@@ -41,7 +41,7 @@ export fn cleared(): string { inspect(null) }
 export fn literal(): string { inspect("value") }
 export fn nullable(value: string | null): string { inspect(value) }
 '''
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     assert not open_and_diagnose(lsp, uri, source).errors
 
 
@@ -54,4 +54,4 @@ def test_required_nullable_argument_rejects_absence(lsp, tmp_path, body):
     source = f'''import trusted {{ inspect }} from "./wire"
 export fn absent(value: Option<string>): string {{ {body} }}
 '''
-    assert open_and_diagnose(lsp, (tmp_path / "main.fl").as_uri(), source).errors
+    assert open_and_diagnose(lsp, (tmp_path / "main.tg").as_uri(), source).errors

@@ -6,14 +6,14 @@ import { createInterface } from "node:readline";
 
 const run = promisify(execFile);
 
-export interface FloeOptions {
-  /** Override the project-local CLI or the floe executable on PATH. */
+export interface TangiOptions {
+  /** Override the project-local CLI or the tangi executable on PATH. */
   compiler?: string;
   /** Project directory used for tsconfig, imports and output containment. */
   root?: string;
   /** Select the configured target matching the bundler's runtime. */
   platform?: "client" | "ssr" | "bun";
-  /** Explicit configured Floe environment, when supplied by the integration. */
+  /** Explicit configured Tangi environment, when supplied by the integration. */
   environment?: string;
 }
 
@@ -41,13 +41,13 @@ const NATIVE_EXTENSIONS = [".tsx", ".ts", ".jsx", ".js", ".mjs", ".cjs", ".mts",
 const isFile = (path: string) => statSync(path, { throwIfNoEntry: false })?.isFile() === true;
 
 /** Bun and esbuild should only claim an extensionless request if no native file wins. */
-export function resolveFloeFile(path: string): { path: string } | undefined {
-  if (path.endsWith(".fl")) return { path };
-  if (!isFile(path + ".fl") || isFile(path)) return;
+export function resolveTangiFile(path: string): { path: string } | undefined {
+  if (path.endsWith(".tg")) return { path };
+  if (!isFile(path + ".tg") || isFile(path)) return;
   for (const extension of NATIVE_EXTENSIONS) {
     if (isFile(path + extension) || isFile(join(path, "index" + extension))) return;
   }
-  return { path: path + ".fl" };
+  return { path: path + ".tg" };
 }
 
 type ModuleResult = Omit<CompileResult, "map">;
@@ -73,11 +73,11 @@ export function createModuleHost() {
     for (const worker of workers.values()) worker.close();
     workers.clear();
   }
-  async function load(filename: string, projectRoot: string, options: FloeOptions = {}, resolveImports = false): Promise<ModuleResult> {
+  async function load(filename: string, projectRoot: string, options: TangiOptions = {}, resolveImports = false): Promise<ModuleResult> {
     const cwd = resolve(options.root ?? projectRoot);
-    const bin = "node_modules/.bin/floe";
+    const bin = "node_modules/.bin/tangi";
     const local = options.compiler ? undefined : findAncestor(cwd, bin);
-    const compiler = options.compiler ?? (local ? join(local, bin) : "floe");
+    const compiler = options.compiler ?? (local ? join(local, bin) : "tangi");
     const args = ["build", "--module-json", "--module-session"];
     if (resolveImports) args.push("--resolve-imports");
     if (options.platform) args.push("--platform", options.platform);
@@ -95,7 +95,7 @@ export function createModuleHost() {
       let stderr = "";
       let dead = false;
       let idle: NodeJS.Timeout | undefined;
-      const stop = (error = new Error("Floe module worker closed")) => {
+      const stop = (error = new Error("Tangi module worker closed")) => {
         dead = true;
         clearTimeout(idle);
         if (workers.get(key)?.child === child) workers.delete(key);
@@ -104,17 +104,17 @@ export function createModuleHost() {
         child.kill();
       };
       child.on("error", stop);
-      child.on("exit", () => stop(new Error(stderr || "Floe module worker exited")));
+      child.on("exit", () => stop(new Error(stderr || "Tangi module worker exited")));
       child.stdin.on("error", stop);
       child.stderr.on("data", (chunk) => { stderr = (stderr + chunk).slice(-32 * 1024 * 1024); });
       createInterface({ input: child.stdout }).on("line", (line) => {
         const current = active;
         active = undefined;
-        if (!current) return stop(new Error("Unexpected Floe module response"));
+        if (!current) return stop(new Error("Unexpected Tangi module response"));
         try {
           const response = JSON.parse(line);
           if (response.error) current.reject(new Error(response.error));
-          else if (response.result?.version !== 1) current.reject(new Error("Unsupported Floe module protocol"));
+          else if (response.result?.version !== 1) current.reject(new Error("Unsupported Tangi module protocol"));
           else current.resolve(response.result);
         } catch (error) {
           current.reject(error instanceof Error ? error : new Error(String(error)));
@@ -130,10 +130,10 @@ export function createModuleHost() {
           // Use the executor API supported by the project's ES2022 library target.
           const result = queue.then(() => new Promise<ModuleResult>((resolve, reject) => {
             if (dead) {
-              reject(new Error("Floe module worker closed"));
+              reject(new Error("Tangi module worker closed"));
               return;
             }
-            const timeout = setTimeout(() => stop(new Error("Floe module request timed out")), 30_000);
+            const timeout = setTimeout(() => stop(new Error("Tangi module request timed out")), 30_000);
             active = {
               resolve: (value) => { clearTimeout(timeout); resolve(value); },
               reject: (error) => { clearTimeout(timeout); reject(error); },
@@ -158,7 +158,7 @@ export function createModuleHost() {
   }
   return {
     loadModule: load,
-    compileModule: async (filename: string, root: string, options: FloeOptions = {}) =>
+    compileModule: async (filename: string, root: string, options: TangiOptions = {}) =>
       separateMap(await load(filename, root, options)),
     close,
     invalidate,
@@ -168,13 +168,13 @@ export function createModuleHost() {
 export async function loadModule(
   filename: string,
   projectRoot: string,
-  options: FloeOptions = {},
+  options: TangiOptions = {},
   resolveImports = false,
 ): Promise<Omit<CompileResult, "map">> {
   const cwd = resolve(options.root ?? projectRoot);
-  const bin = "node_modules/.bin/floe";
+  const bin = "node_modules/.bin/tangi";
   const local = options.compiler ? undefined : findAncestor(cwd, bin);
-  const compiler = options.compiler ?? (local ? join(local, bin) : "floe");
+  const compiler = options.compiler ?? (local ? join(local, bin) : "tangi");
   const args = ["build", "--module-json"];
   if (resolveImports) args.push("--resolve-imports");
   if (options.platform) args.push("--platform", options.platform);
@@ -187,7 +187,7 @@ export async function loadModule(
       cwd, encoding: "utf8", timeout: 30_000, maxBuffer: 32 * 1024 * 1024,
     }).then(({ stdout }) => {
       const result = JSON.parse(stdout);
-      if (result.version !== 1) throw new Error("Unsupported Floe module protocol: " + result.version);
+      if (result.version !== 1) throw new Error("Unsupported Tangi module protocol: " + result.version);
       return { code: result.code, dependencies: result.dependencies, resolutions: result.resolutions ?? {} };
     });
     pending.set(key, request);
@@ -200,7 +200,7 @@ export async function loadModule(
 export async function compileModule(
   filename: string,
   projectRoot: string,
-  options: FloeOptions = {},
+  options: TangiOptions = {},
 ): Promise<CompileResult> {
   return separateMap(await loadModule(filename, projectRoot, options));
 }

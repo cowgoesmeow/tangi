@@ -1,12 +1,12 @@
 {
-  "name": "floe-store",
+  "name": "tangi-store",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "check": "floe check src/ && floe build src/ && bun check --no-script"
+    "check": "tangi check src/ && tangi build src/ && bun check --no-script"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.101.4",
@@ -17,7 +17,7 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
-    "@floeorg/vite-plugin": "workspace:*",
+    "@tangilang/vite-plugin": "workspace:*",
     "@tailwindcss/vite": "^4.3.3",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",

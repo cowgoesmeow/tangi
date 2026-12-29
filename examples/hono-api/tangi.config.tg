@@ -1,0 +1,6 @@
+import { defineConfig } from "tangi/config"
+
+// The request handler uses Web Worker APIs, not the Node test host.
+const config = defineConfig({ runtime: "worker" })
+
+export default config

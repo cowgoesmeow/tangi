@@ -1,15 +1,15 @@
 ---
 title: Build a backend boundary
-description: A tested Floe handler with a TypeScript HTTP adapter and explicit deployment steps.
+description: A tested Tangi handler with a TypeScript HTTP adapter and explicit deployment steps.
 ---
 
-Keep HTTP transport in TypeScript and put a small request decision in Floe. This starter is deliberately not a production authentication, persistence or rate-limiting system.
+Keep HTTP transport in TypeScript and put a small request decision in Tangi. This starter is deliberately not a production authentication, persistence or rate-limiting system.
 
 ## Create the starter
 
-Follow the [pinned installation](/start/), then run `floe init backend-demo`, `cd backend-demo` and `bun install`. Save only the Floe implementation as `src/backend.fl`; the TypeScript version is the equivalent alternative.
+Follow the [pinned installation](/start/), then run `tangi init backend-demo`, `cd backend-demo` and `bun install`. Save only the Tangi implementation as `src/backend.tg`; the TypeScript version is the equivalent alternative.
 
-```floe title="backend.fl"
+```tangi title="backend.tg"
 export struct Reply { status: number, body: string }
 
 enum Route { Health, Missing, }
@@ -47,14 +47,14 @@ export function respond(method: string, path: string): Reply {
 }
 ```
 
-Floe checks both route cases. Both implementations return plain response data; neither trusts arbitrary JSON as a domain record.
+Tangi checks both route cases. Both implementations return plain response data; neither trusts arbitrary JSON as a domain record.
 
 ## Exercise the same consumer
 
-Run `floe fmt src/backend.fl`, `floe check src` and `bun run build`. Save this root-level `main.ts` and run `bun main.ts`:
+Run `tangi fmt src/backend.tg`, `tangi check src` and `bun run build`. Save this root-level `main.ts` and run `bun main.ts`:
 
 ```ts title="main.ts"
-import { respond } from "#floe/backend";
+import { respond } from "#tangi/backend";
 
 for (const [method, path, status, body] of [
   ["GET", "/health", 200, "ok"],
@@ -77,9 +77,9 @@ This test checks status and body, including negative cases, not just whether the
 
 ## Preserve ordered asynchronous effects
 
-An account confirmation has a different boundary: lookup must finish before saving, and an absent account must not trigger a write. Save this as `src/confirm.fl`:
+An account confirmation has a different boundary: lookup must finish before saving, and an absent account must not trigger a write. Save this as `src/confirm.tg`:
 
-```floe title="confirm.fl"
+```tangi title="confirm.tg"
 export async fn confirm(
     lookup: () -> Promise<Option<number>>,
     save: (number) -> Promise<Option<string>>,
@@ -104,7 +104,7 @@ export async function confirm(
 Rebuild and replace the root `main.ts` with this consumer. Run `bun main.ts` again.
 
 ```ts title="main.ts"
-import { confirm } from "#floe/confirm";
+import { confirm } from "#tangi/confirm";
 
 for (const id of [undefined, 0]) {
   const result = await confirm(
@@ -127,7 +127,7 @@ receipt:0
 Create `server.ts` at the project root:
 
 ```ts title="server.ts"
-import { respond } from "#floe/backend";
+import { respond } from "#tangi/backend";
 
 Bun.serve({
   port: 3000,
@@ -145,8 +145,8 @@ Run `bun server.ts`. In another terminal run `curl -i http://localhost:3000/heal
 
 ## Debug and deploy
 
-First reproduce a wrong decision with `bun main.ts`. Run `floe check src` before inspecting emitted output. For a runtime breakpoint use `bun --inspect-brk server.ts` and attach a Bun-compatible debugger; step through the generated handler when source-map support is unavailable. Never hand-edit generated files: change `.fl` and rebuild.
+First reproduce a wrong decision with `bun main.ts`. Run `tangi check src` before inspecting emitted output. For a runtime breakpoint use `bun --inspect-brk server.ts` and attach a Bun-compatible debugger; step through the generated handler when source-map support is unavailable. Never hand-edit generated files: change `.tg` and rebuild.
 
-Build in CI with the pinned compiler and `bun install --frozen-lockfile`, then run `bun run build` and `bun main.ts`. Ship `server.ts`, `dist/`, `package.json`, the lockfile and any runtime dependencies together to a host with the pinned Bun runtime. Start with `bun server.ts`; the host needs no Floe compiler. Preserve package `imports` mappings: copying `dist/` alone does not preserve `#floe/backend`. Configure the host's listening port, TLS, process supervision and health probe explicitly before exposing it publicly. Do not copy development secrets into the artifact.
+Build in CI with the pinned compiler and `bun install --frozen-lockfile`, then run `bun run build` and `bun main.ts`. Ship `server.ts`, `dist/`, `package.json`, the lockfile and any runtime dependencies together to a host with the pinned Bun runtime. Start with `bun server.ts`; the host needs no Tangi compiler. Preserve package `imports` mappings: copying `dist/` alone does not preserve `#tangi/backend`. Configure the host's listening port, TLS, process supervision and health probe explicitly before exposing it publicly. Do not copy development secrets into the artifact.
 
 For rollback restore the previous application artifact, package mappings, runtime and dependency lock together. Rebuilding old source with a new compiler is not the same artifact. See [version recovery](/start/#upgrade).

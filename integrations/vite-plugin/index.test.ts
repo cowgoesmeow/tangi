@@ -3,7 +3,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { watch, type FSWatcher } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import floe from "./src/index";
+import tangi from "./src/index";
 
 // Exercise the plugin boundary without coupling to Vite's version-specific hook types.
 function hook(plugin: object, name: string) {
@@ -13,7 +13,7 @@ function hook(plugin: object, name: string) {
 }
 
 test("client and server compilation, resolutions, failures and HMR stay isolated", async () => {
-  const root = await mkdtemp(join(tmpdir(), "floe-vite-environments-"));
+  const root = await mkdtemp(join(tmpdir(), "tangi-vite-environments-"));
   try {
     const compiler = join(root, "compiler");
     const failure = join(root, "fail-server");
@@ -26,14 +26,14 @@ for await (const line of createInterface({input:process.stdin})) {
 if (platform === 'ssr' && await Bun.file(${JSON.stringify(failure)}).exists()) {
   console.log(JSON.stringify({error:"rejected server edit"}));
 } else {
-console.log(JSON.stringify({result:{version:1,code:platform + ':' + env,dependencies:[${JSON.stringify(root)} + '/' + platform + '.fl'],resolutions:{'./dep.js':${JSON.stringify(root)} + '/' + platform + '.fl'}}}));
+console.log(JSON.stringify({result:{version:1,code:platform + ':' + env,dependencies:[${JSON.stringify(root)} + '/' + platform + '.tg'],resolutions:{'./dep.js':${JSON.stringify(root)} + '/' + platform + '.tg'}}}));
 }
 }
 `);
     await chmod(compiler, 0o755);
-    const plugin = floe({ compiler, environments: { browser: "web", render: "backend" } });
+    const plugin = tangi({ compiler, environments: { browser: "web", render: "backend" } });
     hook(plugin, "configResolved")({}, { root, createResolver: () => () => null, resolve: { conditions: [] } });
-    const file = join(root, "entry.client.fl");
+    const file = join(root, "entry.client.tg");
     const clientNode = { id: "client" };
     const serverNode = { id: "server" };
     const clientInvalidated: object[] = [];
@@ -51,29 +51,29 @@ console.log(JSON.stringify({result:{version:1,code:platform + ':' + env,dependen
     const server = context("render", "server", serverNode, serverInvalidated);
     expect((await hook(plugin, "load")(client, file)).code).toBe("client:web");
     expect((await hook(plugin, "load")(server, file)).code).toBe("ssr:backend");
-    expect(await hook(plugin, "resolveId")(client, "./dep.js", file, {})).toBe(join(root, "client.fl"));
-    expect(await hook(plugin, "resolveId")(server, "./dep.js", file, {})).toBe(join(root, "ssr.fl"));
-    expect(hook(plugin, "hotUpdate")(client, { file: join(root, "ssr.fl"), modules: [] })).toEqual([]);
-    expect(hook(plugin, "hotUpdate")(server, { file: join(root, "ssr.fl"), modules: [] })).toEqual([serverNode]);
+    expect(await hook(plugin, "resolveId")(client, "./dep.js", file, {})).toBe(join(root, "client.tg"));
+    expect(await hook(plugin, "resolveId")(server, "./dep.js", file, {})).toBe(join(root, "ssr.tg"));
+    expect(hook(plugin, "hotUpdate")(client, { file: join(root, "ssr.tg"), modules: [] })).toEqual([]);
+    expect(hook(plugin, "hotUpdate")(server, { file: join(root, "ssr.tg"), modules: [] })).toEqual([serverNode]);
     expect(clientInvalidated).toEqual([]);
     await writeFile(failure, "");
-    await expect(hook(plugin, "load")(server, file)).rejects.toThrow("Floe compilation failed");
+    await expect(hook(plugin, "load")(server, file)).rejects.toThrow("Tangi compilation failed");
     expect(await hook(plugin, "resolveId")(server, "./dep.js", file, {})).toBeNull();
-    expect(await hook(plugin, "resolveId")(client, "./dep.js", file, {})).toBe(join(root, "client.fl"));
-    expect(hook(plugin, "hotUpdate")(client, { file: join(root, "unrelated.fl"), modules: [] })).toEqual([]);
-    expect(hook(plugin, "hotUpdate")(server, { file: join(root, "unrelated.fl"), modules: [] })).toEqual([serverNode]);
+    expect(await hook(plugin, "resolveId")(client, "./dep.js", file, {})).toBe(join(root, "client.tg"));
+    expect(hook(plugin, "hotUpdate")(client, { file: join(root, "unrelated.tg"), modules: [] })).toEqual([]);
+    expect(hook(plugin, "hotUpdate")(server, { file: join(root, "unrelated.tg"), modules: [] })).toEqual([serverNode]);
     await rm(failure);
     await hook(plugin, "load")(server, file);
-    expect(hook(plugin, "hotUpdate")(server, { file: join(root, "unrelated.fl"), modules: [] })).toEqual([]);
+    expect(hook(plugin, "hotUpdate")(server, { file: join(root, "unrelated.tg"), modules: [] })).toEqual([]);
     // Older Vite supplies SSR through hook options instead of this.environment.
     const legacy = { ...client, environment: undefined };
     expect((await hook(plugin, "load")(legacy, file, { ssr: true })).code).toBe("ssr:inferred");
     expect((await hook(plugin, "load")(legacy, file, { ssr: false })).code).toBe("client:inferred");
-    expect(await hook(plugin, "resolveId")(legacy, "./dep.js", file, { ssr: true })).toBe(join(root, "ssr.fl"));
-    expect(await hook(plugin, "resolveId")(legacy, "./dep.js", file, { ssr: false })).toBe(join(root, "client.fl"));
+    expect(await hook(plugin, "resolveId")(legacy, "./dep.js", file, { ssr: true })).toBe(join(root, "ssr.tg"));
+    expect(await hook(plugin, "resolveId")(legacy, "./dep.js", file, { ssr: false })).toBe(join(root, "client.tg"));
     const graph = client.environment.moduleGraph;
-    expect(hook(plugin, "handleHotUpdate")({}, { file: join(root, "client.fl"), modules: [], server: { moduleGraph: graph } })).toEqual([clientNode]);
-    expect(hook(plugin, "handleHotUpdate")({}, { file: join(root, "client.fl"), modules: [], server: { environments: {}, moduleGraph: graph } })).toBeUndefined();
+    expect(hook(plugin, "handleHotUpdate")({}, { file: join(root, "client.tg"), modules: [], server: { moduleGraph: graph } })).toEqual([clientNode]);
+    expect(hook(plugin, "handleHotUpdate")({}, { file: join(root, "client.tg"), modules: [], server: { environments: {}, moduleGraph: graph } })).toBeUndefined();
     expect(await hook(plugin, "load")(client, file + "?raw")).toBeNull();
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -81,11 +81,11 @@ console.log(JSON.stringify({result:{version:1,code:platform + ':' + env,dependen
 });
 
 test("hot update separates an outstanding load from the new filesystem revision", async () => {
-  const root = await mkdtemp(join(tmpdir(), "floe-vite-inflight-"));
-  const plugin = floe({ root, compiler: join(root, "compiler") });
+  const root = await mkdtemp(join(tmpdir(), "tangi-vite-inflight-"));
+  const plugin = tangi({ root, compiler: join(root, "compiler") });
   let readyWatcher: FSWatcher | undefined;
   try {
-    const file = join(root, "entry.fl");
+    const file = join(root, "entry.tg");
     const release = join(root, "release");
     await writeFile(file, "old revision");
     await writeFile(join(root, "compiler"), `#!${process.execPath}

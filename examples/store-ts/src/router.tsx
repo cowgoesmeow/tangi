@@ -29,7 +29,7 @@ function RootComponent() {
         <nav className="shrink-0 border-b border-zinc-800 px-6 py-4">
           <div className="mx-auto flex max-w-6xl items-center gap-6">
             <span className="text-lg font-bold text-indigo-400">
-              Floe Store (TS)
+              Tangi Store (TS)
             </span>
             <Link
               to="/"

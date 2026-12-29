@@ -1,39 +1,71 @@
 import { test, expect } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, copyFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, copyFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { asset, editorVersion, packVsix, repo, verifyVsix, verifyCurrentVsix } from "./pack-vsix";
+import { archivePins, asset, editorVersion, packVsix, repo, verifyVsix, verifyCurrentVsix, vsixPins } from "./pack-vsix";
 import { verifyInstallerPins, verifyReleaseAssets } from "./verify-release-assets";
 
-test("release version mapping preserves rebuild order and rejects collisions", () => {
-  expect(editorVersion("0.27.0-privfloe.1")).toBe("0.27.1");
-  expect(editorVersion("0.26.0-privfloe.2")).toBe("0.26.101");
-  expect(editorVersion("0.26.1-privfloe.1")).toBe("0.26.100001");
-  for (const bad of ["0.26.0", "0.26.0-privfloe.0", "0.26.0-privfloe.1000", "0.26.1000-privfloe.1"]) expect(() => editorVersion(bad)).toThrow();
+test("plain release versions are preserved and invalid semver is rejected", () => {
+  expect(editorVersion("0.39.0")).toBe("0.39.0");
+  expect(editorVersion("0.40.1")).toBe("0.40.1");
+  for (const bad of ["0.38.0-privfloe.1", "0.39.0-tangi.1", "0.039.0", "0.39", "2147483648.0.0"])
+    expect(() => editorVersion(bad)).toThrow();
+});
+
+test("candidate packaging fails closed for partial, symlinked and unsafe archives", async () => {
+  const work = mkdtempSync(join(tmpdir(), "tangi-pins-test-"));
+  try {
+    expect(archivePins(work)).toEqual({});
+    const candidate = join(work, asset);
+    await packVsix(candidate);
+    expect(vsixPins(candidate)).toEqual({});
+    const source = join(work, "source");
+    mkdirSync(source);
+    writeFileSync(join(source, "tangi"), "fixture");
+    writeFileSync(join(source, "LICENSE"), "license");
+    writeFileSync(join(source, "THIRD-PARTY-NOTICES"), "notices");
+    const archive = join(work, "tangi-linux-x64.tar.gz");
+    execFileSync("tar", ["-czf", archive, "-C", source, "tangi", "LICENSE", "THIRD-PARTY-NOTICES"]);
+    expect(() => archivePins(work)).toThrow(); // A partial platform set is never published.
+    rmSync(join(source, "tangi"));
+    symlinkSync("LICENSE", join(source, "tangi"));
+    execFileSync("tar", ["-czf", archive, "-C", source, "tangi", "LICENSE", "THIRD-PARTY-NOTICES"]);
+    expect(() => archivePins(work)).toThrow("Non-regular archive entry");
+    const real = join(work, "archive");
+    copyFileSync(archive, real);
+    rmSync(archive);
+    symlinkSync(real, archive);
+    expect(() => archivePins(work)).toThrow("Invalid release archive");
+  } finally { rmSync(work, { recursive: true, force: true }); }
 });
 
 test("release allowlist fails closed for missing, stale, leaked and duplicate assets", async () => {
-  const work = mkdtempSync(join(tmpdir(), "floe-assets-test-"));
+  const work = mkdtempSync(join(tmpdir(), "tangi-assets-test-"));
   const dir = join(work, "assets");
   mkdirSync(dir);
   const sums = () => writeFileSync(join(dir, "SHA256SUMS"), readdirSync(dir).filter(p => p !== "SHA256SUMS").sort().map(p => `${createHash("sha256").update(readFileSync(join(dir, p))).digest("hex")}  ${p}`).join("\n") + "\n");
   try {
-    await packVsix(join(dir, asset));
     const source = join(work, "cli"); mkdirSync(source);
-    for (const file of ["floe", "floe.exe", "LICENSE", "THIRD-PARTY-NOTICES"]) writeFileSync(join(source, file), "fixture\n");
-    for (const platform of ["x64", "arm64"]) execFileSync("tar", ["-czf", join(dir, `floe-linux-${platform}.tar.gz`), "-C", source, "floe", "LICENSE", "THIRD-PARTY-NOTICES"]);
-    execFileSync("zip", ["-Xq", join(dir, "floe-windows-x64.zip"), "floe.exe", "LICENSE", "THIRD-PARTY-NOTICES"], { cwd: source });
+    for (const file of ["tangi", "tangi.exe", "LICENSE", "THIRD-PARTY-NOTICES"]) writeFileSync(join(source, file), "fixture\n");
+    for (const platform of ["x64", "arm64"]) execFileSync("tar", ["-czf", join(dir, `tangi-linux-${platform}.tar.gz`), "-C", source, "tangi", "LICENSE", "THIRD-PARTY-NOTICES"]);
+    execFileSync("zip", ["-Xq", join(dir, "tangi-windows-x64.zip"), "tangi.exe", "LICENSE", "THIRD-PARTY-NOTICES"], { cwd: source });
+    await packVsix(join(dir, asset));
     sums();
     verifyReleaseAssets(dir);
     const binarySha256 = createHash("sha256").update("fixture\n").digest("hex");
     const pin = (archive: string) => ({
       archive, sha256: createHash("sha256").update(readFileSync(join(dir, archive))).digest("hex"), binarySha256,
     });
-    const linux = { "linux-x64": pin("floe-linux-x64.tar.gz"), "linux-arm64": pin("floe-linux-arm64.tar.gz") };
-    const windows = pin("floe-windows-x64.zip");
+    const linux = { "linux-x64": pin("tangi-linux-x64.tar.gz"), "linux-arm64": pin("tangi-linux-arm64.tar.gz") };
+    const windows = pin("tangi-windows-x64.zip");
     const pins = { ...linux, "win32-x64": windows };
+    expect(vsixPins(join(dir, asset))).toEqual(pins);
+    for (const pin of Object.values(pins)) {
+      expect(execFileSync("unzip", ["-p", join(dir, asset), "extension/out/extension.js"], { encoding: "utf8" }))
+        .toContain(pin.binarySha256);
+    }
     await verifyInstallerPins(dir, pins);
     for (const invalid of [linux, { ...linux, "windows-x64": windows }, {
       ...pins, "linux-x64": linux["linux-arm64"], "linux-arm64": linux["linux-x64"],

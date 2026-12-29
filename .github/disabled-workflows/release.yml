@@ -65,21 +65,21 @@ jobs:
         if: matrix.archive == 'tar.gz'
         run: |
           cd target/${{ matrix.target }}/release
-          tar czf ../../../floe-${{ matrix.target }}.tar.gz floe
+          tar czf ../../../tangi-${{ matrix.target }}.tar.gz tangi
         shell: bash
 
       - name: Package (windows)
         if: matrix.archive == 'zip'
         run: |
           cd target/${{ matrix.target }}/release
-          7z a ../../../floe-${{ matrix.target }}.zip floe.exe
+          7z a ../../../tangi-${{ matrix.target }}.zip tangi.exe
         shell: bash
 
       - name: Upload artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: floe-${{ matrix.target }}
-          path: floe-${{ matrix.target }}.${{ matrix.archive }}
+          name: tangi-${{ matrix.target }}
+          path: tangi-${{ matrix.target }}.${{ matrix.archive }}
 
   release:
     name: Create Release
@@ -105,7 +105,7 @@ jobs:
           make_latest: "true"
 
   build-packages:
-    # Registry publishing is disabled for this fork; retain package builds.
+    # Registry publishing is disabled for Tangi; retain package builds.
     name: Build integration packages
     needs: release
     runs-on: ubuntu-latest
@@ -169,7 +169,7 @@ jobs:
 
       # VS Code Marketplace does not accept semver prerelease suffixes like
       # `-alpha.1`; it uses Microsoft's own integer-only pre-release model
-      # (odd-even minor convention + `--pre-release` flag). Until Floe hits
+      # (odd-even minor convention + `--pre-release` flag). Until Tangi hits
       # a stable release, alpha extensions are available only on Open VSX
       # and via manual .vsix download from the GitHub Release.
       - name: Publish to VS Code Marketplace

@@ -1,0 +1,39 @@
+$HEADING
+
+$SETUP Keep `tangi` on PATH for development. Consumers of the built package need only JavaScript and declarations.
+
+The generated name `$NAME` uses a local scope to avoid Node built-in names. Before publishing, choose a scope you own and update the package name and all self-imports together.
+
+## Run from this directory
+
+```sh
+bun run fmt
+bun run check
+bun run test
+bun run build
+node --experimental-strip-types test/consumer.ts
+```
+
+Use Node 22.6+ for the TypeScript smoke test. Both runtimes should print `Hello, Tangi!`. `bun run dev` watches the same sources as `bun run build`. Both write ESM and declarations under `dist/`. Within this package, import `src/ice.tg` as `#tangi/ice` after building. Node, Bun and TypeScript resolve the alias through `package.json`; keep the manifest beside `dist/` when deploying.
+
+## Consume this package
+
+`src/index.tg` exports the function `greet` and record type `Greeting`. Keep public exports in that entry point. The package maps its `import` and `types` conditions to `dist/index.js` and `dist/index.d.ts`. The strict test in `test/consumer.ts` imports through that same public interface.
+
+In another workspace member add `"$NAME": "workspace:*"` to `dependencies` and run `bun install` at the root. Import by package name. Tangi and the Tangi Vite plugin use the linked `tangi` source condition without a prebuild. Native Tangi imports preserve Tangi types and do not need `trusted`. For plain TypeScript, Node or a tarball, build this package first; consumers use the published `types` and `import` exports.
+
+```ts
+import { greet, type Greeting } from "$NAME";
+const result: Greeting = greet("Ada");
+console.log(result.message);
+```
+
+```tangi
+import { greet } from "$NAME"
+
+export fn welcome(name: string): string {
+    greet(name).message
+}
+```
+
+$INTEROP

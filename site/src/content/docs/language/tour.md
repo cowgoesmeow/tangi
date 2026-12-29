@@ -2,7 +2,7 @@
 title: Language tour
 ---
 
-Floe compiles `.fl` modules to TypeScript. These pairs implement the same behavior; the TypeScript is an alternative implementation, not code you must write alongside Floe. Nothing here needs a runtime library.
+Tangi compiles `.tg` modules to TypeScript. These pairs implement the same behavior; the TypeScript is an alternative implementation, not code you must write alongside Tangi. Nothing here needs a runtime library.
 
 ## Functions and bindings
 
@@ -10,7 +10,7 @@ Named functions use `fn name(params): Return { body }`; return annotations are o
 
 For example, `type Transform = (number) -> number` describes a function type, while `(value) => value + 1` creates a closure. See [the upgrade guide](/start/#upgrade-from-021-and-earlier) when moving older source.
 
-```floe title="state.fl"
+```tangi title="state.tg"
 const freezeAt = 0
 
 export fn state(celsius: number): string {
@@ -26,17 +26,17 @@ export function state(celsius: number): string {
 }
 ```
 
-Both return `"ice"` for `state(-5)` and `"water"` for `state(0)`. Floe's `if` is an expression: both branches produce a value, and a value-producing `if` needs an `else`. TypeScript uses a ternary here; ordinary `if` statements work too, with explicit returns.
+Both return `"ice"` for `state(-5)` and `"water"` for `state(0)`. Tangi's `if` is an expression: both branches produce a value, and a value-producing `if` needs an `else`. TypeScript uses a ternary here; ordinary `if` statements work too, with explicit returns.
 
 Open the [checkout example](/compare/#checkout) and compare the emitted TypeScript. A branch that computes a subtotal before returning a string gets a normal block with a return. A simple choice such as free or paid shipping stays a ternary. Inside a call or a lazy operation, an expression may still need a function wrapper to keep evaluation in the right place.
 
-Floe requires a boolean condition. TypeScript also permits truthiness checks on numbers and strings. In Floe, write the comparison you mean rather than relying on `0` or `""` being falsy. See [condition diagnostics](/reference/cli/#condition-diagnostics).
+Tangi requires a boolean condition. TypeScript also permits truthiness checks on numbers and strings. In Tangi, write the comparison you mean rather than relying on `0` or `""` being falsy. See [condition diagnostics](/reference/cli/#condition-diagnostics).
 
 ## Pipeline order
 
 Read `|>` from left to right: pass the readings to `Array.count` and count each positive value.
 
-```floe title="warm-hours.fl"
+```tangi title="warm-hours.tg"
 export fn warmHours(readings: Array<number>): number {
     readings |> Array.count((reading) => reading > 0)
 }
@@ -48,13 +48,13 @@ export function warmHours(readings: Array<number>): number {
 }
 ```
 
-Both return `2` for `[0, 4, 8]`. The TypeScript example creates a filtered array. `Array.count` counts matches directly, as a loop or `reduce` would in TypeScript. Floe's pipe also works with ordinary functions, inserting its input as the first argument by default. Use `_` to select another argument position, or [project fields from the pipe input](/language/data/#pipe-a-record).
+Both return `2` for `[0, 4, 8]`. The TypeScript example creates a filtered array. `Array.count` counts matches directly, as a loop or `reduce` would in TypeScript. Tangi's pipe also works with ordinary functions, inserting its input as the first argument by default. Use `_` to select another argument position, or [project fields from the pipe input](/language/data/#pipe-a-record).
 
 ## Name the inputs you use
 
 A report carries more than its latest reading. Destructure the fields the calculation needs and rename `samples` locally so the public data format stays unchanged. The public function comes first; its helper has an explicit signature, so readers can follow the calculation before looking at the details.
 
-```floe title="latest.fl"
+```tangi title="latest.tg"
 export type Report = { samples: Array<number>, fallback: number }
 
 export fn latest({ samples: readings, fallback }: Report): number {
@@ -77,7 +77,7 @@ function lastOr(readings: number[], fallback: number) {
 ```
 
 ```ts title="main.ts"
-import { latest } from "#floe/latest";
+import { latest } from "#tangi/latest";
 console.log(latest({ samples: [8, 0], fallback: -1 }), latest({ samples: [], fallback: -1 }));
 ```
 

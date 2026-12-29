@@ -14,7 +14,7 @@ Utility functions for pipeline debugging and control flow.
 
 ## Examples
 
-```floe
+```tangi
 // Debug a pipeline without breaking the chain
 const result = orders
   |> Array.filter(.active)

@@ -23,7 +23,7 @@ Read-only access to query-string parameters. Get one via `URL.searchParams` from
 
 ## Examples
 
-```floe
+```tangi
 const p = URLSearchParams.parse("a=1&b=2&a=3")
 
 const first = p |> URLSearchParams.get("a")        // Some("1")
@@ -34,9 +34,9 @@ const s = p |> URLSearchParams.toString            // "a=1&b=2&a=3"
 
 Build from a tuple list:
 
-```floe
-const p = URLSearchParams.fromArray([("q", "floe"), ("page", "2")])
-p |> URLSearchParams.toString    // "q=floe&page=2"
+```tangi
+const p = URLSearchParams.fromArray([("q", "tangi"), ("page", "2")])
+p |> URLSearchParams.toString    // "q=tangi&page=2"
 ```
 
-Mutation methods (`set`, `append`, `delete`) are intentionally not exposed today — Floe favours immutable construction. If you need to add or change a key, build a new `URLSearchParams` from the merged entries.
+Mutation methods (`set`, `append`, `delete`) are intentionally not exposed today — Tangi favours immutable construction. If you need to add or change a key, build a new `URLSearchParams` from the merged entries.

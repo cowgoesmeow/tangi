@@ -25,7 +25,7 @@ export async function getStaticPaths() {
     const intro =
       file === "llms-full.txt"
         ? reference.trimEnd()
-        : "# Floe\n\n[Compiler and interop contracts](" +
+        : "# Tangi\n\nTangi 0.39.0 is in development, not published. Source access is private; follow /start/ for authorized source setup. Floe archive binaries use different names.\n\n[Compiler and interop contracts](" +
           new URL("/reference.md", import.meta.env.SITE) +
           ")";
     return { params: { file }, props: { body: intro + "\n\n" + body + "\n" } };

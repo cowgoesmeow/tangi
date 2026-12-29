@@ -15,7 +15,7 @@ ACTION_CAPABILITIES = {
 @pytest.fixture(scope="module")
 def lsp(request):
     """Only this module opts into versioned edits and disabled-action guidance."""
-    client = LspClient(request.config.getoption("--floe-bin"))
+    client = LspClient(request.config.getoption("--tangi-bin"))
     client.init_response = client.initialize(ACTION_CAPABILITIES)
     yield client
     client.shutdown()
@@ -23,7 +23,7 @@ def lsp(request):
 
 class TestCodeActions:
     def test_no_actions_when_return_type_missing(self, lsp):
-        """Return-type annotations are optional in Floe — the old
+        """Return-type annotations are optional in Tangi — the old
         "add inferred return type" quickfix is no longer offered."""
         result = open_doc(lsp, URI, F.CODE_ACTION)
         actions = result_list(lsp.code_action(URI, 0, diagnostics=result.all))
@@ -88,16 +88,16 @@ def test_type_correction_rechecks(lsp):
 
 
 def test_missing_import_rechecks_and_unused_removal_preserves_sibling(lsp, tmp_path):
-    module = tmp_path / "helpers.fl"
+    module = tmp_path / "helpers.tg"
     module.write_text("export fn useful(): number { 1 }\nexport fn spare(): number { 2 }\n")
     open_doc(lsp, module.as_uri(), module.read_text())
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     source = "const answer = useful()\n"
     diagnostic = next(d for d in open_doc(lsp, uri, source).all if "is not defined" in d["message"])
     action = next(a for a in actions_for(lsp, uri, diagnostic) if a["title"].startswith("Import `useful`"))
     fixed = apply_action(source, uri, action)
     assert not open_doc(lsp, uri, fixed).errors
-    source = 'import { spare, useful } from "./helpers.fl"\nconst answer = useful()\n'
+    source = 'import { spare, useful } from "./helpers.tg"\nconst answer = useful()\n'
     diagnostic = next(d for d in open_doc(lsp, uri, source).all if "unused import `spare`" in d["message"])
     fixed = apply_action(source, uri, actions_for(lsp, uri, diagnostic)[0])
     assert 'import { useful }' in fixed
@@ -159,11 +159,11 @@ def test_missing_match_branches_cover_restrictive_payloads(lsp, declaration, sub
 
 
 def test_unused_import_keeps_separator_comment(lsp, tmp_path):
-    module = tmp_path / "comment_helpers.fl"
+    module = tmp_path / "comment_helpers.tg"
     module.write_text("export const spare = 1\nexport const useful = 2\n")
     open_doc(lsp, module.as_uri(), module.read_text())
-    uri = (tmp_path / "comment_main.fl").as_uri()
-    source = 'import { spare, // keep\n useful } from "./comment_helpers.fl"\nconst answer = useful\n'
+    uri = (tmp_path / "comment_main.tg").as_uri()
+    source = 'import { spare, // keep\n useful } from "./comment_helpers.tg"\nconst answer = useful\n'
     diagnostics = open_doc(lsp, uri, source).all
     unused = next(d for d in diagnostics if "unused import `spare`" in d["message"])
     assert actions_for(lsp, uri, unused) == []
@@ -180,17 +180,17 @@ def test_return_type_correction_rechecks(lsp):
 
 @pytest.mark.parametrize("comment", ["/* keep */ ", "// keep\n "])
 def test_unused_only_import_preserves_comments(lsp, tmp_path, comment):
-    module = tmp_path / "only_helpers.fl"
+    module = tmp_path / "only_helpers.tg"
     module.write_text("export const spare = 1\n")
     open_doc(lsp, module.as_uri(), module.read_text())
-    uri = (tmp_path / "only_main.fl").as_uri()
-    source = f'import {{ {comment}spare }} from "./only_helpers.fl"\n'
+    uri = (tmp_path / "only_main.tg").as_uri()
+    source = f'import {{ {comment}spare }} from "./only_helpers.tg"\n'
     diagnostics = open_doc(lsp, uri, source).all
     unused = next(d for d in diagnostics if "unused import `spare`" in d["message"])
     assert actions_for(lsp, uri, unused) == []
 
 
-@pytest.mark.parametrize("relative", [".hidden.fl", "nested/helper.fl", "../other/helper.fl"])
+@pytest.mark.parametrize("relative", [".hidden.tg", "nested/helper.tg", "../other/helper.tg"])
 def test_import_paths_recheck(lsp, tmp_path, relative):
     base = tmp_path / "app"
     base.mkdir()
@@ -198,7 +198,7 @@ def test_import_paths_recheck(lsp, tmp_path, relative):
     module.parent.mkdir(parents=True, exist_ok=True)
     module.write_text("export const imported_value = 1\n")
     open_doc(lsp, module.resolve().as_uri(), module.read_text())
-    uri = (base / "main.fl").as_uri()
+    uri = (base / "main.tg").as_uri()
     source = "const answer = imported_value\n"
     diagnostic = next(d for d in open_doc(lsp, uri, source).all if "is not defined" in d["message"])
     expected = relative if relative.startswith("../") else f"./{relative}"
@@ -214,11 +214,11 @@ def test_import_paths_recheck(lsp, tmp_path, relative):
     "spare // keep\n, useful",
 ])
 def test_unused_specifier_preserves_its_comments(lsp, tmp_path, specifiers):
-    module = tmp_path / "specifier_helpers.fl"
+    module = tmp_path / "specifier_helpers.tg"
     module.write_text("export const spare = 1\nexport const useful = 2\n")
     open_doc(lsp, module.as_uri(), module.read_text())
-    uri = (tmp_path / "specifier_main.fl").as_uri()
-    source = f'import {{ {specifiers} }} from "./specifier_helpers.fl"\nconst answer = useful\n'
+    uri = (tmp_path / "specifier_main.tg").as_uri()
+    source = f'import {{ {specifiers} }} from "./specifier_helpers.tg"\nconst answer = useful\n'
     diagnostics = open_doc(lsp, uri, source).all
     unused = next(d for d in diagnostics if "unused import `spare`" in d["message"])
     assert actions_for(lsp, uri, unused) == []
@@ -314,10 +314,10 @@ def test_record_field_correction_refuses_ambiguous_wrong_receiver_or_invalid_use
 
 
 def test_stale_record_field_correction_rechecks_receiver(lsp, tmp_path):
-    dependency = tmp_path / "stats.fl"
+    dependency = tmp_path / "stats.tg"
     dependency.write_text("export struct Stats { count: number }\n")
-    uri = (tmp_path / "main.fl").as_uri()
-    source = 'import { Stats } from "./stats.fl"\nfn read(stats: Stats): number { stats.coutn }\n'
+    uri = (tmp_path / "main.tg").as_uri()
+    source = 'import { Stats } from "./stats.tg"\nfn read(stats: Stats): number { stats.coutn }\n'
     diagnostic = next(d for d in open_doc(lsp, uri, source).errors if "has no field" in d["message"])
     dependency.write_text("export struct Stats { couth: number }\n")
     assert actions_for(lsp, uri, diagnostic) == []
@@ -329,7 +329,7 @@ def test_stale_record_field_correction_rechecks_receiver(lsp, tmp_path):
 ])
 def test_foreign_record_keys_and_partial_projections_are_not_fixed(lsp, tmp_path, definition, expression):
     (tmp_path / "stats.ts").write_text(definition)
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     source = f'import {{ stats }} from "./stats.ts"\nfn run(): number {{ const value = stats()\n{expression} }}\n'
     diagnostic = next(d for d in open_doc(lsp, uri, source).errors if "has no field" in d["message"])
     assert "did you mean field" not in diagnostic["message"]
@@ -389,10 +389,10 @@ def test_option_result_guidance_preserves_error_handling_choice(lsp):
 
 
 def test_explicit_import_and_spelling_choices_are_both_preserved(lsp, tmp_path):
-    module = tmp_path / "counters.fl"
+    module = tmp_path / "counters.tg"
     module.write_text("export const coun = 2\n")
     open_doc(lsp, module.as_uri(), module.read_text())
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     source = "const count = 1\nconst answer = coun\n"
     diagnostic = next(d for d in open_doc(lsp, uri, source).errors if "is not defined" in d["message"])
     actions = actions_for(lsp, uri, diagnostic)
@@ -422,11 +422,11 @@ def test_match_fix_survives_unrelated_error(lsp):
 
 
 def test_unused_import_fix_survives_unrelated_error(lsp, tmp_path):
-    module = tmp_path / "helpers.fl"
+    module = tmp_path / "helpers.tg"
     module.write_text("export const spare = 1\n")
     open_doc(lsp, module.as_uri(), module.read_text())
-    uri = (tmp_path / "main.fl").as_uri()
-    source = 'import { spare } from "./helpers.fl"\nconst b = missing\n'
+    uri = (tmp_path / "main.tg").as_uri()
+    source = 'import { spare } from "./helpers.tg"\nconst b = missing\n'
     diagnostic = next(d for d in open_doc(lsp, uri, source).all if "unused import `spare`" in d["message"])
     action = next(a for a in actions_for(lsp, uri, diagnostic) if a["title"] == "Remove unused import")
     remaining = open_doc(lsp, uri, apply_action(source, uri, action)).errors
@@ -435,16 +435,16 @@ def test_unused_import_fix_survives_unrelated_error(lsp, tmp_path):
 
 
 def test_callable_reexport_import_action_is_preserved(lsp, tmp_path):
-    leaf = tmp_path / "leaf.fl"
+    leaf = tmp_path / "leaf.tg"
     leaf.write_text("export fn shared(): number { 1 }\n")
-    facade = tmp_path / "facade.fl"
+    facade = tmp_path / "facade.tg"
     facade.write_text('export { shared as renamed } from "./leaf"\n')
     open_doc(lsp, leaf.as_uri(), leaf.read_text())
     open_doc(lsp, facade.as_uri(), facade.read_text())
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     source = "const answer = renamed()\n"
     diagnostic = next(d for d in open_doc(lsp, uri, source).errors if "is not defined" in d["message"])
-    action = next(a for a in actions_for(lsp, uri, diagnostic) if a["title"] == "Import `renamed` from `./facade.fl`")
+    action = next(a for a in actions_for(lsp, uri, diagnostic) if a["title"] == "Import `renamed` from `./facade.tg`")
     assert not open_doc(lsp, uri, apply_action(source, uri, action)).errors
 
 
@@ -456,7 +456,7 @@ def test_callable_reexport_import_action_is_preserved(lsp, tmp_path):
     (ACTION_CAPABILITIES, True, True),
 ])
 def test_client_code_action_capabilities(request, capabilities, versioned, disabled):
-    client = LspClient(request.config.getoption("--floe-bin"))
+    client = LspClient(request.config.getoption("--tangi-bin"))
     try:
         client.initialize(capabilities)
         source = "const count = 1\nconst a = coun\n"
@@ -482,13 +482,13 @@ def test_client_code_action_capabilities(request, capabilities, versioned, disab
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize("call", ["", "()"])
 def test_import_cannot_choose_for_another_occurrence(lsp, tmp_path, params, reverse, call):
-    helper = tmp_path / "helper.fl"
+    helper = tmp_path / "helper.tg"
     helper.write_text("export fn coun(): number { 2 }\n" if call else "export const coun = 2\n")
     open_doc(lsp, helper.as_uri(), helper.read_text())
     first = f"fn first({params}): number {{ coun{call} }}\n"
     second = f"fn second(): number {{ coun{call} }}\n"
     source = second + first if reverse else first + second
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     diagnostics = open_doc(lsp, uri, source).errors
     second_line = 0 if reverse else 1
     diagnostic = next(d for d in diagnostics if "`coun` is not defined" in d["message"]
@@ -500,15 +500,15 @@ def test_import_cannot_choose_for_another_occurrence(lsp, tmp_path, params, reve
         first_diagnostic = next(d for d in diagnostics if "`coun` is not defined" in d["message"]
                                and d["range"]["start"]["line"] != second_line)
         action = next(a for a in actions_for(lsp, uri, first_diagnostic)
-                      if a["title"] == "Import `coun` from `./helper.fl`")
+                      if a["title"] == "Import `coun` from `./helper.tg`")
         assert not open_doc(lsp, uri, apply_action(source, uri, action)).errors
 
 
 def test_stale_plain_try_action_does_not_remove_new_valid_propagation(lsp, tmp_path):
-    dependency = tmp_path / "dependency.fl"
+    dependency = tmp_path / "dependency.tg"
     dependency.write_text("export fn value(): number { 1 }\n")
-    uri = (tmp_path / "main.fl").as_uri()
-    source = 'import { value } from "./dependency.fl"\nfn run(): Option<number> { const x = value()?\nSome(1) }\n'
+    uri = (tmp_path / "main.tg").as_uri()
+    source = 'import { value } from "./dependency.tg"\nfn run(): Option<number> { const x = value()?\nSome(1) }\n'
     diagnostic = next(d for d in open_doc(lsp, uri, source).errors
                       if "can only be used on" in d["message"])
     assert any(a["title"] == "Remove `?` from a plain value"
@@ -521,15 +521,15 @@ def test_stale_plain_try_action_does_not_remove_new_valid_propagation(lsp, tmp_p
 
 @pytest.mark.parametrize("source,needle,title", [
     ("const count = 1\nconst answer = coun\n", "is not defined", "Replace with `count`"),
-    ("const answer = useful()\n", "is not defined", "Import `useful` from `./helper.fl`"),
+    ("const answer = useful()\n", "is not defined", "Import `useful` from `./helper.tg`"),
     ("fn wrapped(): Option<number> { Some(1?) }\n", "can only be used on", "Remove `?` from a plain value"),
 ])
 def test_environment_prefixed_correction_actions(lsp, tmp_path, source, needle, title):
-    (tmp_path / "floe.jsonc").write_text('{"environments":{"server":"es","client":"es"}}')
-    helper = tmp_path / "helper.fl"
+    (tmp_path / "tangi.jsonc").write_text('{"environments":{"server":"es","client":"es"}}')
+    helper = tmp_path / "helper.tg"
     helper.write_text("export fn useful(): number { 2 }\n")
     open_doc(lsp, helper.as_uri(), helper.read_text())
-    uri = (tmp_path / "main.server.fl").as_uri()
+    uri = (tmp_path / "main.server.tg").as_uri()
     diagnostic = next(d for d in open_doc(lsp, uri, source).errors if needle in d["message"])
     assert diagnostic["message"].startswith("[server] ")
     action = next(a for a in actions_for(lsp, uri, diagnostic) if a["title"] == title)
@@ -548,7 +548,7 @@ def test_environment_prefixed_correction_actions(lsp, tmp_path, source, needle, 
 def test_call_guidance_has_cli_editor_parity_without_guessing_values(lsp, request, tmp_path, source, needle, guidance):
     import subprocess
 
-    path = tmp_path / "main.fl"
+    path = tmp_path / "main.tg"
     path.write_text(source)
     uri = path.as_uri()
     errors = open_doc(lsp, uri, source).errors
@@ -559,7 +559,7 @@ def test_call_guidance_has_cli_editor_parity_without_guessing_values(lsp, reques
     advice = next(a for a in actions if a["title"] == "Reconcile call arguments")
     assert advice["disabled"]["reason"]
     assert "edit" not in advice
-    binary = request.config.getoption("--floe-bin")
+    binary = request.config.getoption("--tangi-bin")
     cli = subprocess.run([binary, "check", str(path)], capture_output=True, text=True)
     assert cli.returncode != 0
     assert needle in cli.stderr
@@ -570,22 +570,22 @@ def test_call_guidance_has_cli_editor_parity_without_guessing_values(lsp, reques
 
 
 @pytest.mark.parametrize("source,title,needle", [
-    ("// keep λ😀\nconst answer = useful()\n", "Import `useful` from `./helpers.fl`", "is not defined"),
+    ("// keep λ😀\nconst answer = useful()\n", "Import `useful` from `./helpers.tg`", "is not defined"),
     ("// keep λ😀\nstruct Stats { count: number }\nconst stats = Stats { count: 1 }\nconst answer = stats.coutn + 1\n",
      "Replace field with `count`", "did you mean field `count`?"),
 ])
 def test_safe_import_and_field_fixes_have_cli_editor_parity(lsp, request, tmp_path, source, title, needle):
     import subprocess
 
-    helper = tmp_path / "helpers.fl"
+    helper = tmp_path / "helpers.tg"
     helper.write_text("export fn useful(): number { 1 }\n")
     open_doc(lsp, helper.as_uri(), helper.read_text())
-    path = tmp_path / "main.fl"
+    path = tmp_path / "main.tg"
     path.write_text(source)
     uri = path.as_uri()
     diagnostic = next(d for d in open_doc(lsp, uri, source).errors if needle in d["message"])
     if "is not defined" in diagnostic["message"]:
-        assert 'import { useful } from "./module.fl"' in diagnostic["message"]
+        assert 'import { useful } from "./module.tg"' in diagnostic["message"]
         assert "must be exported" in diagnostic["message"]
     else:
         assert "keeping the receiver unchanged" in diagnostic["message"]
@@ -593,7 +593,7 @@ def test_safe_import_and_field_fixes_have_cli_editor_parity(lsp, request, tmp_pa
     action = next(a for a in actions_for(lsp, uri, diagnostic) if a["title"] == title)
     editor_fixed = apply_action(source, uri, action)
     cli = subprocess.run(
-        [request.config.getoption("--floe-bin"), "check", str(tmp_path), "--fix"],
+        [request.config.getoption("--tangi-bin"), "check", str(tmp_path), "--fix"],
         capture_output=True, text=True,
     )
     assert cli.returncode == 0, cli.stderr
@@ -611,7 +611,7 @@ def test_occupied_argument_is_not_suggested_and_unrelated_omission_remains(lsp, 
     import subprocess
 
     source = f"fn scale(count: number, size: number) {{ count + size }}\nconst answer = {call}\n"
-    path = tmp_path / "main.fl"
+    path = tmp_path / "main.tg"
     path.write_text(source)
     errors = open_doc(lsp, path.as_uri(), source).errors
     unknown = next(d for d in errors if "unknown argument `coutn`" in d["message"])
@@ -620,7 +620,7 @@ def test_occupied_argument_is_not_suggested_and_unrelated_omission_remains(lsp, 
     assert any("missing required argument `size`" in d["message"] for d in errors), errors
     assert len(errors) == 2, errors
     cli = subprocess.run(
-        [request.config.getoption("--floe-bin"), "check", str(path), "--fix"],
+        [request.config.getoption("--tangi-bin"), "check", str(path), "--fix"],
         capture_output=True, text=True,
     )
     assert cli.returncode != 0
@@ -648,16 +648,16 @@ def test_unrelated_unknown_label_does_not_hide_required_arguments(lsp):
 
 def test_import_choices_are_stable_and_recheck_each_candidate(lsp, tmp_path):
     for name in ["z_helpers", "a_helpers"]:
-        module = tmp_path / f"{name}.fl"
+        module = tmp_path / f"{name}.tg"
         module.write_text("export fn candidate377(): number { 1 }\n")
         open_doc(lsp, module.as_uri(), module.read_text())
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     source = "const answer = candidate377()\n"
     diagnostic = next(d for d in open_doc(lsp, uri, source).errors if "is not defined" in d["message"])
     imports = [a for a in actions_for(lsp, uri, diagnostic) if a["title"].startswith("Import `candidate377`")]
     assert [a["title"] for a in imports] == [
-        "Import `candidate377` from `./a_helpers.fl`",
-        "Import `candidate377` from `./z_helpers.fl`",
+        "Import `candidate377` from `./a_helpers.tg`",
+        "Import `candidate377` from `./z_helpers.tg`",
     ]
     for action in imports:
         assert not open_doc(lsp, uri, apply_action(source, uri, action)).errors
@@ -665,10 +665,10 @@ def test_import_choices_are_stable_and_recheck_each_candidate(lsp, tmp_path):
 
 
 def test_missing_import_rechecks_changed_export(lsp, tmp_path):
-    module = tmp_path / "helpers.fl"
+    module = tmp_path / "helpers.tg"
     module.write_text("export fn removed377(): number { 1 }\n")
     open_doc(lsp, module.as_uri(), module.read_text())
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     source = "const answer = removed377()\n"
     diagnostic = next(d for d in open_doc(lsp, uri, source).errors if "is not defined" in d["message"])
     assert any(a["title"].startswith("Import `removed377`") for a in actions_for(lsp, uri, diagnostic))
@@ -677,15 +677,15 @@ def test_missing_import_rechecks_changed_export(lsp, tmp_path):
 
 
 def test_imported_nested_generic_coverage_keeps_completed_constructor(lsp, tmp_path):
-    module = tmp_path / "choices.fl"
+    module = tmp_path / "choices.tg"
     module.write_text(
         "export enum Inner<T> { Present(T), Absent, }\n"
         "export enum Outer<T> { Wrapped(Inner<T>), Finished, }\n"
     )
     open_doc(lsp, module.as_uri(), module.read_text())
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     source = (
-        'import { Outer, Inner } from "./choices.fl"\n'
+        'import { Outer, Inner } from "./choices.tg"\n'
         "fn choose(value: Outer<boolean>): number {\n"
         "    match value { Wrapped(Present(true)) -> 1, Wrapped(Present(false)) -> 2, Wrapped(Absent) -> 3 }\n"
         "}\n"
@@ -706,7 +706,7 @@ def test_generic_callback_conflict_identifies_later_inference_evidence(lsp, requ
         "fn combine<T>(map: (number) -> T, value: T): T { value }\n"
         'const answer = combine((n) => "wrong", 1)\n'
     )
-    path = tmp_path / "main.fl"
+    path = tmp_path / "main.tg"
     path.write_text(source)
     diagnostic = next(d for d in open_doc(lsp, path.as_uri(), source).errors if "argument 1" in d["message"])
     assert "number" in diagnostic["message"] and "string" in diagnostic["message"]
@@ -717,7 +717,7 @@ def test_generic_callback_conflict_identifies_later_inference_evidence(lsp, requ
     assert diagnostic["range"]["end"] == {"line": 1, "character": line.index(", 1")}
     assert not any("edit" in a for a in actions_for(lsp, path.as_uri(), diagnostic))
     cli = subprocess.run(
-        [request.config.getoption("--floe-bin"), "check", str(path)],
+        [request.config.getoption("--tangi-bin"), "check", str(path)],
         capture_output=True, text=True,
     )
     assert cli.returncode != 0
@@ -727,12 +727,12 @@ def test_generic_callback_conflict_identifies_later_inference_evidence(lsp, requ
 
 
 def test_imported_generic_named_variant_uses_declared_field_names(lsp, tmp_path):
-    module = tmp_path / "events.fl"
+    module = tmp_path / "events.tg"
     module.write_text("export enum Event<T> { Data { payload: T }, End, }\n")
     open_doc(lsp, module.as_uri(), module.read_text())
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     source = (
-        'import { Event } from "./events.fl"\n'
+        'import { Event } from "./events.tg"\n'
         "fn choose(value: Event<boolean>): number { match value { End -> 0 } }\n"
     )
     diagnostic = next(d for d in open_doc(lsp, uri, source).errors if "non-exhaustive" in d["message"])
@@ -750,14 +750,14 @@ def test_generic_conflict_does_not_blame_contextual_shorthand(lsp, request, tmp_
         "fn combine<T>(map: (number) -> T, project: (T) -> number, value: T): T { value }\n"
         'const answer = combine((n) => "wrong", .count, Box { count: 1 })\n'
     )
-    path = tmp_path / "main.fl"
+    path = tmp_path / "main.tg"
     path.write_text(source)
     diagnostic = next(d for d in open_doc(lsp, path.as_uri(), source).errors if "argument 1" in d["message"])
     assert "argument 3 at 3:" in diagnostic["message"]
     assert "argument 2 at" not in diagnostic["message"]
     assert "constrains a shared type variable" in diagnostic["message"]
     cli = subprocess.run(
-        [request.config.getoption("--floe-bin"), "check", str(path)],
+        [request.config.getoption("--tangi-bin"), "check", str(path)],
         capture_output=True, text=True,
     )
     assert cli.returncode != 0

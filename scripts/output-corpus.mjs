@@ -1,4 +1,4 @@
-// Standalone fixtures: no Floe runtime imports. Oracles are idiomatic JavaScript.
+// Standalone fixtures: no Tangi runtime imports. Oracles are idiomatic JavaScript.
 import assert from 'node:assert/strict';
 
 export const fixtures = [

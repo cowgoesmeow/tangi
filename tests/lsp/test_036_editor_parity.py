@@ -26,28 +26,28 @@ const direct = state.ready()
 
 def test_internal_autoimports_stay_in_package(lsp, tmp_path):
     (tmp_path / 'package.json').write_text('{}')
-    module = tmp_path / 'shared.fl'
+    module = tmp_path / 'shared.tg'
     module.write_text('internal fn secret(): number { 1 }\nexport fn publicValue(): number { 2 }\n')
     open_doc(lsp, module.as_uri(), module.read_text())
-    uri = (tmp_path / 'main.fl').as_uri()
+    uri = (tmp_path / 'main.tg').as_uri()
     open_doc(lsp, uri, 'sec')
     assert 'secret' in completion_labels(lsp.completion(uri, 0, 3))
     nested = tmp_path / 'nested'
     nested.mkdir()
     (nested / 'package.json').write_text('{}')
-    outside = (nested / 'main.fl').as_uri()
+    outside = (nested / 'main.tg').as_uri()
     open_doc(lsp, outside, 'sec')
     assert 'secret' not in completion_labels(lsp.completion(outside, 0, 3))
 
 
 def test_internal_imported_methods_are_hidden_across_packages(lsp, tmp_path):
     (tmp_path / 'package.json').write_text('{}')
-    module = tmp_path / 'user.fl'
+    module = tmp_path / 'user.tg'
     module.write_text('export struct User { name: string }\nexport impl User { internal fn secret(self): string { self.name }\nfn publicName(self): string { self.name } }\n')
     nested = tmp_path / 'nested'
     nested.mkdir()
     (nested / 'package.json').write_text('{}')
-    uri = (nested / 'main.fl').as_uri()
+    uri = (nested / 'main.tg').as_uri()
     source = 'import { User } from "../user"\nconst user = User { name: "Ada" }\nuser.'
     open_doc(lsp, uri, source)
     labels = completion_labels(lsp.completion(uri, 2, 5))
@@ -55,14 +55,14 @@ def test_internal_imported_methods_are_hidden_across_packages(lsp, tmp_path):
 
 
 def test_imported_enum_method_completion_retains_scoped_owner(lsp, tmp_path):
-    module = tmp_path / 'state.fl'
+    module = tmp_path / 'state.tg'
     module.write_text('''export enum State { Ready, Waiting(number) }
 export impl State {
     fn ready(self): boolean { match self { State.Ready -> true, State.Waiting(_) -> false } }
     fn initial(): State { State.Ready }
 }
 ''')
-    uri = (tmp_path / 'main.fl').as_uri()
+    uri = (tmp_path / 'main.tg').as_uri()
     source = 'import { State } from "./state"\nconst state = State.initial()\nconst result = state.ready()\n'
     assert not open_doc(lsp, uri, source).errors
     open_doc(lsp, uri, source + 'state.')

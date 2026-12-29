@@ -1,16 +1,16 @@
 import { defineConfig } from "vite";
 import tailwindcss from "@tailwindcss/vite";
-import floe from "@floeorg/vite-plugin";
+import tangi from "@tangilang/vite-plugin";
 import path from "node:path";
 
 export default defineConfig({
   plugins: [
-    floe({
-      compiler: process.env.FLOE ?? path.resolve(import.meta.dirname, "../../target/debug/floe"),
+    tangi({
+      compiler: process.env.TANGI ?? path.resolve(import.meta.dirname, "../../target/debug/tangi"),
     }),
     tailwindcss(),
   ],
   resolve: {
-    extensions: [".fl", ".ts", ".tsx", ".js", ".jsx"],
+    extensions: [".tg", ".ts", ".tsx", ".js", ".jsx"],
   },
 });

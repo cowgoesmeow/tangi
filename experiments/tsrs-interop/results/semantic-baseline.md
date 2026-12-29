@@ -5,10 +5,10 @@ Linux x86-64, Intel Core Ultra 9 285H, Rust 1.100.1, unoptimized `ci` profile, T
 ```sh
 bun install --frozen-lockfile
 (cd experiments/tsrs-interop && bun install --frozen-lockfile)
-cargo build --locked --profile ci -p floe
-FLOE="${CARGO_TARGET_DIR:-target}/ci/floe" bun run verify:packages
+cargo build --locked --profile ci -p tangi
+TANGI="${CARGO_TARGET_DIR:-target}/ci/tangi" bun run verify:packages
 for case in direct value; do
-  cargo test --locked --profile ci -p floe-core --lib "interop::native::profile::profile_$case" -- --ignored --nocapture
+  cargo test --locked --profile ci -p tangi-core --lib "interop::native::profile::profile_$case" -- --ignored --nocapture
 done
 ```
 
@@ -23,7 +23,7 @@ Counts are cold / mean per edit. Graph reads count source loads and fingerprint 
 
 ## Compatibility controls
 
-`fixtures/verify.ts` runs five suites. Consumers select `.d.fl.ts` explicitly, separate from runtime imports of generated implementations. Check invalid arguments and spans as well as successful output. Keep the handwritten foreign and Oxc controls in [the audit](semantic-audit.md) for recursive receivers, caught calls and strict runtime parity.
+`fixtures/verify.ts` runs five suites. Consumers select `.d.tg.ts` explicitly, separate from runtime imports of generated implementations. Check invalid arguments and spans as well as successful output. Keep the handwritten foreign and Oxc controls in [the audit](semantic-audit.md) for recursive receivers, caught calls and strict runtime parity.
 
 - `language`: linked Bun package, constraints, overloads, contextual callbacks, conditional types, nullability and unknown results.
 - `consumers`: Drizzle, Effect, Kysely, AI SDK and Zustand via typed projections.
@@ -34,7 +34,7 @@ Counts are cold / mean per edit. Graph reads count source loads and fingerprint 
 ## Task 52 — Release comparison
 
 Repeated the profiles above in three alternating baseline (`0b13f0a0`) and
-`0.3.0-privfloe.4` runs with separate Cargo targets on the same machine.
+`0.3.0` runs with separate Cargo targets on the same machine.
 Each row reports the median cold time, median of the three ten-edit medians,
 and median process high-water mark. Counts are per warm edit. Requests count
 TSRS API messages, not native checker operations.
@@ -53,7 +53,7 @@ by 612 KiB. These timings describe small fixtures, not a latency guarantee.
 
 TSRS resolves packages, checks calls, supplies editor symbols and emits public
 declarations. Native diagnostics use the virtual file's UTF-8 byte ranges
-directly. Oxc handles syntax and the preview backend. Floe maps spans, limits
+directly. Oxc handles syntax and the preview backend. Tangi maps spans, limits
 foreign type expansion and checks its own language rules. The old declaration
 reader runs only in tests. Reusing the live project avoids emitting declarations
 on each edit without maintaining a second on-disk package cache.

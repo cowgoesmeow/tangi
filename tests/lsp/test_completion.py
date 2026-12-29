@@ -81,7 +81,7 @@ class TestCompletionAdvanced:
         assert "apple" in labels and "apricot" in labels, f"Labels: {labels[:10]}"
 
     def test_imported_symbols(self, lsp):
-        lsp.open_doc("file:///tmp/helpers.fl", "export fn helperFn(): number { 42 }\n")
+        lsp.open_doc("file:///tmp/helpers.tg", "export fn helperFn(): number { 42 }\n")
         lsp.drain_notifications("textDocument/publishDiagnostics")
         open_doc(lsp, URI, 'import { helperFn } from "./helpers"\n\n')
         labels = completion_labels(lsp.completion(URI, 1, 0))

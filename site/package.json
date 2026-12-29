@@ -1,6 +1,6 @@
 {
-  "name": "privfloe-docs",
-  "version": "0.38.0-privfloe.1",
+  "name": "tangi-docs",
+  "version": "0.39.0",
   "private": true,
   "type": "module",
   "scripts": {

@@ -21,10 +21,10 @@ assert.equal("bun@" + Bun.version, JSON.parse(read("package.json")).packageManag
 // Use identical source paths for local installer pins and the tagged rebuild.
 process.env.CARGO_ENCODED_RUSTFLAGS = [
   `--remap-path-prefix=${process.env.HOME}=/build/home`,
-  `--remap-path-prefix=${root}=/build/floe/source`,
+  `--remap-path-prefix=${root}=/build/tangi/source`,
 ].join("\x1f");
-cargo("build", "--release", "-p", "floe", "--target", host);
-const binary = join(target, host, "release/floe");
+cargo("build", "--release", "-p", "tangi", "--target", host);
+const binary = join(target, host, "release/tangi");
 const version = run(binary, ["--version"]).split(" ")[1];
 run("bun", ["run", "--filter", "./integrations/*", "build"]);
 mkdirSync(out, { recursive: true });
@@ -41,20 +41,20 @@ function pack(name: string, manifest: object, dir: string) {
 try {
   const cli = join(temp, "cli");
   mkdirSync(cli);
-  run("install", ["-s", "-m755", binary, join(cli, "floe")]);
+  run("install", ["-s", "-m755", binary, join(cli, "tangi")]);
   writeFileSync(join(cli, "THIRD-PARTY-NOTICES"), notices(host));
-  pack("cli", { name: "@floeorg/cli", version, private: true, license: "MIT", os: ["linux"], cpu: ["x64"],
-    libc: ["glibc"], bin: { floe: "./floe" }, files: ["floe", "THIRD-PARTY-NOTICES"] }, cli);
+  pack("cli", { name: "@tangilang/cli", version, private: true, license: "MIT", os: ["linux"], cpu: ["x64"],
+    libc: ["glibc"], bin: { tangi: "./tangi" }, files: ["tangi", "THIRD-PARTY-NOTICES"] }, cli);
   for (const name of ["core", "bun-plugin", "vite-plugin", "esbuild-plugin", "rolldown-plugin"]) {
     const source = join("integrations", name);
     const manifest = JSON.parse(read(join(source, "package.json")));
     assert.equal(manifest.version, version, name + " must match the CLI");
-    assert.equal(manifest.private, true, name + " must be a private fork package");
+    assert.equal(manifest.private, true, name + " must be a private Tangi package");
     delete manifest.repository;
     delete manifest.homepage;
     delete manifest.scripts;
     delete manifest.devDependencies;
-    if (manifest.dependencies?.["@floeorg/core"] === "workspace:*") manifest.dependencies["@floeorg/core"] = version;
+    if (manifest.dependencies?.["@tangilang/core"] === "workspace:*") manifest.dependencies["@tangilang/core"] = version;
     const dir = join(temp, name);
     mkdirSync(join(dir, "dist"), { recursive: true });
     for (const file of [manifest.main, manifest.types]) copyFileSync(join(source, file), join(dir, file));

@@ -1,39 +1,39 @@
 import {
   createModuleHost,
   findProjectRoot,
-  resolveFloeFile,
-  type FloeOptions,
-} from "@floeorg/core";
+  resolveTangiFile,
+  type TangiOptions,
+} from "@tangilang/core";
 import { dirname, resolve } from "node:path";
 import type { Plugin } from "esbuild";
 
-export type { FloeOptions };
+export type { TangiOptions };
 
 /**
- * esbuild plugin for Floe.
+ * esbuild plugin for Tangi.
  *
- * Resolves relative Floe imports and watches their dependency closure.
+ * Resolves relative Tangi imports and watches their dependency closure.
  *
  * Works with esbuild and wrappers such as tsup.
- * Bun.build() and Bunup require @floeorg/bun-plugin instead.
+ * Bun.build() and Bunup require @tangilang/bun-plugin instead.
  *
  * @example
  * ```ts
- * import floe from "@floeorg/esbuild-plugin";
+ * import tangi from "@tangilang/esbuild-plugin";
  * import { build } from "esbuild";
  *
  * await build({
  *   entryPoints: ["src/app.ts"],
  *   bundle: true,
- *   plugins: [floe()],
+ *   plugins: [tangi()],
  * });
  * ```
  */
-export default function floe(options: FloeOptions = {}): Plugin {
+export default function tangi(options: TangiOptions = {}): Plugin {
   const root = options.root === undefined ? undefined : resolve(options.root);
   if (root !== undefined) options = { ...options, root };
   return {
-    name: "floe",
+    name: "tangi",
     setup(build) {
       const { loadModule, close } = createModuleHost();
       build.onDispose(close);
@@ -43,10 +43,10 @@ export default function floe(options: FloeOptions = {}): Plugin {
         const imports = resolutions.get(args.importer);
         if (imports && Object.hasOwn(imports, args.path)) return { path: imports[args.path] };
         if (!/^(?:\.{1,2}[/\\]|\/|[A-Za-z]:[/\\])/.test(args.path)) return;
-        return resolveFloeFile(resolve(args.resolveDir, args.path));
+        return resolveTangiFile(resolve(args.resolveDir, args.path));
       });
 
-      build.onLoad({ filter: /\.fl$/ }, async (args) => {
+      build.onLoad({ filter: /\.tg$/ }, async (args) => {
         resolutions.delete(args.path);
         try {
           const result = await loadModule(args.path, root ?? findProjectRoot(dirname(args.path)), options);

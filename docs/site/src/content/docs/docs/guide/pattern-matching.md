@@ -8,7 +8,7 @@ The `match` expression lets you branch on the shape of data. The compiler ensure
 
 Use `if` / `else` for boolean choices, and `match` for patterns and exhaustive multi-way choices:
 
-```floe
+```tangi
 const label = if age < 13 {
   "child"
 } else if age < 18 {
@@ -22,11 +22,11 @@ const label = if age < 13 {
 
 Conditions run once in source order, stopping at the first true condition. Only that branch runs; later conditions and unselected branches do not start async work either. Bindings inside a branch stay local to that branch, including a nested `if` inside an `else { ... }` block. Incompatible results are reported as `if branches` at the conflicting branch. You can nest `if` expressions, pass them as arguments, or use them in JSX.
 
-Floe does not treat nonempty strings or nonzero numbers as true. Write the comparison you mean, such as `if count > 0`. For an `Option` or `Result`, use `match` to handle both cases. If you accidentally quote a boolean condition, the editor and `floe check --fix` can remove the quotes from `"true"` or `"false"`. Other strings require an explicit choice.
+Tangi does not treat nonempty strings or nonzero numbers as true. Write the comparison you mean, such as `if count > 0`. For an `Option` or `Result`, use `match` to handle both cases. If you accidentally quote a boolean condition, the editor and `tangi check --fix` can remove the quotes from `"true"` or `"false"`. Other strings require an explicit choice.
 
 ## Basic Match
 
-```floe
+```tangi
 match status {
   "active" -> handleActive(),
   "inactive" -> handleInactive(),
@@ -36,7 +36,7 @@ match status {
 
 ## Matching on Result
 
-```floe
+```tangi
 match fetchUser(id) {
   Ok(user) -> renderProfile(user),
   Err(error) -> renderError(error),
@@ -47,7 +47,7 @@ Both `Ok` and `Err` must be handled. Missing a case is a compile error.
 
 ## Matching on Option
 
-```floe
+```tangi
 match findItem(id) {
   Some(item) -> renderItem(item),
   None -> renderNotFound(),
@@ -60,7 +60,7 @@ A variant's field shape — `(...)` for positional, `{ ... }` for named — is p
 
 ### Named-field variants
 
-```floe
+```tangi
 enum Shape { Circle { radius: number }, Rectangle { width: number, height: number }, Triangle { base: number, height: number }, }
 
 fn area(shape: Shape): number {
@@ -76,7 +76,7 @@ Inside a named pattern, `{ width }` is shorthand for `{ width: width }`. Use `{ 
 
 ### Positional-field variants
 
-```floe
+```tangi
 enum Shape { Circle(number), Rectangle(number, number), Triangle(number, number), }
 
 fn area(shape: Shape): number {
@@ -94,7 +94,7 @@ Adding a new variant to `Shape` without updating the `match` is also a compile e
 
 ## Range Patterns
 
-```floe
+```tangi
 match score {
   0..59 -> "F",
   60..69 -> "D",
@@ -107,7 +107,7 @@ match score {
 
 ## Record Destructuring
 
-```floe
+```tangi
 match event {
   { kind: "click", x, y } -> handleClick(x, y),
   { kind: "keydown", key } -> handleKey(key),
@@ -117,7 +117,7 @@ match event {
 
 ## Nested Patterns
 
-```floe
+```tangi
 match result {
   Ok(Some(value)) -> process(value),
   Ok(None) -> useDefault(),
@@ -140,7 +140,7 @@ that limit is reached.
 
 Match strings with `{name}` captures to extract parts:
 
-```floe
+```tangi
 fn route(url: string): Page {
   match url {
     "/users/{id}" -> fetchUser(id),
@@ -159,7 +159,7 @@ This is useful for URL routing, string parsing, and any case where you need to e
 
 Match on array structure with head/tail destructuring:
 
-```floe
+```tangi
 match items {
     [] -> "empty",
     [only] -> `just one: ${only}`,
@@ -183,7 +183,7 @@ match items {
 
 `[]` combined with `[_, ..rest]` covers all cases (empty + non-empty):
 
-```floe
+```tangi
 match items {
     [] -> "nothing here",
     [head, ..tail] -> `starts with ${head}`,
@@ -196,7 +196,7 @@ A pattern like `[a]` alone is NOT exhaustive - it only matches arrays of exactly
 
 The `_` pattern matches anything. Place it last as a default:
 
-```floe
+```tangi
 match value {
   1 -> "one",
   2 -> "two",
@@ -206,9 +206,9 @@ match value {
 
 ## Guards
 
-Use `when` to add a boolean condition to a match arm. Compare a count explicitly, for example `when count > 0`. Floe rejects `when count` for a number. The guard runs only after the pattern matches.
+Use `when` to add a boolean condition to a match arm. Compare a count explicitly, for example `when count > 0`. Tangi rejects `when count` for a number. The guard runs only after the pattern matches.
 
-```floe
+```tangi
 match user {
   User(age) when age >= 65 -> "senior",
   User(age) when age >= 18 -> "adult",
@@ -220,7 +220,7 @@ Bindings from the pattern are available in the guard expression.
 
 Guards work with any pattern, including wildcards:
 
-```floe
+```tangi
 match score {
   _ when score > 90 -> "excellent",
   _ when score > 70 -> "good",
@@ -230,7 +230,7 @@ match score {
 
 A guarded arm does not count as exhaustive coverage for its pattern. You still need an unguarded catch-all or complete coverage:
 
-```floe
+```tangi
 match value {
   Ok(x) when x > 0 -> handle(x),
   // This alone is NOT exhaustive - the guard might fail.
@@ -244,7 +244,7 @@ match value {
 
 You can pipe a value directly into `match` to combine pipelines with pattern matching:
 
-```floe
+```tangi
 const label = price |> match {
     _ when _ < 10 -> "cheap",
     _ when _ < 100 -> "moderate",
@@ -254,7 +254,7 @@ const label = price |> match {
 
 This works at the end of a pipeline chain:
 
-```floe
+```tangi
 const label = product
     |> effectivePrice
     |> match {
@@ -271,7 +271,7 @@ const label = product
 Async functions can await inside `Some`/`None` arms, including multi-statement
 blocks, using the usual `|> await` syntax:
 
-```floe
+```tangi
 async fn loadLabel(id: Option<string>): string {
     match id {
         Some(value) -> fetchLabel(value) |> await,
@@ -292,7 +292,7 @@ migration tool can convert nullable async conditionals automatically.
 
 The compiler checks that your match is exhaustive:
 
-```floe
+```tangi
 // Compile error: non-exhaustive match on boolean
 match enabled {
   true -> "on",

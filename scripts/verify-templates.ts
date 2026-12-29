@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, write
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const root = mkdtempSync(join(tmpdir(), "floe-templates-"));
+const root = mkdtempSync(join(tmpdir(), "tangi-templates-"));
 function run(cwd: string, ...cmd: string[]) {
   const result = Bun.spawnSync(cmd, { cwd });
   assert.equal(result.exitCode, 0, [cwd, cmd.join(" "), result.stdout, result.stderr].join("\n"));
@@ -24,22 +24,22 @@ function blocks(dir: string, lang: string) {
   return guide(dir).split("```" + lang + "\n").slice(1).map(part => part.split("```")[0].trim());
 }
 function replay(dir: string) {
-  const config = readFileSync(join(dir, "floe.jsonc"), "utf8");
+  const config = readFileSync(join(dir, "tangi.jsonc"), "utf8");
   assert.match(config, /\/\//);
   assert.match(config, /"runtime": "(node|es)"/);
-  assert(!existsSync(join(dir, "floe.json")));
-  run(dir, "floe", "fmt", "--check", "src");
+  assert(!existsSync(join(dir, "tangi.json")));
+  run(dir, "tangi", "fmt", "--check", "src");
   for (const command of blocks(dir, "sh")[0].split("\n")) {
     const output = run(dir, ...command.split(" "));
-    if (command.includes("test")) assert.match(output, /Hello, Floe!/);
+    if (command.includes("test")) assert.match(output, /Hello, Tangi!/);
   }
   const alias = "test/local.ts";
-  write(dir, alias, 'import { greet, type Greeting } from "#floe/index"; const result: Greeting = greet("Ada"); console.log(result.message);');
+  write(dir, alias, 'import { greet, type Greeting } from "#tangi/index"; const result: Greeting = greet("Ada"); console.log(result.message);');
   assert.equal(run(dir, "bun", alias), "Hello, Ada!");
   assert.equal(run(dir, "node", "--experimental-strip-types", alias), "Hello, Ada!");
   const test = "test/consumer.ts";
   const valid = readFileSync(join(dir, test), "utf8");
-  write(dir, test, valid.replace('greet("Floe")', 'greet(42)'));
+  write(dir, test, valid.replace('greet("Tangi")', 'greet(42)'));
   const error = Bun.spawnSync(["bun", "x", "tsc", "--noEmit"], { cwd: dir });
   assert.notEqual(error.exitCode, 0);
   assert.match(error.stdout.toString(), /TS2345:.*number.*string/);
@@ -50,11 +50,11 @@ function replay(dir: string) {
 try {
   for (const name of ["my-project", "lib"]) {
     const dir = join(root, name);
-    run(root, "floe", "init", name, ...(name === "lib" ? ["--template", "library"] : []));
+    run(root, "tangi", "init", name, ...(name === "lib" ? ["--template", "library"] : []));
     run(dir, "bun", "install");
     replay(dir);
     if (name === "my-project") {
-      assert.equal(run(dir, "bun", "run", "start"), "Hello, Floe!");
+      assert.equal(run(dir, "bun", "run", "start"), "Hello, Tangi!");
       const deploy = join(root, "deploy");
       mkdirSync(deploy);
       for (const file of ["package.json", "main.mjs", "dist"]) {
@@ -64,7 +64,7 @@ try {
       for (const runtime of ["node", "bun"]) {
         const result = Bun.spawnSync([Bun.which(runtime)!, "main.mjs"], { cwd: deploy, env: { PATH: "" } });
         assert.equal(result.exitCode, 0, result.stderr.toString());
-        assert.equal(result.stdout.toString().trim(), "Hello, Floe!");
+        assert.equal(result.stdout.toString().trim(), "Hello, Tangi!");
       }
       console.log("Verified standalone deployment on Node and Bun without source, dependencies or CLI");
     }
@@ -73,8 +73,8 @@ try {
   const consumer = join(root, "external");
   manifest(consumer, { dependencies: { "@local/lib": "file:../lib.tgz" }, devDependencies: { typescript: "6.0.3" } });
   const rootExports = JSON.parse(readFileSync(join(lib, "package.json"), "utf8")).exports["."];
-  run(lib, "floe", "config", "helpers");
-  run(lib, "floe", "build");
+  run(lib, "tangi", "config", "helpers");
+  run(lib, "tangi", "build");
   assert.deepEqual(JSON.parse(readFileSync(join(lib, "package.json"), "utf8")).exports["."], rootExports);
   run(lib, "bun", "pm", "pack", "--filename", join(root, "lib.tgz"));
   write(consumer, "app.ts", blocks(lib, "ts")[0]);
@@ -84,7 +84,7 @@ try {
   assert(existsSync(join(installed, "dist/index.js")));
   assert(existsSync(join(installed, "dist/index.d.ts")));
   assert(existsSync(join(installed, "dist/index.js.map")));
-  assert(!existsSync(join(installed, "dist/.floe-manifest.json")));
+  assert(!existsSync(join(installed, "dist/.tangi-manifest.json")));
   assert(!existsSync(join(installed, "dist/src")));
   write(consumer, "helpers.ts", 'import { unwrapOr, isSome, matchResult } from "@local/lib/helpers"; import * as root from "@local/lib"; const n: number = unwrapOr(undefined as number | undefined, 42); if (n !== 42 || !isSome(0) || matchResult({ ok: true, value: 42 }, { Ok: n => n, Err: () => 0 }) !== 42 || "unwrapOr" in root) throw Error("helper contract"); console.log("helpers 42");');
   run(consumer, "bun", "x", "tsc", "--strict", "--module", "NodeNext", "--noEmit", "helpers.ts");
@@ -102,11 +102,11 @@ try {
   manifest(repo, { workspaces: ["packages/*", "apps/*"] });
   const original = readFileSync(join(repo, "package.json"), "utf8");
   for (const [path, template] of [["packages/domain", "library"], ["apps/cli", "standalone"], ["apps/web", "react"], ["apps/site", "tanstack"]]) {
-    run(repo, "floe", "init", path, "--template", template, "--workspace");
+    run(repo, "tangi", "init", path, "--template", template, "--workspace");
     const dir = join(repo, path);
-    const config = readFileSync(join(dir, "floe.jsonc"), "utf8");
+    const config = readFileSync(join(dir, "tangi.jsonc"), "utf8");
     assert.match(config, /\/\//);
-    assert(!existsSync(join(dir, "floe.json")));
+    assert(!existsSync(join(dir, "tangi.json")));
     if (template === "tanstack") {
       assert.match(config, /"server": "node"/);
       assert.match(config, /"client": "browser"/);
@@ -121,22 +121,22 @@ try {
     assert.equal(readFileSync(join(repo, "package.json"), "utf8"), original);
     assert.match(guide(dir), /bun install` at the workspace root/);
   }
-  manifest(sdk, { name: "@example/scale", version: "0.1.0", files: ["dist"], devDependencies, exports: { ".": { floe: "./src/index.ts", types: "./dist/index.d.ts", import: "./dist/index.js" } } });
+  manifest(sdk, { name: "@example/scale", version: "0.1.0", files: ["dist"], devDependencies, exports: { ".": { tangi: "./src/index.ts", types: "./dist/index.d.ts", import: "./dist/index.js" } } });
   mkdirSync(join(sdk, "src"));
   write(sdk, "src/index.ts", "export function twice(n: number): number { return n * 2; }");
   manifest(app, { name: "app", devDependencies, dependencies: { "@local/domain": "workspace:*", "@example/scale": "workspace:*" } });
-  const api = readFileSync(join(domain, "src/index.fl"), "utf8");
-  write(domain, "src/index.fl", api + `
+  const api = readFileSync(join(domain, "src/index.tg"), "utf8");
+  write(domain, "src/index.tg", api + `
 export enum Status { Ready(number), Waiting, }
 export fn currentStatus(): Status { Ready(42) }
 `);
   run(repo, "bun", "install");
   mkdirSync(join(app, "src"));
-  const samples = blocks(domain, "floe");
+  const samples = blocks(domain, "tangi");
   assert.equal(samples.length, 3);
-  samples.forEach((source, i) => write(app, "src/sample" + i + ".fl", source + "\n"));
+  samples.forEach((source, i) => write(app, "src/sample" + i + ".tg", source + "\n"));
   write(app, "app.ts", blocks(domain, "ts")[0]);
-  write(app, "src/abi.fl", `import { Status, currentStatus } from "@local/domain"
+  write(app, "src/abi.tg", `import { Status, currentStatus } from "@local/domain"
 export fn count(): number {
     match currentStatus() {
         Ready(n) -> n,
@@ -144,44 +144,44 @@ export fn count(): number {
     }
 }
 `);
-  run(app, "floe", "fmt", "src");
-  run(domain, "floe", "fmt", "src");
-  run(domain, "floe", "check", "src");
+  run(app, "tangi", "fmt", "src");
+  run(domain, "tangi", "fmt", "src");
+  run(domain, "tangi", "check", "src");
   for (const dir of [sdk, domain]) assert(!existsSync(join(dir, "dist")));
   const nested = join(app, "src");
-  run(nested, "floe", "check", ".");
-  run(app, "floe", "add", "imports");
+  run(nested, "tangi", "check", ".");
+  run(app, "tangi", "add", "imports");
   const { imports } = JSON.parse(readFileSync(join(app, "package.json"), "utf8"));
   assert.equal(readFileSync(join(repo, "package.json"), "utf8"), original);
-  run(app, "floe", "build");
+  run(app, "tangi", "build");
   for (const [producer, path, bad, importer] of [
-    [domain, "src/index.fl", 'export fn greet(name: string): number { 0 }', "sample0.fl"],
-    [sdk, "src/index.ts", 'export function twice(n: number): string { return String(n); }', "sample1.fl"],
+    [domain, "src/index.tg", 'export fn greet(name: string): number { 0 }', "sample0.tg"],
+    [sdk, "src/index.ts", 'export function twice(n: number): string { return String(n); }', "sample1.tg"],
   ]) {
     const good = readFileSync(join(producer, path), "utf8");
     write(producer, path, bad);
-    const result = Bun.spawnSync(["floe", "check", importer], { cwd: nested });
+    const result = Bun.spawnSync(["tangi", "check", importer], { cwd: nested });
     assert.notEqual(result.exitCode, 0, path + " changed but importer passed");
     write(producer, path, good);
-    run(nested, "floe", "check", importer);
+    run(nested, "tangi", "check", importer);
   }
   run(sdk, "bun", "x", "tsc", "--ignoreConfig", "--strict", "--module", "NodeNext", "--target", "ES2022", "--declaration", "--outDir", "dist", "src/index.ts");
   replay(domain);
   const cli = join(repo, "apps/cli");
   run(cli, "bun", "run", "test");
-  assert.equal(run(cli, "bun", "run", "start"), "Hello, Floe!");
+  assert.equal(run(cli, "bun", "run", "start"), "Hello, Tangi!");
   for (const name of ["web", "site"]) {
     const dir = join(repo, "apps", name);
-    run(dir, "bun", "run", "floe:check");
+    run(dir, "bun", "run", "tangi:check");
     run(dir, "bun", "run", "build");
     run(dir, "bun", "x", "tsc", name === "web" ? "-b" : "--noEmit");
   }
-  run(app, "floe", "check", "src");
-  run(app, "floe", "build");
-  write(app, "local.mts", 'import { count } from "#floe/abi"; const n: number = count(); console.log(n);');
+  run(app, "tangi", "check", "src");
+  run(app, "tangi", "build");
+  write(app, "local.mts", 'import { count } from "#tangi/abi"; const n: number = count(); console.log(n);');
   run(app, "bun", "x", "tsc", "--strict", "--module", "NodeNext", "--noEmit", "local.mts");
   run(app, "bun", "x", "tsc", "--strict", "--module", "NodeNext", "--noEmit", "app.ts");
-  write(app, "consume.mjs", 'import { welcome } from "#floe/sample0"; import { double } from "#floe/sample1"; import { count } from "#floe/abi"; console.log(welcome("Ada"), double(21), count());');
+  write(app, "consume.mjs", 'import { welcome } from "#tangi/sample0"; import { double } from "#tangi/sample1"; import { count } from "#tangi/abi"; console.log(welcome("Ada"), double(21), count());');
   for (const runtime of ["node", "bun"]) {
     assert.equal(run(app, runtime, "consume.mjs"), "Hello, Ada! 42 42");
     assert.equal(run(app, runtime, ...(runtime === "node" ? ["--experimental-strip-types"] : []), "app.ts"), "Hello, Ada!");

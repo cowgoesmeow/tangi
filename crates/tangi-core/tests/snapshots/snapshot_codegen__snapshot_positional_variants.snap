@@ -1,0 +1,27 @@
+---
+source: crates/tangi-core/tests/snapshot_codegen.rs
+expression: output
+---
+type Shape = { __tag: "Circle"; value: number } | { __tag: "Rect"; _0: number; _1: number } | { __tag: "Point" };
+
+const c = { __tag: "Circle" as const, value: 5 };
+
+const r = { __tag: "Rect" as const, _0: 10, _1: 20 };
+
+const p = { __tag: "Point" as const };
+
+function describe(s: Shape): string {
+  if (s.__tag === "Circle") { const radius = s.value; return `circle r=${radius}`;} if (s.__tag === "Rect") { const w = s._0; const h = s._1; return `rect ${w}x${h}`;} if (s.__tag === "Point") { return "point";} throw new globalThis.Error("non-exhaustive match");
+}
+
+const _d = describe(c);
+
+type Result2 = { __tag: "Ok2"; value: string } | { __tag: "Err2"; code: number; message: string };
+
+const _ok = { __tag: "Ok2" as const, value: "hello" };
+
+const _err = { __tag: "Err2" as const, code: 404, message: "not found" };
+
+const _msg = (_ok.__tag === "Ok2" ? (() => { const val = _ok.value; return val; })() : (_ok.__tag === "Err2" ? (() => { const code = _ok.code; const message = _ok.message; return `${code}: ${message}`; })() : (() => { throw new Error("non-exhaustive match"); })()));
+
+const _msg2 = (_err.__tag === "Ok2" ? (() => { const val = _err.value; return val; })() : (_err.__tag === "Err2" ? (() => { const c = _err.code; const m = _err.message; return `${c}: ${m}`; })() : (() => { throw new Error("non-exhaustive match"); })()));

@@ -1,0 +1,19 @@
+---
+source: crates/tangi-core/tests/snapshot_codegen.rs
+expression: output
+---
+type Route = { __tag: "Home" } | { __tag: "Profile"; id: string } | { __tag: "NotFound" };
+
+const route = { __tag: "Home" as const };
+
+const _page = (route.__tag === "Home" ? "home" : (route.__tag === "Profile" ? (() => { const id = route.id; return id; })() : (route.__tag === "NotFound" ? "404" : (() => { throw new Error("non-exhaustive match"); })())));
+
+type User = { __tag: "Adult"; age: number } | { __tag: "Child"; age: number };
+
+const user = { __tag: "Adult" as const, age: 25 };
+
+const _label = (() => { if (user.__tag === "Adult") { const age = user.age; if (age >= 65) { return "senior";} } if (user.__tag === "Adult") { const age = user.age; return "adult";} if (user.__tag === "Child") { const age = user.age; if (age < 5) { return "toddler";} } if (user.__tag === "Child") { const age = user.age; return "child";} return (() => { throw new Error("non-exhaustive match"); })(); })();
+
+const n = 42;
+
+const _category = (() => { if ((n >= 1 && n <= 10)) { return "low";} if (true) { if (n > 100) { return "high";} } if (true) { return "medium";} return (() => { throw new Error("non-exhaustive match"); })(); })();

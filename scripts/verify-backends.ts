@@ -5,7 +5,7 @@ import { join, relative, resolve } from "node:path";
 import { strictOutput } from "./strict-output";
 
 const root = resolve(import.meta.dir, "..");
-const compiler = resolve(process.env.FLOE ?? join(process.env.CARGO_TARGET_DIR ?? "target", "x86_64-unknown-linux-gnu/release/floe"));
+const compiler = resolve(process.env.TANGI ?? join(process.env.CARGO_TARGET_DIR ?? "target", "x86_64-unknown-linux-gnu/release/tangi"));
 const tsc = join(root, "node_modules/typescript/bin/tsc");
 let failures = 0;
 
@@ -24,8 +24,8 @@ function files(directory: string): string[] {
 
 for (const app of ["hono-api", "stream-chat", "todo-app", "store"]) {
   const cwd = join(root, "examples", app);
-  mkdirSync(join(cwd, ".floe"), { recursive: true });
-  const out = mkdtempSync(join(cwd, ".floe/parity."));
+  mkdirSync(join(cwd, ".tangi"), { recursive: true });
+  const out = mkdtempSync(join(cwd, ".tangi/parity."));
   try {
     // These apps consume external packages and handwritten TS/TSX. Check the
     // actual TS target independently rather than require TSRS JS dependency emit.
@@ -33,8 +33,8 @@ for (const app of ["hono-api", "stream-chat", "todo-app", "store"]) {
       const target = join(out, mode);
       run(compiler, ["build", "src", "--emit", "ts", "--out-dir", target,
         ...(mode === "explicit" ? ["--backend", "oxc"] : [])], cwd);
-      const sources = files(join(cwd, "src")).filter((path) => path.endsWith(".fl"));
-      if (!sources.length) throw new Error(`No Floe inputs in ${app}`);
+      const sources = files(join(cwd, "src")).filter((path) => path.endsWith(".tg"));
+      if (!sources.length) throw new Error(`No Tangi inputs in ${app}`);
       for (const source of sources) {
         const stem = join(target, relative(cwd, source)).slice(0, -3);
         const body = existsSync(`${stem}.tsx`) ? `${stem}.tsx` : `${stem}.ts`;
@@ -49,7 +49,7 @@ for (const app of ["hono-api", "stream-chat", "todo-app", "store"]) {
         if (map.version !== 3 || !map.mappings || !map.sources?.length || !map.sourcesContent?.length) {
           throw new Error(`Incomplete source map: ${body}`);
         }
-        if (!readFileSync(`${stem}.d.fl.ts`, "utf8").trim()) {
+        if (!readFileSync(`${stem}.d.tg.ts`, "utf8").trim()) {
           throw new Error(`Missing declarations: ${stem}`);
         }
       }

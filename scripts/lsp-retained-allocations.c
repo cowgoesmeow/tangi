@@ -1,4 +1,4 @@
-// Linux/glibc opt-in retained-allocation attribution; never linked into Floe.
+// Linux/glibc opt-in retained-allocation attribution; never linked into Tangi.
 #define _GNU_SOURCE
 #include <execinfo.h>
 #include <fcntl.h>
@@ -31,7 +31,7 @@ static void acquire(void) { while (atomic_flag_test_and_set(&lock)) {} }
 static void release(void) { atomic_flag_clear(&lock); }
 static void request(int signal) { (void)signal; requested = 1; }
 __attribute__((constructor)) static void initialize(void) {
-    output = getenv("FLOE_ALLOC_OUTPUT");
+    output = getenv("TANGI_ALLOC_OUTPUT");
     struct sigaction action = {0};
     action.sa_handler = request;
     sigemptyset(&action.sa_mask);

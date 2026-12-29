@@ -2,10 +2,13 @@
 # Use the two local mise installs from verify-compatibility, never a global CLI.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+script_root=$PWD/scripts
 previous=$1 candidate=$2
 select_cli() {
-  cli=$(cd "$HOME" && mise which --tool "http:floe@$1" floe)
-  [[ $("$cli" --version) == "floe $1" ]]
+  local name=tangi
+  if [[ $1 == "$previous" ]]; then name=floe; fi
+  cli=$(cd "$HOME" && mise which --tool "http:$name@$1" "$name")
+  [[ $("$cli" --version) == "$name $1" ]]
 }
 select_cli "$previous"
 old=$cli
@@ -19,31 +22,39 @@ cd "$work"
 cd app
 bun install --ignore-scripts
 cp bun.lock ../original.lock
-cat > src/greet.test.fl <<'FLOE'
+cat > src/greet.test.fl <<'TANGI'
 import { greet } from "./index"
 test "greeting" { assert greet("Ada").message == "Hello, Ada!" }
-FLOE
+TANGI
 cp -R src ../original-src
+cp -R src ../candidate-src
+node "$script_root/compatibility-copy.mjs" "$work/candidate-src"
 for stage in install upgrade; do
   if [[ $stage == install ]]; then
     select_cli "$previous"
   else
     select_cli "$candidate"
-    printf '%s\n' 'import { greet } from "#floe/index"; console.log(greet("Ada").message);' > main.mjs
+    rm -rf dist
+    node "$script_root/compatibility-copy.mjs" "$work/app"
+    printf '%s\n' 'import { greet } from "#tangi/index"; console.log(greet("Ada").message);' > main.mjs
   fi
   "$cli" test src --filter greeting
   "$cli" build
-  diff -r ../original-src src
+  if [[ $stage == install ]]; then
+    diff -r ../original-src src
+  else
+    diff -r ../candidate-src src
+  fi
   bun run tsc --noEmit
   mkdir "../$stage"
   cp -R package.json main.mjs dist "../$stage/"
 done
-printf '%s\n' 'export fn invalid(): number { "invalid" }' > src/rejected.fl
+printf '%s\n' 'export fn invalid(): number { "invalid" }' > src/rejected.tg
 if "$cli" build >../rejected.log 2>&1; then
   echo 'The candidate accepted a broken release' >&2
   exit 1
 fi
-grep -q 'rejected.fl' ../rejected.log
+grep -q 'rejected.tg' ../rejected.log
 diff -rq dist ../upgrade/dist
 cmp bun.lock ../original.lock
 cd ..
@@ -64,7 +75,7 @@ cp install/{package.json,main.mjs} app/
 cd app
 rm -rf src
 cp -R ../original-src src
-rm -rf dist .floe node_modules
+rm -rf dist .floe .tangi node_modules
 bun install --frozen-lockfile --ignore-scripts
 "$cli" build
 diff -rq dist ../install/dist

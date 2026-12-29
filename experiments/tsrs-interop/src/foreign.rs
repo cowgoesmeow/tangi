@@ -301,7 +301,7 @@ pub fn run(client: &mut Client, root: &Path) -> Result<Value> {
             negatives.insert(name.into(), tested?);
         }
         Ok(
-            json!({"types":evidence,"signatures":signature_evidence,"negativeVirtualExpressions":negatives,"positiveDiagnostics":0,"escapeHatches":{"any":"accepted","assertion":"accepted","mutableAlias":"accepted","arrayVariance":"accepted","optionalNonNullAssertion":"accepted"},"limitations":["TypeScript accepts escape hatches; Floe must reject or explicitly fence them", "AI SDK types only; no provider requests", "No eager expansion of recursive package types"]}),
+            json!({"types":evidence,"signatures":signature_evidence,"negativeVirtualExpressions":negatives,"positiveDiagnostics":0,"escapeHatches":{"any":"accepted","assertion":"accepted","mutableAlias":"accepted","arrayVariance":"accepted","optionalNonNullAssertion":"accepted"},"limitations":["TypeScript accepts escape hatches; Tangi must reject or explicitly fence them", "AI SDK types only; no provider requests", "No eager expansion of recursive package types"]}),
         )
     })();
     client.release(snapshot)?;

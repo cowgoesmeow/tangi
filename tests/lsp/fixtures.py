@@ -1,4 +1,4 @@
-"""Floe source fixtures for LSP tests."""
+"""Tangi source fixtures for LSP tests."""
 
 SIMPLE = """\
 const x = 42
@@ -987,7 +987,7 @@ RESERVED_WORD_BINDING = """\
 const for = 1
 """
 
-FLOE_KEYWORD_PROPERTIES = """\
+TANGI_KEYWORD_PROPERTIES = """\
 struct Widget {
     match: string,
     self: string,
@@ -999,7 +999,7 @@ fn pick(w: Widget): string { w.match }
 fn view(w: Widget): JSX.Element { <label match="a" fn="b" /> }
 """
 
-FLOE_KEYWORD_BINDING = """\
+TANGI_KEYWORD_BINDING = """\
 const match = 1
 """
 

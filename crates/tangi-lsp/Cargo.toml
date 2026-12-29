@@ -1,0 +1,26 @@
+[package]
+name = "tangi-lsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Tangi language server (LSP)"
+publish = false
+
+[lib]
+name = "tangi_lsp"
+path = "src/lib.rs"
+
+[dependencies]
+tangi-core = { path = "../tangi-core" }
+serde_json.workspace = true
+tokio.workspace = true
+tower.workspace = true
+tower-lsp.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

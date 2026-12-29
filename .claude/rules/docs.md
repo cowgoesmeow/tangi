@@ -10,8 +10,8 @@ Update **both** — never update one without the other:
 2. **`docs/llms.txt`** — the LLM quick reference. Update syntax examples, compilation tables, and rules.
 
 These serve different audiences:
-- `site/` is for language users (developers writing Floe)
-- `llms.txt` is for LLMs writing Floe code (concise syntax + codegen reference)
+- `site/` is for language users (developers writing Tangi)
+- `llms.txt` is for LLMs writing Tangi code (concise syntax + codegen reference)
 
 Compiler-internal rationale lives in commit messages and CHANGELOG entries — there is no separate design doc to keep in sync.
 
@@ -27,14 +27,14 @@ Every new or changed language construct must have working:
 Update `tests/lsp/` with test cases covering the new/changed behavior:
 
 ```bash
-python3 -m pytest tests/lsp/ --floe-bin=./target/debug/floe
+python3 -m pytest tests/lsp/ --tangi-bin=./target/debug/tangi
 ```
 
-All tests must pass (0 failures). See `floe-quality.md` for details.
+All tests must pass (0 failures). See `tangi-quality.md` for details.
 
 ## 3. Example apps
 
-Update the Floe example apps to exercise the new feature naturally. See `example-app.md` for which apps to update and how to verify them.
+Update the Tangi example apps to exercise the new feature naturally. See `example-app.md` for which apps to update and how to verify them.
 
 ## 4. Syntax highlighting
 

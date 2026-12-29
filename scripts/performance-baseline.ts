@@ -18,16 +18,16 @@ const source = (n: number) => `${step(n)}test "step" { assert step(1) == ${n + 1
 export function setup(root: string, binary: string) {
   writeFileSync(join(root, "package.json"), '{"type":"module"}');
   mkdirSync(join(root, "node_modules/.bin"), { recursive: true });
-  symlinkSync(binary, join(root, "node_modules/.bin/floe"));
+  symlinkSync(binary, join(root, "node_modules/.bin/tangi"));
   symlinkSync(resolve(import.meta.dir, "../node_modules/vite"), join(root, "node_modules/vite"));
   for (const size of [1, 10, 50]) {
     const dir = join(root, `size-${size}`);
     mkdirSync(dir);
-    for (let i = 0; i < size; i++) writeFileSync(join(dir, `file-${i}.fl`), source(i));
+    for (let i = 0; i < size; i++) writeFileSync(join(dir, `file-${i}.tg`), source(i));
   }
   execFileSync(binary, ["add", "vite"], { cwd: root, stdio: "pipe" });
   writeFileSync(join(root, "index.html"), '<script type="module" src="/main.ts"></script>');
-  writeFileSync(join(root, "main.ts"), 'import {step} from "./size-1/file-0.fl"; console.log(step(1)); if(import.meta.hot) import.meta.hot.accept();');
+  writeFileSync(join(root, "main.ts"), 'import {step} from "./size-1/file-0.tg"; console.log(step(1)); if(import.meta.hot) import.meta.hot.accept();');
 }
 export function deadline<T>(promise: Promise<T>, operation = "operation", ms = 30_000): Promise<T> {
   const timeout = Promise.withResolvers<never>();
@@ -49,7 +49,7 @@ async function watchEdits(binary: string, root: string, env: NodeJS.ProcessEnv, 
     await waitFor("watching");
     for (let i = 0; i < rounds; i++) {
       const start = performance.now();
-      writeFileSync(join(root, dir, "file-0.fl"), generate(100 + i));
+      writeFileSync(join(root, dir, "file-0.tg"), generate(100 + i));
       await waitFor("watch build complete");
       const elapsed = performance.now() - start;
       assert.match(readFileSync(join(root, "watch-out", dir, "file-0.ts"), "utf8"), new RegExp(`\\+ ${100 + i}`));
@@ -66,10 +66,10 @@ async function watchEdits(binary: string, root: string, env: NodeJS.ProcessEnv, 
 }
 
 async function main() {
-  const binary = resolve(Bun.which(process.env.FLOE ?? "floe") ?? process.env.FLOE ?? "floe");
-  const rounds = Number(process.env.FLOE_PERF_ROUNDS ?? 5);
-  assert(Number.isInteger(rounds) && rounds >= 2 && rounds <= 30, "FLOE_PERF_ROUNDS must be 2..30");
-  const root = mkdtempSync(join(tmpdir(), "floe-baseline-"));
+  const binary = resolve(Bun.which(process.env.TANGI ?? "tangi") ?? process.env.TANGI ?? "tangi");
+  const rounds = Number(process.env.TANGI_PERF_ROUNDS ?? 5);
+  assert(Number.isInteger(rounds) && rounds >= 2 && rounds <= 30, "TANGI_PERF_ROUNDS must be 2..30");
+  const root = mkdtempSync(join(tmpdir(), "tangi-baseline-"));
   const samples: Record<string, number[]> = {};
   const record = (key: string, value: number) => (samples[key] ??= []).push(value);
   const env = { ...process.env, PATH: join(root, "node_modules/.bin") + ":" + process.env.PATH };
@@ -87,9 +87,9 @@ async function main() {
       for (const size of [500, 1000]) {
         const dir = `size-${size}`;
         mkdirSync(join(root, dir));
-        writeFileSync(join(root, dir, "file-0.fl"), step(0));
+        writeFileSync(join(root, dir, "file-0.tg"), step(0));
         for (let n = 1; n < size; n++) {
-          writeFileSync(join(root, dir, `file-${n}.fl`),
+          writeFileSync(join(root, dir, `file-${n}.tg`),
             `import { step } from "./file-0"\nexport fn use${n}(x: number): number { step(x) + ${n} }\n`);
         }
         for (let i = 0; i < rounds; i++) {
@@ -125,7 +125,7 @@ async function main() {
         assert.equal(run(`test_${size}`, ["test", dir]).match(/PASS step(?:: 1 passed)?$/gm)?.length, size);
       }
     }
-    const file = join(root, "size-1/file-0.fl");
+    const file = join(root, "size-1/file-0.tg");
     await watchEdits(binary, root, env, "size-1", rounds, source, ms => record("watch_single_edit_ms", ms));
     const child = spawn(binary, ["lsp"], { cwd: root, env, stdio: ["pipe", "pipe", "inherit"] });
     const rpc = createMessageConnection(child.stdout, child.stdin);
@@ -139,7 +139,7 @@ async function main() {
       // and put both documents in the same project queue.
       mkdirSync(join(other, "node_modules"), { recursive: true });
       writeFileSync(join(other, "package.json"), "{}");
-      const busy = pathToFileURL(join(other, "busy.fl")).href;
+      const busy = pathToFileURL(join(other, "busy.tg")).href;
       const declarations = Array.from({ length: 300 }, (_, i) => `export const item${i} = ${i}`).join("\n");
       type Diagnostics = { severity?: number }[];
       const awaiting = new Map<string, { version: number; resolve: (value: Diagnostics) => void }>();
@@ -154,7 +154,7 @@ async function main() {
         const ready = Promise.withResolvers<Diagnostics>();
         awaiting.set(uri, { version, resolve: ready.resolve });
         await rpc.sendNotification(version === 1 ? "textDocument/didOpen" : "textDocument/didChange", version === 1
-          ? { textDocument: { uri, version, languageId: "floe", text } }
+          ? { textDocument: { uri, version, languageId: "tangi", text } }
           : { textDocument: { uri, version }, contentChanges: [{ text }] });
         return deadline(ready.promise);
       };
@@ -186,7 +186,7 @@ async function main() {
         const address = server.httpServer!.address() as { port: number };
         const url = `http://localhost:${address.port}`;
         assert.equal((await fetch(url)).status, 200);
-        assert.match((await server.transformRequest("/size-1/file-0.fl"))!.code, /step/);
+        assert.match((await server.transformRequest("/size-1/file-0.tg"))!.code, /step/);
         record("vite_startup_ms", performance.now() - start);
         socket = new WebSocket(url.replace("http:", "ws:"), "vite-hmr");
         const connected = Promise.withResolvers<void>();
@@ -200,7 +200,7 @@ async function main() {
         const edit = performance.now();
         writeFileSync(file, source(200 + i));
         await deadline(update.promise);
-        assert.match((await server.transformRequest("/size-1/file-0.fl"))!.code, new RegExp(`\\+ ${200 + i}`));
+        assert.match((await server.transformRequest("/size-1/file-0.tg"))!.code, new RegExp(`\\+ ${200 + i}`));
         record("vite_hmr_ms", performance.now() - edit);
       } finally { socket?.close(); await server.close(); }
     }

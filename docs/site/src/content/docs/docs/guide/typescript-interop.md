@@ -2,16 +2,16 @@
 title: TypeScript Interop
 ---
 
-Floe compiles to TypeScript. You can import TypeScript modules and npm packages directly.
+Tangi compiles to TypeScript. You can import TypeScript modules and npm packages directly.
 
 ## Relative TypeScript imports
 
 Relative imports (`"./person"` and `"../person"`) are **trusted by default**.
-Calls return the declared value directly; Floe does not catch their exceptions
+Calls return the declared value directly; Tangi does not catch their exceptions
 or add `Result`. Adding `trusted` is unnecessary. npm imports, by contrast,
 auto-catch by default and return `Result<T, Error>`.
 
-```floe
+```tangi
 import { getPerson } from "./person"
 
 const person = getPerson() // TypeScript returns Person, not Result<Person, Error>
@@ -24,7 +24,7 @@ are invalid unless the function actually returns a compatible `Result` (or
 
 To validate local data, declare the shape and parse the returned value explicitly:
 
-```floe
+```tangi
 import { getPerson } from "./person"
 struct Person { name: string, age: number }
 
@@ -43,17 +43,17 @@ a non-throwing, concretely typed function (for example returning `Person | null`
 
 Import from npm packages the same way you would in TypeScript:
 
-```floe
+```tangi
 import { useState, useEffect } from "react"
 import { z } from "zod"
 import { clsx } from "clsx"
 ```
 
-Floe checks direct named calls and namespace methods against TypeScript declarations. Overloads and generic results are resolved separately at each call. npm imports are **untrusted by default**: calls are wrapped in `Result<T, Error>`. `trusted` changes error handling, not argument checking.
+Tangi checks direct named calls and namespace methods against TypeScript declarations. Overloads and generic results are resolved separately at each call. npm imports are **untrusted by default**: calls are wrapped in `Result<T, Error>`. `trusted` changes error handling, not argument checking.
 
 Callbacks keep TypeScript's contextual parameter and return types during overload
 selection and generic inference. Unused trailing callback context parameters do
-not need to be representable in Floe; parameters you declare still do. Argument
+not need to be representable in Tangi; parameters you declare still do. Argument
 and callback mismatches point at the offending expression and retain TypeScript's
 expected-type details.
 
@@ -69,9 +69,9 @@ export function transform<T, U>(
 }
 ```
 
-The Floe caller does not need to annotate the callback parameter or its result:
+The Tangi caller does not need to annotate the callback parameter or its result:
 
-```floe
+```tangi
 import trusted { transform } from "@app/sdk"
 
 export fn lengths(values: Array<string>) {
@@ -85,23 +85,23 @@ unknown callback field is a checking error, not an unchecked JavaScript access.
 Explicitly annotated intermediate bindings participate in the same native
 checks as direct calls. Generic results, conditional return types and mapped
 records are evaluated from the installed TypeScript declarations, not approximated
-by Floe. String-literal discriminants remain precise when those records cross the
+by Tangi. String-literal discriminants remain precise when those records cross the
 boundary, so subsequent overloads can select by their declared tag. An annotation
 does not cast a foreign value: incompatible annotations and later calls still fail.
 
 Standard libraries follow the effective tsconfig, including when `target` and
-`lib` are omitted under `NodeNext`. Floe uses installed TypeScript libraries when
+`lib` are omitted under `NodeNext`. Tangi uses installed TypeScript libraries when
 they contain the native compiler's required default library; otherwise it uses
 its bundled libraries. A launcher-only TypeScript installation does not hide
 usable libraries in an ancestor package.
 
-A direct call can also initialize a module binding, such as `export const width = stringWidth("Floe")` after `import trusted { stringWidth } from "bun"`. If a function returns `any` or `unknown`, validate the value in TypeScript before exporting it to Floe. Adding `trusted` does not validate the return type.
+A direct call can also initialize a module binding, such as `export const width = stringWidth("Tangi")` after `import trusted { stringWidth } from "bun"`. If a function returns `any` or `unknown`, validate the value in TypeScript before exporting it to Tangi. Adding `trusted` does not validate the return type.
 
 ## Fluent methods and schemas
 
 Run `bun add zod` in the consuming package. The checker and language server read its installed declarations directly. No generated binding files are needed.
 
-```floe
+```tangi
 import trusted { z } from "zod"
 
 const userSchema = z.object({ label: z.string().trim().min(2), age: z.number() })
@@ -115,7 +115,7 @@ export fn userLabel(label: string, age: number): string {
 
 Here `user.label` is a string. A wrong method argument such as `.min("two")` fails during checking. The schema can be a module binding or a local binding. `trusted` means invalid input **throws** at runtime; it does not make validation succeed.
 
-For a nonthrowing check use `userSchema.safeParse({ label: label, age: age }).success`. If a builder depends on a shape Floe cannot represent, keep that part in TypeScript and expose the data you need:
+For a nonthrowing check use `userSchema.safeParse({ label: label, age: age }).success`. If a builder depends on a shape Tangi cannot represent, keep that part in TypeScript and expose the data you need:
 
 ```ts
 // sdk.ts
@@ -125,7 +125,7 @@ export function validCount(value: string) {
 }
 ```
 
-```floe
+```tangi
 import trusted { validCount } from "./sdk"
 
 export fn accepts(value: string): boolean { validCount(value) }
@@ -138,7 +138,7 @@ Here `safeParse` reports invalid input as data, so the adapter can return a bool
 Use ordinary (untrusted) imports for throwing validators. Both schema construction
 and validation then return `Result`; `?` propagates a failure without throwing:
 
-```floe
+```tangi
 import { z } from "zod"
 
 type User = { name: string, age: number }
@@ -158,19 +158,19 @@ expression is not a validation failure.
 The same workflow works with ArkType's `type(...)?.assert(...)` (bind the
 unwrapped schema locally) and Valibot's untrusted `parse(schema, input)`.
 Valibot builders can be imported `trusted` separately, leaving only `parse`
-caught. `safeParse` returns the library's own success/failure data, not Floe
+caught. `safeParse` returns the library's own success/failure data, not Tangi
 `Result`; do not treat it as `Ok`/`Err`. Use the throwing validation entry point
-with an untrusted import when you want Floe's `match` and `?` workflow.
+with an untrusted import when you want Tangi's `match` and `?` workflow.
 
 Run the real-package regression with
-`FLOE=/absolute/path/to/floe bun experiments/tsrs-interop/fixtures/schemas/verify.ts`
+`TANGI=/absolute/path/to/tangi bun experiments/tsrs-interop/fixtures/schemas/verify.ts`
 from the checkout after the frozen interop dependency install.
 
 ## A package that is not installed is an error
 
 For direct calls checked by the native TypeScript engine:
 
-| The package | Floe reports | `floe check` |
+| The package | Tangi reports | `tangi check` |
 |---|---|---|
 | is not in `node_modules` | **E013**, an error, and the fix to run | fails |
 | is installed but its types cannot be resolved | TypeScript diagnostic at the import | fails |
@@ -186,9 +186,9 @@ error[E013]: cannot find module `"date-fns"`
         declarations, also add `bun add --dev @types/date-fns`
 ```
 
-Install the matching `@types` package when declarations are missing. If the result is `any`, `unknown` or too complex to represent, validate it in a typed TypeScript wrapper. Floe reports **E059** rather than accepting an unchecked result.
+Install the matching `@types` package when declarations are missing. If the result is `any`, `unknown` or too complex to represent, validate it in a typed TypeScript wrapper. Tangi reports **E059** rather than accepting an unchecked result.
 
-A TypeScript return type like `[string, ...number[]]` permits `["Bay"]`. A fixed pair would promise a second value that may be missing. Destructure the tuple in TypeScript with `const [name, ...values] = row()` and return `{ name, values }` instead. Floe then checks `values[0]` as an `Option<number>`. A rest parameter on a function is different: callers can supply zero or more arguments after any required parameters.
+A TypeScript return type like `[string, ...number[]]` permits `["Bay"]`. A fixed pair would promise a second value that may be missing. Destructure the tuple in TypeScript with `const [name, ...values] = row()` and return `{ name, values }` instead. Tangi then checks `values[0]` as an `Option<number>`. A rest parameter on a function is different: callers can supply zero or more arguments after any required parameters.
 
 Boundary checks honor `exactOptionalPropertyTypes` and
 `noUncheckedIndexedAccess` from your tsconfig: an omitted optional field is
@@ -201,11 +201,11 @@ adapter instead of casting the result or adding `trusted`. Overloaded
 function values must be invoked before crossing the boundary; direct calls
 still select their overload normally.
 
-The opt-in interop regression corpus checks the same Floe-generated declarations
+The opt-in interop regression corpus checks the same Tangi-generated declarations
 with TypeScript 5.9.3, 6.0.3 and 7.1.1-rc. It exercises generics, nullable values,
 discriminated unions and both strictness flags. Install its dependencies with
 `cd experiments/tsrs-interop && bun install --frozen-lockfile`.
-Run `bun run verify:packages` there after building the compiler, or set `FLOE`
+Run `bun run verify:packages` there after building the compiler, or set `TANGI`
 to its absolute path. This focused corpus checks direct date-fns and Valibot
 calls, Zustand and Effect adapters, runtime results, repeated-build declaration
 stability and strict declaration consumers across all three TypeScript versions.
@@ -223,24 +223,24 @@ compilers without `skipLibCheck`.
 
 Two syntax boundaries matter when copying TypeScript examples:
 
-- `{}` is a Floe unit/block expression, not an empty JavaScript record. Passing
+- `{}` is a Tangi unit/block expression, not an empty JavaScript record. Passing
   it to a partial-record parameter can report **E001**. Expose a typed
   TypeScript factory returning the empty record, then call that factory from
-  Floe; nonempty records such as `{ name: "Ada" }` work directly.
+  Tangi; nonempty records such as `{ name: "Ada" }` work directly.
 - `null` is a literal and singleton type: write `T | null` for nullable data.
-  `undefined` is not a Floe expression or source type; use `None` for absence.
+  `undefined` is not a Tangi expression or source type; use `None` for absence.
 
 Some forms, including destructured bindings and JSX callbacks, still use the compatibility resolver. **W004** means that resolver could not check the call. A failed native query never retries through it.
 
-### What Floe never reports as a missing package
+### What Tangi never reports as a missing package
 
-E013 names a package to install, so Floe stays quiet whenever the specifier is not a package or something other than `node_modules` resolves it:
+E013 names a package to install, so Tangi stays quiet whenever the specifier is not a package or something other than `node_modules` resolves it:
 
-| Specifier | Why | What Floe does |
+| Specifier | Why | What Tangi does |
 |---|---|---|
 | `node:fs`, `fs`, `fs/promises` | Node supplies the module, not its types | native checks need declarations; use `bun add --dev @types/node` and include `node` in `compilerOptions.types` |
 | `#lib/helper` | `package.json` `imports` resolves it | nothing |
-| `@app/lib/helper` | a tsconfig `paths` alias | nothing. Floe reads the tsconfig next to your source file as well as the one at the project root |
+| `@app/lib/helper` | a tsconfig `paths` alias | nothing. Tangi reads the tsconfig next to your source file as well as the one at the project root |
 | `src/lib/helper` | a tsconfig `baseUrl` path | nothing |
 | anything, under Yarn Plug'n'Play | there is no `node_modules` to read | nothing |
 
@@ -250,7 +250,7 @@ A project that has simply not been installed yet still reports E013 on every npm
 
 All npm imports are untrusted by default. The compiler auto-wraps calls in `Result<T, Error>`:
 
-```floe
+```tangi
 import { parseYaml } from "yaml-lib"
 
 // parseYaml is auto-wrapped — returns Result<T, Error>
@@ -263,7 +263,7 @@ match result {
 
 Use `?` to unwrap the result concisely:
 
-```floe
+```tangi
 const data = parseYaml(input)?  // unwraps or returns Err early
 ```
 
@@ -271,7 +271,7 @@ const data = parseYaml(input)?  // unwraps or returns Err early
 
 For npm functions known to be safe (like React hooks, utility libraries), mark them with `trusted` so they can be called directly without Result wrapping:
 
-```floe
+```tangi
 import trusted { useState, useEffect } from "react"
 
 const (count, setCount) = useState(0)  // direct call, no wrapping
@@ -279,7 +279,7 @@ const (count, setCount) = useState(0)  // direct call, no wrapping
 
 You can mark individual functions as trusted from a module:
 
-```floe
+```tangi
 import { trusted capitalize, fetchData } from "some-lib"
 
 capitalize("hello")             // direct call, no wrapping (trusted)
@@ -304,7 +304,7 @@ before exposing a mutable array. A mutable annotation is not a conversion.
 When a function takes an intersection of records, pass the required fields
 from both. For a grouped `(A | B) & Flags` input, keep the alias and factory
 in TypeScript. Likewise narrow a foreign `kind` discriminator inside a typed
-TypeScript function and pass the result to Floe. Use native `match` for Floe
+TypeScript function and pass the result to Tangi. Use native `match` for Tangi
 variants. Rebuild and check a separate caller against the shipped declarations
 with `strict`, `exactOptionalPropertyTypes` and `noUncheckedIndexedAccess`.
 
@@ -320,9 +320,9 @@ type HTMLInputTypeAttribute = "text" | "password" | "email" | "number";
 type Method = "GET" | "POST" | "PUT" | "DELETE";
 ```
 
-In Floe, wrap them in `OneOf<>`:
+In Tangi, wrap them in `OneOf<>`:
 
-```floe
+```tangi
 type HttpMethod = OneOf<"GET", "POST", "PUT", "DELETE">
 
 fn describe(method: HttpMethod): string {
@@ -343,7 +343,7 @@ Use `type M = OneOf<"a", "b">` for string values and `enum` for tagged construct
 
 Alias TypeScript types with plain `=`:
 
-```floe
+```tangi
 import { ComponentProps } from "react"
 
 type DivProps = ComponentProps<"div">
@@ -353,7 +353,7 @@ type UserKeys = Pick<User, OneOf<"name", "email">>
 
 Record utilities retain known imported field types through generic aliases:
 
-```floe
+```tangi
 import { Customer } from "./crm"
 type Public = Pick<Customer, "name">
 type Patch<T> = Partial<Omit<T, "id">>
@@ -364,7 +364,7 @@ export fn update(customer: Patch<Customer>): Option<string> { customer.name }
 For known record shapes, `Pick` rejects keys absent from the source; `Omit`
 allows absent keys, as TypeScript does. `Partial` makes fields optional and
 `Readonly` preserves readable field types. Because imported boundary types do not
-distinguish nullable payloads from optional properties, Floe conservatively retains
+distinguish nullable payloads from optional properties, Tangi conservatively retains
 `Option` fields under `Required`; it never assumes a required nullable field is present.
 `Partial` preserves existing `Option` and `Settable` fields, including nullable
 optional properties; it does not nest absence wrappers.
@@ -378,16 +378,16 @@ Opaque declarations still require TypeScript to evaluate their utilities.
 
 Combine TypeScript types with `Intersect<>`:
 
-```floe
+```tangi
 import { tv, VariantProps } from "tailwind-variants"
 
 const cardVariants = tv({ base: "rounded-xl", variants: { size: { sm: "p-2" } } })
 type CardProps = Intersect<VariantProps<typeof cardVariants>, { className: string }>
 ```
 
-For Floe-native record composition, prefer `...Spread` in a `{ }` record body:
+For Tangi-native record composition, prefer `...Spread` in a `{ }` record body:
 
-```floe
+```tangi
 struct CardProps {
   ...VariantProps<typeof cardVariants>,
   className: string,
@@ -398,7 +398,7 @@ struct CardProps {
 
 Use `->` for function types. Parameter labels are optional documentation:
 
-```floe
+```tangi
 import { Request, Response } from "express"
 
 type Handler = (req: Request, res: Response) -> Promise<()>
@@ -409,7 +409,7 @@ type Handler = (req: Request, res: Response) -> Promise<()>
 Only `undefined` denotes `None`. Nullable data is written `T | null`; `null`
 is a present value, not an alternative spelling of absence.
 
-| TypeScript type | Floe type |
+| TypeScript type | Tangi type |
 |----------------|-----------|
 | `T \| null` | `T \| null` |
 | `T \| undefined` | `Option<T>` |
@@ -422,7 +422,7 @@ is a present value, not an alternative spelling of absence.
 These conversions apply inside promises, callback results, arrays and tuples.
 They do not infer patch intent: choose `Settable<T>` explicitly for updates.
 
-```floe
+```tangi
 import trusted { getElementById } from "some-dom-lib"
 // .d.ts: getElementById(id: string): Element | null
 match getElementById("app") {
@@ -481,7 +481,7 @@ to `Settable` values, where omission and clearing are distinct operations.
 ### Consuming tagged unions from TypeScript
 
 Generated unions use a `__tag` string discriminant. TypeScript callers can switch
-on it directly; no runtime package is needed. Opt in with `floe config helpers`
+on it directly; no runtime package is needed. Opt in with `tangi config helpers`
 to expose generated helpers from your package's `/helpers` subpath:
 
 ```ts
@@ -509,7 +509,7 @@ declaration consumers.
 
 React hooks work directly:
 
-```floe
+```tangi
 import { useState, useEffect, useCallback } from "react"
 
 export fn Counter(): JSX.Element {
@@ -529,7 +529,7 @@ export fn Counter(): JSX.Element {
 
 Third-party React components work as regular JSX:
 
-```floe
+```tangi
 import { Button, Dialog } from "@radix-ui/react"
 
 export fn MyPage(): JSX.Element {
@@ -544,13 +544,13 @@ export fn MyPage(): JSX.Element {
 }
 ```
 
-For imported components with directly representable attributes and children, Floe checks React 19’s `ref` prop and children against the component’s TypeScript declaration. Errors point to the Floe attribute or child. Spreads and expressions that require local bindings can still use the compatibility checker. Keep a strict TypeScript consumer for your published API.
+For imported components with directly representable attributes and children, Tangi checks React 19’s `ref` prop and children against the component’s TypeScript declaration. Errors point to the Tangi attribute or child. Spreads and expressions that require local bindings can still use the compatibility checker. Keep a strict TypeScript consumer for your published API.
 
-Use `(event) => event.preventDefault()` for common event operations. For element-specific access, export a typed handler from TSX (for example `MouseEventHandler<HTMLButtonElement>`) and pass it as `onClick={onButtonClick}`. Floe’s intrinsic `Event` does not model React’s element-specific `currentTarget`.
+Use `(event) => event.preventDefault()` for common event operations. For element-specific access, export a typed handler from TSX (for example `MouseEventHandler<HTMLButtonElement>`) and pass it as `onClick={onButtonClick}`. Tangi’s intrinsic `Event` does not model React’s element-specific `currentTarget`.
 
 ## Globals (browser and runtime APIs)
 
-Use `floe.jsonc` or `floe.config.fl` to select the APIs available to your package:
+Use `tangi.jsonc` or `tangi.config.tg` to select the APIs available to your package:
 
 ```jsonc
 {
@@ -559,7 +559,7 @@ Use `floe.jsonc` or `floe.config.fl` to select the APIs available to your packag
 }
 ```
 
-```floe
+```tangi
 const url = window.location.href
 navigator.clipboard.writeText("hello") |> await
 const width = window.innerWidth
@@ -571,8 +571,8 @@ Configured globals come only from the profile plus explicitly listed `types` pac
 
 For multi-target packages, named environments select files by suffix or include patterns; unmatched files are shared, not granted the union of every target's globals.
 
-Without a Floe config, existing `tsconfig.json` `lib`/`types` behavior remains unchanged. See [Configuration](/docs/reference/configuration/#runtime-environments) for profiles, explicit declarations, file selection and inheritance.
+Without a Tangi config, existing `tsconfig.json` `lib`/`types` behavior remains unchanged. See [Configuration](/docs/reference/configuration/#runtime-environments) for profiles, explicit declarations, file selection and inheritance.
 
 ## Output
 
-Floe's compiled output is standard TypeScript. Your build tool (Vite, Next.js, etc.) processes it like any other `.ts` file. There is no Floe-specific runtime or framework to install.
+Tangi's compiled output is standard TypeScript. Your build tool (Vite, Next.js, etc.) processes it like any other `.ts` file. There is no Tangi-specific runtime or framework to install.

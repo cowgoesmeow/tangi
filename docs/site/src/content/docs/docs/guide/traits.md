@@ -8,7 +8,7 @@ Traits define behavioral contracts that types can implement. They work with [`im
 
 A trait declares method signatures that implementing types must provide:
 
-```floe
+```tangi
 trait Display {
   fn display(self): string
 }
@@ -18,7 +18,7 @@ trait Display {
 
 Use `impl Trait for Type` to implement a trait for a type:
 
-```floe
+```tangi
 struct User { name: string, age: number }
 
 impl Display for User {
@@ -34,7 +34,7 @@ The compiler checks that all required methods are implemented. Missing methods p
 
 Traits can provide default method bodies. Implementors inherit them unless they override:
 
-```floe
+```tangi
 trait Eq {
   fn eq(self, other: string): boolean
   fn neq(self, other: string): boolean {
@@ -54,7 +54,7 @@ impl Eq for User {
 
 Traits and their implementations sit on either side of the `export`/`import` rule for *behaviour*:
 
-```floe
+```tangi
 // Define and export a trait
 export trait Display {
   fn display(self): string
@@ -68,7 +68,7 @@ impl Display for User {
 
 Import the trait by name to activate its implementations:
 
-```floe
+```tangi
 import { User, Display } from "./types"
 
 fn label(user: User): string { user |> display }
@@ -80,7 +80,7 @@ Reserve `import { for User }` for separate extensions. Trait methods inherit the
 
 A type can implement multiple traits:
 
-```floe
+```tangi
 impl Display for User {
   fn display(self): string { self.name }
 }
@@ -92,7 +92,7 @@ impl Eq for User {
 
 ## Deriving Traits
 
-Floe has no built-in `deriving` syntax. Derives will arrive via the macro system as `@derive(Trait)` attributes on type declarations, expanding at compile time into generated `impl Trait for Type { ... }` blocks. Until macros land, write the impl by hand — three lines for `Display` is a small price for a simpler surface.
+Tangi has no built-in `deriving` syntax. Derives will arrive via the macro system as `@derive(Trait)` attributes on type declarations, expanding at compile time into generated `impl Trait for Type { ... }` blocks. Until macros land, write the impl by hand — three lines for `Display` is a small price for a simpler surface.
 
 :::note
 `Eq` is special — it's never derivable and never needs a hand-written impl, because structural equality is built-in for all types via `==`.
@@ -102,8 +102,8 @@ Floe has no built-in `deriving` syntax. Derives will arrive via the macro system
 
 Traits are **erased at compile time**. `impl Display for User` compiles to exactly the same TypeScript as `for User` -- the trait just tells the checker that a contract is satisfied.
 
-```floe
-// Floe
+```tangi
+// Tangi
 impl Display for User {
   fn display(self): string { self.name }
 }

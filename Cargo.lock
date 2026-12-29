@@ -375,14 +375,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "37909eebbb50d72f9059c3b6d82c0463f2ff062c9e95845c43a6c9c0355411be"
 
 [[package]]
-name = "floe"
-version = "0.38.0-privfloe.1"
+name = "tangi"
+version = "0.39.0"
 dependencies = [
  "anyhow",
  "base64-simd",
  "clap",
- "floe-core",
- "floe-lsp",
+ "tangi-core",
+ "tangi-lsp",
  "getrandom",
  "globset",
  "notify",
@@ -401,8 +401,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "floe-core"
-version = "0.38.0-privfloe.1"
+name = "tangi-core"
+version = "0.39.0"
 dependencies = [
  "ariadne",
  "base64-simd",
@@ -433,20 +433,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "floe-doc-check"
-version = "0.38.0-privfloe.1"
+name = "tangi-doc-check"
+version = "0.39.0"
 dependencies = [
  "anyhow",
  "clap",
- "floe-core",
+ "tangi-core",
  "walkdir",
 ]
 
 [[package]]
-name = "floe-lsp"
-version = "0.38.0-privfloe.1"
+name = "tangi-lsp"
+version = "0.39.0"
 dependencies = [
- "floe-core",
+ "tangi-core",
  "insta",
  "serde_json",
  "tempfile",
@@ -456,17 +456,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "floe-test-helpers"
-version = "0.38.0-privfloe.1"
+name = "tangi-test-helpers"
+version = "0.39.0"
 dependencies = [
- "floe-core",
+ "tangi-core",
 ]
 
 [[package]]
-name = "floe-wasm"
-version = "0.38.0-privfloe.1"
+name = "tangi-wasm"
+version = "0.39.0"
 dependencies = [
- "floe-core",
+ "tangi-core",
  "serde",
  "serde-wasm-bindgen",
  "serde_json",

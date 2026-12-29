@@ -30,21 +30,21 @@ test("nearest test skips nested block comments before and inside tests", () => {
 });
 
 test("package task root wins over nested tsconfig and unrelated cwd", async () => {
-  const root = await mkdtemp(join(tmpdir(), "floe-tasks-"));
+  const root = await mkdtemp(join(tmpdir(), "tangi-tasks-"));
   try {
     await mkdir(join(root, "nested/src"), { recursive: true });
     await writeFile(join(root, "package.json"), "{}");
     await writeFile(join(root, "nested/tsconfig.json"), "{}");
-    expect(await projectRoot(join(root, "nested/src/main.fl"))).toBe(root);
-    expect(contains(root, join(root, "nested/src/main.fl"))).toBe(true);
-    expect(contains(root, root + "-sibling/main.fl")).toBe(false);
+    expect(await projectRoot(join(root, "nested/src/main.tg"))).toBe(root);
+    expect(contains(root, join(root, "nested/src/main.tg"))).toBe(true);
+    expect(contains(root, root + "-sibling/main.tg")).toBe(false);
     await rm(join(root, "package.json"));
-    expect(await projectRoot(join(root, "nested/src/main.fl"))).toBe(join(root, "nested"));
+    expect(await projectRoot(join(root, "nested/src/main.tg"))).toBe(join(root, "nested"));
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test("diagnostic records ignore human output and preserve file coordinates", () => {
-  const entry = { type: "diagnostic", file: "src/main.fl", line: 2, column: 8, message: "wrong", severity: "Error" };
+  const entry = { type: "diagnostic", file: "src/main.tg", line: 2, column: 8, message: "wrong", severity: "Error" };
   expect(diagnostics(`FAIL example\n${JSON.stringify(entry)}\nError: failed\n`)).toEqual([entry]);
   expect(diagnostics('{"type":"diagnostic","file":"a","line":null}')).toEqual([]);
 });

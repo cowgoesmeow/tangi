@@ -6,8 +6,8 @@ NUM="$1"
 BRANCH="$2"
 BASE="${3:-main}"
 REPO_ROOT="$(git rev-parse --show-toplevel)"
-WT_DIR="$REPO_ROOT/../floe-worktrees/$NUM"
-DB_NAME="floe_wt_$NUM"
+WT_DIR="$REPO_ROOT/../tangi-worktrees/$NUM"
+DB_NAME="tangi_wt_$NUM"
 
 git worktree add "$WT_DIR" -b "$BRANCH" "$BASE"
 cd "$WT_DIR"
@@ -29,7 +29,7 @@ fi
 
 # Patch DATABASE_URL for per-worktree database
 if [ -f "$WT_DIR/.env" ]; then
-  sed -i '' "s|DATABASE_URL=.*|DATABASE_URL=postgres://floe:floe@localhost:5432/$DB_NAME|" "$WT_DIR/.env"
+  sed -i '' "s|DATABASE_URL=.*|DATABASE_URL=postgres://tangi:tangi@localhost:5432/$DB_NAME|" "$WT_DIR/.env"
 fi
 
 # Dependencies

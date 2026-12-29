@@ -45,7 +45,7 @@ def ambient_uri(tmp_path):
     src_dir = tmp_path / "src"
     src_dir.mkdir()
 
-    return f"file://{src_dir / 'ambient.fl'}"
+    return f"file://{src_dir / 'ambient.tg'}"
 
 
 def test_ambient_type_resolves_on_clean_parse(lsp, ambient_uri):
@@ -130,7 +130,7 @@ def test_ambient_types_reload_after_tsconfig_change(lsp, tmp_path):
     (tmp_path / "tsconfig.json").write_text(TSCONFIG_WITHOUT_PROBE)
     src_dir = tmp_path / "src"
     src_dir.mkdir()
-    uri = f"file://{src_dir / 'stale.fl'}"
+    uri = f"file://{src_dir / 'stale.tg'}"
 
     opened = open_doc(lsp, uri, CLEAN_SOURCE, timeout=5.0)
     assert any("AmbientProbe" in d["message"] for d in opened.errors), (
@@ -153,7 +153,7 @@ def test_ambient_types_load_after_typescript_is_installed(lsp, tmp_path):
     (tmp_path / "tsconfig.json").write_text(TSCONFIG)
     src_dir = tmp_path / "src"
     src_dir.mkdir()
-    uri = f"file://{src_dir / 'late.fl'}"
+    uri = f"file://{src_dir / 'late.tg'}"
 
     opened = open_doc(lsp, uri, CLEAN_SOURCE, timeout=5.0)
     assert any("AmbientProbe" in d["message"] for d in opened.errors), (
@@ -210,7 +210,7 @@ def test_ambient_types_reload_after_types_package_install(lsp, tmp_path):
     (tmp_path / "tsconfig.json").write_text(TSCONFIG)
     src_dir = tmp_path / "src"
     src_dir.mkdir()
-    uri = f"file://{src_dir / 'types.fl'}"
+    uri = f"file://{src_dir / 'types.tg'}"
 
     # The first open caches the ambient tables for this project.
     opened = open_doc(lsp, uri, CLEAN_SOURCE, timeout=5.0)
@@ -236,7 +236,7 @@ def test_ambient_types_drop_after_node_modules_removed(lsp, tmp_path):
     (tmp_path / "tsconfig.json").write_text(TSCONFIG)
     src_dir = tmp_path / "src"
     src_dir.mkdir()
-    uri = f"file://{src_dir / 'gone.fl'}"
+    uri = f"file://{src_dir / 'gone.tg'}"
 
     opened = open_doc(lsp, uri, CLEAN_SOURCE, timeout=5.0)
     assert not any("AmbientProbe" in d["message"] for d in opened.errors), (
@@ -257,7 +257,7 @@ def test_ambient_declaration_edit_refreshes_cached_session(lsp, tmp_path):
     (tmp_path / "package.json").write_text("{}")
     install_ts_lib(tmp_path)
     (tmp_path / "tsconfig.json").write_text(TSCONFIG)
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     opened = open_doc(lsp, uri, CLEAN_SOURCE, timeout=5.0)
     assert not opened.errors
     declaration = tmp_path / "node_modules/typescript/lib/lib.es2022.d.ts"
@@ -271,7 +271,7 @@ def test_ambient_declaration_edit_refreshes_cached_session(lsp, tmp_path):
 
 def test_edit_burst_publishes_latest_buffer_diagnostics(lsp, tmp_path):
     (tmp_path / "package.json").write_text("{}")
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     assert not open_doc(lsp, uri, "export const value = 1", timeout=5.0).errors
     for version in range(2, 10):
         lsp.send(
@@ -312,7 +312,7 @@ def test_missing_ambient_declaration_appears_without_install_marker_change(lsp, 
     package = tmp_path / "node_modules/@types/late"
     package.mkdir(parents=True)
     (package / "package.json").write_text('{"types":"index.d.ts"}')
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     source = "export struct Holder { late: LateProbe }"
     opened = open_doc(lsp, uri, source, timeout=5.0)
     assert any("LateProbe" in diagnostic["message"] for diagnostic in opened.errors)
@@ -338,7 +338,7 @@ def test_ambient_resolution_tracks_outer_manifest_despite_nested_manifest(lsp, t
     (distribution / "package.json").write_text("{}")
     (distribution / "a.d.ts").write_text(TYPES_STUB)
     (distribution / "b.d.ts").write_text(TYPES_STUB.replace("LateProbe", "GoneProbe"))
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     source = "export struct Holder { late: LateProbe }"
     assert not open_doc(lsp, uri, source, timeout=5.0).errors
     manifest.write_text('{"types":"dist/b.d.ts"}')

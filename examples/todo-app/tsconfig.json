@@ -8,7 +8,7 @@
     "skipLibCheck": true,
     "noEmit": true,
     "allowArbitraryExtensions": true,
-    "rootDirs": ["./src", "./.floe/src"]
+    "rootDirs": ["./src", "./.tangi/src"]
   },
   "include": ["src/**/*.ts", "src/**/*.tsx"]
 }

@@ -3,14 +3,14 @@ title: Introduction
 ---
 
 :::caution[Experimental]
-Floe is pre-1.0 and under active development. Expect bugs, rough edges, and breaking changes to the syntax, compiler output, and public APIs between releases. It is not yet recommended for production use. Pin your version and check the [changelog](https://github.com/floeorg/floe/blob/main/CHANGELOG.md) before upgrading.
+Tangi is pre-1.0 and under active development. Expect bugs, rough edges, and breaking changes to the syntax, compiler output, and public APIs between releases. It is not yet recommended for production use. Pin your version and check the [changelog](https://github.com/cowgoesmeow/tangi/blob/main/CHANGELOG.md) before upgrading.
 :::
 
-Floe is a programming language that compiles to TypeScript. It's designed for TypeScript and React developers who want stronger guarantees without leaving their ecosystem.
+Tangi is a programming language that compiles to TypeScript. It's designed for TypeScript and React developers who want stronger guarantees without leaving their ecosystem.
 
-## Why Floe?
+## Why Tangi?
 
-TypeScript permits `any` and unchecked type assertions. Floe favors explicit
+TypeScript permits `any` and unchecked type assertions. Tangi favors explicit
 handling of absence, nullable data and failure:
 
 - **Pipes** (`|>`) for readable data transformations
@@ -22,7 +22,7 @@ handling of absence, nullable data and failure:
 
 ## What does it look like?
 
-```floe
+```tangi
 import { useState } from "react"
 
 struct Todo {
@@ -71,14 +71,14 @@ export function App(): JSX.Element {
 ## Design Philosophy
 
 1. **Familiar syntax** - readable by TypeScript developers, not a new paradigm to learn
-2. **Full TypeScript interop** - import TS into Floe and Floe into TS. Types, functions, and React components work both ways.
+2. **Full TypeScript interop** - import TS into Tangi and Tangi into TS. Types, functions, and React components work both ways.
 3. **Strictness is a feature** - no any or exceptions; handle absence and null explicitly.
 
-## How Floe Compares
+## How Tangi Compares
 
 ### vs Gleam
 
-| | Gleam | Floe |
+| | Gleam | Tangi |
 |---|---|---|
 | **Target** | Erlang/JS | TypeScript |
 | **Ecosystem** | Hex/npm | npm |
@@ -89,11 +89,11 @@ export function App(): JSX.Element {
 | **Pattern matching** | Yes | Yes |
 | **Adoption** | Hex + npm | npm |
 
-Floe borrows Gleam's ideas (pipes, Result, strict type safety) but targets the TypeScript/React ecosystem.
+Tangi borrows Gleam's ideas (pipes, Result, strict type safety) but targets the TypeScript/React ecosystem.
 
 ### vs Elm
 
-| | Elm | Floe |
+| | Elm | Tangi |
 |---|---|---|
 | **Target** | JavaScript | TypeScript |
 | **Architecture** | TEA required | Any React pattern |
@@ -102,11 +102,11 @@ Floe borrows Gleam's ideas (pipes, Result, strict type safety) but targets the T
 | **JSX** | No (virtual DOM DSL) | Yes |
 | **Community** | Small | TS/React ecosystem |
 
-Floe does not enforce an architecture pattern. You choose how to structure your code.
+Tangi does not enforce an architecture pattern. You choose how to structure your code.
 
 ### vs ReScript
 
-| | ReScript | Floe |
+| | ReScript | Tangi |
 |---|---|---|
 | **Target** | JavaScript | TypeScript |
 | **Syntax** | OCaml-inspired | TS-inspired |
@@ -114,4 +114,4 @@ Floe does not enforce an architecture pattern. You choose how to structure your 
 | **npm interop** | Bindings required | Direct imports |
 | **Output** | JavaScript | TypeScript |
 
-Floe's output is TypeScript, not JavaScript. The output itself is type-safe and can be checked by `tsc`.
+Tangi's output is TypeScript, not JavaScript. The output itself is type-safe and can be checked by `tsc`.

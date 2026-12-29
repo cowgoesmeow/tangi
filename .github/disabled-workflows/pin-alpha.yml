@@ -1,10 +1,10 @@
 name: Pin Alpha Version
 
-# During the pre-1.0 alpha phase, Floe pins the base version at 0.1.0 and only
+# During the pre-1.0 alpha phase, Tangi pins the base version at 0.1.0 and only
 # rolls the alpha counter. release-please does not do this automatically, so
 # this workflow appends an empty `Release-As: 0.1.0-alpha.N+1` commit after
 # every user-authored push to main, which release-please then reads as an
-# override. When Floe graduates to stable, remove this workflow.
+# override. When Tangi graduates to stable, remove this workflow.
 
 on:
   push:

@@ -1,6 +1,6 @@
 [project]
-name = "floe"
-worktree_dir = "floe-worktrees"
+name = "tangi"
+worktree_dir = "tangi-worktrees"
 
 [stack]
 languages = ["rust"]

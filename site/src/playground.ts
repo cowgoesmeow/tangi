@@ -13,7 +13,7 @@ const copy = element<HTMLButtonElement>("copy");
 const downloadOutput = element<HTMLButtonElement>("download-output");
 const recover = element<HTMLButtonElement>("recover");
 const diagnosticsPanel = element<HTMLDetailsElement>("diagnostics");
-const storageKey = "floe-workbench-draft-v1";
+const storageKey = "tangi-workbench-draft-v1";
 const example = new URLSearchParams(location.search).get("example");
 sample.value = (demos.find((d) => d.file === example) ?? demos[0]!).file;
 let draft: string | null = null;
@@ -54,7 +54,7 @@ const source = new EditorView({
     lineNumbers(),
     sourceExtensions,
     highlightActiveLine(),
-    EditorView.contentAttributes.of({ "aria-label": "Floe source", spellcheck: "false" }),
+    EditorView.contentAttributes.of({ "aria-label": "Tangi source", spellcheck: "false" }),
     EditorView.updateListener.of((update) => {
       if (update.selectionSet || update.docChanged) {
         const head = update.state.selection.main.head;
@@ -217,7 +217,7 @@ function download(text: string, filename: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   notice.textContent = `Downloaded ${filename}.`;
 }
-element("download-source").onclick = () => download(source.state.doc.toString(), "main.fl");
+element("download-source").onclick = () => download(source.state.doc.toString(), "main.tg");
 downloadOutput.onclick = () => download(output.state.doc.toString(), "main.ts");
 element("tab-source").onclick = () => setPanel("source");
 element("tab-output").onclick = () => setPanel("output");

@@ -9,13 +9,13 @@ import {
 type Env = Record<string, unknown>;
 
 /**
- * Pipe-friendly alias for Hono. Floe code calls standalone helpers
+ * Pipe-friendly alias for Hono. Tangi code calls standalone helpers
  * (`get`, `post`, `route`, …) on a `Router<E>`, which is just a real
  * `Hono<{ Bindings: E }>` so it interops cleanly with stock Hono code:
  *
  * ```ts
  * const app = new Hono();
- * app.route("/x", createFloeProvider());   // works — no wrapper unwrap
+ * app.route("/x", createTangiProvider());   // works — no wrapper unwrap
  * ```
  *
  * Earlier versions wrapped Hono in `{ __inner, fetch }` to "abstract
@@ -85,7 +85,7 @@ export function patch<E extends Env>(
 }
 
 // `delete` is reserved in JS/TS identifier position, so this function is
-// named `del`. Floe users write `del(router, "/x", handler)`.
+// named `del`. Tangi users write `del(router, "/x", handler)`.
 export function del<E extends Env>(
   r: Router<E>,
   path: string,

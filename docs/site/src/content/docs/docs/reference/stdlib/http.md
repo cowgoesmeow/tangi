@@ -19,7 +19,7 @@ Pipe-friendly HTTP functions that return `Promise<Result<...>>` natively. As a s
 
 ## Examples
 
-```floe
+```tangi
 // Simple GET and parse JSON
 const data = Http.get("https://api.example.com/users") |> Promise.await? |> Http.json |> Promise.await?
 

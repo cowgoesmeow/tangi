@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const repo = resolve(import.meta.dir, "../..");
-const binary = resolve(Bun.which(process.env.FLOE ?? "floe") ?? process.env.FLOE ?? "floe");
-const root = mkdtempSync(join(tmpdir(), "floe-migration-qualification-"));
+const binary = resolve(Bun.which(process.env.TANGI ?? "tangi") ?? process.env.TANGI ?? "tangi");
+const root = mkdtempSync(join(tmpdir(), "tangi-migration-qualification-"));
 const dependencies = join(repo, "node_modules");
 const write = (name: string, text: string) => writeFileSync(join(root, name), text);
 const run = (...args: string[]) => execFileSync(binary, args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -46,10 +46,10 @@ try {
   write("compare.ts", 'import { dequal as equal } from "dequal/lite";\nexport const same = equal;\n');
   run("api", "snapshot", "--entry", ".=compare.ts", "-o", "before.json");
   run("migrate", "compare.ts");
-  run("api", "check", "before.json", "--entry", ".=compare.fl");
-  run("api", "snapshot", "--entry", ".=compare.fl", "-o", "after.json");
+  run("api", "check", "before.json", "--entry", ".=compare.tg");
+  run("api", "snapshot", "--entry", ".=compare.tg", "-o", "after.json");
   run("api", "check", "after.json", "--entry", ".=compare.ts");
-  run("build", "compare.fl", "--emit", "js", "--out-dir", "generated");
+  run("build", "compare.tg", "--emit", "js", "--out-dir", "generated");
   tsc("compare.ts", "--outDir", "original");
   write("consumer.ts", 'import { same } from "./generated/compare.js";\nconst result: boolean = same(["a"], ["a"]);\nexport { result };\n');
   tsc("consumer.ts", "--noEmit");
@@ -62,10 +62,10 @@ try {
   write("published.ts", 'export { smoothStep01, smootherStep01, expStep } from "@thi.ng/math/step";\n');
   run("api", "snapshot", "--entry", ".=published.ts", "-o", "polynomials-before.json");
   run("migrate", "polynomials.ts");
-  run("api", "check", "polynomials-before.json", "--entry", ".=polynomials.fl");
-  run("api", "snapshot", "--entry", ".=polynomials.fl", "-o", "polynomials-after.json");
+  run("api", "check", "polynomials-before.json", "--entry", ".=polynomials.tg");
+  run("api", "snapshot", "--entry", ".=polynomials.tg", "-o", "polynomials-after.json");
   run("api", "check", "polynomials-after.json", "--entry", ".=published.ts");
-  run("build", "polynomials.fl", "--emit", "js", "--out-dir", "polynomial-output");
+  run("build", "polynomials.tg", "--emit", "js", "--out-dir", "polynomial-output");
   // Only the installed package changes. Fresh processes cannot reuse a module
   // cache, and each replacement removes every file from the previous build.
   tsc("polynomials.ts", "--declaration", "--outDir", "polynomial-original");
@@ -105,13 +105,13 @@ console.log(JSON.stringify(values));`);
   write("options.ts", options + "\nexport type { TruncationOptions, WidthOptions };\n");
   run("migrate", "options.ts");
   run("api", "snapshot", "--entry", ".=options.ts", "-o", "options-api.json");
-  run("api", "check", "options-api.json", "--entry", ".=options.fl");
-  run("api", "snapshot", "--entry", ".=options.fl", "-o", "options-after.json");
+  run("api", "check", "options-api.json", "--entry", ".=options.tg");
+  run("api", "snapshot", "--entry", ".=options.tg", "-o", "options-after.json");
   run("api", "check", "options-after.json", "--entry", ".=options.ts");
   write("interface-list.ts", 'interface Data<T> { value: T; note?: string } export { type Data };');
   run("migrate", "interface-list.ts");
   run("api", "snapshot", "--entry", ".=interface-list.ts", "-o", "interface-list-before.json");
-  run("api", "check", "interface-list-before.json", "--entry", ".=interface-list.fl");
+  run("api", "check", "interface-list-before.json", "--entry", ".=interface-list.tg");
   for (const [name, text] of [
     ["alias", 'type Data = { value: string }; export type { Data as Renamed };'],
     ["mixed", 'type Data = { value: string }; const value = 1; export { type Data, value };'],
@@ -139,20 +139,20 @@ console.log(JSON.stringify(values));`);
     writeFileSync(join(consumer, "package.json"), '{"private":true,"type":"module"}');
     // Keep the overloaded TypeScript facade. Compile the migrated rules from
     // source rather than relying on a previously generated workspace artifact.
-    const rules = join(source, "packages/core/src/floe");
-    const migrated = existsSync(join(rules, "format.fl"));
-    const months = existsSync(join(rules, "month.fl"));
-    const experience = existsSync(join(rules, "experience.fl"));
-    const names = existsSync(join(rules, "name.fl"));
+    const rules = join(source, "packages/core/src/tangi");
+    const migrated = existsSync(join(rules, "format.tg"));
+    const months = existsSync(join(rules, "month.tg"));
+    const experience = existsSync(join(rules, "experience.tg"));
+    const names = existsSync(join(rules, "name.tg"));
     if (migrated || months || experience || names) {
       mkdirSync(join(root, "rules"));
-      if (migrated) cpSync(join(rules, "format.fl"), join(root, "rules/format.fl"));
+      if (migrated) cpSync(join(rules, "format.tg"), join(root, "rules/format.tg"));
       if (months) {
-        cpSync(join(rules, "month.fl"), join(root, "rules/month.fl"));
+        cpSync(join(rules, "month.tg"), join(root, "rules/month.tg"));
         cpSync(join(source, "packages/core/src/utilities/month.utils.ts"), join(consumer, "month.utils.ts"));
       }
-      if (experience) cpSync(join(rules, "experience.fl"), join(root, "rules/experience.fl"));
-      if (names) cpSync(join(rules, "name.fl"), join(root, "rules/name.fl"));
+      if (experience) cpSync(join(rules, "experience.tg"), join(root, "rules/experience.tg"));
+      if (names) cpSync(join(rules, "name.tg"), join(root, "rules/name.tg"));
       privateCommand("consumer-build.log", binary, ["build", "rules", "--emit", "js", "--out-dir", "generated"]);
     }
     // Analysis is read-only and deliberately fails closed for this workload's unsupported forms.
@@ -242,13 +242,13 @@ console.log(JSON.stringify(values));`);
     privateCommand("consumer-baseline-runtime.log", "node", ["consumer-baseline/check.mjs"]);
     write("workload-interop.ts", 'import {filterMap} from "./consumer-workload/shared.utils.js"; import {smoothStep01,smootherStep01,expStep} from "./polynomial-output/polynomials.js"; export function curves(values: number[]): number[] { return filterMap(values, x => x >= 0 && x <= 1, x => smoothStep01(x) + smootherStep01(x) + expStep(8,4,x)); }');
     privateCommand("consumer-interop-types.log", "node", [...tscArgs, "workload-interop.ts", "--outDir", "workload-output"]);
-    // tsc emits copied workload code; use the actual deployed Floe JavaScript.
+    // tsc emits copied workload code; use the actual deployed Tangi JavaScript.
     cpSync(join(root, "polynomial-output"), join(root, "workload-output/polynomial-output"), { recursive: true });
-    write("workload-output/parity.mjs", 'import assert from "node:assert/strict"; import {curves} from "./workload-interop.js"; import {filterMap} from "./consumer-workload/shared.utils.js"; import {smoothStep01,smootherStep01,expStep} from "@thi.ng/math/step"; const values=[-1,0,0.1,0.5,0.9,1,2,NaN]; assert.deepEqual(curves(values),filterMap(values,x=>x>=0&&x<=1,x=>smoothStep01(x)+smootherStep01(x)+expStep(8,4,x))); console.log("Copied workload consumes emitted Floe implementations with strict typing and runtime parity");');
+    write("workload-output/parity.mjs", 'import assert from "node:assert/strict"; import {curves} from "./workload-interop.js"; import {filterMap} from "./consumer-workload/shared.utils.js"; import {smoothStep01,smootherStep01,expStep} from "@thi.ng/math/step"; const values=[-1,0,0.1,0.5,0.9,1,2,NaN]; assert.deepEqual(curves(values),filterMap(values,x=>x>=0&&x<=1,x=>smoothStep01(x)+smootherStep01(x)+expStep(8,4,x))); console.log("Copied workload consumes emitted Tangi implementations with strict typing and runtime parity");');
     privateCommand("consumer-interop-runtime.log", "node", ["workload-output/parity.mjs"]);
     console.log("PASS disposable consumer workload: baseline runtime and fail-closed migration analysis (private diagnostics retained only in temp)");
   }
-  if (process.env.FLOE_MIGRATION_KEEP !== "1") rmSync(root, { recursive: true, force: true });
+  if (process.env.TANGI_MIGRATION_KEEP !== "1") rmSync(root, { recursive: true, force: true });
 } catch (error) {
   console.error("Qualification failed; fixture retained:", root);
   throw error;

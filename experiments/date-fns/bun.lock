@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "floe-date-fns-migration-experiment",
+      "name": "tangi-date-fns-migration-experiment",
       "dependencies": {
         "date-fns": "3.6.0",
         "typescript": "5.9.3",

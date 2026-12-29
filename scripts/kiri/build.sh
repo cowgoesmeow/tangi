@@ -4,8 +4,8 @@ set -euo pipefail
 target=$1
 version=$2
 export CARGO_PROFILE_RELEASE_STRIP=symbols
-build=(--release --frozen -p floe --target "$target")
-binary=$CARGO_TARGET_DIR/$target/release/floe
+build=(--release --frozen -p tangi --target "$target")
+binary=$CARGO_TARGET_DIR/$target/release/tangi
 case $target in
   x86_64-pc-windows-gnu)
     export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C link-arg=-Wl,--no-insert-timestamp"
@@ -25,15 +25,15 @@ cargo build "${build[@]}"
 install -m755 "$binary" /out/
 cd /tmp
 cli=("${runner[@]}" "/out/${binary##*/}")
-[[ $("${cli[@]}" --version | tr -d '\r') == "floe $version" ]]
-export NVIM_APPNAME=floe-guest
+[[ $("${cli[@]}" --version | tr -d '\r') == "tangi $version" ]]
+export NVIM_APPNAME=tangi-guest
 "${cli[@]}" install-neovim
 "${cli[@]}" install-neovim --check
 "${cli[@]}" uninstall-neovim
 "${cli[@]}" config init --runtime browser
 echo 'export const flag: boolean = true' > flag.ts
 printf '%s\n' 'import { flag } from "./flag"' \
-  'export const result = if flag { 1 } else { 2 }' > main.fl
-"${cli[@]}" check main.fl
-"${cli[@]}" build main.fl
-grep -q 'export const result' .floe/main.ts
+  'export const result = if flag { 1 } else { 2 }' > main.tg
+"${cli[@]}" check main.tg
+"${cli[@]}" build main.tg
+grep -q 'export const result' .tangi/main.ts

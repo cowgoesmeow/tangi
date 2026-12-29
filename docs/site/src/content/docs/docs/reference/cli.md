@@ -2,26 +2,26 @@
 title: CLI Reference
 ---
 
-The Floe compiler is a single binary called `floe`.
+The Tangi compiler is a single binary called `tangi`.
 
 ## Neovim
 
-`floe install-neovim` installs or updates the bundled plugin and native parser offline. Close Neovim before upgrading. `floe install-neovim --check` verifies the installed package without changing it. `floe uninstall-neovim` removes only an intact, managed package.
+`tangi install-neovim` installs or updates the bundled plugin and native parser offline. Close Neovim before upgrading. `tangi install-neovim --check` verifies the installed package without changing it. `tangi uninstall-neovim` removes only an intact, managed package.
 
-`floe navigate <definition|references|generated> <file> <row> <column>` returns JSON for editor integrations. Rows start at one; columns count UTF-8 bytes from zero. Save and build the project first. Use only in trusted projects: Node loads the project’s TypeScript installation.
+`tangi navigate <definition|references|generated> <file> <row> <column>` returns JSON for editor integrations. Rows start at one; columns count UTF-8 bytes from zero. Save and build the project first. Use only in trusted projects: Node loads the project’s TypeScript installation.
 
 ## Local Linux packages
 
 On Linux x64 (glibc), run `bun install --frozen-lockfile` and `bun run dist:verify` from the repository. This builds the locked release binary and tests the tarballs without publishing. Copy `dist/linux-x64/` to the consuming machine, check `sha256sum -c SHA256SUMS` inside that directory, then install the exact CLI tarball with Bun:
 
 ```bash
-bun add -d ./linux-x64/cli-0.38.0-privfloe.1.tgz
-bunx --no-install floe --version
+bun add -d ./linux-x64/cli-0.39.0.tgz
+bunx --no-install tangi --version
 ```
 
-The fork version in this checkout is `0.38.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
+The Tangi version in this checkout is `0.39.0`. Keep `@tangilang/*` import names, but install all local tarballs from the same build. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
 
-The CLI tarball contains a standalone executable, Floe's license and third-party notices. No Rust toolchain is required to run it. For local plugins install the matching core and plugin tarballs together; use a Bun `overrides` entry for `@floeorg/core` pointing at the local core tarball to avoid registry resolution. Commit the consumer lockfile. These are local artifacts, not a public release.
+The CLI tarball contains a standalone executable, Tangi's license and third-party notices. No Rust toolchain is required to run it. For local plugins install the matching core and plugin tarballs together; use a Bun `overrides` entry for `@tangilang/core` pointing at the local core tarball to avoid registry resolution. Commit the consumer lockfile. These are local artifacts, not a public release.
 
 ## Standalone release archives
 
@@ -31,16 +31,16 @@ zip and unzip. Start Kiri, run `bun install --frozen-lockfile`, then
 run downloads the builder image and Rust targets. Kiri caches them and the
 cross-build output under `target/kiri` and in its image store.
 
-`dist/release/` contains `SHA256SUMS`, `floe-vscode-<release>.vsix` and these standalone CLI archives:
+`dist/release/` contains `SHA256SUMS`, `tangi-vscode-<release>.vsix` and these standalone CLI archives:
 
 | Platform | Archive | Local verification |
 |---|---|---|
-| Linux x64 (glibc) | `floe-linux-x64.tar.gz` | Native distribution tests |
-| Linux ARM64 (glibc) | `floe-linux-arm64.tar.gz` | QEMU |
-| Windows x64 | `floe-windows-x64.zip` | Wine |
+| Linux x64 (glibc) | `tangi-linux-x64.tar.gz` | Native distribution tests |
+| Linux ARM64 (glibc) | `tangi-linux-arm64.tar.gz` | QEMU |
+| Windows x64 | `tangi-windows-x64.zip` | Wine |
 
-Verify the archive against `SHA256SUMS`, extract it, and put `floe`
-(`floe.exe` on Windows) on `PATH`. Test filesystem watching and editor
+Verify the archive against `SHA256SUMS`, extract it, and put `tangi`
+(`tangi.exe` on Windows) on `PATH`. Test filesystem watching and editor
 integration on the target machine before relying on them.
 
 The VSIX is platform-independent and contains no compiler. Install and upgrade it
@@ -54,30 +54,30 @@ not the VSIX.
 ### Package commands
 
 ```bash
-floe doctor
-floe check
-floe build
-floe watch
-floe check --watch
-floe test
+tangi doctor
+tangi check
+tangi build
+tangi watch
+tangi check --watch
+tangi test
 ```
 
 Omit the path to use [package defaults](/docs/reference/configuration/#package-defaults). These commands work from a nested directory. Supply a path to select a file or directory relative to the working directory instead.
 
 ### Reusing a compiler
 
-Start `floe serve` in your project and leave it running. In another terminal in the same directory, type `export ` followed by the printed `FLOE_SERVICE=…` assignment. Run `floe check src` or `floe build src` normally. Treat the assignment like a password: share it only with trusted local clients, not in project files or logs.
+Start `tangi serve` in your project and leave it running. In another terminal in the same directory, type `export ` followed by the printed `TANGI_SERVICE=…` assignment. Run `tangi check src` or `tangi build src` normally. Treat the assignment like a password: share it only with trusted local clients, not in project files or logs.
 
-The service listens on loopback and keeps one package warm. Each invocation rediscovers configuration and checks disk inputs before reusing parsed imports and TypeScript sessions. The CLI still publishes build output. Timings, watch, standard input and bundler sessions stay local. Stop with Ctrl-C or unset `FLOE_SERVICE` to use standalone compilation. A missing, busy or incompatible service falls back to local compilation.
+The service listens on loopback and keeps one package warm. Each invocation rediscovers configuration and checks disk inputs before reusing parsed imports and TypeScript sessions. The CLI still publishes build output. Timings, watch, standard input and bundler sessions stay local. Stop with Ctrl-C or unset `TANGI_SERVICE` to use standalone compilation. A missing, busy or incompatible service falls back to local compilation.
 
-Warm checks of unchanged Floe-only graphs revisit dependency contents and import
+Warm checks of unchanged Tangi-only graphs revisit dependency contents and import
 selection without repeating declaration analysis. Shared dependencies are visited
 once per graph; new preferred files, changed symlink targets and dependency cycles
 still invalidate reuse.
 
 ### Phase timings
 
-Use `floe build --timings`, `floe check --timings` or `floe test --timings` for a single run. `--timings=json` writes a JSON line on stderr alongside any diagnostics, leaving stdout and the exit status unchanged. It includes `command`, `success`, `total_ms` (wall time) and `phases_ms`.
+Use `tangi build --timings`, `tangi check --timings` or `tangi test --timings` for a single run. `--timings=json` writes a JSON line on stderr alongside any diagnostics, leaving stdout and the exit status unchanged. It includes `command`, `success`, `total_ms` (wall time) and `phases_ms`.
 
 `parse` includes lowering, `resolve` includes dependency analysis and foreign queries, `check` measures semantic checking, `codegen` generates TypeScript, `emit` measures native declaration and JavaScript emission together, and `host` measures test execution. Skipped phases show zero. Nested work and parallel hosts overlap; the phases do not add up to wall time. Watch mode and persistent module sessions do not support timings.
 
@@ -86,46 +86,46 @@ Use `floe build --timings`, `floe check --timings` or `floe test --timings` for 
 From a checkout with `bun install --frozen-lockfile` completed, run:
 
 ```bash
-FLOE=/absolute/path/to/floe bun run bench:migration
+TANGI=/absolute/path/to/tangi bun run bench:migration
 ```
 
 `scripts/migration-benchmark.ts` creates a disposable local application without installing
 packages or using the network. It measures a TypeScript baseline, two partial migrations,
-and three Floe modules consumed by a strict TypeScript application. Each successive stage
-uses the real `floe migrate` and compiler. Named import aliases, generic functions and
+and three Tangi modules consumed by a strict TypeScript application. Each successive stage
+uses the real `tangi migrate` and compiler. Named import aliases, generic functions and
 types, named discriminated unions, await and void-returning async functions are exercised.
 
 Every stage checks declarations and the public API in both directions against the baseline,
 runs strict TypeScript checks, and compares real Node runtime output, object identity,
-promise rejection and suspension order. JSON output reports migration, Floe build,
+promise rejection and suspension order. JSON output reports migration, Tangi build,
 TypeScript, declaration/API, runtime and total wall times in milliseconds; these are local
 observations, not performance thresholds. Setup and baseline snapshot creation contribute
-to total time but not individual operation timings. The baseline uses no Floe compilation.
+to total time but not individual operation timings. The baseline uses no Tangi compilation.
 
-Use `FLOE_MIGRATION_KEEP=1` to retain the application directory printed in the JSON report.
+Use `TANGI_MIGRATION_KEEP=1` to retain the application directory printed in the JSON report.
 Failures always retain it for inspection. Requirements are Bun, Node.js, the checkout's
 installed dependencies, and a compiler supporting the exercised migration forms.
 
-### `floe migrate`
+### `tangi migrate`
 
 ```bash
-floe migrate src/users.ts --dry-run
-floe migrate src/users.ts
-floe migrate src --analyze
-floe migrate src --analyze --json
-floe migrate src --dry-run
-floe migrate src --interactive
+tangi migrate src/users.ts --dry-run
+tangi migrate src/users.ts
+tangi migrate src --analyze
+tangi migrate src --analyze --json
+tangi migrate src --dry-run
+tangi migrate src --interactive
 ```
 
 Requires Node.js on `PATH` and TypeScript installed in the consuming package.
-The standalone binary embeds the converter; no Floe helper files or global npm installs are needed.
+The standalone binary embeds the converter; no Tangi helper files or global npm installs are needed.
 Migration parses a real TypeScript AST without executing the module. It supports a conservative
 subset: structural aliases and data-property interfaces (including optional fields), explicitly typed
 functions and async functions, constants, data objects, arrays and exhaustive returning conditionals.
 
-The proposed Floe module is type-checked without writing it, then declaration compatibility is
+The proposed Tangi module is type-checked without writing it, then declaration compatibility is
 checked against the original using an in-memory replacement. Both checks must succeed, even for
-`--dry-run`, which prints the proposal without writing files. Otherwise a new sibling `.fl` is
+`--dry-run`, which prints the proposal without writing files. Otherwise a new sibling `.tg` is
 created exclusively; the original and any existing sibling (including symlinks) are never replaced.
 
 Directories are discovered deterministically, skipping symlinks, hidden directories, `node_modules`,
@@ -146,22 +146,22 @@ to the affected declaration, not the entire module.
 Only the first converter blocker per file is reported; fix it and rerun to discover later blockers.
 Non-converter failures use `migration/validation` with a message and guidance, without inventing
 source ranges or declaration evidence. Declarations (`.d.ts`) are not implementation candidates.
-Directory previews assume each ready dependency will be converted. If a new `.fl` sibling
+Directory previews assume each ready dependency will be converted. If a new `.tg` sibling
 could redirect an import, pin the original `.ts` path where supported or convert in a separate source tree.
 TypeScript module resolution, including the nearest `tsconfig.json`, resolves imports, re-exports,
 dynamic imports, literal `require`, import-equals and import-type references for ordering.
-Readiness requires the actual converter, Floe check and declaration compatibility check to pass.
+Readiness requires the actual converter, Tangi check and declaration compatibility check to pass.
 `--analyze` never writes; `--dry-run` prints validated candidates without writing or prompting,
 even with `--interactive`. Interactive mode asks separately for each validated file; only `y` or
 `yes` approves and EOF denies. Unsupported files do not prevent reporting other candidates.
 Any failed candidate or cycle produces an unsuccessful exit; successful candidates may already
 be created. Resolve reported constructs/ranges and rerun. Originals are always retained.
 
-#### Upgrading 0.35 Floe source
+#### Upgrading 0.35 Tangi source
 
-`floe migrate --from-035 <path>` is the explicit one-time migration for existing
-0.35 `.fl` files, not a TypeScript conversion. Preview with
-`floe migrate --from-035 --dry-run <path>`, then review the rewritten declarations
+`tangi migrate --from-035 <path>` is the explicit one-time migration for existing
+0.35 `.tg` files, not a TypeScript conversion. Preview with
+`tangi migrate --from-035 --dry-run <path>`, then review the rewritten declarations
 before formatting. It changes nominal records to `struct`, tagged sums and
 single-variant wrappers to `enum`, structural `typealias` to `type`, and inherent
 `for` blocks to `impl`. Trait implementations and `import { for Type }` are unchanged.
@@ -172,7 +172,7 @@ Named imports, including `import { read as load } from "./service"` and named ty
 retain their specifier and local alias. Dependencies remain the original TypeScript modules;
 migrating a dependency does not silently redirect its consumers. Default, namespace, side-effect
 and attributed imports require manual review.
-An import that could resolve to an existing Floe sibling or directory index is rejected rather
+An import that could resolve to an existing Tangi sibling or directory index is rejected rather
 than silently changing implementations; use an explicit TypeScript extension. Migration compares
 runtime import emission under the nearest `tsconfig.json`, including `verbatimModuleSyntax`.
 Conversions that would change module evaluation or runtime value/type bindings are rejected,
@@ -189,14 +189,14 @@ they are not converted into required Option fields, and missing keys are not fil
 Generic optional shapes and mixed required/optional records can preserve their public contracts.
 Readonly fields, methods and optional fields explicitly containing null or undefined require manual
 migration. Current utility-type checking can also reject optional-field reads and fresh optional
-record construction; no candidate is written unless Floe checking and declaration comparison pass.
+record construction; no candidate is written unless Tangi checking and declaration comparison pass.
 Empty object literals require a reviewed named record construction, rather than becoming empty blocks.
 
 Module initializer calls and function references are supported when local dependencies can be ordered
-for Floe checking without moving constant initializers. Named functions remain hoisted JavaScript
+for Tangi checking without moving constant initializers. Named functions remain hoisted JavaScript
 function declarations; initializer expression order and multi-declaration order are preserved.
 Mutually recursive functions, forward/self constant dependencies and top-level await initializers
-are rejected with source ranges. Direct standard-library `Math` members supported by Floe retain
+are rejected with source ranges. Direct standard-library `Math` members supported by Tangi retain
 their JavaScript calls; local or ambient overrides and other global runtime APIs require review.
 Foreign or indirect initializer calls, including calls reached through local helper functions,
 require manual migration: a generated foreign-call guard could otherwise catch an exception
@@ -241,72 +241,72 @@ Unsupported syntax and lossy conversions fail with source ranges, not partial ou
 casts, optional/default/rest parameters and identity equality on objects require manual migration.
 Preserve the declared absence contract: `T | null` remains nullable,
 `T | undefined` maps to `Option<T>` and both states require `Option<T | null>`.
-Explicit `===`/`!==` checks can become Floe matches only when values and effects
+Explicit `===`/`!==` checks can become Tangi matches only when values and effects
 remain unchanged. Do not silently widen inputs or collapse null to absence;
 unsupported conversions require manual migration and declaration comparison.
-Bindings that collide with Floe builtins also require manual migration.
+Bindings that collide with Tangi builtins also require manual migration.
 Review the preview and run the same consumer tests before switching callers to the migrated module.
-While both files exist, use an explicit import such as `import { lookup } from "./users.fl"` in the consumer. An extensionless import is ambiguous for deployment. Test the original and the replacement separately: a single JavaScript build cannot emit both to `users.js`.
+While both files exist, use an explicit import such as `import { lookup } from "./users.tg"` in the consumer. An extensionless import is ambiguous for deployment. Test the original and the replacement separately: a single JavaScript build cannot emit both to `users.js`.
 
 
-### `floe doctor`
+### `tangi doctor`
 
-Print the CLI version, selected roots and output format, TypeScript config, and Bun workspace membership. Check the same sources and imports as `floe check` without writing a disk cache, building, installing packages or modifying configuration. Invalid settings and failed checks return a nonzero exit status. Missing optional build integrations are advisory.
+Print the CLI version, selected roots and output format, TypeScript config, and Bun workspace membership. Check the same sources and imports as `tangi check` without writing a disk cache, building, installing packages or modifying configuration. Invalid settings and failed checks return a nonzero exit status. Missing optional build integrations are advisory.
 
-Run `floe doctor --package` **after building** a typed ESM library. This separate check packs the nearest package with `bun pm pack --ignore-scripts`, extracts it with `tar` outside the workspace and checks the published root and subpaths. It requires Node 22+ and TypeScript installed in the project. It does not publish, install dependencies, run lifecycle hooks or execute the library.
+Run `tangi doctor --package` **after building** a typed ESM library. This separate check packs the nearest package with `bun pm pack --ignore-scripts`, extracts it with `tar` outside the workspace and checks the published root and subpaths. It requires Node 22+ and TypeScript installed in the project. It does not publish, install dependencies, run lifecycle hooks or execute the library.
 
 The temporary consumer uses Node's ESM resolver and a strict NodeNext TypeScript check. Only installed runtime, optional and peer dependencies are linked, not development dependencies. Missing files, unresolved declaration references, broken literal imports and stale helper mappings fail the check. It checks the files already on disk, not whether they match your latest source. Computed imports and runtime behavior still need consumer tests.
 
-### `floe config helpers`
+### `tangi config helpers`
 
-`floe config helpers --dry-run` previews opt-in JS helper setup; omit `--dry-run`
-to enable `floe.emitHelpers` and add a separate `./helpers` export to an existing
+`tangi config helpers --dry-run` previews opt-in JS helper setup; omit `--dry-run`
+to enable `tangi.emitHelpers` and add a separate `./helpers` export to an existing
 ESM package API. See [generated interop helpers](/docs/reference/configuration/#generated-interop-helpers).
 Doctor warns about stale helper mappings; build and watch never edit package.json.
 
-### `floe build`
+### `tangi build`
 
-Compile `.fl` files to TypeScript.
+Compile `.tg` files to TypeScript.
 
 ```bash
 # Compile a single file
-floe build src/main.fl
+tangi build src/main.tg
 
 # Compile a directory
-floe build src/
+tangi build src/
 
 # Specify output directory
-floe build src/ --out-dir dist/
+tangi build src/ --out-dir dist/
 ```
 
 The default `--emit ts` writes checked `.ts` or `.tsx` for bundlers through the
-Oxc target, with an inline source map back to `.fl` and `.d.fl.ts` declarations.
+Oxc target, with an inline source map back to `.tg` and `.d.tg.ts` declarations.
 Generated bodies do not use `@ts-nocheck`.
 
-`floe build` checks all input files before writing TypeScript or declarations. If compilation fails, it exits non-zero and leaves any previous build untouched. Check the exit status before using existing output.
+`tangi build` checks all input files before writing TypeScript or declarations. If compilation fails, it exits non-zero and leaves any previous build untouched. Check the exit status before using existing output.
 
-Repeated builds still check Floe sources and resolve imports before publishing.
+Repeated builds still check Tangi sources and resolve imports before publishing.
 For closed local graphs, including reachable TypeScript implementation peers in
 JavaScript builds, unchanged declarations, JavaScript and source maps can be reused.
 Changes to transitive peers, module resolution or owned output invalidate reuse.
 Projects with `tsconfig.json`, installed TypeScript standard libraries, ambient
 types or environment configurations use fresh emission instead.
-`.floe/cache` is disposable; do not delete the output
+`.tangi/cache` is disposable; do not delete the output
 ownership manifest to clear the cache.
 
 Output publication is serialized. Windows retains a reserved
-`.floe-output.lock.swp` file in the output directory; do not remove it while builds
+`.tangi-output.lock.swp` file in the output directory; do not remove it while builds
 or watchers are running. Its editor-swap suffix excludes it from Bun/npm package
 archives. Unix locks the output directory without a sidecar.
 If a process stops during publication,
 the next publisher restores the previous owned files before retrying, or finishes
-cleanup if the ownership manifest was already committed. Keep `.floe-publish-*`
+cleanup if the ownership manifest was already committed. Keep `.tangi-publish-*`
 directories until recovery completes: they contain last-good backups, not cache.
 Recovery refuses conflicting manual edits rather than overwriting them. This is
 process-interruption recovery, not a power-loss durability guarantee; readers
 should wait for a successful build before consuming a multi-file output tree.
 
-`--emit-stdout` and `floe build -` print no TypeScript on failure. Bun, Vite and esbuild use `floe build --module-json <file>` for one checked module with an inline source map and its Floe dependencies. This mode writes no build files. Run `floe build` separately for declarations.
+`--emit-stdout` and `tangi build -` print no TypeScript on failure. Bun, Vite and esbuild use `tangi build --module-json <file>` for one checked module with an inline source map and its Tangi dependencies. This mode writes no build files. Run `tangi build` separately for declarations.
 
 #### Checked Oxc target
 
@@ -315,7 +315,7 @@ Oxc is the only TypeScript/TSX target and is used by default. Explicit
 Unsupported lowering reports a diagnostic rather than falling back to another
 emitter.
 
-Native Floe checking defines the public export surface. Embedded TSRS checks the
+Native Tangi checking defines the public export surface. Embedded TSRS checks the
 generated TypeScript and emits the authoritative declarations; Oxc isolated
 declarations are not used. No external `tsrs` or `tsgo` executable is needed.
 Give exported functions explicit return types. Use official `tsc --strict` for an
@@ -325,17 +325,17 @@ TypeScript to JavaScript.
 #### Prebuilt JavaScript
 
 ```bash
-floe build src/ --emit js --out-dir dist/
+tangi build src/ --emit js --out-dir dist/
 ```
 
-For `src/math.fl`, publish `dist/math.js`, `math.js.map` and `math.d.ts`.
-Nested paths stay intact: `src/lib/math.fl` becomes `dist/lib/math.js`.
+For `src/math.tg`, publish `dist/math.js`, `math.js.map` and `math.d.ts`.
+Nested paths stay intact: `src/lib/math.tg` becomes `dist/lib/math.js`.
 For both `build` and `watch`, JavaScript output is relative to the selected source
 directory (the parent for a single file). TypeScript still mirrors the project tree.
 
 Use `--root-dir` to override the directory stripped from either output format.
 It must contain the selected input and every local module emitted with it.
-For example, `floe build src --emit js --out-dir dist --root-dir .` keeps the
+For example, `tangi build src --emit js --out-dir dist --root-dir .` keeps the
 previous `dist/src/math.js` layout and allows imports from a sibling `shared/`
 directory. Relative flags use the working directory with an explicit input,
 or the package root when the input is omitted.
@@ -343,7 +343,7 @@ or the package root when the input is omitted.
 Use an ESM package (`"type": "module"`). Relative imports name `.js` files,
 including reachable local TypeScript dependencies. Package imports stay external.
 The deployment build checks the generated and local TypeScript together. Consumers
-need neither Floe nor a TypeScript loader. Use a directory build to publish a package.
+need neither Tangi nor a TypeScript loader. Use a directory build to publish a package.
 
 Relative CommonJS imports such as `import trusted { compute } from "../native/index.cjs"`
 keep their `.cjs` runtime path. Deployment copies the loader and its paired
@@ -359,7 +359,7 @@ requests cannot traverse outside that root and then re-enter it: for example,
 `../src/dep.cjs` from a root-level loader does not relocate safely when the root
 is `src/`. Use `./dep.cjs` instead, or choose a root containing the entire request.
 If `native/` is a sibling of `src/`, use
-`floe build src/ --root-dir . --emit js --out-dir dist`; the output keeps both
+`tangi build src/ --root-dir . --emit js --out-dir dist`; the output keeps both
 `dist/src/` and `dist/native/`. Watch observes the loader, nested modules and typed
 companions. Missing relative `.cjs` fallbacks executed inside a caught `try` remain
 optional; deferred function bodies, default parameters and instance field/accessor
@@ -373,22 +373,22 @@ The compiler never runs CommonJS loaders or discovers native binaries. Dynamic
 `require` calls remain untouched; package any `.node` files and other runtime
 assets yourself at the paths expected by the loader.
 
-Keep `.floe-manifest.json` in the output directory between builds. A successful
+Keep `.tangi-manifest.json` in the output directory between builds. A successful
 build removes obsolete files it owns in the rebuilt scope, not unrelated files.
 The compiler refuses to overwrite untracked or manually edited output. If upgrading
 from an older compiler, choose a fresh output directory or move old generated files
-aside first. Generated expression source maps locate diagnostics in Floe source.
+aside first. Generated expression source maps locate diagnostics in Tangi source.
 
 Source maps and host stack rendering are separate. Maps reference original sources
 relative to the output file, keeping nested modules with the same basename distinct
 without embedding absolute build-machine paths. Across Windows drives, maps instead
-use stable `floe:///` identities with embedded source content. Inline maps supplied
+use stable `tangi:///` identities with embedded source content. Inline maps supplied
 by TypeScript peers retain their original source paths and content. Run published JavaScript with
-`node --enable-source-maps` to display original `.fl` expression locations.
+`node --enable-source-maps` to display original `.tg` expression locations.
 Browser DevTools can consume the emitted maps when source maps are enabled.
 Standalone Bun (including 1.4.5) can still display generated JavaScript frames for
 prebuilt or bundled JavaScript; emitting a map does not force the host to use it.
-For original Floe stack locations, use Node with `--enable-source-maps` and a bundler
+For original Tangi stack locations, use Node with `--enable-source-maps` and a bundler
 that composes input maps (such as esbuild). When bundling generated TypeScript,
 preserve its inline maps and enable output maps.
 
@@ -415,25 +415,25 @@ map. For example, esbuild's `--sourcemap` produces a linked external bundle map.
 This remaps the location without depending on Bun's native stack renderer.
 
 Repeated builds still check the source and report warnings. If every import
-resolves directly to another Floe file in the build, Floe can reuse unchanged
+resolves directly to another Tangi file in the build, Tangi can reuse unchanged
 output after verifying the compiler, inputs and generated files. JSX, configured
 runtimes, ambient type packages and external imports can require fresh emission.
-Deleting `.floe/cache` forces fresh emission without losing output ownership.
+Deleting `.tangi/cache` forces fresh emission without losing output ownership.
 
-### `floe check`
+### `tangi check`
 
 Type-check files without generating output.
 
 ```bash
-floe check src/
-floe check src/main.fl
-floe check src/ --diagnostics-json
-floe check src/ --watch
+tangi check src/
+tangi check src/main.tg
+tangi check src/ --diagnostics-json
+tangi check src/ --watch
 ```
 
-`floe check`, `floe doctor`, `floe build` and `floe test` print compiler warnings to stderr even when there are no errors. Warnings alone do not fail the command.
+`tangi check`, `tangi doctor`, `tangi build` and `tangi test` print compiler warnings to stderr even when there are no errors. Warnings alone do not fail the command.
 
-Standalone checks reuse clean results for closed Floe-only graphs after verifying
+Standalone checks reuse clean results for closed Tangi-only graphs after verifying
 the current source, every dependency and the compiler/project context. Source or
 dependency edits, missing inputs and damaged cache records trigger fresh checking;
 warnings are always reported again. Ambient declarations and configured
@@ -448,8 +448,8 @@ For type mismatches, compare the expected type with the type of the highlighted 
 #### Preview and apply safe corrections
 
 ```bash
-floe check src/ --fix --dry-run
-floe check src/ --fix
+tangi check src/ --fix --dry-run
+tangi check src/ --fix
 ```
 
 Both commands show the exact replacements. Dry run writes neither source nor a
@@ -458,7 +458,7 @@ swapping adjacent characters) in identifiers and record field accesses. It
 removes redundant `?` on plain values and unquotes `"true"` or `"false"` when
 the entire `if` or `else if` condition is that literal. It never interprets
 arbitrary strings as booleans. Select the containing directory to discover
-imports: exactly one selected Floe file must export the missing value, including
+imports: exactly one selected Tangi file must export the missing value, including
 callable re-exports. Tied spellings and competing imports
 require an explicit choice. Every proposed file is rechecked; if any errors
 remain, that file is left unchanged. The combined proposed sources are then
@@ -467,7 +467,7 @@ rejects the whole plan before any writes. Comments and unrelated text are
 preserved. Changed snapshots, nonregular files and multiply linked files are
 refused. Fix cannot be combined with watch; unresolved errors still fail.
 
-Record field alternatives require a complete, explicitly declared Floe record
+Record field alternatives require a complete, explicitly declared Tangi record
 without spreads. Structural and foreign projections may omit competing fields,
 so they receive guidance rather than automatic replacements. Replacements must
 be single ASCII identifier tokens; arbitrary foreign keys are never inserted as
@@ -490,13 +490,13 @@ annotation or scaffold missing match branches remain opt-in editor choices.
 Review generated branches and replace their `todo` bodies with real handling.
 Incompatible Option/Result propagation offers guidance rather than a guessed edit.
 
-With `--watch`, the process stays alive after errors. Editing a known Floe source rechecks that module and its importers, including linked workspace dependencies. Changes to configuration, declarations or module resolution can require a full check. Watch writes neither build artifacts nor the on-disk check cache.
+With `--watch`, the process stays alive after errors. Editing a known Tangi source rechecks that module and its importers, including linked workspace dependencies. Changes to configuration, declarations or module resolution can require a full check. Watch writes neither build artifacts nor the on-disk check cache.
 
 ### Incremental watch compilation
 
 Check and build watch reuse unaffected modules. A body-only edit to a top-level
 function with annotated parameters and return type recompiles that module while
-retaining its Floe-only importers. Signature changes invalidate dependent modules
+retaining its Tangi-only importers. Signature changes invalidate dependent modules
 transitively. Inferred declarations, foreign graphs, dependencies outside the
 selected roots, and uncertain resolution are handled conservatively. Test watch
 continues to rerun suites affected by runtime changes.
@@ -508,15 +508,15 @@ diamond imports. Configured multi-environment graphs conservatively recheck
 dependency users instead of assuming their snapshots agree.
 
 
-### `floe api`
+### `tangi api`
 
-Capture a package's public declarations before migrating TypeScript to Floe:
+Capture a package's public declarations before migrating TypeScript to Tangi:
 
 ```bash
-floe api snapshot --output public-api.json
-floe api check public-api.json
+tangi api snapshot --output public-api.json
+tangi api check public-api.json
 # Explicit source entry points override package.json exports:
-floe api snapshot --entry .=src/index.ts --entry ./math=src/math.fl
+tangi api snapshot --entry .=src/index.ts --entry ./math=src/math.tg
 ```
 
 Use `--package path` to select another package. These explicit opt-in commands
@@ -524,7 +524,7 @@ require Node and TypeScript already installed in that package; they never instal
 dependencies or execute application JavaScript. They generate declarations in memory
 under strict TypeScript checking, including exact optional properties, and store
 the public export paths and local declaration graph in the snapshot.
-Package exports select `floe`, then `types`, `import`, `default` or `require`.
+Package exports select `tangi`, then `types`, `import`, `default` or `require`.
 Wildcard exports require explicit `--entry` arguments.
 
 Check exits nonzero for removed exports, newly required function inputs,
@@ -539,24 +539,24 @@ Type-only re-exports, generic defaults and required type arguments, and exported
 namespace members are part of the checked contract. Package-local global scripts,
 `declare global` and module augmentations are rejected explicitly: their ambient
 declarations cannot safely share one compatibility-checking program.
-Consumer JSX, library and ambient type settings come from `tsconfig.json`; Floe
+Consumer JSX, library and ambient type settings come from `tsconfig.json`; Tangi
 JSX sources are checked as virtual TSX. Output directory settings never cause
 declarations to be written outside the in-memory snapshot.
 Commit the baseline and use the same TypeScript version and external dependency
 versions in CI; external dependency declarations are resolved from the consumer.
 Only `snapshot` writes its selected output; `check` never updates the baseline.
 
-### `floe fmt`
+### `tangi fmt`
 
-Format `.fl` files in place. Without a path, use the same package source and nested-package boundaries as `floe check`.
+Format `.tg` files in place. Without a path, use the same package source and nested-package boundaries as `tangi check`.
 
 ```bash
-floe fmt src/
-floe fmt src/main.fl
-floe fmt --check src/
+tangi fmt src/
+tangi fmt src/main.tg
+tangi fmt --check src/
 ```
 
-`floe fmt` keeps comments with their code. It skips files that fail to parse or would lose comments. Editors can request formatting through the language server. The server offers an edit only when formatting is stable and changes nothing except whitespace and optional trailing commas. Format on save is an editor preference.
+`tangi fmt` keeps comments with their code. It skips files that fail to parse or would lose comments. Editors can request formatting through the language server. The server offers an edit only when formatting is stable and changes nothing except whitespace and optional trailing commas. Format on save is an editor preference.
 
 `--check` writes nothing and exits nonzero if any file needs formatting or had to be skipped. The summary counts both cases.
 
@@ -565,37 +565,37 @@ The formatter enforces a canonical style. Notable conventions:
 - Named arg punning (`name: name` becomes `name:`)
 - Consistent spacing around operators
 
-### `floe test`
+### `tangi test`
 
-Run inline `test` blocks and external `.test.fl` modules. Inline callbacks keep access to private bindings; external suites use normal imports and cannot access private bindings. Pathless `floe test` discovers package sources and `tests/` once, skipping nested packages. Explicit paths narrow discovery. `floe check` and the editor check test files. Production builds omit `.test.fl` files and inline blocks; production imports of test-only modules are errors.
+Run inline `test` blocks and external `.test.tg` modules. Inline callbacks keep access to private bindings; external suites use normal imports and cannot access private bindings. Pathless `tangi test` discovers package sources and `tests/` once, skipping nested packages. Explicit paths narrow discovery. `tangi check` and the editor check test files. Production builds omit `.test.tg` files and inline blocks; production imports of test-only modules are errors.
 
 ```bash
-floe test src/
-floe test src/math.fl
-floe test src/ --filter "checkout" --watch
-floe test src/ --jobs 1
-floe test --environment server
-floe test --environment client --emit-only
-floe test --host node         # portable ES only; does not grant Node APIs
-floe test --list --filter checkout
-floe test --failed --environment server
-floe test --coverage --reporter json
+tangi test src/
+tangi test src/math.tg
+tangi test src/ --filter "checkout" --watch
+tangi test src/ --jobs 1
+tangi test --environment server
+tangi test --environment client --emit-only
+tangi test --host node         # portable ES only; does not grant Node APIs
+tangi test --list --filter checkout
+tangi test --failed --environment server
+tangi test --coverage --reporter json
 ```
 
-`--filter` selects test blocks by case-sensitive substring. Add `--exact` to match a complete name, e.g. `floe test src/cart.fl --filter "checkout" --exact`. Floe still parses the
+`--filter` selects test blocks by case-sensitive substring. Add `--exact` to match a complete name, e.g. `tangi test src/cart.tg --filter "checkout" --exact`. Tangi still parses the
 selected source files, so filtering does not conceal syntax errors.
 
-`--list` shows matching test locations and environments without checking or executing modules. `--failed` selects previous failures by file, environment, name and occurrence, and fails if nothing matches. Running a subset updates only those cases in `.floe/failed-tests.json` under the invocation root. Delete that file to reset history. Host startup failures are not case results.
+`--list` shows matching test locations and environments without checking or executing modules. `--failed` selects previous failures by file, environment, name and occurrence, and fails if nothing matches. Running a subset updates only those cases in `.tangi/failed-tests.json` under the invocation root. Delete that file to reset history. Host startup failures are not case results.
 
 `--reporter json` writes one versioned object to stdout, even on test failure. Inspect `success`, `cases` (including locations, environment, host and failure details), `passed`, `failed`, `errors` and `environment_ms` (summed host durations, not wall time). Compiler diagnostics stay on stderr. These reporting and selection options are for one-shot runs, not `--watch` or `--emit-only`.
 
-`--coverage` reports calls to named top-level Floe functions in loaded test modules and dependencies, summed across environments. It includes uncalled functions, not branches, derived bindings, methods, foreign code or modules never loaded. Use the built-in hosts, not a custom harness. JSON adds `coverage.covered`, `coverage.total` and `coverage.functions`.
+`--coverage` reports calls to named top-level Tangi functions in loaded test modules and dependencies, summed across environments. It includes uncalled functions, not branches, derived bindings, methods, foreign code or modules never loaded. Use the built-in hosts, not a custom harness. JSON adds `coverage.covered`, `coverage.total` and `coverage.functions`.
 
-Environment selection uses `floe env` rules before choosing a host. Unconfigured/`es` suites default to Bun (`--host node` is available for portable ES). `node` uses `node --test`; `bun` uses `bun test`. Browser suites execute in a real page, worker suites in a dedicated worker. Shared suites run once in every matching environment. `--environment` selects a configured name, never changes file eligibility. Output identifies environment and host separately; missing hosts and missing registrations fail, with no silent substitution.
+Environment selection uses `tangi env` rules before choosing a host. Unconfigured/`es` suites default to Bun (`--host node` is available for portable ES). `node` uses `node --test`; `bun` uses `bun test`. Browser suites execute in a real page, worker suites in a dedicated worker. Shared suites run once in every matching environment. `--environment` selects a configured name, never changes file eligibility. Output identifies environment and host separately; missing hosts and missing registrations fail, with no silent substitution.
 
-Each suite/environment graph is isolated. By default Floe runs up to eight graphs concurrently, limited by available CPUs, and prints results in discovery order. Set `--jobs` from 1 to 64; use 1 for suites sharing external resources. Assertions retain expressions, comparison values and source locations. Async callbacks and rejected expression statements fail their case.
+Each suite/environment graph is isolated. By default Tangi runs up to eight graphs concurrently, limited by available CPUs, and prints results in discovery order. Set `--jobs` from 1 to 64; use 1 for suites sharing external resources. Assertions retain expressions, comparison values and source locations. Async callbacks and rejected expression statements fail their case.
 
-Test failures map available frames from the generated suite and its imported Floe
+Test failures map available frames from the generated suite and its imported Tangi
 and TypeScript helpers back to their original sources on Node, Bun, Chromium pages
 and dedicated workers, including UTF-16 columns. This also applies to standalone
 emit-only runners. Assertion failures keep their assertion
@@ -603,15 +603,15 @@ locations. Without a known mapped frame, the failing statement or test block is
 the fallback. Frames absent from the host stack are not reconstructed, and
 foreign or unrelated stack paths are not used to load additional maps.
 
-Keep shared test helpers in TypeScript while migrating individual modules to Floe.
-If both `value.ts` and `value.fl` exist, pin helper imports to `./value.ts` for the
-baseline or `./value.fl` for the candidate (use `./directory/index.fl` for an index
+Keep shared test helpers in TypeScript while migrating individual modules to Tangi.
+If both `value.ts` and `value.tg` exist, pin helper imports to `./value.ts` for the
+baseline or `./value.tg` for the candidate (use `./directory/index.tg` for an index
 module). Ambiguous relative imports fail before execution and identify the importing
-file and the extension needed to select a source; Floe never silently picks a side.
+file and the extension needed to select a source; Tangi never silently picks a side.
 
 Bun and Node write the complete report at suite teardown instead of rewriting it after every case. Let the host exit naturally. Calling `process.exit()` before results are complete fails the suite even if the exit code is zero.
 
-Hosts start as soon as their graph is ready while later suites compile; each graph still runs in a separate process. On Linux, unchanged, self-contained portable Bun suites can reuse generated artifacts from a private OS cache, never from project-generated files. Reuse checks source, selected cases, compiler and project identity. Imports, re-exports, ambient packages, configured environments and coverage runs use fresh generation. Corrupt or unsafe cache entries are ignored. Remove `/tmp/floe-native-cache-<uid>` to clear this cache.
+Hosts start as soon as their graph is ready while later suites compile; each graph still runs in a separate process. On Linux, unchanged, self-contained portable Bun suites can reuse generated artifacts from a private OS cache, never from project-generated files. Reuse checks source, selected cases, compiler and project identity. Imports, re-exports, ambient packages, configured environments and coverage runs use fresh generation. Corrupt or unsafe cache entries are ignored. Remove `/tmp/tangi-native-cache-<uid>` to clear this cache.
 
 `--watch` keeps running after failures and reruns dependency users. Resolution/configuration changes or previous failures can rerun every suite. Generated directories are not watch inputs. `--emit-only` cannot be combined with watch.
 
@@ -622,49 +622,49 @@ The CLI embeds a working Playwright harness; no adjacent runtime files or global
 ```bash
 bun add --dev @playwright/test
 bunx playwright install chromium
-floe test --environment client
-floe test --environment background
+tangi test --environment client
+tangi test --environment background
 ```
 
-Configure `client: {runtime: "browser"}` and `background: {runtime: "worker"}` under `environments` in `floe.jsonc` (or equivalent native config). The bundled harness serves generated relative ESM graphs on loopback; projects needing bundling, bare browser package imports, custom launch options or fixtures should provide their own harness:
+Configure `client: {runtime: "browser"}` and `background: {runtime: "worker"}` under `environments` in `tangi.jsonc` (or equivalent native config). The bundled harness serves generated relative ESM graphs on loopback; projects needing bundling, bare browser package imports, custom launch options or fixtures should provide their own harness:
 
 ```bash
-floe test --environment client --browser-harness scripts/browser-tests.mjs
-floe test --environment background --emit-only
-node .floe/tests/background/harness.mjs .floe/tests/background/manifest.json
+tangi test --environment client --browser-harness scripts/browser-tests.mjs
+tangi test --environment background --emit-only
+node .tangi/tests/background/harness.mjs .tangi/tests/background/manifest.json
 ```
 
-Normal runs use temporary output. Emit-only writes owned files under `.floe/tests/<environment>/` only after successful generation; it reports **not executed**, never a passing test result. Unowned files are preserved. `manifest.json` lists suite IDs, source-relative sources, ESM entries and selected cases (name, line, column). Every suite has an isolated `suites/<source>/` graph; entries export `cases`, `source` and `async register(registerCase)`. Call `await entry.register((name, callback, metadata) => ...)`, await every callback, and fail on missing registrations/results. The emitted `harness.mjs` is a complete page/worker example.
+Normal runs use temporary output. Emit-only writes owned files under `.tangi/tests/<environment>/` only after successful generation; it reports **not executed**, never a passing test result. Unowned files are preserved. `manifest.json` lists suite IDs, source-relative sources, ESM entries and selected cases (name, line, column). Every suite has an isolated `suites/<source>/` graph; entries export `cases`, `source` and `async register(registerCase)`. Call `await entry.register((name, callback, metadata) => ...)`, await every callback, and fail on missing registrations/results. The emitted `harness.mjs` is a complete page/worker example.
 
 A project harness is invoked as `node <harness> <absolute-manifest-path>` from the package root. It must execute `browser` suites in a real page and `worker` suites in a dedicated worker, reject worker crashes/timeouts, and write `results.json` beside the manifest:
 
 ```json
-{"version":1,"environment":"client","results":[{"id":"src/math.test.fl","index":0,"name":"addition","status":"passed"}]}
+{"version":1,"environment":"client","results":[{"id":"src/math.test.tg","index":0,"name":"addition","status":"passed"}]}
 ```
 
 Use the manifest suite ID and zero-based case index; report every selected case exactly once, in manifest order. Failed cases use `"status":"failed"` and an `"error"` string, and the harness must exit nonzero. A zero exit without complete, matching successful results is also an error. The bundled harness gives registration and execution together 30 seconds per invocation, enforced outside the page. Worker reports use a dedicated message port so application messages cannot complete a test. Standalone harness execution exits nonzero on failures; emit-only itself does not execute it.
 
-### `floe watch`
+### `tangi watch`
 
-Run an initial checked Oxc build, then rebuild the requested file or directory when project sources, declarations, JSON configuration or Bun locks change. Watch uses the same embedded TSRS declaration emission as `floe build`. A successful rebuild removes owned output for deleted sources. If compilation fails, the last successful output stays in place.
+Run an initial checked Oxc build, then rebuild the requested file or directory when project sources, declarations, JSON configuration or Bun locks change. Watch uses the same embedded TSRS declaration emission as `tangi build`. A successful rebuild removes owned output for deleted sources. If compilation fails, the last successful output stays in place.
 
 ```bash
-floe watch src/
-floe watch src/ --out-dir dist/
-floe watch src/ --emit js --out-dir dist/
+tangi watch src/
+tangi watch src/ --out-dir dist/
+tangi watch src/ --emit js --out-dir dist/
 ```
 
-After an edit to a known source, watch reuses the generated output of independent Floe modules. In mixed projects it also refreshes TypeScript dependencies, their Floe consumers and downstream importers so inferred declarations stay current. Configuration or resolution changes can require a full rebuild. A failed build leaves the last successful output in place. Fix the error and save to retry.
+After an edit to a known source, watch reuses the generated output of independent Tangi modules. In mixed projects it also refreshes TypeScript dependencies, their Tangi consumers and downstream importers so inferred declarations stay current. Configuration or resolution changes can require a full rebuild. A failed build leaves the last successful output in place. Fix the error and save to retry.
 
-TypeScript is the default. Use `--emit js` to refresh ESM, declarations and source maps together. Watch tracks linked sources and project inputs, including inherited local tsconfigs and Bun locks. Unchanged artifacts are not replaced. For the Vite plugin, use `floe check src/ --watch` alongside Vite instead: Vite already compiles the source in memory.
+TypeScript is the default. Use `--emit js` to refresh ESM, declarations and source maps together. Watch tracks linked sources and project inputs, including inherited local tsconfigs and Bun locks. Unchanged artifacts are not replaced. For the Vite plugin, use `tangi check src/ --watch` alongside Vite instead: Vite already compiles the source in memory.
 
-### `floe config`
+### `tangi config`
 
 ```bash
-floe config init --runtime browser     # create floe.config.fl
-floe config init --jsonc --runtime bun # alternative: create floe.jsonc
-floe config validate                   # check the active config and its base files
-floe config show                       # show all resolved environments
+tangi config init --runtime browser     # create tangi.config.tg
+tangi config init --jsonc --runtime bun # alternative: create tangi.jsonc
+tangi config validate                   # check the active config and its base files
+tangi config show                       # show all resolved environments
 ```
 
 Run one form of `init` in the package directory. `--runtime` accepts `es`
@@ -674,20 +674,20 @@ refuse to create a file if either config already exists there.
 `validate` and `show` use normal package discovery from the current directory.
 Both exit with an error if no config is found or validation fails. `show`
 lists each runtime, declaration sources, effective export conditions and
-include patterns. Use `floe env src/main.fl` for the selection rule for one file.
+include patterns. Use `tangi env src/main.tg` for the selection rule for one file.
 
-### `floe init` and `floe add`
+### `tangi init` and `tangi add`
 
-Create a project in a new or empty directory. **The default is now a standalone Floe app**, not React. Use `--template react` for the previous Vite default. Existing apps need no migration. Each new project includes `integration.md` with its own build, dependency and import examples. Keep `floe` on PATH for development.
+Create a project in a new or empty directory. **The default is now a standalone Tangi app**, not React. Use `--template react` for the previous Vite default. Existing apps need no migration. Each new project includes `integration.md` with its own build, dependency and import examples. Keep `tangi` on PATH for development.
 
 ```bash
-floe init my-project               # or floe init in an empty directory
-floe init my-lib --template library
-floe init packages/domain --template library --workspace --dry-run
-floe init packages/domain --template library --workspace
-floe init apps/cli --workspace
-floe init apps/web --template react --workspace
-floe init apps/site --template tanstack --workspace
+tangi init my-project               # or tangi init in an empty directory
+tangi init my-lib --template library
+tangi init packages/domain --template library --workspace --dry-run
+tangi init packages/domain --template library --workspace
+tangi init apps/cli --workspace
+tangi init apps/web --template react --workspace
+tangi init apps/site --template tanstack --workspace
 ```
 
 `--workspace` works with every template. It validates membership before generation and skips dependency installation, leaving the root manifest and lockfile alone. Run `bun install` once at the workspace root, then run scripts inside each member. Apps and workspace libraries are private.
@@ -698,23 +698,23 @@ A workspace target must match the nearest enclosing `package.json` workspace pat
 
 ### Linked sources
 
-No prebuild is needed for `floe check` or the Floe Vite plugin. Keep the development condition first in each public export:
+No prebuild is needed for `tangi check` or the Tangi Vite plugin. Keep the development condition first in each public export:
 
 ```json
-{"exports": {".": {"floe": "./src/index.fl", "types": "./dist/index.d.ts", "import": "./dist/index.js"}}}
+{"exports": {".": {"tangi": "./src/index.tg", "types": "./dist/index.d.ts", "import": "./dist/index.js"}}}
 ```
 
-Use a normal Floe import for `.fl`. A TS or TSX sibling can expose `./src/index.ts` or `./src/index.tsx` under the same condition; the usual foreign-call rules apply. Exact and wildcard subpaths respect the package export map. For conventional `dist/foo.js` targets Floe can infer a unique `foo` source in the package root or `src`. Set `floe` explicitly if several files match.
+Use a normal Tangi import for `.tg`. A TS or TSX sibling can expose `./src/index.ts` or `./src/index.tsx` under the same condition; the usual foreign-call rules apply. Exact and wildcard subpaths respect the package export map. For conventional `dist/foo.js` targets Tangi can infer a unique `foo` source in the package root or `src`. Set `tangi` explicitly if several files match.
 
-Each package uses its own tsconfig aliases. A path alias does not create a runtime package. For deployment, use package names, build dependencies before consumers and publish JavaScript and declarations. Omit development conditions when publishing without sources. Plain Node and tsc use the built exports. Standalone and library starters configure `floe build` and `floe watch` to write JavaScript and declarations to `dist/`. Within the package, import `src/ice.fl` with `import { aboveZero } from "#floe/ice"`. No runtime loader is required. TypeScript resolves package imports with `NodeNext`, `Node16` or `bundler` resolution.
+Each package uses its own tsconfig aliases. A path alias does not create a runtime package. For deployment, use package names, build dependencies before consumers and publish JavaScript and declarations. Omit development conditions when publishing without sources. Plain Node and tsc use the built exports. Standalone and library starters configure `tangi build` and `tangi watch` to write JavaScript and declarations to `dist/`. Within the package, import `src/ice.tg` with `import { aboveZero } from "#tangi/ice"`. No runtime loader is required. TypeScript resolves package imports with `NodeNext`, `Node16` or `bundler` resolution.
 
-For an existing ESM package, preview `floe add imports --dry-run`, then run `floe add imports`. This sets the package defaults to JS and `dist/` unless you already chose an output directory. It preserves unrelated aliases and rejects conflicts. Run `floe build` once or keep `floe watch` running. The `#floe/*` alias is private to the package; consumers still use its exports. React and TanStack starters keep source imports through Vite. `.floe/` still holds local caches and, in TypeScript output mode, generated sources and declarations. Do not deploy it.
+For an existing ESM package, preview `tangi add imports --dry-run`, then run `tangi add imports`. This sets the package defaults to JS and `dist/` unless you already chose an output directory. It preserves unrelated aliases and rejects conflicts. Run `tangi build` once or keep `tangi watch` running. The `#tangi/*` alias is private to the package; consumers still use its exports. React and TanStack starters keep source imports through Vite. `.tangi/` still holds local caches and, in TypeScript output mode, generated sources and declarations. Do not deploy it.
 
 For React 19 TypeScript apps, Bun runs the official generator and installs dependencies unless `--workspace` is set:
 
 ```bash
-floe init my-app --template react  # create-vite@9.4.1
-floe init my-site --template tanstack  # @tanstack/cli@0.72.16, blank Start app
+tangi init my-app --template react  # create-vite@9.4.1
+tangi init my-site --template tanstack  # @tanstack/cli@0.72.16, blank Start app
 ```
 
 #### Optional formatting and linting
@@ -722,68 +722,68 @@ floe init my-site --template tanstack  # @tanstack/cli@0.72.16, blank Start app
 Run in the package you want to format. Choose either tool or both:
 
 ```bash
-floe add oxfmt oxlint --dry-run
-floe add oxfmt oxlint
+tangi add oxfmt oxlint --dry-run
+tangi add oxfmt oxlint
 bun add -d oxfmt oxlint
-bun run fmt:all   # floe fmt, then Oxfmt on JS/TS
-bun run lint:all  # floe check, then Oxlint on JS/TS
+bun run fmt:all   # tangi fmt, then Oxfmt on JS/TS
+bun run lint:all  # tangi check, then Oxlint on JS/TS
 ```
 
-Setup needs neither tool installed. It preserves existing `fmt`, `lint` and `check` scripts and refuses conflicting `:all` scripts. Install the selected tools before running their scripts. The external tools keep their own ignore rules. Both skip `.floe/`, `dist/`, `floe/` adapters, TanStack output and the package's `floe.outDir` at setup time. If you change that directory, update both exclusions. Add other build outputs to your tools' ignore rules.
+Setup needs neither tool installed. It preserves existing `fmt`, `lint` and `check` scripts and refuses conflicting `:all` scripts. Install the selected tools before running their scripts. The external tools keep their own ignore rules. Both skip `.tangi/`, `dist/`, `tangi/` adapters, TanStack output and the package's `tangi.outDir` at setup time. If you change that directory, update both exclusions. Add other build outputs to your tools' ignore rules.
 
 #### Build tools
 
-Run `floe add` in the package containing `package.json`. Choose only the tools you use. This example starts with an ESM library containing `src/index.fl`:
+Run `tangi add` in the package containing `package.json`. Choose only the tools you use. This example starts with an ESM library containing `src/index.tg`:
 
 ```bash
 bun add -d tsdown rolldown bunup esbuild
-floe add bun bun-build esbuild tsdown bunup --dry-run
-floe add bun bun-build esbuild tsdown bunup
-bun --preload ./floe/preload.ts ./src/index.fl
-bun floe/bun-build.ts             # dist/bun
-bun floe/esbuild-build.ts         # dist/esbuild
+tangi add bun bun-build esbuild tsdown bunup --dry-run
+tangi add bun bun-build esbuild tsdown bunup
+bun --preload ./tangi/preload.ts ./src/index.tg
+bun tangi/bun-build.ts             # dist/bun
+bun tangi/esbuild-build.ts         # dist/esbuild
 bun run tsdown                    # dist/tsdown
 bun run bunup                     # dist/bunup
 ```
 
-The Bun and esbuild scripts take an optional entry path. The preload enables `.fl` imports without changing `bunfig.toml`. Bunup uses the native Bun plugin, not esbuild. tsdown uses the Rolldown plugin. Use `bun run tsdown --watch` or `bun run bunup --watch` while editing. Bunup watches the entry directory; restart for changes outside it. Bun runtime caches imports; rerun the process for fresh modules.
+The Bun and esbuild scripts take an optional entry path. The preload enables `.tg` imports without changing `bunfig.toml`. Bunup uses the native Bun plugin, not esbuild. tsdown uses the Rolldown plugin. Use `bun run tsdown --watch` or `bun run bunup --watch` while editing. Bunup watches the entry directory; restart for changes outside it. Bun runtime caches imports; rerun the process for fresh modules.
 
-For an existing Vite app, use `floe add vite`, then `bun run vite` or `bun run vite build`. This does not require React or change your UI. New Vite configurations output to `dist/vite`. Keep your existing app entry (normally `index.html`). The React starters below already include Vite integration.
+For an existing Vite app, use `tangi add vite`, then `bun run vite` or `bun run vite build`. This does not require React or change your UI. New Vite configurations output to `dist/vite`. Keep your existing app entry (normally `index.html`). The React starters below already include Vite integration.
 
-The CLI embeds matching development plugins under `floe/`. It never installs dependencies, changes your build scripts for these tool targets or overwrites edited adapters. Existing Vite, tsdown and Bunup configs must use an imported `defineConfig` with a static object and, if present, a static array of plugin calls. Unsupported configs stop the whole plan before any writes. Repeating the same command makes no further changes.
+The CLI embeds matching development plugins under `tangi/`. It never installs dependencies, changes your build scripts for these tool targets or overwrites edited adapters. Existing Vite, tsdown and Bunup configs must use an imported `defineConfig` with a static object and, if present, a static array of plugin calls. Unsupported configs stop the whole plan before any writes. Repeating the same command makes no further changes.
 
-**Publishing a typed library:** bundle source directly for development, or run `floe build src --emit js --out-dir release` once and bundle `release/index.js` for distribution. Point the package’s `types` export at `./release/index.d.ts` and `import` at the bundled ESM file. Include the declaration graph in the pack. The generated tsdown and Bunup configs disable their declaration generators because they cannot infer Floe declarations. Do not run both a source plugin and a separate Floe prebuild on the same entry.
+**Publishing a typed library:** bundle source directly for development, or run `tangi build src --emit js --out-dir release` once and bundle `release/index.js` for distribution. Point the package’s `types` export at `./release/index.d.ts` and `import` at the bundled ESM file. Include the declaration graph in the pack. The generated tsdown and Bunup configs disable their declaration generators because they cannot infer Tangi declarations. Do not run both a source plugin and a separate Tangi prebuild on the same entry.
 
 #### React starters
 
 For an existing React 19 TypeScript starter, run **one** of these in the app root. `add` uses the app's dependencies and never installs packages. Both commands accept `--dry-run` without writing or installing.
 
 ```bash
-floe add react --dry-run
-floe add react                     # or: floe add tanstack
+tangi add react --dry-run
+tangi add react                     # or: tangi add tanstack
 ```
 
-The supported layouts have a static `defineConfig` plugin array in `vite.config.ts` and a function returning JSX: `App` in `src/App.tsx` or `Home` in `src/routes/index.tsx`. Floe checks for conflicts before writing. It adds a publishing workflow alongside the existing UI: `src/review.fl` defines typed states and actions, exhaustive transitions and checklist transformations; `src/FloeReview.tsx` keeps hooks, events and markup in React. Complete the checklist, submit, publish and reset to explore the domain model. The matching Vite plugin is embedded under `floe/`, with strict TypeScript, automatic JSX and declaration lookup configured. No upstream Floe package is downloaded.
-With Vite 8 and `@vitejs/plugin-react` 6, compatible JSX and handler edits preserve local state. Changing hooks can reset state. For an older starter, include Floe files in the React plugin in `vite.config.ts`: `react({ include: /\.(?:[jt]sx?|fl)$/ })`. Keep `floe()` first. Floe leaves custom filters, dynamic options and SWC settings alone; extend your filter manually if needed.
+The supported layouts have a static `defineConfig` plugin array in `vite.config.ts` and a function returning JSX: `App` in `src/App.tsx` or `Home` in `src/routes/index.tsx`. Tangi checks for conflicts before writing. It adds a publishing workflow alongside the existing UI: `src/review.tg` defines typed states and actions, exhaustive transitions and checklist transformations; `src/TangiReview.tsx` keeps hooks, events and markup in React. Complete the checklist, submit, publish and reset to explore the domain model. The matching Vite plugin is embedded under `tangi/`, with strict TypeScript, automatic JSX and declaration lookup configured. No upstream Tangi package is downloaded.
+With Vite 8 and `@vitejs/plugin-react` 6, compatible JSX and handler edits preserve local state. Changing hooks can reset state. For an older starter, include Tangi files in the React plugin in `vite.config.ts`: `react({ include: /\.(?:[jt]sx?|tg)$/ })`. Keep `tangi()` first. Tangi leaves custom filters, dynamic options and SWC settings alone; extend your filter manually if needed.
 
 
 ```bash
 cd my-app
-bun run floe:fmt
-bun run floe:check
-bun run floe:build
-bun run dev      # submit a review, then edit src/review.fl
+bun run tangi:fmt
+bun run tangi:check
+bun run tangi:build
+bun run dev      # submit a review, then edit src/review.tg
 bun run build    # production build; also generates Start's route tree
 ```
 
-Vite's build runs `tsc -b`. For Start, run `bun x tsc --noEmit` after the first build. Use `bun run floe:build` to refresh TypeScript declarations after changing exported types.
+Vite's build runs `tsc -b`. For Start, run `bun x tsc --noEmit` after the first build. Use `bun run tangi:build` to refresh TypeScript declarations after changing exported types.
 
-### `floe lsp`
+### `tangi lsp`
 
 Start the language server on stdin/stdout.
 
 ```bash
-floe lsp
+tangi lsp
 ```
 
 Used by editor extensions. You don't typically run this directly.
@@ -793,7 +793,7 @@ The server checks independent projects concurrently. While you type an incomplet
 Superseded edits stop waiting for analysis immediately; only the latest accepted buffer can publish diagnostics. Unrelated open buffers do not restart an analysis already in progress. Reusable TypeScript sessions validate consulted filesystem inputs on each edit even without file watching, including missing declarations, directory discovery and package manifests; changes rebuild the session. Superseded native revisions are released rather than retaining edit history.
 
 Use your editor's quick-fix menu on a diagnostic to add an import from an indexed
-Floe file, remove an unused import, correct a primitive type annotation or generate
+Tangi file, remove an unused import, correct a primitive type annotation or generate
 missing match branches. Replace each generated `todo` with the intended result.
 Rename rejects `_` because it discards a binding.
 
@@ -809,4 +809,4 @@ Rename rejects `_` because it discards a binding.
 
 | Variable | Description |
 |----------|-------------|
-| `FLOE_FILENAME` | Override the filename shown in diagnostics |
+| `TANGI_FILENAME` | Override the filename shown in diagnostics |

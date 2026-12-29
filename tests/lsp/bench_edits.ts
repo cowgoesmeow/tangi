@@ -1,5 +1,6 @@
-// Linux release LSP edit-burst benchmark. Usage: bun tests/lsp/bench_edits.ts /path/to/floe
+// Linux release LSP edit-burst benchmark. Usage: bun tests/lsp/bench_edits.ts /path/to/tangi
 import { mkdtemp, writeFile, rm, readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -38,12 +39,14 @@ function validateDiagnostics(diagnostic: Message, incompatible = false) {
   }
 }
 const binary = process.argv[2];
-if (!binary) throw new Error("Pass the release floe binary path");
-const root = await mkdtemp(join(tmpdir(), "floe-lsp-edits-"));
+if (!binary) throw new Error("Pass the release tangi binary path");
+const languageId = execFileSync(binary, ["--version"], { encoding: "utf8" }).split(" ")[0];
+const extension = languageId === "floe" ? "fl" : "tg";
+const root = await mkdtemp(join(tmpdir(), "tangi-lsp-edits-"));
 let independentRoot: string | undefined;
 await writeFile(join(root, "package.json"), "{}");
-const lifecycle = process.env.FLOE_LSP_LIFECYCLE === "1";
-const ambient = lifecycle || process.env.FLOE_LSP_AMBIENT === "1";
+const lifecycle = process.env.TANGI_LSP_LIFECYCLE === "1";
+const ambient = lifecycle || process.env.TANGI_LSP_AMBIENT === "1";
 if (ambient) {
   await writeFile(join(root, "tsconfig.json"), JSON.stringify({
     compilerOptions: { strict: true, target: "es2022", types: [], noEmit: true },
@@ -51,7 +54,7 @@ if (ambient) {
   }));
   await writeFile(join(root, "identity.ts"), "export function identity(x: number): number { return x; }\n");
 }
-const uri = pathToFileURL(join(root, "main.fl")).href;
+const uri = pathToFileURL(join(root, `main.${extension}`)).href;
 const child = Bun.spawn([binary, "lsp"], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
 let buffer = Buffer.alloc(0);
 const pending: { accept: (v: Message) => boolean; resolve: (v: Message) => void }[] = [];
@@ -84,31 +87,31 @@ function send(method: string, params: unknown, id?: number) {
   child.stdin.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
 }
 async function flush() { await child.stdin.flush(); }
-const timeout = setTimeout(() => { child.kill(); throw new Error("LSP benchmark timed out"); }, Number(process.env.FLOE_LSP_TIMEOUT_MS ?? 30000));
+const timeout = setTimeout(() => { child.kill(); throw new Error("LSP benchmark timed out"); }, Number(process.env.TANGI_LSP_TIMEOUT_MS ?? 30000));
 try {
   send("initialize", { capabilities: {} }, 1);
   await flush();
   await receive(message => message.id === 1);
   send("initialized", {});
-  const functions = Number(process.env.FLOE_LSP_FUNCTIONS ?? 1800);
-  const burst = Number(process.env.FLOE_LSP_BURST ?? 16);
-  const trials = Number(process.env.FLOE_LSP_TRIALS ?? 5);
+  const functions = Number(process.env.TANGI_LSP_FUNCTIONS ?? 1800);
+  const burst = Number(process.env.TANGI_LSP_BURST ?? 16);
+  const trials = Number(process.env.TANGI_LSP_TRIALS ?? 5);
   if (![functions, burst, trials].every(value => Number.isSafeInteger(value) && value >= 1)) throw new Error("Expected positive function, burst and trial counts");
   const foreign = ambient
     ? 'import { identity } from "./identity"\nconst foreign: number = identity(42)\n'
     : "";
   const source = foreign + Array.from({ length: functions }, (_, i) => `export fn f${i}(x: number): number { x + ${i} }`).join("\n") + "\n";
-  send("textDocument/didOpen", { textDocument: { uri, languageId: "floe", version: 1, text: source } });
+  send("textDocument/didOpen", { textDocument: { uri, languageId, version: 1, text: source } });
   await flush();
   const initial = await receive(message => message.method === "textDocument/publishDiagnostics" && message.params?.version === 1);
   validateDiagnostics(initial);
-  const documents = Number(process.env.FLOE_LSP_DOCUMENTS ?? 1);
+  const documents = Number(process.env.TANGI_LSP_DOCUMENTS ?? 1);
   if (!Number.isSafeInteger(documents) || documents < 1) throw new Error("Expected positive document count");
   const documentUris = [uri];
   for (let document = 1; document < documents; document++) {
-    const documentUri = pathToFileURL(join(root, `open-${document}.fl`)).href;
+    const documentUri = pathToFileURL(join(root, `open-${document}.${extension}`)).href;
     documentUris.push(documentUri);
-    send("textDocument/didOpen", { textDocument: { uri: documentUri, languageId: "floe", version: 1, text: source } });
+    send("textDocument/didOpen", { textDocument: { uri: documentUri, languageId, version: 1, text: source } });
     await flush();
     // Drain each publication, retaining every document in the server.
     const diagnostic = await receive(message => message.method === "textDocument/publishDiagnostics" && message.params?.uri === documentUri && message.params?.version === 1);
@@ -119,8 +122,8 @@ try {
   const rss = async () => Number(/VmRSS:\s+(\d+)/.exec(await readFile(`/proc/${child.pid}/status`, "utf8"))![1]);
   if (lifecycle) {
     const sample = async (id: number, documents: number) => {
-      if (process.env.FLOE_LSP_PROFILE !== "1") return;
-      send("floe/liveState", null, id);
+      if (process.env.TANGI_LSP_PROFILE !== "1") return;
+      send(`${languageId}/liveState`, null, id);
       await flush();
       const state = (await receive(m => m.id === id)).result;
       if (!state || typeof state !== "object" || !("openDocuments" in state) || state.openDocuments !== documents) {
@@ -134,17 +137,17 @@ try {
       }
       return state;
     };
-    const unrelated = independentRoot = await mkdtemp(join(tmpdir(), "floe-independent-"));
+    const unrelated = independentRoot = await mkdtemp(join(tmpdir(), "tangi-independent-"));
     await writeFile(join(unrelated, "package.json"), "{}");
-    const independent = pathToFileURL(join(unrelated, "other.fl")).href;
-    send("textDocument/didOpen", { textDocument: { uri: independent, languageId: "floe", version: 1, text: "const unrelated = 1\n" } });
+    const independent = pathToFileURL(join(unrelated, `other.${extension}`)).href;
+    send("textDocument/didOpen", { textDocument: { uri: independent, languageId, version: 1, text: "const unrelated = 1\n" } });
     await flush();
     validateDiagnostics(await receive(m => m.params?.uri === independent && m.params.version === 1));
     for (let cycle = 0; cycle < trials; cycle++) {
       const base = cycle * (burst + 1) + 1;
       if (cycle) {
         for (const uri of documentUris) {
-          send("textDocument/didOpen", { textDocument: { uri, languageId: "floe", version: base, text: source } });
+          send("textDocument/didOpen", { textDocument: { uri, languageId, version: base, text: source } });
           await flush();
           validateDiagnostics(await receive(m => m.params?.uri === uri && m.params.version === base));
         }
@@ -181,10 +184,10 @@ try {
   let version = 1;
   for (let trial = 0; !lifecycle && trial < trials; trial++) {
     const dependencyStart = performance.now();
-    const dependencyChanges = process.env.FLOE_LSP_DEPENDENCY_CHANGES === "1";
+    const dependencyChanges = process.env.TANGI_LSP_DEPENDENCY_CHANGES === "1";
     const incompatible = dependencyChanges && trial % 2 === 0;
     if (dependencyChanges) {
-      if (!foreign) throw new Error("Dependency changes require FLOE_LSP_AMBIENT=1");
+      if (!foreign) throw new Error("Dependency changes require TANGI_LSP_AMBIENT=1");
       await writeFile(join(root, "identity.ts"), incompatible
         ? 'export function identity(x: number): string { return String(x); }\n'
         : `export function identity(x: number): number { return x + ${trial}; }\n`);

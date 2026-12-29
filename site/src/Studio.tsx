@@ -96,7 +96,7 @@ export default function Studio({ compare = false }: { compare?: boolean }) {
         </div>
         <LiveLesson
           key={file}
-          title={file + ".fl"}
+          title={file + ".tg"}
           initial={demo.source}
           drafts={drafts.current}
           file={file}

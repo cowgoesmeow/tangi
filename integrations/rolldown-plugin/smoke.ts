@@ -5,29 +5,29 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { rolldown, watch, type RolldownWatcher } from "rolldown";
 import { build } from "tsdown";
-import floe from "./src/index.ts";
+import tangi from "./src/index.ts";
 
-const root = await mkdtemp(join(tmpdir(), "floe-rolldown-smoke-"));
-const compiler = process.env.FLOE_COMPILER ?? "floe";
+const root = await mkdtemp(join(tmpdir(), "tangi-rolldown-smoke-"));
+const compiler = process.env.TANGI_COMPILER ?? "tangi";
 let watcher: RolldownWatcher | undefined;
 try {
   await mkdir(join(root, "src"));
   await writeFile(join(root, "package.json"), '{"type":"module"}');
   await writeFile(join(root, "src/main.ts"), 'export { answer } from "./answer"; export { doubled } from "./mixed";');
-  await writeFile(join(root, "src/mixed.ts"), 'import { answer } from "./answer.fl"; export const doubled = () => answer() * 2;');
-  await writeFile(join(root, "src/answer.fl"), 'import { value } from "./value"\nexport fn answer(): number { value() }\n');
-  const dependency = join(root, "src/value.fl");
+  await writeFile(join(root, "src/mixed.ts"), 'import { answer } from "./answer.tg"; export const doubled = () => answer() * 2;');
+  await writeFile(join(root, "src/answer.tg"), 'import { value } from "./value"\nexport fn answer(): number { value() }\n');
+  const dependency = join(root, "src/value.tg");
   await writeFile(dependency, 'export fn value(): number { 42 }\n');
-  await writeFile(join(root, "src/view.fl"), 'export fn View(): JSX.Element { <div>Floe JSX smoke</div> }\n');
-  const input = { main: join(root, "src/main.ts"), view: join(root, "src/view.fl") };
-  const bundle = await rolldown({ input, plugins: [floe({ compiler })], external: ["react/jsx-runtime"] });
+  await writeFile(join(root, "src/view.tg"), 'export fn View(): JSX.Element { <div>Tangi JSX smoke</div> }\n');
+  const input = { main: join(root, "src/main.ts"), view: join(root, "src/view.tg") };
+  const bundle = await rolldown({ input, plugins: [tangi({ compiler })], external: ["react/jsx-runtime"] });
   const { output } = await bundle.generate({ format: "esm", sourcemap: true });
   await bundle.close();
   const chunks = output.filter((item) => item.type === "chunk");
-  assert.ok(chunks.some((chunk) => chunk.code.includes("Floe JSX smoke")), "native TSX lowering");
-  assert.ok(chunks.some((chunk) => chunk.map?.sources.some((source) => source.endsWith("answer.fl"))), "Floe source maps");
+  assert.ok(chunks.some((chunk) => chunk.code.includes("Tangi JSX smoke")), "native TSX lowering");
+  assert.ok(chunks.some((chunk) => chunk.map?.sources.some((source) => source.endsWith("answer.tg"))), "Tangi source maps");
   const outDir = join(root, "dist");
-  await build({ cwd: root, entry: [input.main], outDir, outputOptions: { entryFileNames: "[name].js" }, plugins: [floe({ compiler })], dts: false, sourcemap: true, logLevel: "silent" });
+  await build({ cwd: root, entry: [input.main], outDir, outputOptions: { entryFileNames: "[name].js" }, plugins: [tangi({ compiler })], dts: false, sourcemap: true, logLevel: "silent" });
   // The generated bundle lives in a fresh runtime-selected temporary directory.
   const module = await import(pathToFileURL(join(outDir, "main.js")).href);
   assert.equal(module.answer(), 42);
@@ -45,7 +45,7 @@ try {
     return promise;
   };
   const first = nextBuild();
-  watcher = watch({ input: input.main, plugins: [floe({ compiler })], output: { file: watched, format: "esm" } });
+  watcher = watch({ input: input.main, plugins: [tangi({ compiler })], output: { file: watched, format: "esm" } });
   watcher.on("event", async (event) => {
     if (event.code === "ERROR") rejectBuild?.(event.error);
     if (event.code === "BUNDLE_END") {
@@ -62,11 +62,11 @@ try {
   assert.match(await readFile(watched, "utf8"), /43/, "dependency edit reaches output");
   await watcher.close();
   watcher = undefined;
-  await writeFile(join(root, "src/answer.fl"), "export fn answer( = {\n");
+  await writeFile(join(root, "src/answer.tg"), "export fn answer( = {\n");
   await assert.rejects(async () => {
-    const broken = await rolldown({ input: input.main, plugins: [floe({ compiler })] });
+    const broken = await rolldown({ input: input.main, plugins: [tangi({ compiler })] });
     try { await broken.generate({ format: "esm" }); } finally { await broken.close(); }
-  }, /answer\.fl/);
+  }, /answer\.tg/);
   console.log("Rolldown/tsdown smoke passed: mixed imports, compiler resolutions, TSX, maps, dependency watch, diagnostics");
 } finally {
   await watcher?.close();

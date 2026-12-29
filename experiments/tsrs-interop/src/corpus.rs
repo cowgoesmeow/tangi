@@ -139,7 +139,7 @@ export fn probe(s: State): number {
 }"#,
         anchor: "match s {\n        Ready(n) -> n\n    }",
     },
-    // The adapter must resolve these as distinct Floe modules, not TS records.
+    // The adapter must resolve these as distinct Tangi modules, not TS records.
     Case {
         name: "same_named_nominal_types",
         valid: r#"import { Item as LeftItem } from "./nominal-a"

@@ -10,7 +10,7 @@ test('editor clients retain independent roots and reject stale task results', ()
 });
 
 test('compiler selection settings accept workspace-folder overrides', () => {
-  for (const setting of ['floe.compiler.version', 'floe.compiler.useMise'] as const) {
+  for (const setting of ['tangi.compiler.version', 'tangi.compiler.useMise'] as const) {
     expect(manifest.contributes.configuration.properties[setting].scope).toBe('resource');
   }
 });

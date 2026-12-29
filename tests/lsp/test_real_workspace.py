@@ -16,9 +16,9 @@ def position(source, needle):
 
 
 def test_disposable_real_multi_package_workspace(request, tmp_path):
-    configured = os.environ.get("FLOE_REAL_WORKSPACE")
+    configured = os.environ.get("TANGI_REAL_WORKSPACE")
     if not configured:
-        pytest.skip("set FLOE_REAL_WORKSPACE to audit a disposable real consumer")
+        pytest.skip("set TANGI_REAL_WORKSPACE to audit a disposable real consumer")
     original = Path(configured).resolve()
     root = tmp_path / "consumer"
     root.mkdir()
@@ -29,13 +29,13 @@ def test_disposable_real_multi_package_workspace(request, tmp_path):
         shutil.copytree(original / name, root / name, ignore=skip)
     # Resolve package links inside the copy; never import the user's outputs.
     subprocess.run(["bun", "install", "--frozen-lockfile", "--ignore-scripts"], cwd=root, check=True)
-    binary = Path(request.config.getoption("--floe-bin")).resolve()
+    binary = Path(request.config.getoption("--tangi-bin")).resolve()
     env = {**os.environ, "PATH": str(binary.parent) + os.pathsep + os.environ["PATH"]}
     subprocess.run(["bun", "run", "build"], cwd=root, check=True, env=env)
-    client = LspClient(str(Path(request.config.getoption("--floe-bin")).resolve()))
+    client = LspClient(str(Path(request.config.getoption("--tangi-bin")).resolve()))
     try:
         client.initialize()
-        entry = root / "apps/floe/src/index.fl"
+        entry = root / "apps/tangi/src/index.tg"
         source = entry.read_text()
         uri = entry.as_uri()
         client.open_doc(uri, source)
@@ -45,7 +45,7 @@ def test_disposable_real_multi_package_workspace(request, tmp_path):
         hover = hover_text(client.hover(uri, line, column))
         assert hover and "quote" in hover, hover
         definitions = def_locations(client.goto_definition(uri, line, column))
-        assert any(location["uri"].endswith("/packages/checkout/src/index.fl") for location in definitions), definitions
+        assert any(location["uri"].endswith("/packages/checkout/src/index.tg") for location in definitions), definitions
         line, column = position(source, "q.subtotal")
         labels = completion_labels(client.completion(uri, line, column + 2))
         assert {"bags", "subtotal", "discount", "shipping", "total"} <= set(labels), labels

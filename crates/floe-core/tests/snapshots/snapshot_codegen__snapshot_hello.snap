@@ -1,5 +1,0 @@
----
-source: tests/snapshot_codegen.rs
-expression: output
----
-const greeting = "Hello, Floe!";

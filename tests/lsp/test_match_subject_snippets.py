@@ -13,7 +13,7 @@ def snippets(lsp, uri, source):
 
 
 def test_option_variable_filters_unrelated_variants(lsp, tmp_path):
-    uri = (tmp_path / "option.fl").as_uri()
+    uri = (tmp_path / "option.tg").as_uri()
     source = ("enum Color { Red, Blue, }\n"
               "const value: Option<number> = Some(2)\n"
               "const result = match value {\n    ")
@@ -23,10 +23,10 @@ def test_option_variable_filters_unrelated_variants(lsp, tmp_path):
 
 
 def test_imported_union_keeps_named_shape_and_filters_local_union(lsp, tmp_path):
-    (tmp_path / "quote.fl").write_text(
+    (tmp_path / "quote.tg").write_text(
         "export enum Quote { Empty, Packed { bags: number }, }\n"
     )
-    uri = (tmp_path / "imported.fl").as_uri()
+    uri = (tmp_path / "imported.tg").as_uri()
     source = ('import { Quote, Empty, Packed } from "./quote"\n'
               'enum Color { Red, Blue, }\n'
               'const value: Quote = Empty\n'
@@ -37,6 +37,6 @@ def test_imported_union_keeps_named_shape_and_filters_local_union(lsp, tmp_path)
 
 
 def test_unresolved_subject_has_no_variant_snippets(lsp, tmp_path):
-    uri = (tmp_path / "unknown.fl").as_uri()
+    uri = (tmp_path / "unknown.tg").as_uri()
     source = "enum Color { Red, Blue, }\nconst result = match missing {\n    "
     assert snippets(lsp, uri, source) == {}

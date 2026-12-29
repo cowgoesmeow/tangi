@@ -78,9 +78,9 @@ def test_local_function_wins_over_pipe_method(lsp):
 
 
 def test_imported_generic_methods(lsp, tmp_path):
-    module = tmp_path / "box.fl"
+    module = tmp_path / "box.tg"
     module.write_text(DECLARATIONS.replace("struct Box", "export struct Box", 1).replace("impl Box", "export impl Box", 1))
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     source = 'import { Box } from "./box"\nconst box = Box.new(42)\nconst value = box |> get\n'
     open_doc(lsp, uri, source)
     for method, line in [("new", 4), ("get", 2)]:

@@ -6,7 +6,7 @@ title: Impl Blocks
 
 ## Basic Usage
 
-```floe
+```tangi
 struct User { name: string, age: number }
 
 impl User {
@@ -30,14 +30,14 @@ The `self` parameter's type is inferred from the `impl` block. No annotation nee
 
 Impl-block functions are pipe-friendly. `self` is always the first argument:
 
-```floe
+```tangi
 user |> display           // User.display(user)
 user |> greet("Hello")    // User.greet(user, "Hello")
 ```
 
 The same method also supports dot syntax: `user.display()` and `user |> display` call the same implementation. Neither introduces a class. Pipes compose calls without OOP:
 
-```floe
+```tangi
 const message = user
   |> greet("Hi")
   |> String.toUpperCase
@@ -49,7 +49,7 @@ On a struct or enum, `user.display()`, `User.display(user)` and `user |> display
 
 An `impl` repeats the struct or enum's type parameters. A method can add its own, like `U` below. Without `self`, a function belongs to the type: call `Box.new(21)`, not `box.new(21)`.
 
-```floe
+```tangi
 export struct Box<T> { value: T }
 export impl Box<T> {
     fn new(value: T): Box<T> { Box { value } }
@@ -62,11 +62,11 @@ const doubled = box.map((n) => n * 2)
 const answer = doubled.get()
 ```
 
-Floe calls standalone functions; instances are plain objects with no prototype changes. Export the struct and its methods to give TypeScript callers a value like `Box.get(box)` alongside the `Box<T>` type. Use `export fn` for individual methods or `export impl` for the whole block. Import the struct to use its exported methods; `import { for User }` imports extensions separately.
+Tangi calls standalone functions; instances are plain objects with no prototype changes. Export the struct and its methods to give TypeScript callers a value like `Box.get(box)` alongside the `Box<T>` type. Use `export fn` for individual methods or `export impl` for the whole block. Import the struct to use its exported methods; `import { for User }` imports extensions separately.
 
 Enums support the same inherent methods and associated functions. Qualify variants to distinguish enums that reuse a variant name:
 
-```floe
+```tangi
 export enum Status { Pending, Failed(string) }
 impl Status {
     export fn isTerminal(self): boolean {
@@ -86,7 +86,7 @@ An exported enum also provides TypeScript callers with an owner value containing
 
 Impl blocks work with generic types:
 
-```floe
+```tangi
 impl Array<User> {
   fn adults(self): Array<User> {
     self |> Array.filter(.age >= 18)
@@ -100,7 +100,7 @@ users |> adults  // only adult users
 
 When impl-block functions are defined in a different file from the type, use `import { for Type }`:
 
-```floe
+```tangi
 // Import specific impl-block functions by type
 import { for User } from "./user-helpers"
 import { for Array, for Map } from "./collections"
@@ -119,7 +119,7 @@ Importing a type still auto-imports its impl-block functions from the same file.
 
 From the todo app, validating input strings and filtering todos:
 
-```floe
+```tangi
 impl string {
   export fn validate(self): Validation {
     const trimmed = self |> trim
@@ -154,7 +154,7 @@ impl Array<Todo> {
 
 Then import them in another file:
 
-```floe
+```tangi
 import { Todo, Filter } from "./types"
 import { for string, for Array } from "./todo"
 
@@ -166,7 +166,7 @@ const remaining = todos |> remaining
 
 Impl-block functions can be exported by placing `export` before `fn` inside the block:
 
-```floe
+```tangi
 impl User {
   export fn display(self): string {
     `${self.name} (${self.age})`
@@ -176,7 +176,7 @@ impl User {
 
 Use `export impl` or `internal impl` for the default access of an inherent block. A method can override that default without exceeding the visibility of its owner:
 
-```floe
+```tangi
 export impl User {
   fn display(self): string {
     `${self.name} (${self.age})`
@@ -195,7 +195,7 @@ Use a separate unmarked block for file-private methods. In `impl Display for Use
 
 ## What It Compiles To
 
-```floe
+```tangi
 impl User {
   fn display(self): string {
     `${self.name} (${self.age})`

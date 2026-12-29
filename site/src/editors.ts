@@ -9,7 +9,7 @@ import {
 } from "@codemirror/language";
 import { javascript } from "@codemirror/lang-javascript";
 import { tags } from "@lezer/highlight";
-const floe = StreamLanguage.define({
+const tangi = StreamLanguage.define({
   token(stream) {
     if (stream.eatSpace()) return null;
     if (stream.match(/^\/\/.*/)) return "comment";
@@ -36,7 +36,7 @@ const colors = HighlightStyle.define([
   { tag: tags.comment, color: "light-dark(#516479,#a2b3c9)" },
 ]);
 const common = [minimalSetup, syntaxHighlighting(colors)];
-export const sourceExtensions = [common, floe, bracketMatching(), EditorState.tabSize.of(4)];
+export const sourceExtensions = [common, tangi, bracketMatching(), EditorState.tabSize.of(4)];
 export const outputExtensions = [
   common,
   javascript({ typescript: true, jsx: true }),

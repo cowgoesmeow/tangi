@@ -7,7 +7,7 @@ sidebar:
 Output functions for debugging. These compile directly to their JavaScript `console` equivalents.
 
 :::note
-Use `Console.log` (capital C) in Floe, not `console.log`.
+Use `Console.log` (capital C) in Tangi, not `console.log`.
 :::
 
 ## Functions
@@ -24,7 +24,7 @@ Use `Console.log` (capital C) in Floe, not `console.log`.
 
 ## Examples
 
-```floe
+```tangi
 Console.log("hello")
 Console.warn("careful")
 

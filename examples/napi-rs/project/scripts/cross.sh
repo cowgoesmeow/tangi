@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Run after bun run build. Reuse the image and rustup targets from dist:matrix.
-# KIRI_CACHE may point at another Floe checkout's target/kiri directory.
+# KIRI_CACHE may point at another Tangi checkout's target/kiri directory.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$(realpath ../../..)
 cache=${KIRI_CACHE:-$root/target/kiri}
 sdk=$(realpath "${XWIN_SDK:?Set XWIN_SDK to an xwin splat directory}")
 toolchain=$(bun -p 'require(process.argv[1]).toolchain.channel' "$root/rust-toolchain.toml")
-image=$(kiri image inspect floe-cross:gnu --format '{{.Id}}')
+image=$(kiri image inspect tangi-cross:gnu --format '{{.Id}}')
 test -d "$cache/rustup/toolchains/$toolchain-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-pc-windows-msvc"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
@@ -40,8 +40,8 @@ export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-Lnative=/xwin/crt/lib/x86
 cargo build --quiet --frozen --release --target "$arm" --target "$win"
 cp -r /guest "$HOME/probe"
 cd "$HOME/probe"
-cp "$CARGO_TARGET_DIR/$arm/release/libfloe_napi_probe.so" dist/native/probe.linux-arm64-gnu.node
-cp "$CARGO_TARGET_DIR/$win/release/floe_napi_probe.dll" dist/native/probe.win32-x64-msvc.node
+cp "$CARGO_TARGET_DIR/$arm/release/libtangi_napi_probe.so" dist/native/probe.linux-arm64-gnu.node
+cp "$CARGO_TARGET_DIR/$win/release/tangi_napi_probe.dll" dist/native/probe.win32-x64-msvc.node
 for runtime in node bun; do
   timeout 30 qemu-aarch64 -L /usr/aarch64-linux-gnu "./$runtime" probe.mjs
 done

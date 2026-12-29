@@ -1,7 +1,0 @@
----
-source: crates/floe-core/tests/snapshot_codegen.rs
-expression: output
----
-function route(url: string): string {
-  { let $projection0: string[] | null; if (($projection0 = url.match(/^\/users\/([^/]+)$/))) { const id = $projection0![1]; return id;} } { let $projection1: string[] | null; if (($projection1 = url.match(/^\/users\/([^/]+)\/posts\/([^/]+)$/))) { const id = $projection1![1]; const postId = $projection1![2]; return id;} } if (url === "/about") { return "about";} if (url === "") { return "home";} { return "not-found";} 
-}

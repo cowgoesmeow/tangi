@@ -4,17 +4,17 @@ import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 
-const cli = resolve(process.env.FLOE ?? "target/ci/floe");
+const cli = resolve(process.env.TANGI ?? "target/ci/tangi");
 const strict = ["--strict", "--skipLibCheck", "--noEmit", "--target", "ES2022", "--module", "ESNext", "--moduleResolution", "bundler", "--jsx", "react-jsx"];
-build(import.meta.dir, "sdk.ts", [...strict, "consumer.ts", ".floe/main.ts", "sdk.ts"]);
+build(import.meta.dir, "sdk.ts", [...strict, "consumer.ts", ".tangi/main.ts", "sdk.ts"]);
 const options = { stdio: "inherit", timeout: 30000 } as const;
-execFileSync(cli, ["fmt", "--check", "view.fl"], options);
-execFileSync(cli, ["build", "view.fl"], options);
+execFileSync(cli, ["fmt", "--check", "view.tg"], options);
+execFileSync(cli, ["build", "view.tg"], options);
 for (const version of ["typescript-5-9", "typescript-6", "typescript"]) {
-  execFileSync(process.execPath, [`../../node_modules/${version}/bin/tsc`, ...strict, "consumer.ts", ".floe/main.ts", ".floe/view.tsx", "sdk.ts"], options);
+  execFileSync(process.execPath, [`../../node_modules/${version}/bin/tsc`, ...strict, "consumer.ts", ".tangi/main.ts", ".tangi/view.tsx", "sdk.ts"], options);
 }
 // The build above creates this module; it cannot be loaded before build runs.
-const api = await import("./.floe/main.ts");
+const api = await import("./.tangi/main.ts");
 assert.equal(api.validEvent("Meeting", "2024-02-29"), true);
 assert.equal(api.validEvent("Meeting", "2025-02-29"), false);
 assert.equal(api.validEvent(42, "2024-02-29"), false);
@@ -37,7 +37,7 @@ const invalidEvent = api.valibotEvent(42);
 assert.equal(invalidEvent.ok, false);
 if (!invalidEvent.ok) assert(invalidEvent.error instanceof Error);
 // The TSX module is generated above, so a static import would run before it exists.
-const view = await import("./.floe/view.tsx");
+const view = await import("./.tangi/view.tsx");
 assert.deepEqual(view.validatedTitle("Meeting"), { ok: true, value: "Meeting" });
 const invalidTitle = view.validatedTitle(42);
 assert.equal(invalidTitle.ok, false);

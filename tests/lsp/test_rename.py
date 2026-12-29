@@ -10,7 +10,7 @@ from . import fixtures as F
 
 @pytest.fixture
 def lsp(request):
-    client = LspClient(request.config.getoption("--floe-bin"))
+    client = LspClient(request.config.getoption("--tangi-bin"))
     client.initialize()
     yield client
     client.shutdown()
@@ -22,12 +22,12 @@ def isolated_rename_uri(tmp_path, monkeypatch):
     project.mkdir()
     (project / "package.json").write_text("{}")
     (project / "tsconfig.json").write_text("{}")
-    (project / "test.fl").write_text("")
+    (project / "test.tg").write_text("")
     # Neither a real loose sibling nor an ancestor config enrolls unrelated
     # sources in this buffer's refactor workspace.
-    (tmp_path / "unrelated.fl").write_text("let = invalid syntax\n")
+    (tmp_path / "unrelated.tg").write_text("let = invalid syntax\n")
     (tmp_path / "tsconfig.json").write_text("{}")
-    monkeypatch.setitem(globals(), "URI", (project / "test.fl").as_uri())
+    monkeypatch.setitem(globals(), "URI", (project / "test.tg").as_uri())
 
 
 def edits_for(workspace_edit: dict | None, uri: str) -> list[dict]:

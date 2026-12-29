@@ -30,7 +30,7 @@ writes an empty string. Without the default the key is required.
 
 ## Type Declarations
 
-Floe separates structural aliases from nominal data:
+Tangi separates structural aliases from nominal data:
 
 - `type Name = RHS` names an existing **structural** type: record shapes, function types, generic applications, intersections, `typeof`, nullable types and `OneOf<"a", "b">` string unions.
 - `struct Name<T> { field: T }` declares a **nominal record**, constructed with `Name { field: value }`. There is no `=`.
@@ -39,7 +39,7 @@ Floe separates structural aliases from nominal data:
 
 **Upgrading from 0.35:** old `type` records and tagged sums must become `struct` and `enum`, not structural aliases. Rename old `typealias` to `type`, and inherent `for Foo` blocks to `impl Foo`. Trait implementations (`impl Trait for Foo`) and imports (`import { for Foo }`) do not change. There are no legacy syntax aliases.
 
-Preview the explicit one-time source migration with `floe migrate --from-035 --dry-run <path>`, then run `floe migrate --from-035 <path>`. Review the changes before formatting. Run this once, only on original 0.35 `.fl` files: `type A = { ... }` is valid in both versions and the migration treats it as an old nominal record.
+Preview the explicit one-time source migration with `tangi migrate --from-035 --dry-run <path>`, then run `tangi migrate --from-035 <path>`. Review the changes before formatting. Run this once, only on original 0.35 `.tg` files: `type A = { ... }` is valid in both versions and the migration treats it as an old nominal record.
 
 Aliases must expand to a finite type. For recursive records, use a nominal definition such as `struct Tree { children: Array<Tree> }`.
 
@@ -47,7 +47,7 @@ Aliases must expand to a finite type. For recursive records, use a nominal defin
 
 Named product types with fields:
 
-```floe
+```tangi
 struct User {
   name: string,
   email: string,
@@ -69,7 +69,7 @@ type User = {
 
 Record fields can have default values, used when the field is omitted at construction:
 
-```floe
+```tangi
 struct Config {
   baseUrl: string,
   timeout: number = 5000,
@@ -84,7 +84,7 @@ const cfg = Config { baseUrl: "https://api.com" }
 
 Include fields from other record types using `...` spread. For structural prop shapes that don't need their own nominal identity, use `type` — the spread becomes a TypeScript intersection:
 
-```floe
+```tangi
 struct BaseProps {
   className: string,
   disabled: boolean,
@@ -108,7 +108,7 @@ Use `struct ButtonProps { ... }` for a nominal identity and `ButtonProps { ... }
 
 Spreads work with generic types, `typeof`, and npm imports:
 
-```floe
+```tangi
 import { tv, VariantProps } from "tailwind-variants"
 
 const cardVariants = tv({ base: "rounded-xl", variants: { padding: { sm: "p-4" } } })
@@ -123,7 +123,7 @@ type CardProps = {
 
 Nominal enums use comma-separated variants inside braces. Positional fields use `( )`, named fields use `{ }`:
 
-```floe
+```tangi
 enum Shape { Circle(number), Rectangle { width: number, height: number }, Point, }
 
 // Inline form
@@ -144,7 +144,7 @@ Positional: single field uses `value`, multiple use `_0`, `_1`. Named fields kee
 Generic constructors infer their type arguments from payloads and annotated result
 types. Payloads sharing a type parameter must agree:
 
-```floe
+```tangi
 enum Reply<T> { Ready(T), Missing, }
 fn ready(value: string): Reply<string> { Ready(value) }
 fn missing(): Reply<string> { Missing }
@@ -157,7 +157,7 @@ payloads. A `Ready(42)` payload cannot satisfy `Reply<string>`.
 
 Single-variant wrappers that are distinct at compile time but erase to their base type at runtime:
 
-```floe
+```tangi
 enum UserId { UserId(string), }
 enum PostId { PostId(string), }
 ```
@@ -168,7 +168,7 @@ enum PostId { PostId(string), }
 
 Types where internals are hidden from other modules:
 
-```floe
+```tangi
 opaque enum Email { Email(string), }
 ```
 
@@ -178,7 +178,7 @@ Only code in the module that defines `Email` can construct or destructure it. Ot
 
 Structural function types. Use `->` between the parameter list and return type. Parameter labels are optional documentation:
 
-```floe
+```tangi
 type Handler = (req: Request) -> Promise<Response>
 type Predicate<T> = (T) -> boolean
 type Reducer<S, A> = (state: S, action: A) -> S
@@ -190,7 +190,7 @@ Labels never affect structural assignability — `(x: Int) -> Int` is interchang
 
 For npm interop and config values:
 
-```floe
+```tangi
 type HttpMethod = OneOf<"GET", "POST", "PUT", "DELETE">
 ```
 
@@ -198,7 +198,7 @@ Compiles to `type HttpMethod = "GET" | "POST" | "PUT" | "DELETE"`.
 
 Match arms use string comparisons:
 
-```floe
+```tangi
 match method {
     "GET" -> "fetching",
     "POST" -> "creating",
@@ -210,9 +210,9 @@ match method {
 Exhaustiveness is checked. Use `OneOf` rather than a bare `|` between string literals.
 
 Literal return values are checked against the declared union, including match and
-if branches. Export the aliases from Floe rather than maintaining a TypeScript copy:
+if branches. Export the aliases from Tangi rather than maintaining a TypeScript copy:
 
-```floe
+```tangi
 export type CustomerImgField = OneOf<"img_url", "background_img_url">
 export type CustomerImgFieldCamelCase = OneOf<"imgUrl", "backgroundImgUrl">
 
@@ -234,16 +234,16 @@ An unsupported literal or general string cannot satisfy a narrower union return.
 
 Combine types structurally:
 
-```floe
+```tangi
 type AdminCard = Intersect<ButtonProps, { role: "admin" }>
 type CardProps = Intersect<VariantProps<typeof variants>, { className: string }>
 ```
 
-Compiles to `A & B`. For Floe-native record composition, prefer `...Spread` in a `{ }` record body.
+Compiles to `A & B`. For Tangi-native record composition, prefer `...Spread` in a `{ }` record body.
 
 ## Type Aliases (TS utilities)
 
-```floe
+```tangi
 type DivProps = ComponentProps<"div">
 type PartialUser = Partial<User>
 type UserKeys = Pick<User, OneOf<"name", "email">>
@@ -253,7 +253,7 @@ Recognized utilities pass through unchanged: `OneOf`, `Intersect`, `Partial`, `R
 
 ## Type Expressions
 
-```floe,ignore
+```tangi,ignore
 // Named
 User
 string
@@ -283,7 +283,7 @@ Inline record types (`{ a: T }`) are allowed inside generics and value positions
 
 ## Differences from TypeScript
 
-| TypeScript | Floe equivalent |
+| TypeScript | Tangi equivalent |
 |------------|----------------|
 | `any` | `unknown` + pattern matching |
 | `T \| null`, `T \| undefined` | `T \| null`, `Option<T>` respectively; only undefined is None |

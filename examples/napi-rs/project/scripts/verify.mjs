@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, readdirSync, writeFileSync, mkdirSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-const temp = mkdtempSync(join(tmpdir(), 'floe-napi-'));
+const temp = mkdtempSync(join(tmpdir(), 'tangi-napi-'));
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, { encoding: 'utf8', ...options });
   assert.equal(result.status, 0, `${command}: ${result.stdout}\n${result.stderr}`);
@@ -12,17 +12,17 @@ function run(command, args, options = {}) {
 try {
   run('bun', ['pm', 'pack', '--destination', temp]);
   const archive = readdirSync(temp).find(name => name.endsWith('.tgz'));
-  const packed = join(temp, 'node_modules', '@floe-example', 'native');
+  const packed = join(temp, 'node_modules', '@tangi-example', 'native');
   mkdirSync(packed, { recursive: true });
   run('tar', ['xzf', join(temp, archive), '--strip-components=1', '-C', packed]);
   for (const runtime of ['node', 'bun']) run(runtime, ['scripts/probe.mjs', packed]);
-  // An external package stays out of Floe's relative JS emit graph. Exercise
+  // An external package stays out of Tangi's relative JS emit graph. Exercise
   // its public types and loader without a TS adapter or access to Rust sources.
   writeFileSync(join(temp, 'package.json'), JSON.stringify({
-    private: true, type: 'module', dependencies: { '@floe-example/native': '0.0.0' },
+    private: true, type: 'module', dependencies: { '@tangi-example/native': '0.0.0' },
   }));
-  writeFileSync(join(temp, 'consumer.fl'), `import trusted { classify, later } from "@floe-example/native"
-import trusted { tagged, settled, Reply } from "@floe-example/native/adapter"
+  writeFileSync(join(temp, 'consumer.tg'), `import trusted { classify, later } from "@tangi-example/native"
+import trusted { tagged, settled, Reply } from "@tangi-example/native/adapter"
 export fn checked(input: string): string {
     tagged(input).tag
 }
@@ -36,8 +36,8 @@ export fn deferred(input: string): Promise<string> {
     later(input)
 }
 `);
-  run('floe', ['check', 'consumer.fl'], { cwd: temp });
-  run('floe', ['build', 'consumer.fl', '--emit', 'js', '--out-dir', 'dist'], { cwd: temp });
+  run('tangi', ['check', 'consumer.tg'], { cwd: temp });
+  run('tangi', ['build', 'consumer.tg', '--emit', 'js', '--out-dir', 'dist'], { cwd: temp });
   writeFileSync(join(temp, 'check.mjs'), `import assert from 'node:assert/strict';
 import { classifyInput, deferred, checked, safe } from './dist/consumer.js';
 assert.equal(checked(''), 'failure');

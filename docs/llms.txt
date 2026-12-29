@@ -1,20 +1,22 @@
-# Floe Language — LLM Quick Reference
+# Tangi Language — LLM Quick Reference
 
-**Status: Experimental.** Floe is pre-1.0 and under active development. The language, compiler output, and public APIs can change between releases. Bugs and rough edges should be expected. Not recommended for production use.
+**Status: Experimental.** Tangi is pre-1.0 and under active development. The language, compiler output, and public APIs can change between releases. Bugs and rough edges should be expected. Not recommended for production use.
 
-Floe is a programming language that compiles to TypeScript. It targets TypeScript/React developers who want stronger guarantees. The syntax is familiar but stricter: no any, no classes, no exceptions. Nullable data uses `T | null`; only undefined denotes absence. Output is clean, readable .ts/.tsx files with zero runtime dependencies.
+Tangi is a programming language that compiles to TypeScript. It targets TypeScript/React developers who want stronger guarantees. The syntax is familiar but stricter: no any, no classes, no exceptions. Nullable data uses `T | null`; only undefined denotes absence. Output is clean, readable .ts/.tsx files with zero runtime dependencies.
 
-## Floe 0.38
+## Tangi 0.39
 
-[Agent reference](https://floe.cowgoesmoo.org/reference.md) · [Runnable comparisons](https://floe.cowgoesmoo.org/llms-full.txt)
+Source: `.tg`. Project: `tangi.jsonc`. Build output: `.tangi/`. Declarations: `.d.tg.ts`. Package export condition: `tangi`. Integrations: `@tangilang/*`. Editor: `cowgoesmoo.tangi`.
+
+[Agent reference](https://tangi.cowgoesmoo.org/reference.md) · [Runnable comparisons](https://tangi.cowgoesmoo.org/llms-full.txt)
 
 ## Public API migration checks
 
-`floe api snapshot --output public-api.json` captures TypeScript or Floe package
-exports as generated declarations. After migration, `floe api check public-api.json`
+`tangi api snapshot --output public-api.json` captures TypeScript or Tangi package
+exports as generated declarations. After migration, `tangi api check public-api.json`
 fails on removed exports, newly required inputs and incompatible returns; compatible
 additions and formatting changes pass. Diagnostics show paths and before/after types.
-Use `--package dir` or explicit `--entry .=src/index.ts --entry ./sub=src/sub.fl`.
+Use `--package dir` or explicit `--entry .=src/index.ts --entry ./sub=src/sub.tg`.
 Wildcard exports require explicit entries. Node and consumer-installed TypeScript
 are required; nothing is installed and application JavaScript is never executed.
 Checks use strict TypeScript assignability with exact optional properties; public
@@ -25,22 +27,22 @@ rejected explicitly, rather than merging baseline and candidate global types.
 Pin TypeScript and dependency versions in CI. Only snapshot writes its chosen file.
 
 Mixed-app migration benchmark: after installing checkout dependencies, run
-`FLOE=/absolute/path/to/floe bun run bench:migration`. The local script measures a strict TS
-baseline, two partial migrations and final Floe modules consumed by TS, using actual migration
+`TANGI=/absolute/path/to/tangi bun run bench:migration`. The local script measures a strict TS
+baseline, two partial migrations and final Tangi modules consumed by TS, using actual migration
 and compilation. Every stage checks declarations/API bidirectionally with strict TS and runs
 Node parity checks for payload identity, async order and rejection. JSON reports operation/total
 wall times, not speed thresholds. Named import aliases, generics and discriminated unions are
-included. No network installs; successful fixtures are removed unless `FLOE_MIGRATION_KEEP=1`.
-Failures retain their printed fixture directory. Requires Bun, Node and a compatible Floe binary.
+included. No network installs; successful fixtures are removed unless `TANGI_MIGRATION_KEEP=1`.
+Failures retain their printed fixture directory. Requires Bun, Node and a compatible Tangi binary.
 
-`floe migrate src/users.ts --dry-run` previews a conservative TypeScript AST conversion.
+`tangi migrate src/users.ts --dry-run` previews a conservative TypeScript AST conversion.
 Node.js and consumer-installed `typescript` are required; the converter is embedded in the binary.
-The candidate is checked as Floe and its declarations compared with the original in memory before
-any write. Omit `--dry-run` to create a new sibling `.fl`; originals and existing siblings are never replaced.
-While both siblings exist, use `import { lookup } from "./users.fl"` to test or build the candidate. A single JS graph cannot emit both implementations to `users.js`.
-Directories are supported: `floe migrate src --analyze` reports actual converter/check/API readiness,
+The candidate is checked as Tangi and its declarations compared with the original in memory before
+any write. Omit `--dry-run` to create a new sibling `.tg`; originals and existing siblings are never replaced.
+While both siblings exist, use `import { lookup } from "./users.tg"` to test or build the candidate. A single JS graph cannot emit both implementations to `users.js`.
+Directories are supported: `tangi migrate src --analyze` reports actual converter/check/API readiness,
 dependency-first ordering and cycles without writes; `--dry-run` previews validated candidates.
-Directory previews flag unpinned imports that earlier conversions could redirect to new `.fl` siblings.
+Directory previews flag unpinned imports that earlier conversions could redirect to new `.tg` siblings.
 Dependency discovery uses TypeScript resolution with the nearest tsconfig, including dotted module
 names, path aliases, import-equals and import-type references, restricted to discovered candidate files.
 `--interactive` requires y/yes per validated candidate (EOF denies); preview/analysis never prompt or write.
@@ -61,14 +63,14 @@ dependencies stay TypeScript until explicitly migrated. Default, namespace, side
 imports require manual review.
 Local unaliased type-only export lists are folded into exported structural declarations;
 export aliases, re-exports and runtime/mixed export lists still require manual review.
-Ambiguous imports that could select a sibling/index Floe module are rejected; use an explicit
+Ambiguous imports that could select a sibling/index Tangi module are rejected; use an explicit
 TypeScript extension. Runtime imports are compared with TypeScript emission using the nearest
 tsconfig, including verbatimModuleSyntax; changed module evaluation or value/type bindings fail closed.
 
 Migration async: `await` works in returned expressions, local constants and standalone statements
 before a final return, including `Promise<void>` functions ending in `return;`. Rejections propagate;
 nullable matches containing await remain unsupported to preserve suspension timing.
-This migration restriction is not a language restriction: Floe async functions
+This migration restriction is not a language restriction: Tangi async functions
 support `|> await` in nullable match subjects, guards and arm blocks. Only the
 selected arm runs; non-awaiting arms add no suspension. Awaited `Result` values
 can use `(operation() |> await)?` to return errors from the enclosing function.
@@ -88,7 +90,7 @@ Preview is not a consumer-test substitute: run the same consumer tests before re
 
 ## Core Syntax
 
-```floe
+```tangi
 // Named functions use fn. The : return type is optional, even on exports.
 // Closures use =>; match arms and function types use ->.
 // Module functions may call later functions. Declare values before use.
@@ -107,7 +109,7 @@ export fn greet(name: string): string {
     `Hello, ${name}!`
 }
 
-// Each ${...} takes exactly one Floe expression. Use \${name} for literal ${name}.
+// Each ${...} takes exactly one Tangi expression. Use \${name} for literal ${name}.
 // Tagged template literals — pass through to TS unchanged so npm libraries
 // like Drizzle, styled-components, and graphql-tag work out of the box
 const query = sql`select * from users where id = ${id}`
@@ -135,7 +137,7 @@ const y = x + 1
 
 ## Variables
 
-```floe
+```tangi
 // const is immutable; let is reserved for mutable locals inside function bodies
 const name = "Ryan"
 const count = 42
@@ -153,7 +155,7 @@ Mutable bindings are function-local only; assignment is a statement, not an expr
 Parameters, `const` bindings, fields and array elements cannot be reassigned.
 Functions remain ordinary first-class values:
 
-```floe
+```tangi
 type Transform = (number) -> number
 fn increment(value: number): number { value + 1 }
 fn selectedResult(): number {
@@ -165,18 +167,18 @@ fn selectedResult(): number {
 }
 ```
 
-Older Floe migration: `let f(x: T) -> U = { ... }` becomes
+Older Tangi migration: `let f(x: T) -> U = { ... }` becomes
 `fn f(x: T): U { ... }`; immutable value bindings become `const`; closures change
 from `(x) -> expr` to `(x) => expr`. Apply this to async/exported/generic functions
 and trait and impl methods. Result annotations remain optional. Match-arm and
 function-type `->` arrows stay unchanged. See the migration guide:
-`docs/site/src/content/docs/docs/guide/from-typescript.md#migrating-older-floe-syntax`.
+`docs/site/src/content/docs/docs/guide/from-typescript.md#migrating-older-tangi-syntax`.
 
 ## Inherent methods: dot and pipe
 
 Group methods with `impl`, including generic and primitive receivers. `self` is explicit and first; its type comes from the receiver:
 
-```floe
+```tangi
 struct User { name: string }
 impl User {
     fn display(self): string { self.name }
@@ -199,7 +201,7 @@ On a struct, `user.display()`, `User.display(user)` and `user |> display` select
 
 An `impl` repeats the struct's type parameters. A method can add its own, like `U` below. Without `self`, a function belongs to the type: call `Box.new(21)`, not `box.new(21)`.
 
-```floe
+```tangi
 export struct Box<T> { value: T }
 export impl Box<T> {
     fn new(value: T): Box<T> { Box { value } }
@@ -212,13 +214,13 @@ const doubled = box.map((n) => n * 2)
 const answer = doubled.get()
 ```
 
-Floe calls standalone functions; instances are plain objects with no prototype changes. Export the struct and its methods to give TypeScript callers a value like `Box.get(box)` alongside the `Box<T>` type. Use `export fn` for individual methods or `export impl` for the whole block. Import the struct to use its exported methods; `import { for User }` imports extensions separately.
+Tangi calls standalone functions; instances are plain objects with no prototype changes. Export the struct and its methods to give TypeScript callers a value like `Box.get(box)` alongside the `Box<T>` type. Use `export fn` for individual methods or `export impl` for the whole block. Import the struct to use its exported methods; `import { for User }` imports extensions separately.
 
 Enums also accept inherent methods. Use `Status.Failed(reason)` in construction and patterns to distinguish owners that share a variant name. Pass `Box.get` as an unbound function that takes the receiver first, not `box.get`. A chained generic method specializes against each intermediate receiver. Async methods return promises, just like async functions. In TypeScript, explicit method type arguments precede owner parameters: `Box.map<number, string>(textBox, text => text.length)`.
 
 ## Types
 
-Floe separates structural aliases from nominal data:
+Tangi separates structural aliases from nominal data:
 
 - `type Name = RHS` names an existing **structural** type: record shapes, function types, generic applications, intersections, `typeof`, nullable types and `OneOf<"a", "b">` string unions.
 - `struct Name<T> { field: T }` declares a **nominal record**, constructed with `Name { field: value }`. There is no `=`.
@@ -227,15 +229,15 @@ Floe separates structural aliases from nominal data:
 
 **Upgrading from 0.35:** old `type` records and tagged sums must become `struct` and `enum`, not structural aliases. Rename old `typealias` to `type`, and inherent `for Foo` blocks to `impl Foo`. Keep `impl Trait for Foo` and extension imports (`import { for Foo }`). Remove per-method `export` in trait implementations: visibility comes from the trait. The migrator handles redundant modifiers and unambiguous calls to local nominal methods; review imported calls separately. There are no legacy syntax aliases.
 
-Preview the explicit one-time source migration with `floe migrate --from-035 --dry-run <path>`, then run `floe migrate --from-035 <path>`. Review the changes before formatting. Run this once, only on original 0.35 `.fl` files: `type A = { ... }` is valid in both versions and the migration treats it as an old nominal record.
+Preview the explicit one-time source migration with `tangi migrate --from-035 --dry-run <path>`, then run `tangi migrate --from-035 <path>`. Review the changes before formatting. Run this once, only on original 0.35 `.tg` files: `type A = { ... }` is valid in both versions and the migration treats it as an old nominal record.
 
-After migration, run `floe check`. The syntax migration does not guess which struct owns a bare call. Rewrite `display(user)` as `user.display()` or `User.display(user)` if it was a struct method. If an ordinary function shares the name, `user |> display` uses that function; qualify the method to disambiguate.
+After migration, run `tangi check`. The syntax migration does not guess which struct owns a bare call. Rewrite `display(user)` as `user.display()` or `User.display(user)` if it was a struct method. If an ordinary function shares the name, `user |> display` uses that function; qualify the method to disambiguate.
 
 Aliases must expand to a finite type. For recursive records, use a nominal definition such as `struct Tree { children: Array<Tree> }`.
 
 An inline record in a function signature (e.g. `fn f(x: { a: T })`) is **E202** — name the type.
 
-```floe
+```tangi
 // Record type
 struct User {
     id: string,
@@ -272,7 +274,7 @@ struct UpdateUser {
 // `{ name: Type, ... }` is named-only. Mixing the two forms is a parse error.
 // Variants are enclosed in braces and separated by commas.
 //
-// `floe fmt` keeps the declaration on one line when the whole `type Foo = ...`
+// `tangi fmt` keeps the declaration on one line when the whole `type Foo = ...`
 // fits in 100 columns; otherwise it splits every variant onto its own `|` line.
 enum Route { Home, Profile(string), Settings { tab: string }, NotFound, }
 
@@ -363,7 +365,7 @@ const (x, y) = point
 
 ## Type Constructors and Record Spread
 
-```floe
+```tangi
 // Records are constructed with brace form `Type { ... }`.
 // Paren form is reserved for the value namespace (functions, variant
 // constructors, opaque-module helpers) so a TS-imported `function User`
@@ -400,7 +402,7 @@ result |> Result.mapErr(Validation)  // instead of Result.mapErr((e) => Validati
 
 `xs |> Array.reduce((acc, x) => (acc[0] + x, acc[1] + 1), (0, 0))` infers the tuple accumulator from the initial value and `x` from `xs: Array<number>`. Return the same accumulator type on every branch.
 
-```floe
+```tangi
 // Default: piped value becomes first argument (shorthand)
 users |> filter(.active) |> map(.name) |> sortWith(compareName)
 // filter(users, .active) -> map(result, .name) -> sortWith(result, compareName)
@@ -457,7 +459,7 @@ const data = input |>? JSON.parse                // pipe parse, unwrap Result
 
 ## If / Else Expressions
 
-```floe
+```tangi
 const label = if age < 13 {
     "child"
 } else if age < 18 {
@@ -482,7 +484,7 @@ an unrelated constructor valid. Match records by fields and scalar values by
 literals or ranges. Arms run in order; a failing guard continues the search.
 Exhaustiveness does not imply a warning for every shadowed arm.
 
-```floe
+```tangi
 // Variant pattern shape must match declaration:
 //   `Variant(...)` variants → `Variant(pat, ...)` patterns
 //   `Variant { ... }` variants → `Variant { field, ... }` or `{ field: pat }` patterns
@@ -564,7 +566,7 @@ match items {
 
 ## Result and Option
 
-```floe
+```tangi
 // Result<T, E> replaces exceptions
 fn divide(a: number, b: number): Result<number, string> {
     match b {
@@ -728,10 +730,10 @@ const results = Promise.allSettled([fetchA(), fetchB()]) |> await  // Array<Resu
 Promise.delay(1000) |> await   // wait 1 second
 
 // ── Globals (browser/runtime) ──
-// With a Floe config, globals come only from the runtime profile plus explicitly
+// With a Tangi config, globals come only from the runtime profile plus explicitly
 // listed types packages or local .d.ts files. Imports do not add ambient globals.
 // tsconfig lib/types and unlisted installed declarations do not expand the allowlist.
-// Without a Floe config, existing tsconfig lib/types behavior is unchanged.
+// Without a Tangi config, existing tsconfig lib/types behavior is unchanged.
 // See the runtime configuration reference below.
 
 // npm imports are untrusted by default: wrapped in try/catch, return Result<T, Error>
@@ -770,7 +772,7 @@ const merged = Map.merge(defaults, config)
 
 // Standard TS Map exports retain K/V for Map.* (inferred, annotated or aliased).
 // states.ts: export const states: Map<string, string> = new Map([["ready", "yes"]]);
-// Floe: import { states } from "./states"
+// Tangi: import { states } from "./states"
 // Map.get(states, key) -> Option<string>; Map.has(states, key) -> boolean.
 // Direct TS methods states.get(key)/states.has(key) remain available.
 // Wrong keys/values are rejected; ReadonlyMap and structural fakes are not Map.
@@ -799,7 +801,7 @@ const body = Http.get(url) |> Promise.await? |> Http.text |> Promise.await?
 // A received 404/503 is Ok(Response): inspect response.ok/status yourself.
 // Http.json parses JSON into unknown; use an existing schema library or parse<T>
 // separately. Invalid JSON is Err; valid but incomplete objects still parse.
-// fetch, Response, URL and URLSearchParams belong to the host, not a Floe runtime.
+// fetch, Response, URL and URLSearchParams belong to the host, not a Tangi runtime.
 // For hosts without them, install a host adapter before calling these operations,
 // or import your application's typed transport adapter; no polyfill is bundled.
 // Missing fetch is caught as Err(Error); missing URL is a URL.parse Err(ParseError).
@@ -820,7 +822,7 @@ const teamAll = Set.union(teamA, teamB)
 const overlap = Set.intersect(teamA, teamB)
 const diff = Set.diff(teamA, teamB)
 
-// Date — construction and accessors (no `new` keyword in Floe)
+// Date — construction and accessors (no `new` keyword in Tangi)
 const now = Date.now()                        // new Date()
 const d = Date.from("2024-01-15")             // new Date("2024-01-15")
 const d2 = Date.fromMillis(1705276800000)     // new Date(1705276800000)
@@ -851,7 +853,7 @@ match URL.parse("https://example.com/p?q=1") {
 // URLSearchParams — read-only query string access
 const p = URLSearchParams.parse("a=1&b=2")
 const a = p |> URLSearchParams.get("a")           // Some("1")
-const pairs = URLSearchParams.fromArray([("q", "floe")])
+const pairs = URLSearchParams.fromArray([("q", "tangi")])
 
 // RegExp — compile + match (compile is `Result` so bad patterns are `Err`)
 match RegExp.compile("^[a-z]+", "i") {
@@ -868,8 +870,8 @@ match RegExp.compile("^[a-z]+", "i") {
 
 ## Imports
 
-```floe
-// Standard import (Floe files)
+```tangi
+// Standard import (Tangi files)
 import { Todo, Filter } from "./types"
 
 // Relative TypeScript imports are also trusted by default: direct values, no catch.
@@ -890,7 +892,7 @@ import trusted { useState, useEffect } from "react"
 import { clsx } from "clsx"      // untrusted by default
 const (count, setCount) = useState(0)  // useState returns a tuple — use `()` not `[]`
 
-// Export names may be reserved words; aliases must be legal Floe bindings.
+// Export names may be reserved words; aliases must be legal Tangi bindings.
 import trusted { type } from "arktype"
 const User = type({ name: "string" })
 import trusted { type as arkType } from "arktype"
@@ -907,7 +909,7 @@ const data = fetchData()         // Result<T, Error> — auto-wrapped (untrusted
 const parsed = fetchData()?      // unwraps or returns Err early
 
 // Importing types + their impl-blocks
-import { User } from "./types"                  // User + any impl User { ... } in types.fl
+import { User } from "./types"                  // User + any impl User { ... } in types.tg
 import { Todo, Filter } from "./todo"           // named imports
 
 // Importing a trait activates every `impl Trait for T { ... }` in the
@@ -919,7 +921,7 @@ import { Display, Eq } from "./std"
 // or when a type defined elsewhere has extra extensions in THIS module.
 import { for Array, for string } from "./todo"
 import { Product } from "./types"
-import { for Product } from "./product"         // product.fl adds more methods
+import { for Product } from "./product"         // product.tg adds more methods
 ```
 
 Rule of thumb:
@@ -932,7 +934,7 @@ TS imports: omit optional trailing arguments or pass `Some(value)` for an `Optio
 
 ## Exports
 
-```floe
+```tangi
 // Named exports — prefix any top-level declaration with `export`.
 export fn greet(name: string): string { "hi ${name}" }
 export struct User { id: string, name: string }
@@ -966,7 +968,7 @@ Rules:
 
 ## Callback Flattening (use)
 
-```floe
+```tangi
 // Flattens nested callbacks — rest of block becomes the callback body
 use file <- File.open(path)
 use contents <- File.readAll(file)
@@ -992,7 +994,7 @@ Console.log("done")
 
 ### Guard Pattern (Early Return via `use`)
 
-```floe
+```tangi
 // Bool.guard — bail if condition is false, continue if true
 use <- Bool.guard(isAdmin, <Forbidden />)
 use <- Bool.guard(isVerified, <VerifyPrompt />)
@@ -1011,7 +1013,7 @@ use data <- Result.guard(fetchResult, (e) => <ErrorPage error={e} />)
 
 ## Impl Blocks (Extension Methods)
 
-```floe
+```tangi
 // Block form — group multiple functions under a type
 impl Array<Todo> {
     export fn filterBy(self, f: Filter): Array<Todo> {
@@ -1054,9 +1056,9 @@ export impl User {
 
 ## Package visibility
 
-An unmarked declaration stays in its file. Use `internal` for another file in the same package and `export` for public API. The nearest package.json owns the file. Without one, use the Floe project root. Import internal bindings normally. A public signature or re-export cannot expose an internal declaration.
+An unmarked declaration stays in its file. Use `internal` for another file in the same package and `export` for public API. The nearest package.json owns the file. Without one, use the Tangi project root. Import internal bindings normally. A public signature or re-export cannot expose an internal declaration.
 
-```floe
+```tangi
 export struct Account { name: string }
 internal struct AccountRow { fullName: string }
 
@@ -1074,7 +1076,7 @@ Publish a public entry module such as `export { Account } from "./account"` and 
 
 ## Traits
 
-```floe
+```tangi
 // Define a trait
 trait Display {
     fn display(self): string
@@ -1114,7 +1116,7 @@ impl Eq for User
 
 ## JSX / React Components
 
-```floe
+```tangi
 import { useState } from "react"
 
 struct Todo {
@@ -1188,7 +1190,7 @@ You write `JSX.Element`. React 19 declares no global `JSX` namespace, so the
 compiler puts `import type { JSX } from "react";` at the top of every emitted
 file that names the type. The import is type-only and erases at build time.
 
-```floe
+```tangi
 export fn Badge(): JSX.Element { <span>New</span> }
 ```
 
@@ -1202,7 +1204,7 @@ export function Badge(): JSX.Element {
 
 ## Tests
 
-```floe
+```tangi
 fn add(a: number, b: number): number { a + b }
 
 test "addition" {
@@ -1213,7 +1215,7 @@ test "addition" {
 
 ## Special Expressions
 
-```floe
+```tangi
 // todo — placeholder, type never, warns at compile time
 fn processPayment(order: Order): Result<Receipt, Error> {
     todo    // panics with "not implemented" at runtime
@@ -1230,7 +1232,7 @@ match key {
 ## Contextual keywords
 
 **Every word may name a property.** JavaScript accepts any word as a property
-name and so does Floe, so a record field, a member, a named argument and a JSX
+name and so does Tangi, so a record field, a member, a named argument and a JSX
 attribute take any word. The three roles differ in one thing only: whether the
 word may also name a **value**.
 
@@ -1238,10 +1240,10 @@ word may also name a **value**.
 |---|---|---|
 | Binding | `type`, `opaque`, `trusted`, `collect`, `parse`, `mock`, `todo`, `unreachable`, `clear`, `unchanged` | Yes |
 | Property only | `for`, `enum`, `class`, `throw`, `null`, `undefined`, `any`, `as`, `void`, `function`, `return` | No binding: null is a literal |
-| Keyword | `const`, `let`, `fn`, `if`, `else`, `match`, `struct`, `impl`, `when`, `self`, `import`, `export`, `trait`, and the rest | No: Floe reserves it |
+| Keyword | `const`, `let`, `fn`, `if`, `else`, `match`, `struct`, `impl`, `when`, `self`, `import`, `export`, `trait`, and the rest | No: Tangi reserves it |
 
 One exception to "any word": `true` and `false` are literals, not words, so
-`{ true: 1 }` is legal JavaScript and is not legal Floe.
+`{ true: 1 }` is legal JavaScript and is not legal Tangi.
 
 ### Binding: keyword only in its own position, identifier everywhere else
 
@@ -1267,7 +1269,7 @@ out of scope.
 
 ### Any word names a property
 
-```floe
+```tangi
 struct Payload { for: string, class: string, function: string, if: string }
 
 fn target(p: Payload): string { p.for }
@@ -1277,11 +1279,11 @@ fn names(rows: Array<Payload>): Array<string> { rows |> map(.for) }
 ```
 
 A word JavaScript reserves cannot name a value, because the emitted
-TypeScript would not compile. A word Floe reserves cannot either, because
-Floe needs it in its own position. Both report one error that names the word:
+TypeScript would not compile. A word Tangi reserves cannot either, because
+Tangi needs it in its own position. Both report one error that names the word:
 
 - `const for = 1` and `fn f(for: string) { ... }` say JavaScript reserves `for`.
-- `const match = 1` says `match` is a keyword in Floe.
+- `const match = 1` says `match` is a keyword in Tangi.
 
 A shorthand is the one property position that also reads a value, so it is
 narrower. `{ for }` and `Form { for }` both read back as `for: for`, and the
@@ -1293,7 +1295,7 @@ blocks, not object literals.
 
 ## Differences from TypeScript
 
-| TypeScript | Floe equivalent |
+| TypeScript | Tangi equivalent |
 |------------|----------------|
 | `any` | `unknown` + narrowing |
 | `undefined` | `None`; nullable data uses `T | null`, not Option |
@@ -1314,7 +1316,7 @@ blocks, not object literals.
 
 ## Compilation Examples
 
-| Floe | TypeScript Output |
+| Tangi | TypeScript Output |
 |------|-------------------|
 | `fn f(x: number): number { x }` | `function f(x: number): number { return x; }` |
 | `fn f<T>(x: T): T { x }` | `function f<T>(x: T): T { return x; }` |
@@ -1340,22 +1342,22 @@ blocks, not object literals.
 
 ## Runtime Configuration
 
-Use `floe.config.fl` or `floe.jsonc` (comments and trailing commas).
-In the same directory, `floe.config.fl` wins with a warning. Invalid native
-config does not fall back to JSONC. `floe.config.ts` is not loaded.
-`floe config init [--runtime es|browser|node|bun|worker] [--jsonc]` creates a
+Use `tangi.config.tg` or `tangi.jsonc` (comments and trailing commas).
+In the same directory, `tangi.config.tg` wins with a warning. Invalid native
+config does not fall back to JSONC. `tangi.config.ts` is not loaded.
+`tangi config init [--runtime es|browser|node|bun|worker] [--jsonc]` creates a
 config in the current directory (default: native `es`). Neither format overwrites existing configuration.
-`floe config validate` checks the active config and inheritance.
-`floe config show` prints all resolved environments; `floe env <file>` explains selection.
+`tangi config validate` checks the active config and inheritance.
+`tangi config show` prints all resolved environments; `tangi env <file>` explains selection.
 
-```floe
-import { defineConfig } from "floe/config"
+```tangi
+import { defineConfig } from "tangi/config"
 const target = "browser"
 const config = defineConfig({ runtime: target })
 export default config
 ```
 
-Only in `floe.config.fl`: built-in `floe/config`, static strings, arrays,
+Only in `tangi.config.tg`: built-in `tangi/config`, static strings, arrays,
 records and earlier `const` bindings. No execution or application output.
 `extends` still refers to a relative JSONC file.
 
@@ -1397,7 +1399,7 @@ Direct imports/re-exports of `node:*` and bare Node builtins require node or bun
 Unavailable APIs report E_RUNTIME, distinct from missing dependencies.
 Effective conditions apply to declarations and linked sources; matching conditional
 exports follow package manifest order. Consumer-facing ESM specifiers are preserved.
-Use `floe env [path]` to inspect active targets and the winning rule. Shared files
+Use `tangi env [path]` to inspect active targets and the winning rule. Shared files
 must check under every target with compatible exports. Runtime edges include
 side effects, re-exports and literal dynamic imports, not erased type imports.
 Opaque packages and computed imports warn (`W_RUNTIME`); missing dependencies and known violations fail.
@@ -1409,8 +1411,8 @@ tsconfig settings, unlisted installed types nor import augmentations grant globa
 Ordinary module exports remain importable.
 A single ES profile is portable across bundler hosts; it still checks with ES globals.
 
-`.server.fl`/`.client.fl` suffixes select named targets. Include globs are package-relative
-(for example `src/client/**/*.fl`); absolute paths, `..` segments and backslashes are rejected.
+`.server.tg`/`.client.tg` suffixes select named targets. Include globs are package-relative
+(for example `src/client/**/*.tg`); absolute paths, `..` segments and backslashes are rejected.
 Multiple include matches or conflicting suffix/include selections are errors.
 Unmatched files are shared across targets, **not** a union of their globals.
 
@@ -1422,30 +1424,30 @@ This is not a guarantee of transitive import-chain or bundle safety.
 
 ## Generated TypeScript interop helpers
 
-Opt in with package.json `"floe":{"emit":"js","outDir":"dist","emitHelpers":true}`.
-Build/watch emit tree-shakeable ESM `dist/floe-helpers.js` and matching `.d.ts`;
+Opt in with package.json `"tangi":{"emit":"js","outDir":"dist","emitHelpers":true}`.
+Build/watch emit tree-shakeable ESM `dist/tangi-helpers.js` and matching `.d.ts`;
 default false, TS-only and no-write modes unchanged. No installed helper package,
 implicit app imports or main-entry helper exports. Ownership/cache protect collisions,
 preserve previous output on failure and remove only owned helpers after opt-out.
-`floe config helpers --dry-run` previews; `floe config helpers` enables JS helpers
-and adds `exports["./helpers"]={"types":"./dist/floe-helpers.d.ts","import":"./dist/floe-helpers.js"}`
+`tangi config helpers --dry-run` previews; `tangi config helpers` enables JS helpers
+and adds `exports["./helpers"]={"types":"./dist/tangi-helpers.d.ts","import":"./dist/tangi-helpers.js"}`
 using configured outDir. Existing root/condition order/subpaths/files stay intact.
 Legacy exports, occupied paths and uncertain files rules require a manual edit.
 Build/watch never edit package.json. Include output in files; pack both artifacts.
 Doctor warns about missing/stale mappings after opt-out or outDir changes.
 
-Replace one TS function with Floe, then keep the existing strict TS callers:
+Replace one TS function with Tangi, then keep the existing strict TS callers:
 `import { loadUser } from "@acme/users";`
 `import { matchResult, unwrapOr } from "@acme/users/helpers";`
 `const name = matchResult(await loadUser(id), {Ok: u => unwrapOr(u.nickname, u.name), Err: e => describeError(e)});`
-Apps can import `./dist/floe-helpers.js` directly without package exports/setup.
+Apps can import `./dist/tangi-helpers.js` directly without package exports/setup.
 Result: isOk/isErr narrow; matchResult infers value/error handlers using ok.
 For strict TypeScript `T | null` consumers, import `toNullable` from the helpers
 subpath: `const city: string | null = toNullable(lookup(code));`. It maps
 undefined to null and preserves present values. Don't normalize Settable.
 
 Option: isSome/isNone/matchOption(value,{Some,None})/unwrapOr treat only undefined
-as absent; null, false, 0, NaN and "" stay present. Use `value ?? undefined` in TypeScript or `Option.fromNullable` in Floe to collapse
+as absent; null, false, 0, NaN and "" stay present. Use `value ?? undefined` in TypeScript or `Option.fromNullable` in Tangi to collapse
 null deliberately. Settable stays distinct: check null and undefined explicitly.
 Tagged unions: isTag(value,tag); exhaustive matchTag(value,{Variant: v => ...})
 passes the narrowed variant itself, supporting named/positional/empty layouts.
@@ -1457,11 +1459,11 @@ excluding variants from the false branch.
 
 ## CLI Commands
 
-`floe serve` prints a private `FLOE_SERVICE` assignment. Export it only in trusted clients in the same working directory to reuse compiler state for file-based check/build. Stop with Ctrl-C; disconnected clients compile locally. Never commit the token.
+`tangi serve` prints a private `TANGI_SERVICE` assignment. Export it only in trusted clients in the same working directory to reuse compiler state for file-based check/build. Stop with Ctrl-C; disconnected clients compile locally. Never commit the token.
 
-`floe build`, `check` and `test` accept `--timings` or `--timings=json` for one run. Read the JSON line from stderr (`command`, `success`, `total_ms`, `phases_ms`); inclusive phase times can overlap.
+`tangi build`, `check` and `test` accept `--timings` or `--timings=json` for one run. Read the JSON line from stderr (`command`, `success`, `total_ms`, `phases_ms`); inclusive phase times can overlap.
 
-Pin the fork CLI with `mise use github:cowgoesmeow/floe-releases@0.8.0-privfloe.1` (published example). Verify with `mise exec -- floe --version`. Use Linux x64/ARM64 glibc or Windows x64.
+Build from source with `cargo install --locked --path crates/tangi-cli`. Once published, pin `mise use github:cowgoesmeow/tangi-releases@0.39.0` and verify `mise exec -- tangi --version`. Targets: Linux x64/ARM64 glibc and Windows x64.
 
 Upgrade bundler plugins and CLI together. Plugins reuse short-lived compiler processes. Restart the dev server and LSP after upgrading. If editor file watching is unavailable, edit the importer to refresh changed declarations or project inputs.
 
@@ -1470,129 +1472,129 @@ Editor quick fixes can import indexed names, remove unused imports, correct prim
 
 ### Editor refactoring
 
-Rename resolves Floe bindings across open and closed project files, preserves explicit aliases and rejects capture conservatively when the destination name occurs in an affected file. Foreign exports are not renameable.
+Rename resolves Tangi bindings across open and closed project files, preserves explicit aliases and rejects capture conservatively when the destination name occurs in an affected file. Foreign exports are not renameable.
 Unaliased re-export chains propagate renames through barrels. Explicit re-export aliases retain their public spelling; rename the original declaration, not the alias at a downstream import. Ambiguous or cyclic export bindings are refused.
 `source.organizeImports` sorts adjacent bound imports by module path without removing imports or specifiers; intervening comments and bare side-effect imports are order barriers.
 `workspace/willRenameFiles` updates relative imports into and inside moved files/directories. The editor applies returned edits and performs the move; the server does not write files. Search scope is workspace folders plus projects containing open buffers, excluding dependency/build/version-control directories. Syntax errors block workspace refactoring. Version-aware clients receive guarded buffer edits; retry if inputs change during a request.
-Moves that cannot preserve deployment runtime module identity are rejected, including new Floe modules shadowing existing JavaScript imports.
+Moves that cannot preserve deployment runtime module identity are rejected, including new Tangi modules shadowing existing JavaScript imports.
 File moves also rewrite relative re-exports and configured foreign relative imports. Extensions remain explicit when elision would select a different module.
 Runtime `.js` import spelling is preserved when it resolves to TypeScript source, including alongside stale JavaScript. Moves also protect stationary imports from newly shadowing modules.
 
 
 ```bash
-floe doctor                  # read-only roots, workspace membership, integration hints and import checks
-floe doctor --package        # after JS build: pack without hooks, verify ESM exports and strict TS declarations in isolation (Bun, tar, Node 22+, local TypeScript)
-floe install-neovim          # offline plugin + native parser for Neovim 0.11+
-floe install-neovim --check  # read-only inventory check
-floe uninstall-neovim        # refuses modified or unmanaged files
-floe test src/cart.fl --filter checkout --exact  # whole test name
-floe doctor --editors        # clean Neovim compatibility probe
+tangi doctor                  # read-only roots, workspace membership, integration hints and import checks
+tangi doctor --package        # after JS build: pack without hooks, verify ESM exports and strict TS declarations in isolation (Bun, tar, Node 22+, local TypeScript)
+tangi install-neovim          # offline plugin + native parser for Neovim 0.11+
+tangi install-neovim --check  # read-only inventory check
+tangi uninstall-neovim        # refuses modified or unmanaged files
+tangi test src/cart.tg --filter checkout --exact  # whole test name
+tangi doctor --editors        # clean Neovim compatibility probe
 # Omit the path for build/check/watch/check --watch/test: nearest package.json > tsconfig directory > cwd.
-# package.json: "floe": {"source":"lib","outDir":"generated","emit":"js"}; all optional.
-# Source: explicit path > floe.source > local tsconfig rootDir > src > package root. Skip nested packages by default.
-# --out-dir / --emit override package settings, then .floe / ts. tsc outDir is independent.
-# Mixed TS package: "floe":{"source":"src/floe","rootDir":"src/floe","outDir":"src/generated"}.
-# Build/watch strip --root-dir > floe.rootDir from output paths; source selection is independent.
+# package.json: "tangi": {"source":"lib","outDir":"generated","emit":"js"}; all optional.
+# Source: explicit path > tangi.source > local tsconfig rootDir > src > package root. Skip nested packages by default.
+# --out-dir / --emit override package settings, then .tangi / ts. tsc outDir is independent.
+# Mixed TS package: "tangi":{"source":"src/tangi","rootDir":"src/tangi","outDir":"src/generated"}.
+# Build/watch strip --root-dir > tangi.rootDir from output paths; source selection is independent.
 # Explicit paths use cwd; implicit inputs mirror paths from package root. Restart watch to change scope.
-floe build src/              # compilation errors exit nonzero without replacing previous output
-# Repeated builds recheck sources but can reuse verified output for self-contained Floe modules.
-# .floe/cache is disposable. Keep .floe-manifest.json in the output directory to preserve ownership.
-# Repeated builds recheck Floe and resolve dependencies; closed local JS graphs also reuse unchanged TS-peer declarations/maps.
+tangi build src/              # compilation errors exit nonzero without replacing previous output
+# Repeated builds recheck sources but can reuse verified output for self-contained Tangi modules.
+# .tangi/cache is disposable. Keep .tangi-manifest.json in the output directory to preserve ownership.
+# Repeated builds recheck Tangi and resolve dependencies; closed local JS graphs also reuse unchanged TS-peer declarations/maps.
 # Installed TypeScript standard libraries, ambient types, tsconfig.json or configured environments require fresh emission.
-floe build src/ --out-dir dist/  # specify output directory
-floe build src/ --emit js --out-dir dist/  # ESM .js, .js.map, .d.ts under dist/; include reachable local TS
+tangi build src/ --out-dir dist/  # specify output directory
+tangi build src/ --emit js --out-dir dist/  # ESM .js, .js.map, .d.ts under dist/; include reachable local TS
 # build/watch --root-dir overrides the stripped directory (JS: input directory or file parent; TS: project root). Use --root-dir . for the old JS layout or sibling imports.
 # Relative .cjs imports preserve runtime paths; build/watch copy reachable loaders/paired .d.cts types. Static require/module.require requests accept quoted strings and substitution-free template literals.
 # .d.cts imports of ./options.cjs prefer options.d.cts and recursively copy declarations without requiring a runtime options.cjs.
 # Preserved relative module requests may not escape --root-dir even if they re-enter it; use root-contained paths or widen --root-dir.
-# For sibling src/ and native/ directories use: floe build src/ --root-dir . --emit js --out-dir dist (outputs dist/src/ and dist/native/).
+# For sibling src/ and native/ directories use: tangi build src/ --root-dir . --emit js --out-dir dist (outputs dist/src/ and dist/native/).
 # Missing .cjs require fallbacks executed inside caught try blocks are optional; deferred functions/default parameters/instance field and accessor initializers need their own catch. Static class initializers and computed keys keep the enclosing catch. Watch tracks optional files appearing/disappearing.
 # Symlinked .cjs/.d.cts module aliases are unsupported; import actual module paths.
 # Loaders are not executed. Dynamic require and native .node assets are not discovered: package runtime assets yourself. Bare imports stay external.
-floe build src/ --backend oxc  # explicit spelling of the sole default TS/TSX target
-floe build --module-json src/main.fl  # checked TS/TSX + inline map and dependency paths, no writes
-floe build --module-json --platform ssr --environment server src/main.fl
-floe check src/              # no output files; warnings go to stderr, only errors fail
-floe check src/ --diagnostics-json  # source diagnostics on stderr: 1-based line and UTF-8 byte column
-floe check src/ --watch      # recheck edited modules and importers; no artifacts or disk cache
-floe check src/ --fix --dry-run  # preview unique spelling/import/redundant-? edits; no writes or cache
-floe check src/ --fix        # recheck files and combined overlay before any writes; unresolved errors fail
+tangi build src/ --backend oxc  # explicit spelling of the sole default TS/TSX target
+tangi build --module-json src/main.tg  # checked TS/TSX + inline map and dependency paths, no writes
+tangi build --module-json --platform ssr --environment server src/main.tg
+tangi check src/              # no output files; warnings go to stderr, only errors fail
+tangi check src/ --diagnostics-json  # source diagnostics on stderr: 1-based line and UTF-8 byte column
+tangi check src/ --watch      # recheck edited modules and importers; no artifacts or disk cache
+tangi check src/ --fix --dry-run  # preview unique spelling/import/redundant-? edits; no writes or cache
+tangi check src/ --fix        # recheck files and combined overlay before any writes; unresolved errors fail
 # Fix never guesses branch results, return annotations, or Option/Result error handling.
-# Imports include callable re-exports in selected Floe files; tied spellings/imports stay manual.
+# Imports include callable re-exports in selected Tangi files; tied spellings/imports stay manual.
 # Editor actions remove the target without new errors, even alongside unrelated errors.
 # Clients negotiate versioned versus legacy edits and disabled-action guidance.
-floe fmt                     # same package boundaries as pathless check
-floe fmt src/                # preserves comments; editor formatting requires stable, token-preserving output
-floe fmt --check src/        # no writes; fails on unformatted or skipped files
-floe test                    # inline/private and .test.fl suites in sources + tests/, package-scoped
-floe test src/ --filter checkout --watch  # case-sensitive name substring; rerun affected suites
-floe test --list --reporter json  # discovery only, no hosts; filter by environment/name
-floe test --failed                # rerun recorded failures by file/environment/name/occurrence
-floe test --coverage --reporter json # calls to named top-level Floe functions in loaded modules
-floe test src/ --jobs 1      # serialize suites that share resources; default up to 8, range 1..64
-floe test --environment server  # configured name; same eligibility/API checks as floe env
-floe test --host node        # portable ES only; default ES host Bun; no extra Node APIs
-floe test --environment client --emit-only  # .floe/tests/client/manifest.json + isolated ESM entries; NOT executed
+tangi fmt                     # same package boundaries as pathless check
+tangi fmt src/                # preserves comments; editor formatting requires stable, token-preserving output
+tangi fmt --check src/        # no writes; fails on unformatted or skipped files
+tangi test                    # inline/private and .test.tg suites in sources + tests/, package-scoped
+tangi test src/ --filter checkout --watch  # case-sensitive name substring; rerun affected suites
+tangi test --list --reporter json  # discovery only, no hosts; filter by environment/name
+tangi test --failed                # rerun recorded failures by file/environment/name/occurrence
+tangi test --coverage --reporter json # calls to named top-level Tangi functions in loaded modules
+tangi test src/ --jobs 1      # serialize suites that share resources; default up to 8, range 1..64
+tangi test --environment server  # configured name; same eligibility/API checks as tangi env
+tangi test --host node        # portable ES only; default ES host Bun; no extra Node APIs
+tangi test --environment client --emit-only  # .tangi/tests/client/manifest.json + isolated ESM entries; NOT executed
 # node -> node --test; bun -> bun test; browser -> real page; worker -> dedicated worker.
 # Shared suites run once per matching environment. Missing hosts/cases/results fail; no silent Bun fallback.
 # Normal runs use temporary graphs; emit-only replaces owned output only after successful compilation.
-# External src/math.test.fl and tests/math.test.fl use normal imports; inline tests retain private visibility.
+# External src/math.test.tg and tests/math.test.tg use normal imports; inline tests retain private visibility.
 # check/editor include test files; production JS/declarations/maps exclude test files/blocks; production imports of test-only modules fail.
 # --watch reruns dependency users; --jobs bounds isolated processes (1..64); --emit-only and --watch conflict.
 # Suite hosts start while later graphs compile; reporting stays in discovery order and each graph keeps a separate process.
 # Native hosts finalize all results together at suite teardown. An early process exit fails the suite, even with exit code zero.
-# Linux reuses unchanged closed portable Bun artifacts in a private OS cache, never project-generated code. Source, selection, compiler and project changes invalidate reuse; imports, re-exports, ambient packages, configured environments and coverage runs compile fresh. Delete /tmp/floe-native-cache-<uid> to clear it.
+# Linux reuses unchanged closed portable Bun artifacts in a private OS cache, never project-generated code. Source, selection, compiler and project changes invalidate reuse; imports, re-exports, ambient packages, configured environments and coverage runs compile fresh. Delete /tmp/tangi-native-cache-<uid> to clear it.
 # Browser/worker default: project playwright or @playwright/test + installed Chromium, no global helper required.
 # bun add -d @playwright/test && bunx playwright install chromium
-# floe test --environment client --browser-harness scripts/browser-tests.mjs
+# tangi test --environment client --browser-harness scripts/browser-tests.mjs
 # Project harness: node <harness> <manifest>; manifest has version/environment/runtime/project/suites.
 # Suite: id/source/entry/cases[{name,line,column}]; import entry, await register((name, callback, metadata) => ...), await every callback.
 # Execute worker entries in a dedicated Worker, detect crashes/timeouts, never execute them on the page/Node.
-# Write results.json beside manifest: {version:1,environment:\"client\",results:[{id:\"src/math.test.fl\",index:0,name:\"addition\",status:\"passed\"}]}.
+# Write results.json beside manifest: {version:1,environment:\"client\",results:[{id:\"src/math.test.tg\",index:0,name:\"addition\",status:\"passed\"}]}.
 # Every selected result must match id/index/name and order; failures use status:\"failed\", error:string and nonzero exit.
 # Emitted harness.mjs is a complete Playwright page/worker example; relative ESM only, use a custom harness for browser bundling/bare imports.
-# node .floe/tests/client/harness.mjs .floe/tests/client/manifest.json
-floe watch src/              # reuse unaffected modules; config, declaration or Bun lock changes can rebuild all
-floe watch src/ --emit js --out-dir dist/  # ESM, .d.ts and maps; preserve last good build on errors
-floe init [path]             # standalone app; bun install, bun run test, bun run start
-floe init my-lib --template library  # ESM + declarations; bun install, bun run build
-floe init packages/domain --template library --workspace
-floe init apps/web --template react --workspace  # also tanstack or standalone
+# node .tangi/tests/client/harness.mjs .tangi/tests/client/manifest.json
+tangi watch src/              # reuse unaffected modules; config, declaration or Bun lock changes can rebuild all
+tangi watch src/ --emit js --out-dir dist/  # ESM, .d.ts and maps; preserve last good build on errors
+tangi init [path]             # standalone app; bun install, bun run test, bun run start
+tangi init my-lib --template library  # ESM + declarations; bun install, bun run build
+tangi init packages/domain --template library --workspace
+tangi init apps/web --template react --workspace  # also tanstack or standalone
 # --workspace requires matching membership, skips install and local lockfile.
 # Install at root; declare "@local/domain": "workspace:*" in the consumer.
-# Linked exports: {".":{"floe":"./src/index.fl","types":"./dist/index.d.ts","import":"./dist/index.js"}}
-# Floe and Vite read .fl/.ts/.tsx source before build. Native .fl imports need no trusted.
+# Linked exports: {".":{"tangi":"./src/index.tg","types":"./dist/index.d.ts","import":"./dist/index.js"}}
+# Tangi and Vite read .tg/.ts/.tsx source before build. Native .tg imports need no trusted.
 # Build dependencies for plain tsc/Node and distribution; keep runtime imports package-relative.
 # Package builds export dist/index.js and index.d.ts. See generated integration.md.
-floe init my-app --template react     # previous default: Vite React 19, installs with Bun
-floe init my-app --template tanstack  # TanStack Start
-floe add imports             # existing ESM package: #floe/ice → compiled src/ice.fl; floe build or floe watch
-floe add react --dry-run     # preview in an existing starter; no installs or writes
-floe add tanstack            # or floe add react; current app, no install
-# Vite 8 + @vitejs/plugin-react 6: plugins: [floe(), react({ include: /\.(?:[jt]sx?|fl)$/ })] for Fast Refresh.
-floe add bun bun-build vite tsdown bunup esbuild --dry-run  # choose any subset; omit --dry-run to apply
-floe add oxfmt oxlint        # either or both; no install. bun add -d oxfmt oxlint before use
-bun run fmt:all              # floe fmt then Oxfmt on JS/TS; excludes generated output
-bun run lint:all             # floe check then Oxlint; preserves native ignores
+tangi init my-app --template react     # previous default: Vite React 19, installs with Bun
+tangi init my-app --template tanstack  # TanStack Start
+tangi add imports             # existing ESM package: #tangi/ice → compiled src/ice.tg; tangi build or tangi watch
+tangi add react --dry-run     # preview in an existing starter; no installs or writes
+tangi add tanstack            # or tangi add react; current app, no install
+# Vite 8 + @vitejs/plugin-react 6: plugins: [tangi(), react({ include: /\.(?:[jt]sx?|tg)$/ })] for Fast Refresh.
+tangi add bun bun-build vite tsdown bunup esbuild --dry-run  # choose any subset; omit --dry-run to apply
+tangi add oxfmt oxlint        # either or both; no install. bun add -d oxfmt oxlint before use
+bun run fmt:all              # tangi fmt then Oxfmt on JS/TS; excludes generated output
+bun run lint:all             # tangi check then Oxlint; preserves native ignores
 # Install chosen peers with Bun. Configs use static defineConfig objects. No package scripts changed.
-bun --preload ./floe/preload.ts ./src/index.fl
-bun floe/bun-build.ts src/index.fl   # or bun floe/esbuild-build.ts src/index.fl
+bun --preload ./tangi/preload.ts ./src/index.tg
+bun tangi/bun-build.ts src/index.tg   # or bun tangi/esbuild-build.ts src/index.tg
 # bun run vite build | bun run tsdown | bun run bunup. tsdown uses Rolldown; Bunup uses Bun.
-# Publish: bundle the JS from floe build src --emit js, ship matching .d.ts; do not compile twice.
-# React apps: bun run floe:fmt / floe:check / floe:build / dev / build
-# TSX imports { transition } from "./review.fl"; rootDirs: ["./src", "./.floe/src"]
-floe lsp                     # editor server: linked imports, TS definitions/docs/signatures, UTF-16 ranges
+# Publish: bundle the JS from tangi build src --emit js, ship matching .d.ts; do not compile twice.
+# React apps: bun run tangi:fmt / tangi:check / tangi:build / dev / build
+# TSX imports { transition } from "./review.tg"; rootDirs: ["./src", "./.tangi/src"]
+tangi lsp                     # editor server: linked imports, TS definitions/docs/signatures, UTF-16 ranges
 ```
 
 ### Runtime failure locations
 
-Generated test entries map available suite and dependency frames to original `.fl` expressions on Node, Bun, Chromium pages and dedicated workers. Columns count UTF-16 code units. Assertion locations take precedence; unknown frames fall back to the statement or test block.
+Generated test entries map available suite and dependency frames to original `.tg` expressions on Node, Bun, Chromium pages and dedicated workers. Columns count UTF-16 code units. Assertion locations take precedence; unknown frames fall back to the statement or test block.
 
 Published JavaScript maps do not force host stack rendering. Use `node --enable-source-maps` or browser DevTools. Standalone Bun may show generated frames even when maps exist.
 
 ## Incremental watch compilation
 Check and build watch reuse unaffected modules. Editing a fully annotated top-level
-function body rechecks/rebuilds its module without rechecking Floe-only importers.
+function body rechecks/rebuilds its module without rechecking Tangi-only importers.
 Signature changes propagate through dependent modules. Inferred declarations,
 foreign graphs, external leaves, configuration changes and uncertain resolution
 use conservative invalidation. Test watch still reruns runtime dependency users.
@@ -1601,31 +1603,31 @@ queued edits with mismatched or unknown snapshots force dependent rechecks.
 Each dependency keeps one syntax snapshot throughout a resolution graph.
 Configured multi-environment graphs conservatively recheck dependency users.
 
-Watch reuses independent Floe output on source edits. Mixed TypeScript dependencies and their importers can refresh together. Resolution or config changes may force a full rebuild.
+Watch reuses independent Tangi output on source edits. Mixed TypeScript dependencies and their importers can refresh together. Resolution or config changes may force a full rebuild.
 Standalone builds also persist source/interface/output fingerprints for selected
-closed Floe-only graphs. Stable annotated body edits reuse importers; metadata
+closed Tangi-only graphs. Stable annotated body edits reuse importers; metadata
 and resolution changes invalidate reuse. Mixed/ambient graphs rebuild conservatively. Unchanged
-outputs retain timestamps; missing owned files are restored. Delete `.floe/cache`
+outputs retain timestamps; missing owned files are restored. Delete `.tangi/cache`
 to discard persistent state.
 For type mismatches, inspect the highlighted value and the expected and actual types. Compiler help also appears in editor diagnostics.
 
 All file builds use the checked Oxc TypeScript/TSX target, without `@ts-nocheck`.
 `--backend legacy` is not supported; unsupported lowering reports a diagnostic,
-never a fallback. Native Floe checking defines exports; embedded TSRS checks
-generated bodies and emits authoritative `.d.fl.ts` (or deployment `.d.ts`)
+never a fallback. Native Tangi checking defines exports; embedded TSRS checks
+generated bodies and emits authoritative `.d.tg.ts` (or deployment `.d.ts`)
 declarations. No external `tsrs` or `tsgo` executable is required.
-Bundler output includes inline expression source maps to `.fl`; deployment
-`.js.map` files compose JavaScript and Floe mappings. Bun, Vite and esbuild use
+Bundler output includes inline expression source maps to `.tg`; deployment
+`.js.map` files compose JavaScript and Tangi mappings. Bun, Vite and esbuild use
 the same checked target through `--module-json`, which writes no declarations
-or build files. Run `floe build` separately for declarations. Watch uses the
+or build files. Run `tangi build` separately for declarations. Watch uses the
 same build and declaration path, retaining the last successful output on error.
-With a Floe config, Vite infers one browser client and one non-browser SSR target.
-Disambiguate with `floe({ environments: { client: "web", ssr: "server" } })`.
+With a Tangi config, Vite infers one browser client and one non-browser SSR target.
+Disambiguate with `tangi({ environments: { client: "web", ssr: "server" } })`.
 Mappings do not bypass runtime checks. Shared declarations must agree across targets.
 
 ## Key Rules
 
-1. **No semicolons** in Floe source
+1. **No semicolons** in Tangi source
 2. **Return types can be inferred**, including on exports. Use `: T` to fix a public result type. Each generic call infers its own type arguments; repeated occurrences of a type parameter must agree. Imported signatures retain the producer's type bindings.
 3. **match is exhaustive** — all variants must be handled
 4. **`?` only works** inside functions returning `Result` or `Option`; **`|> await` requires** return type `Promise<T>` (or `async fn`)
@@ -1636,12 +1638,12 @@ Mappings do not bypass runtime checks. Shared declarations must agree across tar
 8. **`self` is explicit** in impl blocks — no implicit `this`
 9. **No mutation** of function parameters
 10. **Unused variables/imports are compile errors** (prefix with `_` to suppress)
-11. **`Console.log`** not `console.log` (capital C in Floe)
+11. **`Console.log`** not `console.log` (capital C in Tangi)
 12. **`Array<T>`** not `T[]` for array types
 13. **Implicit returns** — last expression in a block is the return value; no `return` keyword
-14. **Blank line before final expression** — `floe fmt` inserts a blank line before the last expression in multi-statement blocks (2+ statements) to visually separate the return value
+14. **Blank line before final expression** — `tangi fmt` inserts a blank line before the last expression in multi-statement blocks (2+ statements) to visually separate the return value
 15. **Call argument rules** — positional must precede named; named may be in any order (reordered at compile time); every required param must be covered; no slot can be covered twice; defaulted params must be passed by name, not positionally
 16. **No array destructure in bindings** — `[a, b]` is a parse error in a `const` or `let` binding because it would lie about runtime length on arrays and hide the shape on tuples. Tuples: `const (a, b) = pair`. Arrays: `Array.at(arr, i)` (returns `Option<T>`) or `match arr { [a, b, ..] -> ..., _ -> ... }`. `useState(0)` returns a tuple, so `const (count, setCount) = useState(0)`
-17. **`__` is Floe's fingerprint in emitted TypeScript** — tagged-union discriminators compile to `__tag`, impl-block methods mangle to `Type__method`. User records are free to use a plain `tag` field without colliding
+17. **`__` is Tangi's fingerprint in emitted TypeScript** — tagged-union discriminators compile to `__tag`, impl-block methods mangle to `Type__method`. User records are free to use a plain `tag` field without colliding
 
-Neovim: rerun `floe install-neovim` after changing CLI versions, restart Neovim and run `:checkhealth floe`. `vim.g.floe_lsp = false` disables automatic attachment. `vim.g.floe_format_on_save = true` enables save formatting. `:FloeUpdateParser` is for source checkouts only. Use `:FloeDefinition` on a TypeScript import and `:FloeReferences` or `:FloeGenerated` at a Floe export in a saved, built, trusted project with Node and TypeScript installed.
+Neovim: rerun `tangi install-neovim` after changing CLI versions, restart Neovim and run `:checkhealth tangi`. `vim.g.tangi_lsp = false` disables automatic attachment. `vim.g.tangi_format_on_save = true` enables save formatting. `:TangiUpdateParser` is for source checkouts only. Use `:TangiDefinition` on a TypeScript import and `:TangiReferences` or `:TangiGenerated` at a Tangi export in a saved, built, trusted project with Node and TypeScript installed.

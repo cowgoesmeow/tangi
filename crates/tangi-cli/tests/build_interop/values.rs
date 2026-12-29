@@ -1,0 +1,194 @@
+use super::{compile, expect_ts_errors, fixture, rejected, run_checked, typecheck};
+use std::fs;
+
+#[test]
+fn option_preserves_falsy_values_and_distinguishes_null_from_absence() {
+    let dir = fixture(&[(
+        "main.tg",
+        r#"
+export fn absent(): Option<number> { None }
+export fn present(): Option<number> { Some(0) }
+export fn classify(x: Option<number | null>): number {
+    match x { Some(null) -> -2, Some(n) -> n, None -> -1 }
+}
+"#,
+    )]);
+    compile(dir.path(), "main.tg");
+    let result = run_checked(
+        dir.path(),
+        r#"
+import { absent, present, classify } from './main';
+console.log(JSON.stringify([
+  absent() === undefined, present() === 0,
+  classify(undefined), classify(null), classify(0), classify(7)
+]));
+"#,
+    );
+    assert_eq!(result.trim(), "[true,true,-1,-2,0,7]");
+}
+
+#[test]
+fn settable_distinguishes_omitted_clear_and_concrete_fields() {
+    let dir = fixture(&[(
+        "main.tg",
+        r#"
+export struct Patch { name: Settable<string> = Unchanged }
+export fn omitted(): Patch { Patch {} }
+export fn untouched(): Patch { Patch { name: Unchanged } }
+export fn cleared(): Patch { Patch { name: Clear } }
+export fn concrete(): Patch { Patch { name: Value("") } }
+"#,
+    )]);
+    compile(dir.path(), "main.tg");
+    let result = run_checked(
+        dir.path(),
+        r#"
+import { omitted, untouched, cleared, concrete } from './main';
+const a = omitted(), b = untouched(), c = cleared(), d = concrete();
+console.log(JSON.stringify([
+  Object.hasOwn(a, 'name'), Object.hasOwn(b, 'name'),
+  Object.hasOwn(c, 'name'), c.name, Object.hasOwn(d, 'name'), d.name
+]));
+"#,
+    );
+    assert_eq!(result.trim(), r#"[false,false,true,null,true,""]"#);
+}
+
+#[test]
+fn nested_options_require_rejection() {
+    // The nullable ABI cannot distinguish None from Some(None) or Some(()).
+    // Keep that ABI: the supported subset must reject these types, not tag them.
+    let dir = fixture(&[(
+        "main.tg",
+        r#"
+export fn outer(): Option<Option<number>> { None }
+export fn inner() { Some(None) }
+"#,
+    )]);
+    rejected(dir.path(), "main.tg", &["E001"; 2]);
+}
+
+#[test]
+fn unit_cannot_be_distinguished_from_absence() {
+    let dir = fixture(&[(
+        "main.tg",
+        "export fn outer(): Option<()> { None }\nexport fn inner() { Some(()) }\n",
+    )]);
+    rejected(dir.path(), "main.tg", &["E001"; 2]);
+}
+
+#[test]
+fn exported_adt_and_newtype_layout_survives_nested_module_paths() {
+    let dir = fixture(&[
+        (
+            "domain/types.tg",
+            r#"
+export enum Token { Token(string), }
+export enum Event { Idle, Message(string), Pair(number, boolean), }
+export fn token(): Token {
+    const id = Token("id")
+    id
+}
+export fn idle(): Event {
+    const event = Idle
+    event
+}
+export fn message(): Event { Message("hi") }
+export fn pair(): Event { Pair(3, false) }
+"#,
+        ),
+        (
+            "app/main.tg",
+            r#"
+import { Token, token } from "../domain/types"
+export fn read(): Token { token() }
+"#,
+        ),
+    ]);
+    for file in ["domain/types.tg", "app/main.tg"] {
+        compile(dir.path(), file);
+    }
+    let result = run_checked(
+        dir.path(),
+        r#"
+import type { Token, Event } from './domain/types.d.tg';
+import type { read as declaredRead } from './app/main.d.tg';
+import { token, idle, message, pair } from './domain/types';
+import { read } from './app/main';
+const declared: typeof declaredRead = read;
+const id: Token = declared();
+const events: Event[] = [idle(), message(), pair()];
+console.log(JSON.stringify([id, token(), events]));
+"#,
+    );
+    assert_eq!(
+        result.trim(),
+        r#"[{"__tag":"Token","value":"id"},{"__tag":"Token","value":"id"},[{"__tag":"Idle"},{"__tag":"Message","value":"hi"},{"__tag":"Pair","_0":3,"_1":false}]]"#
+    );
+
+    fs::write(
+        dir.path().join("invalid.ts"),
+        r#"
+import type { Token, Event } from './domain/types.d.tg';
+const badToken: Token = { __tag: 'Token', value: 1 };
+const badPayload: Event = { __tag: 'Message', value: false };
+const badTag: Event = { __tag: 'Other' };
+"#,
+    )
+    .expect("write invalid declaration consumer");
+    let output = typecheck(dir.path(), "invalid.ts");
+    assert!(!output.status.success(), "{output:?}");
+    expect_ts_errors(&output, "TS2322", 3);
+    assert!(!dir.path().join("dist/invalid.js").exists());
+
+    fs::write(
+        dir.path().join("missing.ts"),
+        r#"
+import type { Token } from './types.d.tg';
+const token: Token = { __tag: 'Token', value: 'id' };
+"#,
+    )
+    .expect("write incorrect module path");
+    let output = typecheck(dir.path(), "missing.ts");
+    assert!(!output.status.success(), "{output:?}");
+    expect_ts_errors(&output, "TS2307", 1);
+    assert!(!dir.path().join("dist/missing.js").exists());
+}
+
+#[test]
+fn structural_alias_accepts_literals_but_nominal_values_require_identity() {
+    let dir = fixture(&[(
+        "main.tg",
+        r#"
+type Coordinates = { x: number }
+struct Point { x: number }
+fn structural(p: Coordinates): number { p.x }
+fn nominal(p: Point): number { p.x }
+export fn run(): number { structural({ x: 2 }) + nominal(Point { x: 3 }) }
+"#,
+    )]);
+    compile(dir.path(), "main.tg");
+    assert_eq!(
+        run_checked(
+            dir.path(),
+            "import { run } from './main'; console.log(run());"
+        )
+        .trim(),
+        "5"
+    );
+
+    for source in [
+        "struct Point { x: number }\nstruct Vector { x: number }\nexport fn wrong(): Point { Vector { x: 1 } }\n",
+        "struct Point { x: number }\nexport fn wrong(): Point { { x: 1 } }\n",
+        "enum UserId { UserId(string), }\nenum Email { Email(string), }\nexport fn wrong(): UserId { Email(\"a\") }\n",
+        "enum UserId { UserId(string), }\nexport fn wrong(): UserId { \"a\" }\n",
+        "enum Event { Message(string), Idle, }\nexport fn wrong(): Event { Message(1) }\n",
+        "export fn wrong(): Option<number> { Some(\"a\") }\n",
+        "export fn wrong(): Settable<string> { Value(1) }\n",
+    ] {
+        let invalid = fixture(&[("main.tg", source)]);
+        let diagnostic = rejected(invalid.path(), "main.tg", &["E001"]);
+        assert!(diagnostic.contains("expected"), "{diagnostic}");
+        assert!(diagnostic.contains("main.tg"), "{diagnostic}");
+    }
+}

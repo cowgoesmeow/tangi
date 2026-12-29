@@ -6,12 +6,12 @@ Each agent works in its own isolated worktree. This is the standard way to handl
 
 ## Location
 
-Worktrees live at `../floe-worktrees/<issue-num>/` relative to the repo root.
+Worktrees live at `../tangi-worktrees/<issue-num>/` relative to the repo root.
 
 ```
 ~/Code/Projects/
-├── floe/                # main repo (stay on main here)
-└── floe-worktrees/
+├── tangi/                # main repo (stay on main here)
+└── tangi-worktrees/
     ├── 74/                  # agent working on issue #74
     ├── 77/                  # agent working on issue #77
     └── ...
@@ -24,16 +24,16 @@ Worktrees live at `../floe-worktrees/<issue-num>/` relative to the repo root.
 git checkout main && git pull
 
 # Create worktree with a new branch
-git worktree add ../floe-worktrees/<num> -b feature/#<num>.<summary> main
+git worktree add ../tangi-worktrees/<num> -b feature/#<num>.<summary> main
 
 # All work happens inside the worktree
-cd ../floe-worktrees/<num>
+cd ../tangi-worktrees/<num>
 ```
 
 If the project has a `mise run worktree:setup` task, prefer that — it handles branch creation, environment setup, and dependency installation in one step:
 ```bash
 mise run worktree:setup <num> feature/#<num>.<summary>
-cd ../floe-worktrees/<num>
+cd ../tangi-worktrees/<num>
 ```
 
 Use the right branch prefix for the type of work:
@@ -49,12 +49,12 @@ Epics use `feature/` prefix — same as standalone issues. Sub-tasks nest under 
 
 ```bash
 # Epic: create worktree from main
-git worktree add ../floe-worktrees/<epic-num> -b feature/#<epic-num>.<summary> main
-cd ../floe-worktrees/<epic-num>
+git worktree add ../tangi-worktrees/<epic-num> -b feature/#<epic-num>.<summary> main
+cd ../tangi-worktrees/<epic-num>
 
 # Sub-issue: branch off the epic branch
-git worktree add ../floe-worktrees/<sub-num> -b feature/#<epic-num>/#<sub-num>.<summary> feature/#<epic-num>.<summary>
-cd ../floe-worktrees/<sub-num>
+git worktree add ../tangi-worktrees/<sub-num> -b feature/#<epic-num>/#<sub-num>.<summary> feature/#<epic-num>.<summary>
+cd ../tangi-worktrees/<sub-num>
 ```
 
 Check `glb show <num>` — if the issue has a parent, it's a sub-issue and should branch off the epic branch. If no parent, branch off main.
@@ -64,7 +64,7 @@ Check `glb show <num>` — if the issue has a parent, it's a sub-issue and shoul
 **Before editing any file or running any command**, confirm you are in the correct worktree:
 
 ```bash
-pwd   # must be .../floe-worktrees/<num>
+pwd   # must be .../tangi-worktrees/<num>
 git branch --show-current   # must be your issue branch
 ```
 
@@ -84,7 +84,7 @@ Do everything — edit, build, test, commit, push — from inside the worktree d
 
 Remove the worktree when done:
 ```bash
-git worktree remove ../floe-worktrees/<num>
+git worktree remove ../tangi-worktrees/<num>
 ```
 
 If the project has `mise run worktree:cleanup`, prefer that — it may also clean up databases and other resources.
@@ -92,6 +92,6 @@ If the project has `mise run worktree:cleanup`, prefer that — it may also clea
 ## Rules
 
 - **Always create a worktree before starting work** — never work directly in the main repo's working tree.
-- **Never enter another agent's worktree directory.** If `../floe-worktrees/<num>` already exists, another agent owns that issue — pick something else.
+- **Never enter another agent's worktree directory.** If `../tangi-worktrees/<num>` already exists, another agent owns that issue — pick something else.
 - **One worktree per issue.** Name it `<num>` to match the issue number.
 - **Do not stash, reset, or clean** in someone else's worktree. If you see unexpected state, leave it alone.

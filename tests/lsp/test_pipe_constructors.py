@@ -17,8 +17,8 @@ from .conftest import open_doc
     ('[4, 4, 2]', 'fromArray', 'v === 3'),
 ])
 def test_pipe_constructor_insertion(lsp, request, tmp_path, values, name, probe):
-    cli = Path(request.config.getoption('--floe-bin')).resolve()
-    entry = tmp_path / 'main.fl'
+    cli = Path(request.config.getoption('--tangi-bin')).resolve()
+    entry = tmp_path / 'main.tg'
     local = 'fn fromArray(xs: Array<number>): number { Array.length(xs) }' if name == 'fromArray' else ''
     prefix = f'{local}\nconst input = {values}\nexport const answer = input |> '
     text = prefix + 'fromAr'
@@ -36,7 +36,7 @@ def test_pipe_constructor_insertion(lsp, request, tmp_path, values, name, probe)
             assert 'URLSearchParams.fromArray' not in offered
     entry.write_text(prefix + item.get('insertText', name) + '\n')
     (tmp_path / 'package.json').write_text('{"type":"module"}')
-    subprocess.run([cli, 'build', 'main.fl', '--emit', 'js', '--out-dir', 'out'], cwd=tmp_path, check=True)
+    subprocess.run([cli, 'build', 'main.tg', '--emit', 'js', '--out-dir', 'out'], cwd=tmp_path, check=True)
     subprocess.run(['node', '--input-type=module', '-e',
                     'import { answer as v } from "./out/main.js"; if (!(' + probe + ')) process.exit(1)'],
                    cwd=tmp_path, check=True)

@@ -2,7 +2,7 @@
 title: Language semantics
 ---
 
-This reference specifies the observable behavior of the core language. [Syntax](/docs/reference/syntax/) describes the forms a program can use. The two examples below form one program: save them as `reading.fl` and `main.fl` in the same directory.
+This reference specifies the observable behavior of the core language. [Syntax](/docs/reference/syntax/) describes the forms a program can use. The two examples below form one program: save them as `reading.tg` and `main.tg` in the same directory.
 
 Parentheses group an expression. In `([1, 2])` the comma belongs to the array, so the result is still an array. In `([1, 2], 3)` the comma after the array creates a tuple. Commas in JSX text do not separate tuple elements.
 
@@ -10,7 +10,7 @@ Parentheses group an expression. In `([1, 2])` the comma belongs to the array, s
 
 A binding without a type annotation takes its type from its initializer. The last expression of a block supplies its value. This applies to exported functions too: changing a body can change its inferred public return type. An explicit annotation checks the body against a declared result and exposes that type to callers, even if the body constructs only one variant.
 
-For an imported TypeScript property `enabled?: boolean | undefined`, the Floe field is `Option<boolean>`. Reading `false` gives `Some(false)`; reading an omitted or `undefined` property gives `None`. When passing this field back to an optional parameter object, `None` omits the key.
+For an imported TypeScript property `enabled?: boolean | undefined`, the Tangi field is `Option<boolean>`. Reading `false` gives `Some(false)`; reading an omitted or `undefined` property gives `None`. When passing this field back to an optional parameter object, `None` omits the key.
 
 Null is a present singleton value. A required TypeScript `T | null` remains
 `T | null`; `T | null | undefined` reads as `Option<T | null>`, including in
@@ -33,7 +33,7 @@ effects are preserved. `Option.unwrapOr` evaluates its fallback eagerly; use
 without moving a read across a guard, callback, suspension, default, getter or
 exception boundary.
 
-```floe
+```tangi
 export enum Reading { Missing, Measured(number), }
 
 struct Box<T> { value: T }
@@ -65,11 +65,11 @@ A transparent alias of a record accepts the same brace constructor as the record
 
 An `if` expression requires a boolean condition. An `else if` tests its condition only when all preceding conditions failed. The final `else` supplies the remaining case. As with `match`, the selected branch supplies the value and each branch must satisfy the expected result type.
 
-The subject determines which constructors you can match. For example, if `Ready(number)` belongs to `State`, use `Ready(n)` on a `State`, not on the number it carries. A later `_` arm cannot make an invalid constructor legal. Match a record's fields directly. Floe checks exhaustiveness but does not warn about every shadowed arm; put more specific cases first.
+The subject determines which constructors you can match. For example, if `Ready(number)` belongs to `State`, use `Ready(n)` on a `State`, not on the number it carries. A later `_` arm cannot make an invalid constructor legal. Match a record's fields directly. Tangi checks exhaustiveness but does not warn about every shadowed arm; put more specific cases first.
 
 ## Calls, pipes and propagation
 
-```floe
+```tangi
 import { absent, measure, positive } from "./reading"
 
 struct Sample { value: number, offset: number }

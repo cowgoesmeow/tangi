@@ -35,7 +35,7 @@ impl Greeter for Container {
 
 class TestForBlockHeaderHover:
     def test_hover_on_type_name(self, lsp):
-        uri = "file:///tmp/for_hover_type.fl"
+        uri = "file:///tmp/for_hover_type.tg"
         open_doc(lsp, uri, SINGLE_FILE)
         line, col = at(SINGLE_FILE, "for Container", offset=4)
         h = hover_text(lsp.hover(uri, line, col))
@@ -43,7 +43,7 @@ class TestForBlockHeaderHover:
         assert "Container" in h, f"expected Container in hover, got: {h}"
 
     def test_hover_on_trait_name(self, lsp):
-        uri = "file:///tmp/for_hover_trait.fl"
+        uri = "file:///tmp/for_hover_trait.tg"
         open_doc(lsp, uri, SINGLE_FILE)
         line, col = at(SINGLE_FILE, "impl Greeter", offset=5)
         h = hover_text(lsp.hover(uri, line, col))
@@ -53,7 +53,7 @@ class TestForBlockHeaderHover:
 
 class TestForBlockHeaderGotoDef:
     def test_goto_type_in_header(self, lsp):
-        uri = "file:///tmp/for_goto_type.fl"
+        uri = "file:///tmp/for_goto_type.tg"
         open_doc(lsp, uri, SINGLE_FILE)
         line, col = at(SINGLE_FILE, "for Container", offset=4)
         locs = def_locations(lsp.goto_definition(uri, line, col))
@@ -72,8 +72,8 @@ class TestForBlockHeaderGotoDef:
             "    fn hello(self): string { self.prefix }\n"
             "}\n"
         )
-        trait_path = tmp_path / "greeter.fl"
-        impl_path = tmp_path / "impl.fl"
+        trait_path = tmp_path / "greeter.tg"
+        impl_path = tmp_path / "impl.tg"
         trait_path.write_text(trait_src)
         impl_path.write_text(impl_src)
         trait_uri = f"file://{trait_path}"
@@ -112,8 +112,8 @@ class TestDependentRecheck:
             "    fn hello(self): string { self.prefix }\n"
             "}\n"
         )
-        trait_path = tmp_path / "greeter.fl"
-        impl_path = tmp_path / "impl.fl"
+        trait_path = tmp_path / "greeter.tg"
+        impl_path = tmp_path / "impl.tg"
         trait_path.write_text(trait_src_v1)
         impl_path.write_text(impl_src)
         trait_uri = f"file://{trait_path}"

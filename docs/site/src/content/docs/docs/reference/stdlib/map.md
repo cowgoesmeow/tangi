@@ -30,7 +30,7 @@ Data comes first: `Map.set(config, key, value)` is equivalent to `config |> Map.
 
 ## Examples
 
-```floe
+```tangi
 // Create a map from key-value pairs
 const config = Map.fromArray([("host", "localhost"), ("port", "8080")])
 
@@ -65,14 +65,14 @@ Exports backed by the standard TypeScript `Map<K, V>` retain their key and value
 export const states: Map<string, string> = new Map([["ready", "yes"]]);
 ```
 
-```floe
+```tangi
 import { states } from "./states"
 
 export fn lookup(key: string): Option<string> { Map.get(states, key) }
 export fn present(key: string): boolean { Map.has(states, key) }
 ```
 
-Wrong key or value types are rejected. Direct TypeScript methods such as `states.get(key)` and `states.has(key)` remain available; use the immutable `Map.*` operations when you want Floe's copy-on-update behavior. `ReadonlyMap` and objects or local interfaces that merely resemble a Map are not accepted as mutable `Map<K, V>` inputs.
+Wrong key or value types are rejected. Direct TypeScript methods such as `states.get(key)` and `states.has(key)` remain available; use the immutable `Map.*` operations when you want Tangi's copy-on-update behavior. `ReadonlyMap` and objects or local interfaces that merely resemble a Map are not accepted as mutable `Map<K, V>` inputs.
 
 Literal-union keys and values accept matching literal arguments in direct calls and pipes, but not wider `string` parameters. Local aliases (`const local = states`) keep typed native methods such as `local.get(key)`, `local.set(key, value)` and `local.size`; native `set`, `delete` and `clear` mutate their receiver.
 
@@ -80,7 +80,7 @@ Singleton literal types such as `Map<"ready", "yes">` follow the same rule. Muta
 
 Native methods extracted as function values retain their Map receiver: `const get = states.get` can be called later as `get(key)`. Receiver expressions are evaluated once when the method is extracted. Partial immutable operations such as `Map.has(states, _)` retain singleton and union literal key types in their generated TypeScript callbacks.
 
-Maps whose key or value types require lossy boundary wrapping remain on the structural TypeScript surface and cannot be passed to Floe `Map.*`. Null is present, and null and undefined are distinct JavaScript Map keys. Use membership to distinguish an absent entry from a stored undefined value.
+Maps whose key or value types require lossy boundary wrapping remain on the structural TypeScript surface and cannot be passed to Tangi `Map.*`. Null is present, and null and undefined are distinct JavaScript Map keys. Use membership to distinguish an absent entry from a stored undefined value.
 
 ## Audit and compatibility decisions
 
@@ -92,7 +92,7 @@ Callbacks may omit unused trailing parameters: `scores |> Map.filter((score) => 
 
 All key operations use JavaScript Map equality: object keys compare by identity, NaN equals NaN, and positive/negative zero are the same key. `remove` now uses that same rule, including removal of NaN keys, without changing the source map. Missing-key removal returns an unchanged-content copy.
 
-```floe
+```tangi
 const scores = Map.fromArray([("alice", 3), ("bob", 1)])
 const labels = scores |> Map.mapValues((score, name) => `${name}: ${score}`)
 const winners = scores |> Map.filter((score) => score > 1)

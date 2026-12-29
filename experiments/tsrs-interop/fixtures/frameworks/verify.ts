@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { build, reject } from "../sdk";
 
 build(import.meta.dir, "sdk.ts", ["--strict", "--skipLibCheck", "--noEmit", "--target", "ES2022", "--module", "ESNext", "--moduleResolution", "bundler", "consumer.ts", "sdk.ts"]);
-const api = await import("./.floe/main.ts");
+const api = await import("./.tangi/main.ts");
 assert.equal(await api.router("42"), "/items/42");
 assert.equal(await api.query(7), "7:item:7");
 assert.equal(api.form("Ada"), "Ada");

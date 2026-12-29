@@ -3,15 +3,15 @@ import mdx from "@astrojs/mdx";
 import react from "@astrojs/react";
 import { unified } from "@astrojs/markdown-remark";
 import { createHighlighter } from "shiki";
-import { floe, inlineFloe } from "../docs/highlight.mjs";
+import { tangi, inlineTangi } from "../docs/highlight.mjs";
 export default defineConfig({
-  site: "https://floe.cowgoesmoo.org",
+  site: "https://tangi.cowgoesmoo.org",
   output: "static",
   integrations: [mdx(), react()],
   markdown: {
-    processor: unified({ rehypePlugins: [inlineFloe(createHighlighter)] }),
+    processor: unified({ rehypePlugins: [inlineTangi(createHighlighter)] }),
     shikiConfig: {
-      langs: [floe],
+      langs: [tangi],
       themes: { light: "github-light", dark: "github-dark" },
       defaultColor: false,
       transformers: [

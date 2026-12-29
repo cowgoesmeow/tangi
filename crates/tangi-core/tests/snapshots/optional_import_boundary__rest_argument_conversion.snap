@@ -1,0 +1,6 @@
+---
+source: crates/tangi-core/tests/optional_import_boundary.rs
+expression: "mixed.split(\"\\n}\").next().unwrap()"
+---
+(left: Legacy, right: Required): string {
+	return restStates(left, right);

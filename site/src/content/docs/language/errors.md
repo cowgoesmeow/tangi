@@ -8,7 +8,7 @@ Use `Option<T>` when a value may be absent. Use `Result<T, E>` when failure need
 
 `Some` carries a value; `None` represents absence.
 
-```floe title="station.fl"
+```tangi title="station.tg"
 export fn station(name: Option<string>): string {
     match name {
         Some(value) -> value,
@@ -23,7 +23,7 @@ export function station(name: string | undefined): string {
 }
 ```
 
-Both return `"offshore"` for undefined and preserve `""`. Floe erases `Some` to its value and emits `None` as undefined: there is no option wrapper or runtime package. Null is a present singleton value, written `null` in expressions and `T | null` in nullable types. `Option<string | null>` distinguishes `Some(null)` from `None`. Use `Option.fromNullable` only when intentionally collapsing null to absence; use `Option.toNullable` to send absence as null.
+Both return `"offshore"` for undefined and preserve `""`. Tangi erases `Some` to its value and emits `None` as undefined: there is no option wrapper or runtime package. Null is a present singleton value, written `null` in expressions and `T | null` in nullable types. `Option<string | null>` distinguishes `Some(null)` from `None`. Use `Option.fromNullable` only when intentionally collapsing null to absence; use `Option.toNullable` to send absence as null.
 
 A generic cache cannot use `Some(value)` to tell a stored JavaScript `undefined` from a cache miss. If the payload can itself be undefined, use a tagged variant such as `enum Entry<T> { Cached(T), Missing, }`. The tag survives even when the payload is absent.
 
@@ -31,7 +31,7 @@ A generic cache cannot use `Some(value)` to tell a stored JavaScript `undefined`
 
 Use `unwrapOrElse` when computing a fallback takes work. The callback runs only for `None` or `Err`; `Result` also passes the error to it.
 
-```floe title="fallbacks.fl"
+```tangi title="fallbacks.tg"
 export fn stationLabel(name: Option<string>): string {
     name |> Option.unwrapOrElse(() => "offshore")
 }
@@ -55,13 +55,13 @@ export function display(reading: Result<string, string>): string {
 }
 ```
 
-A successful `"4°C"` stays `"4°C"`; an error `"offline"` becomes `"Unavailable: offline"`. Floe names the recovery operation; TypeScript can implement the same laziness with a conditional. These constant fallbacks are cheap, but moving expensive work inside the callback preserves that behavior.
+A successful `"4°C"` stays `"4°C"`; an error `"offline"` becomes `"Unavailable: offline"`. Tangi names the recovery operation; TypeScript can implement the same laziness with a conditional. These constant fallbacks are cheap, but moving expensive work inside the callback preserves that behavior.
 
 ## Recover from an error
 
 A result keeps the failure path in the return type rather than throwing it away or throwing an exception.
 
-```floe title="average.fl"
+```tangi title="average.tg"
 fn average(total: number, count: number): Result<number, string> {
     match count {
         0 -> Err("no readings"),
@@ -90,7 +90,7 @@ export function status(count: number): string {
 }
 ```
 
-Both return `"no readings"` for `status(0)` and `"warm"` for `status(2)`. This example handles a zero count, not every invalid measurement. Floe provides `Ok`, `Err` and exhaustive matching; plain TypeScript needs a union definition but no third-party result library.
+Both return `"no readings"` for `status(0)` and `"warm"` for `status(2)`. This example handles a zero count, not every invalid measurement. Tangi provides `Ok`, `Err` and exhaustive matching; plain TypeScript needs a union definition but no third-party result library.
 
 In a function returning a compatible `Result`, `?` unwraps success or returns the error early. See [npm calls](/projects/interop/#trust-at-the-boundary) for boundary handling. Apply these ideas in [checkout validation](/tutorials/checkout/) and the [readings report](/tutorials/readings/).
 
@@ -98,7 +98,7 @@ In a function returning a compatible `Result`, `?` unwraps success or returns th
 
 When a missing value should stop the workflow, convert it to a specific error at the lookup. Only a successful lookup reaches `save`.
 
-```floe title="confirm.fl"
+```tangi title="confirm.tg"
 export async fn confirm(
     lookup: () -> Promise<Option<number>>,
     save: (number) -> Promise<Option<string>>,
@@ -127,7 +127,7 @@ Both versions preserve ID `0` and a receipt of `""`. A rejected promise still re
 
 Use the same mapper for both. The first promise moves the chain to `Promise<Result<…>>` or `Promise<Option<…>>`. A synchronous chain stays synchronous. Use `map` for a value and `flatMap` when the callback can return another failure.
 
-```floe title="quote.fl"
+```tangi title="quote.tg"
 export fn quote(
     order: Result<number, string>,
     lookup: (number) -> Promise<number>,
@@ -155,7 +155,7 @@ export async function quote(
 A failed order must never reach the payment service. Pass a counting callback to see which branch runs. Even the skipped branch returns a promise, so both calls have the same interface.
 
 ```ts title="main.ts"
-import { quote } from "#floe/quote";
+import { quote } from "#tangi/quote";
 let saves = 0;
 const lookup = async (id: number) => id * 100;
 const discount = (price: number) => price - 20;
@@ -180,7 +180,7 @@ An arrow that uses `.await` or `|> await` is async, even without an explicit `as
 
 An anonymous visitor has no account to load. Show a guest label instead of making a request. The first map does I/O, the second is a pure calculation. Neither runs for an absent ID.
 
-```floe title="credit.fl"
+```tangi title="credit.tg"
 export fn credit(
     id: Option<number>,
     load: (number) -> Promise<number>,
@@ -196,7 +196,7 @@ export async function credit(id: number | undefined, load: (id: number) => Promi
 ```
 
 ```ts title="main.ts"
-import { credit } from "#floe/credit";
+import { credit } from "#tangi/credit";
 let reads = 0;
 const load = async (id: number) => {
   reads++;
@@ -217,7 +217,7 @@ Use `findUser(id).await?` when a promise resolves to a Result or Option. The `.a
 
 A method named `await` is still called as `object.await()`. To read a record field named `await`, destructure it with an alias such as `{ await: value }`. Parameter defaults cannot await or propagate; do that in the function body.
 
-```floe title="shipping.fl"
+```tangi title="shipping.tg"
 export fn shipping(
     input: Result<number, string>,
     lookup: (number) -> Promise<Option<number>>,
@@ -242,13 +242,13 @@ export async function shipping(
 }
 ```
 
-An invalid input skips the lookup. A missing price becomes a domain error through `Option.toResult`; zero remains a valid price. Return `Ok` or `Some` explicitly. Without an annotation, Floe infers the union of the errors returned by `?` and the final expression. A rejected promise still rejects.
+An invalid input skips the lookup. A missing price becomes a domain error through `Option.toResult`; zero remains a valid price. Return `Ok` or `Some` explicitly. Without an annotation, Tangi infers the union of the errors returned by `?` and the final expression. A rejected promise still rejects.
 
 ## Preserve different failure reasons
 
 Suppose a checkout can fail locally with a message or remotely with an HTTP status. Keep both when the caller can act on them differently. The checkout needs the original quantity as well as the fetched price, so local bindings make the dependency clearer than a chain of callbacks.
 
-```floe title="checkout.fl"
+```tangi title="checkout.tg"
 export fn checkout(
     quantity: Result<number, string>,
     price: () -> Promise<Result<number, number>>,
@@ -273,7 +273,7 @@ export async function checkout(
 ```
 
 ```ts title="main.ts"
-import { checkout } from "#floe/checkout";
+import { checkout } from "#tangi/checkout";
 const unavailable = async () => ({ ok: false, error: 503 }) as const;
 const local = await checkout({ ok: false, error: "invalid quantity" }, unavailable);
 const remote = await checkout({ ok: true, value: 2 }, unavailable);
@@ -289,7 +289,7 @@ The inferred error is `string | number`. An explicit `Result<number, string>` in
 
 ## Hide parser details at a public boundary
 
-```floe title="parse-input.fl"
+```tangi title="parse-input.tg"
 export fn parseInput(text: string): Result<unknown, string> {
     JSON.parse<unknown>(text) |> Result.withError("Malformed JSON.")
 }
@@ -306,7 +306,7 @@ export function parseInput(text: string) {
 ```
 
 ```ts title="main.ts"
-import { parseInput } from "#floe/parse-input";
+import { parseInput } from "#tangi/parse-input";
 const zero = parseInput("0");
 const bad = parseInput("{");
 console.log(zero.ok && zero.value, !bad.ok && bad.error);
@@ -322,7 +322,7 @@ The replacement is evaluated even on success. For expensive work, pass a callbac
 
 Use `collect` when the caller can fix several inputs at once. Both checks below run even if the first fails. If both fail, the errors arrive in input order. For dependent steps, use ordinary `?` so the first failure stops the sequence.
 
-```floe title="readings.fl"
+```tangi title="readings.tg"
 export fn checkPair(first: Result<number, string>, second: Result<number, string>): Result<number, Array<string>> {
     collect {
         const start = first?

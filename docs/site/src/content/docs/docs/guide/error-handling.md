@@ -2,11 +2,11 @@
 title: Error Handling
 ---
 
-Floe replaces exceptions with `Result<T, E>` and replaces null checks with `Option<T>`. Every error path is visible in the type system.
+Tangi replaces exceptions with `Result<T, E>` and replaces null checks with `Option<T>`. Every error path is visible in the type system.
 
 ## Result
 
-```floe
+```tangi
 fn divide(a: number, b: number): Result<number, string> {
   match b {
     0 -> Err("division by zero"),
@@ -17,7 +17,7 @@ fn divide(a: number, b: number): Result<number, string> {
 
 You **must** handle the result:
 
-```floe
+```tangi
 match divide(10, 3) {
   Ok(value) -> Console.log(value),
   Err(msg) -> Console.error(msg),
@@ -26,7 +26,7 @@ match divide(10, 3) {
 
 Ignoring a `Result` is a compile error:
 
-```floe
+```tangi
 // Error: Result must be handled
 divide(10, 3)
 ```
@@ -39,13 +39,13 @@ has required `ok: true` and `value: T` fields, and its failure arm has required
 Reversed tags, broad booleans, string tags, optional tags, and optional payloads
 are not Results: matching them as `Ok`/`Err` would read the wrong or missing
 payload. Normalize such APIs in a TypeScript adapter before using Result
-matching or `?` in Floe.
+matching or `?` in Tangi.
 
 ## The `?` Operator
 
 Propagate errors early instead of nesting matches:
 
-```floe
+```tangi
 fn processOrder(id: string): Result<Receipt, Error> {
   const order = fetchOrder(id)?       // returns Err early if it fails
   const payment = chargeCard(order)?  // same here
@@ -63,7 +63,7 @@ Using `?` outside a function that returns `Result` is a compile error.
 
 Normally, `?` short-circuits on the first error. But sometimes you want **all** errors at once -- form validation, batch processing, config parsing. The `collect` block changes `?` from short-circuiting to accumulating:
 
-```floe
+```tangi
 fn validateForm(input: FormInput): Result<ValidForm, Array<ValidationError>> {
     collect {
         const name = input.name |> validateName?
@@ -100,7 +100,7 @@ Use regular `?` when operations are dependent (step 2 needs step 1's result). Us
 
 ### Real-world example: API config
 
-```floe
+```tangi
 struct ApiConfig {
     baseUrl: string,
     apiKey: string,
@@ -123,7 +123,7 @@ fn loadConfig(env: Env): Result<ApiConfig, Array<ConfigError>> {
 
 For a variable number of independent checks, use ordinary collection functions:
 
-```floe
+```tangi
 // Require every item to parse, accumulating every error.
 const checked = inputs |> Array.map((s) => Number.parse(s) |> Result.mapErr((_error) => s)) |> Result.collect
 // Result<Array<number>, Array<string>>; empty input is Ok([]).
@@ -143,7 +143,7 @@ first error from an already evaluated array. No new syntax is needed.
 
 When composing functions with different error types, use `Result.mapErr` to convert errors into a domain type. Variant constructors can be passed directly as functions:
 
-```floe
+```tangi
 enum AppError { Validation { errors: Array<string> }, Api { message: string }, }
 
 fn saveTodo(text: string, id: string): Result<Todo, AppError> {
@@ -166,7 +166,7 @@ without annotations. Wrap the payload in a record or use a tagged union to
 preserve those states. For partial updates, use `Settable<string>`: `Unchanged`
 omits the field, `Clear` writes `null` and `Value("")` writes an empty string.
 
-```floe
+```tangi
 fn findUser(id: string): Option<User> {
   match users |> find(.id == id) {
     Some(user) -> Some(user),
@@ -177,7 +177,7 @@ fn findUser(id: string): Option<User> {
 
 Handle with match:
 
-```floe
+```tangi
 match findUser("123") {
   Some(user) -> greet(user.name),
   None -> greet("stranger"),
@@ -186,12 +186,12 @@ match findUser("123") {
 
 ## npm Interop
 
-When importing from npm packages, Floe preserves null and converts undefined to Option:
+When importing from npm packages, Tangi preserves null and converts undefined to Option:
 
-```floe
+```tangi
 import { getElementById } from "some-dom-lib"
 // .d.ts says: getElementById(id: string): Element | null
-// Floe sees: getElementById(id: string) -> Element | null
+// Tangi sees: getElementById(id: string) -> Element | null
 ```
 
 The boundary wrapping also converts:
@@ -201,7 +201,7 @@ The boundary wrapping also converts:
 
 npm imports are untrusted by default -- calls are auto-wrapped in `Result<T, Error>`. Use `trusted` to mark safe imports that can be called directly:
 
-```floe
+```tangi
 import { parseYaml } from "yaml-lib"                // untrusted (default)
 const data = parseYaml(input)?                       // Result<T, Error>, ? unwraps
 
@@ -209,17 +209,17 @@ import trusted { useState } from "react"             // trusted = direct call
 const (count, setCount) = useState(0)
 ```
 
-This means npm libraries work transparently with Floe's type system.
+This means npm libraries work transparently with Tangi's type system.
 
 ## `todo` and `unreachable`
 
-Floe provides two built-in expressions for common development patterns:
+Tangi provides two built-in expressions for common development patterns:
 
 ### `todo` - Not Yet Implemented
 
 Use `todo` as a placeholder in unfinished code. It type-checks as `never`, so it satisfies any return type. The compiler emits a warning to remind you to replace it.
 
-```floe
+```tangi
 fn processPayment(order: Order): Result<Receipt, Error> {
   todo  // warning: placeholder that will panic at runtime
 }
@@ -231,7 +231,7 @@ At runtime, `todo` throws `Error("not implemented")`.
 
 Use `unreachable` to assert that a code path should never execute. Like `todo`, it has type `never`, but unlike `todo`, it does not emit a warning.
 
-```floe
+```tangi
 fn direction(key: string): string {
   match key {
     "w" -> "up",
@@ -254,7 +254,7 @@ For runtime type validation with `parse<T>`, see [Type-Driven Features](/docs/gu
 
 ## Comparison with TypeScript
 
-| TypeScript | Floe |
+| TypeScript | Tangi |
 |---|---|
 | `T \| null` | `T \| null` (use `Option.fromNullable` to collapse null deliberately) |
 | `try/catch` | `Result<T, E>` |

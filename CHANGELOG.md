@@ -1,17 +1,16 @@
 # Changelog
 
-All notable changes to Floe will be documented in this file.
+## Unreleased — Tangi
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/),
-and this project adheres to [Semantic Versioning](https://semver.org/).
+- Rename the compiler and command to `tangi`, source files to `.tg`, configuration to `tangi.jsonc`, and build output to `.tangi/`. Use `@tangilang/*` integrations and rebuild generated declarations.
 
-## Unreleased
+## Floe history
 
 ### Private fork release `0.37.0-privfloe.1`
 
 - **Source changes:** `JSON.stringify` returns `Option<string>`. `RegExp.exec` preserves missing captures as `None`. Replace `Option.flatten` with `flatMap` at the producing call. No declaration migration is needed from 0.36.
 - Pass standard library functions as callbacks and use qualified pipe suggestions where names collide. Result traversal skips missing array indices without losing the order of present elements.
-- [Upgrade and rollback](site/src/content/docs/start.md#upgrade-from-036) · [Compatibility](floe-roadmap/COMPATIBILITY.md)
+- [Upgrade and rollback](site/src/content/docs/start.md#upgrade-from-036) · [Compatibility](tangi-roadmap/COMPATIBILITY.md)
 
 ### Private fork release `0.36.0-privfloe.2`
 
@@ -21,28 +20,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Trait methods inherit contract visibility. The migrator removes redundant exports and stops on ambiguous method calls instead of guessing the receiver.
 - Editor references and rename follow method owners, including calls inside interpolations. Quick fixes help qualify legacy calls and convert nominal declarations.
 - Use `internal` for declarations shared within one package. An inherent method can override the visibility of its block without exposing a less visible owner.
-- [Application comparisons](floe-roadmap/APPLICATIONS.md) · [Upgrade and rollback](site/src/content/docs/start.md#upgrade-from-035)
+- [Application comparisons](tangi-roadmap/APPLICATIONS.md) · [Upgrade and rollback](site/src/content/docs/start.md#upgrade-from-035)
 
 ### Private fork release `0.35.0-privfloe.1`
 
 - **Migration:** Only `undefined` means `None`. A required TypeScript `T | null` stays nullable, and `Some(null)` is present. Use `Option.fromNullable` when a caller intentionally treats null as missing. Rebuild consumers and generated helpers together.
 - The compiler emits ordinary blocks and returns for complex tail branches, keeps simple choices inline, and preserves readable integer thresholds such as `2000`.
 - Safer direct calls and shared validators reduce generated scaffolding. Captures remain where a getter, promise, guard or failure could change evaluation order.
-- [Upgrade and rollback](site/src/content/docs/start.md#upgrade-from-034) · [Output and performance measurements](floe-roadmap/BASELINE.md)
+- [Upgrade and rollback](site/src/content/docs/start.md#upgrade-from-034) · [Output and performance measurements](tangi-roadmap/BASELINE.md)
 
 ### Private fork release `0.34.0-privfloe.1`
 
 - Look up keys on imported string dictionaries with `Record.get`. A missing key stays distinct from a stored zero.
 - Calls accepting an intersection of closed records now check the required fields on both sides, including records private to the dependency.
 - Generated TypeScript preserves supplied rest arguments under `noUncheckedIndexedAccess`, including calls that distinguish omitted updates from explicit clears.
-- [TypeScript support and adapters](site/src/content/docs/projects/interop.md#what-crosses-directly) · [Upgrade and rollback](site/src/content/docs/start.md#upgrade-from-033) · [Measurements](floe-roadmap/BASELINE.md)
+- [TypeScript support and adapters](site/src/content/docs/projects/interop.md#what-crosses-directly) · [Upgrade and rollback](site/src/content/docs/start.md#upgrade-from-033) · [Measurements](tangi-roadmap/BASELINE.md)
 
 ### Private fork release `0.33.0-privfloe.1`
 
 - `match` now reports a constructor that cannot belong to a known subject, even if a later arm matches everything. Match the original union or use a pattern for its payload.
 - Overlapping boolean arms, including tuple fields, keep first-match behavior without triggering TypeScript's disjoint-literal error.
 - An optional TypeScript boolean retains its payload type when the module also uses `Record.get`. Explicit `false` remains present.
-- [Upgrade and rollback](site/src/content/docs/start.md#upgrade-from-032) · [Semantic qualification](https://github.com/cowgoesmeow/privfloe/blob/v0.33.0-privfloe.1/floe-roadmap/TASKS.md) · [Measurements](floe-roadmap/BASELINE.md)
+- [Upgrade and rollback](site/src/content/docs/start.md#upgrade-from-032) · [Semantic qualification](https://github.com/cowgoesmeow/privfloe/blob/v0.33.0-privfloe.1/tangi-roadmap/TASKS.md) · [Measurements](tangi-roadmap/BASELINE.md)
 
 ### Private fork release `0.32.0-privfloe.1`
 
@@ -118,14 +117,14 @@ Qualified pipe completions now respect Floe modules in TypeScript projects. Rebu
 - Editor diagnostics identify the argument behind a conflicting type. Missing-match fixes retain nested generic payloads.
 - Eligible functions returning `Array.filterMap` use a direct loop. Adjacent stages stay separate so callback order and exception behavior are unchanged. Repeated builds skip unnecessary cache reads.
 - Generated maps retain original source paths and symbol names. Use `node --enable-source-maps` for Floe stack locations; the [CLI guide](docs/site/src/content/docs/docs/reference/cli.md) covers external remapping for Bun.
-- Install the checksummed `floe-vscode-0.26.0-privfloe.1.vsix` alongside the mise CLI. The extension version is `0.26.1`. See [compatibility and rollback](floe-roadmap/COMPATIBILITY.md) before upgrading.
+- Install the checksummed `floe-vscode-0.26.0-privfloe.1.vsix` alongside the mise CLI. The extension version is `0.26.1`. See [compatibility and rollback](tangi-roadmap/COMPATIBILITY.md) before upgrading.
 
 ### Private fork release `0.25.0-privfloe.1`
 
 - Standalone and library projects can import `src/ice.fl` as `#floe/ice` from JavaScript and TypeScript. `floe build` and `floe watch` share `dist/`. Run `floe add imports` to enable this in an existing ESM package.
 - Generic variant constructors use the expected type and payloads together. Conflicting arguments are diagnosed before emission.
 - Forward a Result to a TypeScript consumer accepting modern Error objects, including optional unknown causes. Strict checks still reject incompatible payloads.
-- Synchronous matches can capture a computed subject once without creating a closure. The [benchmarks](floe-roadmap/BASELINE.md) compare generated code with handwritten TypeScript.
+- Synchronous matches can capture a computed subject once without creating a closure. The [benchmarks](tangi-roadmap/BASELINE.md) compare generated code with handwritten TypeScript.
 - Builds serialize output changes and recover interrupted publication on the next build. Keep recovery directories until the build succeeds; conflicting manual edits stop recovery.
 - Sibling imports skip redundant configuration searches. Editor snapshots release code generation data after checking.
 
@@ -136,7 +135,7 @@ Qualified pipe completions now respect Floe modules in TypeScript projects. Rebu
 - Strict TypeScript callbacks retain optional record properties. Import `Variant` and `assertNever` from the generated `/helpers` entry when enabled. No additional package is required.
 - The React and TanStack templates now model publishing in Floe and keep hooks, events and markup in TSX. Existing projects keep their current components.
 - Mixed tests report original TypeScript helper locations across rewritten imports. Ambiguous migration imports explain how to choose the intended source.
-- Warm checks reuse results across shared dependencies, the editor drops obsolete check receipts and large repeat builds validate owned outputs concurrently. See [measurements](floe-roadmap/BASELINE.md).
+- Warm checks reuse results across shared dependencies, the editor drops obsolete check receipts and large repeat builds validate owned outputs concurrently. See [measurements](tangi-roadmap/BASELINE.md).
 
 ### Private fork release `0.23.0-privfloe.1`
 
@@ -153,7 +152,7 @@ Qualified pipe completions now respect Floe modules in TypeScript projects. Rebu
 - Named and piped generic calls infer callback inputs from other arguments, including imported functions. When constraints conflict, diagnostics point back to the argument or field that established the type.
 - Optional TypeScript properties are read once. Omission stays distinct from a nullable update, and indexed reads preserve optionality across literal keys and tuple positions.
 - Record patterns keep nested conditions and renamed bindings through formatting and compilation. Exhaustiveness checks cover finite tuple and record payloads; guarded arms still need an unguarded alternative.
-- Repeated checks reuse clean results for eligible projects. Imported functions retain signatures instead of whole bodies. See [measurements](floe-roadmap/BASELINE.md) and [upgrade and rollback](floe-roadmap/COMPATIBILITY.md#upgrade-and-rollback).
+- Repeated checks reuse clean results for eligible projects. Imported functions retain signatures instead of whole bodies. See [measurements](tangi-roadmap/BASELINE.md) and [upgrade and rollback](tangi-roadmap/COMPATIBILITY.md#upgrade-and-rollback).
 
 ### Private fork release `0.21.0-privfloe.1`
 
@@ -161,14 +160,14 @@ Qualified pipe completions now respect Floe modules in TypeScript projects. Rebu
 - Builds avoid unnecessary backup probes for new files and repeated directory checks for unchanged files. Changed and stale outputs are revalidated before mutation.
 - Array.filterMap gives inline callbacks a contextual type and avoids allocating capture wrappers for factory arguments. Each call site keeps its own loop to avoid slowing down unrelated callbacks.
 - Run `bun run bench:generated` with `FLOE_BASELINE` and `FLOE` to compare emitted and bundled size, sampled allocation volume and warmed Node execution.
-- See [measurements](floe-roadmap/BASELINE.md) and the [rolling roadmap](floe-roadmap/README.md).
+- See [measurements](tangi-roadmap/BASELINE.md) and the [rolling roadmap](tangi-roadmap/README.md).
 
 ### Private fork release `0.20.0-privfloe.1`
 
 - `Array.findMap` stops at the first successful transformation. Zero, `false` and empty strings count as successes.
 - A selected unit-valued match arm no longer falls through to later guards or effects.
 - Restrictive constructor patterns no longer cover an entire variant. Cover the remaining payloads or add an unguarded fallback.
-- See [measurements](floe-roadmap/BASELINE.md) and the [rolling roadmap](floe-roadmap/README.md).
+- See [measurements](tangi-roadmap/BASELINE.md) and the [rolling roadmap](tangi-roadmap/README.md).
 
 ### Private fork release `0.19.0-privfloe.1`
 
@@ -176,7 +175,7 @@ Qualified pipe completions now respect Floe modules in TypeScript projects. Rebu
 - Record utilities resolve through generic aliases of imported shapes. Invalid `Pick` keys are diagnosed.
 - Imported result unions need matching literal boolean tags and required payloads. Malformed declarations no longer acquire an unsafe `Result` shape.
 - Computed `Unchanged` values omit defaulted `Settable` fields, including spread updates. `Clear` still writes `null`.
-- See [measurements](floe-roadmap/BASELINE.md) and the [rolling roadmap](floe-roadmap/README.md).
+- See [measurements](tangi-roadmap/BASELINE.md) and the [rolling roadmap](tangi-roadmap/README.md).
 
 ### Private fork release `0.18.0-privfloe.1`
 
@@ -185,7 +184,7 @@ Qualified pipe completions now respect Floe modules in TypeScript projects. Rebu
 - `Option.toResultElse` builds an error only for a missing value.
 - Typed imports omit absent optional properties in both directions. Explicit nullable clears remain `null`. Reconstruct required record fields explicitly when an imported property can be missing.
 - Repeat builds avoid rebuilding identical ownership metadata after verifying the output files.
-- See [measurements](floe-roadmap/BASELINE.md) and the [rolling roadmap](floe-roadmap/README.md).
+- See [measurements](tangi-roadmap/BASELINE.md) and the [rolling roadmap](tangi-roadmap/README.md).
 
 ### Private fork release `0.17.0-privfloe.1`
 
@@ -193,7 +192,7 @@ Qualified pipe completions now respect Floe modules in TypeScript projects. Rebu
 - Editing TypeScript dependencies can reuse the language server's loaded libraries. Changes to package discovery and configuration still invalidate the session.
 - A conflicting `if` branch now highlights its result rather than the whole block. The editor and `floe check --fix` can unquote a boolean used as a condition. Other nonboolean values get guidance rather than guessed conversions.
 - Guides and examples distinguish pipe operators, placeholders, constructors and types. Inline expressions follow the selected light or dark theme.
-- See the [upgrade guide](floe-roadmap/README.md#upgrading-from-016), [measurements](floe-roadmap/BASELINE.md) and [compatibility audit](floe-roadmap/COMPATIBILITY.md).
+- See the [upgrade guide](tangi-roadmap/README.md#upgrading-from-016), [measurements](tangi-roadmap/BASELINE.md) and [compatibility audit](tangi-roadmap/COMPATIBILITY.md).
 
 ### Private fork release `0.16.0-privfloe.1`
 
@@ -201,7 +200,7 @@ Qualified pipe completions now respect Floe modules in TypeScript projects. Rebu
 - Warm builds check the compiler's full contents in parallel. Large projects reuse file lookups during a single resolution without carrying stale results into later edits.
 - The language server coalesces a watched dependency change with an immediately following source edit. It still waits for fresh diagnostics.
 - `floe migrate` converts a returning guard followed by a fallback return. It flags unsupported operators and rejects generic nullable inputs that could change strict absence checks.
-- See the [upgrade guide](floe-roadmap/README.md#upgrading-from-015), [measurements](floe-roadmap/BASELINE.md) and [compatibility audit](floe-roadmap/COMPATIBILITY.md).
+- See the [upgrade guide](tangi-roadmap/README.md#upgrading-from-015), [measurements](tangi-roadmap/BASELINE.md) and [compatibility audit](tangi-roadmap/COMPATIBILITY.md).
 
 ### Private fork release `0.15.0-privfloe.1`
 
@@ -209,7 +208,7 @@ Qualified pipe completions now respect Floe modules in TypeScript projects. Rebu
 - Large builds reuse TypeScript configuration lookups within one resolution and follow reverse imports to select affected outputs.
 - Editors wait for fresh results after a dependency changes and reuse unaffected compiler state. Creating or deleting dependencies still triggers discovery.
 - Runtime spelling suggestions now agree between validation and the editor. `floe config init` directs you to the active file. Migration diagnostics explain where to keep null handling and potentially throwing initializers in TypeScript.
-- Expanded strict consumer coverage for Zod transformations and TanStack Query overloads. See the [upgrade guide](floe-roadmap/README.md#upgrading-from-014) and [measurements](floe-roadmap/BASELINE.md).
+- Expanded strict consumer coverage for Zod transformations and TanStack Query overloads. See the [upgrade guide](tangi-roadmap/README.md#upgrading-from-014) and [measurements](tangi-roadmap/BASELINE.md).
 
 ### Private fork release `0.14.0-privfloe.1`
 
@@ -217,8 +216,8 @@ Qualified pipe completions now respect Floe modules in TypeScript projects. Rebu
 - Unterminated strings now fail compilation. Close the literal with an unescaped quote before upgrading.
 - Diagnostics for unsupported TypeScript fields show the nested path that needs an adapter. The package checks cover direct date-fns and Valibot calls and adapters for Zustand and Effect.
 - The language server shares linked completion state within a project. Requests cancelled while waiting no longer occupy a blocking worker, and checking a completion no longer holds the open-document lock.
-- Incremental interface checks skip serializing function bodies when the signature already determines the public type. See the [measurements](floe-roadmap/BASELINE.md) for whole-build results.
-- The [compatibility checks](floe-roadmap/COMPATIBILITY.md) exercise package helper imports, JSON timings and recovery after a failed build, plus mise upgrade and rollback on each archive.
+- Incremental interface checks skip serializing function bodies when the signature already determines the public type. See the [measurements](tangi-roadmap/BASELINE.md) for whole-build results.
+- The [compatibility checks](tangi-roadmap/COMPATIBILITY.md) exercise package helper imports, JSON timings and recovery after a failed build, plus mise upgrade and rollback on each archive.
 
 ### Private fork release `0.13.0-privfloe.1`
 
@@ -228,7 +227,7 @@ Qualified pipe completions now respect Floe modules in TypeScript projects. Rebu
 - Repeat builds can reuse eligible parent-relative imports. Service-backed checks avoid unnecessary local compiler setup without losing configuration warnings.
 - The language server retires unused project state and avoids copying dependency graphs when publishing diagnostics.
 - Type and argument errors explain how to correct the call. Named-argument suggestions avoid occupied parameters; the CLI and editor agree on import and field repairs.
-- Migration supports unaliased local type-only export lists. The [compatibility corpus](floe-roadmap/COMPATIBILITY.md) checks clean mise installs, deployed JavaScript and strict downstream consumers on each release archive.
+- Migration supports unaliased local type-only export lists. The [compatibility corpus](tangi-roadmap/COMPATIBILITY.md) checks clean mise installs, deployed JavaScript and strict downstream consumers on each release archive.
 
 ### Private fork release `0.12.0-privfloe.1`
 
@@ -304,7 +303,7 @@ Qualified pipe completions now respect Floe modules in TypeScript projects. Rebu
 - Template interpolations now require one complete expression. Nested errors point to the original source, and escaped text survives emission. Large files avoid repeated source scans when computing positions.
 - `floe test` discovers suites regardless of whitespace, resolves their local imports and isolates concurrent runs. Broken suites and failed assertions return a failing exit status.
 - `check`, `doctor`, `build` and `test` show compiler warnings without failing warning-only runs. `fmt --check` now fails when a file cannot be verified.
-- The [mise installation guide](docs/site/src/content/docs/docs/guide/installation.md#install-the-compiler) covers pinning and rollback. The [local performance baseline](floe-roadmap/BASELINE.md) covers CLI, watch, editor and Vite workloads.
+- The [mise installation guide](docs/site/src/content/docs/docs/guide/installation.md#install-the-compiler) covers pinning and rollback. The [local performance baseline](tangi-roadmap/BASELINE.md) covers CLI, watch, editor and Vite workloads.
 
 ### Private fork release `0.4.0-privfloe.2`
 
@@ -356,7 +355,7 @@ Qualified pipe completions now respect Floe modules in TypeScript projects. Rebu
 
 **Migration from 0.2:** Keep ABI 1. Upgrade the CLI, core and selected plugins together, including the new Rolldown plugin if used. Existing explicit paths still work. Pathless commands now select package sources; check `floe doctor` before relying on defaults. Reserve the object form of `package.json#floe` for `source`, `outDir` and `emit`; a string still identifies a linked entry. Preview starter edits with `floe add … --dry-run`. Keep the 0.2 application, packs and lockfile until the new build passes. Roll back the built application first, then restore the matching toolchain and lockfile in a fresh directory.
 
-Run `bun run verify:adoption` after a frozen install on Linux x64 glibc. It requires network access for the official generators. See the [adoption gate](https://github.com/cowgoesmeow/privfloe/blob/v0.4.0-privfloe.2/floe-roadmap/TASKS.md#40-adoption-and-release-gate) for the browser checks.
+Run `bun run verify:adoption` after a frozen install on Linux x64 glibc. It requires network access for the official generators. See the [adoption gate](https://github.com/cowgoesmeow/privfloe/blob/v0.4.0-privfloe.2/tangi-roadmap/TASKS.md#40-adoption-and-release-gate) for the browser checks.
 
 ### Checked TypeScript target
 

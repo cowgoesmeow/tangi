@@ -7,9 +7,9 @@ import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "../..");
-const cli = process.env.FLOE_BIN || join(repo, "target/ci/floe");
+const cli = process.env.TANGI_BIN || join(repo, "target/ci/tangi");
 const tsc = join(repo, "node_modules/typescript/bin/tsc");
-const root = mkdtempSync(join(tmpdir(), "floe-mixed-playground-"));
+const root = mkdtempSync(join(tmpdir(), "tangi-mixed-playground-"));
 function run(command, args, success = true) {
   const result = spawnSync(command, args, { cwd: root, encoding: "utf8" });
   if (result.error) throw result.error;
@@ -19,7 +19,7 @@ function run(command, args, success = true) {
 const flags = ["--strict", "--noEmitOnError", "--target", "es2022", "--module", "commonjs", "--outDir", "dist"];
 try {
   for (const dir of ["packages", "apps", "fixtures"]) cpSync(join(here, dir), join(root, dir), { recursive: true });
-  run(cli, ["build", "packages/checkout/index.fl", "--out-dir", "."]);
+  run(cli, ["build", "packages/checkout/index.tg", "--out-dir", "."]);
   const emitted = readFileSync(join(root, "packages/checkout/index.ts"), "utf8");
   assert.ok(!emitted.includes("@ts-nocheck"));
   run(process.execPath, [tsc, ...flags, "apps/receipt/index.ts"]);
@@ -28,9 +28,9 @@ try {
     "Discount cents: 50", "Discount cents: 0", "Unknown coupon", "Bundle 2", "Not stocked"]);
   const rejectedTS = run(process.execPath, [tsc, ...flags, "--noEmit", "fixtures/rejected-consumer.ts"], false);
   assert.match(rejectedTS, /TS2345/);
-  const rejectedFloe = run(cli, ["build", "fixtures/rejected-catalog.fl", "--out-dir", "."], false);
-  assert.match(rejectedFloe, /string/);
-  assert.match(rejectedFloe, /number/);
+  const rejectedTangi = run(cli, ["build", "fixtures/rejected-catalog.tg", "--out-dir", "."], false);
+  assert.match(rejectedTangi, /string/);
+  assert.match(rejectedTangi, /number/);
   assert.ok(!existsSync(join(root, "fixtures/rejected-catalog.ts")));
   cpSync(join(repo, "site/src/demos.ts"), join(root, "demos.ts"));
   run(process.execPath, [tsc, ...flags, "demos.ts"]);
@@ -38,8 +38,8 @@ try {
   for (const name of ["checkout", "findBundle"]) {
     const demo = demos.find(demo => demo.name === name);
     assert.ok(demo, name);
-    writeFileSync(join(root, name + ".fl"), demo.source);
-    run(cli, ["build", name + ".fl", "--out-dir", "."]);
+    writeFileSync(join(root, name + ".tg"), demo.source);
+    run(cli, ["build", name + ".tg", "--out-dir", "."]);
     writeFileSync(join(root, name + "-driver.ts"),
       'import { ' + name + ' } from "./' + name + '"; console.log(JSON.stringify(' + demo.call + '));');
     writeFileSync(join(root, name + "-original.ts"), demo.typescript + '\nconsole.log(JSON.stringify(' + demo.call + '));');
@@ -49,5 +49,5 @@ try {
     }
   }
   console.log(output.trim());
-  console.log("Mixed playground: real TS → Floe → TS runtime, strict consumer, both rejected boundaries and browser migration demo passed.");
+  console.log("Mixed playground: real TS → Tangi → TS runtime, strict consumer, both rejected boundaries and browser migration demo passed.");
 } finally { rmSync(root, { recursive: true, force: true }); }

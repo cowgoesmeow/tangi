@@ -13,7 +13,7 @@ from .conftest import LspClient, diag_errors, open_and_diagnose
 @pytest.fixture
 def lsp(request):
     # Foreign invalidations deliberately refresh every open project.
-    client = LspClient(request.config.getoption("--floe-bin"))
+    client = LspClient(request.config.getoption("--tangi-bin"))
     client.initialize()
     yield client
     client.shutdown()
@@ -38,9 +38,9 @@ def watched(lsp, path, kind=2):
 
 
 def test_open_change_close_and_disk_changes_recheck_the_importer(lsp, tmp_path):
-    dep = tmp_path / "dep.fl"
+    dep = tmp_path / "dep.tg"
     dep.write_text(GOOD)
-    main = (tmp_path / "main.fl").as_uri()
+    main = (tmp_path / "main.tg").as_uri()
     assert not open_and_diagnose(lsp, main, MAIN).errors
     lsp.open_doc(dep.as_uri(), BAD)
     expected = errors(lsp, main)
@@ -67,14 +67,14 @@ def test_open_change_close_and_disk_changes_recheck_the_importer(lsp, tmp_path):
 def test_react_19_jsx_signature_keeps_hook_types(lsp, tmp_path):
     root = Path(__file__).resolve().parents[2]
     (tmp_path / "node_modules").symlink_to(root / "node_modules", target_is_directory=True)
-    source = (root / "tests/lsp/fixtures/FloeCounter.fl").read_text()
-    diagnostics = open_and_diagnose(lsp, (tmp_path / "FloeCounter.fl").as_uri(), source)
+    source = (root / "tests/lsp/fixtures/TangiCounter.tg").read_text()
+    diagnostics = open_and_diagnose(lsp, (tmp_path / "TangiCounter.tg").as_uri(), source)
     assert not diagnostics.all, diagnostics.all
 
 
 def test_watched_foreign_declaration_replaces_prior_diagnostics(lsp, tmp_path):
     lib = tmp_path / "lib.d.ts"
-    main = (tmp_path / "app.fl").as_uri()
+    main = (tmp_path / "app.tg").as_uri()
     source = 'import trusted { twice } from "./lib"\nexport fn run(): number { twice(1) }\n'
     lib.write_text("export declare function twice(n: number): number;")
     assert not open_and_diagnose(lsp, main, source).errors
@@ -88,14 +88,14 @@ def test_watched_foreign_declaration_replaces_prior_diagnostics(lsp, tmp_path):
 
 
 SEMANTIC_EDITS = json.loads(
-    (Path(__file__).resolve().parents[2] / "crates/floe-cli/tests/fixtures/semantic_edits.json").read_text()
+    (Path(__file__).resolve().parents[2] / "crates/tangi-cli/tests/fixtures/semantic_edits.json").read_text()
 )
 
 
 @pytest.mark.parametrize("body", SEMANTIC_EDITS.values(), ids=SEMANTIC_EDITS.keys())
 def test_semantic_dependency_overlay_save_and_repair(lsp, request, tmp_path, body):
-    dep = tmp_path / "dep.fl"
-    main = tmp_path / "main.fl"
+    dep = tmp_path / "dep.tg"
+    main = tmp_path / "main.tg"
     source = f'import {{ value }} from "./dep"\n{body}\n'
     dep.write_text("export fn value(): boolean { true }\n")
     main.write_text(source)
@@ -104,7 +104,7 @@ def test_semantic_dependency_overlay_save_and_repair(lsp, request, tmp_path, bod
 
     def saved_errors():
         result = subprocess.run(
-            [request.config.getoption("--floe-bin"), "check", str(main), "--diagnostics-json"],
+            [request.config.getoption("--tangi-bin"), "check", str(main), "--diagnostics-json"],
             capture_output=True, text=True,
         )
         reports = [json.loads(line) for line in result.stderr.splitlines() if line.startswith("{")]
@@ -133,11 +133,11 @@ def test_semantic_dependency_overlay_save_and_repair(lsp, request, tmp_path, bod
 
 def test_foreign_dependency_change_preserves_cli_editor_diagnostic_parity(lsp, request, tmp_path):
     lib = tmp_path / "lib.d.ts"
-    path = tmp_path / "app.fl"
+    path = tmp_path / "app.tg"
     uri = path.as_uri()
     source = 'import trusted { twice } from "./lib"\nexport fn run(): number { twice(1) }\n'
     path.write_text(source)
-    binary = request.config.getoption("--floe-bin")
+    binary = request.config.getoption("--tangi-bin")
     for iteration, (parameter, valid) in enumerate([("number", True), ("string", False), ("number", True)]):
         lib.write_text(f"export declare function twice(n: {parameter}): number;")
         if iteration == 0:
@@ -170,7 +170,7 @@ export async fn advance(feed: Feed<Delta>): Result<string, string> {
     const _delta = readNext(feed) |> await |> Result.mapErr(message)?
     Ok("done")
 }'''
-    diagnostics = open_and_diagnose(lsp, (tmp_path / "chat.fl").as_uri(), source).errors
+    diagnostics = open_and_diagnose(lsp, (tmp_path / "chat.tg").as_uri(), source).errors
     assert len(diagnostics) == 1, diagnostics
     error = diagnostics[0]
     assert error["range"]["start"]["line"] == 4
@@ -179,7 +179,7 @@ export async fn advance(feed: Feed<Delta>): Result<string, string> {
 
 def test_diagnostic_utf16_range_after_astral_character(lsp, tmp_path):
     source = 'const result = ["\U0001f600", missing]\n'
-    diagnostics = open_and_diagnose(lsp, (tmp_path / "unicode.fl").as_uri(), source)
+    diagnostics = open_and_diagnose(lsp, (tmp_path / "unicode.tg").as_uri(), source)
     error = next(d for d in diagnostics.errors if "missing" in d["message"])
     start = len(source[:source.index("missing")].encode("utf-16-le")) // 2
     assert error["range"] == {"start": {"line": 0, "character": start},
@@ -211,7 +211,7 @@ export fn numberValue(): number {
 export fn stringValue(): string { text(Box(ARGUMENT)) }
 '''.replace("ARGUMENT", argument)
     diagnostics = open_and_diagnose(
-        lsp, (tmp_path / "main.fl").as_uri(), source
+        lsp, (tmp_path / "main.tg").as_uri(), source
     ).errors
     if bad_argument:
         assert len(diagnostics) == 1, diagnostics
@@ -223,7 +223,7 @@ export fn stringValue(): string { text(Box(ARGUMENT)) }
         assert not diagnostics, diagnostics
 
 
-def workspace_package(tmp_path, extension="fl"):
+def workspace_package(tmp_path, extension="tg"):
     """A real Bun-style link, with deliberately stale published declarations."""
     app = tmp_path / "packages" / "app"
     package = tmp_path / "packages" / "shared"
@@ -242,7 +242,7 @@ def workspace_package(tmp_path, extension="fl"):
     manifest.write_text(json.dumps({
         "name": "@demo/shared",
         "exports": {
-            ".": {"floe": f"./src/index.{extension}",
+            ".": {"tangi": f"./src/index.{extension}",
                   "types": "./dist/index.d.ts", "import": "./dist/index.js"},
             "./extra": {"source": f"./src/index.{extension}",
                         "types": "./dist/index.d.ts", "import": "./dist/index.js"},
@@ -265,12 +265,12 @@ def definition_uri(lsp, uri, line, char):
 
 
 @pytest.mark.parametrize("specifier", ["@demo/shared", "@demo/shared/extra"])
-def test_workspace_floe_navigation_and_sibling_source_lifecycle(lsp, tmp_path, specifier):
+def test_workspace_tangi_navigation_and_sibling_source_lifecycle(lsp, tmp_path, specifier):
     app, package, _ = workspace_package(tmp_path)
-    dep = package / "src" / "index.fl"
+    dep = package / "src" / "index.tg"
     dep.write_text(GOOD)
     source = MAIN.replace("./dep", specifier)
-    main = (app / "main.fl").as_uri()
+    main = (app / "main.tg").as_uri()
     assert not open_and_diagnose(lsp, main, source).errors
     assert definition_uri(lsp, main, 0, source.index(specifier) + 2) == dep.as_uri()
     assert definition_uri(lsp, main, 1, VALUE_COLUMN) == dep.as_uri()
@@ -294,15 +294,15 @@ def test_workspace_floe_navigation_and_sibling_source_lifecycle(lsp, tmp_path, s
 
 def test_workspace_manifest_retargets_live_source_and_recovers_after_deletion(lsp, tmp_path):
     app, package, manifest = workspace_package(tmp_path)
-    first = package / "src" / "index.fl"
-    second = package / "src" / "other.fl"
+    first = package / "src" / "index.tg"
+    second = package / "src" / "other.tg"
     first.write_text(GOOD)
     second.write_text(BAD)
     source = MAIN.replace("./dep", "@demo/shared")
-    main = (app / "main.fl").as_uri()
+    main = (app / "main.tg").as_uri()
     assert not open_and_diagnose(lsp, main, source).errors
     original = manifest.read_text()
-    manifest.write_text(original.replace("./src/index.fl", "./src/other.fl"))
+    manifest.write_text(original.replace("./src/index.tg", "./src/other.tg"))
     watched(lsp, manifest)
     assert errors(lsp, main)
     assert definition_uri(lsp, main, 1, VALUE_COLUMN) == second.as_uri()
@@ -320,7 +320,7 @@ def test_opaque_workspace_initializer_requires_validation(lsp, tmp_path, result)
     app, package, _ = workspace_package(tmp_path, "ts")
     dep = package / "src/index.ts"
     dep.write_text(f"export function value(): {result} {{ return 1; }}\n")
-    main = (app / "main.fl").as_uri()
+    main = (app / "main.tg").as_uri()
     source = 'import trusted { value } from "@demo/shared"\nexport const answer = value()\n'
     diagnostics = open_and_diagnose(lsp, main, source).errors
     [error] = [d for d in diagnostics if d["code"] == "E059"]
@@ -332,13 +332,13 @@ def test_opaque_workspace_initializer_requires_validation(lsp, tmp_path, result)
     assert not errors(lsp, main)
 
 
-def test_component_ref_is_checked_at_the_floe_attribute(lsp, tmp_path):
+def test_component_ref_is_checked_at_the_tangi_attribute(lsp, tmp_path):
     (tmp_path / "sdk.ts").write_text(
         'export function Panel(props: { ref: { current: number } }) { return null; }\n'
     )
     source = ('import trusted { Panel } from "./sdk"\n'
               'export fn view(): JSX.Element { <Panel ref={"bad"} /> }\n')
-    main = (tmp_path / "view.fl").as_uri()
+    main = (tmp_path / "view.tg").as_uri()
     diagnostics = open_and_diagnose(lsp, main, source).errors
     [error] = [d for d in diagnostics if d["code"] == "TS2322"]
     start = source.splitlines()[1].index("ref=")
@@ -354,7 +354,7 @@ def test_workspace_typescript_navigation_and_sibling_invalidation(lsp, tmp_path,
     dep.write_text(good)
     source = ('import trusted { value } from "@demo/shared"\n'
               'export fn run(): number { value() }\n')
-    main = (app / "main.fl").as_uri()
+    main = (app / "main.tg").as_uri()
     assert not open_and_diagnose(lsp, main, source).errors
     assert definition_uri(lsp, main, 0, source.index("@demo/shared") + 2) == dep.as_uri()
     assert definition_uri(lsp, main, 1, VALUE_COLUMN) == dep.as_uri()
@@ -371,8 +371,8 @@ def test_workspace_typescript_navigation_and_sibling_invalidation(lsp, tmp_path,
 
 def test_workspace_alias_config_changes_and_deletion_recheck_importer(lsp, tmp_path):
     app, package, _ = workspace_package(tmp_path)
-    good = package / "src" / "index.fl"
-    bad = package / "src" / "bad.fl"
+    good = package / "src" / "index.tg"
+    bad = package / "src" / "bad.tg"
     good.write_text(GOOD)
     bad.write_text(BAD)
     config = app / "tsconfig.json"
@@ -380,19 +380,19 @@ def test_workspace_alias_config_changes_and_deletion_recheck_importer(lsp, tmp_p
         config.write_text(json.dumps({
             "compilerOptions": {"paths": {"#shared": [target]}},
         }))
-    configure("../shared/src/index.fl")
+    configure("../shared/src/index.tg")
     source = MAIN.replace("./dep", "#shared")
-    main = (app / "main.fl").as_uri()
+    main = (app / "main.tg").as_uri()
     assert not open_and_diagnose(lsp, main, source).errors
     assert definition_uri(lsp, main, 1, VALUE_COLUMN) == good.as_uri()
-    configure("../shared/src/bad.fl")
+    configure("../shared/src/bad.tg")
     watched(lsp, config)
     assert errors(lsp, main)
     assert definition_uri(lsp, main, 1, VALUE_COLUMN) == bad.as_uri()
     config.unlink()
     watched(lsp, config, 3)
     assert errors(lsp, main)
-    configure("../shared/src/index.fl")
+    configure("../shared/src/index.tg")
     watched(lsp, config, 1)
     assert not errors(lsp, main)
 
@@ -400,10 +400,10 @@ def test_workspace_alias_config_changes_and_deletion_recheck_importer(lsp, tmp_p
 def test_jsonc_changes_recheck_shared_buffers_without_cross_target_leaks(lsp, tmp_path):
     base = tmp_path / "base.jsonc"
     base.write_text('{"environments":{"web":"browser","lib":"es"}}')
-    (tmp_path / "floe.jsonc").write_text('{\n// Inherit the targets.\n"extends":"./base.jsonc",\n}')
+    (tmp_path / "tangi.jsonc").write_text('{\n// Inherit the targets.\n"extends":"./base.jsonc",\n}')
     source = "export fn title(): string { document.title }"
-    web = (tmp_path / "title.web.fl").as_uri()
-    shared = (tmp_path / "title.fl").as_uri()
+    web = (tmp_path / "title.web.tg").as_uri()
+    shared = (tmp_path / "title.tg").as_uri()
     assert not open_and_diagnose(lsp, web, source).errors
     diagnostics = open_and_diagnose(lsp, shared, source).errors
     assert any("lib" in d["message"] and "document" in d["message"] for d in diagnostics)
@@ -414,7 +414,7 @@ def test_jsonc_changes_recheck_shared_buffers_without_cross_target_leaks(lsp, tm
 
 def test_rejected_watch_registration_refreshes_declarations_on_edit(request, tmp_path):
     app, _, _ = workspace_package(tmp_path)
-    client = LspClient(request.config.getoption("--floe-bin"))
+    client = LspClient(request.config.getoption("--tangi-bin"))
     try:
         message = client.send("initialize", {
             "rootUri": app.as_uri(),
@@ -430,7 +430,7 @@ def test_rejected_watch_registration_refreshes_declarations_on_edit(request, tmp
         assert any("next edit" in log["params"]["message"] for log in logs)
 
         lib = app / "lib.d.ts"
-        uri = (app / "main.fl").as_uri()
+        uri = (app / "main.tg").as_uri()
         source = 'import trusted { twice } from "./lib"\nexport fn run(): number { twice(1) }\n'
         lib.write_text("export declare function twice(n: number): number;")
         assert not open_and_diagnose(client, uri, source).errors
@@ -447,7 +447,7 @@ def test_rejected_watch_registration_refreshes_declarations_on_edit(request, tmp
 
 def test_workspace_watch_registration_includes_sibling_packages(request, tmp_path):
     app, _, _ = workspace_package(tmp_path)
-    client = LspClient(request.config.getoption("--floe-bin"))
+    client = LspClient(request.config.getoption("--tangi-bin"))
     try:
         message = client.send("initialize", {
             "rootUri": app.as_uri(),
@@ -467,7 +467,7 @@ def test_workspace_watch_registration_includes_sibling_packages(request, tmp_pat
         assert any(
             isinstance(watcher["globPattern"], dict)
             and watcher["globPattern"]["baseUri"] == tmp_path.as_uri()
-            and "fl" in watcher["globPattern"]["pattern"]
+            and "tg" in watcher["globPattern"]["pattern"]
             and "jsonc" in watcher["globPattern"]["pattern"]
             for watcher in watchers
         ), watchers
@@ -476,11 +476,11 @@ def test_workspace_watch_registration_includes_sibling_packages(request, tmp_pat
 
 
 def test_unicode_diagnostics_agree_with_cli_and_recover_on_unsaved_edits(lsp, tmp_path, request):
-    path = tmp_path / "unicode.fl"
+    path = tmp_path / "unicode.tg"
     uri = path.as_uri()
     bad = 'const result = ["𝄞", missing]\n'
     path.write_text(bad)
-    binary = Path(request.config.getoption("--floe-bin")).resolve()
+    binary = Path(request.config.getoption("--tangi-bin")).resolve()
     result = subprocess.run([binary, "check", path], cwd=tmp_path, capture_output=True, text=True)
     assert result.returncode == 1
     output = re.sub(r"\x1b\[[0-9;]*m", "", result.stderr)
@@ -489,7 +489,7 @@ def test_unicode_diagnostics_agree_with_cli_and_recover_on_unsaved_edits(lsp, tm
     headline, help_text = error["message"].split("\nhelp: ", 1)
     assert headline in output
     assert help_text in output
-    assert f"unicode.fl:1:{bad.index('missing') + 1}" in output
+    assert f"unicode.tg:1:{bad.index('missing') + 1}" in output
     start = len(bad.split("missing")[0].encode("utf-16-le")) // 2
     assert error["range"]["start"] == {"line": 0, "character": start}
     for version, text, failed in [(2, 'const result = [', True), (3, 'const result = ["𝄞"]\n', False)]:
@@ -502,9 +502,9 @@ def test_unicode_diagnostics_agree_with_cli_and_recover_on_unsaved_edits(lsp, tm
 
 
 def test_import_definition_ignores_comments_prefixes_and_nested_bindings(lsp, tmp_path):
-    path = tmp_path / "dep.fl"
+    path = tmp_path / "dep.tg"
     path.write_text('// export const value\nexport fn valueExtra(): number {\n    const value = 2\n    value\n}\n' + GOOD)
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     assert not open_and_diagnose(lsp, uri, MAIN).errors
     location = lsp.goto_definition(uri, 1, VALUE_COLUMN)["result"]
     assert location["uri"] == path.as_uri()
@@ -519,7 +519,7 @@ def test_import_definition_ignores_comments_prefixes_and_nested_bindings(lsp, tm
 def test_imported_standard_map_identity_and_dependency_updates(lsp, tmp_path, declaration):
     dep = tmp_path / "states.ts"
     dep.write_text(declaration)
-    main = (tmp_path / "main.fl").as_uri()
+    main = (tmp_path / "main.tg").as_uri()
     source = '''import { states } from "./states"
 export fn lookup(key: string): Option<string> { Map.get(states, key) }
 export fn present(key: string): boolean { Map.has(states, key) }
@@ -559,7 +559,7 @@ export fn update() { states |> Map.set("ready", "yes") }
 export fn method() { local.get("ready") }
 export fn nativeSet() { local.set("ready", "yes") }
 '''
-    assert not open_and_diagnose(lsp, (tmp_path / "main.fl").as_uri(), source).errors
+    assert not open_and_diagnose(lsp, (tmp_path / "main.tg").as_uri(), source).errors
 
 
 @pytest.mark.parametrize("key,value,body", [
@@ -567,12 +567,12 @@ export fn nativeSet() { local.set("ready", "yes") }
     ("string | null | undefined", "number", 'export fn bad(key: Option<string>): boolean { states |> Map.has(key) }'),
     ("string", "string | null", 'export fn bad(value: Option<string>) { Map.set(states, "ready", value) }'),
 ])
-def test_imported_nullable_map_is_not_a_lossy_floe_map(lsp, tmp_path, key, value, body):
+def test_imported_nullable_map_is_not_a_lossy_tangi_map(lsp, tmp_path, key, value, body):
     (tmp_path / "states.ts").write_text(
         f'type Aliased = Map<{key}, {value}>; export const states: Aliased = new Map();'
     )
     source = f'import {{ states }} from "./states"\n{body}\n'
-    diagnostics = open_and_diagnose(lsp, (tmp_path / "main.fl").as_uri(), source).errors
+    diagnostics = open_and_diagnose(lsp, (tmp_path / "main.tg").as_uri(), source).errors
     assert diagnostics
     assert any(d["range"]["start"]["line"] == 1 for d in diagnostics), diagnostics
 
@@ -590,5 +590,5 @@ export const values = new Map<string, "yes" | "no">();
 ''')
     names = "narrow, wide" if "merge" in body else "values"
     source = f'import {{ {names} }} from "./states"\n{body}\n'
-    diagnostics = open_and_diagnose(lsp, (tmp_path / "main.fl").as_uri(), source).errors
+    diagnostics = open_and_diagnose(lsp, (tmp_path / "main.tg").as_uri(), source).errors
     assert any(d["code"] == "E001" for d in diagnostics), diagnostics

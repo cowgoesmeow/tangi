@@ -1,4 +1,4 @@
-import { view, button, prevent } from "./.floe/main.d.fl";
+import { view, button, prevent } from "./.tangi/main.d.tg";
 import { Panel, buttonRef } from "./sdk";
 import type { JSX, MouseEvent, ReactNode } from "react";
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;

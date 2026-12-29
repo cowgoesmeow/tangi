@@ -32,13 +32,13 @@ Pipe-friendly, data-first string operations: `String.replace(text, search, repla
 
 ## Examples
 
-```floe
+```tangi
 // Pipe-friendly
 const cleaned = "  Hello, World!  "
   |> String.trim
   |> String.toLowerCase
-  |> String.replace("world", "floe")
-// "hello, floe!"
+  |> String.replace("world", "tangi")
+// "hello, tangi!"
 
 // Split and process
 const words = "one,two,three"
@@ -57,12 +57,12 @@ The audit keeps existing names and argument order. `replace` still replaces only
 
 To migrate string input previously passed to `Array.from(text, mapper)`, use `text |> String.toArray |> Array.from(mapper)`. The mapper still receives a full code point and its zero-based code-point index:
 
-```floe
+```tangi
 const indexed = "a😀" |> String.toArray |> Array.from((ch, i) => `${i}:${ch}`)
 // ["0:a", "1:😀"]
 ```
 
-```floe
+```tangi
 const first = "a-b-a" |> String.replace("a", "x") // "x-b-a"
 const every = "a-b-a" |> String.replaceAll("a", "x") // "x-b-x"
 const blank = "" |> String.isEmpty // true

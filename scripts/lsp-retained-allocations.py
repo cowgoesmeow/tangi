@@ -22,9 +22,9 @@ from conftest import LspClient, diag_errors
 
 def main():
     binary = Path(sys.argv[1]).resolve()
-    with tempfile.TemporaryDirectory(prefix="floe-retained-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="tangi-retained-") as temporary:
         root = Path(temporary)
-        candidate = root / "floe"
+        candidate = root / "tangi"
         shutil.copy2(binary, candidate)
         binary = candidate
         library = root / "allocations.so"
@@ -41,7 +41,7 @@ def main():
         subprocess.run(["cc", "-O0", str(fixture), "-o", str(probe)], check=True)
         accounting = root / "accounting-snapshot"
         subprocess.run([str(probe)], env={**os.environ, "LD_PRELOAD": str(library),
-            "FLOE_ALLOC_OUTPUT": str(accounting)}, check=True)
+            "TANGI_ALLOC_OUTPUT": str(accounting)}, check=True)
         totals = []
         for index in range(2):
             lines = Path(f"{accounting}.{index}").read_text().splitlines()
@@ -58,9 +58,9 @@ def main():
         subprocess.run([str(probe)], check=True, timeout=5)
         (root / "package.json").write_text("{}")
         output = root / "snapshot"
-        old = {key: os.environ.get(key) for key in ["LD_PRELOAD", "FLOE_ALLOC_OUTPUT"]}
+        old = {key: os.environ.get(key) for key in ["LD_PRELOAD", "TANGI_ALLOC_OUTPUT"]}
         os.environ["LD_PRELOAD"] = str(library)
-        os.environ["FLOE_ALLOC_OUTPUT"] = str(output)
+        os.environ["TANGI_ALLOC_OUTPUT"] = str(output)
         client = LspClient(str(binary))
         for key, value in old.items():
             if value is None:
@@ -82,7 +82,7 @@ def main():
                 snapshots.append((label, rows))
             sample("initialized")
             source = "\n".join(f"export fn f{i}(value: number): number {{ value + {i} }}" for i in range(16))
-            uris = [(root / f"document-{i}.fl").as_uri() for i in range(64)]
+            uris = [(root / f"document-{i}.tg").as_uri() for i in range(64)]
             def publish(uri, version):
                 notifications = client.collect_notifications("textDocument/publishDiagnostics", timeout=10, settle=0, uri=uri)
                 assert any(n["params"].get("version") == version for n in notifications), (uri, version)
@@ -123,7 +123,7 @@ def main():
                 groups = collections.Counter()
                 for size, count, frames in rows:
                     owners = [names[frame] for frame in frames if frame in names]
-                    owner = next((name for name in owners if name.startswith(("floe_", "tsrs_"))),
+                    owner = next((name for name in owners if name.startswith(("tangi_", "tsrs_"))),
                                  owners[-1] if owners else "non-candidate runtime")
                     groups[owner] += size
                 report["snapshots"].append({"stage": label, "liveRequestedBytes": sum(row[0] for row in rows),

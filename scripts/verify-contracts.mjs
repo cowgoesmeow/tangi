@@ -9,8 +9,8 @@ import { join, resolve } from 'node:path';
 const cli = resolve(process.argv[2]);
 const previous = process.argv[3] && resolve(process.argv[3]);
 const tsc = resolve('node_modules/typescript/bin/tsc');
-const root = mkdtempSync(join(tmpdir(), 'floe-contracts-'));
-const cached = mkdtempSync(join(tmpdir(), 'floe-standalone-'));
+const root = mkdtempSync(join(tmpdir(), 'tangi-contracts-'));
+const cached = mkdtempSync(join(tmpdir(), 'tangi-standalone-'));
 const write = (file, data) => writeFileSync(join(root, file), data);
 const read = file => readFileSync(join(root, file), 'utf8');
 const run = (binary, ...args) => execFileSync(binary, args, { cwd: root, stdio: 'inherit' });
@@ -94,10 +94,14 @@ try {
 function checkStandalone(compiler, legacy) {
   // No tsconfig, environment config or installed TypeScript: keep this graph cacheable.
   const invoke = (...args) => execFileSync(compiler, args, { cwd: cached });
+  const floe = execFileSync(compiler, ['--version'], { encoding: 'utf8' }).startsWith('floe ');
+  const ext = floe ? 'fl' : 'tg';
+  for (const suffix of ['fl', 'tg']) rmSync(join(cached, `src/index.${suffix}`), { force: true });
+  rmSync(join(cached, 'out'), { recursive: true, force: true });
   for (const factor of [2, 2, 3, 2]) {
-    writeFileSync(join(cached, 'src/index.fl'), `${legacy ? "export let scale(n: number) -> number =" : "export fn scale(n: number): number"} { n * ${factor} }\n`);
+    writeFileSync(join(cached, `src/index.${ext}`), `${legacy ? "export let scale(n: number) -> number =" : "export fn scale(n: number): number"} { n * ${factor} }\n`);
     invoke('build', 'src', '--emit', 'js', '--out-dir', 'out');
-    const stamps = readdirSync(join(cached, '.floe/cache')).filter(file => /^standalone-.*\.stamp$/.test(file));
+    const stamps = readdirSync(join(cached, `${floe ? '.floe' : '.tangi'}/cache`)).filter(file => /^standalone-.*\.stamp$/.test(file));
     assert.equal(stamps.length, 1, 'expected a standalone build receipt');
     const actual = execFileSync(process.execPath, ['--input-type=module', '-e',
       'import { scale } from "./out/index.js"; console.log(scale(3))'], { cwd: cached, encoding: 'utf8' });
@@ -112,7 +116,7 @@ function checkStandalone(compiler, legacy) {
   const readings = join(root, 'readings');
   mkdirSync(readings);
   write('readings/package.json', '{"type":"module"}');
-  write('readings/reading.fl', `
+  write('readings/reading.tg', `
 export fn reading(xs: Array<number>, index: number): number {
     match xs[index] {
         Some(value) -> value,
@@ -121,7 +125,7 @@ export fn reading(xs: Array<number>, index: number): number {
 }
 export fn count(pair: (string, number)): number { pair[1] }
 `);
-  execFileSync(cli, ['build', 'reading.fl', '--emit', 'js', '--out-dir', 'out'], { cwd: readings });
+  execFileSync(cli, ['build', 'reading.tg', '--emit', 'js', '--out-dir', 'out'], { cwd: readings });
   write('readings/check.mjs', `
     import assert from 'node:assert/strict';
     import { reading, count } from './out/reading.js';
@@ -171,29 +175,37 @@ if (!isNone(undefined) || isSome(undefined) || unwrapOr(undefined, 3) !== 3
 }
 `);
   write('package.json', JSON.stringify({
-    name: '@example/readings', type: 'module', floe: { source: 'lib', emit: 'js', outDir: 'output' },
+    name: '@example/readings', type: 'module', tangi: { source: 'lib', emit: 'js', outDir: 'output' },
     exports: { '.': { types: './output/index.d.ts', import: './output/index.js' } },
   }));
-  write('floe.jsonc', '{"runtime":"browser",}');
+  write('tangi.jsonc', '{"runtime":"browser",}');
   mkdirSync(join(root, 'node_modules'));
   symlinkSync(resolve('node_modules/typescript'), join(root, 'node_modules/typescript'), 'junction');
+  const migrate = direction => execFileSync(process.execPath, [resolve('scripts/compatibility-copy.mjs'), root, direction]);
+  if (previous) migrate('floe');
   run(previous || cli, 'config', 'helpers');
-  const manifest = read('package.json');
   const published = () => Object.fromEntries(readdirSync(join(root, 'output'), { recursive: true, withFileTypes: true })
     .filter(entry => entry.isFile())
     .map(entry => [join(entry.parentPath, entry.name), readFileSync(join(entry.parentPath, entry.name))]));
-  // Keep the package, output tree and caches in place across compiler changes.
+  // Preserve caches, but regenerate outputs when switching compiler identities.
   for (const [step, compiler] of (previous ? [previous, cli, previous] : [cli]).entries()) {
     const version = execFileSync(compiler, ['--version'], { encoding: 'utf8' });
-    const [major, minor] = version.slice('floe '.length).split('.').map(Number);
+    const floe = version.startsWith('floe ');
+    const extension = floe ? 'fl' : 'tg';
+    const [major, minor] = version.trim().split(' ')[1].split('.').map(Number);
     const legacy = major === 0 && minor < 22;
     const client = major === 0 && minor < 27 ? 'legacy'
       : major === 0 && minor < 35 ? 'consumer' : 'modern';
+    rmSync(join(root, 'lib'), { recursive: true, force: true });
     cpSync('tests/compatibility/0.12/src', join(root, 'lib'), { recursive: true });
+    // Keep ownership manifests isolated while testing the same public package.
+    if (step) rmSync(join(root, 'output'), { recursive: true });
+    migrate(floe ? 'floe' : 'tangi');
+    const manifest = read('package.json');
     if (!legacy) run(compiler, 'check', 'lib', '--fix');
     if (major > 0 || minor >= 36) run(compiler, 'migrate', '--from-035', 'lib');
-    const sample = read('lib/sample.fl');
-    const entry = read('lib/index.fl');
+    const sample = read(`lib/sample.${extension}`);
+    const entry = read(`lib/index.${extension}`);
     build(compiler, true);
     if (step === 0) run(compiler, 'api', 'snapshot', '--output', 'original.json');
     if (step === 1) {
@@ -211,7 +223,7 @@ if (!isNone(undefined) || isSome(undefined) || unwrapOr(undefined, 3) !== 3
     run(process.execPath, `${client}.mjs`);
     checkStandalone(compiler, legacy);
     // The configured package also needs to replace its implementation through public exports.
-    write('lib/index.fl', entry.replace('scale(_, 2)', 'scale(_, 3)'));
+    write(`lib/index.${extension}`, entry.replace('scale(_, 2)', 'scale(_, 3)'));
     build(compiler, true);
     run(process.execPath, '--input-type=module', '-e', `
       import { reading } from '@example/readings';
@@ -219,16 +231,16 @@ if (!isNone(undefined) || isSome(undefined) || unwrapOr(undefined, 3) !== 3
       const actual = matchResult(reading(3, 0), { Ok: n => n, Err: () => null });
       if (actual !== 9) throw Error('stale package after same-size edit: ' + actual);
     `);
-    write('lib/index.fl', entry);
+    write(`lib/index.${extension}`, entry);
     build(compiler, true);
     run(process.execPath, `${client}.mjs`);
     const files = published();
-    write('lib/sample.fl', `export ${legacy ? "let" : "const"} invalid: number = "wrong"\n`);
+    write(`lib/sample.${extension}`, `export ${legacy ? "let" : "const"} invalid: number = "wrong"\n`);
     build(compiler, false);
     assert.equal(read('package.json'), manifest);
     assert.deepEqual(published(), files, 'failed build modified published output');
     run('bun', `${client}.mjs`);
-    write('lib/sample.fl', sample);
+    write(`lib/sample.${extension}`, sample);
     build(compiler, true);
     run(process.execPath, `${client}.mjs`);
     console.log(`PASS ${['install', 'upgrade', 'rollback'][step]}: package API, timings, helper subpath, same-size edits, failure preservation and recovery`);

@@ -4,14 +4,14 @@ from .conftest import completion_labels, def_locations, hover_text, open_and_dia
 def test_runtime_declarations_follow_file_selection(lsp, tmp_path):
     declaration = tmp_path / 'globals.d.ts'
     declaration.write_text('/** Project build number */\ndeclare const buildNumber: number;\n')
-    (tmp_path / 'floe.jsonc').write_text('''{
+    (tmp_path / 'tangi.jsonc').write_text('''{
       "environments": {
         "web": {"runtime":"browser", "types":["./globals.d.ts"]},
         "portable": "es"
       }
     }''')
-    web = (tmp_path / 'build.web.fl').as_uri()
-    shared = (tmp_path / 'build.fl').as_uri()
+    web = (tmp_path / 'build.web.tg').as_uri()
+    shared = (tmp_path / 'build.tg').as_uri()
     source = 'export const version = buildNumber'
     pos = source.index('buildNumber')
     assert not open_and_diagnose(lsp, web, source).errors

@@ -1,0 +1,23 @@
+{
+  "name": "$NAME",
+  "version": "0.1.0",
+  "private": $PRIVATE,
+  "type": "module",
+  "files": ["dist/**/*.js", "dist/**/*.js.map", "dist/**/*.d.ts"],
+  "exports": {
+    ".": {$SOURCE
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {$START
+    "fmt": "tangi fmt src",
+    "dev": "tangi watch",
+    "build": "tangi build",
+    "check": "tangi check src && bun run build && tsc --noEmit",
+    "test": "bun run check && bun test/consumer.ts"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3"$RUNTIME_TYPES
+  }
+}

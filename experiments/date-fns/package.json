@@ -1,5 +1,5 @@
 {
-  "name": "floe-date-fns-migration-experiment",
+  "name": "tangi-date-fns-migration-experiment",
   "private": true,
   "type": "module",
   "scripts": { "verify": "bun verify.ts" },

@@ -1,12 +1,12 @@
 # Syntax Highlighting Sources of Truth
 
-When changing Floe syntax (new keywords, operators, or language features), you MUST update ALL of these:
+When changing Tangi syntax (new keywords, operators, or language features), you MUST update ALL of these:
 
-1. **Tree-sitter grammar** — `editors/tree-sitter-floe/grammar.js` + `queries/highlights.scm`
+1. **Tree-sitter grammar** — `editors/tree-sitter-tangi/grammar.js` + `queries/highlights.scm`
    - Run `tree-sitter generate && tree-sitter test` after changes
-2. **TextMate grammar** (VSCode) — `editors/vscode/syntaxes/floe.tmLanguage.json`
-3. **VSCode snippets** — `editors/vscode/snippets/floe.json`
-4. **Neovim queries** — `editors/neovim/queries/floe/highlights.scm` (copy from tree-sitter)
+2. **TextMate grammar** (VSCode) — `editors/vscode/syntaxes/tangi.tmLanguage.json`
+3. **VSCode snippets** — `editors/vscode/snippets/tangi.json`
+4. **Neovim queries** — `editors/neovim/queries/tangi/highlights.scm` (copy from tree-sitter)
 5. **Site docs** — `docs/site/src/content/docs/`
 6. **LLM reference** — `docs/llms.txt`
 

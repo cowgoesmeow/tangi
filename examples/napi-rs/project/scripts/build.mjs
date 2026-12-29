@@ -5,7 +5,7 @@ function run(command, args) {
   if (result.status !== 0) throw new Error(`${command} failed (${result.status})`);
 }
 // Include both src/ and its sibling CommonJS loader in the deploy graph.
-run('floe', ['build', 'src/', '--root-dir', '.', '--emit', 'js', '--out-dir', 'dist']);
+run('tangi', ['build', 'src/', '--root-dir', '.', '--emit', 'js', '--out-dir', 'dist']);
 // The generated loader selects a binary dynamically, outside the JS graph.
 for (const name of readdirSync('native')) {
   if (name.endsWith('.node')) copyFileSync(`native/${name}`, `dist/native/${name}`);

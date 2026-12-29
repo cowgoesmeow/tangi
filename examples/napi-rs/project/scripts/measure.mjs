@@ -11,17 +11,17 @@ function command(label, args) {
   console.log(JSON.stringify({ label, ms: +(performance.now() - start).toFixed(3) }));
 }
 command('native-noop-release', ['bun', 'run', 'build:native']);
-command('floe-check', ['floe', 'check', 'src/']);
+command('tangi-check', ['tangi', 'check', 'src/']);
 command('ordered-js-build', ['bun', 'scripts/build.mjs']);
 const count = 200000;
-for (const [label, fn] of [['js', value => (value + 1) >>> 0], ['native', increment], ['floe-native', tick]]) {
+for (const [label, fn] of [['js', value => (value + 1) >>> 0], ['native', increment], ['tangi-native', tick]]) {
   let value = 0;
   for (let i = 0; i < 10000; i++) value = fn(value);
   const start = performance.now();
   for (let i = 0; i < count; i++) value = fn(value);
   console.log(JSON.stringify({ label, count, nsPerCall: +((performance.now() - start) * 1e6 / count).toFixed(2), checksum: value }));
 }
-for (const [label, fn] of [['native-tagged', classify], ['floe-adapter-tagged', adapted]]) {
+for (const [label, fn] of [['native-tagged', classify], ['tangi-adapter-tagged', adapted]]) {
   let checksum = 0;
   for (let i = 0; i < 10000; i++) checksum += fn('hello').value.length;
   const start = performance.now();

@@ -34,8 +34,9 @@ async function compile(binary, root) {
   const version = exec('--version').trim();
   const compatibleSource = Number(version.match(/\b0\.(\d+)\./)?.[1]) < 36
     ? source.replace('type Mapper =', 'typealias Mapper =') : source;
-  writeFileSync(join(root, 'batch.fl'), /^floe 0\.21\./.test(version) ? previousSource : compatibleSource);
-  exec('build', 'batch.fl', '--emit', 'js', '--out-dir', 'lib');
+  const inputFile = version.startsWith('floe ') ? 'batch.fl' : 'batch.tg';
+  writeFileSync(join(root, inputFile), /^floe 0\.21\./.test(version) ? previousSource : compatibleSource);
+  exec('build', inputFile, '--emit', 'js', '--out-dir', 'lib');
   const js = readFileSync(join(root, 'lib/batch.js'), 'utf8');
   assert.match(js, /TREE_SHAKE_ME/);
   const { outputFiles: [map, bundle] } = buildSync({
@@ -45,7 +46,7 @@ async function compile(binary, root) {
   });
   assert.doesNotMatch(bundle.text, /TREE_SHAKE_ME/);
   const { mappings, sources } = JSON.parse(map.text);
-  assert(mappings && sources.some(path => path.endsWith('batch.fl')));
+  assert(mappings && sources.some(path => path.endsWith(inputFile)));
   writeFileSync(join(root, 'out.mjs'), bundle.contents);
   const { run, fromSource } = await import(pathToFileURL(join(root, 'out.mjs')));
   return { run, fromSource, version, js_bytes: Buffer.byteLength(js),
@@ -78,8 +79,8 @@ async function allocations(run, input, calls) {
 const roots = [];
 try {
   const builds = [];
-  for (const binary of [process.env.FLOE_BASELINE, process.env.FLOE ?? 'target/ci/floe'].filter(Boolean)) {
-    const root = mkdtempSync(join(tmpdir(), 'floe-generated-'));
+  for (const binary of [process.env.TANGI_BASELINE, process.env.TANGI ?? 'target/ci/tangi'].filter(Boolean)) {
+    const root = mkdtempSync(join(tmpdir(), 'tangi-generated-'));
     roots.push(root);
     writeFileSync(join(root, 'package.json'), '{"type":"module"}');
     builds.push(await compile(binary, root));
@@ -116,20 +117,20 @@ try {
       sample.sampled_bytes_per_call = await allocations(run, input, calls);
     }
   }
-  const workloadRoot = mkdtempSync(join(tmpdir(), 'floe-workloads-'));
+  const workloadRoot = mkdtempSync(join(tmpdir(), 'tangi-workloads-'));
   roots.push(workloadRoot);
   writeFileSync(join(workloadRoot, 'package.json'), '{"type":"module"}');
-  const workloadResults = await workloads(process.env.FLOE ?? 'target/ci/floe', workloadRoot);
+  const workloadResults = await workloads(process.env.TANGI ?? 'target/ci/tangi', workloadRoot);
   let workloadBaseline;
-  if (process.env.FLOE_BASELINE) {
-    const version = execFileSync(resolve(process.env.FLOE_BASELINE), ['--version'], { encoding: 'utf8' });
+  if (process.env.TANGI_BASELINE) {
+    const version = execFileSync(resolve(process.env.TANGI_BASELINE), ['--version'], { encoding: 'utf8' });
     // Keep the historical 0.21 filterMap comparison usable; its syntax predates
     // these fixtures. Modern baselines compare the complete workload set.
     if (!/^floe 0\.21\./.test(version)) {
-      const root = mkdtempSync(join(tmpdir(), 'floe-workloads-baseline-'));
+      const root = mkdtempSync(join(tmpdir(), 'tangi-workloads-baseline-'));
       roots.push(root);
       writeFileSync(join(root, 'package.json'), '{"type":"module"}');
-      workloadBaseline = await workloads(process.env.FLOE_BASELINE, root);
+      workloadBaseline = await workloads(process.env.TANGI_BASELINE, root);
     }
   }
   console.log(JSON.stringify({ node: process.version, builds, workloads: workloadResults,

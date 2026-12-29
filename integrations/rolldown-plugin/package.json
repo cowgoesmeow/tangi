@@ -1,7 +1,7 @@
 {
-  "name": "@floeorg/rolldown-plugin",
-  "version": "0.38.0-privfloe.1",
-  "description": "Rolldown and tsdown plugin for Floe - resolves and compiles .fl imports",
+  "name": "@tangilang/rolldown-plugin",
+  "version": "0.39.0",
+  "description": "Rolldown and tsdown plugin for Tangi - resolves and compiles .tg imports",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -11,17 +11,17 @@
     "test": "bun run smoke.ts",
     "prepublishOnly": "bun run build"
   },
-  "keywords": ["floe", "rolldown", "rolldown-plugin", "tsdown"],
+  "keywords": ["tangi", "rolldown", "rolldown-plugin", "tsdown"],
   "license": "MIT",
   "private": true,
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/floeorg/floe.git",
+    "url": "git+https://github.com/cowgoesmeow/tangi.git",
     "directory": "integrations/rolldown-plugin"
   },
-  "homepage": "https://github.com/floeorg/floe",
+  "homepage": "https://github.com/cowgoesmeow/tangi",
   "peerDependencies": { "rolldown": ">=1.0.0" },
-  "dependencies": { "@floeorg/core": "workspace:*" },
+  "dependencies": { "@tangilang/core": "workspace:*" },
   "devDependencies": {
     "@types/node": "^25.9.5",
     "rolldown": "^1.0.0",

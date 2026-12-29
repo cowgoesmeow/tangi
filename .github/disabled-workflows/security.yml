@@ -34,7 +34,7 @@ jobs:
   #
   # The backlog on 2026-08-18 was 44 npm advisories in 12 packages. All of
   # them sit in docs/site, in the example apps, or in dev tooling. None of
-  # them reaches a published @floeorg package, because those ship no
+  # them reaches a published @tangilang package, because those ship no
   # third-party runtime dependency. Dependabot #1449 covers esbuild,
   # #1487 covers sharp, and #1461 covers the astro 7 upgrade.
   # This job repeats osv-scanner-reusable-pr.yml by hand, and leaves out one

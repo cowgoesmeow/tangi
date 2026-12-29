@@ -6,11 +6,26 @@ const archive = "https://github.com/cowgoesmeow/floe-releases/releases";
 ---
 
 <Layout title="Release notes">
-  <Landscape title="Release notes" label="The independent fork" region="summit" />
+  <Landscape title="Release notes" label="Tangi and the Floe archive" region="summit" />
   <div class="wrap history">
     <p>
-      Highlights by minor version. Each download link goes to the latest public build for that
-      series. <a href="/start/">Install or upgrade →</a>
+      Tangi 0.39.0 is in development and has no published release yet.
+      <a href="/start/">Use from source or prepare your upgrade →</a>
+    </p>
+    <h2>Tangi 0.39.0 · upcoming</h2>
+    <p>
+      The first Tangi version renames the compiler, packages and editor integrations. Future
+      verified binaries and checksums will be published to
+      <a href="https://github.com/cowgoesmeow/tangi-releases/releases">tangi-releases</a>. This is a
+      release target, not an available download. Publication requires matching compiler archives,
+      executable checksums, SHA256SUMS and the versioned VSIX in the public release repository,
+      followed by the matching Open VSX extension. Keep this site marked upcoming until those assets
+      are available and verified; then update the release date and installation status together.
+    </p>
+    <h2>Floe archive</h2>
+    <p>
+      These are the actual legacy Floe releases, with their original tags, dates and names. Their
+      instructions and binaries use Floe identities, not Tangi.
     </p>
     <nav aria-label="Jump to version">
       {releases.map(({ tag }) => (

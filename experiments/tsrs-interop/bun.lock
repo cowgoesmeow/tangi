@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "floe-tsrs-experiment",
+      "name": "tangi-tsrs-experiment",
       "dependencies": {
         "@tanstack/react-form": "1.33.6",
         "@tanstack/react-query": "5.108.7",

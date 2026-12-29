@@ -49,7 +49,7 @@ projections suppress first-argument insertion: `user |> greet(_.name)` means
 field. The input is evaluated once before the stage arguments, which run
 left-to-right. `.field` remains a callback accessor.
 
-```floe
+```tangi
 const a = x |> f          // f(x)
 const b = x |> f(a, _)    // f(a, x)
 const c = x |> f |> g     // g(f(x))
@@ -61,7 +61,7 @@ const d = x |> match {
 
 The pipe-unwrap operator `|>?` pipes the value and then unwraps the result — equivalent to `(x |> f)?`.
 
-```floe
+```tangi
 x |>? f         // (x |> f)? — unwraps Result/Option, returns early on Err/None
 ```
 

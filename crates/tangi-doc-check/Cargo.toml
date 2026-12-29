@@ -1,0 +1,25 @@
+[package]
+name = "tangi-doc-check"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Syntax-check Tangi code samples embedded in documentation"
+publish = false
+
+[[bin]]
+name = "tangi-doc-check"
+path = "src/main.rs"
+
+[lib]
+name = "tangi_doc_check"
+path = "src/lib.rs"
+
+[dependencies]
+tangi-core = { path = "../tangi-core" }
+anyhow.workspace = true
+clap.workspace = true
+walkdir = "2"
+
+[lints]
+workspace = true

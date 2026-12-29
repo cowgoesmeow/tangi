@@ -4,7 +4,7 @@ title: Syntax Reference
 
 ## Comments
 
-```floe
+```tangi
 // Line comment
 /* Block comment */
 /* Nested /* block */ comments */
@@ -12,11 +12,11 @@ title: Syntax Reference
 
 ## Declarations
 
-Upgrading an existing project? Preview changes with `floe check . --fix --dry-run`, then run `floe check . --fix`. The compiler rewrites old function declarations and lambda arrows, and checks the updated modules together before writing. Review local `let` bindings: use `const` unless you reassign the name.
+Upgrading an existing project? Preview changes with `tangi check . --fix --dry-run`, then run `tangi check . --fix`. The compiler rewrites old function declarations and lambda arrows, and checks the updated modules together before writing. Review local `let` bindings: use `const` unless you reassign the name.
 
 ### Const
 
-```floe
+```tangi
 const x = 42
 const name: string = "hello"
 export const PI = 3.14159
@@ -32,7 +32,7 @@ const { name, age } = user      // record
 `let` is allowed only inside function bodies. Reassignment is a standalone statement,
 not an expression; only a mutable local name may appear on its left side.
 
-```floe
+```tangi
 fn nextCount(): number {
   let count = 0
   count = count + 1
@@ -45,7 +45,7 @@ Function values follow the same rule; see [functions and bindings](/docs/guide/f
 
 ### Function
 
-```floe
+```tangi
 fn name(param: Type): ReturnType {
   body
 }
@@ -77,7 +77,7 @@ Generic calls infer callback parameter types from the other arguments, including
 collection elements and named arguments supplied in a different order. Callback
 results also inform later callbacks in source order:
 
-```floe
+```tangi
 struct User { name: string }
 fn apply<T, U>(value: T, callback: (T) -> U): U { callback(value) }
 const users = [User { name: "Ada" }]
@@ -90,7 +90,7 @@ callback results must satisfy the function's declared return requirements.
 
 ### Type
 
-```floe
+```tangi
 // Record
 struct User {
   name: string,
@@ -124,7 +124,7 @@ struct Point {
 
 ### Use (Callback Flattening)
 
-```floe
+```tangi
 // Single binding — rest of block becomes callback body
 use x <- doSomething(arg)
 doStuff(x)
@@ -141,7 +141,7 @@ result(b)
 
 ### Impl Block
 
-```floe
+```tangi
 impl Type {
   fn method(self): ReturnType {
     body
@@ -157,7 +157,7 @@ impl Array<User> {
 
 ### Trait
 
-```floe
+```tangi
 trait Display {
   fn display(self): string
 }
@@ -180,7 +180,7 @@ impl Display for User {
 
 ### Test Block
 
-```floe
+```tangi
 test "addition works" {
   assert add(1, 2) == 3
   assert add(-1, 1) == 0
@@ -191,7 +191,7 @@ test "addition works" {
 
 ### Literals
 
-```floe
+```tangi
 42              // number
 3.14            // number
 1_000_000       // number with separators (underscores for readability)
@@ -207,13 +207,13 @@ const arr = [1, 2, 3]      // array
 
 Underscores in number literals are purely visual — they are stripped during compilation. They can appear between any two digits but not at the start, end, or adjacent to a decimal point.
 
-Each `${...}` must contain one complete Floe expression. You can nest templates inside expressions. Write `\${name}` to display the literal text `${name}` instead of reading the variable.
+Each `${...}` must contain one complete Tangi expression. You can nest templates inside expressions. Write `\${name}` to display the literal text `${name}` instead of reading the variable.
 
 Tagged template literals compile to byte-identical TypeScript, so they interoperate cleanly with npm libraries that expose a `` tag`...` `` API (Drizzle's `sql`, styled-components, emotion, graphql-tag). The tag must be a callable value; the runtime values at `${}` are passed as the variadic `...values` arguments.
 
 ### Operators
 
-```floe,ignore
+```tangi,ignore
 a + b    a - b    a * b    a / b    a % b   // arithmetic
 a == b   a != b   a < b    a > b             // comparison
 a <= b   a >= b                               // comparison
@@ -224,7 +224,7 @@ expr?                                         // unwrap
 
 ### Pipe
 
-```floe,ignore
+```tangi,ignore
 value |> transform
 value |> f(other_arg, _)   // placeholder
 value |> f(_.name, _.email) // explicit input projections; no implicit argument
@@ -239,7 +239,7 @@ pipe input; `.field` is an accessor callback, not an input projection.
 
 ### Match
 
-```floe
+```tangi
 match expr {
   pattern -> body,
   pattern when guard -> body,
@@ -261,7 +261,7 @@ Named functions and anonymous functions can destructure a record parameter.
 An alias after `:` renames a field locally; the type annotation follows the
 closing brace:
 
-```floe
+```tangi
 type User = { name: string, age: number }
 fn greet({ name: display, age }: User): string {
   display
@@ -278,7 +278,7 @@ and incompatible field types are type errors, just as with ordinary parameters.
 Object literal keys can be identifiers or quoted strings. Quote names containing
 punctuation, spaces, or other characters that cannot occur in an identifier:
 
-```floe
+```tangi
 const headers = { "Content-Type": "application/json", "X-Request-ID": "request-1" }
 ```
 
@@ -288,7 +288,7 @@ ordinary strings.
 
 ### Function Call
 
-```floe
+```tangi
 f(a, b)
 f(name: value)                 // named argument
 f(a, b: 2, c: 3)               // positional first, then named
@@ -306,7 +306,7 @@ Call rules:
 
 ### Explicit await and propagation
 
-```floe
+```tangi
 export fn shipping(input: Result<number, string>, lookup: (number) -> Promise<Option<number>>) {
     const id = input?
     const price = lookup(id).await
@@ -321,7 +321,7 @@ For a single chain use `order.map(load).map(price).map(save)`. Result supports m
 
 Use local bindings when a later calculation needs both the original and the fetched value. In this example `quantity?` skips the price lookup on invalid input. A remote failure keeps its numeric status, so the inferred return is `Promise<Result<number, string | number>>`.
 
-```floe
+```tangi
 export fn checkout(quantity: Result<number, string>, price: () -> Promise<Result<number, number>>) {
     const count = quantity?
     const cents = price().await?
@@ -333,7 +333,7 @@ Use `Result.withError` for a constant replacement; it evaluates the replacement 
 
 ### Collect Block
 
-```floe
+```tangi
 collect {
     const name = validateName(input.name)?
     const email = validateEmail(input.email)?
@@ -344,7 +344,7 @@ collect {
 
 ### Constructors
 
-```floe
+```tangi
 Ok(value)     // Result success
 Err(error)    // Result failure
 Some(value)   // Option present
@@ -353,7 +353,7 @@ None          // Option absent
 
 ### Builtins
 
-```floe
+```tangi
 todo                              // placeholder, type never, emits warning
 unreachable                       // assert unreachable, type never
 parse<T>(value)                   // runtime type validation, returns Result<T, Error>
@@ -366,7 +366,7 @@ mock<User>(name: "Alice")         // with field overrides
 ### Contextual keywords
 
 **Every word may name a property.** JavaScript accepts any word as a property
-name and so does Floe, so a record field, a member, a named argument and a JSX
+name and so does Tangi, so a record field, a member, a named argument and a JSX
 attribute take any word. The three roles differ in one thing only: whether the
 word may also name a **value**.
 
@@ -374,10 +374,10 @@ word may also name a **value**.
 |---|---|---|
 | Binding | `type`, `opaque`, `trusted`, `collect`, `parse`, `mock`, `todo`, `unreachable`, `clear`, `unchanged` | Yes |
 | Property only | `for`, `enum`, `class`, `throw`, `null`, `undefined`, `any`, `as`, `void`, `function`, `return` | No binding; `null` is a literal and singleton type |
-| Keyword | `const`, `let`, `fn`, `if`, `else`, `match`, `struct`, `impl`, `when`, `self`, `import`, `export`, `trait`, and the rest | No: Floe reserves it |
+| Keyword | `const`, `let`, `fn`, `if`, `else`, `match`, `struct`, `impl`, `when`, `self`, `import`, `export`, `trait`, and the rest | No: Tangi reserves it |
 
-`true` and `false` are the one exception. Floe reads them as literals, not as
-words, so `{ true: 1 }` is legal JavaScript and is not legal Floe.
+`true` and `false` are the one exception. Tangi reads them as literals, not as
+words, so `{ true: 1 }` is legal JavaScript and is not legal Tangi.
 
 #### Binding words
 
@@ -395,7 +395,7 @@ etc.). Outside those positions they parse as ordinary identifiers.
 | `collect` | Followed by `{` (`collect { ... }`) |
 | `todo`, `unreachable`, `clear`, `unchanged` | No local binding with the same name is in scope |
 
-```floe
+```tangi
 // `type` as a record field and a parameter name — both fine
 struct Message {
     type: string,
@@ -419,7 +419,7 @@ saveTodo(todo)   // reads the local — not the panic placeholder
 A record field, a member, a named argument, a dot shorthand and a JSX
 attribute all take any word.
 
-```floe
+```tangi
 struct Payload {
     for: string,
     class: string,
@@ -440,21 +440,21 @@ fn targets(rows: Array<Payload>): Array<string> { rows |> map(.for) }
 
 A word JavaScript reserves cannot name a value, because the emitted
 TypeScript would not compile: TypeScript reports `TS1389` for a variable named
-`for` and `TS1390` for a parameter named `for`. A word Floe reserves cannot
-either, because Floe needs it in its own position. Both report one error that
+`for` and `TS1390` for a parameter named `for`. A word Tangi reserves cannot
+either, because Tangi needs it in its own position. Both report one error that
 names the word:
 
-```floe,ignore
+```tangi,ignore
 const for = 1                     // `for` is a reserved word in JavaScript
 fn f(for: string): string { "x" }   // same, on the parameter
-const match = 1                   // `match` is a keyword in Floe
+const match = 1                   // `match` is a keyword in Tangi
 ```
 
 Rename the value instead.
 
 A shorthand field is the one property position that also reads a value, so it
 is narrower than the rest. `{ for }` and `Form { for }` both read back as
-`for: for`, so Floe reports the word and tells you to write the field out.
+`for: for`, so Tangi reports the word and tells you to write the field out.
 `{ self }` and `{ match ... }` stay blocks rather than object literals, for
 the same reason.
 
@@ -464,7 +464,7 @@ the same reason.
 
 ### Qualified Variants
 
-```floe
+```tangi
 Filter.All              // zero-arg variant
 Filter.Active           // zero-arg variant
 Color.Blue(hex: "#00f") // variant with data
@@ -475,7 +475,7 @@ Color.Blue(hex: "#00f") // variant with data
 
 ### Anonymous Functions (Closures)
 
-```floe
+```tangi
 (a: number, b: number) => a + b
 (x: number) => x * 2
 () => doSomething()
@@ -483,7 +483,7 @@ Color.Blue(hex: "#00f") // variant with data
 
 Dot shorthand for field access:
 
-```floe
+```tangi
 .name           // (x) => x.name
 .id != id       // (x) => x.id != id
 .done == false  // (x) => x.done == false
@@ -491,7 +491,7 @@ Dot shorthand for field access:
 
 ### Function Types
 
-```floe
+```tangi
 type Callback = () -> ()
 type Measure = (string) -> number
 type Compare = (number, number) -> boolean
@@ -499,7 +499,7 @@ type Compare = (number, number) -> boolean
 
 ### JSX
 
-```floe
+```tangi
 <Component prop={value}>children</Component>
 <div className="box">text</div>
 <Input />
@@ -508,7 +508,7 @@ type Compare = (number, number) -> boolean
 
 ## Imports
 
-```floe
+```tangi
 import { name } from "module"
 import { name as alias } from "module"
 import { a, b, c } from "module"
@@ -541,7 +541,7 @@ import { Todo, Filter, for Array } from "./todo"
 
 ## Exports
 
-```floe
+```tangi
 // Named exports — prefix any top-level declaration
 export fn greet(name: string): string { "hi ${name}" }
 export struct User { id: string, name: string }
@@ -570,7 +570,7 @@ At most one `export default` per module. The referenced name must be declared in
 
 Patterns appear inside `match` arms. The forms are:
 
-```floe,ignore
+```tangi,ignore
 42                    // number literal
 "hello"               // string literal
 true                  // boolean literal

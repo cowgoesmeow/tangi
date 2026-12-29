@@ -6,7 +6,7 @@ sidebar:
 
 ## Basics
 
-```floe
+```tangi
 const name = "Alice"
 
 fn greet(name: string): string {
@@ -18,7 +18,7 @@ fn identity<T>(x: T): T { x }
 
 ## Pipes
 
-```floe
+```tangi
 const result = [1, 2, 3, 4, 5]
     |> filter((n) => n > 2)
     |> map((n) => n * 10)
@@ -32,7 +32,7 @@ const addTen = add(10, _)   // partial application
 
 ## Pattern Matching
 
-```floe
+```tangi
 const label = match status {
     200..299 -> "success",
     404 -> "not found",
@@ -48,7 +48,7 @@ match route {
 
 ## Types
 
-```floe
+```tangi
 struct User { id: string, name: string, email: string }
 
 enum Shape { Circle { radius: number }, Rectangle { width: number, height: number }, }
@@ -60,7 +60,7 @@ enum UserId { UserId(string), }   // newtype
 
 ## Error Handling
 
-```floe
+```tangi
 fn loadProfile(id: string): Result<Profile, Error> {
     const user = fetchUser(id)?       // ? returns Err early
     const posts = fetchPosts(user.id)?
@@ -76,7 +76,7 @@ match user.nickname {
 
 ## Impl Blocks & Traits
 
-```floe
+```tangi
 impl Array<Todo> {
     export fn remaining(self): number {
         self |> filter(.done == false) |> length
@@ -91,7 +91,7 @@ impl Display for User {
 
 ## JSX
 
-```floe
+```tangi
 export fn Counter(): JSX.Element {
     const (count, setCount) = useState(0)
 
@@ -104,7 +104,7 @@ export fn Counter(): JSX.Element {
 
 ## Imports & Async
 
-```floe
+```tangi
 import { Todo } from "./types"
 import { parseYaml } from "yaml-lib"           // untrusted by default
 const data = parseYaml(input)?              // auto-wrapped in Result, ? unwraps
@@ -121,7 +121,7 @@ fn fetchUser(id: string): Promise<Result<User, Error>> {
 
 ## Tests
 
-```floe
+```tangi
 fn add(a: number, b: number): number { a + b }
 
 test "addition" {
@@ -132,7 +132,7 @@ test "addition" {
 
 ## Placeholders
 
-```floe
+```tangi
 fn processPayment(order: Order): Result<Receipt, Error> { todo }
 match direction { "north" -> go(0, 1), _ -> unreachable }
 ```

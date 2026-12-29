@@ -39,7 +39,7 @@ impl Snapshot {
         let mut probe = previous.map(|p| p.probe);
         let mut production = previous.map(|p| p.production);
         for project in value["projects"].as_array().context("missing projects")? {
-            if project["configFileName"] == json!(root.join(".floe/tsconfig.json")) {
+            if project["configFileName"] == json!(root.join(".tangi/tsconfig.json")) {
                 probe = Some(number(project, "handle")?);
             }
             if project["configFileName"] == json!(root.join("tsconfig.json")) {
@@ -151,7 +151,7 @@ fn source(types: [&str; 4], broken: bool) -> String {
 
 fn overlay(root: &Path, source: &str) -> Value {
     json!({"fileSystem":{"kind":"layer","files":{
-        root.join(".floe/probe.ts").to_string_lossy().as_ref():source
+        root.join(".tangi/probe.ts").to_string_lossy().as_ref():source
     }},"ensurePrograms":true})
 }
 
@@ -164,7 +164,7 @@ pub fn run(client: &mut Client, root: &Path) -> Result<Value> {
         &root.join("package"),
         &project.join("node_modules/e2-package"),
     )?;
-    let virtual_root = project.join(".floe");
+    let virtual_root = project.join(".tangi");
     let mut types = ["string"; 4];
     let mut text = source(types, false);
     let created = client.call("createSnapshot", json!({
@@ -192,9 +192,9 @@ pub fn run(client: &mut Client, root: &Path) -> Result<Value> {
         let d = &snapshot.diagnostics(client)?[0];
         let start = utf16_byte(&broken, number(d, "pos")? as usize)?;
         let end = utf16_byte(&broken, number(d, "end")? as usize)?;
-        // A compiler-generated segment maps to the identifier in the original Floe buffer.
-        let floe = "// café 🦀\nconst unicodeCheck: Int = café\n";
-        let floe_start = floe.find("unicodeCheck").context("missing Floe segment")?;
+        // A compiler-generated segment maps to the identifier in the original Tangi buffer.
+        let tangi = "// café 🦀\nconst unicodeCheck: Int = café\n";
+        let tangi_start = tangi.find("unicodeCheck").context("missing Tangi segment")?;
         let generated_start = broken
             .find("unicodeCheck")
             .context("missing generated segment")?;
@@ -202,12 +202,12 @@ pub fn run(client: &mut Client, root: &Path) -> Result<Value> {
             start == generated_start,
             "unexpected diagnostic segment start"
         );
-        let mapped = floe_start..floe_start + (end - start);
+        let mapped = tangi_start..tangi_start + (end - start);
         ensure!(
-            &floe[mapped.clone()] == "unicodeCheck",
-            "incorrect Floe byte span"
+            &tangi[mapped.clone()] == "unicodeCheck",
+            "incorrect Tangi byte span"
         );
-        let mapping = json!({"utf16":[d["pos"],d["end"]],"generatedBytes":[start,end],"floeBytes":[mapped.start,mapped.end]});
+        let mapping = json!({"utf16":[d["pos"],d["end"]],"generatedBytes":[start,end],"tangiBytes":[mapped.start,mapped.end]});
         snapshot.update(client, &project, overlay(&project, &text))?;
         snapshot.expect(client, None, &text)?;
         let mut edits = Vec::new();
@@ -261,7 +261,7 @@ pub fn run(client: &mut Client, root: &Path) -> Result<Value> {
         ensure!(
             files
                 .iter()
-                .all(|f| !f.as_str().is_some_and(|s| s.contains("/.floe/"))),
+                .all(|f| !f.as_str().is_some_and(|s| s.contains("/.tangi/"))),
             "virtual file leaked into production program"
         );
         let emitted = client.call(
@@ -283,7 +283,7 @@ pub fn run(client: &mut Client, root: &Path) -> Result<Value> {
         );
         ensure!(
             outputs.iter().all(
-                |f| f["fileName"].as_str().is_some_and(|s| !s.contains(".floe")
+                |f| f["fileName"].as_str().is_some_and(|s| !s.contains(".tangi")
                     && !s.contains("generated")
                     && !s.contains("probe"))
             ),

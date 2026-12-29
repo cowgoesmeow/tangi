@@ -2,19 +2,19 @@
 title: Type-Driven Features
 ---
 
-Floe's compiler knows the full structure of your types at compile time. This powers features that would normally require runtime libraries in TypeScript -- validation, test data generation, and more. Everything is generated as plain code with zero runtime dependencies.
+Tangi's compiler knows the full structure of your types at compile time. This powers features that would normally require runtime libraries in TypeScript -- validation, test data generation, and more. Everything is generated as plain code with zero runtime dependencies.
 
 ## Why This Exists
 
 In TypeScript, types are erased at compile time. Validating incoming JSON requires Zod or io-ts. Test fixtures require faker.js or hand-written factories. Every time you change a type, you update the schema and the factory too.
 
-Floe's compiler already has the type information. It generates validators and test data directly -- always in sync because they come from the same source.
+Tangi's compiler already has the type information. It generates validators and test data directly -- always in sync because they come from the same source.
 
 ## `parse<T>` -- Runtime validation
 
-`parse<T>` validates unknown data against a Floe type at runtime. The compiler generates the checking code inline -- no schema library needed.
+`parse<T>` validates unknown data against a Tangi type at runtime. The compiler generates the checking code inline -- no schema library needed.
 
-```floe
+```tangi
 // Validate JSON from an API
 const user = json |> parse<User>?
 
@@ -29,7 +29,7 @@ const items = raw |> parse<Array<Product>>?
 
 `parse<T>` always returns `Result<T, Error>`. Use `?` to unwrap or `match` to handle errors:
 
-```floe
+```tangi
 match data |> parse<User> {
   Ok(user) -> Console.log(user.name),
   Err(e) -> Console.error(e.message),
@@ -70,7 +70,7 @@ function, so it cannot know what `T` is, and it would return `Ok` for
 every value while the caller reads that value as a `T`. The compiler
 reports **E058** instead:
 
-```floe
+```tangi
 // E058: parse cannot validate the type parameter `T` at run time
 fn pGen<T>(raw: unknown): Result<T, Error> { parse<T>(raw) }
 ```
@@ -80,7 +80,7 @@ a parameter.
 
 ### Common patterns
 
-```floe
+```tangi
 // API response validation
 fn fetchUsers(): Promise<Result<Array<User>, Error>> {
   const response = Http.get("/api/users") |> Promise.await?
@@ -100,7 +100,7 @@ fn validateForm(data: unknown): Result<ContactForm, Error> {
 
 `mock<T>` generates test data from a type definition. The compiler emits object literals directly -- no faker.js, no test factories, no runtime cost.
 
-```floe
+```tangi
 struct User {
   id: string,
   name: string,
@@ -115,7 +115,7 @@ const testUser = mock<User>
 
 Override specific fields when you need control over certain values:
 
-```floe
+```tangi
 const admin = mock<User>(name: "Alice", age: 30)
 // { id: "mock-id-1", name: "Alice", age: 30 }
 ```
@@ -138,9 +138,9 @@ Non-overridden fields are still auto-generated. This is useful when your test ca
 
 ### Using with tests
 
-`mock<T>` pairs naturally with Floe's inline test blocks:
+`mock<T>` pairs naturally with Tangi's inline test blocks:
 
-```floe
+```tangi
 struct Task {
   id: string,
   text: string,
@@ -169,7 +169,7 @@ test "toggle preserves other fields" {
 
 `mock<T>` handles nested and complex types recursively:
 
-```floe
+```tangi
 struct Order {
   id: string,
   items: Array<OrderItem>,
@@ -195,7 +195,7 @@ const testOrder = mock<Order>
 
 ## Comparison with TypeScript
 
-| Task | TypeScript | Floe |
+| Task | TypeScript | Tangi |
 |------|-----------|------|
 | Validate API data | Zod, io-ts, or hand-written checks | `parse<T>` |
 | Generate test data | faker.js, factories, or hand-written objects | `mock<T>` |
@@ -206,13 +206,13 @@ const testOrder = mock<Order>
 
 ## Testing
 
-Floe supports inline test blocks that live alongside the code they test. Tests are type-checked with the rest of your code but stripped from production output.
+Tangi supports inline test blocks that live alongside the code they test. Tests are type-checked with the rest of your code but stripped from production output.
 
 ### Writing Tests
 
 Use the `test` keyword followed by a name and a block of `assert` statements:
 
-```floe
+```tangi
 fn add(a: number, b: number): number { a + b }
 
 test "addition" {
@@ -228,7 +228,7 @@ test "addition" {
 
 Tests live in the same file as the code they test:
 
-```floe
+```tangi
 enum Validation { Valid(string), Empty, TooShort, TooLong, }
 
 fn validate(input: string): Validation {
@@ -253,23 +253,23 @@ test "validation" {
 ### Running Tests
 
 ```bash
-floe test src/          # all tests in a directory
-floe test src/math.fl   # tests in a specific file
-floe test              # sources and tests/, every applicable environment
-floe test --environment server
+tangi test src/          # all tests in a directory
+tangi test src/math.tg   # tests in a specific file
+tangi test              # sources and tests/, every applicable environment
+tangi test --environment server
 ```
 
 | Command | Test blocks |
 |---------|-------------|
-| `floe test` | Compiled and executed |
-| `floe check` | Type-checked, not executed |
-| `floe build` | Stripped from output |
+| `tangi test` | Compiled and executed |
+| `tangi check` | Type-checked, not executed |
+| `tangi build` | Stripped from output |
 
-Keep inline blocks for private functions. External `src/math.test.fl` or
-`tests/math.test.fl` suites use ordinary imports and only see public exports.
+Keep inline blocks for private functions. External `src/math.test.tg` or
+`tests/math.test.tg` suites use ordinary imports and only see public exports.
 Configured Node/Bun suites use their native runners; browser and worker suites
 use a real page or dedicated worker. Shared suites run in every matching
-environment. See the [CLI reference](/docs/reference/cli/#floe-test) for
+environment. See the [CLI reference](/docs/reference/cli/#tangi-test) for
 emit-only manifests, filters, watch and browser harness setup.
 
 ### Test Rules

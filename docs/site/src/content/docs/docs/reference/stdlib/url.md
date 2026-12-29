@@ -4,7 +4,7 @@ sidebar:
   order: 16
 ---
 
-URL parsing and field access. The Floe `URL` type is the same nominal `URL` as the runtime — passing a value to a TS function expecting `URL` is zero-cost.
+URL parsing and field access. The Tangi `URL` type is the same nominal `URL` as the runtime — passing a value to a TS function expecting `URL` is zero-cost.
 
 ## Functions
 
@@ -25,7 +25,7 @@ URL parsing and field access. The Floe `URL` type is the same nominal `URL` as t
 
 ## Examples
 
-```floe
+```tangi
 match URL.parse("https://example.com/posts?id=42") {
     Ok(u) -> {
         const host = u |> URL.host           // "example.com"

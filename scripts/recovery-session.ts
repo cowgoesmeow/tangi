@@ -1,4 +1,4 @@
-// FLOE=target/ci/floe bun scripts/recovery-session.ts
+// TANGI=target/ci/tangi bun scripts/recovery-session.ts
 // Bounded real-process recovery workload; no throughput or memory pass threshold.
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
@@ -8,14 +8,14 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createMessageConnection } from "vscode-jsonrpc/node";
 
-const binary = resolve(process.env.FLOE ?? "target/ci/floe");
-const rounds = Number(process.env.FLOE_RECOVERY_ROUNDS ?? 24);
+const binary = resolve(process.env.TANGI ?? "target/ci/tangi");
+const rounds = Number(process.env.TANGI_RECOVERY_ROUNDS ?? 24);
 assert(Number.isInteger(rounds) && rounds >= 2 && rounds <= 400, "rounds must be 2..400");
-const root = mkdtempSync(join(tmpdir(), "floe-recovery-"));
-const cleanRoot = mkdtempSync(join(tmpdir(), "floe-recovery-clean-"));
+const root = mkdtempSync(join(tmpdir(), "tangi-recovery-"));
+const cleanRoot = mkdtempSync(join(tmpdir(), "tangi-recovery-clean-"));
 const started = performance.now();
 const measurements: object[] = [];
-const env = { ...process.env, NO_COLOR: "1", FLOE_SERVICE: "" };
+const env = { ...process.env, NO_COLOR: "1", TANGI_SERVICE: "" };
 const good = (n: number) => `export fn value(): number { ${n} }\n`;
 const cases = {
   malformed: "export fn value(): number { @ }\n",
@@ -36,7 +36,7 @@ function run(args: string[], success: boolean, cwd = root) {
   assert.doesNotMatch(output, /panicked at|thread ['"].*panicked|stack overflow|fatal runtime error/i);
   assert.equal(result.status, success ? 0 : 1, `${args}: ${output}`);
   if (!success) {
-    assert.match(output, /(?:src[/\\])?value\.fl(?::\d+|[^\n]*\n)/);
+    assert.match(output, /(?:src[/\\])?value\.tg(?::\d+|[^\n]*\n)/);
     assert.match(output, /error|expected|unexpected|nesting limit/i);
   }
   measurements.push({ command: args, elapsedMs: performance.now() - start, status: result.status });
@@ -69,13 +69,13 @@ function tree(dir: string): Record<string, string> {
 try {
   writeFileSync(join(root, "package.json"), '{"type":"module"}');
   mkdirSync(join(root, "src"));
-  const file = join(root, "src/value.fl");
+  const file = join(root, "src/value.tg");
   for (const text of Object.values(cases)) {
-    for (const command of [["check", "src"], ["fmt", "src/value.fl", "--check"], ["build", "src", "--out-dir", "out"]]) {
+    for (const command of [["check", "src"], ["fmt", "src/value.tg", "--check"], ["build", "src", "--out-dir", "out"]]) {
       writeFileSync(file, text);
       run(command, false);
       writeFileSync(file, good(1));
-      if (command[0] === "fmt") run(["fmt", "src/value.fl"], true);
+      if (command[0] === "fmt") run(["fmt", "src/value.tg"], true);
       run(command, true);
     }
   }
@@ -98,7 +98,7 @@ try {
       pending = { version, resolve: publication.resolve };
       const start = performance.now();
       await rpc.sendNotification(version === 1 ? "textDocument/didOpen" : "textDocument/didChange", version === 1
-        ? { textDocument: { uri, version, languageId: "floe", text } }
+        ? { textDocument: { uri, version, languageId: "tangi", text } }
         : { textDocument: { uri, version }, contentChanges: [{ text }] });
       const diagnostics = await bounded(publication.promise);
       assert.equal(diagnostics.some(d => d.severity === 1), invalid);
@@ -112,7 +112,7 @@ try {
     await bounded(rpc.sendRequest("shutdown"));
     await rpc.sendNotification("exit");
   } finally { rpc.dispose(); await stop(lsp); }
-  writeFileSync(join(root, "src/main.fl"), 'import { value } from "./value"\nexport fn result(): number { value() }\n');
+  writeFileSync(join(root, "src/main.tg"), 'import { value } from "./value"\nexport fn result(): number { value() }\n');
   const watch = spawn(binary, ["watch", "src", "--out-dir", "watch-out"], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
   let output = "";
   let changed: (() => void) | undefined;
@@ -141,7 +141,7 @@ try {
       const start = performance.now();
       output = "";
       writeFileSync(file, cases.incomplete);
-      await waitFor(/value\.fl:\d+:\d+/);
+      await waitFor(/value\.tg:\d+:\d+/);
       output = "";
       writeFileSync(file, good(100 + i));
       await waitFor(/watch build complete/i);
@@ -150,7 +150,7 @@ try {
       // preceding parse failure clearing watch caches.
       output = "";
       writeFileSync(file, 'export fn value(): string { "changed" }\n');
-      await waitFor(/main\.fl:\d+:\d+/);
+      await waitFor(/main\.tg:\d+:\d+/);
       output = "";
       writeFileSync(file, good(100 + i));
       await waitFor(/watch build complete/i);

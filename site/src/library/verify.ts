@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
-import { initSync, compile, version } from "../../.compiler/floe_wasm.js";
+import { initSync, compile, version } from "../../.compiler/tangi_wasm.js";
 import { examples } from "./examples";
 import api from "../../.compiler/api.json";
 
-initSync({ module: readFileSync(new URL("../../.compiler/floe_wasm_bg.wasm", import.meta.url)) });
+initSync({ module: readFileSync(new URL("../../.compiler/tangi_wasm_bg.wasm", import.meta.url)) });
 const modules = new Set(api.map((entry) => entry.module));
 assert.equal(examples.length, modules.size);
 assert.equal(new Set(examples.map((example) => example.module)).size, modules.size);
@@ -51,5 +51,5 @@ writeFileSync(
   JSON.stringify(verified, null, 2) + "\n",
 );
 console.log(
-  `Floe ${version()}: ${verified.length} fixed library examples compiled and executed; ${api.length} reference entries checked.`,
+  `Tangi ${version()}: ${verified.length} fixed library examples compiled and executed; ${api.length} reference entries checked.`,
 );

@@ -1,0 +1,51 @@
+---
+source: crates/tangi-core/tests/collect_boundaries.rs
+expression: emitted.code
+---
+export async function binding(next: () => Promise<{ ok: true; value: number } | { ok: false; error: string }>) {
+  const value = (await (async () => {
+    const $errors: Array<any> = [];
+    const $projection2 = ((await next())); if (!$projection2.ok) $errors.push($projection2.error);
+    if ($errors.length) return { ok: false as const, error: $errors };
+    return { ok: true as const, value: $projection2.ok ? $projection2.value : undefined as never };
+  })());
+  return value.ok;
+}
+
+export async function matching(next: () => Promise<{ ok: true; value: number } | { ok: false; error: string }>) {
+  const $return0 = (await (async () => {
+    const $errors: Array<any> = [];
+    const $projection5 = ((await next())); if (!$projection5.ok) $errors.push($projection5.error);
+    if ($errors.length) return { ok: false as const, error: $errors };
+    return { ok: true as const, value: $projection5.ok ? $projection5.value : undefined as never };
+  })());
+  if ($return0.ok === true) {
+    const value = $return0.value;
+    return value;
+  }
+  if ($return0.ok === false) {
+    return -1;
+  }
+  throw new globalThis.Error("Non-exhaustive match");
+}
+
+export async function direct(next: () => Promise<{ ok: true; value: number } | { ok: false; error: string }>) {
+  return ((await (async () => {
+  const $errors: Array<any> = [];
+  const $projection8 = ((await next())); if (!$projection8.ok) $errors.push($projection8.error);
+  if ($errors.length) return { ok: false as const, error: $errors };
+  return { ok: true as const, value: $projection8.ok ? $projection8.value : undefined as never };
+})())).ok;
+}
+
+export async function unwrap(next: () => Promise<{ ok: true; value: number } | { ok: false; error: string }>): Promise<{ ok: true; value: number } | { ok: false; error: Array<string> }> {
+  const $return2$result = ((await (async () => {
+    const $errors: Array<any> = [];
+    const $projection11 = ((await next())); if (!$projection11.ok) $errors.push($projection11.error);
+    if ($errors.length) return { ok: false as const, error: $errors };
+    return { ok: true as const, value: $projection11.ok ? $projection11.value : undefined as never };
+  })()));
+  if (!$return2$result.ok) return $return2$result;
+  const value = $return2$result.value;
+  return { ok: true as const, value: value };
+}

@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "@floe-example/native",
+      "name": "@tangi-example/native",
       "devDependencies": {
         "@napi-rs/cli": "3.5.1",
         "@types/node": "^25.9.5",

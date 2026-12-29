@@ -1,4 +1,4 @@
-"""Shared fixtures for Floe LSP integration tests."""
+"""Shared fixtures for Tangi LSP integration tests."""
 
 from __future__ import annotations
 
@@ -14,9 +14,9 @@ import pytest
 
 def pytest_addoption(parser):
     parser.addoption(
-        "--floe-bin",
-        default="./target/debug/floe",
-        help="Path to the floe binary",
+        "--tangi-bin",
+        default="./target/debug/tangi",
+        help="Path to the tangi binary",
     )
 
 
@@ -199,7 +199,7 @@ class LspClient:
     def open_doc(self, uri: str, text: str):
         self.send(
             "textDocument/didOpen",
-            {"textDocument": {"uri": uri, "languageId": "floe", "version": 1, "text": text}},
+            {"textDocument": {"uri": uri, "languageId": "tangi", "version": 1, "text": text}},
             notification=True,
         )
 
@@ -281,7 +281,7 @@ class LspClient:
         except subprocess.TimeoutExpired:
             self.proc.kill()
             self.proc.wait()
-            pytest.fail("floe lsp waited for stdin EOF after exit")
+            pytest.fail("tangi lsp waited for stdin EOF after exit")
         assert response is not None and "result" in response, response
         assert status == 0
 
@@ -473,13 +473,13 @@ def open_doc(lsp: LspClient, uri: str, text: str, timeout: float = 10.0):
 
 # ── Fixtures ──────────────────────────────────────────────
 
-URI = "file:///tmp/test.fl"
+URI = "file:///tmp/test.tg"
 
 
 @pytest.fixture(scope="session")
 def lsp(request):
     """Single LSP session shared across all tests."""
-    binary = request.config.getoption("--floe-bin")
+    binary = request.config.getoption("--tangi-bin")
     client = LspClient(binary)
     resp = client.initialize()
     client.init_response = resp

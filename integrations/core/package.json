@@ -1,7 +1,7 @@
 {
-  "name": "@floeorg/core",
-  "version": "0.38.0-privfloe.1",
-  "description": "Shared compilation logic for Floe integration plugins",
+  "name": "@tangilang/core",
+  "version": "0.39.0",
+  "description": "Shared compilation logic for Tangi integration plugins",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -12,17 +12,17 @@
     "build": "tsc"
   },
   "keywords": [
-    "floe",
+    "tangi",
     "compiler"
   ],
   "license": "MIT",
   "private": true,
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/floeorg/floe.git",
+    "url": "git+https://github.com/cowgoesmeow/tangi.git",
     "directory": "integrations/core"
   },
-  "homepage": "https://github.com/floeorg/floe",
+  "homepage": "https://github.com/cowgoesmeow/tangi",
   "devDependencies": {
     "@types/node": "^25.9.5",
     "typescript": "^6.0.3"

@@ -8,7 +8,7 @@ Array operations never mutate the original; operations that produce arrays retur
 
 Collection and value-transforming stdlib functions are **data-first**, so `Array.map(xs, f)` and `xs |> Array.map(f)` are equivalent. Zero-input constructors such as `Map.empty()` are ordinary calls.
 
-```floe
+```tangi
 [3, 1, 2]
   |> Array.sort
   |> Array.map((n) => n * 10)
@@ -16,7 +16,7 @@ Collection and value-transforming stdlib functions are **data-first**, so `Array
 // [30, 20, 10]
 ```
 
-Pass a stdlib operation directly as a callback when its data-first signature matches: `Array.map(xs, String.trim)` is equivalent to `Array.map(xs, (text) => String.trim(text))`, including in `xs |> Array.map(String.trim)` and `Array.map(_, String.trim)`. Floe emits an adapter rather than accessing a nonexistent native `String.trim` method. Local functions and callback factories retain ordinary value semantics: the factory is evaluated once when the call or partial application is formed, not once per array element.
+Pass a stdlib operation directly as a callback when its data-first signature matches: `Array.map(xs, String.trim)` is equivalent to `Array.map(xs, (text) => String.trim(text))`, including in `xs |> Array.map(String.trim)` and `Array.map(_, String.trim)`. Tangi emits an adapter rather than accessing a nonexistent native `String.trim` method. Local functions and callback factories retain ordinary value semantics: the factory is evaluated once when the call or partial application is formed, not once per array element.
 
 ## Functions
 
@@ -70,7 +70,7 @@ Pass a stdlib operation directly as a callback when its data-first signature mat
 
 ## Examples
 
-```floe
+```tangi
 // Sort returns a new array, original unchanged
 const nums = [3, 1, 2]
 const sorted = Array.sort(nums)     // [1, 2, 3]
@@ -156,7 +156,7 @@ The 0.12 audit keeps established names and argument order rather than adding ali
 
 - Arrays and strings use `length`; maps and sets use `size`. Membership is `Array.contains` / `String.contains`, but `Map.has` / `Set.has`, matching their existing APIs.
 - `Array.reduce(xs, reducer, initial)` keeps the reducer before the initial value; the reducer receives `(accumulator, element)`. Use `xs |> Array.reduce(reducer, initial)`.
-  Floe infers the accumulator from the initial value, including tuples. For example, `xs |> Array.reduce((acc, x) => (acc[0] + x, acc[1] + 1), (0, 0))` computes the sum and count of an `Array<number>` without callback annotations. The reducer must return the same accumulator type.
+  Tangi infers the accumulator from the initial value, including tuples. For example, `xs |> Array.reduce((acc, x) => (acc[0] + x, acc[1] + 1), (0, 0))` computes the sum and count of an `Array<number>` without callback annotations. The reducer must return the same accumulator type.
 - Value callbacks follow the data argument. Indexed mapping is `xs |> Array.from((element, index) => ...)`. Map callbacks receive `(value, key)`; set callbacks receive the element.
 - `Array.contains` and `Array.indexOf` both compare values structurally and skip holes in sparse arrays. `unique` and `uniqueBy` retain JavaScript Set equality (objects/keys by identity; NaN deduplicates). Use a primitive key with `uniqueBy` when deduplicating records by a field.
 - `Array.at` retains zero-based bracket indexing: negative and fractional indices return None, not end-relative access. `take` and `drop` retain JavaScript slice count conversion, including negative counts relative to the end.
@@ -167,7 +167,7 @@ Safety corrections in 0.12:
 - `chunk` accepts only positive finite integers. Zero, negative, fractional, NaN and infinite sizes return `[]`, rather than hanging or producing overlapping/empty chunks.
 - `from` now checks an `Array<T>` input and an element-typed callback. Its former unconstrained input signature accepted non-iterables and gave array callbacks the wrong type. Migrate string input with `text |> String.toArray |> Array.from(mapper)`; this preserves Unicode code points and their indices. For other iterables, provide a typed TypeScript adapter such as `export const iterableToArray = <T>(xs: Iterable<T>): T[] => Array.from(xs)` and pipe its array result into `Array.from(mapper)`. This makes iterable conversion explicit without admitting non-iterable values.
 
-```floe
+```tangi
 const pairs = [1, 2, 3] |> Array.zip(["a"]) // [(1, "a")]
 const indexed = [10, 10] |> Array.from((n, i) => n + i) // [10, 11]
 const invalidChunks = [1, 2] |> Array.chunk(0) // []

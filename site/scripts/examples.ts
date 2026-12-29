@@ -5,25 +5,25 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { demos } from "../src/demos";
 const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-const exampleVersion = process.env.FLOE_EXAMPLES_VERSION ?? version;
+const exampleVersion = process.env.TANGI_EXAMPLES_VERSION ?? version;
 assert.equal(
-  execFileSync("floe", ["--version"], { encoding: "utf8" }).trim(),
-  `floe ${exampleVersion}`,
+  execFileSync("tangi", ["--version"], { encoding: "utf8" }).trim(),
+  `tangi ${exampleVersion}`,
 );
 if (exampleVersion !== version)
   console.warn(`Compatibility run with ${exampleVersion}; release ${version} remains unverified`);
 const start = readFileSync("src/content/docs/start.md", "utf8");
 assert.ok(start.includes(`releases/tag/v${version}`), "Download link must match the site release");
-assert.ok(start.includes(`mise use github:cowgoesmeow/floe-releases@${version}`));
-assert.ok(start.includes(`Expect \`floe ${version}\``));
-const suite = mkdtempSync(join(tmpdir(), "floe-comparisons-"));
+assert.ok(start.includes(`mise use github:cowgoesmeow/tangi-releases@${version}`));
+assert.ok(start.includes(`Expect \`tangi ${version}\``));
+const suite = mkdtempSync(join(tmpdir(), "tangi-comparisons-"));
 const modules: string[] = [];
 const typeRoots = [join(process.cwd(), "node_modules/@types")];
 function build(cwd: string, file: string, source: string) {
   const run = (cmd: string, ...args: string[]) =>
     execFileSync(cmd, args, { cwd, encoding: "utf8" });
   writeFileSync(join(cwd, file), source);
-  for (const command of ["fmt", "check", "build"]) run("floe", command, file);
+  for (const command of ["fmt", "check", "build"]) run("tangi", command, file);
   return run;
 }
 function compare(
@@ -38,28 +38,28 @@ function compare(
 ) {
   const cwd = join(suite, String(modules.length));
   mkdirSync(cwd);
-  const generated = "#floe/" + file;
+  const generated = "#tangi/" + file;
   const run = (cmd: string, ...args: string[]) =>
     execFileSync(cmd, args, { cwd, encoding: "utf8" });
   if (main) {
-    run("floe", "init");
+    run("tangi", "init");
     run("bun", "install", "--ignore-scripts");
     if (dependencies.length) run("bun", "add", "--exact", "--ignore-scripts", ...dependencies);
     typeRoots.push(join(cwd, "node_modules/@types"));
-    writeFileSync(join(cwd, "src", file + ".fl"), source);
+    writeFileSync(join(cwd, "src", file + ".tg"), source);
     for (const [name, code] of adapters) writeFileSync(join(cwd, "src", name), code);
     run("bun", "run", "build");
     modules.push(join(cwd, "dist", file + ".d.ts"));
   } else {
-    build(cwd, file + ".fl", source);
-    modules.push(join(cwd, ".floe", file + ".ts"));
+    build(cwd, file + ".tg", source);
+    modules.push(join(cwd, ".tangi", file + ".ts"));
   }
   writeFileSync(join(cwd, file + ".ts"), typescript);
   modules.push(join(cwd, file + ".ts"));
   if (!main) return;
   assert.ok(main.includes(generated), file);
   for (const code of [main, main.replace(generated, "./" + file + ".ts")]) {
-    const consumer = code === main ? "main-floe.ts" : "main-typescript.ts";
+    const consumer = code === main ? "main-tangi.ts" : "main-typescript.ts";
     writeFileSync(join(cwd, consumer), code);
     modules.push(join(cwd, consumer));
     writeFileSync(join(cwd, "main.ts"), code);
@@ -71,17 +71,17 @@ assert.ok(demos.length);
 let count = 0;
 try {
   for (const demo of demos) {
-    const main = `import { ${demo.name} } from "#floe/${demo.file}"; console.log(${demo.call})`;
+    const main = `import { ${demo.name} } from "#tangi/${demo.file}"; console.log(${demo.call})`;
     compare(demo.source, demo.file, demo.typescript, main, String(demo.result));
   }
   for (const page of globSync("src/content/docs/**/*.md")) {
     const text = readFileSync(page, "utf8");
     const pairs = [
       ...text.matchAll(
-        /^```floe title="([\w-]+)\.fl"\n([\s\S]*?)^```\s+```ts title="\1\.ts"\n([\s\S]*?)^```/gm,
+        /^```tangi title="([\w-]+)\.tg"\n([\s\S]*?)^```\s+```ts title="\1\.ts"\n([\s\S]*?)^```/gm,
       ),
     ];
-    assert.equal(pairs.length, text.match(/^```floe\b/gm)?.length ?? 0, page);
+    assert.equal(pairs.length, text.match(/^```tangi\b/gm)?.length ?? 0, page);
     for (const [index, pair] of pairs.entries()) {
       const [, file, source, ts] = pair;
       const section = text.slice(pair.index, pairs[index + 1]?.index);
@@ -113,7 +113,7 @@ try {
       count++;
     }
   }
-  assert.ok(count, "No Floe fences discovered");
+  assert.ok(count, "No Tangi fences discovered");
   execFileSync(
     "bun",
     [
@@ -144,27 +144,27 @@ try {
 }
 const diagnostics = mkdtempSync(join(tmpdir(), ".conditions-"));
 try {
-  const file = join(diagnostics, "condition.fl");
+  const file = join(diagnostics, "condition.tg");
   const quoted = 'export fn selected(): number { if "true" { 1 } else { 2 } }\n';
   writeFileSync(file, quoted);
-  const preview = execFileSync("floe", ["check", file, "--fix", "--dry-run"], {
+  const preview = execFileSync("tangi", ["check", file, "--fix", "--dry-run"], {
     encoding: "utf8",
   });
   assert.ok(preview.includes("Use boolean `true`"));
   assert.equal(readFileSync(file, "utf8"), quoted, "Preview must not change source");
-  execFileSync("floe", ["check", file, "--fix"]);
+  execFileSync("tangi", ["check", file, "--fix"]);
   const corrected = readFileSync(file, "utf8");
   assert.ok(corrected.includes("if true"));
-  const run = build(diagnostics, "ice.fl", corrected);
+  const run = build(diagnostics, "ice.tg", corrected);
   writeFileSync(
     join(diagnostics, "main.ts"),
-    'import { selected } from "./.floe/ice.ts"; console.log(selected());',
+    'import { selected } from "./.tangi/ice.ts"; console.log(selected());',
   );
   assert.equal(run("bun", "main.ts").trim(), "1");
 
   const numeric = "export fn selected(value: number): number { if value { 1 } else { 2 } }\n";
   writeFileSync(file, numeric);
-  const rejected = spawnSync("floe", ["check", file, "--fix", "--dry-run"], {
+  const rejected = spawnSync("tangi", ["check", file, "--fix", "--dry-run"], {
     encoding: "utf8",
   });
   assert.equal(rejected.status, 1);

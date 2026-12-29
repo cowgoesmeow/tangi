@@ -4,8 +4,8 @@ from .conftest import completion_labels, open_doc
 
 
 def test_pipe_candidates_exclude_private_nested_and_shadowed_functions(lsp, tmp_path):
-    exported = (tmp_path / "exported.fl").as_uri()
-    main = (tmp_path / "main.fl").as_uri()
+    exported = (tmp_path / "exported.tg").as_uri()
+    main = (tmp_path / "main.tg").as_uri()
     open_doc(lsp, exported, '''export fn pipeVisible(value: number): number { value }
 fn pipePrivate(value: number): number { value }
 fn outer(value: number): number {

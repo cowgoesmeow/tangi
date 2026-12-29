@@ -7,25 +7,25 @@ import { execFileSync } from "node:child_process";
 
 const REGISTER_DIST = resolvePath(import.meta.dirname, "..", "dist", "index.js");
 
-describe("@floeorg/register", () => {
+describe("@tangilang/register", () => {
   let projectDir: string;
 
   before(() => {
-    projectDir = mkdtempSync(join(tmpdir(), "floe-register-test-"));
+    projectDir = mkdtempSync(join(tmpdir(), "tangi-register-test-"));
     mkdirSync(join(projectDir, "src", "providers"), { recursive: true });
     writeFileSync(
       join(projectDir, "package.json"),
       `{"name":"test","type":"module"}`,
     );
 
-    // Floe module that imports a hand-written .ts sibling. The shim
-    // exposes a plain Node API; the .fl module wraps it.
+    // Tangi module that imports a hand-written .ts sibling. The shim
+    // exposes a plain Node API; the .tg module wraps it.
     writeFileSync(
       join(projectDir, "src", "providers", "thing-state.ts"),
       `export function getThing(): string { return "shim-value"; }\n`,
     );
     writeFileSync(
-      join(projectDir, "src", "providers", "thing.fl"),
+      join(projectDir, "src", "providers", "thing.tg"),
       `import trusted { getThing } from "./thing-state"
 
 export fn read(): string {
@@ -34,15 +34,15 @@ export fn read(): string {
 `,
     );
 
-    // Entry point: a plain TS file that imports the .fl module.
+    // Entry point: a plain TS file that imports the .tg module.
     writeFileSync(
       join(projectDir, "src", "main.ts"),
-      `import { read } from "./providers/thing.fl";
+      `import { read } from "./providers/thing.tg";
 console.log(read());
 `,
     );
 
-    execFileSync("floe", ["build", "src/"], {
+    execFileSync("tangi", ["build", "src/"], {
       cwd: projectDir,
       stdio: "pipe",
     });
@@ -52,7 +52,7 @@ console.log(read());
     rmSync(projectDir, { recursive: true, force: true });
   });
 
-  it("falls back to src/ when a compiled .fl.ts imports a hand-written .ts sibling", () => {
+  it("falls back to src/ when a compiled .tg.ts imports a hand-written .ts sibling", () => {
     const stdout = execFileSync(
       "node",
       ["--import", `file://${REGISTER_DIST}`, "src/main.ts"],

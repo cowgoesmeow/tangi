@@ -4,7 +4,7 @@ sidebar:
   order: 9
 ---
 
-Date construction and accessors. Floe has no `new` keyword, so the `Date` module bridges the gap for creating JS `Date` objects and reading their fields.
+Date construction and accessors. Tangi has no `new` keyword, so the `Date` module bridges the gap for creating JS `Date` objects and reading their fields.
 
 ## Functions
 
@@ -24,7 +24,7 @@ Date construction and accessors. Floe has no `new` keyword, so the `Date` module
 
 ## Examples
 
-```floe
+```tangi
 // Create dates
 const now = Date.now()
 const release = Date.from("2024-06-15")

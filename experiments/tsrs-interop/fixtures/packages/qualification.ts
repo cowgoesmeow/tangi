@@ -6,11 +6,11 @@ import { join, resolve } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { z } from "zod";
 
-const cli = process.env.FLOE
-  ? resolve(process.env.FLOE)
-  : resolve(import.meta.dir, "../../../../target/ci/floe");
+const cli = process.env.TANGI
+  ? resolve(process.env.TANGI)
+  : resolve(import.meta.dir, "../../../../target/ci/tangi");
 const dependencies = resolve(import.meta.dir, "../../node_modules");
-const workspace = mkdtempSync(join(tmpdir(), "floe-real-declarations-"));
+const workspace = mkdtempSync(join(tmpdir(), "tangi-real-declarations-"));
 const compilers = ["typescript-5-9", "typescript-6", "typescript"];
 function run(exe: string, args: string[], status = 0) {
   const result = spawnSync(exe, args, { cwd: workspace, encoding: "utf8", timeout: 30000 });
@@ -63,7 +63,7 @@ export async function cached(id: number) {
     return await client.fetchQuery(options);
   } finally { client.clear(); }
 }
-// JSX stays in TypeScript/React tooling; Floe consumes a concrete data boundary.
+// JSX stays in TypeScript/React tooling; Tangi consumes a concrete data boundary.
 export function view(name: string): ReactElement { return createElement("strong", null, name); }
 `;
 const source = `import trusted { parseISO, format } from "date-fns"
@@ -99,7 +99,7 @@ export async fn query(id: number): string {
 }
 `;
 // Identical calls are checked independently against installed TS declarations
-// and Floe; no substitute declarations or ts-expect-error escapes in the oracle.
+// and Tangi; no substitute declarations or ts-expect-error escapes in the oracle.
 const cases = [
   ['statement({ name: "Ada" })', true],
   ['statement({ id: 7, name: "Ada" })', true],
@@ -139,12 +139,12 @@ try {
   symlinkSync(dependencies, join(workspace, "node_modules"), "dir");
   writeFileSync(join(workspace, "package.json"), '{"type":"module"}');
   writeFileSync(join(workspace, "sdk.ts"), sdk);
-  writeFileSync(join(workspace, "main.fl"), source);
+  writeFileSync(join(workspace, "main.tg"), source);
   const compilerOptions = { strict: true, exactOptionalPropertyTypes: true, noUncheckedIndexedAccess: true,
     skipLibCheck: true, target: "ES2022", module: "ESNext", moduleResolution: "bundler", noEmit: true, types: [] };
   writeFileSync(join(workspace, "tsconfig.json"), JSON.stringify({ compilerOptions, files: ["oracle.ts", "sdk.ts"] }));
   const imports = 'import { format, parseISO } from "date-fns";\nimport { z } from "zod";\nimport { parse, string } from "valibot";\nimport { statement, projection, patch, nested, emptyPatch, nullableInput, field, mapField, request, cached } from "./sdk";\n';
-  for (const [call, accepted, tsDiagnostic, floeDiagnostic] of cases) {
+  for (const [call, accepted, tsDiagnostic, tangiDiagnostic] of cases) {
     writeFileSync(join(workspace, "oracle.ts"), imports + `export const result = ${call};\n`);
     for (const compiler of compilers) {
       const output = run(process.execPath, [join(dependencies, compiler, "bin/tsc"), "-p", "."], accepted ? 0 : 2);
@@ -156,27 +156,27 @@ try {
         }), output);
       }
     }
-    const floeImports = imports.replace(/import \{ ([^}]+) \} from "([^"]+)";\n/g, (_, names: string, module: string) => {
+    const tangiImports = imports.replace(/import \{ ([^}]+) \} from "([^"]+)";\n/g, (_, names: string, module: string) => {
       const used = names.split(", ").filter(name => new RegExp(`(?<![\\w.])${name}\\b`).test(call));
       return used.length ? `import trusted { ${used.join(", ")} } from "${module}"\n` : "";
     });
-    writeFileSync(join(workspace, "case.fl"), floeImports + `export fn result() { ${call} }\n`);
-    const output = run(cli, ["check", "case.fl"], accepted ? 0 : 1);
+    writeFileSync(join(workspace, "case.tg"), tangiImports + `export fn result() { ${call} }\n`);
+    const output = run(cli, ["check", "case.tg"], accepted ? 0 : 1);
     assert(!output.includes("[W004]"), output);
     if (!accepted) {
-      const [code, token] = floeDiagnostic!;
-      const line = floeImports.split("\n").length;
+      const [code, token] = tangiDiagnostic!;
+      const line = tangiImports.split("\n").length;
       const column = "export fn result() { ".length + call.indexOf(token) + 1;
-      assert(output.includes(`[${code}]`) && output.includes(`case.fl:${line}:${column}`) && output.includes(call), output);
+      assert(output.includes(`[${code}]`) && output.includes(`case.tg:${line}:${column}`) && output.includes(call), output);
     }
   }
-  assert(!run(cli, ["check", "main.fl"]).includes("[W004]"));
-  run(cli, ["build", "main.fl"]);
-  const declarations = readFileSync(join(workspace, ".floe/main.d.fl.ts"), "utf8");
-  run(cli, ["build", "main.fl"]);
-  assert.equal(readFileSync(join(workspace, ".floe/main.d.fl.ts"), "utf8"), declarations);
-  copyFileSync(join(workspace, "sdk.ts"), join(workspace, ".floe/sdk.ts"));
-  writeFileSync(join(workspace, "consumer.ts"), `import * as api from "./.floe/main.d.fl";
+  assert(!run(cli, ["check", "main.tg"]).includes("[W004]"));
+  run(cli, ["build", "main.tg"]);
+  const declarations = readFileSync(join(workspace, ".tangi/main.d.tg.ts"), "utf8");
+  run(cli, ["build", "main.tg"]);
+  assert.equal(readFileSync(join(workspace, ".tangi/main.d.tg.ts"), "utf8"), declarations);
+  copyFileSync(join(workspace, "sdk.ts"), join(workspace, ".tangi/sdk.ts"));
+  writeFileSync(join(workspace, "consumer.ts"), `import * as api from "./.tangi/main.d.tg";
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;
 type Contracts = [
@@ -214,28 +214,28 @@ const required: { name: string } = api.optionalName();
 // @ts-expect-error unchecked indexed access must not manufacture an element
 const first: { person: { id: number; name: string } } = api.nestedPeople()[0];
 `);
-  writeFileSync(join(workspace, "tsconfig.json"), JSON.stringify({ compilerOptions, files: ["consumer.ts", ".floe/main.ts", "sdk.ts"] }));
+  writeFileSync(join(workspace, "tsconfig.json"), JSON.stringify({ compilerOptions, files: ["consumer.ts", ".tangi/main.ts", "sdk.ts"] }));
   for (const compiler of compilers) run(process.execPath, [join(dependencies, compiler, "bin/tsc"), "-p", "."]);
   // Pack precisely what a consumer receives, then typecheck without the source
   // project's generated implementation or SDK in the TypeScript input graph.
-  writeFileSync(join(workspace, ".floe/package.json"), JSON.stringify({
-    name: "floe-interop-stress", version: "1.0.0", type: "module",
-    exports: { ".": { types: "./main.d.fl.ts", default: "./main.ts" } },
+  writeFileSync(join(workspace, ".tangi/package.json"), JSON.stringify({
+    name: "tangi-interop-stress", version: "1.0.0", type: "module",
+    exports: { ".": { types: "./main.d.tg.ts", default: "./main.ts" } },
   }));
-  const archive = JSON.parse(run("npm", ["pack", "./.floe", "--ignore-scripts", "--json"]))[0].filename;
-  const installed = join(workspace, "packed/node_modules/floe-interop-stress");
+  const archive = JSON.parse(run("npm", ["pack", "./.tangi", "--ignore-scripts", "--json"]))[0].filename;
+  const installed = join(workspace, "packed/node_modules/tangi-interop-stress");
   mkdirSync(installed, { recursive: true });
   run("tar", ["-xzf", archive, "-C", installed, "--strip-components=1"]);
   symlinkSync(dependencies, join(installed, "node_modules"), "dir");
   writeFileSync(join(workspace, "packed/package.json"), '{"type":"module"}');
   writeFileSync(join(workspace, "packed/consumer.ts"),
-    readFileSync(join(workspace, "consumer.ts"), "utf8").replace("./.floe/main.d.fl", "floe-interop-stress"));
+    readFileSync(join(workspace, "consumer.ts"), "utf8").replace("./.tangi/main.d.tg", "tangi-interop-stress"));
   writeFileSync(join(workspace, "tsconfig.json"), JSON.stringify({
     compilerOptions, files: ["packed/consumer.ts"],
   }));
   for (const compiler of compilers) run(process.execPath, [join(dependencies, compiler, "bin/tsc"), "-p", "."]);
   // Both module paths depend on the newly created temporary workspace.
-  const api = await import(join(workspace, ".floe/main.ts"));
+  const api = await import(join(workspace, ".tangi/main.ts"));
   assert.equal(api.sql("Ada"), 'insert into "person" ("name") values ($1) returning "id", "name"');
   assert.equal(api.explicitId("Ada"), 'insert into "person" ("id", "name") values ($1, $2) returning "id", "name"');
   assert.equal(api.projectedName(), "Ada");

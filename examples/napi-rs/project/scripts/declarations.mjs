@@ -4,7 +4,7 @@ import { cpSync, mkdtempSync, readFileSync, writeFileSync, symlinkSync, rmSync }
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 const root = resolve('.');
-const temp = mkdtempSync(join(tmpdir(), 'floe-napi-declarations-'));
+const temp = mkdtempSync(join(tmpdir(), 'tangi-napi-declarations-'));
 function run(args, expected = 0) {
   const start = performance.now();
   const result = spawnSync(args[0], args.slice(1), { cwd: temp, encoding: 'utf8' });
@@ -38,7 +38,7 @@ try {
       } else if (changed && output.includes('watch: build failed')) {
         try {
           assert.match(output, /number.*string|string.*number/s);
-          assert.match(output, /native -> declarations -> Floe -> adapter/);
+          assert.match(output, /native -> declarations -> Tangi -> adapter/);
           console.log('watch: initial build ready; Rust declaration edit rejected stale caller after native rebuild');
           finish();
         } catch (error) { finish(error); }
@@ -48,7 +48,7 @@ try {
     watcher.stderr.on('data', collect);
     watcher.on('error', finish);
   });
-  const result = run(['floe', 'check', 'src/'], 1);
+  const result = run(['tangi', 'check', 'src/'], 1);
   assert.match(result.stdout + result.stderr, /number.*string|string.*number/s);
-  console.log('fresh napi declaration change rejected the stale Floe number caller');
+  console.log('fresh napi declaration change rejected the stale Tangi number caller');
 } finally { rmSync(temp, { recursive: true, force: true }); }

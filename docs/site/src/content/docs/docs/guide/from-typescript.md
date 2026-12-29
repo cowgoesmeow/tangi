@@ -2,7 +2,7 @@
 title: Migrating from TypeScript
 ---
 
-Floe is designed to be familiar to TypeScript developers.
+Tangi is designed to be familiar to TypeScript developers.
 
 ## What Stays the Same
 
@@ -15,7 +15,7 @@ Floe is designed to be familiar to TypeScript developers.
 
 ## What Changes
 
-| TypeScript | Floe | Example |
+| TypeScript | Tangi | Example |
 |---|---|---|
 | `function` | `fn` | `fn greet(name: string): string { ... }` |
 | `: ReturnType` | `: ReturnType` | `fn add(a: number, b: number): number { ... }` |
@@ -38,14 +38,14 @@ Floe is designed to be familiar to TypeScript developers.
 | `this` | Implicit context bugs | Explicit parameters |
 | `any` | Type safety escape | `unknown` + narrowing |
 | `undefined` literal/type | Explicit absence handling | `Option<T>` with `Some` / `None`; `T \| null` stays nullable |
-| TypeScript runtime `enum` | Runtime objects are unnecessary | Floe `enum` with tagged constructors |
+| TypeScript runtime `enum` | Runtime objects are unnecessary | Tangi `enum` with tagged constructors |
 | `interface` | Redundant | `type` |
 | `switch` | No exhaustiveness, fall-through | `match` |
 | `for` / `while` | Mutation-heavy | Pipes + map/filter/reduce |
 | `throw` | Invisible error paths | `Result<T, E>` |
 | `return` | Implicit returns | Last expression is the return value |
 
-## Migrating Older Floe Syntax
+## Migrating Older Tangi Syntax
 
 This is a clean syntax cutover; old declarations and closure arrows are not aliases.
 
@@ -70,7 +70,7 @@ Use `let` only for mutable locals inside function bodies, with standalone
 is not an assignment target. See [mutable locals and function values](/docs/guide/functions/#mutable-locals-and-function-values)
 for a complete function-value reassignment example.
 
-Floe separates structural aliases from nominal data:
+Tangi separates structural aliases from nominal data:
 
 - `type Name = RHS` names an existing **structural** type: record shapes, function types, generic applications, intersections, `typeof`, nullable types and `OneOf<"a", "b">` string unions.
 - `struct Name<T> { field: T }` declares a **nominal record**, constructed with `Name { field: value }`. There is no `=`.
@@ -79,20 +79,20 @@ Floe separates structural aliases from nominal data:
 
 **Upgrading from 0.35:** old `type` records and tagged sums must become `struct` and `enum`, not structural aliases. Rename old `typealias` to `type`, and inherent `for Foo` blocks to `impl Foo`. Trait implementations (`impl Trait for Foo`) and imports (`import { for Foo }`) do not change. There are no legacy syntax aliases.
 
-Preview the explicit one-time source migration with `floe migrate --from-035 --dry-run <path>`, then run `floe migrate --from-035 <path>`. Review the changes before formatting. Run this once, only on original 0.35 `.fl` files: `type A = { ... }` is valid in both versions and the migration treats it as an old nominal record.
+Preview the explicit one-time source migration with `tangi migrate --from-035 --dry-run <path>`, then run `tangi migrate --from-035 <path>`. Review the changes before formatting. Run this once, only on original 0.35 `.tg` files: `type A = { ... }` is valid in both versions and the migration treats it as an old nominal record.
 
-The migration qualifies resolvable local inherent struct calls: `display(user)` becomes `User.display(user)`, and an associated `create()` becomes `User.create()`. Existing qualified calls remain unchanged. Ordinary functions, imports, lexical bindings, trait methods and nonstruct extensions keep their calling convention. If multiple local structs own the same bare method name, migration stops before writing any file and lists explicit qualifications; choose the intended owner and rerun. A binding that shadows the required owner also needs a manual rename or qualification. Dry-run performs the same resolution and ambiguity checks without changing files. Run `floe check` afterward, especially for imported methods and method values that need manual qualification.
+The migration qualifies resolvable local inherent struct calls: `display(user)` becomes `User.display(user)`, and an associated `create()` becomes `User.create()`. Existing qualified calls remain unchanged. Ordinary functions, imports, lexical bindings, trait methods and nonstruct extensions keep their calling convention. If multiple local structs own the same bare method name, migration stops before writing any file and lists explicit qualifications; choose the intended owner and rerun. A binding that shadows the required owner also needs a manual rename or qualification. Dry-run performs the same resolution and ambiguity checks without changing files. Run `tangi check` afterward, especially for imported methods and method values that need manual qualification.
 
 Aliases must expand to a finite type. For recursive records, use a nominal definition such as `struct Tree { children: Array<Tree> }`.
 
 ## Incremental Adoption
 
-Floe compiles to `.ts/.tsx`, so you can adopt it file by file. Write new files as `.fl`, compile them alongside your existing `.ts` files, and your build tool (Vite, Next.js) treats the output as normal TypeScript.
+Tangi compiles to `.ts/.tsx`, so you can adopt it file by file. Write new files as `.tg`, compile them alongside your existing `.ts` files, and your build tool (Vite, Next.js) treats the output as normal TypeScript.
 
 ## Tested 0.26 recipes
 
 The [migration cookbook](/docs/guide/migration-cookbook/) pairs complete TypeScript
-and Floe implementations, including an async filesystem boundary and consumer
+and Tangi implementations, including an async filesystem boundary and consumer
 tests for success and rejection. The [backend tutorial](/docs/guide/backend-tutorial/)
 builds an exhaustive request handler, connects it to Bun HTTP, and describes the
 deployment artifact and rollback boundary. Keep unsupported framework code in

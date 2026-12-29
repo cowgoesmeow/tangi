@@ -4,7 +4,7 @@ title: Types
 
 ## Primitives
 
-```floe
+```tangi
 const name: string = "Alice"
 const age: number = 30
 const active: boolean = true
@@ -12,7 +12,7 @@ const active: boolean = true
 
 ## Declaring Types
 
-Floe separates structural aliases from nominal data:
+Tangi separates structural aliases from nominal data:
 
 - `type Name = RHS` names an existing **structural** type: record shapes, function types, generic applications, intersections, `typeof`, nullable types and `OneOf<"a", "b">` string unions.
 - `struct Name<T> { field: T }` declares a **nominal record**, constructed with `Name { field: value }`. There is no `=`.
@@ -21,13 +21,13 @@ Floe separates structural aliases from nominal data:
 
 **Upgrading from 0.35:** old `type` records and tagged sums must become `struct` and `enum`, not structural aliases. Rename old `typealias` to `type`, and inherent `for Foo` blocks to `impl Foo`. Trait implementations (`impl Trait for Foo`) and imports (`import { for Foo }`) do not change. There are no legacy syntax aliases.
 
-Preview the explicit one-time source migration with `floe migrate --from-035 --dry-run <path>`, then run `floe migrate --from-035 <path>`. Review the changes before formatting. Run this once, only on original 0.35 `.fl` files: `type A = { ... }` is valid in both versions and the migration treats it as an old nominal record.
+Preview the explicit one-time source migration with `tangi migrate --from-035 --dry-run <path>`, then run `tangi migrate --from-035 <path>`. Review the changes before formatting. Run this once, only on original 0.35 `.tg` files: `type A = { ... }` is valid in both versions and the migration treats it as an old nominal record.
 
 Aliases must expand to a finite type. For recursive records, use a nominal definition such as `struct Tree { children: Array<Tree> }`.
 
 ## Records
 
-```floe
+```tangi
 struct User {
   name: string,
   email: string,
@@ -37,7 +37,7 @@ struct User {
 
 Construct records with **brace form**, `Type { field: value, ... }`:
 
-```floe
+```tangi
 const user = User { name: "Alice", email: "a@b.com", age: 30 }
 ```
 
@@ -50,7 +50,7 @@ Field punning works for record literals: `{ name }` and `{ name: }` both
 desugar to `{ name: name }`.
 When a required field is missing, the checker points out same-named bindings you can use as shorthand. For misspellings it suggests only fields not already supplied.
 
-```floe
+```tangi
 const name = "Alice"
 const email = "a@b.com"
 const age = 30
@@ -59,7 +59,7 @@ const user = User { name, email, age }
 
 Update with spread — explicit fields first, `..base` last, explicit wins:
 
-```floe
+```tangi
 const updated = User { age: 31, ..user }
 ```
 
@@ -67,7 +67,7 @@ A spread can supply part of a record. Give the remaining required fields
 explicitly. Overriding a field is an ordinary update; it leaves the original
 unchanged. A callback field also supplies the types for destructured parameters:
 
-```floe
+```tangi
 struct Row { points: number }
 struct Rule { label: string, score: (Row) -> number }
 const base = Rule { label: "score", score: ({ points }) => points }
@@ -80,7 +80,7 @@ Two types with identical fields are NOT interchangeable. `User` is not `Product`
 
 Fields with defaults can be omitted when constructing:
 
-```floe
+```tangi
 struct Config {
   baseUrl: string,
   timeout: number = 5000,
@@ -99,7 +99,7 @@ Rules:
 
 Include fields from other record types using spread syntax:
 
-```floe
+```tangi
 struct BaseProps {
   className: string,
   disabled: boolean,
@@ -115,7 +115,7 @@ struct ButtonProps {
 
 Multiple spreads are allowed:
 
-```floe
+```tangi
 struct A { x: number }
 struct B { y: string }
 struct C { ...A, ...B, z: boolean }
@@ -123,7 +123,7 @@ struct C { ...A, ...B, z: boolean }
 
 Spreads work with generic types and `typeof`, including npm imports:
 
-```floe
+```tangi
 import { tv, VariantProps } from "tailwind-variants"
 
 const cardVariants = tv({ base: "rounded-xl", variants: { padding: { sm: "p-4" } } })
@@ -143,13 +143,13 @@ Rules:
 
 Nominal enums use comma-separated variants inside braces. Positional fields use `( )`, named fields use `{ }`:
 
-```floe
+```tangi
 enum Color { Red, Green, Blue, Custom { r: number, g: number, b: number }, }
 
 enum Shape { Circle(number), Rect(number, number), Point, }
 ```
 
-`floe fmt` formats enum bodies with comma-separated variants. Single-variant wrappers use the same enum syntax.
+`tangi fmt` formats enum bodies with comma-separated variants. Single-variant wrappers use the same enum syntax.
 
 `enum` declares fresh constructors. Structural string-literal unions use `type Method = OneOf<"GET", "POST">`.
 
@@ -157,7 +157,7 @@ enum Shape { Circle(number), Rect(number, number), Point, }
 
 Use `Type.Variant` to qualify which sum a variant belongs to:
 
-```floe
+```tangi
 enum Filter { All, Active, Completed, }
 
 const f = Filter.All
@@ -167,7 +167,7 @@ setFilter(Filter.Completed)
 
 When two sums share a variant name, the compiler requires qualification:
 
-```floe
+```tangi
 enum Color { Red, Green, Blue, }
 enum Light { Red, Yellow, Green, }
 
@@ -181,7 +181,7 @@ const l = Light.Red   // OK
 
 Unambiguous variants can still be used bare. In match arms, bare variants always work because the type is known from the match subject:
 
-```floe
+```tangi
 match filter {
   All -> showAll(),
   Active -> showActive(),
@@ -193,7 +193,7 @@ match filter {
 
 Non-unit variants (variants with fields) can be used as function values by referencing them without arguments:
 
-```floe
+```tangi
 enum SaveError { Validation { errors: Array<string> }, Api { message: string }, }
 
 // Bare variant name becomes an arrow function
@@ -213,7 +213,7 @@ Unit variants (no fields) are values, not functions.
 
 `Result` and `Option` are built-in tagged sums:
 
-```floe
+```tangi
 // Equivalent to:  enum Option<T> { Some(T), None, }
 // Equivalent to:  enum Result<T, E> { Ok(T), Err(E), }
 ```
@@ -222,7 +222,7 @@ Unit variants (no fields) are values, not functions.
 
 For operations that can fail:
 
-```floe
+```tangi
 const result = Ok(42)
 const error = Err("something went wrong")
 ```
@@ -239,7 +239,7 @@ safe to read: validate it in a typed TypeScript wrapper first.
 
 For values that may be absent:
 
-```floe
+```tangi
 const found = Some("hello")
 const missing = None
 ```
@@ -262,13 +262,13 @@ Choose this type explicitly for patch intent, not for ordinary nullable reads.
 Its `Value` payload must exclude both null and undefined-capable values; those
 would collide with `Clear` and `Unchanged`.
 
-```floe,ignore
+```tangi,ignore
 enum Settable<T> { Value(T), Clear, Unchanged, }
 ```
 
 Use it with default field values so callers only specify what they're changing:
 
-```floe
+```tangi
 struct UpdateUser {
   name: Settable<string> = Unchanged,
   email: Settable<string> = Unchanged,
@@ -283,7 +283,7 @@ const patch = UpdateUser { name: Value("Ryan"), avatar: Clear }
 
 Defaulted `Settable` fields have special codegen. A literal `Unchanged` supplied to a field with a default is **omitted entirely** from the output object:
 
-| Floe | TypeScript output |
+| Tangi | TypeScript output |
 |------|-------------------|
 | `Value("Ryan")` | `"Ryan"` |
 | `Clear` | `null` |
@@ -297,7 +297,7 @@ A required field (without a default) keeps its key: `struct RequiredUpdate { nam
 
 Propagate errors concisely:
 
-```floe
+```tangi
 fn getUsername(id: string): Result<string, Error> {
   const user = fetchUser(id)?   // returns Err early if it fails
   Ok(user.name)
@@ -308,7 +308,7 @@ fn getUsername(id: string): Result<string, Error> {
 
 Single-variant wrappers that are distinct at compile time but erase at runtime:
 
-```floe
+```tangi
 enum UserId { UserId(string), }
 enum PostId { PostId(string), }
 
@@ -321,7 +321,7 @@ The constructor name typically matches the type name — that is the idiomatic f
 
 Types where only the defining module can see the internal structure:
 
-```floe
+```tangi
 opaque enum Email { Email(string), }
 
 // Only this module can construct/destructure Email values
@@ -331,7 +331,7 @@ opaque enum Email { Email(string), }
 
 Name a function type to use it in records or generics. Parameter labels are optional documentation:
 
-```floe
+```tangi
 type Handler = (req: Request) -> Promise<Response>
 type Predicate<T> = (T) -> boolean
 
@@ -348,7 +348,7 @@ Labels never affect structural assignability — `(x: Int) -> Int`, `(y: Int) ->
 
 Anonymous lightweight product types:
 
-```floe
+```tangi
 const point: (number, number) = (10, 20)
 
 fn divmod(a: number, b: number): (number, number) {
@@ -362,9 +362,9 @@ Tuples compile to TypeScript readonly tuples: `(number, string)` becomes `readon
 
 ## Structural TypeScript Types
 
-When bridging to TypeScript libraries, two utility types cover the structural operators TS uses that have no nominal equivalent in Floe:
+When bridging to TypeScript libraries, two utility types cover the structural operators TS uses that have no nominal equivalent in Tangi:
 
-```floe
+```tangi
 type HttpMethod = OneOf<"GET", "POST", "PUT", "DELETE">
 type CardProps = Intersect<VariantProps<typeof cardVariants>, { className: string }>
 ```
@@ -374,14 +374,14 @@ type CardProps = Intersect<VariantProps<typeof cardVariants>, { className: strin
 
 Alias existing TypeScript types with plain `=`:
 
-```floe
+```tangi
 type DivProps = ComponentProps<"div">
 type PartialUser = Partial<User>
 ```
 
 String-literal unions work with exhaustive matching:
 
-```floe
+```tangi
 fn describe(method: HttpMethod): string {
     match method {
         "GET" -> "fetching",
@@ -402,7 +402,7 @@ For your own data, prefer tagged sums (`enum Method { Get, Post, }`). Reach for 
 
 ## Differences from TypeScript
 
-| TypeScript | Floe equivalent |
+| TypeScript | Tangi equivalent |
 |------------|----------------|
 | `any` | `unknown` + narrowing |
 | `T \| null`, `T \| undefined` | `T \| null`, `Option<T>` respectively |

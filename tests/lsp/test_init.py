@@ -39,7 +39,7 @@ class TestInitialization:
 
     @pytest.mark.parametrize("newline", ["\n", "\r\n"])
     def test_format_open_buffer(self, lsp, newline):
-        uri = "file:///tmp/format.fl"
+        uri = "file:///tmp/format.tg"
         source = f'// label{newline}const   x=1 // 𝄞'
         open_doc(lsp, uri, source)
         assert self.format_buffer(lsp, uri) == [{
@@ -49,7 +49,7 @@ class TestInitialization:
 
     @pytest.mark.parametrize("source", ["const x = 1\n", "const x = [", "const x = User { name: name }"])
     def test_no_edit_for_stable_invalid_or_token_changing_buffer(self, lsp, source):
-        uri = "file:///tmp/format-no-edit.fl"
+        uri = "file:///tmp/format-no-edit.tg"
         open_doc(lsp, uri, source)
         assert self.format_buffer(lsp, uri) is None
 

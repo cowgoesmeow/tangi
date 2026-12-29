@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Check fresh generated bodies with the official TypeScript compiler.
-# Usage: scripts/typecheck-emitted.sh [path-to-floe]
+# Usage: scripts/typecheck-emitted.sh [path-to-tangi]
 set -euo pipefail
 export LC_ALL=C
 root=$(cd "$(dirname "$0")/.." && pwd)
-floe=${1:-${FLOE:-$root/target/debug/floe}}
-[[ $floe == /* ]] || floe="$PWD/$floe"
+tangi=${1:-${TANGI:-$root/target/debug/tangi}}
+[[ $tangi == /* ]] || tangi="$PWD/$tangi"
 tsc="$root/node_modules/.bin/tsc"
 
 fail() { echo "error: $*" >&2; exit 2; }
-[[ -x $floe ]] || fail "no Floe binary at $floe"
+[[ -x $tangi ]] || fail "no Tangi binary at $tangi"
 [[ -x $tsc ]] || fail "missing $tsc; run bun install --frozen-lockfile"
 work=$(mktemp -d)
 out=''
@@ -17,15 +17,15 @@ trap 'rm -rf -- "$work"; if [[ -n $out ]]; then rm -rf -- "$out"; fi' EXIT
 
 for example in store todo-app hono-api stream-chat; do
   app="$root/examples/$example"
-  mkdir -p "$app/.floe"
-  out=$(mktemp -d "$app/.floe/typecheck.XXXXXXXX")
+  mkdir -p "$app/.tangi"
+  out=$(mktemp -d "$app/.tangi/typecheck.XXXXXXXX")
   # A partial build must never look like a successful check.
-  find "$app/src" -type f -name '*.fl' > "$work/sources"
-  [[ -s $work/sources ]] || fail "no Floe inputs in $example"
-  (cd "$app" && "$floe" build src/ --out-dir "$out")
+  find "$app/src" -type f -name '*.tg' > "$work/sources"
+  [[ -s $work/sources ]] || fail "no Tangi inputs in $example"
+  (cd "$app" && "$tangi" build src/ --out-dir "$out")
   while IFS= read -r source; do
     body="$out/${source#"$app/"}"
-    body=${body%.fl}
+    body=${body%.tg}
     if [[ -s $body.tsx ]]; then body+=.tsx; else body+=.ts; fi
     [[ -s $body ]] || fail "missing emitted body for $source"
     if grep -Eiq '^[[:space:]]*//+([[:space:]]*)@ts-(nocheck|ignore|expect-error)' "$body"; then

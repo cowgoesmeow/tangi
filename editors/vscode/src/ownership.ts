@@ -35,7 +35,7 @@ export function projectMiddleware(
     if ("command" in action && typeof action.command === "string") {
       const candidate = action as vscode.Command;
       const command = { ...candidate };
-      candidate.command = "floe.applyCurrentAction";
+      candidate.command = "tangi.applyCurrentAction";
       candidate.arguments = [{ versions, command }];
     } else {
       const candidate = action as vscode.CodeAction;
@@ -47,7 +47,7 @@ export function projectMiddleware(
       }
       const pending: PendingAction = { versions, edit: candidate.edit, command: candidate.command };
       candidate.edit = undefined;
-      candidate.command = { title: candidate.title, command: "floe.applyCurrentAction", arguments: [pending] };
+      candidate.command = { title: candidate.title, command: "tangi.applyCurrentAction", arguments: [pending] };
     }
     actionVersions.set(action, versions);
     guarded.add(action);

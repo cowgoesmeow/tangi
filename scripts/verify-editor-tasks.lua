@@ -1,25 +1,25 @@
--- FLOE_PROOF_CLI=/absolute/floe nvim --headless -u NONE -i NONE -l scripts/verify-editor-tasks.lua
+-- TANGI_PROOF_CLI=/absolute/tangi nvim --headless -u NONE -i NONE -l scripts/verify-editor-tasks.lua
 local api = vim.api
 vim.opt.runtimepath:prepend(vim.fn.getcwd() .. '/editors/neovim')
 local root = vim.fn.tempname()
 vim.fn.mkdir(root .. '/nested', 'p')
 local function verify()
-  assert(vim.env.FLOE_PROOF_CLI, 'FLOE_PROOF_CLI must point to the matching CLI')
-  vim.g.floe_lsp = false
-  vim.g.floe_executable = vim.env.FLOE_PROOF_CLI
+  assert(vim.env.TANGI_PROOF_CLI, 'TANGI_PROOF_CLI must point to the matching CLI')
+  vim.g.tangi_lsp = false
+  vim.g.tangi_executable = vim.env.TANGI_PROOF_CLI
   vim.fn.writefile({ '{}' }, root .. '/package.json')
   vim.fn.writefile({ '{}' }, root .. '/nested/tsconfig.json')
-  local file = root .. '/nested/main.fl'
+  local file = root .. '/nested/main.tg'
   vim.fn.writefile({ '// Unicode 🚀', 'const broken: number = "wrong"', 'test "checked" { assert broken == 1 }' }, file)
-  vim.cmd('runtime plugin/floe.lua')
+  vim.cmd('runtime plugin/tangi.lua')
   vim.cmd('filetype on')
   vim.cmd.edit(file)
   local buf = api.nvim_get_current_buf()
-  assert(vim.wait(1000, function() return vim.fn.exists(':FloeCheck') == 2 end), 'commands not attached')
+  assert(vim.wait(1000, function() return vim.fn.exists(':TangiCheck') == 2 end), 'commands not attached')
   local function task(command, line)
     api.nvim_set_current_buf(buf)
     vim.fn.setqflist({}, 'r')
-    vim.cmd('Floe' .. command)
+    vim.cmd('Tangi' .. command)
     assert(vim.wait(10000, function() return #vim.fn.getqflist() > 0 end), command .. ' missing source diagnostics')
     local found
     for index, item in ipairs(vim.fn.getqflist()) do

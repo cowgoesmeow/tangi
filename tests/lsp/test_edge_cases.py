@@ -50,7 +50,7 @@ class TestRapidUpdates:
     escapes this class under that name is indistinguishable from theirs.
     """
 
-    URI = "file:///tmp/rapid_updates.fl"
+    URI = "file:///tmp/rapid_updates.tg"
 
     def test_survives_rapid_edits(self, lsp):
         base = "x = "

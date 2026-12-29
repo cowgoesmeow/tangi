@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 // Real installed packages only: the SDK owns framework lifecycle, never substitutes declarations.
-const cli = process.env.FLOE ? resolve(process.env.FLOE) : resolve(import.meta.dir, "../../../../target/ci/floe");
+const cli = process.env.TANGI ? resolve(process.env.TANGI) : resolve(import.meta.dir, "../../../../target/ci/tangi");
 const dependencies = resolve(import.meta.dir, "../../node_modules");
-const workspace = mkdtempSync(join(tmpdir(), "floe-five-packages-"));
+const workspace = mkdtempSync(join(tmpdir(), "tangi-five-packages-"));
 function run(exe: string, args: string[], expected = 0) {
   const result = spawnSync(exe, args, { cwd: workspace, encoding: "utf8", timeout: 30000 });
   const output = (result.stdout + result.stderr).replace(/\x1b\[[0-9;]*m/g, "");
@@ -73,11 +73,11 @@ try {
   writeFileSync(join(workspace, "package.json"), '{"type":"module"}');
   writeFileSync(join(workspace, "sdk.ts"), sdk);
   writeFileSync(join(workspace, "tsconfig.json"), JSON.stringify({ compilerOptions, files: ["sdk.ts"] }));
-  writeFileSync(join(workspace, "main.fl"), source);
-  run(cli, ["check", "main.fl"]);
-  run(cli, ["build", "main.fl"]);
-  copyFileSync(join(workspace, "sdk.ts"), join(workspace, ".floe/sdk.ts"));
-  writeFileSync(join(workspace, "consumer.ts"), `import * as api from "./.floe/main.d.fl";
+  writeFileSync(join(workspace, "main.tg"), source);
+  run(cli, ["check", "main.tg"]);
+  run(cli, ["build", "main.tg"]);
+  copyFileSync(join(workspace, "sdk.ts"), join(workspace, ".tangi/sdk.ts"));
+  writeFileSync(join(workspace, "consumer.ts"), `import * as api from "./.tangi/main.d.tg";
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;
 type Contracts = [
@@ -107,7 +107,7 @@ type MissingDirect = Parameters<NonNullable<ReturnType<typeof api.directOptions>
 const badDirect: string = api.directOptions()!({ id: 7, name: "Ada" });
 `);
   writeFileSync(join(workspace, "tsconfig.json"), JSON.stringify({ compilerOptions,
-    files: ["consumer.ts", ".floe/main.ts", "sdk.ts"] }));
+    files: ["consumer.ts", ".tangi/main.ts", "sdk.ts"] }));
   for (const compiler of ["typescript-5-9", "typescript-6", "typescript"]) {
     run(process.execPath, [join(dependencies, compiler, "bin/tsc"), "-p", "."]);
   }
@@ -123,10 +123,10 @@ const badDirect: string = api.directOptions()!({ id: 7, name: "Ada" });
         const used = names.split(", ").filter(name => new RegExp(`(?<![\\w.])${name}\\s*[.(]`).test(call));
         return used.length ? `import trusted { ${used.join(", ")} } from "${module}"\n` : "";
       });
-    writeFileSync(join(workspace, "invalid.fl"), usedImports + `export fn invalid() { ${call} }\n`);
-    const output = run(cli, ["check", "invalid.fl"], 1);
+    writeFileSync(join(workspace, "invalid.tg"), usedImports + `export fn invalid() { ${call} }\n`);
+    const output = run(cli, ["check", "invalid.tg"], 1);
     assert(!output.includes("[E009]") && !output.includes("[E051]"), output);
-    assert(output.includes("invalid.fl:") && /\[TS\d+\]|\[E001\]|\[E021\]/.test(output), output);
+    assert(output.includes("invalid.tg:") && /\[TS\d+\]|\[E001\]|\[E021\]/.test(output), output);
     if (call.includes("person.missing")) {
       assert(/\[TS2339\][^\n]*['"]missing['"][^\n]*does not exist/.test(output), output);
     }
@@ -140,7 +140,7 @@ const badDirect: string = api.directOptions()!({ id: 7, name: "Ada" });
     }
   }
   // The generated module path is selected by the disposable workspace at runtime.
-  const api = await import(join(workspace, ".floe/main.ts"));
+  const api = await import(join(workspace, ".tangi/main.ts"));
   assert.equal(api.parsed("  Ada  "), 3);
   assert.throws(() => api.parsed("  "), /too_small/);
   assert.equal(api.table(), "people");

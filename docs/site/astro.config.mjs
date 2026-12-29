@@ -3,14 +3,14 @@ import starlight from "@astrojs/starlight";
 import sitemap from "@astrojs/sitemap";
 import starlightLlmsTxt from "starlight-llms-txt";
 import { createHighlighter } from "shiki";
-import { floe, inlineFloe } from "../highlight.mjs";
+import { tangi, inlineTangi } from "../highlight.mjs";
 
 export default defineConfig({
-  site: "https://floe-lang.dev",
+  site: "https://tangi.cowgoesmoo.org",
   markdown: {
-    rehypePlugins: [inlineFloe(createHighlighter)],
+    rehypePlugins: [inlineTangi(createHighlighter)],
     shikiConfig: {
-      langs: [floe],
+      langs: [tangi],
     },
   },
   vite: {
@@ -22,10 +22,10 @@ export default defineConfig({
     sitemap(),
     starlight({
       customCss: ["./src/styles/global.css"],
-      title: "Floe",
+      title: "Tangi",
       logo: {
         src: "./src/assets/logo.svg",
-        alt: "Floe",
+        alt: "Tangi",
       },
       favicon: "/logo.svg",
       description:
@@ -35,7 +35,7 @@ export default defineConfig({
         {
           icon: "github",
           label: "GitHub",
-          href: "https://github.com/floeorg/floe",
+          href: "https://github.com/cowgoesmeow/tangi",
         },
       ],
       sidebar: [
@@ -46,7 +46,7 @@ export default defineConfig({
             { label: "Installation", slug: "docs/guide/installation" },
             { label: "Your First Project", slug: "docs/guide/first-program" },
             { label: "Language Tour", slug: "docs/guide/tour" },
-            { label: "Using Floe with LLMs", slug: "docs/guide/llm-setup" },
+            { label: "Using Tangi with LLMs", slug: "docs/guide/llm-setup" },
             {
               label: "Migrating from TypeScript",
               slug: "docs/guide/from-typescript",

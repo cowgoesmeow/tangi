@@ -1,24 +1,24 @@
 {
-  "name": "floe",
-  "displayName": "Floe (Private Fork)",
-  "description": "Unofficial support for cowgoesmoo's private fork of Floe: verified compiler setup, diagnostics, completions and formatting. For official Floe, install floeorg.floe.",
-  "version": "0.38.1",
-  "floeRelease": "0.38.0-privfloe.1",
-  "homepage": "https://floe.cowgoesmoo.org/projects/editor/",
+  "name": "tangi",
+  "displayName": "Tangi",
+  "description": "Tangi language support: verified compiler setup, diagnostics, completions and formatting.",
+  "version": "0.39.0",
+  "tangiRelease": "0.39.0",
+  "homepage": "https://tangi.cowgoesmoo.org/projects/editor/",
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
       "description": "Syntax highlighting and snippets only. Trust the workspace to run the compiler or create projects.",
-      "restrictedConfigurations": ["floe.serverPath", "floe.compiler.useMise", "floe.compiler.version"]
+      "restrictedConfigurations": ["tangi.serverPath", "tangi.compiler.useMise", "tangi.compiler.version"]
     },
     "virtualWorkspaces": false
   },
   "license": "MIT",
   "publisher": "cowgoesmoo",
-  "icon": "icons/floe-icon.png",
+  "icon": "icons/tangi-icon.png",
   "repository": {
     "type": "git",
-    "url": "https://github.com/cowgoesmeow/floe-releases"
+    "url": "https://github.com/cowgoesmeow/tangi"
   },
   "engines": {
     "vscode": "^1.85.0"
@@ -27,19 +27,19 @@
     "Programming Languages"
   ],
   "activationEvents": [
-    "onLanguage:floe"
+    "onLanguage:tangi"
   ],
   "main": "./out/extension.js",
   "contributes": {
     "languages": [
       {
-        "id": "floe",
+        "id": "tangi",
         "aliases": [
-          "Floe",
-          "floe"
+          "Tangi",
+          "tangi"
         ],
         "extensions": [
-          ".fl"
+          ".tg"
         ],
         "configuration": "./language-configuration.json",
         "icon": {
@@ -50,64 +50,64 @@
     ],
     "grammars": [
       {
-        "language": "floe",
-        "scopeName": "source.floe",
-        "path": "./syntaxes/floe.tmLanguage.json"
+        "language": "tangi",
+        "scopeName": "source.tangi",
+        "path": "./syntaxes/tangi.tmLanguage.json"
       }
     ],
     "snippets": [
       {
-        "language": "floe",
-        "path": "./snippets/floe.json"
+        "language": "tangi",
+        "path": "./snippets/tangi.json"
       }
     ],
     "commands": [
-      { "command": "floe.check", "title": "Floe: Check" },
-      { "command": "floe.build", "title": "Floe: Build" },
-      { "command": "floe.test", "title": "Floe: Test" },
-      { "command": "floe.testNearest", "title": "Floe: Test Nearest" },
-      { "command": "floe.installCompiler", "title": "Floe: Install Compiler" },
-      { "command": "floe.updateCompiler", "title": "Floe: Update Compiler" },
-      { "command": "floe.selectCompiler", "title": "Floe: Select Compiler" },
-      { "command": "floe.compilerInfo", "title": "Floe: Show Compiler Information" },
-      { "command": "floe.createProject", "title": "Floe: Create Project" },
-      { "command": "floe.openPlayground", "title": "Floe: Open Playground" },
-      { "command": "floe.openDocs", "title": "Floe: Open Documentation" },
+      { "command": "tangi.check", "title": "Tangi: Check" },
+      { "command": "tangi.build", "title": "Tangi: Build" },
+      { "command": "tangi.test", "title": "Tangi: Test" },
+      { "command": "tangi.testNearest", "title": "Tangi: Test Nearest" },
+      { "command": "tangi.installCompiler", "title": "Tangi: Install Compiler" },
+      { "command": "tangi.updateCompiler", "title": "Tangi: Update Compiler" },
+      { "command": "tangi.selectCompiler", "title": "Tangi: Select Compiler" },
+      { "command": "tangi.compilerInfo", "title": "Tangi: Show Compiler Information" },
+      { "command": "tangi.createProject", "title": "Tangi: Create Project" },
+      { "command": "tangi.openPlayground", "title": "Tangi: Open Playground" },
+      { "command": "tangi.openDocs", "title": "Tangi: Open Documentation" },
       {
-        "command": "floe.restartServer",
-        "title": "Floe: Restart Language Server"
+        "command": "tangi.restartServer",
+        "title": "Tangi: Restart Language Server"
       }
     ],
     "configuration": {
-      "title": "Floe",
+      "title": "Tangi",
       "properties": {
-        "floe.serverPath": {
+        "tangi.serverPath": {
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
-          "description": "Absolute path to the Floe executable. Leave empty to discover a project mise pin, PATH or the managed compiler."
+          "description": "Absolute path to the Tangi executable. Leave empty to discover a project mise pin, PATH or the managed compiler."
         },
-        "floe.compiler.autoInstall": {
+        "tangi.compiler.autoInstall": {
           "type": "string",
           "scope": "machine",
           "enum": ["prompt", "always", "never"],
           "default": "prompt",
           "description": "When no compiler is available, ask before downloading, install automatically, or leave installation to you. Only applies in trusted workspaces."
         },
-        "floe.compiler.version": {
+        "tangi.compiler.version": {
           "type": "string",
           "scope": "resource",
           "default": "bundled",
-          "pattern": "^(bundled|[0-9]+\\.[0-9]+\\.[0-9]+-privfloe\\.[1-9][0-9]*)$",
-          "description": "Use the extension-matched release (bundled) or require an exact fork version, e.g. 0.38.0-privfloe.1. Only releases with embedded checksums can be downloaded."
+          "pattern": "^(bundled|(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*))$",
+          "description": "Use the extension-matched release (bundled) or require an exact Tangi version, e.g. 0.39.0. Only releases with embedded checksums can be downloaded."
         },
-        "floe.compiler.useMise": {
+        "tangi.compiler.useMise": {
           "type": "boolean",
           "scope": "resource",
           "default": true,
           "description": "Look for a trusted project's mise pin before searching PATH."
         },
-        "floe.trace.server": {
+        "tangi.trace.server": {
           "type": "string",
           "enum": [
             "off",
@@ -115,7 +115,7 @@
             "verbose"
           ],
           "default": "off",
-          "description": "Trace communication between VS Code and the Floe language server"
+          "description": "Trace communication between VS Code and the Tangi language server"
         }
       }
     }

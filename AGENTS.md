@@ -18,7 +18,7 @@ Always-loaded rules are declared in `opencode.json` (`instructions` field). The 
 - @.claude/rules/config-and-env.md
 - @.claude/rules/docs.md
 - @.claude/rules/example-app.md
-- @.claude/rules/floe-quality.md
+- @.claude/rules/tangi-quality.md
 - @.claude/rules/monorepo.md
 - @.claude/rules/rust-style.md
 - @.claude/rules/syntax-sources.md

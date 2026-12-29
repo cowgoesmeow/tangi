@@ -1,16 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, lstatSync } from "node:fs";
 import { resolve, join } from "node:path";
-import { bundledVersion, releases } from "../editors/vscode/src/install";
-import { asset, release, verifyVsix, verifyCurrentVsix } from "./pack-vsix";
-
-const archives = {
-  "linux-x64": "floe-linux-x64.tar.gz",
-  "linux-arm64": "floe-linux-arm64.tar.gz",
-  "win32-x64": "floe-windows-x64.zip",
-};
+import type { ReleasePins } from "../editors/vscode/src/install";
+import { archives, archivePins, asset, release, verifyVsix, verifyCurrentVsix, vsixPins } from "./pack-vsix";
 
 export function verifyReleaseAssets(dir: string) {
   const expected = [...Object.values(archives), asset].sort();
@@ -28,33 +21,19 @@ export function verifyReleaseAssets(dir: string) {
   }
   assert.deepEqual(names.sort(), expected, "Missing or duplicate checksum entries");
   verifyVsix(join(dir, asset));
-  for (const name of expected.filter(p => p !== asset)) {
-    const zip = name.endsWith(".zip");
-    const entries = execFileSync(zip ? "unzip" : "tar", zip ? ["-Z1", join(dir, name)] : ["-tzf", join(dir, name)], { encoding: "utf8" }).trim().split("\n");
-    assert.deepEqual(entries.sort(), [zip ? "floe.exe" : "floe", "LICENSE", "THIRD-PARTY-NOTICES"].sort(), `Unexpected archive contents: ${name}`);
-    const listing = execFileSync(zip ? "zipinfo" : "tar", zip ? ["-l", join(dir, name)] : ["-tvzf", join(dir, name)], { encoding: "utf8" }).split("\n").filter(line => /^[bcdlps-][rwx-]{9}/.test(line));
-    assert.equal(listing.length, 3, `Invalid archive file metadata: ${name}`);
-    assert(listing.every(line => line.startsWith("-")), `Non-regular archive entry: ${name}`);
-  }
+  const actual = archivePins(dir, true);
+  assert.deepEqual(vsixPins(join(dir, asset)), actual, "VSIX installer pins differ from release archives");
 }
 
 // The publisher rebuilds the native archives from the tag. A self-consistent
 // SHA256SUMS alone cannot prove that the extension will accept that rebuild.
-export async function verifyInstallerPins(dir: string, pins: typeof releases) {
+export async function verifyInstallerPins(dir: string, pins: ReleasePins) {
+  const actual = archivePins(dir, true);
   const mapping = Object.fromEntries(Object.entries(pins).map(([platform, pin]) => [platform, pin.archive]));
   assert.deepEqual(mapping, archives, "Installer platform mapping mismatch");
   for (const [platform, pin] of Object.entries(pins)) {
-    const path = join(dir, pin.archive);
-    const archive = createHash("sha256");
-    for await (const chunk of Bun.file(path).stream()) archive.update(chunk);
-    assert.equal(archive.digest("hex"), pin.sha256, `Installer archive mismatch: ${platform}`);
-    const child = Bun.spawn(pin.archive.endsWith(".zip")
-      ? ["unzip", "-p", path, "floe.exe"]
-      : ["tar", "-xOzf", path, "floe"], { stdout: "pipe" });
-    const binary = createHash("sha256");
-    for await (const chunk of child.stdout) binary.update(chunk);
-    assert.equal(await child.exited, 0, `Cannot extract ${pin.archive}`);
-    assert.equal(binary.digest("hex"), pin.binarySha256, `Installer binary mismatch: ${platform}`);
+    assert.equal(pin.sha256, actual[platform].sha256, `Installer archive mismatch: ${platform}`);
+    assert.equal(pin.binarySha256, actual[platform].binarySha256, `Installer binary mismatch: ${platform}`);
   }
 }
 
@@ -62,7 +41,6 @@ if (import.meta.main) {
   const dir = resolve(Bun.argv[2] ?? "dist/release");
   verifyReleaseAssets(dir);
   await verifyCurrentVsix(join(dir, asset));
-  assert.equal(bundledVersion, release, "Installer release differs from VSIX manifest");
-  await verifyInstallerPins(dir, releases);
+  await verifyInstallerPins(dir, vsixPins(join(dir, asset)));
   console.log("Release asset allowlist and checksums passed");
 }

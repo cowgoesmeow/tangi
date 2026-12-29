@@ -1,7 +1,7 @@
 {
-  "name": "@floeorg/register",
-  "version": "0.1.0-alpha.5",
-  "description": "Node.js loader hook for Floe - resolve .fl imports at runtime",
+  "name": "@tangilang/register",
+  "version": "0.39.0",
+  "description": "Node.js loader hook for Tangi - resolve .tg imports at runtime",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -14,25 +14,23 @@
     "prepublishOnly": "bun run build"
   },
   "keywords": [
-    "floe",
+    "tangi",
     "loader",
     "register"
   ],
   "license": "MIT",
-  "publishConfig": {
-    "access": "public"
-  },
+  "private": true,
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/floeorg/floe.git",
+    "url": "git+https://github.com/cowgoesmeow/tangi.git",
     "directory": "integrations/register"
   },
-  "homepage": "https://github.com/floeorg/floe",
+  "homepage": "https://github.com/cowgoesmeow/tangi",
   "engines": {
     "node": ">=22.14.0"
   },
   "dependencies": {
-    "@floeorg/core": "workspace:*"
+    "@tangilang/core": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^25.9.5",

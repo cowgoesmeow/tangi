@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Floe Playground</title>
+  <title>Tangi Playground</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
 
@@ -176,7 +176,7 @@
 </head>
 <body>
   <header>
-    <h1>Floe <span>Playground</span></h1>
+    <h1>Tangi <span>Playground</span></h1>
     <div class="header-actions">
       <button id="share-btn">Share</button>
     </div>
@@ -185,7 +185,7 @@
   <div class="editor-container">
     <div class="pane">
       <div class="pane-header">
-        <span>input.fl</span>
+        <span>input.tg</span>
       </div>
       <textarea id="input" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off">export fn greet(name: string): string {
   `Hello, ${name}!`
@@ -211,7 +211,7 @@
     let compileTimeout = null;
 
     async function main() {
-      const { default: init, compile } = await import('./pkg/floe_wasm.js');
+      const { default: init, compile } = await import('./pkg/tangi_wasm.js');
       await init();
 
       const input = document.getElementById('input');

@@ -1,0 +1,11 @@
+---
+source: crates/tangi-core/tests/snapshot_codegen.rs
+expression: output
+---
+const value: string | undefined = "hello";
+
+const _result = (value !== undefined ? (() => { const s = value; return s; })() : (value === undefined ? "nothing" : (() => { throw new Error("non-exhaustive match"); })()));
+
+const empty = ((undefined) satisfies number | undefined) as number | undefined;
+
+const _default = (empty !== undefined ? (() => { const n = empty; return n; })() : (empty === undefined ? 0 : (() => { throw new Error("non-exhaustive match"); })()));

@@ -11,7 +11,7 @@ assert(
 );
 const previous = resolve(oldArg),
   candidate = resolve(newArg);
-const root = mkdtempSync(join(tmpdir(), "floe-rollback-"));
+const root = mkdtempSync(join(tmpdir(), "tangi-rollback-"));
 try {
   const app = join(root, "app"),
     saved = join(root, "previous");
@@ -47,21 +47,17 @@ try {
   };
   const previousVersion = execFileSync(previous, ["--version"], { encoding: "utf8" }).trim();
   const candidateVersion = execFileSync(candidate, ["--version"], { encoding: "utf8" }).trim();
-  assert.notEqual(
-    previousVersion,
-    candidateVersion,
-    "Rollback requires distinct compiler versions",
-  );
+  assert.equal(previousVersion, "floe 0.38.0-privfloe.1", "Use the actual previous Floe control");
+  assert.equal(candidateVersion, "tangi 0.39.0", "Use the Tangi candidate");
   build(previous);
   consume();
-  assert.equal(
-    previousVersion,
-    "floe 0.37.0-privfloe.1",
-    "Use the verified current control, not a relabelled candidate",
-  );
   cpSync(app, saved, { recursive: true, filter: (path) => !path.includes("node_modules") });
   const api = readFileSync(join(app, "dist/index.d.ts"));
   const lock = readFileSync(join(app, "bun.lock"));
+  rmSync(join(app, "src/index.fl"));
+  writeFileSync(join(app, "src/index.tg"), "export fn twice(n: number): number { n * 2 }\n");
+  // The new compiler must not take ownership of another tool's output.
+  rmSync(join(app, "dist"), { recursive: true });
   build(candidate);
   assert.deepEqual(
     readFileSync(join(app, "dist/index.d.ts")),
@@ -70,7 +66,7 @@ try {
   );
   assert.deepEqual(readFileSync(join(app, "bun.lock")), lock);
   consume();
-  writeFileSync(join(app, "src/index.fl"), "export fn twice(n: string): string { n }\n");
+  writeFileSync(join(app, "src/index.tg"), "export fn twice(n: string): string { n }\n");
   build(candidate);
   const broken = spawnSync(
     "bun",

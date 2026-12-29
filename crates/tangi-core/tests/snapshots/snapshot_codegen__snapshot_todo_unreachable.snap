@@ -1,0 +1,15 @@
+---
+source: crates/tangi-core/tests/snapshot_codegen.rs
+expression: output
+---
+function processPayment(amount: number): number {
+  throw new Error("not implemented");
+}
+
+function describe(n: number): string {
+  switch (n) { case 1: return "one"; case 2: return "two"; default: throw new Error("unreachable"); } 
+}
+
+const placeholder = (() => { throw new Error("not implemented"); })();
+
+const guard = (() => { throw new Error("unreachable"); })();

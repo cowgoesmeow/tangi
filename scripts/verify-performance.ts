@@ -9,23 +9,23 @@ import { createMessageConnection } from "vscode-jsonrpc/node";
 import { compare, pairedCpus, type Metric, type Samples } from "./performance-budget";
 import { deadline } from "./performance-baseline";
 
-const [base, candidate = "target/ci/floe"] = process.argv.slice(2);
+const [base, candidate = "target/ci/tangi"] = process.argv.slice(2);
 assert(base, "usage: bun run verify:performance <baseline-binary> [candidate-binary]");
-const rounds = Number(process.env.FLOE_PERF_PAIRS ?? 6);
+const rounds = Number(process.env.TANGI_PERF_PAIRS ?? 6);
 assert(Number.isSafeInteger(rounds) && rounds >= 6 && rounds % 2 === 0, "use at least six pairs and an even count");
 const allowed = readFileSync("/proc/self/status", "utf8").match(/^Cpus_allowed_list:\s*(\S+)/m);
 assert(allowed, "missing Linux CPU affinity");
 const cpus = pairedCpus(allowed[1]);
 execFileSync("taskset", ["-apc", cpus, String(process.pid)]);
-delete process.env.FLOE_SERVICE;
+delete process.env.TANGI_SERVICE;
 console.error(`Performance controls: CPUs ${cpus}, ${rounds} pairs, independent workspaces, staged executables`);
-const root = mkdtempSync(join(tmpdir(), "floe-perf-"));
+const root = mkdtempSync(join(tmpdir(), "tangi-perf-"));
 const cases = Array.from({ length: 50 }, (_, i) => i);
-interface Fixture { source: (n: number) => string; binary: string; dir: string; runner: string; samples: Samples }
+interface Fixture { extension: string; languageId: string; source: (n: number) => string; binary: string; dir: string; runner: string; samples: Samples }
 
-async function measure({ source, binary, dir, runner, samples }: Fixture) {
+async function measure({ source, binary, dir, runner, samples, extension, languageId }: Fixture) {
   const mixed = (n: number) => `import trusted { identity } from "./identity"\n${source(n).replace("x +", "identity(x) +")}`;
-  const file = join(dir, "main.fl");
+  const file = join(dir, `main.${extension}`);
   const uri = pathToFileURL(file).href;
   const record = (key: Metric, value: number) => (samples[key] ??= []).push(value);
   const run = (input: string) => {
@@ -87,7 +87,7 @@ async function measure({ source, binary, dir, runner, samples }: Fixture) {
         });
         const start = performance.now();
         if (version === 1) {
-          await rpc.sendNotification("textDocument/didOpen", { textDocument: { ...document, languageId: "floe", text: text(i) } });
+          await rpc.sendNotification("textDocument/didOpen", { textDocument: { ...document, languageId, text: text(i) } });
         } else {
           await rpc.sendNotification("textDocument/didChange", { textDocument: document, contentChanges: [{ text: text(i) }] });
         }
@@ -116,10 +116,12 @@ function fixture(path: string, label: string): Fixture {
   const runner = join(root, `${label}-runner`);
   mkdirSync(dir);
   mkdirSync(runner);
-  const binary = join(root, label + "-floe");
+  const binary = join(root, label + "-tangi");
   copyFileSync(resolve(path), binary);
   chmodSync(binary, 0o700);
   const version = execFileSync(binary, ["--version"], { encoding: "utf8" });
+  const languageId = version.split(" ")[0];
+  const extension = languageId === "floe" ? "fl" : "tg";
   const source = /^floe 0\.21\./.test(version)
     ? (n: number) => `export let step(x: number) -> number = { x + ${n} }\n`
     : (n: number) => `export fn step(x: number): number { x + ${n} }\n`;
@@ -130,13 +132,13 @@ function fixture(path: string, label: string): Fixture {
   }));
   copyFileSync("experiments/tsrs-interop/fixtures/bench/identity.ts", join(dir, "identity.ts"));
   mkdirSync(join(dir, "modules"));
-  for (let i = 0; i < 25; i++) writeFileSync(join(dir, `modules/item${i}.fl`), source(i));
+  for (let i = 0; i < 25; i++) writeFileSync(join(dir, `modules/item${i}.${extension}`), source(i));
   writeFileSync(join(runner, "package.json"), '{"type":"module"}');
   mkdirSync(join(runner, "suites"));
   for (const i of cases) {
-    writeFileSync(join(runner, `suites/item${i}.fl`), source(i) + `test "step-${i}" { assert step(1) == ${i + 1} }\n`);
+    writeFileSync(join(runner, `suites/item${i}.${extension}`), source(i) + `test "step-${i}" { assert step(1) == ${i + 1} }\n`);
   }
-  return { source, binary, dir, runner, samples: {} };
+  return { extension, languageId, source, binary, dir, runner, samples: {} };
 }
 
 try {

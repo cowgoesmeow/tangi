@@ -99,10 +99,10 @@ class TestLiveImportedDefinitions:
     def test_unsaved_import_target_and_alias(self, lsp, tmp_path):
         from .conftest import hover_text
 
-        target = tmp_path / "live.fl"
+        target = tmp_path / "live.tg"
         target.write_text("export fn original(): number { 1 }\n")
         target_uri = target.as_uri()
-        source_uri = (tmp_path / "main.fl").as_uri()
+        source_uri = (tmp_path / "main.tg").as_uri()
         open_doc(lsp, target_uri, '\n\nexport fn original(): string { "unsaved" }\n')
         source = 'import { original as renamed } from "./live"\nconst result = renamed()\n'
         open_doc(lsp, source_uri, source)
@@ -121,14 +121,14 @@ class TestLiveImportedDefinitions:
         assert locations and locations[0]["range"]["start"]["line"] == 0
 
     def test_unimported_name_does_not_jump_to_unrelated_buffer(self, lsp, tmp_path):
-        open_doc(lsp, (tmp_path / "unrelated.fl").as_uri(), "fn absent(): number { 1 }\n")
-        source_uri = (tmp_path / "isolated.fl").as_uri()
+        open_doc(lsp, (tmp_path / "unrelated.tg").as_uri(), "fn absent(): number { 1 }\n")
+        source_uri = (tmp_path / "isolated.tg").as_uri()
         open_doc(lsp, source_uri, "const result = absent()\n")
         assert not def_locations(lsp.goto_definition(source_uri, 0, 15))
 
     def test_new_unsaved_import_target(self, lsp, tmp_path):
-        target_uri = (tmp_path / "new.fl").as_uri()
-        source_uri = (tmp_path / "consumer.fl").as_uri()
+        target_uri = (tmp_path / "new.tg").as_uri()
+        source_uri = (tmp_path / "consumer.tg").as_uri()
         open_doc(lsp, target_uri, "\nexport fn fresh(): number { 42 }\n")
         open_doc(lsp, source_uri, 'import { fresh } from "./new"\nconst result = fresh()\n')
         locations = def_locations(lsp.goto_definition(source_uri, 1, 15))

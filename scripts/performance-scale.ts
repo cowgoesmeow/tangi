@@ -3,15 +3,16 @@ import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export function scaleFixture(root: string, size = 1000) {
+export function scaleFixture(root: string, size = 1000, extension = "tg") {
   assert(Number.isSafeInteger(size) && size >= 2);
   mkdirSync(join(root, "src"));
-  writeFileSync(join(root, "src/file-0.fl"), "export fn step(x: number): number { x + 0 }\n");
-  for (let n = 1; n < size; n++) writeFileSync(join(root, `src/file-${n}.fl`),
+  writeFileSync(join(root, `src/file-0.${extension}`), "export fn step(x: number): number { x + 0 }\n");
+  for (let n = 1; n < size; n++) writeFileSync(join(root, `src/file-${n}.${extension}`),
     `import { step } from "./file-0"\nexport fn use${n}(x: number): number { step(x) + ${n} }\n`);
 }
 
-export async function sharedWatch(binary: string, root: string, size = 1000) {
+export async function sharedWatch(binary: string, root: string, size = 1000, extension = "tg") {
+  const dependentFile = new RegExp(`file-[1-9]\\d*\\.${extension}\\b`);
   const child = spawn(binary, ["watch", "src", "--emit", "js", "--out-dir", "watch-out"], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
   let output = "", errors = "";
   let pending: { marker: string; dependent: boolean; resolve: () => void; reject: (error: Error) => void } | undefined;
@@ -19,7 +20,7 @@ export async function sharedWatch(binary: string, root: string, size = 1000) {
   child.on("error", fail);
   child.on("exit", code => fail(new Error(`watch exited before completion: ${code}\n${errors}`)));
   const signal = () => {
-    if (pending && output.includes(pending.marker) && (!pending.dependent || /file-[1-9]\d*\.fl/.test(errors))) {
+    if (pending && output.includes(pending.marker) && (!pending.dependent || dependentFile.test(errors))) {
       const completion = pending; pending = undefined; output = ""; completion.resolve();
     }
   };
@@ -30,7 +31,7 @@ export async function sharedWatch(binary: string, root: string, size = 1000) {
     const completion = Promise.withResolvers<void>();
     pending = { marker, dependent, resolve: () => completion.resolve(), reject: error => completion.reject(error) };
     const timer = setTimeout(() => completion.reject(new Error(`watch timeout waiting for ${marker}\n${errors}`)), 180000);
-    if (edit) { output = ""; errors = ""; writeFileSync(join(root, "src/file-0.fl"), edit); }
+    if (edit) { output = ""; errors = ""; writeFileSync(join(root, `src/file-0.${extension}`), edit); }
     else if (output.includes(marker)) { pending = undefined; output = ""; completion.resolve(); }
     try { await completion.promise; } finally { clearTimeout(timer); pending = undefined; }
   }
@@ -38,7 +39,7 @@ export async function sharedWatch(binary: string, root: string, size = 1000) {
     await waitFor("watching");
     // Gate on dependent diagnostics, not just recompilation of the edited leaf.
     await waitFor("watch build failed", 'export fn step(x: number): string { "invalid dependency" }\n', true);
-    assert.match(errors, /file-[1-9]\d*\.fl/, "shared signature change must invalidate dependent modules");
+    assert.match(errors, dependentFile, "shared signature change must invalidate dependent modules");
     await waitFor("watch build complete", "export fn step(x: number): number { x + 918273 }\n");
     const started = performance.now();
     await waitFor("watch build complete", "export fn step(x: number): number { x + 918274 }\n");

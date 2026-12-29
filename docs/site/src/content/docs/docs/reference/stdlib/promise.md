@@ -21,9 +21,9 @@ Functions for working with `Promise<T>` values.
 
 ## `Promise.await`
 
-`Promise.await` is a stdlib function with signature `Promise<T> -> T`. It compiles to JavaScript's `await` keyword. Using `Promise.await` anywhere in a function body causes the compiler to infer `async` on the emitted function -- no `async` keyword is needed in Floe. `await` is also available as a bare shorthand in pipes: `expr |> await`.
+`Promise.await` is a stdlib function with signature `Promise<T> -> T`. It compiles to JavaScript's `await` keyword. Using `Promise.await` anywhere in a function body causes the compiler to infer `async` on the emitted function -- no `async` keyword is needed in Tangi. `await` is also available as a bare shorthand in pipes: `expr |> await`.
 
-```floe
+```tangi
 fn fetchUser(id: string): Promise<User> {
   const response = fetch(`/api/users/${id}`) |> await
   response.json() |> await
@@ -33,7 +33,7 @@ fn fetchUser(id: string): Promise<User> {
 
 The return type must explicitly use `Promise<T>`, making async behavior visible to callers. The compiler enforces this -- using `await` in a function with a non-`Promise` return type is a compile error:
 
-```floe
+```tangi
 // Error: function `bad` uses `await` but return type is `string`, not `Promise<string>`
 fn bad(): string {
   getData() |> await
@@ -49,7 +49,7 @@ This parallels how `?` requires the function to return `Result<T, E>`. Both oper
 
 For functions without a return type annotation, the compiler infers `Promise<T>` automatically:
 
-```floe
+```tangi
 fn fetchName(id: string) {
   const user = fetchUser(id) |> await
   user.name
@@ -61,7 +61,7 @@ fn fetchName(id: string) {
 
 `async fn f(): T { ... }` is sugar for `fn f(): Promise<T> { ... }` — write the inner type and the compiler wraps it automatically. This keeps signatures readable when the return type has several layers (`Result<Option<T>, Error>`, etc.):
 
-```floe
+```tangi
 // Verbose — three nested generics
 fn findByCode(code: string): Promise<Result<Option<Snippet>, Error>> {
   // ...
@@ -90,7 +90,7 @@ npm imports are untrusted by default. The compiler wraps calls in try/catch and 
 - **Sync functions**: wrapped in sync try/catch → `Result<T, Error>`
 - **Async functions** (returns `Promise<T>`): wrapped in async try/catch → `Promise<Result<T, Error>>` — use `|> await` to unwrap the Promise
 
-```floe
+```tangi
 // Sync npm function — Result<T, Error> directly
 import { parseYaml } from "yaml-lib"
 const result = parseYaml(text)
@@ -109,21 +109,21 @@ match result {
 
 | Tool | For | Does |
 |---|---|---|
-| `|> await` | Floe async functions | Unwrap `Promise<T>` |
+| `|> await` | Tangi async functions | Unwrap `Promise<T>` |
 | Untrusted imports (default) | npm sync functions | Wrap in `Result<T, Error>` |
 | Untrusted imports (default) | npm async functions | Wrap in `Promise<Result<T, Error>>` — use `|> await` |
 | `trusted` imports | npm functions known to be safe | Direct calls, no wrapping |
 
 ## Examples
 
-```floe
+```tangi
 // Wait for all fetches
 const users = Promise.all([fetchUser(1), fetchUser(2), fetchUser(3)]) |> Promise.await
 
 // Race — first response wins
 const fastest = Promise.race([fetchFromCDN(url), fetchFromOrigin(url)]) |> Promise.await
 
-// allSettled returns Array<Result<T, Error>> — natural fit for Floe
+// allSettled returns Array<Result<T, Error>> — natural fit for Tangi
 const results = Promise.allSettled([fetchA(), fetchB(), fetchC()]) |> Promise.await
 const successes = results |> Array.filter(Result.isOk)
 

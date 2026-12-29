@@ -19,7 +19,7 @@ Safe numeric operations. Parsing returns `Result` instead of `NaN`.
 
 ## Examples
 
-```floe
+```tangi
 // Safe parsing - no more NaN surprises
 const result = "42" |> Number.parse
 // Ok(42)

@@ -1,0 +1,130 @@
+// SYNTAX TEST "source.tangi"
+
+fn validate(text: string): Validation {
+// <-- storage.type.function.tangi
+// ^^^^^^^^ entity.name.function.tangi
+//                ^^^^^^ support.type.primitive.tangi
+
+    match len {
+//  ^^^^^ keyword.control.tangi
+        0 -> Empty,
+//        ^^ keyword.operator.arrow.tangi
+    }
+}
+
+fn handleDelete(id: string) {
+// <-- storage.type.function.tangi
+// ^^^^^^^^^^^^ entity.name.function.tangi
+
+    <div>
+//   ^^^ entity.name.tag.tangi
+        <button onClick={handleAdd}>
+//       ^^^^^^ entity.name.tag.tangi
+//              ^^^^^^^ entity.other.attribute-name.tangi
+        </button>
+//        ^^^^^^ entity.name.tag.tangi
+    </div>
+//    ^^^ entity.name.tag.tangi
+}
+
+const x = true
+//        ^^^^ constant.language.boolean.tangi
+
+function bad() {}
+// <-- invalid.illegal.keyword.tangi
+
+fn valid() {}
+// <-- storage.type.function.tangi
+
+// `use` is a contextual keyword — colored only at the head of a bind statement.
+
+const x = use(promise)
+//        ^^^ -keyword.control.use.tangi
+
+const y = foo.use
+//            ^^^ -keyword.control.use.tangi
+
+import trusted { use, get } from "@tangilang/hono"
+//               ^^^ -keyword.control.use.tangi
+
+fn f() {
+    use db <- Option.guard(maybeDb, fallback)
+//  ^^^ keyword.control.use.tangi
+
+    use <- Timer.delay(1000)
+//  ^^^ keyword.control.use.tangi
+
+    use (a, b) <- pair
+//  ^^^ keyword.control.use.tangi
+
+    use { a, b } <- record
+//  ^^^ keyword.control.use.tangi
+
+    db
+}
+
+const mask = 0xff
+//           ^^^^ constant.numeric.tangi
+
+const enabled = true || false
+//                   ^^ keyword.operator.logical.tangi
+
+struct Combined { ...Base }
+//                ^^^ keyword.operator.spread.tangi
+
+const button = <button data-state="ready" />
+//                     ^^^^^^^^^^ entity.other.attribute-name.tangi
+
+export async fn load<T>(value: T): T { value }
+//     ^^^^^ storage.modifier.async.tangi
+//           ^^ storage.type.function.tangi
+//              ^^^^ entity.name.function.tangi
+
+const increment = (value: number) => value + 1
+// <-- storage.type.tangi
+//                                ^^ keyword.operator.arrow.tangi
+
+type Callback = (number) -> number
+//                            ^^ keyword.operator.arrow.tangi
+
+fn counter() {
+    let count = 0
+//  ^^^ storage.type.tangi
+    count = count + 1
+//        ^ keyword.operator.assignment.tangi
+    const callback = increment
+    callback(count)
+}
+
+const empty = null
+//            ^^^^ constant.language.null.tangi
+
+const nullable: string | null = null
+//                      ^^^^ constant.language.null.tangi
+
+internal fn identity<T>(value: T): T { value }
+// <-- keyword.control.import.tangi
+//       ^^ storage.type.function.tangi
+//          ^^^^^^^^ entity.name.function.tangi
+
+internal struct Box<T> { value: T }
+// <-- keyword.control.import.tangi
+//       ^^^^^^ storage.type.tangi
+
+internal enum Reply<T> { Ready(T), Empty, }
+//       ^^^^ storage.type.tangi
+
+internal impl Box<T> {
+    internal fn map<U>(self, f: (T) -> U): Box<U> { Box { value: f(self.value) } }
+//  ^^^^^^^^ keyword.control.import.tangi
+//              ^^^ entity.name.function.tangi
+}
+
+const mapped = box.map<string>(format)
+//                 ^^^ entity.name.function.tangi
+
+const hidden = box.internal
+//                 ^^^^^^^^ variable.other.property.tangi
+
+struct Keywords { internal: string }
+//                ^^^^^^^^ variable.other.property.tangi

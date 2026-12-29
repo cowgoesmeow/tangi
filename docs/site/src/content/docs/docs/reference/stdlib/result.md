@@ -38,7 +38,7 @@ Collection operations skip absent indices in sparse JavaScript arrays and visit 
 
 ## Examples
 
-```floe
+```tangi
 // Transform success value
 const doubled = fetchCount()
   |> Result.map((n) => n * 2)
@@ -85,7 +85,7 @@ input order. When there are no errors it returns all success values in order;
 `Result.collect` skips holes in sparse JavaScript arrays. `Result.collect([])` is `Ok([])`. Values and errors, including `0`, `false`,
 and `""`, are preserved without conversion. The input expression is evaluated once.
 
-```floe
+```tangi
 const checked = ["0", "bad", "2"] |> Array.map((s) => Number.parse(s)) |> Result.collect
 // Err containing every parse error, rather than only the first.
 ```
@@ -98,7 +98,7 @@ Both operations consume every item; neither catches exceptions.
 
 `Result.guard` combines with [`use`](/docs/guide/use/) for early returns on errors:
 
-```floe
+```tangi
 use data <- Result.guard(fetchResult, (e) => <ErrorPage error={e} />)
 <Dashboard data={data} />
 ```
@@ -111,7 +111,7 @@ All value operations remain data-first. The audit preserves `flatMap` (not `andT
 
 `unwrapOr` takes an eagerly evaluated default. `unwrapOrElse` invokes its fallback only for Err, passing the error exactly once; an Ok value, including zero/false/empty string, is returned unchanged. `orElse` is still the lazy operation when the fallback returns another Result. `zip` reports the first Err in argument order; `all([])` is Ok([]), while `any([])` is Err([]).
 
-```floe
+```tangi
 const count = fetchedCount |> Result.unwrapOrElse((error) => recoverCount(error))
 ```
 
@@ -120,7 +120,7 @@ const count = fetchedCount |> Result.unwrapOrElse((error) => recoverCount(error)
 Use `mapErr` before `?` instead of repeating an `Ok`/`Err` match at
 every call. A positional variant constructor is already an adapter:
 
-```floe
+```tangi
 export enum SaveError { Invalid(string), Storage(Error), }
 
 export fn saveName(input: Result<string, string>, store: (string) -> Result<number, Error>): Result<number, SaveError> {
@@ -151,7 +151,7 @@ short-circuiting.
 
 ### Foreign throws and rejections
 
-Untrusted npm imports are the exception boundary: Floe converts foreign
+Untrusted npm imports are the exception boundary: Tangi converts foreign
 throws/rejections to Results. Apply `mapErr` to that Result, after `await` for
 an asynchronous call. Relative TypeScript imports are trusted by default and
 need an explicit adapter if they can throw. Mark an npm import `trusted` only
@@ -165,7 +165,7 @@ write one adapter at its boundary, then reuse the same domain constructor
 in synchronous and asynchronous workflows.
 
 The following is a **TypeScript-side adapter**, used by a TypeScript caller
-passing callbacks into the generated Floe functions above. It preserves Error
+passing callbacks into the generated Tangi functions above. It preserves Error
 identity and retains non-Error rejection values as causes:
 
 ```typescript
@@ -184,7 +184,7 @@ export async function attemptAsync<T>(operation: () => Promise<T>): Promise<Resu
 }
 ```
 
-The supported direction for this example is TypeScript → generated Floe:
+The supported direction for this example is TypeScript → generated Tangi:
 
 ```typescript
 import { saveName, saveNameAsync } from "./save-name";
@@ -198,14 +198,14 @@ const savedAsync = await saveNameAsync(
 ```
 
 Here `database` is the application's foreign client; `insert` returns a number
-and `insertAsync` returns `Promise<number>`. Floe receives already-normalized
+and `insertAsync` returns `Promise<number>`. Tangi receives already-normalized
 Results through the typed callbacks, not imported TypeScript adapter signatures.
 The strict-TypeScript/runtime regression exercises this callback direction.
 
-Do **not** directly import these Error-returning adapters into Floe as an
+Do **not** directly import these Error-returning adapters into Tangi as an
 equivalent recipe. The native TypeScript interop projector cannot currently
 materialize ES2022 `Error.cause?: unknown` in the complete imported Result and
-reports E059. If Floe must import a local adapter, expose a projectable domain
+reports E059. If Tangi must import a local adapter, expose a projectable domain
 payload (for example a string error message) instead; that is a different,
 lossy contract and does not preserve the original Error identity or cause.
 

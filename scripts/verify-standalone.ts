@@ -6,12 +6,12 @@ import { join, resolve } from "node:path";
 import { version } from "../integrations/core/package.json";
 
 const packs = resolve(import.meta.dir, "../dist/linux-x64");
-const root = mkdtempSync(join(tmpdir(), "floe standalone "));
+const root = mkdtempSync(join(tmpdir(), "tangi standalone "));
 const app = join(root, "shipping");
 const local = (name: string) => "file:" + join(packs, name + "-" + version + ".tgz");
 const bun = process.execPath;
 const node = Bun.which("node")!;
-const cli = join(app, "node_modules/.bin/floe");
+const cli = join(app, "node_modules/.bin/tangi");
 const options = (cwd: string) => ({ cwd, timeout: 15000, encoding: "utf8" as const,
   env: { HOME: root, PATH: join(cwd, "node_modules/.bin") } });
 const run = (cwd: string, cmd: string, ...args: string[]) => execFileSync(cmd, args, options(cwd)).trim();
@@ -23,10 +23,10 @@ export fn shipping(items: number): string {
 }
 `;
 function build(release: string, fee: string) {
-  write("shipping.fl", source(fee));
-  run(app, cli, "fmt", "--check", "shipping.fl");
-  run(app, cli, "check", "shipping.fl");
-  run(app, cli, "build", "shipping.fl", "--emit", "js", "--out-dir", release);
+  write("shipping.tg", source(fee));
+  run(app, cli, "fmt", "--check", "shipping.tg");
+  run(app, cli, "check", "shipping.tg");
+  run(app, cli, "build", "shipping.tg", "--emit", "js", "--out-dir", release);
   renameSync(join(app, release), join(root, release));
 }
 function deploy(release: string, expected: string) {
@@ -40,14 +40,14 @@ function deploy(release: string, expected: string) {
 try {
   mkdirSync(app);
   write("package.json", JSON.stringify({ private: true, type: "module", devDependencies: {
-    "@floeorg/cli": local("cli"), "@floeorg/core": local("core"), "@floeorg/bun-plugin": local("bun-plugin"),
+    "@tangilang/cli": local("cli"), "@tangilang/core": local("core"), "@tangilang/bun-plugin": local("bun-plugin"),
     "@types/bun": "^1.3.0",
-  }, overrides: { "@floeorg/core": local("core") } }));
+  }, overrides: { "@tangilang/core": local("core") } }));
   run(app, bun, "install", "--ignore-scripts");
   run(app, bun, "install", "--ignore-scripts", "--frozen-lockfile");
-  assert.equal(run(app, cli, "--version"), "floe " + version);
+  assert.equal(run(app, cli, "--version"), "tangi " + version);
   write("currency.ts", 'export function money(cents: number): string { return "$" + (cents / 100).toFixed(2); }');
-  write("dev.ts", 'import floe from "@floeorg/bun-plugin"; Bun.plugin(floe()); console.log((await import("./shipping.fl")).shipping(2));');
+  write("dev.ts", 'import tangi from "@tangilang/bun-plugin"; Bun.plugin(tangi()); console.log((await import("./shipping.tg")).shipping(2));');
   writeFileSync(join(root, "package.json"), '{"type":"module"}');
   writeFileSync(join(root, "server.mjs"), `import { createServer } from "node:http";
 import { once } from "node:events";
@@ -72,12 +72,12 @@ try {
   build("v1", "125");
   assert.equal(run(app, bun, "dev.ts"), "$2.50");
   deploy("v1", "$2.50");
-  write("shipping.fl", source('"bad"'));
-  const failed = spawnSync(cli, ["build", "shipping.fl", "--emit", "js", "--out-dir", "broken"], options(app));
+  write("shipping.tg", source('"bad"'));
+  const failed = spawnSync(cli, ["build", "shipping.tg", "--emit", "js", "--out-dir", "broken"], options(app));
   assert.equal(failed.status, 1, failed.stderr);
-  assert.match(failed.stderr, /shipping\.fl:4:/);
+  assert.match(failed.stderr, /shipping\.tg:4:/);
   assert(!existsSync(join(app, "broken/shipping.js")));
-  write("floe.jsonc", `{
+  write("tangi.jsonc", `{
     // The second release opts into Bun; the first remains a legacy build.
     "runtime": "bun",
     "types": ["./shipping.d.ts"],
@@ -85,10 +85,10 @@ try {
   write("shipping.d.ts", "type ShippingCents = number;");
   write("currency.ts", 'export function money(cents: ShippingCents): string { return "$" + (cents / 100).toFixed(2); }');
   write("bun-runtime.ts", "export function runtime(): string { return Bun.version; }");
-  write("runtime.fl", 'import trusted { runtime } from "./bun-runtime"\nexport fn version(): string { runtime() }\n');
-  run(app, cli, "check", "runtime.fl");
+  write("runtime.tg", 'import trusted { runtime } from "./bun-runtime"\nexport fn version(): string { runtime() }\n');
+  run(app, cli, "check", "runtime.tg");
   // Dynamic loading exercises the plugin registration boundary.
-  write("configured.ts", 'import floe from "@floeorg/bun-plugin"; Bun.plugin(floe()); console.log((await import("./runtime.fl")).version());');
+  write("configured.ts", 'import tangi from "@tangilang/bun-plugin"; Bun.plugin(tangi()); console.log((await import("./runtime.tg")).version());');
   assert.equal(run(app, bun, "configured.ts"), Bun.version);
   build("v2", "175");
   assert.equal(run(app, bun, "dev.ts"), "$3.50");

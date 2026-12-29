@@ -3,9 +3,10 @@
 set -euo pipefail
 source_root=$(realpath -e "${1:?pass the wavelength-floe workspace}")
 [[ $source_root == "$(realpath -e "$HOME/hobby/wavelength-floe")" ]]
+script_root=$(cd "$(dirname "$0")" && pwd)
 previous=$(realpath -e "${2:?pass the previous compiler}")
-[[ $("$previous" --version) == "floe 0.37.0-privfloe.1" ]] || {
-  echo 'The control must be the published Floe 0.37.0-privfloe.1 compiler' >&2
+[[ $("$previous" --version) == "floe 0.38.0-privfloe.1" ]] || {
+  echo 'The control must be the published Floe 0.38.0-privfloe.1 compiler' >&2
   exit 1
 }
 stages=(install)
@@ -14,8 +15,8 @@ if [[ -n ${3:-} ]]; then
   candidate=$(realpath -e "$3")
   previous_version=$("$previous" --version)
   candidate_version=$("$candidate" --version)
-  if [[ $candidate_version != "floe 0.38.0-privfloe.1" ]]; then
-    echo 'Pass the Floe 0.38 candidate for the upgrade rehearsal' >&2
+  if [[ $candidate_version != "tangi 0.39.0" ]]; then
+    echo 'Pass the Tangi 0.39.0 candidate for the upgrade rehearsal' >&2
     exit 1
   fi
   stages+=(upgrade mixed rollback)
@@ -27,7 +28,7 @@ cd "$work"
 # Copy only the packages under test and the backend adapter exercised by their tests.
 for name in core testcore; do
   mkdir "packages/$name"
-  (cd "$source_root/packages/$name" && tar --exclude=node_modules --exclude=dist --exclude=.floe \
+  (cd "$source_root/packages/$name" && tar --exclude=node_modules --exclude=dist --exclude=.floe --exclude=.tangi \
     --exclude='.env*' --exclude=mise.toml -cf - .) | tar -xf - -C "packages/$name"
 done
 # Preserve the original language sources separately from generated build outputs.
@@ -93,7 +94,7 @@ compareExperience(experience, experience, false, (left, right) => {
 });
 // @ts-expect-error Explicit numeric month instantiation rejects object months.
 compareExperience<number>(experience, experience, false, (left, right) => right - left);
-const title: string = toTitleCase('floe');
+const title: string = toTitleCase('tangi');
 const greeting: string = greet(title).message;
 // @ts-expect-error State input is not numeric.
 getStateNameFromCode(7);
@@ -104,9 +105,9 @@ const numericTitle: string = toTitleCase(7);
 // @ts-expect-error Greeting input is textual.
 greet(7);
 // @ts-expect-error Greeting output does not leak any.
-const message: number = greet('floe').message;
+const message: number = greet('tangi').message;
 // @ts-expect-error Greeting has no invented field.
-greet('floe').missing;
+greet('tangi').missing;
 TS
 cat > consumer/tsconfig.json <<'JSON'
 {"compilerOptions":{"strict":true,"exactOptionalPropertyTypes":true,"noUncheckedIndexedAccess":true,"skipLibCheck":true,"target":"ES2022","module":"NodeNext","moduleResolution":"NodeNext","noEmit":true,"types":[]},"files":["contracts.ts"]}
@@ -114,18 +115,21 @@ JSON
 export PATH="$work/bin:$PATH"
 for stage in "${stages[@]}"; do
   cli=$previous
-  if [[ $stage == upgrade || $stage == mixed ]]; then cli=$candidate; fi
-  ln -sfn "$cli" bin/floe
-  echo "$stage: $(floe --version)"
+  language=floe
+  if [[ $stage == upgrade || $stage == mixed ]]; then cli=$candidate; language=tangi; fi
+  node "$script_root/compatibility-copy.mjs" "$work/packages" "$language"
+  node "$script_root/compatibility-copy.mjs" "$work/original-sources" "$language"
+  ln -sfn "$cli" "bin/$language"
+  echo "$stage: $("$cli" --version)"
   # Never let a successful prior stage's outputs satisfy the next compiler.
-  rm -rf internal packages/core/dist packages/core/.floe packages/testcore/dist packages/testcore/.floe
+  rm -rf internal packages/core/dist packages/core/.floe packages/core/.tangi packages/testcore/dist packages/testcore/.floe packages/testcore/.tangi
   (
     cd packages/core
-    floe check src/floe
+    "$cli" check "src/$language"
     if [[ $stage == mixed ]]; then
       # Exercise the one-command layout without the hand-maintained file list.
       mv src/generated "$work/legacy"
-      floe build src/floe --root-dir src/floe --emit ts --out-dir src/generated
+      "$cli" build "src/$language" --root-dir "src/$language" --emit ts --out-dir src/generated
       for module in "$work"/legacy/*.ts; do
         test -f "src/generated/$(basename "$module")"
       done
@@ -156,7 +160,7 @@ for stage in "${stages[@]}"; do
     "$runtime" --input-type=module -e '
       import { greet } from "./packages/testcore/dist/index.js";
       import { compareExperience } from "./packages/core/dist/generated/experience.js";
-      if (greet("floe").message !== "Hello, Floe!") process.exit(1);
+      if (greet("Ada").message !== "Hello, Ada!") process.exit(1);
       const a = { isCurrent: null, startYear: 2020, endYear: 2021,
         startMonth: { ordinal: 1 }, endMonth: { ordinal: 2 } };
       const b = { ...a, endMonth: { ordinal: 3 } };
@@ -174,7 +178,7 @@ for stage in "${stages[@]}"; do
     mv packages/core/src/generated "$work/mixed-output"
     mv "$work/legacy" packages/core/src/generated
   fi
-  diff -r "$work/original-sources/core" packages/core/src/floe
+  diff -r "$work/original-sources/core" "packages/core/src/$language"
   diff -r "$work/original-sources/testcore" packages/testcore/src
   echo "PASS Wavelength $stage"
 done

@@ -1,7 +1,7 @@
 {
-  "name": "@floeorg/vite-plugin",
-  "version": "0.38.0-privfloe.1",
-  "description": "Vite plugin for Floe - compile .fl files to TypeScript",
+  "name": "@tangilang/vite-plugin",
+  "version": "0.39.0",
+  "description": "Vite plugin for Tangi - compile .tg files to TypeScript",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -15,21 +15,21 @@
   "keywords": [
     "vite",
     "vite-plugin",
-    "floe"
+    "tangi"
   ],
   "license": "MIT",
   "private": true,
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/floeorg/floe.git",
+    "url": "git+https://github.com/cowgoesmeow/tangi.git",
     "directory": "integrations/vite-plugin"
   },
-  "homepage": "https://github.com/floeorg/floe",
+  "homepage": "https://github.com/cowgoesmeow/tangi",
   "peerDependencies": {
     "vite": "^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0"
   },
   "dependencies": {
-    "@floeorg/core": "workspace:*"
+    "@tangilang/core": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^25.9.5",

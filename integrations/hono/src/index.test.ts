@@ -24,14 +24,14 @@ import {
 
 type TestEnv = { readonly greeting: string };
 
-describe("@floeorg/hono shim", () => {
+describe("@tangilang/hono shim", () => {
   it("router() returns a real Hono instance (no wrapper)", () => {
     const r = router<TestEnv>();
     assert.ok(r instanceof Hono);
     assert.equal(typeof r.fetch, "function");
   });
 
-  it("a Floe-built router mounts cleanly into stock Hono via .route() (#1390)", async () => {
+  it("a Tangi-built router mounts cleanly into stock Hono via .route() (#1390)", async () => {
     const sub = get(router<TestEnv>(), "/ping", () => new Response("pong"));
     const app = new Hono();
     app.route("/sub", sub);

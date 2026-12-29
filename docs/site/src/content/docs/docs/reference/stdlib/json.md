@@ -15,7 +15,7 @@ JSON serialization and parsing. `JSON.parse` returns `Result` instead of throwin
 
 ## Examples
 
-```floe
+```tangi
 const json = user |> JSON.stringify
 // Some('{"name":"Alice","age":30}')
 

@@ -21,8 +21,8 @@ async function checkWorkspace(root) {
   };
   write('package.json', '{"private":true,"workspaces":["apps/*","packages/*"]}');
   write('apps/web/package.json', '{"dependencies":{"@demo/math":"workspace:*","@demo/foreign":"workspace:*"}}');
-  write('packages/math/package.json', '{"name":"@demo/math","exports":{".":{"floe":"./index.fl"}}}');
-  const library = write('packages/math/index.fl', 'export fn read(): number { 42 }\n');
+  write('packages/math/package.json', '{"name":"@demo/math","exports":{".":{"tangi":"./index.tg"}}}');
+  const library = write('packages/math/index.tg', 'export fn read(): number { 42 }\n');
   write('packages/foreign/package.json', '{"name":"@demo/foreign","exports":{".":{"source":"./index.ts"}}}');
   write('packages/foreign/index.ts', 'export function echo(value: number): number { return value; }\n');
   fs.mkdirSync(path.join(project, 'node_modules/@demo'), { recursive: true });
@@ -30,7 +30,7 @@ async function checkWorkspace(root) {
     fs.symlinkSync(path.join(project, 'packages', name), path.join(project, 'node_modules/@demo', name), 'dir');
   }
   const source = 'import { read } from "@demo/math"\nimport { echo } from "@demo/foreign"\nexport const answer = echo(read())\n';
-  const uri = write('apps/web/main.fl', source);
+  const uri = write('apps/web/main.tg', source);
   const doc = await vscode.workspace.openTextDocument(uri);
   await vscode.window.showTextDocument(doc);
   const dependency = await vscode.workspace.openTextDocument(library);
@@ -54,7 +54,7 @@ async function checkWorkspace(root) {
     const change = new vscode.WorkspaceEdit();
     change.replace(library, dependency.lineAt(0).range, text);
     assert(await vscode.workspace.applyEdit(change));
-    if (!process.env.FLOE_SMOKE_CANDIDATE) assert(await dependency.save());
+    if (!process.env.TANGI_SMOKE_CANDIDATE) assert(await dependency.save());
   };
   await updateDependency('export fn read(): string { "changed" }');
   await until(importError, 'dependency mismatch in the open consumer');
@@ -76,16 +76,16 @@ async function checkWorkspace(root) {
 // Each wrapper logs the compiler actually invoked, independently of extension metadata.
 async function checkPins(root) {
   const { execFileSync } = require('node:child_process');
-  const pins = JSON.parse(process.env.FLOE_SMOKE_CANDIDATE);
-  const log = process.env.FLOE_PIN_LOG;
+  const pins = JSON.parse(process.env.TANGI_SMOKE_CANDIDATE);
+  const log = process.env.TANGI_PIN_LOG;
   const projects = [];
   for (const [i, parent] of [root, root, path.dirname(root), path.dirname(root)].entries()) {
     const dir = fs.mkdtempSync(path.join(parent, 'pin-'));
     fs.writeFileSync(path.join(dir, 'package.json'), '{}');
-    const entry = path.join(dir, 'main.fl');
+    const entry = path.join(dir, 'main.tg');
     fs.writeFileSync(entry, 'export const value = 42\n');
     const pin = version => {
-      fs.writeFileSync(path.join(dir, 'mise.toml'), '[tools]\n"github:cowgoesmeow/floe-releases" = "' + version + '"\n');
+      fs.writeFileSync(path.join(dir, 'mise.toml'), '[tools]\n"github:cowgoesmeow/tangi-releases" = "' + version + '"\n');
       execFileSync('mise', ['trust', 'mise.toml'], {cwd: dir});
     };
     const version = pins[i % 2];
@@ -93,7 +93,7 @@ async function checkPins(root) {
     const doc = await vscode.workspace.openTextDocument(entry);
     projects.push({dir, doc, pin, version});
     await vscode.window.showTextDocument(doc, {preview: false});
-    await vscode.commands.executeCommand('floe.restartServer');
+    await vscode.commands.executeCommand('tangi.restartServer');
     await until(() => fs.readFileSync(log, 'utf8').includes(version + ' lsp ' + dir), 'pinned language server ' + dir);
   }
   for (const {dir, doc, pin, version} of projects) {
@@ -101,8 +101,8 @@ async function checkPins(root) {
     for (const expected of [version, ...pins.slice().reverse()]) {
       fs.writeFileSync(log, '');
       pin(expected);
-      await vscode.commands.executeCommand('floe.restartServer');
-      await vscode.commands.executeCommand('floe.check');
+      await vscode.commands.executeCommand('tangi.restartServer');
+      await vscode.commands.executeCommand('tangi.check');
       await until(() => ['lsp', 'check'].every(command => fs.readFileSync(log, 'utf8').includes(expected + ' ' + command + ' ' + dir)), 'pinned task and LSP ' + dir);
     }
   }
@@ -115,7 +115,7 @@ async function checkLinkedTasks(root) {
   const linked = path.join(base, 'linked.ts');
   const write = (target, n) => fs.writeFileSync(target, 'export const value: number = ' + n + ';\n');
   write(linked, 0);
-  const uri = vscode.Uri.file(path.join(project, 'main.fl'));
+  const uri = vscode.Uri.file(path.join(project, 'main.tg'));
   fs.writeFileSync(uri.fsPath, 'import { value } from "../linked"\nexport const invalid: string = value\n');
   const doc = await vscode.workspace.openTextDocument(uri);
   const hold = path.join(project, '.hold');
@@ -124,13 +124,13 @@ async function checkLinkedTasks(root) {
     await vscode.window.showTextDocument(doc);
     fs.rmSync(finished, {force:true});
     fs.writeFileSync(hold, '');
-    const task = vscode.commands.executeCommand('floe.check');
+    const task = vscode.commands.executeCommand('tangi.check');
     try {
       await until(() => fs.existsSync(finished), 'compiler completed behind publication barrier');
       write(file, 123);
     } finally { fs.rmSync(hold, {force:true}); }
     await task;
-    assert.equal(vscode.languages.getDiagnostics(uri).some(d => d.source === 'Floe tasks' && d.range.start.line === 1), expected, 'late linked task: ' + file);
+    assert.equal(vscode.languages.getDiagnostics(uri).some(d => d.source === 'Tangi tasks' && d.range.start.line === 1), expected, 'late linked task: ' + file);
   }
 }
 async function checkTasks(root) {
@@ -138,13 +138,13 @@ async function checkTasks(root) {
   fs.writeFileSync(path.join(project, 'package.json'), '{}');
   fs.mkdirSync(path.join(project, 'nested'));
   fs.writeFileSync(path.join(project, 'nested/tsconfig.json'), '{}');
-  const uri = vscode.Uri.file(path.join(project, 'nested/main.fl'));
+  const uri = vscode.Uri.file(path.join(project, 'nested/main.tg'));
   fs.writeFileSync(uri.fsPath, 'const broken: number = "wrong"\ntest "checked" { assert broken == 1 }\n');
   const document = await vscode.workspace.openTextDocument(uri);
   const editor = await vscode.window.showTextDocument(document);
   for (const command of ['check', 'build', 'test']) {
-    await vscode.commands.executeCommand(`floe.${command}`);
-    const failures = vscode.languages.getDiagnostics(uri).filter(d => d.source === 'Floe tasks');
+    await vscode.commands.executeCommand(`tangi.${command}`);
+    const failures = vscode.languages.getDiagnostics(uri).filter(d => d.source === 'Tangi tasks');
     assert(failures.length > 0, `${command}: missing structured task diagnostics`);
     assert.equal(failures[0].range.start.line, 0);
     assert(failures[0].range.start.character > 0, `${command}: missing column`);
@@ -158,71 +158,71 @@ async function checkTasks(root) {
   await document.save();
   await vscode.window.showTextDocument(document);
   editor.selection = new vscode.Selection(2, 3, 2, 3);
-  await vscode.commands.executeCommand('floe.testNearest');
+  await vscode.commands.executeCommand('tangi.testNearest');
   const nearestFailures = vscode.languages.getDiagnostics(uri).filter(d =>
-    d.source === 'Floe tasks' && d.severity === vscode.DiagnosticSeverity.Error);
+    d.source === 'Tangi tasks' && d.severity === vscode.DiagnosticSeverity.Error);
   assert.equal(nearestFailures.length, 1, 'nearest did not execute exactly the selected failing test');
   assert.equal(nearestFailures[0].range.start.line, 2, 'nearest reported the sibling or no matching test');
   assert.equal(nearestFailures[0].range.start.character, 2, 'nearest lost the assertion column');
   assert(nearestFailures[0].message.includes('assertion failed'), 'nearest failed before executing the assertion');
-  await vscode.commands.executeCommand('floe.test');
+  await vscode.commands.executeCommand('tangi.test');
   const failures = vscode.languages.getDiagnostics(uri).filter(d =>
-    d.source === 'Floe tasks' && d.severity === vscode.DiagnosticSeverity.Error);
+    d.source === 'Tangi tasks' && d.severity === vscode.DiagnosticSeverity.Error);
   assert.deepEqual(failures.map(d => d.range.start.line).sort(), [2, 4],
     'full test run did not execute both failing tests');
   await replace('export const saved: number = 42\n');
   // A dirty buffer must not clear the previous task result or run the stale file.
-  await vscode.commands.executeCommand('floe.check');
-  assert(vscode.languages.getDiagnostics(uri).some(d => d.source === 'Floe tasks'),
+  await vscode.commands.executeCommand('tangi.check');
+  assert(vscode.languages.getDiagnostics(uri).some(d => d.source === 'Tangi tasks'),
     'dirty buffer task ignored the unsaved-input guard');
   await document.save();
-  await vscode.commands.executeCommand('floe.check');
-  assert.equal(vscode.languages.getDiagnostics(uri).filter(d => d.source === 'Floe tasks').length, 0);
-  await vscode.commands.executeCommand('floe.build');
-  assert(fs.existsSync(path.join(project, '.floe/nested/main.ts')),
+  await vscode.commands.executeCommand('tangi.check');
+  assert.equal(vscode.languages.getDiagnostics(uri).filter(d => d.source === 'Tangi tasks').length, 0);
+  await vscode.commands.executeCommand('tangi.build');
+  assert(fs.existsSync(path.join(project, '.tangi/nested/main.ts')),
     'build used nested tsconfig or VS Code workspace root instead of package root');
-  if (process.env.PREVIOUS_FLOE) {
-    const config = vscode.workspace.getConfiguration('floe');
+  if (process.env.PREVIOUS_TANGI) {
+    const config = vscode.workspace.getConfiguration('tangi');
     const previous = config.get('serverPath');
     try {
-      await config.update('serverPath', process.env.PREVIOUS_FLOE, vscode.ConfigurationTarget.Global);
-      fs.unlinkSync(path.join(project, '.floe/nested/main.ts'));
-      await vscode.commands.executeCommand('floe.build');
-      assert(fs.existsSync(path.join(project, '.floe/nested/main.ts')), 'older project compiler could not build');
+      await config.update('serverPath', process.env.PREVIOUS_TANGI, vscode.ConfigurationTarget.Global);
+      fs.unlinkSync(path.join(project, '.tangi/nested/main.ts'));
+      await vscode.commands.executeCommand('tangi.build');
+      assert(fs.existsSync(path.join(project, '.tangi/nested/main.ts')), 'older project compiler could not build');
     } finally {
       await config.update('serverPath', previous, vscode.ConfigurationTarget.Global);
     }
   }
 }
 exports.run = async function () {
-  const extension = vscode.extensions.getExtension('cowgoesmoo.floe');
+  const extension = vscode.extensions.getExtension('cowgoesmoo.tangi');
   assert(extension, 'Packaged extension installed');
-  assert.equal(extension.packageJSON.version, process.env.FLOE_SMOKE_VERSION);
+  assert.equal(extension.packageJSON.version, process.env.TANGI_SMOKE_VERSION);
   assert(!extension.extensionPath.includes('driver'), 'Must test installed artifact');
   await extension.activate();
-  if (process.env.FLOE_SMOKE_TASKS_ONLY) {
-    await checkTasks(process.env.FLOE_SMOKE_PROJECT);
-    fs.writeFileSync(process.env.FLOE_SMOKE_RESULT, JSON.stringify({ tasks: true }));
+  if (process.env.TANGI_SMOKE_TASKS_ONLY) {
+    await checkTasks(process.env.TANGI_SMOKE_PROJECT);
+    fs.writeFileSync(process.env.TANGI_SMOKE_RESULT, JSON.stringify({ tasks: true }));
     return;
   }
-  const uri = vscode.Uri.file(path.join(process.env.FLOE_SMOKE_PROJECT, 'main.fl'));
+  const uri = vscode.Uri.file(path.join(process.env.TANGI_SMOKE_PROJECT, 'main.tg'));
   const document = await vscode.workspace.openTextDocument(uri);
   await vscode.window.showTextDocument(document);
-  assert.equal(document.languageId, 'floe');
-  const grammar = JSON.parse(fs.readFileSync(path.join(extension.extensionPath, 'syntaxes/floe.tmLanguage.json'), 'utf8'));
-  assert.equal(grammar.scopeName, 'source.floe');
+  assert.equal(document.languageId, 'tangi');
+  const grammar = JSON.parse(fs.readFileSync(path.join(extension.extensionPath, 'syntaxes/tangi.tmLanguage.json'), 'utf8'));
+  assert.equal(grammar.scopeName, 'source.tangi');
   assert(grammar.patterns.length > 0);
-  const textmate = require(path.join(process.env.FLOE_SMOKE_MODULES, 'vscode-textmate/release/main.js'));
-  const oniguruma = require(path.join(process.env.FLOE_SMOKE_MODULES, 'vscode-oniguruma/release/main.js'));
-  const wasm = fs.readFileSync(path.join(process.env.FLOE_SMOKE_MODULES, 'vscode-oniguruma/release/onig.wasm'));
+  const textmate = require(path.join(process.env.TANGI_SMOKE_MODULES, 'vscode-textmate/release/main.js'));
+  const oniguruma = require(path.join(process.env.TANGI_SMOKE_MODULES, 'vscode-oniguruma/release/main.js'));
+  const wasm = fs.readFileSync(path.join(process.env.TANGI_SMOKE_MODULES, 'vscode-oniguruma/release/onig.wasm'));
   await oniguruma.loadWASM(wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.byteLength));
   const registry = new textmate.Registry({
     onigLib: Promise.resolve({ createOnigScanner: patterns => new oniguruma.OnigScanner(patterns), createOnigString: value => new oniguruma.OnigString(value) }),
-    loadGrammar: async scope => scope === 'source.floe' ? grammar : null
+    loadGrammar: async scope => scope === 'source.tangi' ? grammar : null
   });
-  const loaded = await registry.loadGrammar('source.floe');
+  const loaded = await registry.loadGrammar('source.tangi');
   const tokens = loaded.tokenizeLine('fn greeting(name: string): string { "hello" }').tokens;
-  assert(tokens.some(token => token.scopes.includes('storage.type.function.floe')), 'Function keyword highlighting');
+  assert(tokens.some(token => token.scopes.includes('storage.type.function.tangi')), 'Function keyword highlighting');
   assert(tokens.some(token => token.scopes.some(scope => scope.startsWith('string.'))), 'String highlighting');
   registry.dispose();
   const diagnostics = await until(() => vscode.languages.getDiagnostics(uri).find(d => d.severity === vscode.DiagnosticSeverity.Error), 'type diagnostics');
@@ -241,21 +241,21 @@ exports.run = async function () {
   assert(await vscode.workspace.applyEdit(edit));
   await document.save();
   assert(document.getText().includes('fn greeting('));
-  await vscode.commands.executeCommand('floe.restartServer');
+  await vscode.commands.executeCommand('tangi.restartServer');
   const replacement = new vscode.WorkspaceEdit();
   replacement.insert(uri, new vscode.Position(document.lineCount, 0), '\nconst afterRestart: number = "wrong"\n');
   assert(await vscode.workspace.applyEdit(replacement));
   await until(() => vscode.languages.getDiagnostics(uri).some(d => d.severity === vscode.DiagnosticSeverity.Error && d.range.start.line >= 4), 'fresh diagnostics after restart');
-  if (process.env.FLOE_SMOKE_CANDIDATE) {
+  if (process.env.TANGI_SMOKE_CANDIDATE) {
     const valid = new vscode.WorkspaceEdit();
     valid.replace(uri, new vscode.Range(new vscode.Position(0, 0), document.positionAt(document.getText().length)), 'fn greeting(name: string): string { name }\n');
     assert(await vscode.workspace.applyEdit(valid));
     assert(await document.save());
   }
-  await checkWorkspace(process.env.FLOE_SMOKE_PROJECT);
-  if (process.env.FLOE_SMOKE_CANDIDATE) await checkLinkedTasks(process.env.FLOE_SMOKE_PROJECT);
-  if (process.env.FLOE_SMOKE_CANDIDATE) await checkPins(process.env.FLOE_SMOKE_PROJECT);
-  if (extension.packageJSON.contributes.commands.some(command => command.command === 'floe.testNearest'))
-    await checkTasks(process.env.FLOE_SMOKE_PROJECT);
-  fs.writeFileSync(process.env.FLOE_SMOKE_RESULT, JSON.stringify({ version: extension.packageJSON.version, language: document.languageId, diagnostics: true, completion: true, formatting: true, restart: true }));
+  await checkWorkspace(process.env.TANGI_SMOKE_PROJECT);
+  if (process.env.TANGI_SMOKE_CANDIDATE) await checkLinkedTasks(process.env.TANGI_SMOKE_PROJECT);
+  if (process.env.TANGI_SMOKE_CANDIDATE) await checkPins(process.env.TANGI_SMOKE_PROJECT);
+  if (extension.packageJSON.contributes.commands.some(command => command.command === 'tangi.testNearest'))
+    await checkTasks(process.env.TANGI_SMOKE_PROJECT);
+  fs.writeFileSync(process.env.TANGI_SMOKE_RESULT, JSON.stringify({ version: extension.packageJSON.version, language: document.languageId, diagnostics: true, completion: true, formatting: true, restart: true }));
 };

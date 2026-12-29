@@ -6,7 +6,7 @@ The pipe operator `|>` chains transformations left-to-right, making data flow re
 
 ## Basic Pipes
 
-```floe
+```tangi
 // Pipe the left side as the first argument to the right side
 const result = "hello" |> toUpperCase
 // Compiles to: toUpperCase("hello")
@@ -14,7 +14,7 @@ const result = "hello" |> toUpperCase
 
 ## Chaining
 
-```floe
+```tangi
 const result = users
   |> filter(.active)
   |> map(.name)
@@ -34,13 +34,13 @@ The piped version reads like a recipe: take users, filter, map, sort, join.
 
 When the piped value isn't the first argument, use `_`:
 
-```floe
+```tangi
 fn add(a: number, b: number): number { a + b }
 const result = 5 |> add(3, _)
 // Compiles to: add(3, 5)
 ```
 
-```floe
+```tangi
 const result = value
   |> multiply(2)
   |> add(10, _)
@@ -51,7 +51,7 @@ const result = value
 
 Use `_.field` to read a field of the current pipe input, or chain fields:
 
-```floe
+```tangi
 user |> greet(_.name)
 user |> greet(_.profile.name)
 user |> sendEmail(_.email, "Welcome")
@@ -77,7 +77,7 @@ outside a pipe continues to create partial applications.
 A callback captured by a partial application gets its parameter type from the
 function signature, even with named arguments. Only the holes become parameters:
 
-```floe
+```tangi
 fn adjust(value: number, transform: (number) -> number): number { transform(value) }
 const next = adjust(_, (n) => n + 1)
 const values = [1, 2] |> Array.map(next)
@@ -87,7 +87,7 @@ const values = [1, 2] |> Array.map(next)
 
 For simple field access or comparisons, use `.field`:
 
-```floe
+```tangi
 todos |> Array.filter(.done == false)
 todos |> Array.map(.text)
 users |> Array.sortBy(.name)
@@ -97,7 +97,7 @@ users |> Array.sortBy(.name)
 
 For anything more complex, use an arrow closure:
 
-```floe
+```tangi
 todos |> Array.map((t) => Todo(done: !t.done, ..t))
 ```
 
@@ -105,7 +105,7 @@ todos |> Array.map((t) => Todo(done: !t.done, ..t))
 
 Pipes work with any function, including methods accessed via imports:
 
-```floe
+```tangi
 import { map, filter, reduce } from "ramda"
 
 const total = orders
@@ -118,7 +118,7 @@ const total = orders
 
 `tap` runs a side-effect function (like logging) without breaking the pipeline:
 
-```floe
+```tangi
 const result = users
   |> Array.filter(.active)
   |> tap(Console.log)          // logs filtered users, passes them through
@@ -135,7 +135,7 @@ const result = users
 
 You can pipe a value directly into `match` to combine pipelines with pattern matching:
 
-```floe
+```tangi
 const label = price |> match {
     _ when _ < 10 -> "cheap",
     _ when _ < 100 -> "moderate",
@@ -145,7 +145,7 @@ const label = price |> match {
 
 This is equivalent to `match price { ... }` but lets you keep the pipeline flowing:
 
-```floe
+```tangi
 const message = response.status
     |> match {
         200..299 -> "success",
@@ -157,7 +157,7 @@ const message = response.status
 
 It works at the end of a chain too:
 
-```floe
+```tangi
 const label = product
     |> effectivePrice
     |> match {
@@ -181,7 +181,7 @@ Pipes replace nested function calls with a flat, left-to-right sequence:
 
 ## Operators
 
-Floe separates closures, matching and piping:
+Tangi separates closures, matching and piping:
 
 ```
 =>    anonymous functions

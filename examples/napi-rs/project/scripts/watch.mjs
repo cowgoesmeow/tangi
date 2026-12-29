@@ -8,7 +8,7 @@ async function rebuild() {
   running = true;
   while (dirty) {
     dirty = false;
-    console.log('watch: native -> declarations -> Floe -> adapter');
+    console.log('watch: native -> declarations -> Tangi -> adapter');
     const status = await new Promise(resolve => {
       const child = spawn('bun', ['run', 'build'], { stdio: 'inherit' });
       child.on('exit', resolve);
@@ -23,5 +23,5 @@ for (const directory of ['rust/src', 'rust/Cargo.toml', 'rust/build.rs', 'src'])
   clearTimeout(timer);
   timer = setTimeout(rebuild, 80);
 });
-// No watcher on generated declarations/dist: a Rust edit cannot race a Floe build.
+// No watcher on generated declarations/dist: a Rust edit cannot race a Tangi build.
 rebuild();

@@ -6,22 +6,22 @@ title: Functions & Bindings
 
 Use `const` for immutable bindings at module scope or inside functions:
 
-```floe
-const name = "Floe"
+```tangi
+const name = "Tangi"
 const count = 42
 const active = true
 ```
 
 With type annotations:
 
-```floe
-const name: string = "Floe"
+```tangi
+const name: string = "Tangi"
 const count: number = 42
 ```
 
 ### Destructuring
 
-```floe
+```tangi
 const (left, right) = getPair()      // `()` — tuple
 const { name, age } = getUser()      // `{}` — record
 ```
@@ -29,7 +29,7 @@ const { name, age } = getUser()      // `{}` — record
 Array destructuring (`const [a, b] = arr`) is a parse error in bindings — it would lie about runtime length. Use `Array.get(arr, i) ->
 Option<T>` or a match pattern:
 
-```floe
+```tangi
 match arr {
   [first, ..rest] -> todo,
   _ -> todo,
@@ -46,7 +46,7 @@ record fields and array elements remain immutable.
 Functions remain first-class values. This example stores a named function, then
 replaces it with a closure of the same function type:
 
-```floe
+```tangi
 type Transform = (number) -> number
 
 fn increment(value: number): number { value + 1 }
@@ -65,17 +65,17 @@ function will not change.
 
 ## Functions
 
-```floe
+```tangi
 fn add(a: number, b: number): number {
   a + b
 }
 ```
 
-The last expression in a function body is the return value. The `return` keyword is not used in Floe.
+The last expression in a function body is the return value. The `return` keyword is not used in Tangi.
 
-In multi-statement functions, `floe fmt` adds a blank line before the final expression to visually separate the return value:
+In multi-statement functions, `tangi fmt` adds a blank line before the final expression to visually separate the return value:
 
-```floe
+```tangi
 fn loadProfile(id: string): Result<Profile, ApiError> {
     const user = fetchUser(id)?
     const posts = fetchPosts(user.id)?
@@ -87,7 +87,7 @@ fn loadProfile(id: string): Result<Profile, ApiError> {
 
 Exported functions can infer their return type. Declare it explicitly to keep the public signature stable when the body changes:
 
-```floe
+```tangi
 export fn greet(name: string): string {
   `Hello, ${name}!`
 }
@@ -100,7 +100,7 @@ export fn double(value: number) { value * 2 }
 
 Functions can declare type parameters using angle brackets after the function name:
 
-```floe
+```tangi
 fn identity<T>(x: T): T { x }
 
 fn pair<A, B>(a: A, b: B): (A, B) { (a, b) }
@@ -113,10 +113,10 @@ fn mapResult<T, U, E>(r: Result<T, E>, f: (T) -> U): Result<U, E> {
 }
 ```
 
-When declared and inferred parameters are mixed, Floe still infers the omitted
+When declared and inferred parameters are mixed, Tangi still infers the omitted
 parameter types in explicit applications:
 
-```floe
+```tangi
 fn pair<T>(left: T, right) { (left, right) }
 const result: (string, number) = pair<string>("hello", 42)
 ```
@@ -137,7 +137,7 @@ function pair<A, B>(a: A, b: B): readonly [A, B] { return [a, b] as const; }
 Omitted parameter types can also infer generics. Their input/output relationship
 is preserved in strict TypeScript and generated declarations:
 
-```floe
+```tangi
 export fn identity(value) { value }
 
 enum Reply<T> { Ready(T), Missing, }
@@ -152,7 +152,7 @@ need concrete operand evidence; annotate inputs when both are unconstrained.
 
 ### Default Parameters
 
-```floe
+```tangi
 fn greet(name: string = "world"): string {
   `Hello, ${name}!`
 }
@@ -162,14 +162,14 @@ fn greet(name: string = "world"): string {
 
 Use `(x) => expr` for inline anonymous functions:
 
-```floe
+```tangi
 todos |> Array.map((t) => t.text)
 items |> Array.reduce((acc, x) => acc + x.price, 0)
 ```
 
 For simple field access, use dot shorthand:
 
-```floe
+```tangi
 todos |> Array.filter(.done == false)
 todos |> Array.map(.text)
 users |> Array.sortBy(.name)
@@ -185,13 +185,13 @@ Declare named functions with `fn`. Functions are also ordinary values: bind a cl
 
 **Declaration** — parameters and an optional `: ReturnType` follow the name; the body is always braced:
 
-```floe
+```tangi
 fn add(a: number, b: number): number { a + b }
 ```
 
 **Value-binding form** — function expression on the right of `=`:
 
-```floe
+```tangi
 // Plain value binding
 const handleClick = () => setCount(count + 1)
 
@@ -211,7 +211,7 @@ In either form, the body must satisfy the declared type. See [inference and gene
 
 Use `->` to describe function types:
 
-```floe
+```tangi
 type Transform = (string) -> number
 type Predicate = (Todo) -> boolean
 type Callback = () -> ()
@@ -221,7 +221,7 @@ type Callback = () -> ()
 
 A function is async when its body uses `|> await` (or `|> Promise.await`). The return type must be `Promise<T>` -- the compiler enforces this, just like `?` requires `Result<T, E>`:
 
-```floe
+```tangi
 fn fetchUser(id: string): Promise<User> {
   const response = fetch(`/api/users/${id}`) |> await
   response.json() |> await
@@ -232,7 +232,7 @@ For functions without a return type annotation, the compiler infers `Promise<T>`
 
 **`async fn` sugar.** When the return type is verbose (e.g. `Promise<Result<Option<T>, Error>>`), use `async fn f(): T { ... }` to write the inner type directly. The compiler wraps it in `Promise<>`:
 
-```floe
+```tangi
 // Verbose
 fn findUser(id: string): Promise<Result<Option<User>, Error>> {
   // ...
@@ -250,7 +250,7 @@ When the body supplies the awaited payload, both forms compile to an `async func
 
 The `use` keyword flattens nested callbacks. The rest of the block becomes the callback body:
 
-```floe
+```tangi
 // Without use — deeply nested
 File.open(path, (file) =>
     File.readAll(file, (contents) =>
@@ -266,7 +266,7 @@ contents |> String.toUpper
 
 Zero-binding form for callbacks that don't pass a value:
 
-```floe
+```tangi
 use <- Timer.delay(1000)
 Console.log("step 1")
 use <- Timer.delay(500)

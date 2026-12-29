@@ -1,6 +1,6 @@
 ---
 title: Build a sensor readings CLI
-description: Validate temperature readings with Result, aggregate them with pipes, and call Floe from Bun.
+description: Validate temperature readings with Result, aggregate them with pipes, and call Tangi from Bun.
 ---
 
 Build a command-line tool that accepts Celsius readings and reports their mean and how many reached 25 C. Reject the entire batch if any reading is invalid: silently dropping a broken sensor value would make the report misleading.
@@ -10,7 +10,7 @@ Build a command-line tool that accepts Celsius readings and reports their mean a
 Install the pinned compiler and Bun using [Get started](/start/), then create a folder under the directory containing your `mise.toml`:
 
 ```sh
-floe init sensor-readings
+tangi init sensor-readings
 cd sensor-readings
 bun install
 ```
@@ -19,9 +19,9 @@ Follow the [package import setup](/start/#package-imports) for this new project.
 
 ## 2. Implement the report
 
-Save `src/readings.fl`. The TypeScript tab is a complete alternative implementation, not generated output. Save it as `readings.ts` if you want to compare them.
+Save `src/readings.tg`. The TypeScript tab is a complete alternative implementation, not generated output. Save it as `readings.ts` if you want to compare them.
 
-```floe title="readings.fl"
+```tangi title="readings.tg"
 fn parseReading(raw: string): Result<number, string> {
     const value = match raw |> Number.parse {
         Ok(number) -> Ok(number),
@@ -115,21 +115,21 @@ A pipe passes its left-hand value as the first argument of the next operation. `
 
 `parseBatch<T>` is generic over the validated value, not tied to temperature or even numbers. Pass another parser to reuse its nonempty-input rule and first-error behavior for humidity readings or structured station records. The callback owns domain validation; the generic traversal neither invents a default nor drops failures. Type inference supplies `T = number` at the temperature call, so the CLI needs no explicit type arguments or new syntax.
 
-TypeScript can express the same guarantees with a discriminated union and narrowing. Floe supplies the `Result` vocabulary, propagation operator and fallible array traversal; the TypeScript version spells out the early-return loop. Both expose just `report(string[]): string`, keeping their internal error representation out of the public API.
+TypeScript can express the same guarantees with a discriminated union and narrowing. Tangi supplies the `Result` vocabulary, propagation operator and fallible array traversal; the TypeScript version spells out the early-return loop. Both expose just `report(string[]): string`, keeping their internal error representation out of the public API.
 
 ## 3. Add the CLI entry point
 
 Create `main.ts` in the project root:
 
 ```ts title="main.ts"
-import { report } from "#floe/readings";
+import { report } from "#tangi/readings";
 
 console.log(report(Bun.argv.slice(2)));
 ```
 
 Bun's first two arguments are the runtime and script paths; the rest are the readings. This small CLI intentionally prints both reports and validation messages to stdout and exits normally. It does not claim that a failed batch succeeded: the printed result explicitly starts with `Error:`.
 
-Build the Floe module, then run the consumer:
+Build the Tangi module, then run the consumer:
 
 ```sh
 bun run build
@@ -148,7 +148,7 @@ Error: outside -50..60 C: "90"
 Error: provide at least one reading
 ```
 
-To run the handwritten TypeScript implementation instead, change only the import path in `main.ts` to `"./readings.ts"` and repeat the same Bun commands. No Floe build is needed for that version; the API and output stay the same. Rebuild whenever you change `src/readings.fl` before running the generated version.
+To run the handwritten TypeScript implementation instead, change only the import path in `main.ts` to `"./readings.ts"` and repeat the same Bun commands. No Tangi build is needed for that version; the API and output stay the same. Rebuild whenever you change `src/readings.tg` before running the generated version.
 
 ## What to try next
 

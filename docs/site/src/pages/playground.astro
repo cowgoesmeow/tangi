@@ -1,12 +1,12 @@
 ---
-// Floe Playground — CodeMirror 6 + WASM compiler
+// Tangi Playground — CodeMirror 6 + WASM compiler
 ---
 
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Floe Playground</title>
+  <title>Tangi Playground</title>
   <link rel="icon" type="image/svg+xml" href="/logo.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -178,7 +178,7 @@
       transition: background 0.3s;
     }
 
-    .pane-tab .dot.fl { background: var(--accent); opacity: 0.5; }
+    .pane-tab .dot.tg { background: var(--accent); opacity: 0.5; }
     .pane-tab .dot.ts { background: #3178c6; opacity: 0.5; }
     .pane-tab .dot.ok { background: var(--success); opacity: 0.7; }
     .pane-tab .dot.err { background: var(--error); opacity: 0.8; }
@@ -326,8 +326,8 @@
   <div class="topbar">
     <div class="topbar-left">
       <a href="/" class="topbar-logo">
-        <img src="/logo.svg" alt="Floe" />
-        <span>Floe</span>
+        <img src="/logo.svg" alt="Tangi" />
+        <span>Tangi</span>
       </a>
       <div class="topbar-sep"></div>
       <div class="topbar-label">Playground</div>
@@ -344,8 +344,8 @@
   <div class="workspace">
     <div class="pane">
       <div class="pane-tab">
-        <span class="dot fl"></span>
-        <span class="filename">main.fl</span>
+        <span class="dot tg"></span>
+        <span class="filename">main.tg</span>
       </div>
       <div class="editor-mount" id="editor-input">
         <div class="loading-overlay"><span>loading editor</span></div>
@@ -377,8 +377,8 @@
     import { palette } from '../../../highlight.mjs';
     const colors = palette.dark;
 
-    // ===== Floe language definition =====
-    let floeLang = StreamLanguage.define({
+    // ===== Tangi language definition =====
+    let tangiLang = StreamLanguage.define({
       tokenTable: { pipe: tags.controlOperator, placeholder: tags.special(tags.variableName), variant: tags.tagName },
       startState: () => ({}),
       token(stream) {
@@ -447,7 +447,7 @@
     ]));
 
     // ===== Default code =====
-    // @floe-check
+    // @tangi-check
     const defaultCode = `export fn greet(name: string): string {
   \`Hello, \${name}!\`
 }
@@ -499,7 +499,7 @@ export fn safeDivide(a: number, b: number): Result<number, string> {
         highlightActiveLine(),
         bracketMatching(),
         keymap.of([...defaultKeymap, indentWithTab]),
-        floeLang,
+        tangiLang,
         glacialTheme,
         glacialHighlight,
         EditorView.updateListener.of(update => {
@@ -557,7 +557,7 @@ export fn safeDivide(a: number, b: number): Result<number, string> {
 
     // Load WASM
     try {
-      const url = '/playground/pkg/floe_wasm.js';
+      const url = '/playground/pkg/tangi_wasm.js';
       const wasm = await import(/* @vite-ignore */ url);
       await wasm.default();
       compileFn = wasm.compile;

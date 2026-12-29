@@ -7,18 +7,18 @@ command -v cc >/dev/null
 fixture=$(mktemp -d)
 trap 'rm -rf "$fixture"' EXIT
 export XDG_CONFIG_HOME="$fixture/config" XDG_DATA_HOME="$fixture/data" XDG_STATE_HOME="$fixture/state" XDG_CACHE_HOME="$fixture/cache"
-export FLOE_EDITOR_ROOT="$PWD" FLOE_EDITOR_FIXTURE="$fixture"
-export FLOE_EDITOR_BINARY="${1:-$PWD/target/ci/floe}"
-parser="$XDG_DATA_HOME/nvim/site/parser/floe.so"
-mkdir -p "$fixture/editors/tree-sitter-floe" "$XDG_CONFIG_HOME/nvim"
+export TANGI_EDITOR_ROOT="$PWD" TANGI_EDITOR_FIXTURE="$fixture"
+export TANGI_EDITOR_BINARY="${1:-$PWD/target/ci/tangi}"
+parser="$XDG_DATA_HOME/nvim/site/parser/tangi.so"
+mkdir -p "$fixture/editors/tree-sitter-tangi" "$XDG_CONFIG_HOME/nvim"
 cp -a editors/neovim "$fixture/editors/"
-cp -a editors/tree-sitter-floe/src "$fixture/editors/tree-sitter-floe/"
+cp -a editors/tree-sitter-tangi/src "$fixture/editors/tree-sitter-tangi/"
 nvim --headless -u NONE -i NONE -n -l scripts/verify-editors.lua first
-source="$fixture/editors/tree-sitter-floe/src/parser.c"
+source="$fixture/editors/tree-sitter-tangi/src/parser.c"
 cp "$source" "$fixture/current.c"
 # An older grammar that does not recognize struct, with the current ABI.
 sed 's/"struct"/"strucz"/g' "$source" > "$fixture/stale.c"
-cc -shared -fPIC -I editors/tree-sitter-floe/src -o "$parser" "$fixture/stale.c"
+cc -shared -fPIC -I editors/tree-sitter-tangi/src -o "$parser" "$fixture/stale.c"
 # A successful compilation with an unsupported ABI must preserve the old file.
 sed 's/#define LANGUAGE_VERSION 15/#define LANGUAGE_VERSION 999/' "$fixture/current.c" > "$source"
 nvim --headless -u NONE -i NONE -n -l scripts/verify-editors.lua rejected
@@ -30,12 +30,12 @@ nvim --headless -u NONE -i NONE -n -l scripts/verify-editors.lua current
 # Installed parser, but plugin queries only configured in a skipped user config:
 # this is unverified, not evidence that the grammar is stale.
 printf 'error("user configuration loaded")\n' > "$XDG_CONFIG_HOME/nvim/init.lua"
-report=$("$FLOE_EDITOR_BINARY" doctor --editors)
+report=$("$TANGI_EDITOR_BINARY" doctor --editors)
 [[ "$report" == *'Loaded parser: unknown'* ]]
 [[ "$report" != *'Loaded parser: stale'* ]]
 [[ "$report" != *'user configuration loaded'* ]]
 echo 'clean doctor probe: OK'
-FLOE_PROOF_CLI=$(realpath "$FLOE_EDITOR_BINARY") nvim --headless -u NONE -i NONE -l scripts/verify-editor-commands.lua
-FLOE_PROOF_CLI=$(realpath "$FLOE_EDITOR_BINARY") nvim --headless -u NONE -i NONE -l scripts/verify-editor-tasks.lua
+TANGI_PROOF_CLI=$(realpath "$TANGI_EDITOR_BINARY") nvim --headless -u NONE -i NONE -l scripts/verify-editor-commands.lua
+TANGI_PROOF_CLI=$(realpath "$TANGI_EDITOR_BINARY") nvim --headless -u NONE -i NONE -l scripts/verify-editor-tasks.lua
 nvim --headless -u NONE -i NONE -l editors/neovim/tests/tasks.lua
-FLOE_BIN="$FLOE_EDITOR_BINARY" bash scripts/verify-installed-neovim.sh
+TANGI_BIN="$TANGI_EDITOR_BINARY" bash scripts/verify-installed-neovim.sh

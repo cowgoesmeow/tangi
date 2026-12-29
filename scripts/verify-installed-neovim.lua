@@ -5,11 +5,11 @@ local function wait(label, predicate)
 end
 local function verify()
   local buf = api.nvim_get_current_buf()
-  local root = assert(vim.env.FLOE_PROOF_ROOT)
-  wait('automatic plugin setup', function() return package.loaded.floe and package.loaded.floe.configured end)
-  assert(vim.bo[buf].filetype == 'floe', 'automatic filetype')
-  local package_root = vim.fn.stdpath('data') .. '/site/pack/floe/start/floe'
-  assert(vim.fn.filereadable(package_root .. '/.floe-managed') == 1, 'managed package missing')
+  local root = assert(vim.env.TANGI_PROOF_ROOT)
+  wait('automatic plugin setup', function() return package.loaded.tangi and package.loaded.tangi.configured end)
+  assert(vim.bo[buf].filetype == 'tangi', 'automatic filetype')
+  local package_root = vim.fn.stdpath('data') .. '/site/pack/tangi/start/tangi'
+  assert(vim.fn.filereadable(package_root .. '/.tangi-managed') == 1, 'managed package missing')
   for _, path in ipairs(api.nvim_list_runtime_paths()) do
     assert(not path:match('/editors/neovim$'), 'source runtime leaked into installed proof')
   end
@@ -17,10 +17,10 @@ local function verify()
   local local_commands = api.nvim_buf_get_commands(buf, {})
   local global_commands = api.nvim_get_commands({})
   for _, command in ipairs(commands) do
-    assert(local_commands['Floe' .. command], 'missing buffer command ' .. command)
-    assert(not global_commands['Floe' .. command], 'global command ' .. command)
+    assert(local_commands['Tangi' .. command], 'missing buffer command ' .. command)
+    assert(not global_commands['Tangi' .. command], 'global command ' .. command)
   end
-  if vim.env.FLOE_PROOF_OPTOUT == '1' then
+  if vim.env.TANGI_PROOF_OPTOUT == '1' then
     vim.wait(200)
     assert(#vim.lsp.get_clients({ bufnr = buf }) == 0, 'opt-out started language server')
     print('Installed Neovim opt-out passed')
@@ -28,33 +28,33 @@ local function verify()
   end
   local function client()
     for _, attached in ipairs(vim.lsp.get_clients({ bufnr = buf })) do
-      if attached.name == 'floe' or attached.name == 'floe-lsp' then return attached end
+      if attached.name == 'tangi' or attached.name == 'tangi-lsp' then return attached end
     end
   end
   wait('automatic LSP attachment', function() return client() and client().initialized end)
   assert(#vim.lsp.get_clients({ bufnr = buf }) == 1, 'duplicate client')
   assert(client().config.root_dir == root, 'wrong project root')
-  local version = vim.system({ vim.env.FLOE_PROOF_CLI, '--version' }, { text = true }):wait()
-  assert(version.code == 0 and version.stdout:find(require('floe').version, 1, true), version.stdout)
-  assert(client().server_info.version == require('floe').version, 'LSP version mismatch')
-  local parser = vim.treesitter.get_parser(buf, 'floe')
+  local version = vim.system({ vim.env.TANGI_PROOF_CLI, '--version' }, { text = true }):wait()
+  assert(version.code == 0 and version.stdout:find(require('tangi').version, 1, true), version.stdout)
+  assert(client().server_info.version == require('tangi').version, 'LSP version mismatch')
+  local parser = vim.treesitter.get_parser(buf, 'tangi')
   assert(not parser:parse()[1]:root():has_error(), 'installed parser rejected fixture')
   assert(vim.treesitter.highlighter.active[buf], 'startup buffer was not highlighted')
   for _, kind in ipairs({ 'highlights', 'indents', 'tags' }) do
-    local query = assert(vim.treesitter.query.get('floe', kind), 'missing ' .. kind)
+    local query = assert(vim.treesitter.query.get('tangi', kind), 'missing ' .. kind)
     local captures = 0
     for _ in query:iter_captures(parser:parse()[1]:root(), buf, 0, -1) do captures = captures + 1 end
     assert(captures > 0, kind .. ' produced no captures')
   end
-  assert(require('floe.compat').parser().status == 'compatible', 'parser compatibility')
-  vim.cmd('checkhealth floe')
+  assert(require('tangi.compat').parser().status == 'compatible', 'parser compatibility')
+  vim.cmd('checkhealth tangi')
   wait('health report', function()
     return table.concat(api.nvim_buf_get_lines(0, 0, -1, false), '\n'):find('Running LSP: compatible', 1, true) ~= nil
   end)
   local health = table.concat(api.nvim_buf_get_lines(0, 0, -1, false), '\n')
   assert(health:find('CLI: compatible', 1, true) and health:find('Loaded parser: compatible', 1, true), health)
   api.nvim_set_current_buf(buf)
-  vim.cmd.edit(root .. '/helper.fl')
+  vim.cmd.edit(root .. '/helper.tg')
   local helper_buf = api.nvim_get_current_buf()
   wait('helper attachment', function() return vim.lsp.buf_is_attached(helper_buf, client().id) end)
   local helper_symbols = client():request_sync('textDocument/documentSymbol', {
@@ -104,7 +104,7 @@ local function verify()
   assert(cases.Some and cases.None and not cases.Red and not cases.Blue, vim.inspect(cases))
   api.nvim_buf_set_lines(buf, 4, -1, false, {})
   api.nvim_win_set_cursor(0, { 1, 7 })
-  vim.cmd.FloeAnnotate()
+  vim.cmd.TangiAnnotate()
   wait('annotation edit', function() return api.nvim_buf_get_lines(buf, 0, 1, false)[1]:find(': number', 1, true) end)
   api.nvim_buf_set_lines(buf, -1, -1, false, { 'const imported = helper(1)' })
   api.nvim_win_set_cursor(0, { 5, 18 })
@@ -113,36 +113,36 @@ local function verify()
       if diagnostic.message:find('helper', 1, true) then return true end
     end
   end)
-  vim.cmd.FloeImport()
+  vim.cmd.TangiImport()
   wait('import edit', function()
     return table.concat(api.nvim_buf_get_lines(buf, 0, -1, false), '\n'):find('import { helper }', 1, true) ~= nil
   end)
   api.nvim_buf_set_lines(buf, -1, -1, false, { 'const   formatted=1' })
-  vim.cmd.FloeFormat()
+  vim.cmd.TangiFormat()
   assert(api.nvim_buf_get_lines(buf, -2, -1, false)[1] == 'const formatted = 1', 'explicit formatting')
   vim.cmd('silent write')
-  local snapshot = vim.fn.readfile(root .. '/main.fl')
+  local snapshot = vim.fn.readfile(root .. '/main.tg')
   api.nvim_buf_set_lines(buf, -1, -1, false, { 'const   untouched=2' })
   vim.cmd('silent write')
-  assert(vim.fn.readfile(root .. '/main.fl')[#snapshot + 1] == 'const   untouched=2', 'format-on-save not opt-in')
-  vim.g.floe_format_on_save = true
+  assert(vim.fn.readfile(root .. '/main.tg')[#snapshot + 1] == 'const   untouched=2', 'format-on-save not opt-in')
+  vim.g.tangi_format_on_save = true
   vim.cmd('silent write')
-  assert(vim.tbl_contains(vim.fn.readfile(root .. '/main.fl'), 'const untouched = 2'),
-    'opt-in save formatting: ' .. vim.inspect(vim.fn.readfile(root .. '/main.fl')))
-  vim.cmd.FloeFunctions()
-  wait('function listing', function() return vim.fn.getqflist({ title = 0 }).title == 'Floe functions' end)
+  assert(vim.tbl_contains(vim.fn.readfile(root .. '/main.tg'), 'const untouched = 2'),
+    'opt-in save formatting: ' .. vim.inspect(vim.fn.readfile(root .. '/main.tg')))
+  vim.cmd.TangiFunctions()
+  wait('function listing', function() return vim.fn.getqflist({ title = 0 }).title == 'Tangi functions' end)
   local found_twice = false
   for _, item in ipairs(vim.fn.getqflist()) do if item.text == 'twice' then found_twice = true end end
   assert(found_twice, 'function listing omitted twice')
   api.nvim_set_current_buf(buf)
-  vim.cmd.FloeInfo()
+  vim.cmd.TangiInfo()
   local old_id = client().id
-  vim.cmd.FloeRestart()
+  vim.cmd.TangiRestart()
   wait('restarted LSP', function() return client() and client().id ~= old_id and client().initialized end)
   local original_notify = vim.notify
   local last_task, duplicate
   vim.notify = function(message, level, opts)
-    if type(message) == 'string' and message:match('^Floe %w+ exited ') then last_task = message end
+    if type(message) == 'string' and message:match('^Tangi %w+ exited ') then last_task = message end
     if type(message) == 'string' and message:find('duplicate test name', 1, true) then duplicate = true end
     original_notify(message, level, opts)
   end
@@ -151,30 +151,30 @@ local function verify()
     api.nvim_set_current_buf(buf)
     vim.cmd(command)
     wait(command .. ' completion', function() return last_task ~= nil end)
-    assert(last_task == 'Floe ' .. name .. ' exited 0', last_task)
+    assert(last_task == 'Tangi ' .. name .. ' exited 0', last_task)
   end
-  task('FloeCheck', 'check')
-  task('FloeBuild', 'build')
-  task('FloeTest', 'test')
-  if vim.env.FLOE_PREVIOUS_BIN then
-    vim.g.floe_executable = vim.env.FLOE_PREVIOUS_BIN
+  task('TangiCheck', 'check')
+  task('TangiBuild', 'build')
+  task('TangiTest', 'test')
+  if vim.env.TANGI_PREVIOUS_BIN then
+    vim.g.tangi_executable = vim.env.TANGI_PREVIOUS_BIN
     local previous_id = client().id
     api.nvim_set_current_buf(buf)
-    vim.cmd.FloeRestart()
+    vim.cmd.TangiRestart()
     wait('rollback LSP', function() return client() and client().id ~= previous_id and client().initialized end)
-    assert(client().config.cmd[1] == vim.env.FLOE_PREVIOUS_BIN, 'rollback task/server executable disagreement')
-    local previous_version = vim.system({ vim.env.FLOE_PREVIOUS_BIN, '--version' }, { text = true }):wait()
+    assert(client().config.cmd[1] == vim.env.TANGI_PREVIOUS_BIN, 'rollback task/server executable disagreement')
+    local previous_version = vim.system({ vim.env.TANGI_PREVIOUS_BIN, '--version' }, { text = true }):wait()
     assert(previous_version.code == 0 and previous_version.stdout:find(client().server_info.version, 1, true),
       'rollback running server version mismatch')
-    task('FloeCheck', 'check')
-    task('FloeBuild', 'build')
-    task('FloeTest', 'test')
-    vim.g.floe_executable = vim.env.FLOE_PROOF_CLI
+    task('TangiCheck', 'check')
+    task('TangiBuild', 'build')
+    task('TangiTest', 'test')
+    vim.g.tangi_executable = vim.env.TANGI_PROOF_CLI
     local rollback_id = client().id
     api.nvim_set_current_buf(buf)
-    vim.cmd.FloeRestart()
+    vim.cmd.TangiRestart()
     wait('candidate LSP restored', function() return client() and client().id ~= rollback_id and client().initialized end)
-    assert(client().config.cmd[1] == vim.env.FLOE_PROOF_CLI, 'candidate task/server executable disagreement')
+    assert(client().config.cmd[1] == vim.env.TANGI_PROOF_CLI, 'candidate task/server executable disagreement')
   end
   api.nvim_set_current_buf(buf)
   local lines = api.nvim_buf_get_lines(buf, 0, -1, false)
@@ -194,9 +194,9 @@ local function verify()
   api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   vim.cmd('silent write')
   last_task = nil
-  vim.cmd.FloeTest()
+  vim.cmd.TangiTest()
   wait('failing sibling', function() return last_task ~= nil end)
-  assert(last_task:match('^Floe test exited [1-9]'), last_task)
+  assert(last_task:match('^Tangi test exited [1-9]'), last_task)
   local rejected = false
   for _, item in ipairs(vim.fn.getqflist()) do
     if item.type == 'E' and item.lnum == sibling_row + 1 and item.text:find('assertion failed', 1, true) then
@@ -207,7 +207,7 @@ local function verify()
   api.nvim_set_current_buf(buf)
   parser:parse()
   api.nvim_win_set_cursor(0, { assert(selected_row), 20 })
-  task('FloeTestNearest', 'test')
+  task('TangiTestNearest', 'test')
   api.nvim_set_current_buf(buf)
   api.nvim_win_set_cursor(0, { selected_row, 20 })
   -- A substring filter would also run the failing sibling. A duplicate exact
@@ -216,7 +216,7 @@ local function verify()
   vim.cmd('silent write')
   parser:parse()
   last_task = nil
-  vim.cmd.FloeTestNearest()
+  vim.cmd.TangiTestNearest()
   assert(duplicate and last_task == nil, 'ambiguous test selection was not rejected')
 
   vim.notify = original_notify

@@ -7,7 +7,8 @@ import { join, resolve } from "node:path";
 
 const [version, installation] = process.argv.slice(2);
 assert(version, "usage: bun scripts/verify-adoption-mise.ts <version> [staged-install-directory]");
-const root = mkdtempSync(join(tmpdir(), "floe-mise-adoption-"));
+assert.match(version, /^\d+\.\d+\.\d+$/, "Tangi candidates use plain semver");
+const root = mkdtempSync(join(tmpdir(), "tangi-mise-adoption-"));
 try {
   const env = { ...process.env };
   for (const key of Object.keys(env)) if (key.startsWith("MISE_")) delete env[key];
@@ -15,12 +16,12 @@ try {
     env[`MISE_${name}_DIR`] = join(root, name);
   const run = (cwd: string, command: string, ...args: string[]) =>
     execFileSync(command, args, { cwd, env, encoding: "utf8" }).trim();
-  const spec = `github:cowgoesmeow/floe-releases@${version}`;
+  const spec = `github:cowgoesmeow/tangi-releases@${version}`;
   if (installation) run(root, "mise", "link", spec, resolve(installation));
   else run(root, "mise", "install", spec);
-  const floe = (cwd: string, ...args: string[]) =>
-    run(cwd, "mise", "exec", spec, "--", "floe", ...args);
-  assert.equal(floe(root, "--version"), `floe ${version}`);
+  const tangi = (cwd: string, ...args: string[]) =>
+    run(cwd, "mise", "exec", spec, "--", "tangi", ...args);
+  assert.equal(tangi(root, "--version"), `tangi ${version}`);
   for (const kind of ["application", "library"]) {
     const dir = join(root, kind);
     mkdirSync(join(dir, "src"), { recursive: true });
@@ -36,14 +37,14 @@ try {
     );
     writeFileSync(join(dir, "src/existing.ts"), "export const existing = 21;\n");
     const before = readFileSync(join(dir, "src/existing.ts"), "utf8");
-    writeFileSync(join(dir, "src/added.fl"), "export fn twice(n: number): number { n * 2 }\n");
-    floe(dir, "add", "imports", "--dry-run");
-    floe(dir, "add", "imports");
+    writeFileSync(join(dir, "src/added.tg"), "export fn twice(n: number): number { n * 2 }\n");
+    tangi(dir, "add", "imports", "--dry-run");
+    tangi(dir, "add", "imports");
     run(dir, "bun", "install");
-    floe(dir, "build");
+    tangi(dir, "build");
     writeFileSync(
       join(dir, "consumer.ts"),
-      'import { twice } from "#floe/added"; import { existing } from "./src/existing.ts"; const answer: number = twice(existing); if (answer !== 42) throw Error(String(answer)); console.log(answer);\n',
+      'import { twice } from "#tangi/added"; import { existing } from "./src/existing.ts"; const answer: number = twice(existing); if (answer !== 42) throw Error(String(answer)); console.log(answer);\n',
     );
     run(
       dir,
@@ -59,13 +60,13 @@ try {
     );
     assert.equal(run(dir, "node", "--experimental-strip-types", "consumer.ts"), "42");
     assert.equal(readFileSync(join(dir, "src/existing.ts"), "utf8"), before);
-    const steps = ["add module", "preview imports", "floe add imports", "bun install", "floe build", "import public alias"];
+    const steps = ["add module", "preview imports", "tangi add imports", "bun install", "tangi build", "import public alias"];
     if (kind === "library") {
       steps.push("set files and exports", "pack library", "install tarball", "import package root");
       const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
       manifest.files = ["dist"];
       // The alias is authoritative for the generated output layout.
-      const mapping = manifest.imports["#floe/*"];
+      const mapping = manifest.imports["#tangi/*"];
       const target = typeof mapping === "string" ? mapping : mapping.default;
       manifest.exports = {
         ".": {
@@ -93,7 +94,7 @@ try {
       run(consumer, "bun", "x", "tsc", "--strict", "--module", "NodeNext", "--noEmit", "app.ts");
       assert.equal(run(consumer, "node", "--experimental-strip-types", "app.ts"), "42");
     }
-    console.log(JSON.stringify({ kind, manualSteps: steps.length, steps, outputOwner: join(dir, "dist"), cacheOwner: join(dir, ".floe"), installer: env.MISE_DATA_DIR }));
+    console.log(JSON.stringify({ kind, manualSteps: steps.length, steps, outputOwner: join(dir, "dist"), cacheOwner: join(dir, ".tangi"), installer: env.MISE_DATA_DIR }));
   }
   console.log(
     installation ? "Staged mise link, not a published install" : "Published mise installation",

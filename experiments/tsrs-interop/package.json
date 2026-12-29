@@ -1,5 +1,5 @@
 {
-  "name": "floe-tsrs-experiment",
+  "name": "tangi-tsrs-experiment",
   "private": true,
   "packageManager": "bun@1.4.5",
   "scripts": {

@@ -1,11 +1,11 @@
-import { findProjectRoot } from "@floeorg/core";
+import { findProjectRoot } from "@tangilang/core";
 import { registerHooks } from "node:module";
 import { statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 /**
- * Find the compiled .ts/.tsx output in .floe/ for a given .fl file.
+ * Find the compiled .ts/.tsx output in .tangi/ for a given .tg file.
  * Returns the absolute path if found, null otherwise.
  */
 function findCompiledPath(
@@ -13,10 +13,10 @@ function findCompiledPath(
   projectRoot: string,
 ): string | null {
   const rel = relative(projectRoot, flFile);
-  const floeDir = join(projectRoot, ".floe");
+  const tangiDir = join(projectRoot, ".tangi");
 
   for (const ext of ["tsx", "ts"]) {
-    const outPath = join(floeDir, rel).replace(/\.fl$/, `.${ext}`);
+    const outPath = join(tangiDir, rel).replace(/\.tg$/, `.${ext}`);
     try {
       statSync(outPath);
       return outPath;
@@ -26,19 +26,19 @@ function findCompiledPath(
 }
 
 /**
- * If `path` lives under `projectRoot/.floe/`, return the corresponding
+ * If `path` lives under `projectRoot/.tangi/`, return the corresponding
  * path under `projectRoot/` (the "source mirror"). Returns null when
- * `path` is outside `.floe/`.
+ * `path` is outside `.tangi/`.
  *
- * Used to recover when a compiled `.fl.ts` in `.floe/` imports a
+ * Used to recover when a compiled `.tg.ts` in `.tangi/` imports a
  * hand-written `.ts` sibling: that sibling lives in `src/`, never
- * gets copied into `.floe/`, and Node's default resolver can't find
+ * gets copied into `.tangi/`, and Node's default resolver can't find
  * it. Reflecting the parent path back into `src/` lets Node resolve
  * the sibling from its real location.
  */
 function srcMirrorOf(path: string, projectRoot: string): string | null {
-  const floeDir = join(projectRoot, ".floe");
-  const rel = relative(floeDir, path);
+  const tangiDir = join(projectRoot, ".tangi");
+  const rel = relative(tangiDir, path);
   if (rel.startsWith("..") || rel.startsWith("/")) return null;
   return join(projectRoot, rel);
 }
@@ -46,7 +46,7 @@ function srcMirrorOf(path: string, projectRoot: string): string | null {
 /**
  * Probe the filesystem for `target`, trying TS/JS extensions and
  * `index.*` variants. Node ESM strict mode requires explicit
- * extensions on relative imports, but Floe's codegen passes through
+ * extensions on relative imports, but Tangi's codegen passes through
  * extensionless source paths unchanged — so once we've reflected the
  * parent back into `src/` we have to do the extension lookup the
  * default resolver would have done in a non-strict world.
@@ -79,9 +79,9 @@ function probeExtensions(target: string): string | null {
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    // Floe-source import (`./foo.fl`): rewrite to the compiled `.floe/`
-    // path. Bare `.fl` specifiers fall through to default resolution.
-    if (specifier.endsWith(".fl") && specifier.startsWith(".")) {
+    // Tangi-source import (`./foo.tg`): rewrite to the compiled `.tangi/`
+    // path. Bare `.tg` specifiers fall through to default resolution.
+    if (specifier.endsWith(".tg") && specifier.startsWith(".")) {
       const parentPath = context.parentURL
         ? fileURLToPath(context.parentURL)
         : join(process.cwd(), "__entry__");
@@ -97,16 +97,16 @@ registerHooks({
       }
 
       throw new Error(
-        `Floe: compiled output not found for "${specifier}". ` +
-          `Run \`floe build\` or \`floe watch\` first.`,
+        `Tangi: compiled output not found for "${specifier}". ` +
+          `Run \`tangi build\` or \`tangi watch\` first.`,
       );
     }
 
     // Anything else: try default resolution. If it fails AND the parent
-    // is a compiled file under `.floe/`, retry by probing the same
+    // is a compiled file under `.tangi/`, retry by probing the same
     // relative path from the corresponding `src/` location — that's
     // where hand-written sibling `.ts` files live (they never get
-    // copied into `.floe/`).
+    // copied into `.tangi/`).
     try {
       return nextResolve(specifier, context);
     } catch (err) {

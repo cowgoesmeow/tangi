@@ -516,8 +516,8 @@ class TestHoverUseBind:
 class TestHoverImportShadowsStdlib:
     """#1284 Bug A: hover on an imported name must show the import, not the stdlib."""
 
-    HELPER_URI = "file:///tmp/hono_shim.fl"
-    MAIN_URI = "file:///tmp/hono_main.fl"
+    HELPER_URI = "file:///tmp/hono_shim.tg"
+    MAIN_URI = "file:///tmp/hono_main.tg"
     HELPER_SRC = (
         'export fn post(path: string, handler: (string) -> string): string { path }\n'
         'export fn router(name: string): string { name }\n'

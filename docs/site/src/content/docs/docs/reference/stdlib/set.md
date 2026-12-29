@@ -29,7 +29,7 @@ Data comes first: `Set.diff(a, b)` is equivalent to `a |> Set.diff(b)`.
 
 ## Examples
 
-```floe
+```tangi
 // Create a set from an array
 const tags = Set.fromArray(["urgent", "bug", "frontend"])
 
@@ -59,7 +59,7 @@ The audit retains `size`, `has`, `intersect` and `diff`; no `length`, `contains`
 
 Membership, removal, deduplication and set algebra use JavaScript Set equality: objects compare by identity, NaN equals NaN, and positive/negative zero are the same element. `remove` now also removes NaN correctly. New sets preserve iteration order; map results keep the first occurrence of each output.
 
-```floe
+```tangi
 const categories = Set.fromArray([1, 2, 3])
   |> Set.map((n) => if n > 1 { "many" } else { "one" })
   |> Set.toArray // ["one", "many"]

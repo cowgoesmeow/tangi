@@ -5,8 +5,8 @@ import pytest
 from .conftest import LspClient, at, def_locations, completion_labels, result_list, open_doc
 
 
-URI_A = "file:///tmp/types.fl"
-URI_B = "file:///tmp/main.fl"
+URI_A = "file:///tmp/types.tg"
+URI_B = "file:///tmp/main.tg"
 
 TYPES_SRC = 'export enum Color { Red, Green, Blue, }\nexport fn makeRed(): Color { Red }\n'
 MAIN_SRC = 'import { Color, makeRed } from "./types"\nconst c = makeRed()\n'
@@ -86,14 +86,14 @@ class TestReferenceBindingIdentity:
     @pytest.fixture
     def lsp(self, request):
         # Workspace rename checks every open document, including unrelated buffers.
-        client = LspClient(request.config.getoption("--floe-bin"))
+        client = LspClient(request.config.getoption("--tangi-bin"))
         client.initialize()
         yield client
         client.shutdown()
 
     def test_unrelated_open_definition_is_not_a_reference(self, lsp):
         source = "export fn shared(): number { 1 }\nconst result = shared()\n"
-        other_uri = "file:///tmp/unrelated.fl"
+        other_uri = "file:///tmp/unrelated.tg"
         open_doc(lsp, URI_A, source)
         open_doc(lsp, other_uri, source)
         line, col = at(source, "shared")
@@ -106,7 +106,7 @@ class TestReferenceBindingIdentity:
     def test_alias_references_follow_import_not_same_named_open_symbol(self, lsp):
         exported = "export fn original(): number { 1 }\n"
         imported = 'import { original as local } from "./types"\nconst result = local()\n'
-        unrelated_uri = "file:///tmp/unrelated.fl"
+        unrelated_uri = "file:///tmp/unrelated.tg"
         open_doc(lsp, URI_A, exported)
         open_doc(lsp, URI_B, imported)
         open_doc(lsp, unrelated_uri, "export fn local(): number { 2 }\n")
@@ -154,8 +154,8 @@ class TestReferenceBindingIdentity:
     def test_importers_of_different_same_named_exports_are_separate(self, lsp):
         source = "export fn shared(): number { 1 }\n"
         importer = 'import { shared } from "./types"\nconst result = shared()\n'
-        other_uri = "file:///tmp/other.fl"
-        other_main_uri = "file:///tmp/other_main.fl"
+        other_uri = "file:///tmp/other.tg"
+        other_main_uri = "file:///tmp/other_main.tg"
         open_doc(lsp, URI_A, source)
         open_doc(lsp, other_uri, source)
         open_doc(lsp, URI_B, importer)
@@ -175,14 +175,14 @@ class TestReferenceBindingIdentity:
 
 
 def test_definition_finds_exported_async_binding(lsp, tmp_path):
-    target = tmp_path / "worker.fl"
+    target = tmp_path / "worker.tg"
     target.write_text(
         '// export async fn fetch(): number { 0 }\n'
         'export async fn fetchExtra(): number { 0 }\n'
         'export async fn fetch(): number { 42 }\n'
     )
     source = 'import { fetch as load } from "./worker"\nconst result = load()\n'
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     open_doc(lsp, uri, source)
     for occurrence in (0, 1):
         locations = def_locations(lsp.goto_definition(uri, *at(source, "load", nth=occurrence)))

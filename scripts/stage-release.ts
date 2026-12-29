@@ -13,7 +13,7 @@ export function stageRelease(source: string, destination: string) {
     const manifest = join(destination, "SHA256SUMS");
     assert(lstatSync(manifest).isFile());
     for (const line of readFileSync(manifest, "utf8").trimEnd().split("\n")) {
-      const entry = /^([a-f0-9]{64})  (floe-(?:linux-(?:x64|arm64)\.tar\.gz|windows-x64\.zip|vscode-\d+\.\d+\.\d+-privfloe\.\d+\.vsix))$/.exec(line);
+      const entry = /^([a-f0-9]{64})  (tangi-(?:linux-(?:x64|arm64)\.tar\.gz|windows-x64\.zip|vscode-(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.vsix))$/.exec(line);
       assert(entry && names.delete(entry[2]), "Unknown prior asset");
       const file = join(destination, entry[2]);
       assert(lstatSync(file).isFile());

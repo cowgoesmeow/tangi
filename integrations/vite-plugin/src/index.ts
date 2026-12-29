@@ -1,13 +1,13 @@
-import { createModuleHost, findProjectRoot, type FloeOptions } from "@floeorg/core";
+import { createModuleHost, findProjectRoot, type TangiOptions } from "@tangilang/core";
 import { lstatSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { isAbsolute, join, resolve, sep } from "node:path";
 import * as vite from "vite";
 
-export type { FloeOptions };
+export type { TangiOptions };
 
-export interface ViteFloeOptions extends FloeOptions {
-  /** Map Vite environment names to configured Floe environments. */
+export interface ViteTangiOptions extends TangiOptions {
+  /** Map Vite environment names to configured Tangi environments. */
   environments?: Record<string, string>;
 }
 
@@ -28,8 +28,8 @@ interface EnvironmentState {
 
 function sourceFile(id: string): string | undefined {
   const [filename, query] = id.split("?", 2);
-  if (!filename.endsWith(".fl")) return;
-  // Asset requests belong to Vite, not the Floe compiler.
+  if (!filename.endsWith(".tg")) return;
+  // Asset requests belong to Vite, not the Tangi compiler.
   const params = new URLSearchParams(query);
   if (params.has("raw") || params.has("url")) return;
   return filename;
@@ -48,8 +48,8 @@ function linked(source: string, importer: string): boolean {
   return false;
 }
 
-/** Compile Floe modules on demand, using Vite's root rather than process.cwd(). */
-export default function floe(options: ViteFloeOptions = {}): vite.Plugin {
+/** Compile Tangi modules on demand, using Vite's root rather than process.cwd(). */
+export default function tangi(options: ViteTangiOptions = {}): vite.Plugin {
   const { compileModule, close, invalidate: invalidateHost } = createModuleHost();
   let projectRoot: string;
   let resolveLinked: ReturnType<vite.ResolvedConfig["createResolver"]>;
@@ -90,7 +90,7 @@ export default function floe(options: ViteFloeOptions = {}): vite.Plugin {
   return {
     closeBundle: close,
     watchChange: invalidateHost,
-    name: "@floeorg/vite-plugin",
+    name: "@tangilang/vite-plugin",
     enforce: "pre",
 
     configureServer(server) {
@@ -100,7 +100,7 @@ export default function floe(options: ViteFloeOptions = {}): vite.Plugin {
     configResolved(config) {
       // The same plugin instance can be reused for a build after dev closes.
       watcher = undefined;
-      resolveLinked = config.createResolver({ conditions: ["floe", ...config.resolve.conditions] });
+      resolveLinked = config.createResolver({ conditions: ["tangi", ...config.resolve.conditions] });
       projectRoot = options.root
         ? resolve(config.root, options.root)
         : findProjectRoot(config.root);
@@ -108,7 +108,7 @@ export default function floe(options: ViteFloeOptions = {}): vite.Plugin {
 
     config(config) {
       const existing = config.resolve?.extensions ?? [".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json"];
-      return { resolve: { extensions: existing.includes(".fl") ? existing : [...existing, ".fl"] } };
+      return { resolve: { extensions: existing.includes(".tg") ? existing : [...existing, ".tg"] } };
     },
 
     buildStart() {
@@ -153,19 +153,19 @@ export default function floe(options: ViteFloeOptions = {}): vite.Plugin {
         resolutions.set(filename, compiled.resolutions);
         dependencies.set(filename, files);
         // In dev, addWatchFile also creates import-analysis edges. Discovery
-        // candidates (e.g. src/floe.jsonc) may not exist and are not modules.
+        // candidates (e.g. src/tangi.jsonc) may not exist and are not modules.
         if (watcher) watcher.add(compiled.dependencies);
         else for (const dependency of files) this.addWatchFile(dependency);
         failed.delete(filename);
         // Keep compilation and TSX lowering in separate hooks so Vite composes
-        // the compiler's Floe map with the transformer's JavaScript map.
+        // the compiler's Tangi map with the transformer's JavaScript map.
         return { code: compiled.code, map: compiled.map };
       } catch (error) {
         failed.add(filename);
         resolutions.delete(filename);
         this.error({
           id: filename,
-          message: `Floe compilation failed for ${filename}:\n${error instanceof Error ? error.message : String(error)}`,
+          message: `Tangi compilation failed for ${filename}:\n${error instanceof Error ? error.message : String(error)}`,
         });
       }
     },
@@ -176,13 +176,13 @@ export default function floe(options: ViteFloeOptions = {}): vite.Plugin {
       const { failed } = stateFor(environment(this, transformOptions?.ssr).name);
       try {
         const result = await transformTsx(code, filename);
-        // Vite 8 must not infer the output language from the .fl extension.
+        // Vite 8 must not infer the output language from the .tg extension.
         return { code: result.code, map: result.map, moduleType: "js" as const };
       } catch (error) {
         failed.add(filename);
         this.error({
           id: filename,
-          message: `Floe TSX transform failed for ${filename}:\n${error instanceof Error ? error.message : String(error)}`,
+          message: `Tangi TSX transform failed for ${filename}:\n${error instanceof Error ? error.message : String(error)}`,
         });
       }
     },
@@ -229,5 +229,5 @@ async function transformTsx(code: string, id: string) {
       jsx: "automatic",
     });
   }
-  throw new Error("Floe requires Vite 5 or later (no TSX transformer found).");
+  throw new Error("Tangi requires Vite 5 or later (no TSX transformer found).");
 }

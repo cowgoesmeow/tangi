@@ -6,7 +6,7 @@ from .test_rename import apply_edits, edits_for, lsp
 
 
 def test_constructor_and_pattern_local_rename(lsp, tmp_path):
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     source = ("struct Quote { bags: number }\n"
               "enum Shipment { Packed { bags: number }, Empty, }\n"
               "const bags = 2\n"
@@ -26,9 +26,9 @@ def test_constructor_and_pattern_local_rename(lsp, tmp_path):
 
 
 def test_constructor_import_alias_rename(lsp, tmp_path):
-    dependency = tmp_path / "bags.fl"
+    dependency = tmp_path / "bags.tg"
     dependency.write_text("export const bags: number = 2\n")
-    uri = (tmp_path / "main.fl").as_uri()
+    uri = (tmp_path / "main.tg").as_uri()
     source = ('import { bags as local } from "./bags"\n'
               'struct Quote { local: number }\n'
               'const quote = Quote { local }\n')
@@ -42,7 +42,7 @@ def test_constructor_import_alias_rename(lsp, tmp_path):
 
 
 def test_named_call_pun_keeps_the_parameter_label(lsp, tmp_path):
-    uri = (tmp_path / "call.fl").as_uri()
+    uri = (tmp_path / "call.tg").as_uri()
     source = ("fn count(bags: number): number { bags }\n"
               "const bags = 2\n"
               "export const result = count(bags:)\n")
@@ -55,7 +55,7 @@ def test_named_call_pun_keeps_the_parameter_label(lsp, tmp_path):
 
 
 def test_constructor_colon_shorthand_rename(lsp, tmp_path):
-    uri = (tmp_path / "colon.fl").as_uri()
+    uri = (tmp_path / "colon.tg").as_uri()
     source = ("struct Quote { bags: number }\n"
               "const bags = 2\n"
               "const quote = Quote { bags: }\n")
