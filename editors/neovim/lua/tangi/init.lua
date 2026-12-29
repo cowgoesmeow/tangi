@@ -6,6 +6,7 @@ local defaults = {
   root_markers = { "tangi.config.tg", "tangi.jsonc", "package.json", "bun.lock", "bun.lockb", ".git" },
   on_attach = nil,
   capabilities = nil,
+  icons = {},
 }
 
 M.config = vim.deepcopy(defaults)
@@ -29,9 +30,18 @@ function M.setup(opts)
   M.configured = true
 
   require("tangi.filetype").setup()
+  require("tangi.icons").setup(M.config.icons)
   require("tangi.treesitter").setup()
   require("tangi.commands").setup()
   require("tangi.lsp").setup(M.config)
+  vim.api.nvim_create_user_command("TangiCheckUpdates", function()
+    local argv = M.command("upgrade")
+    table.insert(argv, "--check")
+    vim.system(argv, { text = true }, vim.schedule_wrap(function(result)
+      vim.notify(vim.trim(result.code == 0 and result.stdout or result.stderr),
+        result.code == 0 and vim.log.levels.INFO or vim.log.levels.ERROR)
+    end))
+  end, { desc = "Check signed compiler releases without changing your project", force = true })
   vim.api.nvim_create_user_command("TangiUpdateParser", function()
     require("tangi.treesitter").update()
   end, { desc = "Explicitly rebuild the Tangi parser; restart Neovim afterward", force = true })
