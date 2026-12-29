@@ -226,12 +226,18 @@ impl FloeLsp {
                     {
                         continue;
                     }
+                    let parameters = function.params.iter().skip(1)
+                        .map(stdlib_hover::format_type).collect::<Vec<_>>().join(", ");
+                    let mut returned = stdlib_hover::format_type(&function.return_type);
+                    if member.is_some_and(|member|
+                        matches!(member.receiver_type.as_ref(), floe_core::checker::Type::Promise(_)))
+                    {
+                        returned = format!("Promise<{returned}>");
+                    }
                     items.push(CompletionItem {
                         label: function.name.to_owned(),
                         kind: Some(CompletionItemKind::METHOD),
-                        detail: Some(format!("(impl {}) ({}) -> {}", function.module,
-                            stdlib_hover::format_params(function),
-                            stdlib_hover::format_type(&function.return_type))),
+                        detail: Some(format!("(impl {}) ({parameters}) -> {returned}", function.module)),
                         insert_text: Some(function.name.to_owned()),
                         insert_text_format: Some(InsertTextFormat::PLAIN_TEXT),
                         ..Default::default()
@@ -1202,6 +1208,28 @@ mod lexical_completion_tests {
             let all = lookup(&all_source, all_source.len()).await;
             assert!(!all.iter().any(|item| matches!(item.label.as_str(),
                 "unwrapOr" | "isSome" | "isOk" | "fromNullable")), "{expression}: {all:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn dot_method_details_omit_receiver_and_preserve_promise_return() {
+        for (setup, expression, expected) in [
+            ("fn input(): Option<number> { Some(1) }", "input()",
+             "(impl Option) ((T) -> U) -> Option<U>"),
+            ("fn input(): Result<number, string> { Ok(1) }", "input()",
+             "(impl Result) ((T) -> V) -> Result<V, U>"),
+            ("async fn input(): Option<number> { Some(1) }", "input()",
+             "(impl Option) ((T) -> U) -> Promise<Option<U>>"),
+            ("async fn input(): Result<number, string> { Ok(1) }", "input()",
+             "(impl Result) ((T) -> V) -> Promise<Result<V, U>>"),
+            ("async fn load(x: number): number { x }\nconst input: Result<number, string> = Ok(1)",
+             "input.map(load)", "(impl Result) ((T) -> V) -> Promise<Result<V, U>>"),
+        ] {
+            let source = format!("{setup}\nconst result = {expression}.map((x) => x)");
+            let cursor = source.rfind(".ma").unwrap() + ".ma".len();
+            let items = lookup(&source, cursor).await;
+            let item = items.iter().find(|item| item.label == "map").expect("dot map");
+            assert_eq!(item.detail.as_deref(), Some(expected), "{expression}: {item:?}");
         }
     }
 
