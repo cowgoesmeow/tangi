@@ -1,0 +1,46 @@
+import { validateTodo, parseTodo, parseTodos } from "./todo"
+import { Todo, Display } from "./types"
+
+// A table: each input has a checked output, not just a generated example.
+test "table: validation trims text and preserves IDs" {
+    const inputs = ["buy milk", "  walk dog  ", "ship Tangi"]
+    const actual = inputs |> map((text) => match validateTodo(text, "task-1") {
+            Ok(task) -> `${task.id}: ${task.text} (${task.done})`,
+            Err(_) -> "validation failed",
+        })
+    assert actual == [
+        "task-1: buy milk (false)",
+        "task-1: walk dog (false)",
+        "task-1: ship Tangi (false)",
+    ]
+}
+
+// Bounded deterministic properties: no randomness, clock or external fixture.
+test "property: validating normalized text is idempotent" {
+    const inputs = ["aa", "  groceries  ", "read a book", "x y", "Tangi 0.42"]
+    const checks = inputs |> map((text) => match validateTodo(text, "stable-id") {
+            Ok(task) -> match validateTodo(task.text, task.id) {
+                Ok(normalized) -> normalized == task,
+                Err(_) -> false,
+            },
+            Err(_) -> false,
+        })
+    assert checks == [true, true, true, true, true]
+}
+
+// An inline snapshot is reviewed with the test; no host snapshot API is needed.
+test "snapshot: validation errors and displayed todo" {
+    const messages = match validateTodo(" ", "") {
+        Err(errors) -> errors,
+        Ok(_) -> [],
+    }
+    assert messages == ["Text is empty", "ID is empty"]
+    const task = Todo { id: "task-1", text: "buy milk", done: false }
+    assert task |> display == "[ ] buy milk"
+}
+
+test "runtime boundary: parsed todos retain their fields" {
+    const task = Todo { id: "task-1", text: "buy milk", done: false }
+    assert parseTodo(task) == Ok(task)
+    assert parseTodos([task]) == Ok([task])
+}
