@@ -29,21 +29,9 @@ An explicit `import trusted { useState } from "react"` calls the hook directly. 
 
 ## What crosses directly?
 
-Start with the declaration your dependency ships. **Direct** means you can call or forward that shape in Floe. An **adapter** is a small TypeScript function that performs the operation Floe can't express. Keep the original SDK types there instead of maintaining a second declaration.
+Start with the declaration your dependency ships. If you only need a product's SKU and stock, [use the imported row directly](#use-imported-rows-in-a-generic-lookup). That way a change in the SDK reaches the code that reads the field.
 
-| What you need                                                                           | Support                         | How to use it                                                                                                                                                                                                 |
-| --------------------------------------------------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Generic defaults, constraints and overloads                                             | Direct                          | Pass concrete arguments. Callback results flow through pipes and promises. Omit a trailing optional argument or supply `Some(value)` when its parameter is an `Option`. Rest arguments are individual values. |
-| Missing fields and updates                                                              | Direct                          | Read an optional field as `Option`. Use `Settable` when clearing a field with `null` differs from leaving it unchanged.                                                                                       |
-| Readonly arrays and fixed tuples                                                        | Direct for reads                | Let the return type infer. A mutable annotation doesn't copy a value and may pass Floe but fail strict TypeScript. For a mutable array, return `Array.from(values)` in a TS adapter.                          |
-| `{ [key: string]: number }`, including `readonly`                                       | Direct for reads                | `Record.get(scores, key)` returns an `Option<number>`. A missing key is absent; a stored zero is present.                                                                                                     |
-| Numeric or mixed field/index signatures                                                 | Unsupported as a plain `Record` | Expose a typed lookup in TypeScript. Check own keys if inherited keys must count as missing.                                                                                                                  |
-| Concrete literal arms, `Pick`, `Partial` and mapped records                             | Direct for known fields         | Forward the typed record. For native Floe unions, use `match` to narrow each branch.                                                                                                                          |
-| Narrowing a foreign union with `if row.kind == "ready"`                                 | Adapter                         | Floe doesn't implement TypeScript's flow analysis for arbitrary discriminants. Narrow in TypeScript as below.                                                                                                 |
-| Recursive records, re-exported aliases, closed record intersections and generic results | Direct                          | Package the declaration and its dependencies. Satisfy **both** sides of an intersection.                                                                                                                      |
-| Branded IDs and grouped types like `(A \| B) & Flags`                                   | Adapter for construction        | Use an SDK validator or factory. Forward its result rather than passing a plain string or rebuilding the union from a literal. Parenthesized TS type expressions aren't Floe syntax.                          |
-| Schema methods and callbacks                                                            | Direct for checked signatures   | Zod `parse`, `safeParse` and `transform` and TanStack Query `select` infer the tested payloads. React's event context belongs to the element; keep JSX tooling in your framework.                             |
-| Query builders and HTTP lifecycles                                                      | Adapter                         | Keep Kysely or Drizzle query construction and Hono handler setup in TypeScript. Pass typed inputs and return the selected data, not the builder.                                                              |
+Sometimes you need to make a decision that only the SDK understands. Keep that decision in a small TypeScript function and give Floe the result. For instance, a delivery service might return either a tracking number or a failure code. You want a label for the screen, without copying every possible response into your app.
 
 For example, if the SDK exports `Row` as `{ kind: "ready"; value: string } | { kind: "failed"; error: number }`, TypeScript can check both branches in one place:
 
@@ -69,15 +57,56 @@ Before switching implementations, run the same consumer against the original pac
 
 Helpers are opt-in. [Enable the helper export](#consume-tagged-results) with `floe config helpers` and rebuild. Import from the package subpath, for example `@acme/users/helpers`, not the package root.
 
-## Read a TypeScript Map
+## Check a request before sending it
 
-Keep the lookup table in TypeScript. For example, `src/boundary.ts` can export a standard `Map`:
+Suppose a client accepts two HTTP methods and requires a content type. Keep that contract in the TypeScript module that owns the client. This local example constructs a native `Request` without sending any traffic. Save this as `src/boundary.ts`. The next examples share this file.
 
 ```ts title="boundary.ts"
 export const states = new Map<string, string>([["WA", "Washington"]]);
+export interface Product {
+  sku: string;
+  stock: number;
+}
+export interface RequestOptions {
+  method: "GET" | "POST";
+  headers: { "Content-Type": string };
+  retries: number[];
+}
+export function prepare(options: RequestOptions): string {
+  const request = new Request("https://example.org/orders", options);
+  return [request.method, request.headers.get("Content-Type"), options.retries.length].join(" ");
+}
 ```
 
-In `src/lookup.fl`, use the existing map without rebuilding it from entries. The TypeScript equivalent below lives at the project root.
+```floe title="request.fl"
+import trusted { prepare } from "./boundary"
+
+export fn orderRequest(): string {
+    prepare({ method: "POST", headers: { "Content-Type": "application/json" }, retries: [] })
+}
+```
+
+```ts title="request.ts"
+import { prepare } from "./src/boundary";
+export function orderRequest() {
+  return prepare({ method: "POST", headers: { "Content-Type": "application/json" }, retries: [] });
+}
+```
+
+```ts title="main.ts"
+import { orderRequest } from "#floe/request";
+console.log(orderRequest());
+```
+
+```text
+POST application/json 0
+```
+
+Quote the header because its hyphen is part of the wire name. The imported parameter supplies the type of the empty retry list. Try `"DELETE"`, a numeric header or `["later"]`: each violates a different part of the contract. `trusted` does not disable these checks. It lets exceptions escape; use it here because the URL and options are fixed.
+
+## Read a TypeScript Map
+
+Use the `states` map from `src/boundary.ts` above without rebuilding it from entries. The TypeScript equivalent lives at the project root.
 
 ```floe title="lookup.fl"
 import { states } from "./boundary"
@@ -115,6 +144,85 @@ Washington unknown
 A missing key returns `None`. An empty label stays empty. The compiler can use `??` for the literal fallback in `label`. A fallback function call still runs eagerly; use `Option.unwrapOrElse` if it should run only on a miss.
 
 Use a TypeScript adapter for `ReadonlyMap`, objects with similar methods, or maps where `null` and `undefined` are distinct keys. `Record.get` and `Record.has` inspect only own keys of a plain object. An inherited `toString` is missing, while a key explicitly set to zero is present.
+
+## Use imported rows in a generic lookup
+
+An index can support different key types without redefining the product in Floe. Import the original type, put the lookup on a generic struct and give callers a simple function. The missing case stays visible in the generated declaration.
+
+```floe title="inventory.fl"
+import trusted { Product } from "./boundary"
+
+struct Inventory<K> { entries: Map<K, Product> }
+impl Inventory<K> {
+    fn lookup(self, key: K): Option<Product> {
+        self.entries |> Map.get(key)
+    }
+}
+
+export fn stock(items: Array<Product>, sku: string): Option<number> {
+    const inventory: Inventory<string> = Inventory {
+        entries: items |> Array.indexBy((item) => item.sku),
+    }
+    inventory.lookup(sku).map((item) => item.stock)
+}
+```
+
+```ts title="inventory.ts"
+import type { Product } from "./src/boundary";
+class Inventory<K> {
+  constructor(private entries: Map<K, Product>) {}
+  lookup(key: K) {
+    return this.entries.get(key);
+  }
+}
+export function stock(items: Product[], sku: string) {
+  const inventory = new Inventory(new Map(items.map((item) => [item.sku, item] as const)));
+  return inventory.lookup(sku)?.stock;
+}
+```
+
+```ts title="main.ts"
+import { stock } from "#floe/inventory";
+const rows = [{ sku: "tea", stock: 0, aisle: 4 }];
+console.log(stock(rows, "tea"), stock(rows, "rice") ?? "unknown");
+```
+
+```text
+0 unknown
+```
+
+The caller's row has an extra field, `aisle`. Its required fields still fit `Product`. Changing `stock` to text would break that contract. For repeated lookups, build the index outside the loop and reuse it.
+
+## Keep absence and null separate
+
+A warehouse can omit a note, explicitly clear it with null or supply text. These are three different instructions. Preserve them across the boundary rather than defaulting both missing values with `??`.
+
+```floe title="note.fl"
+export fn action(note: Option<string | null>): string {
+    match note {
+        None -> "keep",
+        Some(value) -> if value == null { "clear" } else { "replace" },
+    }
+}
+```
+
+```ts title="note.ts"
+export function action(note: string | null | undefined) {
+  if (note === undefined) return "keep";
+  return note === null ? "clear" : "replace";
+}
+```
+
+```ts title="main.ts"
+import { action } from "#floe/note";
+console.log(action(undefined), action(null), action(""));
+```
+
+```text
+keep clear replace
+```
+
+Even an empty string is a replacement. For an imported `note?: string | null`, pass the field directly. For a fixed `readonly [string, number]`, read each position at its declared type. If the SDK instead uses an optional or rest tuple element, expose a named record in TypeScript so the missing position is explicit. Do the same for an unsupported union rather than casting away a failing case.
 
 ## Omit an argument or send null
 

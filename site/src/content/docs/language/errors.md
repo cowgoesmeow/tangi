@@ -25,6 +25,8 @@ export function station(name: string | undefined): string {
 
 Both return `"offshore"` for undefined and preserve `""`. Floe erases `Some` to its value and emits `None` as undefined: there is no option wrapper or runtime package. Null is a present singleton value, written `null` in expressions and `T | null` in nullable types. `Option<string | null>` distinguishes `Some(null)` from `None`. Use `Option.fromNullable` only when intentionally collapsing null to absence; use `Option.toNullable` to send absence as null.
 
+A generic cache cannot use `Some(value)` to tell a stored JavaScript `undefined` from a cache miss. If the payload can itself be undefined, use a tagged variant such as `enum Entry<T> { Cached(T), Missing, }`. The tag survives even when the payload is absent.
+
 ## Lazy fallbacks
 
 Use `unwrapOrElse` when computing a fallback takes work. The callback runs only for `None` or `Err`; `Result` also passes the error to it.
@@ -126,7 +128,12 @@ Both versions preserve ID `0` and a receipt of `""`. A rejected promise still re
 Use the same mapper for both. The first promise moves the chain to `Promise<Result<…>>` or `Promise<Option<…>>`. A synchronous chain stays synchronous. Use `map` for a value and `flatMap` when the callback can return another failure.
 
 ```floe title="quote.fl"
-export fn quote(order: Result<number, string>, lookup: (number) -> Promise<number>, discount: (number) -> number, save: (number) -> Promise<number>): Promise<Result<number, string>> {
+export fn quote(
+    order: Result<number, string>,
+    lookup: (number) -> Promise<number>,
+    discount: (number) -> number,
+    save: (number) -> Promise<number>,
+): Promise<Result<number, string>> {
     order.map(lookup).map(discount).map(save)
 }
 ```
@@ -145,9 +152,64 @@ export async function quote(
 }
 ```
 
+A failed order must never reach the payment service. Pass a counting callback to see which branch runs. Even the skipped branch returns a promise, so both calls have the same interface.
+
+```ts title="main.ts"
+import { quote } from "#floe/quote";
+let saves = 0;
+const lookup = async (id: number) => id * 100;
+const discount = (price: number) => price - 20;
+const save = async (price: number) => {
+  saves++;
+  return price;
+};
+const paid = await quote({ ok: true, value: 3 }, lookup, discount, save);
+const failed = await quote({ ok: false, error: "cancelled" }, lookup, discount, save);
+console.log(paid.ok && paid.value, !failed.ok && failed.error, saves);
+```
+
+```text
+280 cancelled 1
+```
+
 The equivalent pipe is `order |> Result.map(lookup) |> Result.map(discount) |> Result.map(save)`. Append `|> await?` inside an async function to propagate the first failure. Rejections still reject. To store a promise as data, construct `Ok(promise)` explicitly. Array mapping keeps its normal JavaScript behavior: an async callback returns an array of promises, without an implicit wait.
 
 An arrow that uses `.await` or `|> await` is async, even without an explicit `async`. When an async function or lifted chain returns `Promise<Option<T>>`, `T` must not itself be a promise. JavaScript would wait for that promise because `Some(x)` is just `x` at runtime. If the promise really is data, use a record such as `{ pending: task }` to preserve it.
+
+## Skip work when an ID is absent
+
+An anonymous visitor has no account to load. Show a guest label instead of making a request. The first map does I/O, the second is a pure calculation. Neither runs for an absent ID.
+
+```floe title="credit.fl"
+export fn credit(
+    id: Option<number>,
+    load: (number) -> Promise<number>,
+): Promise<Option<number>> {
+    id.map(load).map((points) => points * 2)
+}
+```
+
+```ts title="credit.ts"
+export async function credit(id: number | undefined, load: (id: number) => Promise<number>) {
+  return id === undefined ? undefined : (await load(id)) * 2;
+}
+```
+
+```ts title="main.ts"
+import { credit } from "#floe/credit";
+let reads = 0;
+const load = async (id: number) => {
+  reads++;
+  return id + 5;
+};
+console.log(await credit(0, load), (await credit(undefined, load)) ?? "guest", reads);
+```
+
+```text
+10 guest 1
+```
+
+Zero is an ID, so a truthiness test would skip a real account. If the lookup itself can find no account, use `flatMap` with a callback returning `Promise<Option<number>>`. Use `orElse` for a fallback that should run only on a miss.
 
 ## Propagate a failure from a function
 
@@ -156,7 +218,10 @@ Use `findUser(id).await?` when a promise resolves to a Result or Option. The `.a
 A method named `await` is still called as `object.await()`. To read a record field named `await`, destructure it with an alias such as `{ await: value }`. Parameter defaults cannot await or propagate; do that in the function body.
 
 ```floe title="shipping.fl"
-export fn shipping(input: Result<number, string>, lookup: (number) -> Promise<Option<number>>) {
+export fn shipping(
+    input: Result<number, string>,
+    lookup: (number) -> Promise<Option<number>>,
+) {
     const id = input?
     const price = lookup(id).await
     const cents = price |> Option.toResult("missing price")?
@@ -178,6 +243,80 @@ export async function shipping(
 ```
 
 An invalid input skips the lookup. A missing price becomes a domain error through `Option.toResult`; zero remains a valid price. Return `Ok` or `Some` explicitly. Without an annotation, Floe infers the union of the errors returned by `?` and the final expression. A rejected promise still rejects.
+
+## Preserve different failure reasons
+
+Suppose a checkout can fail locally with a message or remotely with an HTTP status. Keep both when the caller can act on them differently. The checkout needs the original quantity as well as the fetched price, so local bindings make the dependency clearer than a chain of callbacks.
+
+```floe title="checkout.fl"
+export fn checkout(
+    quantity: Result<number, string>,
+    price: () -> Promise<Result<number, number>>,
+) {
+    const count = quantity?
+    const cents = price().await?
+    Ok(count * cents)
+}
+```
+
+```ts title="checkout.ts"
+type Result<T, E> = { ok: true; value: T } | { ok: false; error: E };
+export async function checkout(
+  quantity: Result<number, string>,
+  price: () => Promise<Result<number, number>>,
+): Promise<Result<number, string | number>> {
+  if (!quantity.ok) return quantity;
+  const result = await price();
+  if (!result.ok) return result;
+  return { ok: true, value: quantity.value * result.value };
+}
+```
+
+```ts title="main.ts"
+import { checkout } from "#floe/checkout";
+const unavailable = async () => ({ ok: false, error: 503 }) as const;
+const local = await checkout({ ok: false, error: "invalid quantity" }, unavailable);
+const remote = await checkout({ ok: true, value: 2 }, unavailable);
+const paid = await checkout({ ok: true, value: 2 }, async () => ({ ok: true, value: 150 }));
+console.log(!local.ok && local.error, !remote.ok && remote.error, paid.ok && paid.value);
+```
+
+```text
+invalid quantity 503 300
+```
+
+The inferred error is `string | number`. An explicit `Result<number, string>` inside the promise would require converting the numeric status first. Use `mapErr` to keep details, for example to format the status. Use `withError` when every failure should have the same public message.
+
+## Hide parser details at a public boundary
+
+```floe title="parse-input.fl"
+export fn parseInput(text: string): Result<unknown, string> {
+    JSON.parse<unknown>(text) |> Result.withError("Malformed JSON.")
+}
+```
+
+```ts title="parse-input.ts"
+export function parseInput(text: string) {
+  try {
+    return { ok: true, value: JSON.parse(text) as unknown } as const;
+  } catch {
+    return { ok: false, error: "Malformed JSON." } as const;
+  }
+}
+```
+
+```ts title="main.ts"
+import { parseInput } from "#floe/parse-input";
+const zero = parseInput("0");
+const bad = parseInput("{");
+console.log(zero.ok && zero.value, !bad.ok && bad.error);
+```
+
+```text
+0 Malformed JSON.
+```
+
+The replacement is evaluated even on success. For expensive work, pass a callback to `mapErr` instead. A successful parse proves only that the input was JSON. Validate its shape before reading fields.
 
 ## Report independent failures together
 

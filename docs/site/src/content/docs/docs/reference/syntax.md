@@ -319,6 +319,18 @@ Use `task.await?` (or `task |> await?`) for a promised Result or Option. The awa
 
 For a single chain use `order.map(load).map(price).map(save)`. Result supports map, mapErr, flatMap and orElse; Option supports map, flatMap and orElse. A promised receiver or callback result lifts the chain. Arrays still map to arrays, including arrays of promises.
 
+Use local bindings when a later calculation needs both the original and the fetched value. In this example `quantity?` skips the price lookup on invalid input. A remote failure keeps its numeric status, so the inferred return is `Promise<Result<number, string | number>>`.
+
+```floe
+export fn checkout(quantity: Result<number, string>, price: () -> Promise<Result<number, number>>) {
+    const count = quantity?
+    const cents = price().await?
+    Ok(count * cents)
+}
+```
+
+Use `Result.withError` for a constant replacement; it evaluates the replacement even on success. Use `mapErr` for an error-dependent or expensive conversion. In callbacks, `(_, item) => item` discards the first argument while preserving the second position. For keyed lookups, `Array.indexBy(rows, (row) => row.id)` retains rows; `Array.toMap(rows, (row) => (row.id, row.stock))` projects values. Both keep the last value for a duplicate key.
+
 ### Collect Block
 
 ```floe

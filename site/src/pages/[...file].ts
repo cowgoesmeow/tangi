@@ -1,8 +1,10 @@
 import { getCollection } from "astro:content";
 import type { APIRoute } from "astro";
+import reference from "../agent-reference.md?raw";
 export async function getStaticPaths() {
   const entries = (await getCollection("docs")).sort((a, b) => a.id.localeCompare(b.id));
   const maps = [
+    "reference.md",
     "llms.txt",
     "llms-full.txt",
     "llms-small.txt",
@@ -10,6 +12,7 @@ export async function getStaticPaths() {
     "_llms-txt/projects.txt",
   ];
   return maps.map((file) => {
+    if (file === "reference.md") return { params: { file }, props: { body: reference } };
     const section = file.startsWith("_llms-txt/") ? file.split("/")[1].split(".")[0] : "";
     const body = entries
       .filter((d) => !section || d.id.startsWith(section + "/"))
@@ -19,8 +22,16 @@ export async function getStaticPaths() {
           : "## " + d.data.title + "\n\n" + d.body,
       )
       .join("\n\n");
-    return { params: { file }, props: { body: "# Floe\n\n" + body + "\n" } };
+    const intro =
+      file === "llms-full.txt"
+        ? reference.trimEnd()
+        : "# Floe\n\n[Compiler and interop contracts](" +
+          new URL("/reference.md", import.meta.env.SITE) +
+          ")";
+    return { params: { file }, props: { body: intro + "\n\n" + body + "\n" } };
   });
 }
-export const GET: APIRoute = ({ props }) =>
-  new Response(props.body, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+export const GET: APIRoute = ({ props, params }) => {
+  const type = params.file === "reference.md" ? "text/markdown" : "text/plain";
+  return new Response(props.body, { headers: { "Content-Type": type + "; charset=utf-8" } });
+};

@@ -4,6 +4,10 @@
 
 Floe is a programming language that compiles to TypeScript. It targets TypeScript/React developers who want stronger guarantees. The syntax is familiar but stricter: no any, no classes, no exceptions. Nullable data uses `T | null`; only undefined denotes absence. Output is clean, readable .ts/.tsx files with zero runtime dependencies.
 
+## Floe 0.38
+
+[Agent reference](https://floe.cowgoesmoo.org/reference.md) · [Runnable comparisons](https://floe.cowgoesmoo.org/llms-full.txt)
+
 ## Public API migration checks
 
 `floe api snapshot --output public-api.json` captures TypeScript or Floe package
@@ -650,6 +654,15 @@ const rows = data |> Option.unwrapOr([])
 // ? propagates to the enclosing function. For a promised Result or Option,
 // use .await? (equivalent to |> await?). Bare ? never awaits or converts None.
 // For a field named await, destructure { await: value }. A direct obj.await() is still a call.
+// Use local bindings when a later step needs both values. Inferred result:
+// Promise<Result<number, string | number>>. Invalid input skips the lookup.
+export fn checkout(quantity: Result<number, string>, price: () -> Promise<Result<number, number>>) {
+    const count = quantity?
+    const cents = price().await?
+    Ok(count * cents)
+}
+// Prefer mapErr for lazy or error-dependent conversion; withError is eager.
+
 export fn shipping(input: Result<number, string>, lookup: (number) -> Promise<Option<number>>) {
     const id = input?
     const price = lookup(id).await
