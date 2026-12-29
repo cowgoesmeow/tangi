@@ -1,6 +1,6 @@
 {
   "name": "@tangilang/vite-plugin",
-  "version": "0.39.1",
+  "version": "0.39.2",
   "description": "Vite plugin for Tangi - compile .tg files to TypeScript",
   "type": "module",
   "main": "dist/index.js",

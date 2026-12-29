@@ -1,5 +1,9 @@
 # Changelog
 
+## [Tangi 0.39.2](https://github.com/cowgoesmeow/tangi/releases/tag/v0.39.2)
+
+- Open a saved .tg file in a trusted folder to install a verified compiler automatically on supported systems. Keep using explicit compiler selections and project pins, or set `tangi.compiler.autoInstall` to `prompt` or `never` to control downloads.
+
 ## [Tangi 0.39.1](https://github.com/cowgoesmeow/tangi/releases/tag/v0.39.1)
 
 - Jump from a TypeScript or TSX import to its original Tangi declaration even when the module includes inline tests. Production maps keep test bodies private. Edits to the shipped code still require a rebuild.

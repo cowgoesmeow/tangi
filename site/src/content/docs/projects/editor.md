@@ -35,11 +35,28 @@ After switching compiler versions, rerun `tangi install-neovim` and restart the 
 
 Install [Tangi on Open VSX](https://open-vsx.org/extension/cowgoesmoo/tangi) (`cowgoesmoo.tangi`) or [install the VSIX](#install-the-vsix).
 
-Open a `.tg` file in a trusted folder and choose **Install compiler** if prompted. The extension verifies both the archive and executable, and stores the compiler privately without modifying `PATH`. Managed downloads require system `tar` and support Linux x64 and ARM64 (glibc) and Windows x64. Highlighting and snippets also work in Restricted Mode.
+Save `price.tg` in a trusted folder. If there’s no compiler to use, the extension installs one automatically on supported systems. The extension verifies both the archive and executable, and stores the compiler privately without modifying `PATH`. Managed downloads require system `tar` and support Linux x64 and ARM64 (glibc) and Windows x64. Highlighting and snippets also work in Restricted Mode.
+
+Try a price label for a storefront. A missing price means “Ask us”, not “Free”. Remove the `None` arm to see the editor flag that missing case, then restore it and run **Tangi: Check**.
+
+```tangi title="price.tg"
+export fn priceLabel(price: Option<string>): string {
+    match price {
+        Some(label) -> label,
+        None -> "Ask us",
+    }
+}
+```
+
+```ts title="price.ts"
+export function priceLabel(price: string | undefined): string {
+  return price === undefined ? "Ask us" : price;
+}
+```
 
 Click **Tangi** in the status bar to see the compiler version, path, source and language server status. Automatic discovery checks `tangi.serverPath`, your project’s mise pin, a compatible `PATH` compiler, then the managed cache. Install missing project pins with `mise install` after reviewing the project configuration. For shell builds and CI, [pin the CLI separately](/start/).
 
-Use **Tangi: Select Compiler** to choose an existing executable or return to automatic discovery. **Tangi: Install Compiler** and **Tangi: Update Compiler** target the verified release matched to the extension, without overriding other selections. `tangi.compiler.autoInstall` accepts `prompt` (default), `always` or `never`. `tangi.compiler.version` defaults to `bundled` or accepts an exact Tangi version. `tangi.compiler.useMise` defaults to `true`. For debugging, set `tangi.trace.server` to `messages` or `verbose`.
+Use **Tangi: Select Compiler** to choose an existing executable or return to automatic discovery. **Tangi: Install Compiler** and **Tangi: Update Compiler** target the verified release matched to the extension, without overriding other selections. `tangi.compiler.autoInstall` accepts `always` (default), `prompt` to ask before downloading or `never` to disable automatic downloads. `tangi.compiler.version` defaults to `bundled` or accepts an exact Tangi version. `tangi.compiler.useMise` defaults to `true`. For debugging, set `tangi.trace.server` to `messages` or `verbose`.
 
 Use **Tangi: Check**, **Tangi: Build**, **Tangi: Test** or **Tangi: Test Nearest** from the Command Palette after saving your work.
 
@@ -47,13 +64,13 @@ Run **Tangi: Create Project** to choose a starter and a new folder. **Tangi: Ope
 
 ## Install the VSIX
 
-Download `tangi-vscode-0.39.1.vsix` and `SHA256SUMS` from [Tangi 0.39.1](https://github.com/cowgoesmeow/tangi/releases/tag/v0.39.1). Compare `sha256sum tangi-vscode-0.39.1.vsix` with its entry in `SHA256SUMS` before installing. Then run:
+Download `tangi-vscode-0.39.2.vsix` and `SHA256SUMS` from [Tangi 0.39.2](https://github.com/cowgoesmeow/tangi/releases/tag/v0.39.2). Compare `sha256sum tangi-vscode-0.39.2.vsix` with its entry in `SHA256SUMS` before installing. Then run:
 
 ```sh
-code --install-extension ./tangi-vscode-0.39.1.vsix --force
+code --install-extension ./tangi-vscode-0.39.2.vsix --force
 ```
 
-The Tangi VSIX (`cowgoesmoo.tangi` version `0.39.1`) targets compiler `0.39.1`.
+The Tangi VSIX (`cowgoesmoo.tangi` version `0.39.2`) targets compiler `0.39.2`.
 
 Install the matching CLI with the [project pin](/start/). Make it available on the editor's `PATH`, or set `tangi.serverPath` to the absolute path of that executable. Run **Developer: Reload Window** or **Tangi: Restart Language Server** after upgrades. To roll back to a release with a VSIX, install that verified VSIX with `--force`, restore its matching CLI and project artifact, and restart again.
 

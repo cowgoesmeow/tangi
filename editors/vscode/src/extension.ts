@@ -161,7 +161,7 @@ export async function activate(context: vscode.ExtensionContext) {
     const requested = config.get<string>("compiler.version", "bundled");
     const exact = requested !== "bundled";
     const version = exact ? requested : bundledVersion;
-    const policy = config.get<string>("compiler.autoInstall", "prompt");
+    const policy = config.get<string>("compiler.autoInstall", "always");
     const download = () =>
       window.withProgress(
         {

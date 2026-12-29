@@ -25,8 +25,12 @@ let startGate: { root: string; promise: Promise<void> } | undefined;
 const discoveries: { cwd: string; version: string; useMise: boolean }[] = [];
 const taskExecutables: string[] = [];
 let standaloneVersion = '0.32.0';
+let firstRun = false;
+let policy: string | undefined;
+let downloads = 0;
 const status = { tooltip: '', show() {}, hide() {}, dispose() {} };
 const window = {
+  withProgress: (_options: unknown, install: () => Promise<string>) => install(),
   activeTextEditor: { document: documents[0] }, createStatusBarItem: () => status,
   onDidChangeActiveTextEditor: listen('editor'),
   createOutputChannel: () => ({ dispose() {}, clear() {}, appendLine() {}, append: (value: string) => outputs.push(value), show() {} }),
@@ -48,6 +52,7 @@ const workspace = {
     .sort((a, b) => b.uri.fsPath.length - a.uri.fsPath.length)[0],
   getConfiguration: (_section: string, scope?: Uri) => ({
     get: <T>(key: string, fallback: T) => {
+      if (key === 'compiler.autoInstall' && policy) return policy;
       if (scope?.fsPath === '/projects/b' && key === 'compiler.version') return '0.32.0';
       if (scope?.fsPath === '/another' && key === 'compiler.version') return standaloneVersion;
       if (scope?.fsPath === '/projects/b' && key === 'compiler.useMise') return false;
@@ -61,6 +66,7 @@ const workspace = {
 };
 mock.module('vscode', () => ({
   window, workspace, commands: { registerCommand: (id: string, callback: () => Promise<void>) => { handlers.set(id, callback); return { dispose() {} }; }, executeCommand: async () => {} },
+  ProgressLocation: { Notification: 15 },
   StatusBarAlignment: { Left: 0 }, Uri,
   RelativePattern: class { constructor(public folder: unknown, public pattern: string) {} },
   languages: { createDiagnosticCollection: () => ({ dispose() {}, clear() {}, set: (...args: unknown[]) => published.push(args) }) },
@@ -86,11 +92,16 @@ mock.module('vscode-languageclient/node', () => ({ State: { Running: 2, Starting
 } }));
 mock.module('../src/discovery', () => ({ discover: async (options: { cwd: string; version: string; useMise: boolean }) => {
   discoveries.push(options);
+  if (firstRun) return undefined;
   return { path: `${options.cwd}/tangi`, version: options.version, source: 'Project' };
 } }));
 mock.module('../src/install', () => ({
   bundledVersion: '0.32.0', cachedCompiler: async () => undefined,
-  installCompiler: () => assert.fail('project compiler should not require installation'),
+  installCompiler: async () => {
+    assert(firstRun && workspace.isTrusted, 'unexpected compiler installation');
+    downloads++;
+    return '/storage/tangi';
+  },
 }));
 mock.module('../src/tasks', () => ({
   projectRoot: async (file: string) => file.slice(0, file.lastIndexOf('/')),
@@ -352,3 +363,23 @@ assert(child.disposed);
 assert(clients.every(client => client.disposed));
 assert(watches.every(watcher => watcher.disposed));
 assert.deepEqual(published, []);
+
+// A fresh editor must wait for trust and honor the user's download policy.
+firstRun = true;
+window.activeTextEditor = { document: documents[0] };
+workspace.isTrusted = false;
+await activate(context);
+assert.equal(downloads, 0);
+workspace.isTrusted = true;
+policy = 'never';
+await listeners.trust();
+assert.equal(downloads, 0);
+policy = 'prompt';
+await handlers.get('tangi.restartServer')!();
+assert.match(notices.at(-1)!, /Install .* for diagnostics/);
+assert.equal(downloads, 0);
+policy = undefined;
+await handlers.get('tangi.restartServer')!();
+assert.equal(downloads, 1);
+assert.equal(clients.at(-1)!.server.command, '/storage/tangi');
+await deactivate();

@@ -1,6 +1,6 @@
 {
   "name": "@tangilang/core",
-  "version": "0.39.1",
+  "version": "0.39.2",
   "description": "Shared compilation logic for Tangi integration plugins",
   "type": "module",
   "main": "dist/index.js",
