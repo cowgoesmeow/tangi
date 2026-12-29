@@ -2,7 +2,7 @@
 use crate::lexer::span::Span;
 use crate::parser::ast::{ConstBinding, ItemKind, Program};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Edit {
     pub start: usize,
     pub end: usize,

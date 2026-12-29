@@ -6,6 +6,7 @@ mod env;
 mod execute;
 mod fixes;
 mod helpers;
+mod inspect;
 mod migrate;
 mod migrate_035;
 mod navigate;
@@ -93,6 +94,8 @@ enum Command {
         #[arg(long)]
         check: bool,
     },
+    /// Query checked source and preview local repairs without executing it
+    Inspect(inspect::Options),
     /// Explain a checker diagnostic without loading a project
     Explain {
         code: String,
@@ -414,6 +417,7 @@ fn run(command: Command) -> Result<()> {
     match command {
         Command::Upgrade { check } => upgrade(check),
         Command::Explain { code, json } => explain(&code, json),
+        Command::Inspect(options) => options.run(),
         Command::Serve => service::serve(),
         Command::Run { path, host, args } => execute::run(&path, host, &args),
         Command::Preview { path } => execute::preview(&path),

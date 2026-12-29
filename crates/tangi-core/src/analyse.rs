@@ -69,6 +69,7 @@ pub struct AnalysedModule {
     /// consumers that need `Type` rather than its display string.
     pub name_type_map: HashMap<String, Arc<Type>>,
     pub members: Vec<MemberAccess>,
+    pub expression: Option<Box<crate::checker::ExpressionInfo>>,
 }
 
 /// Parse, type-check, and lower a single source file. Parse errors come
@@ -90,6 +91,7 @@ pub fn analyse_module(source: &str, inputs: ModuleInputs) -> AnalysedModule {
             name_types: HashMap::new(),
             name_type_map: HashMap::new(),
             members: Vec::new(),
+            expression: None,
         },
     }
 }
@@ -100,6 +102,14 @@ pub fn analyse_module(source: &str, inputs: ModuleInputs) -> AnalysedModule {
 pub fn analyse_parsed(
     program: crate::parser::ast::Program,
     inputs: ModuleInputs,
+) -> AnalysedModule {
+    analyse_at(program, inputs, None)
+}
+
+pub(crate) fn analyse_at(
+    program: crate::parser::ast::Program,
+    inputs: ModuleInputs,
+    offset: Option<usize>,
 ) -> AnalysedModule {
     let _check = crate::timings::CHECK.start();
     let resolved_imports = Arc::new(inputs.resolved_imports);
@@ -114,11 +124,13 @@ pub fn analyse_parsed(
     checker.set_missing_npm_packages(inputs.externs.missing_npm_packages);
     checker.foreign_calls = inputs.externs.foreign_calls;
     checker.foreign_query_failed = !inputs.externs.foreign_diagnostics.is_empty();
+    checker.query_offset = offset;
     let (mut diagnostics, name_types, expr_types, invalid_exprs) = checker.check_all(&program);
     diagnostics.extend(inputs.externs.foreign_diagnostics);
     let name_type_map = checker.take_name_type_map();
     let shadowed_keywords = checker.take_shadowed_keyword_exprs();
     let references = std::mem::take(&mut checker.references);
+    let expression = checker.expression_info.take();
     // Transfer the answers, then retire scopes and inference tables before
     // allocating the typed tree. Both phases share one immutable import
     // context rather than cloning every transitive declaration.
@@ -153,6 +165,7 @@ pub fn analyse_parsed(
         name_types,
         name_type_map,
         members,
+        expression,
     }
 }
 

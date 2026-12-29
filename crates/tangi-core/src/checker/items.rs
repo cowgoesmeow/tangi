@@ -238,19 +238,29 @@ impl Checker {
             ItemKind::ForBlock(block) => self.check_for_block(block, item.span),
             ItemKind::TraitDecl(decl) => self.check_trait_decl(decl),
             ItemKind::TestBlock(block) => self.check_test_block(block),
-            ItemKind::Expr(expr) => {
-                let ty = self.check_expr_with_expected(expr, None);
-                // Rule 5: No floating Results/Options
-                if ty.is_result() {
-                    self.emit_error_with_help(
-                        "unhandled `Result` value",
-                        expr.span,
-                        ErrorCode::UnhandledResult,
-                        "this `Result` is not used",
-                        "use `?`, `match`, or assign to `_`",
-                    );
-                }
-            }
+            ItemKind::Expr(expr) => self.check_discarded_expr(expr),
+        }
+    }
+
+    /// Statement positions discard their value; block tails are checked separately.
+    fn check_discarded_expr(&mut self, expr: &Expr) {
+        let ty = self.check_expr_with_expected(expr, None);
+        if matches!(ty, Type::Promise(_)) {
+            self.emit_warning_with_help(
+                "discarded `Promise` value",
+                expr.span,
+                ErrorCode::DiscardedPromise,
+                "this `Promise` is not used",
+                "await or return the promise; use `const _ignored = expression` to intentionally discard it (this does not handle rejection)",
+            );
+        } else if ty.is_result() {
+            self.emit_error_with_help(
+                "unhandled `Result` value",
+                expr.span,
+                ErrorCode::UnhandledResult,
+                "this `Result` is not used",
+                "handle with `match`, propagate with `?`, or return the result; use `const _ignored = expression` to intentionally discard it",
+            );
         }
     }
 
@@ -1670,7 +1680,7 @@ impl Checker {
                     self.check_const(decl, block.span);
                 }
                 TestStatement::Expr(expr) => {
-                    self.check_expr(expr);
+                    self.check_discarded_expr(expr);
                 }
             }
         }

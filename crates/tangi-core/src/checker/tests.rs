@@ -3,6 +3,73 @@ use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
 #[test]
+fn discarded_effects_diagnose_module_block_and_test_statements() {
+    let diagnostics = check(
+        "async fn save(): number { 1 }
+         fn validate(): Result<number, string> { Ok(1) }
+         save()
+         validate()
+         fn checkout(): number { validate() 0 }
+         fn confirm(): number { save() 0 }
+         test \"effects\" { save() validate() }",
+    );
+    for (code, severity) in [("W009", Severity::Warning), ("E006", Severity::Error)] {
+        let effects: Vec<_> = diagnostics
+            .iter()
+            .filter(|d| d.code.as_deref() == Some(code))
+            .collect();
+        assert_eq!(effects.len(), 3, "{diagnostics:?}");
+        assert!(effects.iter().all(|d| d.severity == severity));
+    }
+}
+
+#[test]
+fn returned_handled_and_explicitly_discarded_effects_do_not_warn() {
+    let diagnostics = check(
+        "async fn save(): number { 1 }
+         fn validate(): Result<number, string> { Ok(1) }
+         fn returnedResult() { validate() }
+         fn returnedPromise() { save() }
+         async fn awaited(): number { save().await 0 }
+         fn propagated(): Result<number, string> { validate()? Ok(0) }
+         fn handled(): number {
+             match validate() { Ok(value) -> value, Err(_) -> 0 }
+             0
+         }
+         fn discardResult(): number { const _ignored = validate() 0 }
+         fn discardPromise(): number { const _ignored = save() 0 }
+         fn retained(): number { const pending = save() const result = validate() 0 }",
+    );
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error || d.code.as_deref() == Some("W009")),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn awaiting_a_result_still_requires_handling_the_result() {
+    let diagnostics = check(
+        "async fn save(): Result<number, string> { Ok(1) }
+         async fn confirm(): number { save().await 0 }",
+    );
+    assert_eq!(
+        diagnostics
+            .iter()
+            .filter(|d| d.code.as_deref() == Some("E006") && d.severity == Severity::Error)
+            .count(),
+        1,
+        "{diagnostics:?}"
+    );
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|d| d.code.as_deref() == Some("W009"))
+    );
+}
+
+#[test]
 fn record_destructuring_function_parameters_check_field_types() {
     let diagnostics = check(
         "type User = { name: string, age: number }
@@ -1778,7 +1845,11 @@ fn hash(pw: number): HashedPassword {
 #[test]
 fn floating_result_error() {
     let diags = check("Ok(42)");
-    assert!(has_error_containing(&diags, "unhandled `Result`"));
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code.as_deref() == Some("E006") && d.severity == Severity::Error)
+    );
 }
 
 // ── For Blocks ─────────────────────────────────────────────

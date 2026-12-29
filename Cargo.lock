@@ -375,105 +375,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "37909eebbb50d72f9059c3b6d82c0463f2ff062c9e95845c43a6c9c0355411be"
 
 [[package]]
-name = "tangi"
-version = "0.40.0"
-dependencies = [
- "anyhow",
- "base64-simd",
- "clap",
- "tangi-core",
- "tangi-lsp",
- "getrandom",
- "globset",
- "notify",
- "oxc_allocator",
- "oxc_ast",
- "oxc_ast_visit",
- "oxc_codegen",
- "oxc_isolated_declarations",
- "oxc_parser",
- "oxc_sourcemap",
- "oxc_span",
- "serde_json",
- "tempfile",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "tangi-core"
-version = "0.40.0"
-dependencies = [
- "ariadne",
- "base64-simd",
- "bincode",
- "globset",
- "insta",
- "oxc_allocator",
- "oxc_ast",
- "oxc_ast_visit",
- "oxc_codegen",
- "oxc_parser",
- "oxc_semantic",
- "oxc_sourcemap",
- "oxc_span",
- "rowan",
- "serde",
- "serde_json",
- "tempfile",
- "tsrs_api",
- "tsrs_ast",
- "tsrs_checker",
- "tsrs_core",
- "tsrs_module",
- "tsrs_project",
- "tsrs_tsoptions",
- "tsrs_vfs",
- "xxhash-rust",
-]
-
-[[package]]
-name = "tangi-doc-check"
-version = "0.40.0"
-dependencies = [
- "anyhow",
- "clap",
- "tangi-core",
- "walkdir",
-]
-
-[[package]]
-name = "tangi-lsp"
-version = "0.40.0"
-dependencies = [
- "tangi-core",
- "insta",
- "serde_json",
- "tempfile",
- "tokio",
- "tower",
- "tower-lsp",
-]
-
-[[package]]
-name = "tangi-test-helpers"
-version = "0.40.0"
-dependencies = [
- "tangi-core",
-]
-
-[[package]]
-name = "tangi-wasm"
-version = "0.40.0"
-dependencies = [
- "tangi-core",
- "serde",
- "serde-wasm-bindgen",
- "serde_json",
- "wasm-bindgen",
-]
-
-[[package]]
 name = "foldhash"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1779,6 +1680,105 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "tangi"
+version = "0.41.0"
+dependencies = [
+ "anyhow",
+ "base64-simd",
+ "clap",
+ "getrandom",
+ "globset",
+ "notify",
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_ast_visit",
+ "oxc_codegen",
+ "oxc_isolated_declarations",
+ "oxc_parser",
+ "oxc_sourcemap",
+ "oxc_span",
+ "serde_json",
+ "tangi-core",
+ "tangi-lsp",
+ "tempfile",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "tangi-core"
+version = "0.41.0"
+dependencies = [
+ "ariadne",
+ "base64-simd",
+ "bincode",
+ "globset",
+ "insta",
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_ast_visit",
+ "oxc_codegen",
+ "oxc_parser",
+ "oxc_semantic",
+ "oxc_sourcemap",
+ "oxc_span",
+ "rowan",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tsrs_api",
+ "tsrs_ast",
+ "tsrs_checker",
+ "tsrs_core",
+ "tsrs_module",
+ "tsrs_project",
+ "tsrs_tsoptions",
+ "tsrs_vfs",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "tangi-doc-check"
+version = "0.41.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "tangi-core",
+ "walkdir",
+]
+
+[[package]]
+name = "tangi-lsp"
+version = "0.41.0"
+dependencies = [
+ "insta",
+ "serde_json",
+ "tangi-core",
+ "tempfile",
+ "tokio",
+ "tower",
+ "tower-lsp",
+]
+
+[[package]]
+name = "tangi-test-helpers"
+version = "0.41.0"
+dependencies = [
+ "tangi-core",
+]
+
+[[package]]
+name = "tangi-wasm"
+version = "0.41.0"
+dependencies = [
+ "serde",
+ "serde-wasm-bindgen",
+ "serde_json",
+ "tangi-core",
+ "wasm-bindgen",
 ]
 
 [[package]]

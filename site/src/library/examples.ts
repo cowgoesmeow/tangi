@@ -9,6 +9,18 @@ export interface LibraryExample {
 // Only these reviewed programs are compiled/executed. The reference has no code-input evaluator.
 export const examples: LibraryExample[] = [
   {
+    module: "AbortSignal",
+    title: "Skip a cancelled attempt",
+    source: `fn attempt(signal: AbortSignal): Promise<string> {
+    AbortSignal.throwIfAborted(signal)
+    Promise.resolve("ready")
+}
+export fn sample(): Promise<string> {
+    Promise.retry(attempt, 2)
+}`,
+    expected: "ready",
+  },
+  {
     module: "Array",
     title: "Transform, filter, and total",
     source: `export fn sample(): number {
