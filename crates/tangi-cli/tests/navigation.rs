@@ -33,7 +33,7 @@ fn fixture() -> tempfile::TempDir {
     fs::write(temp.path().join("package.json"), "{\"type\":\"module\"}").unwrap();
     fs::write(
         temp.path().join("src/math.tg"),
-        "export fn twice(n: number): number { n * 2 }\n",
+        "export fn twice(n: number): number { n * 2 }\ntest \"double café\" { assert twice(2) == 4 }\n",
     )
     .unwrap();
     fs::write(
@@ -80,7 +80,7 @@ fn navigation_follows_aliases_and_excludes_shadowed_uses() {
     assert!(generated[0]["text"].as_str().unwrap().contains("twice"));
     fs::write(
         root.join("src/math.tg"),
-        "export fn twice(n: number): number { n * 3 }\n",
+        "export fn twice(n: number): number { n * 3 }\ntest \"double café\" { assert twice(2) == 4 }\n",
     )
     .unwrap();
     let stale = command(root, &["navigate", "definition", "src/app.tsx", "2", "22"]);

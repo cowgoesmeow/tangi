@@ -10,6 +10,7 @@ mod typescript;
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use crate::checker::Type;
@@ -132,27 +133,35 @@ impl Codegen {
         let _codegen = crate::timings::CODEGEN.start();
         let ctx = TypeContext::from_program(program, &self.resolved_imports, self.test_mode);
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        // Keep production maps useful without publishing inline test source.
-        // Preserve byte positions and newlines so the remaining mappings agree.
-        let mut redacted = None;
-        if !self.test_mode {
-            for item in &program.items {
-                if let crate::parser::ast::ItemKind::TestBlock(test) = &item.kind {
-                    let bytes = redacted.get_or_insert_with(|| source.as_bytes().to_vec());
-                    for byte in &mut bytes[test.span.start..test.span.end] {
-                        if !matches!(*byte, b'\n' | b'\r') {
-                            *byte = b' ';
-                        }
-                    }
+        let content = if self.test_mode {
+            Cow::Borrowed(source)
+        } else {
+            production_map_source(program, source)
+        };
+        TypeScriptGenerator::new(&ctx).generate(program, Some((&name, &content)))
+    }
+}
+
+/// Keep inline tests private while preserving byte positions and line breaks.
+/// Navigation compares production maps against the same projection.
+pub fn production_map_source<'a, T>(
+    program: &crate::parser::ast::Program<T>,
+    source: &'a str,
+) -> Cow<'a, str> {
+    let mut redacted = None;
+    for item in &program.items {
+        if let ItemKind::TestBlock(test) = &item.kind {
+            let bytes = redacted.get_or_insert_with(|| source.as_bytes().to_vec());
+            for byte in &mut bytes[test.span.start..test.span.end] {
+                if !matches!(*byte, b'\n' | b'\r') {
+                    *byte = b' ';
                 }
             }
         }
-        let redacted =
-            redacted.map(|bytes| String::from_utf8(bytes).expect("redacted UTF-8 source"));
-        TypeScriptGenerator::new(&ctx).generate(
-            program,
-            Some((&name, redacted.as_deref().unwrap_or(source))),
-        )
+    }
+    match redacted {
+        Some(bytes) => Cow::Owned(String::from_utf8(bytes).expect("redacted UTF-8 source")),
+        None => Cow::Borrowed(source),
     }
 }
 
