@@ -1,51 +1,27 @@
 ---
 import Layout from "../Layout.astro";
 import Landscape from "../Landscape.astro";
-import { releases } from "../releases";
-const archive = "https://github.com/cowgoesmeow/floe-releases/releases";
 ---
 
 <Layout title="Release notes">
-  <Landscape title="Release notes" label="Tangi and the Floe archive" region="summit" />
+  <Landscape title="Release notes" label="Tangi" region="summit" />
   <div class="wrap history">
     <section id="v0.39.0">
       <time datetime="2026-12-29">2026-12-29</time>
       <h2>0.39.0 · Meet Tangi</h2>
       <p>
-        Tangi continues the language you knew as Floe. Your functions, patterns and pipes work the
-        same way. The new name runs through the whole project: write <code>.tg</code> files, run{" "}
-        <code>tangi</code> and open them with the Tangi extension.
+        Write a <code>.tg</code> module and call it from TypeScript. Model the cases your caller
+        needs to handle, then let the compiler point out any you missed.
       </p>
       <p>
-        Moving a project? Keep the last working Floe build while you
-        <a href="/start/#upgrade-from-floe-038">rename the sources and rebuild</a>. That gives you a
-        working rollback without asking two compilers to manage the same files.
+        Try a <a href="/language/chains/">ticket reservation</a>: reject an invalid request before
+        it reaches the network, check availability and issue a receipt only if both steps succeed.
+        Or <a href="/playground/">experiment in the browser</a> without installing anything.
       </p>
       <a href="https://github.com/cowgoesmeow/tangi/releases/tag/v0.39.0">
         Download 0.39.0, VSIX and checksums ↗
       </a>
       <a href="/start/">Build your first module →</a>
     </section>
-    <h2>Floe archive</h2>
-    <p>
-      These are the actual legacy Floe releases, with their original tags, dates and names. Their
-      instructions and binaries use Floe identities, not Tangi.
-    </p>
-    <nav aria-label="Jump to version">
-      {releases.map(({ tag }) => (
-        <a href={"#" + tag}>{tag.split("-")[0]}</a>
-      ))}
-    </nav>
-    {releases.map(({ tag, date, name, text }) => (
-      <section id={tag}>
-        <time datetime={date}>{date}</time>
-        <h2>
-          {tag.split("-")[0]} · {name}
-        </h2>
-        <p>{text}</p>
-        <a href={archive + "/tag/" + tag}>Download {tag} ↗</a>
-      </section>
-    ))}
-    <a href={archive}>All builds and checksums ↗</a>
   </div>
 </Layout>

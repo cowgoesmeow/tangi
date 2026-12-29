@@ -1,6 +1,6 @@
 # Tangi 0.39 — compiler and interop contracts
 
-Compiler `0.39.0`, extension `cowgoesmoo.tangi@0.39.0`, sources `.tg`. Pin with `mise use github:cowgoesmeow/tangi@0.39.0`. [Upgrade from Floe 0.38](https://tangi.cowgoesmoo.org/start/#upgrade) · [Examples and command reference](https://tangi.cowgoesmoo.org/llms-full.txt)
+Compiler `0.39.0`, extension `cowgoesmoo.tangi@0.39.0`, sources `.tg`. Pin with `mise use github:cowgoesmeow/tangi@0.39.0`. [Runnable propagation and chaining cases](https://tangi.cowgoesmoo.org/language/chains/) · [Examples and command reference](https://tangi.cowgoesmoo.org/llms-full.txt)
 
 ## Effects and failure
 

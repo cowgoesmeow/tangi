@@ -4,6 +4,8 @@ title: Absence and failure
 
 Use `Option<T>` when a value may be absent. Use `Result<T, E>` when failure needs an explanation. Neither replaces input validation or automatically catches a JavaScript exception.
 
+If you’re deciding between `?`, `map` and `flatMap`, [follow a ticket reservation](/language/chains/) from a local check to a remote booking. You can see exactly which requests run on each path.
+
 ## Optional readings
 
 `Some` carries a value; `None` represents absence.

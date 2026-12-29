@@ -9,7 +9,7 @@ Migrate one boundary at a time, not an entire application. Keep TypeScript trans
 
 Dependencies must be installed in the consuming package so Tangi can read their declarations. Untrusted imports represent thrown errors as `Result`; `import trusted` opts out and lets errors escape. Do not mark an import trusted just to silence an error.
 
-This complete example uses Node's built-in promise filesystem API (no additional npm dependency). Its overloaded path types exceed the foreign-type budget in 0.25, so keep a narrow typed adapter. Relative TypeScript imports are called directly, unlike untrusted npm imports: catch rejection explicitly in this adapter. Save this as `src/boundary.ts`:
+This complete example uses Node's built-in promise filesystem API (no additional npm dependency). A small adapter keeps the many path and encoding overloads out of your application code. Relative TypeScript imports are called directly, unlike untrusted npm imports: catch rejection explicitly in this adapter. Save this as `src/boundary.ts`:
 
 ```ts title="boundary.ts"
 import { readFile as nodeReadFile } from "node:fs/promises";
@@ -154,5 +154,3 @@ Automatic conversion is conservative: constraints/defaults on generics, default 
 ## Debugging, deployment and recovery
 
 Use `tangi check src` for source diagnostics, then a small consumer test to reproduce runtime behavior. Inspect generated TypeScript or JavaScript without editing it. The [backend debugging steps](/tutorials/backend/#debug-and-deploy) show an inspector command and the exact artifact boundary; Node deployments additionally need an appropriate TypeScript-to-JavaScript build, not a `.tg` runtime loader.
-
-Use the Tangi 0.39.0 pin in [Get started](/start/). Retain the prior compiler, source revision, dependency lock, package import mappings, editor and deployed artifact. On a failed upgrade restore that set together and restart the language server. See [Floe-to-Tangi recovery](/start/#upgrade) and [editor setup](/projects/editor/). Do not run migration fixes directly on your only copy of older sources.
