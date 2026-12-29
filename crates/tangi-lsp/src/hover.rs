@@ -548,13 +548,7 @@ fn stdlib_signature(name: &str, module: Option<&str>, receiver: Option<&str>) ->
             *candidates.first()?
         }
     };
-    Some(format!(
-        "{}.{}({}) -> {}",
-        function.module,
-        function.name,
-        stdlib_hover::format_params(function),
-        stdlib_hover::format_type(&function.return_type)
-    ))
+    Some(function.to_string())
 }
 
 fn signature_parameters(signature: &str) -> Option<Vec<String>> {

@@ -75,6 +75,17 @@ enum Requests {
     Runtime,
 }
 
+// Follow local runtime edges even when the checker selected a declaration companion.
+pub(super) fn peer_dependencies(file: &Path) -> Result<BTreeSet<PathBuf>> {
+    let mut code = std::fs::read_to_string(file)?;
+    let mut targets = BTreeSet::new();
+    commonjs_dependencies(file, &code, &mut targets, false, None)?;
+    rewrite(file, &mut code, Requests::All, |name| {
+        deployment_target(file, name, &mut targets)
+    })?;
+    Ok(targets)
+}
+
 // The checker stops at TypeScript boundaries. Complete those edges for watch,
 // including Tangi modules reached again through a peer.
 pub(super) fn watch_dependencies(dependencies: &mut BTreeSet<PathBuf>) -> Result<()> {
@@ -223,6 +234,44 @@ impl SourceGraph<'_> {
 // In particular napi loaders can contain dynamic require calls.
 fn copied_module(path: &Path) -> bool {
     path.extension().is_some_and(|ext| ext == "cjs") || path.to_string_lossy().ends_with(".d.cts")
+}
+
+fn copy_module(path: &Path, code: &str, include_sources: bool) -> Result<String> {
+    if include_sources || !code.contains("sourceMappingURL") {
+        return Ok(code.to_owned());
+    }
+    // Only remove actual directives, never strings containing map-like text.
+    let arena = Allocator::default();
+    let kind = if path.extension().is_some_and(|ext| ext == "cjs") {
+        SourceType::cjs()
+    } else {
+        SourceType::ts()
+    };
+    let parsed = Parser::new(&arena, code, kind).parse();
+    if let Some(error) = parsed.errors.first() {
+        bail!("{}: {error}", path.display());
+    }
+    let mut output = code.to_owned();
+    for comment in parsed.program.comments.iter().rev() {
+        let span = comment.span;
+        let text = &code[span.start as usize + 2..span.end as usize];
+        if let Some(directive) = text.trim_start().strip_prefix(['#', '@'])
+            && let Some(url) = directive.trim_start().strip_prefix("sourceMappingURL")
+            && let Some(value) = url.trim_start().strip_prefix('=')
+            && value
+                .trim_start()
+                .get(..5)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:"))
+        {
+            let replacement = if text.contains(['\n', '\r', '\u{2028}', '\u{2029}']) {
+                "\n"
+            } else {
+                " "
+            };
+            output.replace_range(span.start as usize..span.end as usize, replacement);
+        }
+    }
+    Ok(output)
 }
 
 #[derive(Default)]
@@ -551,11 +600,10 @@ fn source_graph<'a>(
                     validate_deployment_request(&file, target.as_deref().unwrap_or(name), &root)?;
                     Ok(target)
                 },
-                matches!(requests, Requests::Runtime)
-                    && matches!(
-                        file.extension().and_then(|ext| ext.to_str()),
-                        Some("ts" | "tsx" | "mts" | "cts")
-                    ),
+                matches!(
+                    file.extension().and_then(|ext| ext.to_str()),
+                    Some("ts" | "tsx" | "mts" | "cts")
+                ) && !copied_module(&file),
             )?;
             if let Some(map) = map {
                 rewrite_maps.insert(path.clone(), map);
@@ -645,9 +693,9 @@ pub(super) fn test_artifacts(
                     .get(&path)
                     .is_some_and(|p| p.extension().is_some_and(|e| e == "tg"))
                 {
-                    compose(&js, &code, map, None)?
+                    compose(&js, &code, map, None, true, None)?
                 } else if let Some(inner) = graph.rewrite_maps.get(&path) {
-                    relocate_helper_sources(&compose_maps(&js, inner, &map, true)?)?
+                    relocate_helper_sources(&compose_maps(&js, inner, &map, true, true)?)?
                 } else {
                     relocate_helper_sources(&map)?
                 };
@@ -1115,6 +1163,22 @@ fn helper_outputs(helpers: bool) -> Result<Files> {
     Ok(outputs)
 }
 
+// The CLI reads this process setting for deployment only. Cache keys include it.
+pub(super) fn inline_sources() -> bool {
+    std::env::var_os("TANGI_INLINE_SOURCES").is_some_and(|value| value == "1")
+}
+
+impl Cache {
+    fn update_sources(&mut self, sources: Sources<'_>) {
+        self.sources.retain(|path, _| sources.contains_key(path));
+        for (path, code) in sources {
+            if self.sources.get(&path).map(String::as_str) != Some(code.as_ref()) {
+                self.sources.insert(path, code.into_owned());
+            }
+        }
+    }
+}
+
 fn artifacts_with_selection<'cache>(
     cwd: &Path,
     inputs: Vec<SourceInput<'_>>,
@@ -1147,8 +1211,12 @@ fn artifacts_with_selection<'cache>(
     }
     let mut emitted = emit_typescript_sources(cwd, &graph, mode, selected.as_ref())?;
     let SourceGraph {
-        sources, originals, ..
+        sources,
+        originals,
+        mut rewrite_maps,
+        ..
     } = graph;
+    let include_sources = mode == Emit::Js && inline_sources();
     let mut outputs = Files::new();
     for (path, code) in &sources {
         if selected
@@ -1157,11 +1225,13 @@ fn artifacts_with_selection<'cache>(
         {
             continue;
         }
-        if let Some(original) = originals.get(path) {
-            tangi_core::timings::record_path("emitted", original);
-        }
+        let original = originals
+            .get(path)
+            .context("missing original module path")?;
+        tangi_core::timings::record_path("emitted", original);
         if copied_module(path) {
-            outputs.insert(output_path(path, prefix)?.to_owned(), code.to_string());
+            let target = output_path(path, prefix)?.to_owned();
+            outputs.insert(target, copy_module(path, code, include_sources)?);
             continue;
         }
         let mut take = |ext: &str| {
@@ -1170,10 +1240,8 @@ fn artifacts_with_selection<'cache>(
                 .remove(&name)
                 .with_context(|| format!("missing emitted file {}", name.display()))
         };
+        let rewrite = rewrite_maps.remove(path);
         let declaration = take("d.ts")?;
-        let original = originals
-            .get(path)
-            .context("missing original module path")?;
         let path = output_path(path, prefix)?;
         let destination = cwd.join(layout.directory).join(path);
         let location = SourceMapLocation {
@@ -1187,7 +1255,8 @@ fn artifacts_with_selection<'cache>(
             }
             Emit::Js => {
                 let js = path.with_extension("js");
-                let map = compose(&js, code, take("js.map")?, Some(&location))?;
+                let outer = take("js.map")?;
+                let map = compose(&js, code, outer, Some(&location), include_sources, rewrite)?;
                 outputs.insert(path.with_extension("js.map"), map);
                 outputs.insert(path.with_extension("d.ts"), declaration);
                 outputs.insert(js, take("js")?);
@@ -1206,12 +1275,7 @@ fn artifacts_with_selection<'cache>(
         cache.outputs.retain(|path, _| expected.contains(path));
         cache.outputs.extend(outputs);
         if !standalone {
-            cache.sources.retain(|path, _| sources.contains_key(path));
-            for (path, code) in sources {
-                if cache.sources.get(&path).map(String::as_str) != Some(code.as_ref()) {
-                    cache.sources.insert(path, code.into_owned());
-                }
-            }
+            cache.update_sources(sources);
         }
         #[cfg(test)]
         {
@@ -1718,23 +1782,60 @@ fn compose(
     code: &str,
     outer: String,
     location: Option<&SourceMapLocation<'_>>,
+    include_sources: bool,
+    rewrite: Option<SourceMap>,
 ) -> Result<String> {
     let _maps = tangi_core::timings::MAPS.start();
     let Some(mut inner) = inline_map(code)? else {
         if let Some(location) = location {
+            if let Some(mut rewrite) = rewrite {
+                rewrite.set_sources([location.source_name(location.module, None)?]);
+                return compose_maps(js, &rewrite, &outer, true, include_sources);
+            }
             let mut map = SourceMap::from_json_string(&outer)?;
             map.set_sources([location.source_name(location.module, None)?]);
-            return Ok(map.to_json_string());
+            return deployment_map(map, include_sources);
         }
         return Ok(outer);
     };
     if let Some(location) = location {
         inner.set_sources(location.sources(&inner)?);
     }
-    compose_maps(js, &inner, &outer, false)
+    compose_maps(js, &inner, &outer, false, include_sources)
 }
 
-fn compose_maps(js: &Path, inner: &SourceMap, outer: &str, interpolate: bool) -> Result<String> {
+// Keep a per-source freshness check for editor navigation without publishing source text.
+fn deployment_map(mut map: SourceMap, include_sources: bool) -> Result<String> {
+    if include_sources {
+        return Ok(map.to_json_string());
+    }
+    let fingerprints = map
+        .get_source_contents()
+        .map(|content| {
+            content.map(|text| {
+                format!(
+                    "{:016x}",
+                    tangi_core::build::ModuleInterface::fingerprint(text.as_bytes())
+                )
+            })
+        })
+        .collect::<Vec<_>>();
+    map.set_source_contents(Vec::new());
+    let mut json = map.to_json_string();
+    ensure!(json.pop() == Some('}'), "invalid source map object");
+    json.push_str(r#","x_tangi_fingerprints":"#);
+    json.push_str(&serde_json::to_string(&fingerprints)?);
+    json.push('}');
+    Ok(json)
+}
+
+fn compose_maps(
+    js: &Path,
+    inner: &SourceMap,
+    outer: &str,
+    interpolate: bool,
+    include_sources: bool,
+) -> Result<String> {
     let outer = SourceMap::from_json_string(outer)?;
     let table = inner.generate_lookup_table();
     let mut map = SourceMapBuilder::default();
@@ -1774,12 +1875,23 @@ fn compose_maps(js: &Path, inner: &SourceMap, outer: &str, interpolate: bool) ->
             .map(|content| content.map(AsRef::as_ref))
             .collect(),
     );
-    Ok(output.to_json_string())
+    deployment_map(output, include_sources)
 }
 
 #[cfg(test)]
 mod commonjs_dependency_tests {
     use super::*;
+
+    #[test]
+    fn copied_maps_respect_opt_in_and_only_strip_directives() {
+        let source = "const text = '//# sourceMappingURL=data:keep';\n/*# sourceMappingURL=data:private */\n//@ sourceMappingURL=DATA:secret\n";
+        for path in [Path::new("loader.cjs"), Path::new("loader.d.cts")] {
+            assert_eq!(copy_module(path, source, true).unwrap(), source);
+            let public = copy_module(path, source, false).unwrap();
+            assert!(public.contains("data:keep"));
+            assert!(!public.contains("private") && !public.contains("secret"));
+        }
+    }
 
     #[test]
     fn ordinary_and_canonical_absolute_loader_paths_resolve_identically() {
@@ -2199,6 +2311,7 @@ mod source_map_tests {
             &inner.into_sourcemap(),
             &outer.into_sourcemap().to_json_string(),
             false,
+            true,
         )
         .unwrap();
         let composed = SourceMap::from_json_string(&composed).unwrap();
@@ -2370,6 +2483,7 @@ mod source_map_tests {
             &inner,
             &outer.into_sourcemap().to_json_string(),
             false,
+            true,
         )
         .unwrap();
         let composed = SourceMap::from_json_string(&composed).unwrap();

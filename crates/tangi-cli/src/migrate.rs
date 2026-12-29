@@ -6,6 +6,49 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, bail};
 use tangi_core::build::{CompiledFile, PackageCompiler};
 
+#[derive(clap::Args)]
+pub(super) struct Options {
+    path: PathBuf,
+    /// Treat all .tg inputs as 0.35 sources (old record declarations become structs)
+    #[arg(long = "from-035", conflicts_with_all = ["analyze", "interactive", "json"])]
+    from_035: bool,
+    /// Preview the validated conversion without writing files
+    #[arg(long)]
+    dry_run: bool,
+    #[command(flatten)]
+    analysis: Analysis,
+    /// Ask before creating each validated candidate (EOF denies)
+    #[arg(long)]
+    interactive: bool,
+}
+
+#[derive(clap::Args)]
+struct Analysis {
+    /// Report per-file readiness and dependency order without writing
+    #[arg(long)]
+    analyze: bool,
+    /// Emit a machine-readable analysis report (never writes candidates)
+    #[arg(long, requires = "analyze", conflicts_with_all = ["dry_run", "interactive"])]
+    json: bool,
+}
+
+impl Options {
+    pub(super) fn run(self) -> Result<()> {
+        if self.from_035 {
+            crate::migrate_035::run(&self.path, self.dry_run)
+        } else if self.analysis.json {
+            report_json(&self.path, &mut std::io::stdout().lock())
+        } else {
+            run(
+                &self.path,
+                self.dry_run,
+                self.analysis.analyze,
+                self.interactive,
+            )
+        }
+    }
+}
+
 #[derive(Debug)]
 struct MigrationDiagnostic(serde_json::Value);
 

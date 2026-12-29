@@ -15,7 +15,7 @@ MCowBQYDK2VwAyEAN5a8Y6/6moJapf0lA0DMGiWcFKNIdI12aXosUojqmdo=
 -----END PUBLIC KEY-----`;
 const exact = /^(0|[1-9]\d{0,8})(?:\.(0|[1-9]\d{0,8})){2}$/;
 const version = requested.replace(/^v/, '');
-assert(version === 'latest' || exact.test(version), 'Expected a stable version, e.g. 0.40.0');
+assert(version === 'latest' || exact.test(version), 'Expected a stable version, e.g. 0.41.0');
 const host = process.platform + '-' + process.arch;
 const archive = { 'linux-x64': 'tangi-linux-x64.tar.gz', 'linux-arm64': 'tangi-linux-arm64.tar.gz', 'win32-x64': 'tangi-windows-x64.zip' }[host];
 assert(archive && (process.platform !== 'linux' || process.report.getReport().header.glibcVersionRuntime), 'No verified binary for this host. Build Tangi from source.');

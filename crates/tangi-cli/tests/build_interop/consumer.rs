@@ -12,6 +12,7 @@ fn build_js(root: &Path) -> Output {
     let paths = std::iter::once(modules().join(".bin")).chain(std::env::split_paths(&path));
     Command::new(env!("CARGO_BIN_EXE_tangi"))
         .current_dir(root)
+        .env_remove("TANGI_INLINE_SOURCES")
         .env("PATH", std::env::join_paths(paths).expect("tool path"))
         .args(["build", "src", "--emit", "js", "--out-dir", "dist"])
         .output()
@@ -96,12 +97,46 @@ fn commonjs_static_member_and_template_requests_deploy_source_free() {
             "export declare function compute(): number;\n",
         ),
         ("src/template.cjs", "exports.value = 10;\n"),
-        ("src/member.cjs", "exports.value = 20;\n"),
+        (
+            "src/member.cjs",
+            "exports.value = 20;\n//# sourceMappingURL=data:application/json;base64,eyJ2ZXJzaW9uIjozLCJzb3VyY2VzIjpbInByaXZhdGUudHMiXSwic291cmNlc0NvbnRlbnQiOlsic2Vuc2l0aXZlIG9yaWdpbmFsIl0sIm5hbWVzIjpbXSwibWFwcGluZ3MiOiJBQUFBIn0=\n",
+        ),
         ("src/combined.cjs", "exports.value = 30;\n"),
         ("src/computed.cjs", "exports.value = 40;\n"),
     ]);
     let root = dir.path();
+    let impact = Command::new(env!("CARGO_BIN_EXE_tangi"))
+        .current_dir(root)
+        .args(["impact", "src/member.cjs", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        impact.status.success(),
+        "{}",
+        String::from_utf8_lossy(&impact.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&impact.stdout).unwrap();
+    assert_eq!(
+        report["affectedBuildInputs"],
+        serde_json::json!(["src/main.tg"])
+    );
+    assert!(
+        report["dependencies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|edge| edge["file"] == "src/nested/loader.cjs"
+                && edge["inputs"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&serde_json::json!("src/member.cjs")))
+    );
     success(build_js(root));
+    assert!(
+        !fs::read_to_string(root.join("dist/member.cjs"))
+            .unwrap()
+            .contains("sourceMappingURL")
+    );
     fs::remove_dir_all(root.join("src")).unwrap();
     for runtime in ["node", "bun"] {
         let run = Command::new(runtime)
@@ -141,6 +176,21 @@ fn commonjs_companion_type_edges_need_only_declaration_files() {
         ("src/nested/value.d.cts", "export type Value = number;\n"),
     ]);
     let root = dir.path();
+    let impact = Command::new(env!("CARGO_BIN_EXE_tangi"))
+        .current_dir(root)
+        .args(["impact", "src/nested/value.d.cts", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        impact.status.success(),
+        "{}",
+        String::from_utf8_lossy(&impact.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&impact.stdout).unwrap();
+    assert_eq!(
+        report["affectedBuildInputs"],
+        serde_json::json!(["src/main.tg"])
+    );
     success(build_js(root));
     for path in ["loader.d.cts", "options.d.cts", "nested/value.d.cts"] {
         assert_eq!(
@@ -568,8 +618,12 @@ fn prebuilt_esm_is_a_strict_typescript_and_source_free_node_and_bun_library() {
         .expect("valid JavaScript source map");
         assert!(map.get_tokens().next().is_some(), "empty map for {module}");
         assert!(
-            map.get_source_and_content(0).is_some(),
-            "missing source for {module}"
+            map.get_source(0).is_some(),
+            "missing source path for {module}"
+        );
+        assert!(
+            map.get_source_content(0).is_none(),
+            "embedded source for {module}"
         );
     }
     assert!(outputs.keys().all(|path| {

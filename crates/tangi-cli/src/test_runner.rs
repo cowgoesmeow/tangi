@@ -17,12 +17,16 @@ use crate::{
 
 mod cache;
 pub(crate) mod coverage;
+mod diagnostic_cases;
 mod report;
 pub(super) mod stack;
 use report::Reporting;
 
 #[derive(Default, clap::Args)]
 pub(super) struct Options {
+    /// Check one explicit file for exactly these compiler errors, without execution
+    #[arg(long, value_name = "CODE", value_delimiter = ',', requires = "path", conflicts_with_all = ["watch", "filter", "exact", "environment", "emit_only", "browser_harness", "host", "list", "failed", "coverage", "reporter"])]
+    pub expect_error: Vec<String>,
     #[command(flatten)]
     pub reporting: Reporting,
     /// Match the whole test name instead of a substring
@@ -74,6 +78,9 @@ pub(super) fn run(
     jobs: usize,
     options: &Options,
 ) -> Result<()> {
+    if !options.expect_error.is_empty() {
+        return diagnostic_cases::run(project, &options.expect_error);
+    }
     let mut state = Run::default();
     let result = run_inner(project, inputs, filter, jobs, options, &mut state);
     let result = state.report.save(&project.root).and(result);

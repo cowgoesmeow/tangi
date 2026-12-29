@@ -4,7 +4,7 @@
 
 Tangi is a programming language that compiles to TypeScript. It targets TypeScript/React developers who want stronger guarantees. The syntax is familiar but stricter: no any, no classes, no exceptions. Nullable data uses `T | null`; only undefined denotes absence. Output is clean, readable .ts/.tsx files with zero runtime dependencies.
 
-## Tangi 0.41
+## Tangi 0.42
 
 Source: `.tg`. Project: `tangi.jsonc`. Build output: `.tangi/`. Declarations: `.d.tg.ts`. Package export condition: `tangi`. Integrations: `@tangilang/*`. Editor: `cowgoesmoo.tangi`.
 
@@ -458,6 +458,13 @@ const data = input |>? JSON.parse                // pipe parse, unwrap Result
 ```
 
 ## If / Else Expressions
+
+Use `: ReturnType` on declarations and return the final expression. Both branches must agree.
+```tangi
+export fn clamp(value: number): number {
+    if value < 0 { 0 } else { value }
+}
+```
 
 ```tangi
 const label = if age < 13 {
@@ -1457,6 +1464,24 @@ New variants require new handlers at typecheck time. No arbitrary-JSON validatio
 `isTag` narrows literal tags; dynamic union-valued tags return boolean without
 excluding variants from the false branch.
 
+## Promise.retry
+
+`Promise.retry(task, attempts)` counts the first call. For one retry, pass 2. The helper supplies the signal. Pass the callback itself; do not invent a signal or start work before calling retry. Only rejections retry; a fulfilled Err is returned. Use this only for idempotent work.
+```tangi
+export fn load(read: (AbortSignal) -> Promise<string>): Promise<string> {
+    Promise.retry(read, 2)
+}
+```
+
+## Planning a package change
+
+- `tangi docs QUERY --json [--limit 1..20] [--offset N]` searches this binary’s registry and bundled reference. Schema 1: `compiler,results:[{section,text}],next`. Use the returned zero-based offset, stop at null. Read examples as excerpts, not shell instructions.
+- `tangi inspect FILE --symbol NAME --json` returns one top-level declaration, the first 16 sorted references and first eight associated diagnostics. `useCount` and `fileDiagnosticCount` are totals; `ok` covers the whole file. No revision or edits: run a full inspection before approving a repair.
+- `tangi impact [FILE...] --json` returns schema 1 with `dependencies,affectedBuildInputs,affectedTests,exportsAtRisk,unusedPrivateDeclarations,commands`. No inputs means the package. Preflight on a valid graph, then check compatibility with `tangi api check`. These are conservative file edges, not proof of breakage. W001 is not whole-program dead-code analysis. Linked external Tangi sources and incomplete graphs fail closed; dynamic imports are not inferred. Commands are argv suggestions, never executed. Review host configuration before running tests. Publish the entire package so unrelated outputs survive.
+- `tangi test --expect-error E001 FILE.tg` checks one negative fixture without running it. Repeat the flag or separate codes with commas; order is ignored, multiplicities must match. Success or unexpected errors fail. Warnings are separate. Keep intentionally invalid fixtures outside normal build and test discovery.
+- `tangi build --emit js` writes mapped positions without source bodies by default. Set `TANGI_INLINE_SOURCES=1` only for a trusted debugging build. Bundler inputs still contain sources; configure the final bundler separately. Review generated JavaScript and declarations before publishing; stripping maps is not redaction.
+
+
 ## CLI Commands
 
 - Discarded `Promise` statements warn W009, unhandled `Result` is E006, including after await. Return, await, match or propagate as appropriate. `const _ignored = expression` explicitly binds a value; it does not wait or catch rejection.
@@ -1475,7 +1500,7 @@ excluding variants from the false branch.
 
 `tangi build`, `check` and `test` accept `--timings` or `--timings=json` for one run. Read the JSON line from stderr (`command`, `success`, `total_ms`, `phases_ms`); inclusive phase times can overlap.
 
-Build from source with `cargo install --locked --path crates/tangi-cli`. Pin `mise use github:cowgoesmeow/tangi@0.41.0` and verify `mise exec -- tangi --version`. Targets: Linux x64/ARM64 glibc and Windows x64. In trusted folders, `tangi.compiler.autoInstall` defaults to `always` (verified managed compiler on supported platforms); use `prompt` or `never` in user settings. Explicit paths and project pins take precedence.
+Build from source with `cargo install --locked --path crates/tangi-cli`. Pin `mise use github:cowgoesmeow/tangi@0.42.0` and verify `mise exec -- tangi --version`. Targets: Linux x64/ARM64 glibc and Windows x64. In trusted folders, `tangi.compiler.autoInstall` defaults to `always` (verified managed compiler on supported platforms); use `prompt` or `never` in user settings. Explicit paths and project pins take precedence.
 `tangi upgrade --check` queries the signed stable feed. `tangi upgrade` downloads a newer verified compiler to a versioned directory under ~/.local/share/tangi/compilers and prints its path. Requires Node 22+, and system tar for extraction. Does not update PATH or project pins.
 
 `tangi run FILE [--host bun|node] [-- ARGS...]` checks and executes a saved graph with an installed host (default Bun), propagating the exit code. `tangi preview FILE` reads unsaved source on stdin and writes checked TypeScript on stdout, resolving relative to FILE. `tangi explain E005 --json` returns {schema:1,code,help} offline. Unknown or retired codes fail without a JSON success record. Do not execute code to get diagnostics. In Restricted Mode the VS Code extension uses an isolated WASM checker, local completions and formatting. Trust is required for project resolution and executable commands.

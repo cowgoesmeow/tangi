@@ -822,7 +822,8 @@ impl<'a> TypeScriptGenerator<'a> {
             pretty::str(") {"),
         ];
 
-        let mut inner = vec![pretty::line(), pretty::str("return {")];
+        let mut inner = vec![pretty::line(), pretty::str("const __record = {")];
+        let mut markers = Vec::new();
 
         let mut return_inner = Vec::new();
         return_inner.push(pretty::line());
@@ -858,9 +859,13 @@ impl<'a> TypeScriptGenerator<'a> {
                     format!(", {}", call_args.join(", "))
                 };
 
+                let name = &func.name;
                 return_inner.push(pretty::str(format!(
-                    "{}: ({params_str}) => {mangled}(__data{call_args_str}),",
-                    func.name
+                    "{name}: ({params_str}) => {mangled}(__data{call_args_str}),"
+                )));
+                markers.push(pretty::line());
+                markers.push(pretty::str(format!(
+                    r#"globalThis.Object.defineProperty(__record.{name}, globalThis.Symbol.for("tangi.traitMethod"), {{ value: [__record, "{name}", {mangled}] }});"#
                 )));
             }
         }
@@ -868,6 +873,9 @@ impl<'a> TypeScriptGenerator<'a> {
         inner.push(pretty::nest(2, pretty::concat(return_inner)));
         inner.push(pretty::line());
         inner.push(pretty::str("};"));
+        inner.extend(markers);
+        inner.push(pretty::line());
+        inner.push(pretty::str("return __record;"));
 
         docs.push(pretty::nest(2, pretty::concat(inner)));
         docs.push(pretty::line());

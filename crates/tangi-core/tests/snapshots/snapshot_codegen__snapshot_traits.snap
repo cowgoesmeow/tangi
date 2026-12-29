@@ -12,11 +12,14 @@ export function User__display(self: User): string {
   return `${self.name} (${self.age})`;
 }
 export function User__make(__data: User) {
-  return {
+  const __record = {
     ...__data,
     display: () => User__display(__data),
     eq: (other: string) => User__eq(__data, other),
   };
+  globalThis.Object.defineProperty(__record.display, globalThis.Symbol.for("tangi.traitMethod"), { value: [__record, "display", User__display] });
+  globalThis.Object.defineProperty(__record.eq, globalThis.Symbol.for("tangi.traitMethod"), { value: [__record, "eq", User__eq] });
+  return __record;
 }
 
 export function User__eq(self: User, other: string): boolean {

@@ -18,6 +18,9 @@ pub(super) struct Options {
     /// Zero-based UTF-8 byte in the selected expression
     #[arg(long, requires = "path", conflicts_with = "apply")]
     at: Option<usize>,
+    /// Limit JSON context to one declaration and its diagnostics, without repair authority
+    #[arg(long, requires_all = ["path", "json"], conflicts_with_all = ["at", "apply"])]
+    symbol: Option<String>,
     /// Recompute and apply the checked edits for exactly this revision
     #[arg(long, requires = "path", value_name = "REVISION")]
     apply: Option<String>,
@@ -41,6 +44,7 @@ impl Options {
             let capabilities = json!({"schema": 1, "compiler": env!("CARGO_PKG_VERSION"),
                 "offsets": "utf8-bytes-half-open", "revision": "xxh3-64",
                 "queries": ["declarations", "expression", "functions", "diagnostics", "edits"],
+                "context": ["--symbol", "--at"], "offlineDocs": true, "impact": true,
                 "apply": "one-file-checked", "executesProject": false});
             println!("{capabilities}");
             return Ok(());
@@ -79,6 +83,9 @@ impl Options {
             .context("path must be UTF-8")?
             .replace(std::path::MAIN_SEPARATOR, "/");
         let mut report = Report::read(&compiler, &file, &source);
+        if let Some(name) = self.symbol {
+            return report.focus(&relative, &name);
+        }
         let current = revision(&relative, &source, &report.edits)?;
         if let Some(requested) = &self.apply {
             ensure!(
@@ -215,6 +222,28 @@ impl Report {
         {
             self.edits.push(edit);
         }
+    }
+
+    fn focus(&self, file: &str, name: &str) -> Result<()> {
+        let mut matches = self.declarations.iter().filter(|d| d["name"] == name);
+        let declaration = matches.next().context("unknown top-level declaration")?;
+        ensure!(matches.next().is_none(), "ambiguous declaration");
+        let diagnostics: Vec<_> = self
+            .diagnostics
+            .iter()
+            .filter(|d| d["declaration"] == name)
+            .take(8)
+            .collect();
+        let uses = declaration["uses"]
+            .as_array()
+            .context("missing reference list")?;
+        let result = json!({"schema":1,"compiler":env!("CARGO_PKG_VERSION"),"file":file,
+            "ok":self.clean(),"name":name,"type":declaration["type"],"span":declaration["span"],
+            "kind":declaration["kind"],"exported":declaration["exported"],
+            "uses":&uses[..uses.len().min(16)],"useCount":uses.len(),
+            "diagnostics":diagnostics,"fileDiagnosticCount":self.diagnostics.len()});
+        println!("{result}");
+        Ok(())
     }
 
     fn print(&self, file: &str, revision: &str, applied: bool) {

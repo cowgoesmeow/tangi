@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { basename, join, relative, resolve } from "node:path";
 import { strictOutput } from "./strict-output";
 
 const root = resolve(import.meta.dir, "..");
@@ -37,6 +37,12 @@ for (const app of ["hono-api", "stream-chat", "todo-app", "store"]) {
       if (!sources.length) throw new Error(`No Tangi inputs in ${app}`);
       for (const source of sources) {
         const stem = join(target, relative(cwd, source)).slice(0, -3);
+        if (basename(source).includes(".test.")) {
+          if ([".ts", ".tsx", ".d.tg.ts"].some(ext => existsSync(stem + ext))) {
+            throw new Error("Test module shipped: " + source);
+          }
+          continue;
+        }
         const body = existsSync(`${stem}.tsx`) ? `${stem}.tsx` : `${stem}.ts`;
         const code = readFileSync(body, "utf8");
         const suppression = code.match(/^\s*\/\/+\s*@ts-(?:nocheck|ignore|expect-error)/im);
