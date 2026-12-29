@@ -1,6 +1,6 @@
 {
   "name": "@tangilang/hono",
-  "version": "0.45.0",
+  "version": "0.46.0",
   "description": "Immutable router API for Hono, consumable from Tangi via pipe operators",
   "type": "module",
   "main": "dist/index.js",

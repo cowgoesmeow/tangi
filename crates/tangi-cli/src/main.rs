@@ -14,6 +14,7 @@ mod migrate_035;
 mod navigate;
 mod neovim;
 mod project;
+mod prove;
 mod publish;
 mod scaffold;
 mod service;
@@ -90,6 +91,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Check a pure function against a postcondition with local Z3
+    Prove(prove::Options),
     /// Download the latest verified compiler side by side (requires Node 22+)
     Upgrade {
         /// Report versions without downloading a compiler
@@ -405,6 +408,7 @@ fn explain(code: &str, json: bool) -> Result<()> {
 fn run(command: Command) -> Result<()> {
     match command {
         Command::Upgrade { check } => upgrade(check),
+        Command::Prove(options) => options.run(),
         Command::Explain { code, json } => explain(&code, json),
         Command::Inspect(options) => options.run(),
         Command::Docs(options) => options.run(),
