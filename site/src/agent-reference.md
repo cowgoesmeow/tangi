@@ -1,4 +1,4 @@
-# Tangi 0.39 — compiler and interop contracts
+# Tangi 0.40 — compiler and interop contracts
 
 Compiler `0.40.0`, extension `cowgoesmoo.tangi@0.40.0`, sources `.tg`. Pin with `mise use github:cowgoesmeow/tangi@0.40.0`. [Runnable propagation and chaining cases](https://tangi.cowgoesmoo.org/language/chains/) · [Examples and command reference](https://tangi.cowgoesmoo.org/llms-full.txt)
 
@@ -48,6 +48,8 @@ Direct means a checked call or read. An adapter keeps operations that require Ty
 
 ## Tooling
 
+- Check without running code: `tangi check --diagnostics-json src/`. Parse stderr as newline-delimited records with `type: "diagnostic"`; line and UTF-8 byte column are 1-based. Keep the exit status and non-JSON errors. `tangi explain E005 --json` returns `{schema:1,code,help}` offline. Unknown codes fail.
+- Preview with `tangi preview FILE < buffer.tg`; FILE sets the resolution context. Read checked TypeScript from stdout. Only execute trusted saved programs: `tangi run FILE [--host bun|node] [-- ARGS...]`. The default is Bun. No host installation; the child exit status propagates.
 - [CLI](https://tangi.cowgoesmoo.org/reference/cli/): run `tangi fmt --check src/`, `tangi check src/` and `tangi build src/`. A formatting skip reports the reason, line and UTF-8 byte column. Correct original source, not generated TypeScript. Mapped TS errors retain generated coordinates. `tangi build --timings=json` distinguishes validated cache reuse from a fresh build.
 - [Editor](https://tangi.cowgoesmoo.org/projects/editor/#check-and-test-while-editing): restart the matching language server after upgrading. Run `tangi check --watch` and `tangi test --watch` in separate terminals. The test watcher does not check every module. In trusted folders, `tangi.compiler.autoInstall` defaults to `always` (verified managed compiler on supported platforms); use `prompt` or `never` in user settings. Explicit paths and project pins take precedence.
 - Execute: `tangi run FILE [--host bun|node] [-- ARGS...]` compiles the saved runtime graph in a temporary directory, forwards arguments and status, defaults to Bun, and never installs a host. Do not execute untrusted code. `tangi preview FILE` reads unsaved source on stdin, resolves imports relative to FILE, and writes checked TypeScript to stdout without replacing artifacts.
