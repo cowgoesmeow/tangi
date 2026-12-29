@@ -9,7 +9,7 @@ const cli = resolve(process.argv[2] ?? "target/ci/floe");
 const tsc = resolve("node_modules/typescript/bin/tsc");
 const work = mkdtempSync(join(tmpdir(), "floe-everyday-"));
 const run = (bin, args, cwd = work) => execFileSync(bin, args, { cwd, stdio: "inherit" });
-const flags = ["--module", "nodenext", "--target", "es2022", "--strict", "--exactOptionalPropertyTypes", "--noUncheckedIndexedAccess"];
+const flags = ["--module", "nodenext", "--target", "es2023", "--strict", "--exactOptionalPropertyTypes", "--noUncheckedIndexedAccess"];
 try {
   const packages = join(work, "node_modules/@everyday");
   for (const name of ["catalog", "checkout"]) {
@@ -29,6 +29,9 @@ try {
       run(cli, ["build", file, "--emit", "js", "--out-dir", "dist"], dir);
     }
   }
+  cpSync(join(source, "consumer.mts"), join(work, "consumer.mts"));
+  run(process.execPath, [tsc, ...flags, "consumer.mts"]);
+  for (const host of [process.execPath, "bun"]) run(host, ["consumer.mjs"]);
 } finally {
   rmSync(work, { recursive: true, force: true });
 }
