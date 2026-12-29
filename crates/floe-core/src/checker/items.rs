@@ -605,6 +605,7 @@ impl Checker {
                 Some((decl.name.as_str(), item))
             })
             .collect();
+        self.env.module_functions = functions.values().map(|item| item.span.start).collect();
         // A later declaration sees the preceding module values, even if a
         // caller pulled its body forward. Check each initializer once, in
         // source order. The caller must not inherit the callee's captures.
@@ -628,6 +629,7 @@ impl Checker {
                     }
                     Work::Check(item) => {
                         self.env.value_cutoff = item.span.start;
+                        self.env.function_cutoff = item.span.start;
                         self.check_item(item);
                         continue;
                     }
@@ -647,6 +649,7 @@ impl Checker {
                     value
                 } else {
                     self.env.value_cutoff = item.span.start;
+                    self.env.function_cutoff = item.span.start;
                     match &item.kind {
                         ItemKind::Const(_) => continue,
                         ItemKind::Function(decl) => {
@@ -694,6 +697,8 @@ impl Checker {
         }
         self.env.value_cutoff = usize::MAX;
         self.env.deferred_values.clear();
+        self.env.function_cutoff = usize::MAX;
+        self.env.module_functions.clear();
     }
 
     fn check_function(&mut self, decl: &FunctionDecl, span: Span) {
@@ -863,6 +868,8 @@ impl Checker {
         let FunctionHeader { parameters: param_types, result: return_type, required: required_params, generics } = header;
         let prev_type_params = std::mem::replace(&mut self.active_type_params, generics);
         let outer_inferred_inputs = std::mem::take(&mut self.inferred_input_requirements);
+        let outer_function_cutoff =
+            std::mem::replace(&mut self.env.function_cutoff, usize::MAX);
 
         // Set up scope for function body
         let prev_return_type = self.ctx.current_return_type.take();
@@ -1138,6 +1145,7 @@ impl Checker {
         self.ctx.expected_type = prev_expected;
         self.ctx.current_function = prev_function;
         self.active_type_params = prev_type_params;
+        self.env.function_cutoff = outer_function_cutoff;
     }
 
     #[allow(clippy::too_many_lines)]

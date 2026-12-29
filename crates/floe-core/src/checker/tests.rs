@@ -13398,3 +13398,33 @@ const seed = 1
 fn later() { seed }");
     assert!(has_error(&early, ErrorCode::UndefinedName), "{early:?}");
 }
+
+#[test]
+fn forward_function_visibility_does_not_leak_into_module_initializers() {
+    for initializer in [
+        "export const early = later()",
+        "export const early = later",
+        "export const early = { value: later() }",
+        "later()",
+    ] {
+        for prefix in ["", "fn unrelated() { later() }\n"] {
+            let source = format!(
+                "{prefix}{initializer}\nconst seed = 42\nfn later(): number {{ seed }}"
+            );
+            let errors = check(&source);
+            assert!(
+                has_error(&errors, ErrorCode::UndefinedName),
+                "{source}: {errors:?}"
+            );
+        }
+    }
+    let source = "fn unrelated() { later() }
+const seed = 42
+fn later(): number { seed }
+export const valid = later()";
+    let errors = check(source);
+    assert!(
+        !errors.iter().any(|d| d.severity == Severity::Error),
+        "{errors:?}"
+    );
+}

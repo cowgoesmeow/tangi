@@ -22,6 +22,10 @@ pub(crate) struct TypeEnv {
     /// Only module values checked ahead of the current declaration need hiding.
     pub(super) deferred_values: std::collections::HashSet<usize>,
     pub(super) value_cutoff: usize,
+    /// Function signatures may be registered early, but module initializers
+    /// can only read functions declared before their own source position.
+    pub(super) module_functions: std::collections::HashSet<usize>,
+    pub(super) function_cutoff: usize,
     /// Parallel stack of definition spans — one span per name in the
     /// matching `scopes` entry. Populated when a name is defined with a
     /// known span so the reference tracker can wire references back to
@@ -50,6 +54,8 @@ impl TypeEnv {
             scopes: vec![HashMap::new()],
             deferred_values: Default::default(),
             value_cutoff: usize::MAX,
+            module_functions: Default::default(),
+            function_cutoff: usize::MAX,
             module_scope: 0,
             def_spans: vec![HashMap::new()],
             type_defs: HashMap::new(),
@@ -102,9 +108,12 @@ impl TypeEnv {
     }
 
     fn visible(&self, index: usize, name: &str) -> bool {
-        index != self.module_scope || self.deferred_values.is_empty()
+        index != self.module_scope
             || self.def_spans[index].get(name).is_none_or(|span| {
-                span.start < self.value_cutoff || !self.deferred_values.contains(&span.start)
+                (span.start < self.value_cutoff
+                    || !self.deferred_values.contains(&span.start))
+                    && (span.start < self.function_cutoff
+                        || !self.module_functions.contains(&span.start))
             })
     }
 
