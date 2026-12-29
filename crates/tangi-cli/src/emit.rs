@@ -600,11 +600,10 @@ fn source_graph<'a>(
                     validate_deployment_request(&file, target.as_deref().unwrap_or(name), &root)?;
                     Ok(target)
                 },
-                matches!(requests, Requests::Runtime)
-                    && matches!(
-                        file.extension().and_then(|ext| ext.to_str()),
-                        Some("ts" | "tsx" | "mts" | "cts")
-                    ),
+                matches!(
+                    file.extension().and_then(|ext| ext.to_str()),
+                    Some("ts" | "tsx" | "mts" | "cts")
+                ) && !copied_module(&file),
             )?;
             if let Some(map) = map {
                 rewrite_maps.insert(path.clone(), map);
@@ -694,7 +693,7 @@ pub(super) fn test_artifacts(
                     .get(&path)
                     .is_some_and(|p| p.extension().is_some_and(|e| e == "tg"))
                 {
-                    compose(&js, &code, map, None, true)?
+                    compose(&js, &code, map, None, true, None)?
                 } else if let Some(inner) = graph.rewrite_maps.get(&path) {
                     relocate_helper_sources(&compose_maps(&js, inner, &map, true, true)?)?
                 } else {
@@ -1169,6 +1168,17 @@ pub(super) fn inline_sources() -> bool {
     std::env::var_os("TANGI_INLINE_SOURCES").is_some_and(|value| value == "1")
 }
 
+impl Cache {
+    fn update_sources(&mut self, sources: Sources<'_>) {
+        self.sources.retain(|path, _| sources.contains_key(path));
+        for (path, code) in sources {
+            if self.sources.get(&path).map(String::as_str) != Some(code.as_ref()) {
+                self.sources.insert(path, code.into_owned());
+            }
+        }
+    }
+}
+
 fn artifacts_with_selection<'cache>(
     cwd: &Path,
     inputs: Vec<SourceInput<'_>>,
@@ -1201,7 +1211,10 @@ fn artifacts_with_selection<'cache>(
     }
     let mut emitted = emit_typescript_sources(cwd, &graph, mode, selected.as_ref())?;
     let SourceGraph {
-        sources, originals, ..
+        sources,
+        originals,
+        mut rewrite_maps,
+        ..
     } = graph;
     let include_sources = mode == Emit::Js && inline_sources();
     let mut outputs = Files::new();
@@ -1227,6 +1240,7 @@ fn artifacts_with_selection<'cache>(
                 .remove(&name)
                 .with_context(|| format!("missing emitted file {}", name.display()))
         };
+        let rewrite = rewrite_maps.remove(path);
         let declaration = take("d.ts")?;
         let path = output_path(path, prefix)?;
         let destination = cwd.join(layout.directory).join(path);
@@ -1241,7 +1255,8 @@ fn artifacts_with_selection<'cache>(
             }
             Emit::Js => {
                 let js = path.with_extension("js");
-                let map = compose(&js, code, take("js.map")?, Some(&location), include_sources)?;
+                let outer = take("js.map")?;
+                let map = compose(&js, code, outer, Some(&location), include_sources, rewrite)?;
                 outputs.insert(path.with_extension("js.map"), map);
                 outputs.insert(path.with_extension("d.ts"), declaration);
                 outputs.insert(js, take("js")?);
@@ -1260,12 +1275,7 @@ fn artifacts_with_selection<'cache>(
         cache.outputs.retain(|path, _| expected.contains(path));
         cache.outputs.extend(outputs);
         if !standalone {
-            cache.sources.retain(|path, _| sources.contains_key(path));
-            for (path, code) in sources {
-                if cache.sources.get(&path).map(String::as_str) != Some(code.as_ref()) {
-                    cache.sources.insert(path, code.into_owned());
-                }
-            }
+            cache.update_sources(sources);
         }
         #[cfg(test)]
         {
@@ -1773,10 +1783,15 @@ fn compose(
     outer: String,
     location: Option<&SourceMapLocation<'_>>,
     include_sources: bool,
+    rewrite: Option<SourceMap>,
 ) -> Result<String> {
     let _maps = tangi_core::timings::MAPS.start();
     let Some(mut inner) = inline_map(code)? else {
         if let Some(location) = location {
+            if let Some(mut rewrite) = rewrite {
+                rewrite.set_sources([location.source_name(location.module, None)?]);
+                return compose_maps(js, &rewrite, &outer, true, include_sources);
+            }
             let mut map = SourceMap::from_json_string(&outer)?;
             map.set_sources([location.source_name(location.module, None)?]);
             return deployment_map(map, include_sources);
