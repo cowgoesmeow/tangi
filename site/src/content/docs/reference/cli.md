@@ -78,6 +78,8 @@ Check which keys survive an object spread. A required `Settable` field initializ
 
 With Node and TypeScript installed in the consuming project, run `tangi api snapshot --output public-api.json` before migration. Afterwards run `tangi api check public-api.json` to detect removed exports, newly required inputs or incompatible return types. This compares declarations, not runtime behavior. Run your application tests too.
 
+For independent deployments, [check rollback too](/projects/change/#can-we-roll-back-just-the-calculator). `tangi api check public-api.json --rollback --json` reports which direction fails. A new export is fine on upgrade, but a caller using it cannot go back.
+
 ## Compiler service
 
 Ordinary commands work standalone. For repeated checks in a trusted environment, start `tangi serve` and set `TANGI_SERVICE` in the client shell to reuse compiler state. See [runtime configuration](/reference/config/) for target selection.

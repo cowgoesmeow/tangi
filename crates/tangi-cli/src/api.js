@@ -304,10 +304,17 @@ function run(q) {
       }
     }
   }
-  for (const key of Object.keys(q.baseline.entries).sort()) {
-    if (!q.candidate.entries[key]) changes.push({ path:key, export:'*', before:'module', after:'<removed>', reason:'export path removed' });
-    compare(key,exports('before',q.baseline,key),q.candidate.entries[key] ? exports('after',q.candidate,key) : new Map());
+  function checkDirection(from, to, source, target, direction) {
+    const start = changes.length;
+    visited.clear();
+    for (const key of Object.keys(source.entries).sort()) {
+      if (!target.entries[key]) changes.push({ path:key, export:'*', before:'module', after:'<removed>', reason:'export path removed' });
+      compare(key, exports(from,source,key), target.entries[key] ? exports(to,target,key) : new Map());
+    }
+    for (let i = start; i < changes.length; i++) changes[i].direction = direction;
   }
+  checkDirection('before', 'after', q.baseline, q.candidate, 'upgrade');
+  if (q.rollback) checkDirection('after', 'before', q.candidate, q.baseline, 'rollback');
   return { compatible: changes.length === 0, changes };
 }
 try { process.stdout.write(JSON.stringify(run(JSON.parse(fs.readFileSync(0,'utf8'))))); }

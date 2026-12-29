@@ -1,5 +1,10 @@
 # Changelog
 
+## [Tangi 0.48.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.48.0)
+
+- Run `tangi api check --rollback` to check both upgrade and rollback against the same snapshot. The default still allows compatible additions.
+- Use `--json` to see which direction, package path and export failed. Compare shipped declarations and run the same consumer tests on both builds.
+
 ## [Tangi 0.47.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.47.0)
 
 - Use `tangi prove --against trusted.tg` to require fixed specifications and equal results on the selected domain. A changed contract stops the comparison.

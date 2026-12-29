@@ -18,7 +18,7 @@ These are related failures, not proof of a single implementation defect. Plan th
 
 ## Sequence and status
 
-**0.47: Keep agent edits accountable.** Compare a rewrite with a separate trusted implementation and keep its specification fixed.
+**0.48: Rehearse independent rollbacks.** Check both directions of the shipped TypeScript API before replacing one package.
 
 | ID | Proposed slot | Outcome | Depends on | Status |
 |---|---|---|---|---|
@@ -39,8 +39,8 @@ These are related failures, not proof of a single implementation defect. Plan th
 | C2 | 0.44 | Contracts, executable invariants, generated properties and shrinking | E5 | [Released](https://github.com/cowgoesmeow/tangi/releases/tag/v0.44.0) |
 | C3 | 0.45 | Finite models, deterministic scheduling and replayable counterexamples | C2 | [Released](https://github.com/cowgoesmeow/tangi/releases/tag/v0.45.0) |
 | C4 | 0.46 | Restricted proofs with explicit numeric semantics, assumptions and unknown outcomes | C3 | [Released](https://github.com/cowgoesmeow/tangi/releases/tag/v0.46.0) |
-| A3 | 0.47 | Protected specifications, semantic context and checked agent refactors | C4 | [Current](TASKS.md) |
-| A4 | 0.48 | Validate mixed TypeScript adoption and rollback on a real application slice | A3 | Planned |
+| A3 | 0.47 | Protected specifications, semantic context and checked agent refactors | C4 | [Released](https://github.com/cowgoesmeow/tangi/releases/tag/v0.47.0) |
+| A4 | 0.48 | Validate mixed TypeScript adoption and rollback on a real application slice | A3 | [Current](TASKS.md) |
 
 
 ## 0.41 — Make intent checkable, including for agents

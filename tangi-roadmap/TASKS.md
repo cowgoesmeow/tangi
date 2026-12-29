@@ -1,8 +1,7 @@
-# 0.47.0 · Protect the specification during agent edits
+# 0.48.0 · Roll back mixed TypeScript packages
 
-[Previous plan](https://github.com/cowgoesmeow/tangi/blob/v0.46.0/tangi-roadmap/TASKS.md) · [Baseline](BASELINE.md) · [Roadmap](README.md)
+[Previous plan](https://github.com/cowgoesmeow/tangi/blob/v0.47.0/tangi-roadmap/TASKS.md) · [Baseline](BASELINE.md) · [Roadmap](README.md)
 
-- Check a candidate against a separately supplied trusted source. Protect the selected signature and normalized assumptions and postcondition before solving.
-- Require both the guarantee and equality to the previous implementation on the allowed domain. Report both results for a differing witness.
-- Include focused source context in the JSON report and document why a fixed invocation and baseline belong outside the editing agent's control.
-- Verify signature drift, weakened specifications, a passing yet inequivalent rewrite, and an equivalent rewrite. Compare against 0.46.0.
+- Compare both directions of a public API without changing the default upgrade check.
+- Identify rollback-only failures by path and symbol in human and JSON reports.
+- Rehearse installation, upgrade, mixed emit and restoration on disposable Wavelength packages. Check emitted declarations, strict consumers and runtime behavior against 0.47.0.
