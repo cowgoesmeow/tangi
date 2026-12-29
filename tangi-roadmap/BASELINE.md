@@ -1,5 +1,7 @@
 # Local performance baseline
 
+On Linux x64, 0.46.0 vs 0.45.0 passed 9 fast budgets (18 pairs) and 16 calibrated budgets (six pairs). Median cold build: 17.03 vs 17.02 ms; median peak RSS: 50,374 vs 50,212 KiB. [Release evidence](https://github.com/cowgoesmeow/tangi/pull/21).
+
 On Linux x64, 0.45.0 vs 0.44.0 passed 9 fast budgets (18 pairs after a six-pair tail spike) and 16 calibrated budgets (six pairs). Median cold build: 17.28 vs 17.26 ms; median peak RSS: 50,306 vs 50,400 KiB. [Release evidence](https://github.com/cowgoesmeow/tangi/pull/19).
 
 On Linux x64, 0.44.0 vs 0.43.0 passed 9 fast and 16 calibrated budgets (six alternating pairs, CPUs 0,1). Median cold build: 17.02 vs 17.35 ms; median peak RSS: 50,430 vs 50,026 KiB. [Release evidence](https://github.com/cowgoesmeow/tangi/pull/17).
