@@ -1,5 +1,11 @@
 # Changelog
 
+## [Tangi 0.40.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.40.0)
+
+- Run a module with Bun or Node, explain checker errors offline and preview unsaved TypeScript without writing build files.
+- Check a single file in Restricted Mode. In trusted projects, run individual tests, inspect pipeline and propagation hints, and follow definitions across TypeScript and Tangi.
+- Use the signed release inventory for managed compiler updates. Add Zed and Helix integrations and optional Neovim file icons.
+
 ## [Tangi 0.39.2](https://github.com/cowgoesmeow/tangi/releases/tag/v0.39.2)
 
 - Open a saved .tg file in a trusted folder to install a verified compiler automatically on supported systems. Keep using explicit compiler selections and project pins, or set `tangi.compiler.autoInstall` to `prompt` or `never` to control downloads.

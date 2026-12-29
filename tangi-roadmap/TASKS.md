@@ -7,8 +7,8 @@ One release, one candidate. A new user installs the extension, opens `price.tg` 
 ## Distribution and updates
 
 - [ ] Generate a versioned `manifest.json` from verified release archives. Reuse the existing VSIX pin generator. Include schema version, compiler version, channel, host, architecture, libc where relevant, archive name, byte size and archive/executable SHA-256 digests. Sign the manifest and embed the matching copy in the extension. Publish immutable `/releases/<version>/manifest.json` and a signed `/releases/stable.json` pointer only after the referenced downloads pass verification. Use the same data in the CLI updater, installers, Neovim, extension and downloads page.
-- [ ] Keep Linux x64 and ARM64 (glibc) and Windows x64. Add Apple Silicon and Intel macOS. Qualify the Kiri cross-build toolchain and SDK license before use; use a Mac builder where required. Sign, notarize and smoke-test on macOS. Verify the bundled Neovim parser as well as the CLI. Never advertise an unavailable or untested target. Distinguish native results from emulation.
-- [ ] Publish to Open VSX and Microsoft Marketplace. Separate extension version, compatible compiler range and default compiler version. An editor-only fix must be releasable against existing verified archives without rebuilding or retagging the CLI. Verify the downloaded VSIX and its embedded pins in both registries.
+- [ ] Ship Linux x64 and ARM64 (glibc) and Windows x64, distinguishing emulated from native checks. Accept macOS only with SDK access, signing, notarization and native CLI and parser tests. Do not list a target without verified artifacts.
+- [ ] Publish to Open VSX and provide a standalone VSIX for VS Code. Keep editor version, compatible range and default compiler independent. Verify downloaded extension contents and pins.
 - [ ] Check for updates in the background at most once per 24 hours, with HTTP caching, offline startup and a manual check. Verify signatures and reject unsupported schemas, mismatched hosts, corrupt downloads and stale release metadata. Keep installed versions side by side. Switch atomically only after the new server starts; recover the previous working version on failure.
 - [ ] Default to compatible patch updates for managed compilers only. Offer a release-notes link and explicit upgrade or defer for new minor/major releases. Never rewrite a project pin, configured executable or PATH installation. Support disabling checks and automatic updates independently.
 
@@ -21,6 +21,8 @@ One release, one candidate. A new user installs the extension, opens `price.tg` 
 - [ ] Follow definitions and references between `.tg`, `.ts` and `.tsx`, including package re-exports, inline tests and stale builds. Keep normal TypeScript navigation intact. Exercise the same checkout example in VS Code and Neovim.
 - [ ] **VS Code file icon:** verify the existing `.tg` language icon in Explorer and tabs in light and dark themes. Check readability at 16 px. Respect file icon theme overrides; document how to enable language icons without replacing the user's theme.
 - [ ] **Neovim file icon:** provide an optional `.tg` glyph and color for `nvim-web-devicons` and `mini.icons`. Preserve user overrides, support lazy loading, provide a plain-text fallback and require no icon plugin or special font for editing. Verify both providers and a bare Neovim install.
+- [ ] Support Zed and Helix with the same grammar, highlighting and language server. Group Windsurf, VSCodium, RSCode, Cursor and VS Code in the installation guide.
+- [ ] Run saved programs on Bun or Node with mapped errors and exact exit status. Test unsaved previews, Test Explorer, pipeline and propagation hints, type-directed completion, actionable explanations and cross-language navigation.
 
 ## Release evidence
 

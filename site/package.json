@@ -1,6 +1,6 @@
 {
   "name": "tangi-docs",
-  "version": "0.39.2",
+  "version": "0.40.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,7 +11,7 @@
     "check": "oxlint && oxfmt --check && astro check",
     "format": "oxfmt --write",
     "examples": "bun scripts/examples.ts",
-    "deploy": "bun run build && bun run check && bun run examples && cf deploy dist"
+    "deploy": "bun ../scripts/stage-feed.ts && bun run build && bun run check && bun run examples && cf deploy dist"
   },
   "dependencies": {
     "@astrojs/markdown-remark": "7.4.0",
