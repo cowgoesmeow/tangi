@@ -24,9 +24,10 @@ try {
     if (name === "catalog") {
       run(process.execPath, [tsc, ...flags, "--declaration", "--outDir", "dist", file], dir);
     } else {
-      run(cli, ["fmt", "--check", file], dir);
-      run(cli, ["check", file], dir);
-      run(cli, ["build", file, "--emit", "js", "--out-dir", "dist"], dir);
+      cpSync(join(source, name, "pricing.fl"), join(dir, "pricing.fl"));
+      run(cli, ["fmt", "--check", "."], dir);
+      run(cli, ["check", "."], dir);
+      run(cli, ["build", ".", "--emit", "js", "--out-dir", "dist"], dir);
     }
   }
   cpSync(join(source, "consumer.mts"), join(work, "consumer.mts"));

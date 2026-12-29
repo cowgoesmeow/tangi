@@ -23,3 +23,12 @@ for (const [sku, count] of [["missing", 0], ["free", 1], ["book", 0], ["book", 1
     throw new Error(JSON.stringify({ sku, count, actual, expected }));
   }
 }
+
+// The generated package must retain both its public signature and privacy.
+// @ts-expect-error subtotal is package-internal
+export type Internal = typeof import("@everyday/checkout").subtotal;
+// @ts-expect-error the package does not publish its inventory representation
+export type Private = import("@everyday/checkout").Inventory<string>;
+export const typed: (items: Product[], sku: string, count: number) => Promise<Receipt> = checkout;
+// @ts-expect-error quantity must not widen to unknown or any
+export const bad: (items: Product[], sku: string, count: boolean) => Promise<Receipt> = checkout;

@@ -1,4 +1,5 @@
 import trusted { Product, shipping } from "@everyday/catalog"
+import { subtotal } from "./pricing"
 
 struct Inventory<K> {
     entries: Map<K, Product>,
@@ -7,16 +8,6 @@ struct Inventory<K> {
 impl Inventory<K> {
     fn lookup(self, key: K): Option<Product> {
         self.entries |> Map.get(key)
-    }
-}
-
-internal fn subtotal({ cents, stock }: Product, quantity: number): Result<number, string> {
-    if quantity <= 0 {
-        Err("quantity")
-    } else if stock < quantity {
-        Err("stock")
-    } else {
-        Ok(cents * quantity)
     }
 }
 

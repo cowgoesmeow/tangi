@@ -40,6 +40,7 @@ verify() {
   cargo build --locked --profile ci -p floe
   scripts/typecheck-emitted.sh "$CARGO_TARGET_DIR/ci/floe"
   node scripts/verify-contracts.mjs "$CARGO_TARGET_DIR/ci/floe"
+  node tests/everyday/verify.mjs "$CARGO_TARGET_DIR/ci/floe"
   bash scripts/verify-editors.sh "$CARGO_TARGET_DIR/ci/floe"
   for app in hono-api stream-chat readings; do
     (cd "examples/$app" && PATH="$CARGO_TARGET_DIR/ci:$PATH" bun run test)
