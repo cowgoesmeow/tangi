@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use crate::lexer::span::Span;
 use crate::parser::ast::{
     Arg, BinOp, ConstBinding, ExprKind, ItemKind, TemplatePart, TypedArg, TypedExpr, TypedItem,
-    TypedTemplatePart,
+    TypedTemplatePart, UnaryOp,
 };
 use crate::pretty::{self, Document};
 use crate::type_layout::{ERROR_FIELD, OK_FIELD, TAG_FIELD, VALUE_FIELD};
@@ -162,6 +162,20 @@ impl<'a> TypeScriptGenerator<'a> {
                 self.binary(*op, left, right, a, b)
             }
 
+            // Adjacent minus signs would be parsed as JavaScript pre-decrement.
+            ExprKind::Unary {
+                op: UnaryOp::Neg,
+                operand,
+            } if matches!(
+                operand.kind,
+                ExprKind::Unary {
+                    op: UnaryOp::Neg,
+                    ..
+                }
+            ) =>
+            {
+                pretty::concat([pretty::str("-("), self.emit_expr(operand), pretty::str(")")])
+            }
             ExprKind::Unary { op, operand } => {
                 pretty::concat([pretty::str(unaryop_str(*op)), self.emit_expr(operand)])
             }

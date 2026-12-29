@@ -97,3 +97,21 @@ fn solver_proves_and_refutes_the_same_rule_without_vacuity() {
     let edge = "fn charge(x: number): number { x - 1 } fn valid(x: number): boolean { x < -2147483647 } fn fair(x: number, y: number): boolean { x < y }";
     assert_eq!(check(edge, true)["result"], -2147483649_i64);
 }
+
+#[test]
+#[ignore = "requires Z3 and Bun on PATH"]
+fn proof_of_double_negation_matches_emitted_typescript() {
+    let source = "export fn charge(x: number): number { - -x } fn valid(x: number): boolean { true } fn fair(x: number, y: number): boolean { x == y }";
+    assert_eq!(check(source, true)["status"], "proved");
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("rules.tg"), source).unwrap();
+    assert!(
+        Command::new(env!("CARGO_BIN_EXE_tangi"))
+            .current_dir(root.path())
+            .args(["build", "rules.tg"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(Command::new("bun").current_dir(root.path()).args(["-e", "import {charge} from './.tangi/rules.ts'; for (const x of [-2147483648, 0, 5, 2147483647]) if (charge(x) !== x) throw Error('decrement')"]).status().unwrap().success());
+}
