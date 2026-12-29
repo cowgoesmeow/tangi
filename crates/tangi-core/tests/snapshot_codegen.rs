@@ -203,6 +203,10 @@ fn declarations(code: String) -> String {
 }
 
 #[test]
+fn snapshot_contracts() {
+    insta::assert_snapshot!(compile_fixture("contracts"));
+}
+#[test]
 fn snapshot_hello() {
     let output = compile_fixture("hello");
     insta::assert_snapshot!(output);

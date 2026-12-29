@@ -34,6 +34,8 @@ fn host_contract(module: &str) -> &'static str {
             "host Promise and timers; rejection is not a typed domain error; allSettled normalizes reasons"
         }
         "Console" => "host console; effects and host errors retained",
+        "Contract" => "always checked; false throws a labelled contract violation",
+        "Property" => "deterministic bounded samples; reports a reduced failure, not a proof",
         "Number" | "Math" => {
             "native IEEE-754/Math; no finite-value guarantee; native RangeError retained"
         }

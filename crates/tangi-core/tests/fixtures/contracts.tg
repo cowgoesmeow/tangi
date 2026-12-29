@@ -1,0 +1,7 @@
+export fn withdraw(stock: number, quantity: number): number {
+    Contract.requires(quantity > 0, "positive order")
+    const left = stock - quantity
+    Contract.invariant(left >= 0, "stock cannot be negative")
+    Contract.ensures(left + quantity == stock, "stock must balance")
+    left
+}
