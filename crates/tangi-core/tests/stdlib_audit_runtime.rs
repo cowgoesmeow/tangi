@@ -71,6 +71,20 @@ assert(thrown.includes('Contract.ensures: balanced') && /reduced=-?1:/.test(thro
     );
 }
 
+#[test]
+fn module_bindings_cannot_replace_the_property_generator() {
+    strict_run(
+        r#"const globalThis = 1
+const Math = 2
+const Number = 3
+const Array = 4
+export fn run() { Property.integers(17, 7, (n) => n == 0) }"#,
+        r#"let failure = "";
+try { run() } catch (e) { failure = String(e) }
+assert(failure.includes('seed=17 case=1') && failure.includes('reduced=-1:'));"#,
+    );
+}
+
 fn strict_run(source: &str, driver: &str) {
     strict_run_many(&[source], driver);
 }

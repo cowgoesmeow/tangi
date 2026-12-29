@@ -700,9 +700,23 @@ impl<'a> TypeScriptGenerator<'a> {
             let helper = include_str!("../../stdlib/property.ts.inc");
             // Hoist once, outside caller scopes, even when the file has several properties.
             let helper = if self.ctx.local_names.contains("globalThis") {
-                helper.replace("globalThis.", "")
+                let error = if self.ctx.local_names.contains("Error") {
+                    "TypeError"
+                } else {
+                    "Error"
+                };
+                let range = if self.ctx.local_names.contains("RangeError") {
+                    error
+                } else {
+                    "RangeError"
+                };
+                std::borrow::Cow::Owned(
+                    helper
+                        .replace("globalThis.Error", error)
+                        .replace("globalThis.RangeError", range),
+                )
             } else {
-                helper.to_owned()
+                std::borrow::Cow::Borrowed(helper)
             };
             prefix.push(pretty::str(format!("const {name} = {helper};\n\n")));
         }
