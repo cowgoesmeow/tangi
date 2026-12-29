@@ -405,6 +405,7 @@ name = "floe-core"
 version = "0.37.0-privfloe.1"
 dependencies = [
  "ariadne",
+ "base64-simd",
  "bincode",
  "globset",
  "insta",

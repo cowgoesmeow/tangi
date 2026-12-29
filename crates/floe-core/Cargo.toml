@@ -24,6 +24,7 @@ tsrs_module = { version = "=7.1.0-rc.1", optional = true }
 tsrs_project = { version = "=7.1.0-rc.1", optional = true }
 tsrs_tsoptions = { version = "=7.1.0-rc.1", optional = true }
 ariadne.workspace = true
+base64-simd = "0.8"
 bincode = { version = "2", features = ["serde"] }
 globset = "0.4"
 oxc_allocator.workspace = true

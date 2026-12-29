@@ -26,6 +26,8 @@ On repeat builds, Floe can skip checking and emitting unchanged, self-contained 
 
 Input errors include the selected path and a suggested correction. Explicit source paths are relative to the invocation directory; omitted paths use the project's `floe.source` setting or default source directory. If no sources are found, check that selection before changing compiler settings. Discovery excludes hidden directories, `node_modules` and `target`; select a symlink target directly rather than traversing a linked directory inside the source tree.
 
+If TypeScript rejects generated code during a build or test run, the error points back to the original Floe source when a source-map location is available, and retains the generated TypeScript coordinates in parentheses. Handwritten TypeScript errors keep their own file location. Errors without a usable map keep the generated location rather than guessing a Floe location.
+
 ## Condition diagnostics
 
 In 0.17, an incompatible `if` or `else if` branch points to the result expression, rather than the whole block. Correct that branch or make the branch results share a type.

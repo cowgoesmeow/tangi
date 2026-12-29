@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::{Project, number, request};
 
-fn check(diagnostics: &Value) -> Result<(), String> {
+fn check(diagnostics: &Value, files: &serde_json::Map<String, Value>) -> Result<(), String> {
     if diagnostics.is_null() {
         return Ok(());
     }
@@ -15,14 +15,72 @@ fn check(diagnostics: &Value) -> Result<(), String> {
         .as_array()
         .ok_or("TSRS: malformed diagnostics")?;
     if let Some(d) = list.first() {
+        let filename = d["fileName"].as_str().unwrap_or("TSRS");
+        let location = d["pos"].as_u64().and_then(|pos| {
+            let code = files.get(filename)?.as_str()?;
+            diagnostic_location(filename, code, pos as usize)
+        });
         return Err(format!(
             "{} TS{}: {}",
-            d["fileName"].as_str().unwrap_or("TSRS"),
+            location.as_deref().unwrap_or(filename),
             d["code"],
             d["text"]
         ));
     }
     Ok(())
+}
+
+// TSRS's JSON protocol and source maps both use UTF-16 coordinates.
+fn diagnostic_location(filename: &str, code: &str, position: usize) -> Option<String> {
+    let mut remaining = position;
+    let mut line = 0;
+    let mut column = 0;
+    for ch in code.chars() {
+        if remaining == 0 {
+            break;
+        }
+        remaining = remaining.checked_sub(ch.len_utf16())?;
+        if ch == '\n' {
+            line += 1;
+            column = 0;
+        } else {
+            column += ch.len_utf16() as u32;
+        }
+    }
+    if remaining != 0 {
+        return None;
+    }
+    let generated = format!("{filename}:{}:{}", line + 1, column + 1);
+    let mapped = (|| {
+        let encoded = code.trim_end().lines().next_back()?
+            .strip_prefix("//# sourceMappingURL=data:application/json;")?
+            .split_once("base64,")?.1;
+        let bytes = base64_simd::STANDARD.decode_to_vec(encoded).ok()?;
+        let map = oxc_sourcemap::SourceMap::from_json_string(std::str::from_utf8(&bytes).ok()?).ok()?;
+        let table = map.generate_lookup_table();
+        let token = map.lookup_token(&table, line, column)?;
+        let id = token.get_source_id()?;
+        let source = map.get_source(id)?;
+        let content = map.get_source_contents().nth(id as usize)??;
+        let source_line = content.lines().nth(token.get_src_line() as usize)?;
+        let mut units = token.get_src_col() as usize;
+        let mut byte_column = 1;
+        for ch in source_line.chars() {
+            if units == 0 {
+                break;
+            }
+            units = units.checked_sub(ch.len_utf16())?;
+            byte_column += ch.len_utf8();
+        }
+        if units != 0 {
+            return None;
+        }
+        Some(format!(
+            "{source}:{}:{byte_column} (generated TypeScript: {generated})",
+            token.get_src_line() + 1,
+        ))
+    })();
+    Some(mapped.unwrap_or(generated))
 }
 
 impl Project {
@@ -165,31 +223,33 @@ impl Project {
             // This native operation combines diagnostics and both emitters.
             // Keep it visibly opaque instead of attributing it to JS alone.
             let _full = crate::timings::NATIVE_FULL.start();
-            return request(&self.session, "emitToString", &params);
+            let result = request(&self.session, "emitToString", &params)?;
+            check(&result["diagnostics"], &files)?;
+            return Ok(result);
         };
         // Selected-file emit forces emission in TSRS. Preserve noEmitOnError
         // before using it, with the complete project overlay still available.
         if config["compilerOptions"]["noEmitOnError"] == true {
             let _diagnostics = crate::timings::NATIVE_DIAGNOSTICS.start();
             for method in ["getSyntacticDiagnostics", "getSemanticDiagnostics"] {
-                check(&request(&self.session, method, &params)?)?;
+                check(&request(&self.session, method, &params)?, &files)?;
             }
         }
-        let files: Vec<_> = selected
+        let selected_files: Vec<_> = selected
             .iter()
             .map(|path| json!(self.root.join(path)))
             .collect();
         let mut params = params;
-        params["files"] = json!(files);
+        params["files"] = json!(selected_files);
         let mut result = {
             let _declarations = crate::timings::NATIVE_DECLARATIONS.start();
             request(&self.session, "getDeclarationEmit", &params)?
         };
-        check(&result["diagnostics"])?;
+        check(&result["diagnostics"], &files)?;
         if javascript {
             let _javascript = crate::timings::NATIVE_JAVASCRIPT.start();
             let mut js = request(&self.session, "getJavaScriptEmit", &params)?;
-            check(&js["diagnostics"])?;
+            check(&js["diagnostics"], &files)?;
             let outputs = js["outputFiles"]
                 .as_array_mut()
                 .ok_or("TSRS: missing output files")?;
@@ -279,7 +339,6 @@ impl Project {
         });
         drop(setup);
         let result = self.emit_virtual(files, &config, selected.as_ref(), javascript)?;
-        check(&result["diagnostics"])?;
         if result["emitSkipped"] != false {
             return Err("TSRS skipped emit".into());
         }
@@ -336,4 +395,44 @@ fn collect_outputs(
         }
     }
     Ok(outputs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxc_sourcemap::SourceMapBuilder;
+
+    #[test]
+    fn emit_failures_map_utf16_positions_to_original_floe_in_full_and_selected_emits() {
+        let directory = tempfile::tempdir().unwrap();
+        let original = "// original 🦀\n\nexport const bad: string = 1\n";
+        let generated = "// generated 🦀\nexport const bad: string = 1;\n";
+        let mut builder = SourceMapBuilder::default();
+        builder.add_token(1, 13, 2, 13, Some(0), None);
+        let mut map = builder.into_sourcemap();
+        map.set_sources(["source.fl"]);
+        map.set_source_contents(vec![Some(original)]);
+        let code = format!("{generated}//# sourceMappingURL={}\n", map.to_data_url());
+        let sources = BTreeMap::from([(PathBuf::from("source.ts"), code)]);
+        let selected = BTreeSet::from([PathBuf::from("source.ts")]);
+        let project = Project::open(directory.path()).unwrap();
+        for selected in [None, Some(&selected)] {
+            let error = project.emit_batch(&sources, true, selected).unwrap_err();
+            assert!(error.contains("source.fl:3:14"), "{error}");
+            assert!(error.contains("source.ts:2:14"), "{error}");
+            assert!(error.contains("TS2322"), "{error}");
+        }
+    }
+
+    #[test]
+    fn emit_failures_without_maps_keep_generated_file_coordinates() {
+        let directory = tempfile::tempdir().unwrap();
+        let sources = BTreeMap::from([(
+            PathBuf::from("peer.ts"),
+            "// 🦀\nexport const bad: string = 1;\n",
+        )]);
+        let error = Project::open(directory.path()).unwrap()
+            .emit_batch(&sources, true, None).unwrap_err();
+        assert!(error.contains("peer.ts:2:14 TS2322"), "{error}");
+    }
 }
