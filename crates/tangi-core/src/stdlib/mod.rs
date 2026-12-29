@@ -23,6 +23,7 @@ mod set;
 mod string;
 mod url;
 mod url_search_params;
+mod verification;
 
 use std::collections::HashSet;
 use std::sync::{Arc, LazyLock};
@@ -322,6 +323,7 @@ fn build_stdlib() -> Vec<StdlibFn> {
     result::register(&mut fns);
     string::register(&mut fns);
     number::register(&mut fns);
+    verification::register(&mut fns);
     console::register(&mut fns);
     math::register(&mut fns);
     map::register(&mut fns);

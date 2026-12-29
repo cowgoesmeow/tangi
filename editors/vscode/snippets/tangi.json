@@ -1,4 +1,9 @@
 {
+  "Check a property": {
+    "prefix": "property",
+    "body": ["test \"${1:property}\" {", "\tProperty.integers(${2:17}, ${3:100}, (n) => ${4:Number.clamp(n, 0, 100) >= 0})", "}"],
+    "description": "Run a seeded property with a reproducible failure witness"
+  },
   "Record Parameter Function": {
     "prefix": "fnrecord",
     "body": [

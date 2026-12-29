@@ -2032,6 +2032,8 @@ impl Checker {
         // Check for stdlib call: Array.sort(arr), Option.map(opt, fn), etc.
         if let ExprKind::Member { object, field } = &callee.kind
             && let ExprKind::Identifier(module) = &object.kind
+            && !self.local_names.contains(module)
+            && !self.env.has_local_binding(module)
             && let Some(stdlib_fn) = self.stdlib.lookup(module, field)
         {
             let stdlib_params_src = stdlib_fn.params.clone();
@@ -4795,7 +4797,10 @@ impl Checker {
             if self.struct_methods.contains_key(field) {
                 return None;
             }
-            if self.stdlib.lookup(module, field).is_some() {
+            if !self.local_names.contains(module)
+                && !self.env.has_local_binding(module)
+                && self.stdlib.lookup(module, field).is_some()
+            {
                 return None;
             }
             if let Some(overloads) = self.for_block_overloads.get(field) {
@@ -4829,6 +4834,9 @@ impl Checker {
                 let ExprKind::Identifier(module) = &object.kind else {
                     return None;
                 };
+                if self.local_names.contains(module) || self.env.has_local_binding(module) {
+                    return None;
+                }
                 self.stdlib
                     .lookup(module, field)
                     .map(|signature| Type::Function {
@@ -4919,6 +4927,8 @@ impl Checker {
         };
 
         if let Some((module, func_name)) = member_info
+            && !self.local_names.contains(module)
+            && !self.env.has_local_binding(module)
             && let Some(stdlib_fn) = self.stdlib.lookup(module, func_name).cloned()
         {
             self.unused.used_names.insert(module.to_string());
@@ -5119,10 +5129,8 @@ impl Checker {
             self.env.pop_scope();
         }
 
-        // If the right side is a bare function identifier (not a call),
-        // the pipe effectively calls it: `a |> f` means `f(a)`.
-        // Return the function's return type, not the function type itself.
-        if let ExprKind::Identifier(name) = &right.kind {
+        // A bare function or member stage calls the selected value with the pipe input.
+        if let ExprKind::Identifier(name) | ExprKind::Member { field: name, .. } = &right.kind {
             match right_ty {
                 Type::Function {
                     params,

@@ -518,6 +518,7 @@ pub(crate) struct TypeScriptGenerator<'a> {
     pub(super) needs_deep_equal: bool,
     /// One module-local helper, named against bindings in every nested scope.
     pub(super) filter_map_helper: Option<String>,
+    pub(super) property_helper: Option<String>,
     pub(super) record_helper: Option<String>,
     error_constructor: Option<String>,
     pub(super) validation_helpers: std::collections::BTreeMap<String, String>,
@@ -555,6 +556,7 @@ impl<'a> TypeScriptGenerator<'a> {
             current_type_param_bounds: HashMap::new(),
             needs_deep_equal: false,
             filter_map_helper: None,
+            property_helper: None,
             record_helper: None,
             error_constructor: None,
             validation_helpers: std::collections::BTreeMap::new(),
@@ -607,6 +609,7 @@ impl<'a> TypeScriptGenerator<'a> {
             || !self.validation_helpers.is_empty()
             || self.error_constructor.is_some()
             || self.filter_map_helper.is_some()
+            || self.property_helper.is_some()
             || !self.projection_bindings.is_empty())
             && !program.items.iter().any(|item| match &item.kind {
                 ItemKind::Import(_) | ItemKind::ReExport(_) | ItemKind::DefaultExport(_) => true,
@@ -693,6 +696,30 @@ impl<'a> TypeScriptGenerator<'a> {
         if self.needs_deep_equal {
             prefix.push(deep_equal_doc());
         }
+        if let Some(name) = &self.property_helper {
+            let helper = include_str!("../../stdlib/property.ts.inc");
+            // Hoist once, outside caller scopes, even when the file has several properties.
+            let helper = if self.ctx.local_names.contains("globalThis") {
+                let error = if self.ctx.local_names.contains("Error") {
+                    "TypeError"
+                } else {
+                    "Error"
+                };
+                let range = if self.ctx.local_names.contains("RangeError") {
+                    error
+                } else {
+                    "RangeError"
+                };
+                std::borrow::Cow::Owned(
+                    helper
+                        .replace("globalThis.Error", error)
+                        .replace("globalThis.RangeError", range),
+                )
+            } else {
+                std::borrow::Cow::Borrowed(helper)
+            };
+            prefix.push(pretty::str(format!("const {name} = {helper};\n\n")));
+        }
         if let Some(name) = &self.filter_map_helper {
             prefix.push(pretty::str(
                 FILTER_MAP_HELPER.replace("$tangiFilterMap", name),
@@ -700,8 +727,8 @@ impl<'a> TypeScriptGenerator<'a> {
         }
     }
 
-    pub(super) fn match_failure(&mut self, message: &str) -> Document {
-        let constructor = if self.reserved_capture_names.contains("globalThis") {
+    pub(super) fn host_error(&mut self) -> &str {
+        if self.reserved_capture_names.contains("globalThis") {
             if self.error_constructor.is_none() {
                 self.error_constructor = Some(self.fresh_capture_name());
             }
@@ -710,7 +737,11 @@ impl<'a> TypeScriptGenerator<'a> {
                 .expect("allocated constructor alias")
         } else {
             "globalThis.Error"
-        };
+        }
+    }
+
+    pub(super) fn match_failure(&mut self, message: &str) -> Document {
+        let constructor = self.host_error();
         pretty::str(format!("throw new {constructor}(\"{message}\");"))
     }
 

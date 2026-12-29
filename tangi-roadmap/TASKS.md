@@ -1,8 +1,8 @@
-# 0.43.0 · Preserve intent in partial updates
+# 0.44.0 · Executable contracts and smaller failures
 
-[Previous plan](https://github.com/cowgoesmeow/tangi/blob/v0.42.0/tangi-roadmap/TASKS.md) · [Baseline](BASELINE.md) · [Roadmap](README.md)
+[Previous plan](https://github.com/cowgoesmeow/tangi/blob/v0.43.0/tangi-roadmap/TASKS.md) · [Baseline](BASELINE.md) · [Roadmap](README.md)
 
-- Distinguish a payload binding from a bare match catch-all. Retain the warning for a suspicious whole-arm capture.
-- Infer a nullable fallback for a non-null option in qualified and piped calls. Preserve false and present null. Reject unrelated fallback types and unsafe result annotations.
-- Check the emitted declarations, runtime, editor diagnostics and documentation. Exercise every combination of three nullable flags, three optional edits and two volunteer states using disposable inputs.
-- Rehearse upgrade and rollback against 0.42.0. Compare clean builds with incremental outputs, qualify the signed matrix and record results on the draft PR.
+- Give callers, implementations and state transitions separate named checks for preconditions, postconditions and invariants. Failing checks must reach the host and the test runner.
+- Generate reproducible bounded inputs and shrink failing examples. Report the seed, original and reduced witness; never describe passing samples as proof.
+- Exercise success, failure and replay in Tangi and strict TypeScript. Document where to check inputs, results and state, and what cannot be inferred.
+- Qualify editor and standalone use, upgrade and rollback against 0.43.0, both downstream consumers and calibrated performance.

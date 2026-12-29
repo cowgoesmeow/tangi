@@ -6,6 +6,11 @@ from .conftest import URI, open_doc
 from . import fixtures as F
 
 
+@pytest.mark.parametrize("call", ['Contract.requires(1, "positive")', 'Property.integers(1, 5, (x) => x + 1)'])
+def test_contract_and_property_predicates_must_be_boolean(lsp, call):
+    assert "E001" in open_doc(lsp, URI, "export fn verify() { " + call + " }").codes
+
+
 
 def test_nullable_fallback_requires_nullable_output(lsp):
     source = "export fn update(x: Option<boolean>, old: boolean | null): boolean { x |> Option.unwrapOr(old) }"

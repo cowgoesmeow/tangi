@@ -195,6 +195,21 @@ fn nullable_array_joins_distinguish_constructor_holes_from_unknown() {
 }
 
 #[test]
+fn contracts_require_booleans_and_properties_are_synchronous() {
+    for call in [
+        "Contract.requires(3, \"positive\")",
+        "Contract.ensures(true, 1)",
+        "Property.integers(17, 5, (n) => n + 1)",
+        "Property.arrays(0, 10, (xs) => Promise.resolve(true))",
+    ] {
+        let diagnostics = check(&format!("export fn invalid() {{ {call} }}"));
+        assert!(
+            diagnostics.iter().any(|d| d.severity == Severity::Error),
+            "{call}: {diagnostics:?}"
+        );
+    }
+}
+#[test]
 fn a_fallback_can_accept_more_than_the_library_supplies() {
     let diagnostics = check(
         "export fn recover(x: Result<number, string>, f: (string | null) -> number | null): number | null {

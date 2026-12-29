@@ -255,6 +255,12 @@ class TestHoverImprovements403:
         h = hover_text(lsp.hover(URI, 1, 4))
         assert h is not None and "number" in h and "parameter" not in h, f"Got: {h}"
 
+    def test_property_callback_hover(self, lsp):
+        source = "export fn run() { Property.arrays(9, 50, (items) => true) }"
+        open_doc(lsp, URI, source)
+        h = hover_text(lsp.hover(URI, 0, source.index("arrays") + 1))
+        assert h and "arrays" in h and "number" in h and "boolean" in h
+
     def test_stdlib_module_hover(self, lsp):
         open_doc(lsp, URI,F.HOVER_STDLIB_MEMBER)
         h = hover_text(lsp.hover(URI, 1, 25))
