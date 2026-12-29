@@ -43,13 +43,10 @@ fn parseError(error: Error): ApiError {
     ApiError.ParseError(message: error.message)
 }
 
-async fn getJson(url: string): Result<unknown, ApiError> {
-    Http.get(url)
-        |> Promise.await
-        |> Result.mapErr(requestError)?
-        |> Http.json
-        |> Promise.await
-        |> Result.mapErr(parseError)
+fn getJson(url: string): Promise<Result<unknown, ApiError>> {
+    const response = Http.get(url).mapErr(requestError).await?
+
+    Http.json(response).mapErr(parseError).await
 }
 
 fn toProduct(data: ProductResponse): Product {

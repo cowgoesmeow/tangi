@@ -3,6 +3,24 @@ use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
 #[test]
+fn record_destructuring_function_parameters_check_field_types() {
+    let diagnostics = check(
+        "type User = { name: string, age: number }
+         fn greet({ name: display, age }: User): string { display }
+         const greeting = greet({ name: \"Ada\", age: 37 })",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    for source in [
+        "type User = { name: string }\nfn bad({ missing }: User): string { missing }",
+        "type User = { name: string }\nfn bad({ name }: User): number { name }",
+        "fn bad({ name }): string { name }",
+    ] {
+        let diagnostics = check(source);
+        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{source}: {diagnostics:?}");
+    }
+}
+
+#[test]
 fn nullable_record_array_widening_keeps_inferred_variant_arguments_consistent() {
     for (first, second) in [("[1, null]", "[1]"), ("[1]", "[1, null]")] {
         let diagnostics = check(&format!(
@@ -13263,4 +13281,336 @@ const _number: number = identity(user) |> _.name
         errors[0].message.contains("number") && errors[0].message.contains("string"),
         "{errors:?}"
     );
+}
+
+#[test]
+fn lifted_chains_infer_the_selected_payload_without_changing_array_scheduling() {
+    let diagnostics = check(r#"
+async fn label(n: number): string { `n=${n}` }
+fn size(s: string): number { s.length }
+export fn mixed(r: Result<number, string>): Promise<Result<string, string>> {
+    r |> Result.map(label) |> Result.map(size) |> Result.map(label)
+}
+export fn dotted(r: Result<number, string>): Promise<Result<string, string>> { r.map(label).map(size).map(label) }
+export fn direct(o: Option<number>): Promise<Option<number>> { Option.map(Option.map(o, label), size) }
+export fn sync(r: Result<string, number>): Result<number, number> { r.map(size) }
+export fn explicit(p: Promise<number>): Result<Promise<number>, string> { Ok(p) }
+export fn array(xs: Array<number>): Array<Promise<string>> { xs |> Array.map(label) }
+"#);
+    assert!(diagnostics.iter().all(|d| d.severity != Severity::Error), "{diagnostics:?}");
+    for result in ["Result<Promise<string>, string>", "Result<string, string>", "Promise<Result<number, string>>"] {
+        let diagnostics = check(&format!("async fn label(n: number): string {{ \"ok\" }}
+export fn bad(r: Result<number, string>): {result} {{ r |> Result.map(label) }}"));
+        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{result}");
+    }
+}
+
+#[test]
+fn inferred_result_slots_cannot_be_filled_by_reassignment() {
+    for (initial, write) in [("success(1)", "Err(42)"), ("failure(1)", "Ok(42)")] {
+        let diagnostics = check(&format!("fn success(n: number) {{ Ok(n) }}
+            fn failure(n: number) {{ Err(n) }}
+            fn update() {{ let r = {initial}
+ r = {write}
+ r }}"));
+        assert!(has_error(&diagnostics, ErrorCode::TypeMismatch), "{diagnostics:?}");
+    }
+    let diagnostics = check("fn success(n: number) { Ok(n) }
+        fn update() { let r: Result<number, string> = success(1)
+ r = Err(\"bad\")
+ r }");
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
+fn propagation_distinguishes_absent_and_unknown_errors() {
+    let source = "export fn anyError(x: Result<number, string>, tail: Result<number, unknown>) {
+        const n = x?
+        tail
+    }
+    fn success(n: number) { Ok(n) }
+    export fn viaHelper(x: Result<number, string>) { success(x?) }
+    export fn onlyString(x: Result<number, string>) {
+        const n = Ok(1)?
+        Ok(x? + n)
+    }";
+    let program = Parser::new(source).parse_program().expect("valid function");
+    let (diagnostics, names, _, _) = Checker::new().check_with_types(&program);
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    assert!(names["anyError"].contains("unknown"), "{names:?}");
+    assert!(names["onlyString"].contains("Result<number, string>"), "{names:?}");
+    assert!(names["viaHelper"].contains("Result<number, string>"), "{names:?}");
+}
+
+#[test]
+fn parameter_defaults_cannot_await_or_propagate_out_of_the_function() {
+    for source in [
+        "fn f(p: Promise<number>, n: number = p.await) { n }",
+        "fn f(p: Promise<Result<number, string>>, n: number = p.await?): Result<number, string> { Ok(n) }",
+        "fn f(p: Option<number>, n: number = p?): Option<number> { Some(n) }",
+    ] {
+        let diagnostics = check(source);
+        assert!(has_error(&diagnostics, ErrorCode::InvalidTryOperator)
+            || has_error(&diagnostics, ErrorCode::MissingPromiseReturn), "{source}: {diagnostics:?}");
+    }
+    let valid = check("fn callback(p: Promise<number>, run: () -> Promise<number> = () => p.await) { run() }");
+    assert!(!valid.iter().any(|d| d.severity == Severity::Error), "{valid:?}");
+}
+
+#[test]
+fn propagation_infers_the_union_of_early_and_tail_failures() {
+    let source = "export fn total(input: Result<number, string>, load: (number) -> Promise<Result<number, boolean>>, tail: Result<number, number>) {
+        const id = input?
+        const price = load(id).await?
+        tail
+    }";
+    let program = Parser::new(source).parse_program().expect("valid function");
+    let (diagnostics, names, _, _) = Checker::new().check_with_types(&program);
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    let signature = &names["total"];
+    assert!(signature.contains("Promise<Result<number, string | boolean | number>>"), "{signature}");
+}
+
+#[test]
+fn propagation_keeps_container_and_await_explicit() {
+    for source in [
+        "fn invalid(x: Result<number, string>) { x? }",
+        "fn invalid(x: Option<number>) { Ok(x?) }",
+        "fn invalid(x: Result<number, string>) { Some(x?) }",
+        "fn invalid(x: Promise<Result<number, string>>) { Ok(x?) }",
+        "fn invalid(x: Promise<Option<number>>) { Some(x?) }",
+        "fn invalid(x: Result<number, string>): Result<number, boolean> { Ok(x?) }",
+    ] {
+        let diagnostics = check(source);
+        assert!(has_error(&diagnostics, ErrorCode::InvalidTryOperator), "{source}: {diagnostics:?}");
+    }
+    let diagnostics = check("fn independent(x: Result<number, string>) {
+        const add = (y: Option<number>) => Some(y? + 1)
+        const n = x?
+        Ok(add(Some(n)))
+    }");
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
+fn forward_calls_validate_arguments_and_do_not_hoist_values() {
+    let bad = check("fn a() { b(123) }
+fn b(text: string): string { text }");
+    assert!(has_error(&bad, ErrorCode::TypeMismatch), "{bad:?}");
+    let bad = check("fn a() { later }
+const later = 1");
+    assert!(has_error(&bad, ErrorCode::UndefinedName), "{bad:?}");
+}
+
+#[test]
+fn generic_presence_help_offers_a_lossless_representation() {
+    let diagnostics = check("export fn wrap<T>(x: T): Option<T> { Some(x) }");
+    assert!(diagnostics.iter().any(|d| d.help.as_deref().is_some_and(|s| s.contains("enum Maybe<T>"))), "{diagnostics:?}");
+}
+
+#[test]
+fn nested_lift_requires_a_consistent_effect_and_checks_the_awaited_input() {
+    for source in [
+        "fn run<T>(r: Result<number, string>, f: (number) -> T) { r.map(f) }",
+        "fn run(r: Result<number, string>, f: (number) -> Promise<number> | null) { r |> Result.map(f) }",
+    ] {
+        let errors = check(source);
+        assert!(has_error_containing(&errors, "whether this mapper returns a promise"), "{errors:?}");
+    }
+    let bad = check("fn f(r: Result<number, string>, load: (number) -> Promise<string>, double: (number) -> number) { r.map(load).map(double) }");
+    assert!(has_error(&bad, ErrorCode::TypeMismatch), "{bad:?}");
+}
+
+#[test]
+fn optional_match_does_not_drop_guarded_null_or_narrow_mutable_subjects() {
+    for source in [
+        "fn f(x: Option<number | null>, yes: boolean): number { match x { Some(null) when yes -> 0, Some(_) -> x, None -> 0 } }",
+        "fn f(x: Option<number>): number { let y = x
+ match y { Some(_) -> y, None -> 0 } }",
+        "fn f(x: Option<number>): number { match x { Some(_) -> 1, None -> x } }",
+    ] {
+        let diagnostics = check(source);
+        assert!(has_error(&diagnostics, ErrorCode::TypeMismatch), "{source}: {diagnostics:?}");
+    }
+}
+
+#[test]
+fn forward_inference_checks_transitive_inputs_and_results_in_dependency_order() {
+    for source in [
+        "export fn first(): number { later(\"bad\") }\nfn later(x) { x + 1 }",
+        "export fn first(): number { middle() }\nfn middle() { last() }\nfn last() { \"bad\" }",
+    ] {
+        let errors = check(source);
+        assert!(has_error(&errors, ErrorCode::TypeMismatch), "{errors:?}");
+    }
+}
+
+#[test]
+fn forward_calls_keep_each_declarations_lexical_captures() {
+    for source in [
+        "export fn first(): number { later() }
+fn make(useLater: boolean): number { if useLater { later() } else { 1 } }
+const seed = make(false)
+fn later(): number { seed }",
+        "export fn first(): number { later() }
+fn make(): number { 1 }
+const seed = make()
+fn later(): number { seed }",
+        "export fn first(): number { later() }
+const seed = 1
+fn later(): number { seed }",
+        "export fn first(): number { later() }
+const seed = 1
+fn later(x: number = seed) { x }",
+        "export fn first(): number { middle() }
+const x = 1
+fn middle() { last() + x }
+const y = x + 1
+fn last() { y }",
+    ] {
+        let errors = check(source);
+        assert!(!errors.iter().any(|d| d.severity == Severity::Error), "{source}: {errors:?}");
+    }
+    let early = check("export fn first() { later() + seed }
+const seed = 1
+fn later() { seed }");
+    assert!(has_error(&early, ErrorCode::UndefinedName), "{early:?}");
+}
+
+#[test]
+fn forward_function_visibility_does_not_leak_into_module_initializers() {
+    for initializer in [
+        "export const early = later()",
+        "export const early = later",
+        "export const early = { value: later() }",
+        "later()",
+    ] {
+        for prefix in ["", "fn unrelated() { later() }\n"] {
+            let source = format!(
+                "{prefix}{initializer}\nconst seed = 42\nfn later(): number {{ seed }}"
+            );
+            let errors = check(&source);
+            assert!(
+                has_error(&errors, ErrorCode::UndefinedName),
+                "{source}: {errors:?}"
+            );
+        }
+    }
+    let source = "fn unrelated() { later() }
+const seed = 42
+fn later(): number { seed }
+export const valid = later()";
+    let errors = check(source);
+    assert!(
+        !errors.iter().any(|d| d.severity == Severity::Error),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn forward_impl_methods_keep_function_visibility() {
+    let errors = check("struct Counter { value: number }
+impl Counter {
+    fn get(self): number { later() }
+    fn withDefault(self, offset: number = later()): number { self.value + offset }
+}
+fn later(): number { 42 }
+export fn read(counter: Counter): number { counter.get() + counter.withDefault() }");
+    assert!(
+        !errors.iter().any(|d| d.severity == Severity::Error),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn forward_module_initializers_reject_transitive_eager_reads() {
+    for (start, later) in [
+        ("fn start(): number { later() }", "fn later(): number { seed }"),
+        ("fn start() { later() }", "fn later() { seed }"),
+        ("fn start(): number { later() }", "fn later(n: number = seed): number { n }"),
+        ("fn start() { later() }", "fn later() { Option.unwrapOr(_, seed) }"),
+        ("fn add(a: number, b: number): number { a + b }
+fn start(): (number) -> number { add(later(), _) }", "fn later(): number { seed }"),
+    ] {
+        let source = format!("{start}
+export const early = start()
+const seed = 42
+{later}");
+        let errors = check(&source);
+        assert!(
+            errors.iter().any(|d| d.code.as_deref() == Some(ErrorCode::UndefinedName.code())
+                && d.span.start == source.find("start()\nconst seed").unwrap()
+                && d.message.contains("initializer reads `seed`")),
+            "{source}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn forward_module_initializers_preserve_resolved_and_deferred_bindings() {
+    for source in [
+        "fn start(): number { later(1) }
+export const early = start()
+const seed = 42
+fn later(seed: number): number { seed }",
+        "fn start(): number { later(n: 1) }
+export const early = start()
+const seed = 42
+fn later(n: number = seed): number { n }",
+        "fn start(): (number) -> number { (n) => later() + n }
+export const deferred = start()
+const seed = 42
+fn later(): number { seed }",
+        "fn start(): (number) -> number { later(_) }
+export const deferred = start()
+const seed = 42
+fn later(n: number): number { seed + n }",
+        "fn start(useLater: boolean): boolean { useLater && later() }
+export const early = start(false)
+const seed = true
+fn later(): boolean { seed }",
+        "fn start(useLater: boolean): number {
+    match useLater { true -> later(), false -> 1 }
+}
+export const early = start(false)
+const seed = 42
+fn later(): number { seed }",
+        "fn start() { later() }
+export const pending = start()
+const seed = 42
+async fn later(): number {
+    const _ready = Promise.resolve(1) |> await
+    seed
+}",
+        "fn start() { later() }
+export const pending = start()
+const seed = 42
+fn later(): Promise<number> {
+    const _ready = Promise.resolve(1) |> await
+    seed
+}",
+        "fn start() { later(n: 2) }
+fn again() { later() }
+const value = start()
+const seed = 42
+fn later(n: number = seed): number { n }
+export const other = again()",
+    ] {
+        let errors = check(source);
+        assert!(
+            !errors.iter().any(|d| d.severity == Severity::Error),
+            "{source}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn forward_repeated_calls_still_check_newly_omitted_defaults() {
+    let diagnostics = check("fn first() { later(n: 2) }
+fn second() { later() }
+const safe = first()
+export const early = second()
+const seed = 42
+fn later(n: number = seed): number { n }");
+    assert!(diagnostics.iter().any(|d| d.message.contains("initializer reads `seed`")), "{diagnostics:?}");
 }

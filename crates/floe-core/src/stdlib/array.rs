@@ -1,5 +1,6 @@
 use super::{
     ARRAY_FILTER_MAP_CODEGEN, StdlibFn, Type, array_of, fun, option_of, record_of, result_of,
+    map_of,
     stdlib_fn, tv,
 };
 
@@ -41,6 +42,8 @@ pub fn register(fns: &mut Vec<StdlibFn>) {
         stdlib_fn!("Array", "unique", [array_of(t.clone())], array_of(t.clone()), "[...new Set($0)]"),
         stdlib_fn!("Array", "uniqueBy", [array_of(t.clone()), fun(vec![t.clone()], u.clone())], array_of(t.clone()), "(() => { const _a = $0; const _f = $1; const _s = new Set(); return _a.filter(_v => { const _k = _f(_v); if (_s.has(_k)) return false; _s.add(_k); return true; }); })()"),
         stdlib_fn!("Array", "groupBy", [array_of(t.clone()), fun(vec![t.clone()], Type::String)], record_of(Type::String, array_of(t.clone())), "Object.groupBy($0, $1)"),
+        stdlib_fn!("Array", "toMap", [array_of(t.clone()), fun(vec![t.clone()], Type::Tuple(vec![u.clone(), tv(2)]))], map_of(u.clone(), tv(2)), "(<T, K, V>($items: readonly T[], $pair: (item: T) => readonly [K, V]) => { const $map = new Map<K, V>(); $items.forEach(item => { const [key, value] = $pair(item); $map.set(key, value); }); return $map; })($0, $1)"),
+        stdlib_fn!("Array", "indexBy", [array_of(t.clone()), fun(vec![t.clone()], u.clone())], map_of(u.clone(), t.clone()), "(<T, K>($items: readonly T[], $key: (item: T) => K) => { const $map = new Map<K, T>(); $items.forEach(item => $map.set($key(item), item)); return $map; })($0, $1)"),
         stdlib_fn!("Array", "zip", [array_of(t.clone()), array_of(u.clone())], array_of(Type::Tuple(vec![t.clone(), u.clone()])), "(() => { const $array = $0; const $other = $1; const $count = Math.min($array.length, $other.length); const $pairs = []; for (let $index = 0; $index < $count; $index++) $pairs.push([$array[$index], $other[$index]] as const); return $pairs; })()"),
         stdlib_fn!("Array", "from", [array_of(t.clone()), fun(vec![t.clone(), Type::Number], u.clone())], array_of(u.clone()), "Array.from($0, $1)"),
         stdlib_fn!("Array", "mapResult", [array_of(t.clone()), fun(vec![t.clone()], result_of(u.clone(), tv(2)))], result_of(array_of(u.clone()), tv(2)), "(() => { const _a = $0; const _f = $1; const _r = []; for (const _v of _a) { const _res = _f(_v); if (!_res.ok) return _res; _r.push(_res.value); } return { ok: true as const, value: _r }; })()"),

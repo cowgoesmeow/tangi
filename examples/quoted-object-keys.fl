@@ -1,0 +1,5 @@
+// Quoted keys support HTTP headers and other names containing punctuation.
+export const headers = {
+    "Content-Type": "application/json",
+    "X-Request-ID": "request-1",
+}

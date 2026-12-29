@@ -107,6 +107,15 @@ pub struct Resolution {
 }
 
 impl Resolution {
+    pub(crate) fn stable_local(&self, id: ExprId) -> bool {
+        self.references.get(&id).is_some_and(|symbol| {
+            let declaration = self.declaration(*symbol);
+            declaration.module == Module::Local && declaration.span.is_some_and(|span| {
+                !self.imports.contains_key(&span) && !self.unstable_bindings.contains(&span)
+            })
+        })
+    }
+
     pub fn declaration(&self, id: SymbolId) -> &Declaration {
         &self.declarations[id.0]
     }

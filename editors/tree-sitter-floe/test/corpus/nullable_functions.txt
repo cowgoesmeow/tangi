@@ -12,10 +12,13 @@ type ReturnsNullable = (string) -> number | null
     (nullable_type
       (grouped_type
         (function_type
-          (function_type_param (primitive_type))
+          (function_type_param
+            (primitive_type))
           (primitive_type)))))
   (type_declaration
     (type_identifier)
     (function_type
-      (function_type_param (primitive_type))
-      (nullable_type (primitive_type)))))
+      (function_type_param
+        (primitive_type))
+      (nullable_type
+        (primitive_type)))))

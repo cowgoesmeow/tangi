@@ -18,17 +18,103 @@ internal trait Named { fn name(self): string }
 ---
 
 (source_file
-  (internal_declaration (const_declaration (identifier) (primary_expression (number))))
-  (internal_declaration (type_declaration (type_identifier) (primitive_type)))
-  (internal_declaration (struct_declaration (type_identifier) (type_parameters (type_identifier)) (record_type (record_field (identifier) (type_identifier)))))
-  (internal_declaration (enum_declaration (type_identifier) (type_parameters (type_identifier)) (variant (type_identifier) (type_identifier)) (variant (type_identifier))))
-  (internal_declaration (function_declaration (identifier) (type_parameters (type_identifier)) (parameter_list (parameter (identifier) (type_identifier))) (type_identifier) (block (expression_statement (primary_expression (identifier))))))
-  (impl_block (generic_type (type_identifier) (type_arguments (type_identifier)))
-    (function_declaration (identifier) (parameter_list (parameter (self))) (type_identifier) (block (expression_statement (member_expression (primary_expression (self)) (identifier)))))
-    (function_declaration (identifier) (type_parameters (type_identifier)) (parameter_list (parameter (self)) (parameter (identifier) (type_identifier))) (type_identifier) (block (expression_statement (primary_expression (identifier))))))
-  (impl_block (generic_type (type_identifier) (type_arguments (type_identifier)))
-    (function_declaration (identifier) (parameter_list (parameter (self))) (primitive_type) (block (expression_statement (primary_expression (boolean))))))
-  (trait_declaration (type_identifier) (trait_method (identifier) (parameter_list (parameter (self))) (primitive_type))))
+  (internal_declaration
+    (const_declaration
+      (identifier)
+      (primary_expression
+        (number))))
+  (internal_declaration
+    (type_declaration
+      (type_identifier)
+      (primitive_type)))
+  (internal_declaration
+    (struct_declaration
+      (type_identifier)
+      (type_parameters
+        (type_identifier))
+      (record_type
+        (record_field
+          (identifier)
+          (type_identifier)))))
+  (internal_declaration
+    (enum_declaration
+      (type_identifier)
+      (type_parameters
+        (type_identifier))
+      (variant
+        (type_identifier)
+        (type_identifier))
+      (variant
+        (type_identifier))))
+  (internal_declaration
+    (function_declaration
+      (identifier)
+      (type_parameters
+        (type_identifier))
+      (parameter_list
+        (parameter
+          (identifier)
+          (type_identifier)))
+      (type_identifier)
+      (block
+        (expression_statement
+          (primary_expression
+            (identifier))))))
+  (impl_block
+    (generic_type
+      (type_identifier)
+      (type_arguments
+        (type_identifier)))
+    (function_declaration
+      (identifier)
+      (parameter_list
+        (parameter
+          (self)))
+      (type_identifier)
+      (block
+        (expression_statement
+          (member_expression
+            (primary_expression
+              (self))
+            (identifier)))))
+    (function_declaration
+      (identifier)
+      (type_parameters
+        (type_identifier))
+      (parameter_list
+        (parameter
+          (self))
+        (parameter
+          (identifier)
+          (type_identifier)))
+      (type_identifier)
+      (block
+        (expression_statement
+          (primary_expression
+            (identifier))))))
+  (impl_block
+    (generic_type
+      (type_identifier)
+      (type_arguments
+        (type_identifier)))
+    (function_declaration
+      (identifier)
+      (parameter_list
+        (parameter
+          (self)))
+      (primitive_type)
+      (block
+        (expression_statement
+          (primary_expression
+            (boolean))))))
+  (trait_declaration
+    (type_identifier)
+    (trait_method
+      (identifier)
+      (parameter_list
+        (parameter
+          (self)))
+      (primitive_type))))
 
 ===
 Qualified patterns and generic method references
@@ -47,12 +133,66 @@ fn inspect(value: Reply<number>) {
 ---
 
 (source_file
-  (function_declaration (identifier) (parameter_list (parameter (identifier) (generic_type (type_identifier) (type_arguments (primitive_type)))))
+  (function_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (identifier)
+        (generic_type
+          (type_identifier)
+          (type_arguments
+            (primitive_type)))))
     (block
-      (expression_statement (match_expression (primary_expression (identifier))
-        (match_arm (variant_pattern (type_identifier) (type_identifier) (binding_pattern (identifier))) (primary_expression (identifier)))
-        (match_arm (variant_pattern (type_identifier) (type_identifier)) (primary_expression (number)))))
-      (const_declaration (identifier) (member_expression (primary_expression (type_identifier)) (generic_function (identifier) (type_arguments (primitive_type)))))
-      (expression_statement (call_expression (member_expression (primary_expression (identifier)) (generic_function (identifier) (type_arguments (primitive_type)))) (argument_list (argument (primary_expression (identifier))))))
-      (const_declaration (identifier) (primary_expression (object_literal (brace_construct_field (keyword_property) (primary_expression (number))))))
-      (expression_statement (member_expression (primary_expression (identifier)) (keyword_property))))))
+      (expression_statement
+        (match_expression
+          (primary_expression
+            (identifier))
+          (match_arm
+            (variant_pattern
+              (type_identifier)
+              (type_identifier)
+              (binding_pattern
+                (identifier)))
+            (primary_expression
+              (identifier)))
+          (match_arm
+            (variant_pattern
+              (type_identifier)
+              (type_identifier))
+            (primary_expression
+              (number)))))
+      (const_declaration
+        (identifier)
+        (member_expression
+          (primary_expression
+            (type_identifier))
+          (generic_function
+            (identifier)
+            (type_arguments
+              (primitive_type)))))
+      (expression_statement
+        (call_expression
+          (member_expression
+            (primary_expression
+              (identifier))
+            (generic_function
+              (identifier)
+              (type_arguments
+                (primitive_type))))
+          (argument_list
+            (argument
+              (primary_expression
+                (identifier))))))
+      (const_declaration
+        (identifier)
+        (primary_expression
+          (object_literal
+            (brace_construct_field
+              (keyword_property)
+              (primary_expression
+                (number))))))
+      (expression_statement
+        (member_expression
+          (primary_expression
+            (identifier))
+          (keyword_property))))))

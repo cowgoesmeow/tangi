@@ -108,6 +108,8 @@ const descriptions: Record<string, string> = {
   uniqueBy: "Keep the first value for each callback key, using JavaScript Set equality.",
   groupBy:
     "Group elements into a record by the callback's string key; requires Object.groupBy support.",
+  toMap: "Build a Map from key/value pairs in one pass. Later entries replace earlier values.",
+  indexBy: "Index items in a Map by key. The last item for a duplicate key wins.",
   zip: "Combine two containers into pairs.",
   from: "Map an array with a callback receiving both value and index.",
   mapResult: "Map with a Result callback, stopping at the first Err.",
@@ -203,6 +205,8 @@ const descriptions: Record<string, string> = {
   source: "Read the regular expression's pattern source.",
   flags: "Read the regular expression's flags.",
   mapErr: "Transform the Err value, leaving Ok unchanged.",
+  withError:
+    "Replace any error with a value evaluated at the call site. Use mapErr for lazy conversion.",
   isOk: "Test whether a Result is Ok.",
   isErr: "Test whether a Result is Err.",
   toOption: "Convert Ok(value) to Some(value), discarding Err as None.",
@@ -307,6 +311,20 @@ for (const file of readdirSync(root)
     const signature = `${module}.${name}(${parameters}) -> ${type(args[variadic ? 2 : 3])}`;
     const description = overrides[`${module}.${name}`] ?? descriptions[name];
     if (!description) throw new Error(`Missing description: ${module}.${name}`);
+    const lifted =
+      (module === "Result" || module === "Option") &&
+      (["map", "flatMap", "orElse"].includes(name) || (module === "Result" && name === "mapErr"));
+    if (lifted) {
+      entries.push({
+        module,
+        name,
+        signature,
+        description:
+          description +
+          " Dot calls are supported. A promised receiver or callback result lifts the container into a promise.",
+      });
+      continue;
+    }
     entries.push({ module, name, signature, description });
   }
 }

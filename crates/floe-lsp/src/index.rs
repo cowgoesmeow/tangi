@@ -1003,6 +1003,36 @@ fn collect_jsx(element: &TypedJsxElement, symbols: &mut Vec<Symbol>) {
 }
 
 fn push_param_symbol(param: &TypedParam, symbols: &mut Vec<Symbol>) {
+    if let Some(destructure) = &param.destructure {
+        let mut push = |name: &str, span: floe_core::lexer::span::Span| {
+            symbols.push(Symbol {
+                name: name.to_string(),
+                kind: SymbolKind::VARIABLE,
+                start: span.start,
+                end: span.end,
+                import_source: None,
+                detail: format!("parameter {name}"),
+                first_param_type: None,
+                owner_type: None,
+                has_receiver: false,
+                variant_shape: None,
+                infer_return: false,
+            });
+        };
+        match destructure {
+            floe_core::parser::ast::ParamDestructure::Object(fields) => {
+                for field in fields {
+                    push(field.bound_name(), field.binding_span);
+                }
+            }
+            floe_core::parser::ast::ParamDestructure::Array(names) => {
+                for name in names {
+                    push(name, param.span);
+                }
+            }
+        }
+        return;
+    }
     let type_ann = param
         .type_ann
         .as_ref()

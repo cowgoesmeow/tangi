@@ -387,7 +387,7 @@ impl Lowerer<'_> {
         let mut fields = Vec::new();
         let mut inside_braces = false;
         // Pending field name waiting to see if a `: alias` follows
-        let mut pending_field: Option<String> = None;
+        let mut pending_field: Option<ObjectDestructureField> = None;
         let mut expect_alias = false;
 
         for token in node.children_with_tokens() {
@@ -413,19 +413,23 @@ impl Lowerer<'_> {
             match kind {
                 SyntaxKind::IDENT if expect_alias => {
                     // This ident is the alias after `:`
-                    let field = pending_field.take().unwrap();
-                    fields.push(ObjectDestructureField {
-                        field,
-                        alias: Some(token.text().to_string()),
-                    });
+                    if let Some(mut field) = pending_field.take() {
+                        field.alias = Some(token.text().to_owned());
+                        field.binding_span = self.token_span(token);
+                        fields.push(field);
+                    }
                     expect_alias = false;
                 }
                 SyntaxKind::IDENT => {
                     // Flush any pending field without alias
                     if let Some(field) = pending_field.take() {
-                        fields.push(ObjectDestructureField { field, alias: None });
+                        fields.push(field);
                     }
-                    pending_field = Some(token.text().to_string());
+                    pending_field = Some(ObjectDestructureField {
+                        field: token.text().to_owned(),
+                        alias: None,
+                        binding_span: self.token_span(token),
+                    });
                 }
                 SyntaxKind::COLON if pending_field.is_some() => {
                     expect_alias = true;
@@ -433,7 +437,7 @@ impl Lowerer<'_> {
                 _ => {
                     // Comma or other — flush pending field without alias
                     if let Some(field) = pending_field.take() {
-                        fields.push(ObjectDestructureField { field, alias: None });
+                        fields.push(field);
                     }
                     expect_alias = false;
                 }
@@ -442,7 +446,7 @@ impl Lowerer<'_> {
 
         // Flush trailing field (e.g. `{ error }` with no trailing comma)
         if let Some(field) = pending_field {
-            fields.push(ObjectDestructureField { field, alias: None });
+            fields.push(field);
         }
 
         fields

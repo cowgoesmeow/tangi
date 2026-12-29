@@ -253,13 +253,12 @@ enum Filter {
 (source_file
   (enum_declaration
     name: (type_identifier)
-    
-      (variant
-        name: (type_identifier))
-      (variant
-        name: (type_identifier))
-      (variant
-        name: (type_identifier))))
+    (variant
+      name: (type_identifier))
+    (variant
+      name: (type_identifier))
+    (variant
+      name: (type_identifier))))
 
 ===
 Type declaration - union with fields
@@ -275,16 +274,15 @@ enum Validation {
 (source_file
   (enum_declaration
     name: (type_identifier)
-    
-      (variant
-        name: (type_identifier)
-        (variant_field
-          name: (identifier)
-          type: (primitive_type)))
-      (variant
-        name: (type_identifier))
-      (variant
-        name: (type_identifier))))
+    (variant
+      name: (type_identifier)
+      (variant_field
+        name: (identifier)
+        type: (primitive_type)))
+    (variant
+      name: (type_identifier))
+    (variant
+      name: (type_identifier))))
 
 ===
 Export function
@@ -387,8 +385,8 @@ fn _test(): number {
     body: (block
       (use_declaration
         binding: (object_pattern
-          (identifier)
-          (identifier))
+          name: (identifier)
+          name: (identifier))
         call: (call_expression
           function: (primary_expression
             (identifier))
@@ -574,12 +572,17 @@ type State = "ready" | "done"
 (source_file
   (type_declaration
     (type_identifier)
-    (record_type (record_field (identifier) (primitive_type))))
+    (record_type
+      (record_field
+        (identifier)
+        (primitive_type))))
   (type_declaration
     (type_identifier)
     (string_union_type
-      (string (string_content))
-      (string (string_content)))))
+      (string
+        (string_content))
+      (string
+        (string_content)))))
 
 ===
 Opaque nominal declarations and single variant wrapper
@@ -594,12 +597,20 @@ opaque type RawId = string
 (source_file
   (struct_declaration
     (type_identifier)
-    (type_parameters (type_identifier))
-    (record_type (record_field (identifier) (type_identifier))))
+    (type_parameters
+      (type_identifier))
+    (record_type
+      (record_field
+        (identifier)
+        (type_identifier))))
   (enum_declaration
     (type_identifier)
-    (variant (type_identifier) (primitive_type)))
-  (type_declaration (type_identifier) (primitive_type)))
+    (variant
+      (type_identifier)
+      (primitive_type)))
+  (type_declaration
+    (type_identifier)
+    (primitive_type)))
 
 ===
 Generic and primitive inherent implementations
@@ -613,20 +624,36 @@ import { for Box } from "box"
 
 (source_file
   (impl_block
-    (generic_type (type_identifier) (type_arguments (type_identifier)))
+    (generic_type
+      (type_identifier)
+      (type_arguments
+        (type_identifier)))
     (function_declaration
       (identifier)
-      (parameter_list (parameter (self)))
+      (parameter_list
+        (parameter
+          (self)))
       (type_identifier)
-      (block (expression_statement
-        (member_expression (primary_expression (self)) (identifier))))))
+      (block
+        (expression_statement
+          (member_expression
+            (primary_expression
+              (self))
+            (identifier))))))
   (impl_block
     (primitive_type)
     (function_declaration
       (identifier)
-      (parameter_list (parameter (self)))
+      (parameter_list
+        (parameter
+          (self)))
       (primitive_type)
-      (block (expression_statement (primary_expression (self))))))
+      (block
+        (expression_statement
+          (primary_expression
+            (self))))))
   (import_declaration
-    (import_for_specifier (type_identifier))
-    (string (string_content))))
+    (import_for_specifier
+      (type_identifier))
+    (string
+      (string_content))))

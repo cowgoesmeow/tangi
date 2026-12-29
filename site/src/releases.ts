@@ -1,5 +1,11 @@
 export const releases = [
   {
+    tag: "v0.38.0-privfloe.1",
+    date: "2026-12-29",
+    name: "Everyday Floe",
+    text: "Chain sync and async Result or Option callbacks with the same methods. Use .await? to propagate failures, destructure record parameters and pass quoted keys to web APIs.",
+  },
+  {
     tag: "v0.37.0-privfloe.1",
     date: "2026-12-28",
     name: "Library contracts and editor feedback",

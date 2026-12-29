@@ -34,6 +34,45 @@ bun run qualify:performance compare PREVIOUS CANDIDATE controls.json > qualifica
 
 Six alternating pairs cover the first and repeat builds of 1,000 files, a shared dependency watch edit, editor latency and peak RSS with many open documents and dependency churn, and eight generated workloads plus bundle size. Each workload uses the median candidate/control ratio. Its limit is the largest symmetric variation in the control pairs, capped at 1.20. Missing observations or an obsolete calibration fail the run. Schema 2 uses 15 rounds of 32,768 calls per generated workload.
 
+## 0.38 qualification
+
+Staged Linux x64 (`8acf15d543afc8a026e332cceae11f536c14cd780b852aeba12c9272d7ed9b06`) against published 0.37.0-privfloe.1, CPUs 0,1, Bun 1.4.5, Node 26.15.1. Fast rows use 6 alternating pairs, median / p95. See the [candidate decisions](TASKS.md#evidence-and-decisions) for cache eligibility and allocation experiments.
+
+| Fast workload | 0.37 | 0.38 | Decision |
+|---|---:|---:|---|
+| cold build ms | 17.3185 / 19.0756 | 16.5203 / 18.089 | Pass |
+| check 25 ms | 17.4523 / 19.4783 | 17.1763 / 18.9269 | Pass |
+| runtime 250k ms | 0.6938 / 0.942 | 0.6131 / 0.8822 | Pass |
+| warm edit ms | 0.1314 / 0.3404 | 0.1428 / 0.2599 | Pass |
+| foreign edit ms | 0.3702 / 0.5777 | 0.3601 / 0.5423 | Pass |
+| hover ms | 0.042 / 0.2433 | 0.0445 / 0.1849 | Pass |
+| peak rss kib | 49672 / 50088 | 50154 / 50712 | Pass |
+| test 50 ms | 158.1261 / 184.3681 | 158.2022 / 183.5858 | Pass |
+| test 50 peak rss kib | 30712 / 30992 | 30710 / 31064 | Pass |
+
+Six self-pairs of 0.37 established the scale limits before comparison. 6 candidate pairs; columns are medians (ranges). The ratio is the median of individual paired ratios, not the quotient of the medians.
+
+| Scale workload | 0.37 | 0.38 | Ratio | Limit | Decision |
+|---|---:|---:|---:|---:|---|
+| directory first ms | 340.1459 (329.3989–385.723) | 339.0396 (334.437–346.7116) | 0.9901 | 1.052 | Pass |
+| directory repeat ms | 22.6933 (20.4976–23.1973) | 22.8186 (20.6849–24.9318) | 1.04 | 1.1263 | Pass |
+| incremental watch ms | 159.8691 (158.5781–164.7618) | 162.3735 (157.3925–163.048) | 1.0123 | 1.0524 | Pass |
+| open documents peak kib | 540098 (520700–556400) | 550858 (542936–561596) | 1.0221 | 1.0229 | Pass |
+| open documents edit ms | 32.6922 (31.7656–33.7767) | 33.6332 (32.1456–37.3848) | 1.043 | 1.1083 | Pass |
+| dependency churn peak kib | 153086 (150144–160548) | 150962 (150804–155484) | 0.9933 | 1.2 | Pass |
+| dependency churn ms | 80.0517 (78.0573–85.6939) | 80.0892 (78.8232–82.8715) | 1.0005 | 1.0841 | Pass |
+| generated matching ms | 0.0898 (0.0878–0.105) | 0.1025 (0.0901–0.1176) | 1.1376 | 1.2 | Pass |
+| generated nested ms | 0.1228 (0.1084–0.1273) | 0.1166 (0.1113–0.1279) | 0.9612 | 1.1016 | Pass |
+| generated pipes ms | 0.1091 (0.1047–0.1131) | 0.1091 (0.104–0.1122) | 1.0008 | 1.1703 | Pass |
+| generated partials ms | 0.1017 (0.0984–0.1095) | 0.1026 (0.0987–0.1063) | 1.0129 | 1.0908 | Pass |
+| generated collections ms | 1.8795 (1.8338–1.9026) | 1.9157 (1.8339–2.1134) | 1.0277 | 1.0896 | Pass |
+| generated records ms | 0.2461 (0.238–0.2485) | 0.2444 (0.2353–0.2478) | 0.9969 | 1.2 | Pass |
+| generated propagation ms | 2.152 (2.0929–2.3905) | 2.1613 (2.0777–2.3741) | 0.9968 | 1.0804 | Pass |
+| generated strings ms | 0.7843 (0.7518–1.0692) | 0.7884 (0.7485–0.8137) | 0.9999 | 1.0811 | Pass |
+| generated bundle bytes | 723 (723–723) | 723 (723–723) | 1 | 1 | Pass |
+
+All 25 budgets passed in six pairs against 0.37. Generated propagation was close to parity (0.997× elapsed time). Generated matching took 13.8% longer, the largest paired increase, within its calibrated limit.
+
 ## 0.37 qualification
 
 Compared the staged Linux x64 executable (SHA-256 `df2dee2732d4d4defc6e6f612105697b7683835f5140a2d13de6928dc2647f26`) with the published 0.36.0-privfloe.2 control on CPUs 0 and 1, Bun 1.4.5, Node 26.15.1. Both independent six-pair runs passed all nine fast budgets. First-run values are median / p95. See the [control and library experiment](#037-control-and-library-experiment) for the host and toolchains.

@@ -29,14 +29,17 @@ fn fingerprint_directory(
     key: &mut DefaultHasher,
     checked: &mut DirectoryFingerprints,
 ) -> Option<()> {
-    // Ambient declarations and installed TS libraries can affect inferred
-    // declarations without changing any source in the closed graph.
+    // Installed ambient declarations and TS libraries require an external-file
+    // inventory. Self-contained compiler options can instead be hashed in full.
     for parent in dir.ancestors() {
         if !checked.ambient.insert(parent.to_owned()) {
             break;
         }
-        if parent.join("tsconfig.json").try_exists().ok()?
-            || parent.join("node_modules/@types").is_dir()
+        let config = parent.join("tsconfig.json");
+        if config.try_exists().ok()? {
+            fingerprint_tsconfig(&config, key)?;
+        }
+        if parent.join("node_modules/@types").is_dir()
             || parent
                 .join("node_modules/typescript/lib/lib.es5.d.ts")
                 .try_exists()
@@ -57,6 +60,45 @@ fn fingerprint_directory(
             fs::read(config).ok()?.hash(key);
         }
     }
+    Some(())
+}
+
+fn fingerprint_tsconfig(path: &Path, key: &mut DefaultHasher) -> Option<()> {
+    let text = fs::read_to_string(path).ok()?;
+    let config: serde_json::Value =
+        serde_json::from_str(&floe_core::resolve::strip_jsonc_comments(&text)).ok()?;
+    let config = config.as_object()?;
+    if config.keys().any(|key| key != "compilerOptions") {
+        return None;
+    }
+    if let Some(options) = config.get("compilerOptions") {
+        for (name, value) in options.as_object()? {
+            let safe = match name.as_str() {
+                "target" | "module" | "moduleResolution" | "rootDir" | "outDir" | "jsx"
+                | "newLine" => value.is_string(),
+                "types" => value.as_array().is_some_and(Vec::is_empty),
+                "strict" | "strictNullChecks" | "strictFunctionTypes" | "strictBindCallApply"
+                | "strictPropertyInitialization" | "noImplicitAny" | "noImplicitThis"
+                | "alwaysStrict" | "useUnknownInCatchVariables" | "noUnusedLocals"
+                | "noUnusedParameters" | "noImplicitReturns" | "noFallthroughCasesInSwitch"
+                | "noUncheckedIndexedAccess" | "exactOptionalPropertyTypes"
+                | "skipLibCheck" | "skipDefaultLibCheck" | "declaration" | "declarationMap"
+                | "sourceMap" | "inlineSourceMap" | "inlineSources" | "noEmit"
+                | "noEmitOnError" | "emitDeclarationOnly" | "removeComments"
+                | "esModuleInterop" | "allowSyntheticDefaultImports"
+                | "forceConsistentCasingInFileNames" | "isolatedModules"
+                | "verbatimModuleSyntax" | "allowImportingTsExtensions"
+                | "resolveJsonModule" => value.is_boolean(),
+                _ => false,
+            };
+            if !safe {
+                return None;
+            }
+        }
+    }
+    path.hash(key);
+    text.hash(key);
+    floe_core::timings::CONTEXT_BYTES.add(text.len());
     Some(())
 }
 
@@ -380,10 +422,8 @@ impl Standalone {
             return None;
         };
         floe_core::timings::CACHE_ELIGIBLE.add(1);
-        // Context eligibility must be established before reading source text.
-        // Configured/ambient projects cannot use this cache and their compiler
-        // will read the inputs itself. Keep all resolution/context probes above
-        // the reads so rejecting reuse does not duplicate that cold-path work.
+        // Establish eligibility before source reads so conservative fallbacks
+        // do not duplicate the real compiler's input work.
         for module in &mut modules {
             let source = fs::read_to_string(&module.path).ok()?;
             floe_core::timings::record_path("read", &module.path);

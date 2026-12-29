@@ -8,17 +8,19 @@ Count warm readings in Floe and call the result from TypeScript. You’ll add a 
 
 This experimental [independent fork](/why/) publishes binaries, not source. Pin the compiler because syntax and output can change before 1.0.
 
-Install [mise](https://mise.jdx.dev/getting-started.html) and [Bun](https://bun.sh/) first. The [release downloads](https://github.com/cowgoesmeow/floe-releases/releases/tag/v0.37.0-privfloe.1) support Linux x64 and ARM64 with glibc, and Windows x64.
+Install [mise](https://mise.jdx.dev/getting-started.html) and [Bun](https://bun.sh/) first. The [release downloads](https://github.com/cowgoesmeow/floe-releases/releases/tag/v0.38.0-privfloe.1) support Linux x64 and ARM64 with glibc, and Windows x64.
 
 ```sh
-mise exec github:cowgoesmeow/floe-releases@0.37.0-privfloe.1 -- floe init ice-log
+mise exec github:cowgoesmeow/floe-releases@0.38.0-privfloe.1 -- floe init ice-log
 cd ice-log
-mise use github:cowgoesmeow/floe-releases@0.37.0-privfloe.1
+mise use github:cowgoesmeow/floe-releases@0.38.0-privfloe.1
 mise exec -- floe --version
 bun install
 ```
 
-Expect `floe 0.37.0-privfloe.1`. Commit `mise.toml` so teammates can run `mise install`. With mise activated you can omit `mise exec --` throughout these guides. The [editor extension](/projects/editor/) can use this project pin or install its own verified compiler for editor features.
+Expect `floe 0.38.0-privfloe.1`. Commit `mise.toml` so teammates can run `mise install`. With mise activated you can omit `mise exec --` throughout these guides. The [editor extension](/projects/editor/) can use this project pin or install its own verified compiler for editor features.
+
+If a newly published pin is missing from mise’s version mirror, run `MISE_USE_VERSIONS_HOST=false mise install` to query GitHub directly. Keep the exact pin and checksum checks; do not switch to `latest`. In PowerShell, set `$env:MISE_USE_VERSIONS_HOST = 'false'` for that shell first.
 
 ## Package imports
 
@@ -67,6 +69,12 @@ Run `bun main.ts`. It prints `2`. Bun resolves the package import to JavaScript;
 Next: [build a readings CLI](/tutorials/readings/), take the [language tour](/language/tour/) or [build JavaScript for Node](/projects/modules/#deployable-esm).
 
 ## Upgrade
+
+### Upgrade from 0.37
+
+Update the CLI and editor together. Recheck every caller that passes a promise-returning function to Result or Option combinators. For example, `result.map(load)` now returns a promise of the result, not a result containing a promise. Await it at the boundary, or construct `Ok(promise)` to keep a promise as data. See [async transformations and flow](/language/errors/#chain-sync-and-async-transformations).
+
+Rebuild package producers before their consumers. Imported fields and enum payloads now get stricter checks. For rollback, restore the 0.37.0-privfloe.1 compiler, editor 0.37.1, sources, lockfile and previous artifacts together.
 
 ### Upgrade from 0.36
 
@@ -128,9 +136,9 @@ The new [sibling TypeScript layout](/projects/modules/#generate-a-sibling-tree-f
 
 ### Upgrade from 0.27 or a 1.0 preview
 
-The 1.0 previews have been retired. Replace any preview pin explicitly. If you installed a 1.x editor preview, [install the 0.37 extension](/projects/editor/) manually because its version is lower.
+The 1.0 previews have been retired. Replace any preview pin explicitly. If you installed a 1.x editor preview, [install the 0.38 extension](/projects/editor/) manually because its version is lower.
 
-Keep your previous application artifact, lockfile, compiler and editor together. Change only the Floe pin to `0.37.0-privfloe.1`, run `mise install`, and refresh the pin in your lockfile with `mise lock github:cowgoesmeow/floe-releases@0.37.0-privfloe.1`. Rebuild the producer, typecheck downstream callers and restart the language server. On rollback, restore the previous application before rebuilding with the old pin.
+Keep your previous application artifact, lockfile, compiler and editor together. Change only the Floe pin to `0.38.0-privfloe.1`, run `mise install`, and refresh the pin in your lockfile with `mise lock github:cowgoesmeow/floe-releases@0.38.0-privfloe.1`. Rebuild the producer, typecheck downstream callers and restart the language server. On rollback, restore the previous application before rebuilding with the old pin.
 
 Apply the 0.35 declaration migration below before checking. Rebuild even if the source hasn’t changed: RC1 could misgroup a `match` inside a larger expression or drop part of a shorthand predicate. Check these cases if the new compiler reports an error:
 
@@ -140,7 +148,7 @@ Apply the 0.35 declaration migration below before checking. Rebuild even if the 
 
 ### Upgrade from 0.26 or 0.25
 
-Use the 0.37 pin above, run `mise install`, and refresh only Floe in an existing mise lockfile with `mise lock github:cowgoesmeow/floe-releases@0.37.0-privfloe.1`. Rebuild and test your TypeScript callers. Apply the 0.35 declaration migration below before checking. If you use [toNullable](/projects/interop/#returning-null-to-typescript), rebuild the producer before upgrading its callers. Keep native binaries beside their CommonJS loaders.
+Use the 0.38 pin above, run `mise install`, and refresh only Floe in an existing mise lockfile with `mise lock github:cowgoesmeow/floe-releases@0.38.0-privfloe.1`. Rebuild and test your TypeScript callers. Apply the 0.35 declaration migration below before checking. If you use [toNullable](/projects/interop/#returning-null-to-typescript), rebuild the producer before upgrading its callers. Keep native binaries beside their CommonJS loaders.
 
 Install the matching [editor extension](/projects/editor/) and restart the language server. Roll back your source, compiler pin, lockfile, package mappings, editor and deployable output together. For 0.25, disable the fork extension; there was no VSIX.
 
@@ -148,7 +156,7 @@ The [migration cookbook](/tutorials/cookbook/) and [backend tutorial](/tutorials
 
 ### Upgrade from 0.22, 0.23 or 0.24
 
-Use the 0.37 pin above in your project and run `mise install`. If you track a lockfile, refresh just Floe with `mise lock github:cowgoesmeow/floe-releases@0.37.0-privfloe.1`. Restart your language server, rebuild and check your TypeScript callers. Apply the 0.35 declaration migration before checking.
+Use the 0.38 pin above in your project and run `mise install`. If you track a lockfile, refresh just Floe with `mise lock github:cowgoesmeow/floe-releases@0.38.0-privfloe.1`. Restart your language server, rebuild and check your TypeScript callers. Apply the 0.35 declaration migration before checking.
 
 Keep the previous manifest, scripts, lockfile and deployment together. Restore them with the compiler on rollback: 0.24 has no `floe add imports` command.
 
@@ -161,11 +169,11 @@ Coming from 0.22? A partial application can report a callback error where you de
 Version 0.22 changes source syntax. Keep your previous source revision, compiler pin, lockfile and built application together for rollback. With Node and TypeScript installed in the consuming project, run `floe api snapshot --output public-api.json` before changing compilers.
 
 ```sh
-mise use github:cowgoesmeow/floe-releases@0.37.0-privfloe.1
+mise use github:cowgoesmeow/floe-releases@0.38.0-privfloe.1
 mise exec -- floe --version
 ```
 
-If you use a mise lockfile, refresh only this tool with `mise lock github:cowgoesmeow/floe-releases@0.37.0-privfloe.1`. Restart your editor's language server. On a clean branch, preview the migration before writing changes. Replace `src` with your Floe source directory.
+If you use a mise lockfile, refresh only this tool with `mise lock github:cowgoesmeow/floe-releases@0.38.0-privfloe.1`. Restart your editor's language server. On a clean branch, preview the migration before writing changes. Replace `src` with your Floe source directory.
 
 ```sh
 floe check src --fix --dry-run

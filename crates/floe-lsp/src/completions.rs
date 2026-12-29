@@ -31,6 +31,62 @@ use super::index::{SymbolIndex, VariantShapeHint, symbol_kind_to_completion};
 use super::stdlib_hover;
 use super::{BUILTINS, FloeLsp, KEYWORDS, position_to_offset, word_prefix_at_offset};
 
+fn builtin_member(receiver: &str, prefix: &str) -> Option<CompletionItem> {
+    let (label, kind, detail) = match receiver {
+        "Promise" => ("await", CompletionItemKind::KEYWORD, "Await a promise; append ? to propagate a Result or Option"),
+        "number" => ("toString", CompletionItemKind::METHOD, "toString(radix?: number): string"),
+        _ => return None,
+    };
+    label.starts_with(prefix).then(|| CompletionItem {
+        label: label.into(),
+        kind: Some(kind),
+        detail: Some(detail.into()),
+        ..Default::default()
+    })
+}
+
+fn add_lifted_methods(
+    registry: &StdlibRegistry,
+    receiver: Option<&floe_core::checker::Type>,
+    prefix: &str,
+    items: &mut Vec<CompletionItem>,
+) {
+    let Some(receiver) = receiver else { return };
+    // Reuse checker dispatch, including Promise adoption, rather
+    // than suggesting module functions that cannot be dot-called.
+    for function in registry.all_functions() {
+        if !function.name.starts_with(prefix)
+            || floe_core::checker::lifted_method_receiver(receiver, function.name)
+                != Some(function.module)
+            || items.iter().any(|item| item.label == function.name)
+        {
+            continue;
+        }
+        let parameters = function
+            .params
+            .iter()
+            .skip(1)
+            .map(stdlib_hover::format_type)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut returned = stdlib_hover::format_type(&function.return_type);
+        if matches!(receiver, floe_core::checker::Type::Promise(_)) {
+            returned = format!("Promise<{returned}>");
+        }
+        items.push(CompletionItem {
+            label: function.name.to_owned(),
+            kind: Some(CompletionItemKind::METHOD),
+            detail: Some(format!(
+                "(impl {}) ({parameters}) -> {returned}",
+                function.module
+            )),
+            insert_text: Some(function.name.to_owned()),
+            insert_text_format: Some(InsertTextFormat::PLAIN_TEXT),
+            ..Default::default()
+        });
+    }
+}
+
 fn suppress_trigger(trigger: Option<&str>, source: &str, offset: usize) -> bool {
     matches!(trigger, Some("/" | "\""))
         || (trigger == Some(" ")
@@ -215,14 +271,8 @@ impl FloeLsp {
                     .or_else(|| doc.index.symbols.iter().any(|symbol|
                         symbol.kind == SymbolKind::TYPE_PARAMETER && symbol.name == name).then(|| name.to_owned()))));
             if let Some(receiver_type) = receiver_type {
-                if receiver_type == "number" && "toString".starts_with(prefix.as_str()) {
-                    items.push(CompletionItem {
-                        label: "toString".into(),
-                        kind: Some(CompletionItemKind::METHOD),
-                        detail: Some("toString(radix?: number): string".into()),
-                        ..Default::default()
-                    });
-                }
+                add_lifted_methods(&registry, member.map(|m| m.receiver_type.as_ref()), &prefix, &mut items);
+                items.extend(builtin_member(&receiver_type, &prefix));
                 for symbol in &doc.index.symbols {
                     if symbol.kind != SymbolKind::FUNCTION
                         || symbol.owner_type.as_deref() != Some(receiver_type.as_str())
@@ -1153,6 +1203,82 @@ mod lexical_completion_tests {
         let other_arm = source.find("None ->").unwrap() + 8;
         let names = doc.index.completions_at(other_arm);
         assert!(!names.iter().any(|s| s.name == "bound" || s.name == "local"));
+    }
+
+    #[tokio::test]
+    async fn postfix_await_completes_only_on_promises() {
+        for (expr, expected) in [("load()", true), ("42", false)] {
+            let source = format!("async fn load(): number {{ 42 }}\nfn run() {{ {expr}.aw }}");
+            let cursor = source.rfind(".aw").unwrap() + 3;
+            let items = lookup(&source, cursor).await;
+            assert_eq!(items.iter().any(|item| item.label == "await"), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn contextual_receiver_methods_include_result_option_and_promised_chains() {
+        for (setup, expression, module) in [
+            ("fn input(): Option<number> { Some(1) }", "input()", "Option"),
+            ("fn input(): Result<number, string> { Ok(1) }", "input()", "Result"),
+            ("async fn input(): Option<number> { Some(1) }", "(input() |> Promise.await)", "Option"),
+            ("async fn input(): Result<number, string> { Ok(1) }", "(input() |> Promise.await)", "Result"),
+            ("async fn input(): Option<number> { Some(1) }", "input()", "Option"),
+            ("async fn input(): Result<number, string> { Ok(1) }", "input()", "Result"),
+            ("async fn load(x: number): number { x }\nconst input: Option<number> = Some(1)",
+             "input.map(load)", "Option"),
+            ("async fn load(x: number): number { x }\nconst input: Result<number, string> = Ok(1)",
+             "input.map(load)", "Result"),
+        ] {
+            let source = format!("{setup}\nconst result = {expression}.map((x) => x)");
+            let cursor = source.rfind(".ma").unwrap() + ".ma".len();
+            let items = lookup(&source, cursor).await;
+            let item = items.iter().find(|item| item.label == "map")
+                .unwrap_or_else(|| panic!("{expression}: {items:?}"));
+            assert!(item.detail.as_deref().unwrap().starts_with(&format!("(impl {module})")),
+                "{expression}: {item:?}");
+            let all_source = format!("{setup}\nconst result = {expression}.");
+            let all = lookup(&all_source, all_source.len()).await;
+            assert!(!all.iter().any(|item| matches!(item.label.as_str(),
+                "unwrapOr" | "isSome" | "isOk" | "fromNullable")), "{expression}: {all:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn dot_method_details_omit_receiver_and_preserve_promise_return() {
+        for (setup, expression, expected) in [
+            ("fn input(): Option<number> { Some(1) }", "input()",
+             "(impl Option) ((T) -> U) -> Option<U>"),
+            ("fn input(): Result<number, string> { Ok(1) }", "input()",
+             "(impl Result) ((T) -> V) -> Result<V, U>"),
+            ("async fn input(): Option<number> { Some(1) }", "input()",
+             "(impl Option) ((T) -> U) -> Promise<Option<U>>"),
+            ("async fn input(): Result<number, string> { Ok(1) }", "input()",
+             "(impl Result) ((T) -> V) -> Promise<Result<V, U>>"),
+            ("async fn load(x: number): number { x }\nconst input: Result<number, string> = Ok(1)",
+             "input.map(load)", "(impl Result) ((T) -> V) -> Promise<Result<V, U>>"),
+        ] {
+            let source = format!("{setup}\nconst result = {expression}.map((x) => x)");
+            let cursor = source.rfind(".ma").unwrap() + ".ma".len();
+            let items = lookup(&source, cursor).await;
+            let item = items.iter().find(|item| item.label == "map").expect("dot map");
+            assert_eq!(item.detail.as_deref(), Some(expected), "{expression}: {item:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn contextual_generic_methods_pipes_and_match_arm_bindings() {
+        let source = "struct Box<T> { value: T }\n\
+            impl Box {\nfn read<T>(self): T { self.value }\n}\n\
+            fn inspect(boxed: Box<number>): number { boxed.read() }";
+        let cursor = source.rfind(".re").unwrap() + ".re".len();
+        let items = lookup(source, cursor).await;
+        assert!(items.iter().any(|item| item.label == "read"), "{items:?}");
+        let source = "fn choose(input: Option<Array<number>>): Array<number> {\n\
+            match input {\nSome(values) -> values |> map((x) => x),\nNone -> [],\n}\n}";
+        let cursor = source.find("|> ma").unwrap() + "|> ma".len();
+        let items = lookup(source, cursor).await;
+        let map = items.iter().find(|item| item.label == "map").expect("match arm pipe map");
+        assert!(map.detail.as_deref().unwrap().starts_with("(impl Array)"), "{map:?}");
     }
 
 }

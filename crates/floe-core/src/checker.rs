@@ -175,10 +175,16 @@ enum CallbackKind {
     Arrow,
     Shorthand,
 }
+#[derive(Default)]
+struct Propagation {
+    first: Option<Span>,
+    option: bool,
+    errors: Vec<Type>,
+}
 
 /// Transient context flags that change during recursive expression checking.
-/// Bundled together so they can be saved/restored as a unit via `with_context`.
-#[derive(Clone, Default)]
+
+#[derive(Default)]
 pub(crate) struct CheckContext {
     callback: Option<CallbackKind>,
     /// The return type of the current function (for ? validation).
@@ -188,6 +194,7 @@ pub(crate) struct CheckContext {
     pub inside_collect: bool,
     /// The error type collected from `?` operations inside a `collect` block.
     pub collect_err_type: Option<Type>,
+    propagation: Option<Propagation>,
     /// Whether we are checking an event handler prop value (onChange, onClick, etc.)
     pub event_handler_context: bool,
     /// Hints for lambda parameter type inference from calling context.
@@ -333,6 +340,9 @@ pub struct Checker {
     /// Maps interface names (Window, Navigator, Console, etc.) to their Record types.
     /// Used by `resolve_type_to_concrete()` to resolve member access on globals.
     ambient_types: HashMap<String, Type>,
+    /// Constructor/static values whose names also denote ambient instance types.
+    /// Kept separate so a type annotation never resolves to the constructor.
+    ambient_constructors: HashMap<String, Type>,
     /// Names of ambient namespaces from TypeScript lib files: `Intl`, `NodeJS`,
     /// `JSX`, and any nested one such as `A.B`. `ambient_types` holds a
     /// namespace member under its bare name and loses the namespace, so this
@@ -616,6 +626,7 @@ impl Checker {
             jsx_callback_hints: HashMap::new(),
             jsx_children_hints: HashMap::new(),
             ambient_types: HashMap::new(),
+            ambient_constructors: HashMap::new(),
             ambient_namespaces: HashSet::new(),
             imported_root_names: HashSet::new(),
             missing_npm_packages: HashMap::new(),
@@ -703,11 +714,13 @@ impl Checker {
         self.ambient_types = ambient.types;
         self.ambient_namespaces = ambient.namespaces;
 
-        // Preserve Floe-specific types (Response, Error, Event) from stdlib
+        // These stdlib instance shapes remain available for type resolution.
+        // Their ambient constructor values belong to the value namespace.
         const PRESERVED: &[&str] = &["Response", "Error", "Event"];
 
         for (name, ty) in ambient.globals {
             if PRESERVED.contains(&name.as_str()) {
+                self.ambient_constructors.insert(name, ty);
                 continue;
             }
             // Same rule, read from the stdlib instead of a list: a global
@@ -719,10 +732,10 @@ impl Checker {
             if self.stdlib.declares_type(&name) {
                 continue;
             }
-            // Skip constructor entries (`declare var Foo: { prototype: Foo }`)
-            // that shadow interface definitions — we want the interface for
-            // member access, not the constructor object.
+            // A constructor and its instance interface share a spelling, but
+            // member access on the value must retain the constructor surface.
             if self.ambient_types.contains_key(&name) && matches!(ty, Type::Record(_)) {
+                self.ambient_constructors.insert(name, ty);
                 continue;
             }
             if name == "fetch" {
@@ -732,25 +745,6 @@ impl Checker {
         }
     }
 
-    /// Run `f` with modified context flags, then restore the previous context.
-    /// This replaces manual save/restore patterns like:
-    /// ```ignore
-    /// let prev = self.ctx.inside_collect;
-    /// self.ctx.inside_collect = true;
-    /// // ... work ...
-    /// self.ctx.inside_collect = prev;
-    /// ```
-    pub(crate) fn with_context<T>(
-        &mut self,
-        modify: impl FnOnce(&mut CheckContext),
-        f: impl FnOnce(&mut Self) -> T,
-    ) -> T {
-        let saved = self.ctx.clone();
-        modify(&mut self.ctx);
-        let result = f(self);
-        self.ctx = saved;
-        result
-    }
 
     /// True if `name` was brought in by any `import` declaration — Floe, npm,
     /// or relative TS. Used when `resolve_named_type` needs to distinguish a
@@ -1215,6 +1209,14 @@ impl Checker {
             }
         }
 
+        // Imports must be bound before inherent signatures resolve their
+        // parameter and return types, just as they are for function bodies.
+        for item in &program.items {
+            if matches!(item.kind, ItemKind::Import(_)) {
+                self.check_item(item);
+            }
+        }
+
         // Make inherent methods available to preceding functions and other impls.
         for item in &program.items {
             if let ItemKind::ForBlock(block) = &item.kind
@@ -1225,10 +1227,7 @@ impl Checker {
             }
         }
 
-        // Second pass: check all items
-        for item in &program.items {
-            self.check_item(item);
-        }
+        self.check_module_items(program);
         self.complete_type_arguments();
         self.check_stdlib_callback_returns();
 
@@ -1357,4 +1356,9 @@ impl Checker {
             self.emit_error(msg, span, ErrorCode::DuplicateDefinition, "already defined");
         }
     }
+}
+
+/// Standard-library operations available through direct method syntax.
+pub fn lifted_method_receiver(ty: &Type, name: &str) -> Option<&'static str> {
+    dispatch::Lift::receiver(ty, name)
 }

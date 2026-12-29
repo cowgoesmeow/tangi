@@ -29,7 +29,7 @@ try {
   copyFileSync(join(repo, "scripts/vsix-smoke.cjs"), join(work, "driver/smoke.cjs"));
   const stages = [{ profile: "fresh", file: artifact, version: release, compiler: floe }];
   if (!process.env.FLOE_SMOKE_TASKS_ONLY) {
-    const version = "0.36.0-privfloe.2";
+    const version = "0.37.0-privfloe.1";
     assertEditorUpgrade(process.env.PREVIOUS_RELEASE ?? version, release);
     assert.equal(process.env.PREVIOUS_RELEASE ?? version, version, "Unexpected control release");
     const published = (name: string, hash: string, override?: string) => {
@@ -39,13 +39,13 @@ try {
       assert.equal(createHash("sha256").update(readFileSync(path)).digest("hex"), hash, "Unexpected control: " + name);
       return path;
     };
-    const file = published("floe-vscode-" + version + ".vsix", "70e1ed0ea0dcf27b7fe92366f5b64a1c7c19e76be487a36c7f5fe1243984ea99", process.env.PREVIOUS_VSIX);
+    const file = published("floe-vscode-" + version + ".vsix", "21fa485991181c24db106fa93fc227067e6402ff8f05f559ea510fd6b42c62ea", process.env.PREVIOUS_VSIX);
     verifyVsix(file, version);
     if (!process.env.PREVIOUS_FLOE) {
-      const archive = published("floe-linux-x64.tar.gz", "ed1e22b4884b2c9718bd3390573da247b012de8a20fcd6bbea39541a6c44ba08");
+      const archive = published("floe-linux-x64.tar.gz", "f9c261912788014c9e61bd654e6058ebb1f11d1635e30c4f5e077f0ba174b0da");
       execFileSync("tar", ["-xzf", archive, "-C", work, "floe"]);
     }
-    const compiler = published("floe", "44472d4d4871a705e088deedaa965d5e24645ba7beffc48500801073461dcba1", process.env.PREVIOUS_FLOE ?? join(work, "floe"));
+    const compiler = published("floe", "df2dee2732d4d4defc6e6f612105697b7683835f5140a2d13de6928dc2647f26", process.env.PREVIOUS_FLOE ?? join(work, "floe"));
     const control = { profile: "upgrade", file, version, compiler };
     stages.push(control, { ...stages[0], profile: "upgrade" }, control);
     for (const key of Object.keys(process.env)) if (key.startsWith("MISE_")) delete process.env[key];

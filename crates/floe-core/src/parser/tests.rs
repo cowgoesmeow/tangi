@@ -28,6 +28,37 @@ fn first_expr(input: &str) -> ExprKind {
 }
 
 #[test]
+fn record_destructuring_function_parameters_retain_aliases_and_types() {
+    let ItemKind::Function(decl) = first_item(
+        "fn greet({ name: display, age }: { name: string, age: number }): string { display }",
+    ) else {
+        panic!("expected function");
+    };
+    let Some(ParamDestructure::Object(fields)) = &decl.params[0].destructure else {
+        panic!("expected record parameter");
+    };
+    assert_eq!(fields[0].field, "name");
+    assert_eq!(fields[0].alias.as_deref(), Some("display"));
+    assert_eq!(fields[1].field, "age");
+    assert!(fields[1].alias.is_none());
+    assert!(decl.params[0].type_ann.is_some());
+}
+
+#[test]
+fn quoted_object_keys_decode_without_becoming_values() {
+    let ExprKind::Object(fields) =
+        first_expr(r#"{ "Content-Type": "application/json", "escaped\"key": 42, normal: true }"#)
+    else {
+        panic!("expected object");
+    };
+    assert_eq!(fields[0].0, "Content-Type");
+    assert_eq!(fields[0].1.kind, ExprKind::String("application/json".into()));
+    assert_eq!(fields[1].0, "escaped\"key");
+    assert_eq!(fields[2].0, "normal");
+    assert!(matches!(first_expr(r#"{ "Content-Type" }"#), ExprKind::Block(_)));
+}
+
+#[test]
 fn null_literal_and_pattern() {
     assert_eq!(first_expr("null"), ExprKind::Null);
     let ExprKind::Match { arms, .. } = first_expr("match value { null -> null, _ -> 1 }") else {
@@ -3236,4 +3267,55 @@ fn bare_todo_is_still_placeholder() {
 #[test]
 fn bare_unreachable_is_still_placeholder() {
     assert_eq!(first_expr("unreachable"), ExprKind::Unreachable);
+}
+
+#[test]
+fn flow_is_an_ordinary_identifier() {
+    assert!(matches!(first_expr("flow"), ExprKind::Identifier(name) if name == "flow"));
+    assert!(matches!(first_expr("flow(42)"), ExprKind::Call { .. }));
+}
+
+#[test]
+fn postfix_await_lowers_before_unwrap_with_distinct_ids() {
+    let ItemKind::Expr(expr) = first_item("fetch().await?") else {
+        panic!("expected expression");
+    };
+    let ExprKind::Unwrap(inner) = expr.kind else {
+        panic!("expected unwrap");
+    };
+    let ExprKind::Pipe { left, right } = &inner.kind else {
+        panic!("expected await pipe");
+    };
+    assert!(matches!(left.kind, ExprKind::Call { .. }));
+    assert!(matches!(&right.kind, ExprKind::Identifier(name) if name == "await"));
+    assert_ne!(inner.id, right.id);
+    assert_ne!(inner.id, left.id);
+    assert_ne!(expr.id, inner.id);
+}
+
+#[test]
+fn named_await_and_called_await_remain_members() {
+    for source in [
+        "Promise.await",
+        "Promise.await(fetch())",
+        "object.await()",
+        "object.await<number>()",
+    ] {
+        let expr = first_expr(source);
+        match expr {
+            ExprKind::Member { field, .. } => assert_eq!(field, "await"),
+            ExprKind::Call { callee, .. } => {
+                assert!(matches!(&callee.kind, ExprKind::Member { field, .. } if field == "await"));
+            }
+            other => panic!("expected member or member call for {source}, got {other:?}"),
+        }
+    }
+    let ExprKind::Unwrap(inner) = first_expr("fetch() |> Promise.await?") else {
+        panic!("expected unwrap");
+    };
+    let ExprKind::Pipe { right, .. } = inner.kind else {
+        panic!("expected pipe");
+    };
+    assert!(matches!(&right.kind, ExprKind::Member { field, .. } if field == "await"));
+    assert!(matches!(first_expr("object[\"await\"]"), ExprKind::Index { .. }));
 }

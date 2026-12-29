@@ -19,6 +19,13 @@ pub(crate) struct TypeEnv {
     /// Stack of scopes (innermost last). Each scope maps names to types.
     pub(crate) scopes: Vec<HashMap<String, Type>>,
     module_scope: usize,
+    /// Only module values checked ahead of the current declaration need hiding.
+    pub(super) deferred_values: std::collections::HashSet<usize>,
+    pub(super) value_cutoff: usize,
+    /// Function signatures may be registered early, but module initializers
+    /// can only read functions declared before their own source position.
+    pub(super) module_functions: std::collections::HashSet<usize>,
+    pub(super) function_cutoff: usize,
     /// Parallel stack of definition spans — one span per name in the
     /// matching `scopes` entry. Populated when a name is defined with a
     /// known span so the reference tracker can wire references back to
@@ -45,6 +52,10 @@ impl TypeEnv {
     pub(crate) fn new() -> Self {
         Self {
             scopes: vec![HashMap::new()],
+            deferred_values: Default::default(),
+            value_cutoff: usize::MAX,
+            module_functions: Default::default(),
+            function_cutoff: usize::MAX,
             module_scope: 0,
             def_spans: vec![HashMap::new()],
             type_defs: HashMap::new(),
@@ -96,14 +107,34 @@ impl TypeEnv {
         }
     }
 
+    pub(super) fn set_module_position(&mut self, start: usize) {
+        self.value_cutoff = start;
+        self.function_cutoff = start;
+    }
+
+    pub(super) fn clear_module_visibility(&mut self) {
+        self.value_cutoff = usize::MAX;
+        self.deferred_values.clear();
+        self.function_cutoff = usize::MAX;
+        self.module_functions.clear();
+    }
+
+    fn visible(&self, index: usize, name: &str) -> bool {
+        index != self.module_scope
+            || self.def_spans[index].get(name).is_none_or(|span| {
+                (span.start < self.value_cutoff
+                    || !self.deferred_values.contains(&span.start))
+                    && (span.start < self.function_cutoff
+                        || !self.module_functions.contains(&span.start))
+            })
+    }
+
     /// Look up the definition span for a name, searching outward through
     /// the scope stack. Returns `None` for names that were defined without
     /// a span or aren't defined in any live scope.
     pub(crate) fn lookup_def_span(&self, name: &str) -> Option<crate::lexer::span::Span> {
-        let index = self
-            .scopes
-            .iter()
-            .rposition(|scope| scope.contains_key(name))?;
+        let index = (0..self.scopes.len()).rev()
+            .find(|&i| self.scopes[i].contains_key(name) && self.visible(i, name))?;
         self.def_spans[index].get(name).copied()
     }
 
@@ -124,8 +155,8 @@ impl TypeEnv {
     }
 
     pub(crate) fn lookup(&self, name: &str) -> Option<&Type> {
-        for scope in self.scopes.iter().rev() {
-            if let Some(ty) = scope.get(name) {
+        for (index, scope) in self.scopes.iter().enumerate().rev() {
+            if let Some(ty) = scope.get(name) && self.visible(index, name) {
                 return Some(ty);
             }
         }

@@ -1027,7 +1027,7 @@ impl<'src> CstParser<'src> {
             return false;
         }
         let first = &self.tokens[i].kind;
-        if !first.can_name_property() {
+        if !first.can_name_property() && !matches!(first, TokenKind::String(_)) {
             return false;
         }
         // Next non-trivia token after the name must be `:` (key: value) or
@@ -1060,7 +1060,11 @@ impl<'src> CstParser<'src> {
     fn parse_object_field(&mut self) {
         self.builder.start_node(SyntaxKind::OBJECT_FIELD.into());
         if self.peek_is(&TokenKind::Colon) {
-            self.expect_property_name();
+            if matches!(self.current_kind(), Some(TokenKind::String(_))) {
+                self.bump();
+            } else {
+                self.expect_property_name();
+            }
             self.eat_trivia();
             self.bump(); // :
             self.eat_trivia();

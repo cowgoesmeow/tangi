@@ -121,6 +121,64 @@ export async function confirm(
 
 Both versions preserve ID `0` and a receipt of `""`. A rejected promise still rejects: `Option.toResult` handles absence, not exceptions. For a checkout with several independent missing fields, use `collect` instead.
 
+## Chain sync and async transformations
+
+Use the same mapper for both. The first promise moves the chain to `Promise<Result<…>>` or `Promise<Option<…>>`. A synchronous chain stays synchronous. Use `map` for a value and `flatMap` when the callback can return another failure.
+
+```floe title="quote.fl"
+export fn quote(order: Result<number, string>, lookup: (number) -> Promise<number>, discount: (number) -> number, save: (number) -> Promise<number>): Promise<Result<number, string>> {
+    order.map(lookup).map(discount).map(save)
+}
+```
+
+```ts title="quote.ts"
+type Result<T, E> = { ok: true; value: T } | { ok: false; error: E };
+export async function quote(
+  order: Result<number, string>,
+  lookup: (n: number) => Promise<number>,
+  discount: (n: number) => number,
+  save: (n: number) => Promise<number>,
+): Promise<Result<number, string>> {
+  if (!order.ok) return order;
+  const price = await lookup(order.value);
+  return { ok: true, value: await save(discount(price)) };
+}
+```
+
+The equivalent pipe is `order |> Result.map(lookup) |> Result.map(discount) |> Result.map(save)`. Append `|> await?` inside an async function to propagate the first failure. Rejections still reject. To store a promise as data, construct `Ok(promise)` explicitly. Array mapping keeps its normal JavaScript behavior: an async callback returns an array of promises, without an implicit wait.
+
+An arrow that uses `.await` or `|> await` is async, even without an explicit `async`. When an async function or lifted chain returns `Promise<Option<T>>`, `T` must not itself be a promise. JavaScript would wait for that promise because `Some(x)` is just `x` at runtime. If the promise really is data, use a record such as `{ pending: task }` to preserve it.
+
+## Propagate a failure from a function
+
+Use `findUser(id).await?` when a promise resolves to a Result or Option. The `.await` waits for the value; `?` returns its failure from the enclosing function. A bare `?` never waits. Use a separate function if you want to handle a failure locally.
+
+A method named `await` is still called as `object.await()`. To read a record field named `await`, destructure it with an alias such as `{ await: value }`. Parameter defaults cannot await or propagate; do that in the function body.
+
+```floe title="shipping.fl"
+export fn shipping(input: Result<number, string>, lookup: (number) -> Promise<Option<number>>) {
+    const id = input?
+    const price = lookup(id).await
+    const cents = price |> Option.toResult("missing price")?
+    Ok(cents + 300)
+}
+```
+
+```ts title="shipping.ts"
+type Result<T, E> = { ok: true; value: T } | { ok: false; error: E };
+export async function shipping(
+  input: Result<number, string>,
+  lookup: (id: number) => Promise<number | undefined>,
+) {
+  if (!input.ok) return input;
+  const cents = await lookup(input.value);
+  if (cents === undefined) return { ok: false, error: "missing price" } as const;
+  return { ok: true, value: cents + 300 } as const;
+}
+```
+
+An invalid input skips the lookup. A missing price becomes a domain error through `Option.toResult`; zero remains a valid price. Return `Ok` or `Some` explicitly. Without an annotation, Floe infers the union of the errors returned by `?` and the final expression. A rejected promise still rejects.
+
 ## Report independent failures together
 
 Use `collect` when the caller can fix several inputs at once. Both checks below run even if the first fails. If both fail, the errors arrive in input order. For dependent steps, use ordinary `?` so the first failure stops the sequence.

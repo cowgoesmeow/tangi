@@ -38,6 +38,35 @@ fn emit_typed(input: &str) -> String {
 }
 
 #[test]
+fn record_destructuring_function_parameters_run_with_aliases() {
+    let output = emit_typed(
+        "type User = { name: string, age: number }
+         export fn greet({ name: display, age }: User): string {
+             if age >= 18 { display } else { \"young\" }
+         }",
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("record-parameters.ts");
+    std::fs::write(&file, format!("{output}\n\
+        if (greet({{ name: 'Ada', age: 37 }}) !== 'Ada') throw new Error('alias');\n\
+        if (greet({{ name: 'Ada', age: 7 }}) !== 'young') throw new Error('second field');"))
+        .unwrap();
+    let result = std::process::Command::new("bun").arg(&file).output().unwrap();
+    assert!(result.status.success(), "{output}\n{}", String::from_utf8_lossy(&result.stderr));
+}
+
+#[test]
+fn quoted_object_keys_emit_escaped_own_properties() {
+    let output = emit_typed(
+        r#"const headers = { "Content-Type": "application/json", "escaped\"key": 42, "__proto__": "safe", "": true }"#,
+    );
+    assert!(output.contains(r#""Content-Type": "application/json""#), "{output}");
+    assert!(output.contains(r#""escaped\"key": 42"#), "{output}");
+    assert!(output.contains(r#"["__proto__"]: "safe""#), "{output}");
+    assert!(output.contains(r#""": true"#), "{output}");
+}
+
+#[test]
 fn match_operands_preserve_precedence_on_bun_and_node() {
     let output = emit_typed(
         r#"

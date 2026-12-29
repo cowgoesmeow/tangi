@@ -194,6 +194,61 @@ impl<'a> ForeignType<'a> {
         })
     }
 
+    fn string_index_type(&self) -> Result<Option<TsType>, String> {
+        use tsrs_checker::TypeFlags;
+        let snapshot = self.snapshot;
+        let data = snapshot.session.snapshot_data(snapshot.id).map_err(|e| e.to_string())?;
+        let project = tsrs_project::Handle(snapshot.project);
+        let native = data.checker_state.registry.resolve_type(
+            project, u32::try_from(self.id).map_err(|e| e.to_string())?, None,
+        ).map_err(|e| e.to_string())?;
+        let program = data.get_program(project).map_err(|e| e.to_string())?;
+        let mut checker = program.get_type_checker(&Default::default());
+        let indexes = checker.get_index_infos_of_type_exported(native);
+        Ok(indexes.iter().find(|index| index.key_type().flags() == TypeFlags::String)
+            .map(|index| super::exports::View::global(&mut checker).project(index.value_type(), 0)))
+    }
+
+    fn project_object_literal(
+        &self,
+        fields: &[(String, crate::parser::ast::Expr)],
+    ) -> Result<Option<TsType>, String> {
+        let mut selected = Vec::with_capacity(fields.len());
+        let mut index = None;
+        for (name, value) in fields {
+            let (ty, optional) = if let Some((ty, mut optional)) = self.lookup_property(name)? {
+                (ty.project_literal(value, &mut optional)?, optional)
+            } else {
+                if index.is_none() {
+                    index = self.string_index_type()?;
+                }
+                let Some(ty) = &index else { return Ok(None) };
+                (ty.clone(), false)
+            };
+            selected.push(ObjectField { name: name.clone(), ty, optional });
+        }
+        Ok(Some(TsType::Object(selected)))
+    }
+
+    fn project_object_union(
+        &self,
+        fields: &[(String, crate::parser::ast::Expr)],
+    ) -> Result<Option<TsType>, String> {
+        let mut parts = Vec::new();
+        for member in self.members()? {
+            if member.can_select_fields()
+                && let Some(part) = member.project_object_literal(fields)?
+            {
+                parts.push(part);
+            }
+        }
+        Ok(match parts.len() {
+            0 => None,
+            1 => Some(parts.remove(0)),
+            _ => Some(TsType::Union(parts)),
+        })
+    }
+
     fn project_literal(
         &self,
         expr: &crate::parser::ast::Expr,
@@ -215,6 +270,13 @@ impl<'a> ForeignType<'a> {
         // assigns the expression itself a widened string type, unlike results.
         if self.flags == 1024 && matches!(expr.kind, ExprKind::String(_)) {
             return Ok(TsType::Primitive("string".into()));
+        }
+        if self.flags == 134_217_728
+            && let ExprKind::Object(fields) = &expr.kind
+            && let Some(projected) = self.project_object_union(fields)?
+        {
+            *optional = false;
+            return Ok(projected);
         }
         if self.flags == 134_217_728 {
             let flag = match expr.kind {
@@ -246,21 +308,11 @@ impl<'a> ForeignType<'a> {
         if let ExprKind::Object(fields) = &expr.kind
             && self.can_select_fields()
         {
-            let mut selected = Vec::with_capacity(fields.len());
-            for (name, value) in fields {
-                let Some((ty, mut field_optional)) = self.lookup_property(name)? else {
-                    // Index signatures do not necessarily have a named symbol.
-                    return self.project();
-                };
-                let ty = ty.project_literal(value, &mut field_optional)?;
-                selected.push(ObjectField {
-                    name: name.clone(),
-                    ty,
-                    optional: field_optional,
-                });
+            if let Some(projected) = self.project_object_literal(fields)? {
+                *optional = false;
+                return Ok(projected);
             }
-            *optional = false;
-            return Ok(TsType::Object(selected));
+            return self.project();
         }
         let mut ty = self.project()?;
         // A supplied object literal cannot be omitted. Adapt only its own

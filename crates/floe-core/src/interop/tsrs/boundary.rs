@@ -48,6 +48,7 @@ struct Plan<'a> {
     reads: FieldReads<'a>,
     caught_imports: HashSet<&'a str>,
     unit_variants: Vec<&'a str>,
+    globals: HashSet<&'a str>,
     local_type_names: Vec<&'a str>,
 }
 
@@ -143,7 +144,42 @@ pub(super) fn resolve(
     paths: &TsconfigPaths,
 ) -> Option<TsrsResult> {
     let mut plan = Plan::default();
+    let stdlib = crate::stdlib::StdlibRegistry::new();
+    let mut candidates = HashSet::new();
+    for item in &program.items {
+        walk_item(item, &mut |expr| {
+            if let ExprKind::Call { callee, .. } = &expr.kind
+                && let ExprKind::Member { object, .. } = &callee.kind
+                && let ExprKind::Identifier(name) = &object.kind
+                && !stdlib.is_module(name)
+                && !matches!(&item.kind, ItemKind::Function(f) if f.params.iter().any(|p| p.name == *name))
+            {
+                candidates.insert(name.as_str());
+            }
+        });
+    }
+    if !candidates.is_empty() {
+        let names = candidates.iter().copied().collect::<Vec<_>>().join(" ");
+        match resolver.globals(&names, false) {
+            Ok(ambient) => {
+                plan.globals = candidates.into_iter().filter(|name| {
+                    ambient.globals.iter().any(|(global, _)| global == name)
+                }).collect();
+            }
+            Err(message) => {
+                return Some(TsrsResult {
+                    diagnostics: vec![Diagnostic::error(message, program.span).with_code("E059")],
+                    ..TsrsResult::default()
+                });
+            }
+        }
+    }
     let imports = plan.collect_imports(program, resolved, dir, paths)?;
+    // A native call can be the only foreign reference in a Floe module.
+    // Keep synthesized declarations local even without any TS imports.
+    if imports.is_empty() {
+        plan.source.push_str("export {};\n");
+    }
     plan.source
         .push_str(&super::probe_gen::imported_type_context(
             program, resolved, dir,
@@ -268,7 +304,7 @@ impl<'a> Plan<'a> {
                 self.regions.push((start..self.source.len(), span));
             }
         }
-        (!imports.is_empty()).then_some(imports)
+        (!imports.is_empty() || !self.globals.is_empty()).then_some(imports)
     }
 
     fn open_scope<'s>(
@@ -727,6 +763,9 @@ impl<'a> Plan<'a> {
                 if import.is_none()
                     && !bindings[declared..].contains(&root)
                     && !(member.is_some() && Self::foreign_receiver(&item.kind, root, imports))
+                    && (!self.globals.contains(root)
+                        || self.reads.bindings.iter().any(|(name, _)| *name == root)
+                        || self.reads.callbacks.iter().any(|(_, params)| params.iter().any(|p| p.name == root)))
                 {
                     return;
                 }
@@ -803,6 +842,7 @@ impl<'a> Plan<'a> {
                 return None;
             };
             names.extend_from_slice(bindings);
+            names.extend(self.globals.iter().copied());
             *scope = Some(names);
         }
         scope.as_mut()

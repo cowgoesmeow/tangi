@@ -12,8 +12,88 @@ pub struct Dispatch {
     pub span: Span,
     pub overload: Option<usize>,
     pub stdlib: bool,
-    /// A direct struct method call supplies its member receiver as argument zero.
+    /// A direct method supplies its member receiver as argument zero.
     pub receiver_argument: bool,
+    pub(crate) lift: Lift,
+}
+
+/// Promise adoption is a property of the checked call, not the spelling of a callback.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Lift {
+    pub input: bool,
+    pub callback: bool,
+}
+
+impl Lift {
+    pub fn supports(module: &str, name: &str) -> bool {
+        matches!((module, name),
+            ("Result" | "Option", "map" | "flatMap" | "orElse") | ("Result", "mapErr"))
+    }
+
+    pub fn receiver(ty: &Type, name: &str) -> Option<&'static str> {
+        let ty = match ty {
+            Type::Promise(inner) => inner.as_ref(),
+            _ => ty,
+        };
+        let module = if ty.is_result() { "Result" } else if ty.is_option() { "Option" } else { return None };
+        Self::supports(module, name).then_some(module)
+    }
+
+    pub fn argument(&mut self, slot: usize, mut ty: Type) -> Type {
+        match (slot, &mut ty) {
+            (0, Type::Promise(inner)) => {
+                self.input = true;
+                return inner.awaited_type();
+            }
+            (1, Type::Function { return_type, .. }) if matches!(return_type.resolved(), Type::Promise(_)) => {
+                self.callback = true;
+                *return_type = std::sync::Arc::new(return_type.awaited_type());
+            }
+            _ => {}
+        }
+        ty
+    }
+}
+
+impl Checker {
+    fn option_payload_is_adopted(&self, ty: &Type, depth: usize) -> bool {
+        if depth >= 64 {
+            return true;
+        }
+        let ty = ty.resolved();
+        if let Some(concrete) = self.resolve_named_to_concrete(&ty) {
+            return self.option_payload_is_adopted(&concrete, depth + 1);
+        }
+        match ty {
+            Type::Promise(_) => true,
+            Type::TsUnion(parts) => parts.iter().any(|part| self.option_payload_is_adopted(part, depth + 1)),
+            Type::Opaque { base, .. } => self.option_payload_is_adopted(&base, depth + 1),
+            _ => false,
+        }
+    }
+
+    pub(super) fn check_async_option_payload(&mut self, ty: &Type, span: Span) -> bool {
+        if ty.option_inner().is_some_and(|payload| self.option_payload_is_adopted(payload, 0)) {
+            self.emit_error_with_help(
+                format!("async `{ty}` cannot preserve a promise as a present Option payload"),
+                span,
+                super::ErrorCode::TypeMismatch,
+                "Promise adoption would erase the payload's promise identity",
+                "await the payload before constructing Some, or wrap the promise in a record or tagged enum; synchronous Option and Result payloads may still store promises",
+            );
+            return false;
+        }
+        true
+    }
+
+    pub(super) fn lifted_result(&mut self, id: ExprId, lift: Lift, result: Type) -> Type {
+        if lift.input || lift.callback {
+            let dispatch = self.expr_types.resolution_mut().dispatch.get_mut(&id).expect("checked intrinsic");
+            dispatch.lift = lift;
+            return result.async_return_type();
+        }
+        result
+    }
 }
 
 impl Checker {
@@ -56,6 +136,7 @@ impl Checker {
                 overload,
                 stdlib,
                 receiver_argument: false,
+                lift: Lift::default(),
             },
         );
     }

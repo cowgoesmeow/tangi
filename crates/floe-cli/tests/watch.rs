@@ -102,6 +102,46 @@ impl Drop for Watch {
 }
 
 #[test]
+fn check_and_test_watch_share_existing_hosts_and_recover_independently() {
+    use std::fs;
+    for host in ["node", "bun"] {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        fs::create_dir(root.join("src")).unwrap();
+        fs::create_dir(root.join("tests")).unwrap();
+        fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
+        let source = root.join("src/value.fl");
+        let good = "export fn value(): number { 1 }\n";
+        fs::write(&source, good).unwrap();
+        fs::write(
+            root.join("tests/value.fl"),
+            "import { value } from \"../src/value\"\ntest \"value\" { assert value() == 1 }\n",
+        ).unwrap();
+        let started = std::time::Instant::now();
+        let check = Watch::with_args(root, &["check", "--watch"]);
+        let tests = Watch::with_args(root, &["test", "--watch", "--host", host]);
+        let startup = started.elapsed();
+        let edits = std::time::Instant::now();
+        fs::write(&source, "export fn value(): number { \"invalid\" }\n").unwrap();
+        check.until("watch check failed");
+        tests.until("watch test failed");
+        fs::write(&source, good).unwrap();
+        check.until("watch check complete");
+        tests.until("watch test complete");
+        fs::write(&source, "export fn value(): number { 2 }\n").unwrap();
+        check.until("watch check complete");
+        tests.until("watch test failed");
+        fs::write(&source, good).unwrap();
+        check.until("watch check complete");
+        tests.until("watch test complete");
+        eprintln!(
+            "{host}: separate check/test watchers startup {startup:?}; four paired error/recovery edits {:?}",
+            edits.elapsed()
+        );
+    }
+}
+
+#[test]
 fn commonjs_static_requests_and_declaration_only_edges_invalidate_watch() {
     use std::fs;
     let dir = tempfile::tempdir().unwrap();

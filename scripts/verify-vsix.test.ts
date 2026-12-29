@@ -77,7 +77,7 @@ test("upgrade smoke rejects equal/newer releases before starting VS Code", async
       expect(existsSync(marker)).toBe(false);
     }
     const relabelled = join(work, "relabelled.vsix");
-    const prior = "0.36.0-privfloe.2";
+    const prior = "0.37.0-privfloe.1";
     await packVsix(relabelled, prior);
     for (const file of [relabelled, join(work, "missing.vsix")]) {
       const rejected = spawnSync(process.execPath, [join(repo, "scripts/verify-vsix.ts")], {

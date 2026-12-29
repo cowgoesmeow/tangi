@@ -366,6 +366,16 @@ impl Checker {
     pub(super) fn check_erased_payload(&mut self, name: &str, inner: &Type, span: Span) {
         let null_collision = name == type_layout::TYPE_SETTABLE && self.may_be_null(inner);
         if !self.registering_types && (self.may_be_absent(inner) || null_collision) {
+            if inner.is_generic_var() && name == type_layout::TYPE_OPTION {
+                self.emit_error_with_help(
+                    format!("`{name}<{inner}>` cannot distinguish a present value from absence"),
+                    span,
+                    ErrorCode::TypeMismatch,
+                    "an unconstrained parameter can be undefined, the representation of None",
+                    "use a tagged enum for generic values, e.g. enum Maybe<T> { Present(T), Missing }, or store a record in Option",
+                );
+                return;
+            }
             self.emit_error(
                 format!("`{name}<{inner}>` cannot distinguish a present value from absence"),
                 span,

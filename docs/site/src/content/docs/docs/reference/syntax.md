@@ -255,6 +255,37 @@ expr |> match {
 
 Patterns: literals (`42`, `"hello"`, `true`), ranges (`1..10`), variants (`Ok(x)`), records (`{ x, y }`), string patterns (`"/users/{id}"`), bindings (`x`), wildcard (`_`), array patterns (`[first, ..rest]`).
 
+### Record parameters
+
+Named functions and anonymous functions can destructure a record parameter.
+An alias after `:` renames a field locally; the type annotation follows the
+closing brace:
+
+```floe
+type User = { name: string, age: number }
+fn greet({ name: display, age }: User): string {
+  display
+}
+const greeting = greet({ name: "Ada", age: 37 })
+```
+
+Use an explicit named parameter type on named functions. Anonymous functions may
+instead infer the record shape from the expected callback type. Missing fields
+and incompatible field types are type errors, just as with ordinary parameters.
+
+### Object literals
+
+Object literal keys can be identifiers or quoted strings. Quote names containing
+punctuation, spaces, or other characters that cannot occur in an identifier:
+
+```floe
+const headers = { "Content-Type": "application/json", "X-Request-ID": "request-1" }
+```
+
+Quoted keys require an explicit value after `:`; identifier shorthand remains
+available as `{ name }`. String escapes in keys have the same meaning as in
+ordinary strings.
+
 ### Function Call
 
 ```floe
@@ -272,6 +303,21 @@ Call rules:
 - Every required parameter must be provided, either positionally or by name.
 - A slot cannot be covered twice (positional + name for the same slot, or two named args with the same label).
 - Defaulted parameters must be passed by name (not positionally) so a skipped default cannot silently shift a later value into the wrong slot.
+
+### Explicit await and propagation
+
+```floe
+export fn shipping(input: Result<number, string>, lookup: (number) -> Promise<Option<number>>) {
+    const id = input?
+    const price = lookup(id).await
+    const cents = price |> Option.toResult("missing price")?
+    Ok(cents + 300)
+}
+```
+
+Use `task.await?` (or `task |> await?`) for a promised Result or Option. The await makes the function async. The `?` returns an Err or None from that function, without catching rejections. An unannotated function infers the union of propagated and returned errors. Return Ok or Some explicitly, and convert Option to Result yourself to give absence a domain error. A direct method call such as `object.await()` remains a call.
+
+For a single chain use `order.map(load).map(price).map(save)`. Result supports map, mapErr, flatMap and orElse; Option supports map, flatMap and orElse. A promised receiver or callback result lifts the chain. Arrays still map to arrays, including arrays of promises.
 
 ### Collect Block
 
