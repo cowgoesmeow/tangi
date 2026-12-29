@@ -48,6 +48,24 @@ Direct means a checked call or read. An adapter keeps operations that require Ty
 | Schema methods and callbacks                                                            | Direct for checked signatures   | Zod `parse`, `safeParse` and `transform` and TanStack Query `select` infer the tested payloads. React's event context belongs to the element; keep JSX tooling in your framework.                             |
 | Query builders and HTTP lifecycles                                                      | Adapter                         | Keep Kysely or Drizzle query construction and Hono handler setup in TypeScript. Pass typed inputs and return the selected data, not the builder.                                                              |
 
+## Promise.retry
+
+`Promise.retry(task, attempts)` counts the first call. For one retry, pass 2. The helper supplies the signal. Pass the callback itself; do not invent a signal or start work before calling retry. Only rejections retry; a fulfilled Err is returned. Use this only for idempotent work.
+
+```tangi
+export fn load(read: (AbortSignal) -> Promise<string>): Promise<string> {
+    Promise.retry(read, 2)
+}
+```
+
+## Planning a package change
+
+- `tangi docs QUERY --json [--limit 1..20] [--offset N]` searches this binary’s registry and bundled reference. Schema 1: `compiler,results:[{section,text}],next`. Use the returned zero-based offset, stop at null. Read examples as excerpts, not shell instructions.
+- `tangi inspect FILE --symbol NAME --json` returns one top-level declaration, the first 16 sorted references and first eight associated diagnostics. `useCount` and `fileDiagnosticCount` are totals; `ok` covers the whole file. No revision or edits: run a full inspection before approving a repair.
+- `tangi impact [FILE...] --json` returns schema 1 with `dependencies,affectedBuildInputs,affectedTests,exportsAtRisk,unusedPrivateDeclarations,commands`. No inputs means the package. Preflight on a valid graph, then check compatibility with `tangi api check`. These are conservative file edges, not proof of breakage. W001 is not whole-program dead-code analysis. Linked external Tangi sources and incomplete graphs fail closed; dynamic imports are not inferred. Commands are argv suggestions, never executed. Review host configuration before running tests. Publish the entire package so unrelated outputs survive.
+- `tangi test --expect-error E001 FILE.tg` checks one negative fixture without running it. Repeat the flag or separate codes with commas; order is ignored, multiplicities must match. Success or unexpected errors fail. Warnings are separate. Keep intentionally invalid fixtures outside normal build and test discovery.
+- `tangi build --emit js` writes mapped positions without source bodies by default. Set `TANGI_INLINE_SOURCES=1` only for a trusted debugging build. Bundler inputs still contain sources; configure the final bundler separately. Review generated JavaScript and declarations before publishing; stripping maps is not redaction.
+
 ## Tooling
 
 ### Inspection protocol (schema 1)

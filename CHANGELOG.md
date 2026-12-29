@@ -1,5 +1,11 @@
 # Changelog
 
+## [Tangi 0.42.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.42.0)
+
+- Trace package impact, inspect one symbol and search the installed compiler’s examples and signatures offline.
+- Assert exact compiler errors without running a program. Structs with trait implementations now compare their data without treating fresh method wrappers as changes.
+- Production JavaScript source maps omit original bodies by default. Set `TANGI_INLINE_SOURCES=1` for private debugging builds.
+
 ## [Tangi 0.41.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.41.0)
 
 - Inspect expected types, applicable functions and revision-bound repairs without running project code.
