@@ -251,6 +251,15 @@ enum SignatureScope {
     Imported,
 }
 
+/// A single source query. Keep lexical scope information only for the selected expression.
+#[derive(Debug)]
+pub struct ExpressionInfo {
+    pub span: Span,
+    pub actual: Type,
+    pub expected: Option<Type>,
+    pub functions: std::collections::BTreeMap<String, String>,
+}
+
 /// The Tangi type checker.
 pub struct Checker {
     env: TypeEnv,
@@ -379,6 +388,8 @@ pub struct Checker {
     /// program. LSP features (go-to-definition, find-references, rename)
     /// query this side-table instead of re-walking the AST.
     pub(crate) references: crate::reference::ReferenceTracker,
+    pub(crate) query_offset: Option<usize>,
+    pub(crate) expression_info: Option<Box<ExpressionInfo>>,
     /// Names of types declared in the current module (not imported). Used
     /// by the orphan rule on `impl Trait for Type { ... }` — at least one
     /// of Trait or Type must be local to avoid coherence chaos.
@@ -639,6 +650,8 @@ impl Checker {
             type_resolution_budget: Some(4096),
             type_resolution_span: Span::new(0, 0, 0, 0),
             references: crate::reference::ReferenceTracker::new(),
+            query_offset: None,
+            expression_info: None,
             local_type_names: HashSet::new(),
             local_trait_names: HashSet::new(),
             impl_sources: HashMap::new(),

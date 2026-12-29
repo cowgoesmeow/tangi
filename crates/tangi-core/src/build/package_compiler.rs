@@ -63,6 +63,7 @@ pub struct PackageCompiler {
     config: Result<Option<Config>, String>,
     emit_target: Option<String>,
     resolvers: Option<RefCell<HashMap<String, TsrsResolver>>>,
+    query_offset: Option<usize>,
 }
 
 impl PackageCompiler {
@@ -88,10 +89,17 @@ impl PackageCompiler {
             syntax: RefCell::default(),
             checks: RefCell::default(),
             resolvers: None,
+            query_offset: None,
         }
     }
 
     /// Reuse TSRS sessions, validating loaded disk inputs before each query.
+    /// Capture the checker context at one UTF-8 byte in the entry module.
+    pub fn at_offset(mut self, offset: usize) -> Self {
+        self.query_offset = Some(offset);
+        self
+    }
+
     /// Start a new compiler on config/package discovery changes.
     pub fn in_revision(mut self) -> Self {
         self.resolvers = Some(RefCell::default());
@@ -583,7 +591,7 @@ impl PackageCompiler {
         if crate::timings::enabled() {
             crate::timings::record_path("checked", &crate::environment::absolute(path));
         }
-        let mut analysed = analyse::analyse_parsed(
+        let mut analysed = analyse::analyse_at(
             program,
             ModuleInputs {
                 resolved_imports: resolved,
@@ -596,6 +604,7 @@ impl PackageCompiler {
                     missing_npm_packages: tsrs_result.missing_npm_packages,
                 },
             },
+            self.query_offset,
         );
         analysed.diagnostics.extend(graph_diagnostics);
         AnalysePass {

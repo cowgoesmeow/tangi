@@ -158,7 +158,42 @@ impl Checker {
         }
         self.expr_types
             .insert(expr.id, std::sync::Arc::new(ty.clone()));
+        if let Some(offset) = self.query_offset
+            && (expr.span.start..expr.span.end).contains(&offset)
+        {
+            self.capture_expression(expr.span, &ty);
+        }
         ty
+    }
+
+    fn capture_expression(&mut self, span: Span, actual: &Type) {
+        if self
+            .expression_info
+            .as_ref()
+            .is_some_and(|inner| inner.span.end - inner.span.start < span.end - span.start)
+        {
+            return;
+        }
+        let mut functions = std::collections::BTreeMap::new();
+        if !actual.is_undetermined() {
+            for name in self.env.scopes.iter().flat_map(|scope| scope.keys()) {
+                if let Some(ty @ Type::Function { params, .. }) = self.env.lookup(name)
+                    && params.first() == Some(actual)
+                {
+                    functions.insert(name.clone(), ty.to_string());
+                }
+            }
+        }
+        self.expression_info = Some(Box::new(super::ExpressionInfo {
+            span,
+            actual: actual.clone(),
+            expected: self
+                .ctx
+                .expected_type
+                .clone()
+                .filter(|ty| !ty.is_undetermined()),
+            functions,
+        }));
     }
 
     #[allow(clippy::too_many_lines)]
