@@ -13306,6 +13306,23 @@ export fn bad(r: Result<number, string>): {result} {{ r |> Result.map(label) }}"
 }
 
 #[test]
+fn inferred_result_slots_cannot_be_filled_by_reassignment() {
+    for (initial, write) in [("success(1)", "Err(42)"), ("failure(1)", "Ok(42)")] {
+        let diagnostics = check(&format!("fn success(n: number) {{ Ok(n) }}
+            fn failure(n: number) {{ Err(n) }}
+            fn update() {{ let r = {initial}
+ r = {write}
+ r }}"));
+        assert!(has_error(&diagnostics, ErrorCode::TypeMismatch), "{diagnostics:?}");
+    }
+    let diagnostics = check("fn success(n: number) { Ok(n) }
+        fn update() { let r: Result<number, string> = success(1)
+ r = Err(\"bad\")
+ r }");
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
 fn propagation_distinguishes_absent_and_unknown_errors() {
     let source = "export fn anyError(x: Result<number, string>, tail: Result<number, unknown>) {
         const n = x?
