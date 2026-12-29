@@ -20,6 +20,8 @@ bun install
 
 Expect `floe 0.37.0-privfloe.1`. Commit `mise.toml` so teammates can run `mise install`. With mise activated you can omit `mise exec --` throughout these guides. The [editor extension](/projects/editor/) can use this project pin or install its own verified compiler for editor features.
 
+If a newly published pin is missing from mise’s version mirror, run `MISE_USE_VERSIONS_HOST=false mise install` to query GitHub directly. Keep the exact pin and checksum checks; do not switch to `latest`. In PowerShell, set `$env:MISE_USE_VERSIONS_HOST = 'false'` for that shell first.
+
 ## Package imports
 
 The starter uses JavaScript and declarations for Node and Bun. Import your own modules by name, without depending on where the compiler puts them.

@@ -22,6 +22,9 @@ try {
   const env = { ...process.env };
   for (const key of Object.keys(env)) if (key.startsWith('MISE_')) delete env[key];
   for (const name of ['DATA', 'CACHE', 'CONFIG', 'STATE']) env[`MISE_${name}_DIR`] = join(root, name);
+  // A just-published pinned version can precede mise's mirror. Ask GitHub
+  // directly for release metadata; staged rehearsals use only local URLs.
+  if (!mode) env.MISE_USE_VERSIONS_HOST = 'false';
   const run = (command, ...args) => execFileSync(command, args, { cwd, env, encoding: 'utf8', timeout: 120000 }).trim();
   const tool = mode ? 'http:floe' : 'github:cowgoesmeow/floe-releases';
   if (mode) {
