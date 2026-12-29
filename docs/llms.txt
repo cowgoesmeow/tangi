@@ -10,6 +10,16 @@ Source: `.tg`. Project: `tangi.jsonc`. Build output: `.tangi/`. Declarations: `.
 
 [Agent reference](https://tangi.cowgoesmoo.org/reference.md) · [Runnable comparisons](https://tangi.cowgoesmoo.org/llms-full.txt)
 
+## Applying a partial update
+
+For fully applied `Option.unwrapOr` / `Result.unwrapOr` and `unwrapOrElse`, a fallback of `null` or `T | null` widens a known success type `T` to `T | null`. This works in direct and piped calls. A nullable default does not make an unrelated type compatible. `Some(false)` and `Some(null)` bypass the default. W005 flags suspicious bare arm bindings, not payload captures like `Some(enabled)`.
+
+```tangi title="preferences.tg"
+export fn updatedEmail(changes: Record<string, boolean>, saved: boolean | null): boolean | null {
+    Record.get(changes, "email") |> Option.unwrapOr(saved)
+}
+```
+
 ## Public API migration checks
 
 `tangi api snapshot --output public-api.json` captures TypeScript or Tangi package

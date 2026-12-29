@@ -33,6 +33,16 @@ const current = existsSync(feed) ? authenticate(readFileSync(feed, "utf8")) : un
         <a href="/releases/stable.json">Signed checksums</a>
       </section>
     )}
+    <section id="v0.43.0">
+      <h2>0.43.0 · Keep an unanswered setting unchanged</h2>
+      <p>
+        <a href="/language/errors/#change-one-setting-without-resetting-the-others">
+          Apply a partial update
+        </a>
+        with a nullable saved value as the default. An explicit false still wins. Capturing a
+        boolean inside <code>Some(enabled)</code> no longer triggers a catch-all warning.
+      </p>
+    </section>
     <section id="v0.42.0">
       <h2>0.42.0 · See what a change affects</h2>
       <p>
