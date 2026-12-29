@@ -195,6 +195,15 @@ fn nullable_array_joins_distinguish_constructor_holes_from_unknown() {
 }
 
 #[test]
+fn a_fallback_can_accept_more_than_the_library_supplies() {
+    let diagnostics = check(
+        "export fn recover(x: Result<number, string>, f: (string | null) -> number | null): number | null {
+            f |> Result.unwrapOrElse(x, _)
+        }",
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+#[test]
 fn nullable_defaults_preserve_payload_constraints_across_call_forms() {
     let diagnostics = check(
         "type Saved = boolean | null
@@ -212,6 +221,10 @@ fn nullable_defaults_preserve_payload_constraints_across_call_forms() {
         "fn bad(x: Option<boolean>, other: string | null) { Option.unwrapOr(x, other) }",
         "fn bad(x: Result<number, string>): number { Result.unwrapOrElse(x, (_) => null) }",
         "fn bad(x: Result<number, string>, other: boolean | null) { x |> Result.unwrapOr(other) }",
+        "fn bad<T>(x: Option<boolean>, other: T | null): boolean | null { Option.unwrapOr(x, other) }",
+        "fn bad(x: Result<number, string | null>, f: (string) -> number | null) { Result.unwrapOrElse(x, f) }",
+        "fn bad(x: Result<number, string | null>, f: (string) -> number | null) { x |> Result.unwrapOrElse(f) }",
+        "fn bad(x: Result<number, string | null>, f: (string) -> number | null) { f |> Result.unwrapOrElse(x, _) }",
     ] {
         let diagnostics = check(source);
         assert!(

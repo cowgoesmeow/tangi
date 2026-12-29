@@ -5527,7 +5527,7 @@ impl Checker {
             return;
         }
         let widened = Self::union_members(vec![payload, Type::Null]);
-        if !self.types_compatible(&widened, &fallback) {
+        if !self.record_types_compatible(&widened, &fallback) {
             return;
         }
         if lazy && let Type::Function { return_type, .. } = expected {
@@ -5582,7 +5582,8 @@ impl Checker {
                 && params
                     .iter()
                     .zip(taken)
-                    .all(|(a, b)| self.types_compatible(a, b))
+                    // A callback must accept every value the library can supply.
+                    .all(|(supplied, accepted)| self.types_compatible(accepted, supplied))
                 && self.types_compatible(return_type, ret);
         }
         self.types_compatible(expected, actual)
@@ -5608,7 +5609,7 @@ impl Checker {
         let input = literal.as_ref().unwrap_or(input);
         self.unify_stdlib_argument(param, input);
         let expected = param.deep_resolved();
-        if !self.types_compatible(&expected, input) {
+        if !self.stdlib_compatible(&expected, input) {
             let (msg, label) = self.type_mismatch_detail(&expected, input);
             self.emit_error(
                 format!("argument {position} to `{display_name}`: {msg}"),
