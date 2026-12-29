@@ -50,6 +50,43 @@ export function warmHours(readings: Array<number>): number {
 
 Both return `2` for `[0, 4, 8]`. The TypeScript example creates a filtered array. `Array.count` counts matches directly, as a loop or `reduce` would in TypeScript. Floe's pipe also works with ordinary functions, inserting its input as the first argument by default. Use `_` to select another argument position, or [project fields from the pipe input](/language/data/#pipe-a-record).
 
+## Name the inputs you use
+
+A report carries more than its latest reading. Destructure the fields the calculation needs and rename `samples` locally so the public data format stays unchanged. The public function comes first; its helper has an explicit signature, so readers can follow the calculation before looking at the details.
+
+```floe title="latest.fl"
+export type Report = { samples: Array<number>, fallback: number }
+
+export fn latest({ samples: readings, fallback }: Report): number {
+    lastOr(readings, fallback)
+}
+
+fn lastOr(readings: Array<number>, fallback: number): number {
+    readings |> Array.reduce((_, reading) => reading, fallback)
+}
+```
+
+```ts title="latest.ts"
+export type Report = { samples: number[]; fallback: number };
+export function latest({ samples: readings, fallback }: Report): number {
+  return lastOr(readings, fallback);
+}
+function lastOr(readings: number[], fallback: number) {
+  return readings.reduce((_, reading) => reading, fallback);
+}
+```
+
+```ts title="main.ts"
+import { latest } from "#floe/latest";
+console.log(latest({ samples: [8, 0], fallback: -1 }), latest({ samples: [], fallback: -1 }));
+```
+
+```text
+0 -1
+```
+
+The reducer receives the accumulator first. Writing `_` keeps that position without creating a name you will never read. Removing it would bind `reading` to the accumulator instead. An empty array keeps the initial value. For a random-access array where you only need the last value, [read by index](/language/data/#read-a-position-safely) to avoid a full scan.
+
 ## Where next?
 
 Continue with [records and variants](/language/data/) and [absence and failure](/language/errors/). Then build something complete: [checkout rules](/tutorials/checkout/) or a [readings report](/tutorials/readings/).

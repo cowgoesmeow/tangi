@@ -72,7 +72,14 @@ Next: [build a readings CLI](/tutorials/readings/), take the [language tour](/la
 
 ### Upgrade from 0.37
 
-Update the CLI and editor together. Recheck every caller that passes a promise-returning function to Result or Option combinators. For example, `result.map(load)` now returns a promise of the result, not a result containing a promise. Await it at the boundary, or construct `Ok(promise)` to keep a promise as data. See [async transformations and flow](/language/errors/#chain-sync-and-async-transformations).
+Update the CLI and editor together. Start with a caller that used to store a promise inside a Result. In 0.38, `result.map(load)` lets the next step work with the loaded value. If you meant to hand the unfinished work to someone else, construct `Ok(promise)` explicitly.
+
+Try one comparison with your own inputs. Both implementations run the same `main.ts`. In a fresh `floe init` project, save the Floe file under `src/`, copy any `boundary.ts` into the same directory and put `main.ts` at the root. Run `bun install`, `bun run build` and `bun main.ts`. To compare, save the alternative TypeScript file at the root and change the import from `#floe/name` to `./name.ts`.
+
+- [Keep a chain or use local bindings?](/language/errors/#chain-sync-and-async-transformations) Follow a payment through async calls, skip work on a miss and [propagate distinct failures](/language/errors/#preserve-different-failure-reasons) with `.await?`.
+- [Name just the fields you need](/language/tour/#name-the-inputs-you-use) and [choose an index](/language/data/#index-a-delivery-by-sku) when duplicates or zero stock matter.
+- [Check a request](/projects/interop/#check-a-request-before-sending-it) against an imported API, retain [generic lookups](/projects/interop/#use-imported-rows-in-a-generic-lookup) and [distinguish missing from null](/projects/interop/#keep-absence-and-null-separate).
+- [Run both watchers](/projects/editor/#check-and-test-while-editing) to catch type errors and behavioral failures. Use [the CLI diagnostics](/reference/cli/#daily-commands) to find the original source location.
 
 Rebuild package producers before their consumers. Imported fields and enum payloads now get stricter checks. For rollback, restore the 0.37.0-privfloe.1 compiler, editor 0.37.1, sources, lockfile and previous artifacts together.
 

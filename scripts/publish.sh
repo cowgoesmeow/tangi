@@ -57,6 +57,8 @@ tar -xzf "$work/download/floe-linux-x64.tar.gz" -C "$work/public-native"
   cd "$work/download"
   export MISE_DATA_DIR="$work/mise/data" MISE_CACHE_DIR="$work/mise/cache"
   export MISE_CONFIG_DIR="$work/mise/config" MISE_STATE_DIR="$work/mise/state"
+  # A just-published tag can precede the mise version mirror.
+  export MISE_USE_VERSIONS_HOST=false
   tool="github:$public_repo@$version"
   mise install "$tool"
   installed=$(mise which --tool "$tool" floe)

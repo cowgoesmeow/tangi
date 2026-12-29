@@ -69,6 +69,8 @@ After upgrading the compiler, restart the language server so the editor uses the
 
 Match-arm snippets follow the subject’s type, including variants imported from another module. Renaming a local binding expands constructor and pattern shorthand when necessary to preserve the original field name.
 
+Try the [checkout example](/language/errors/#preserve-different-failure-reasons). Type a dot after `price()`: the receiver is a promise, so completion offers `await`. Accept it and append `?` to return an unsuccessful price immediately. Compare that with `quantity?`, where the Result is already available. If you type `price()?`, fix the missing await rather than changing the declared error type.
+
 ## Highlighting and formatting
 
 The VSIX includes its own syntax grammar. Neovim uses the parser and queries bundled with the matching CLI.
