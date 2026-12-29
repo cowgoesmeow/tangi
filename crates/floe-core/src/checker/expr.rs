@@ -370,6 +370,7 @@ impl Checker {
                 Type::Named(type_layout::TYPE_JSX_ELEMENT.to_string())
             }
             ExprKind::Collect(items) => self.check_collect(items),
+            ExprKind::Flow(body) => self.check_flow(body),
             ExprKind::Block(items) => self.in_scope(|this| {
                 let mut last_type = Type::Unit;
                 for (i, item) in items.iter().enumerate() {
@@ -684,8 +685,40 @@ impl Checker {
             && self.record_types_compatible(merged, &Self::merge_types(b, merged))
     }
 
+    fn check_flow(&mut self, body: &Expr) -> Type {
+        let outer = self.ctx.flow.replace(super::FlowContext::default());
+        let collecting = std::mem::take(&mut self.ctx.inside_collect);
+        let expected = self.ctx.expected_type.as_ref().and_then(|ty| ty.awaited_type().result_ok().cloned());
+        let value = self.check_expr_with_expected(body, expected);
+        self.ctx.inside_collect = collecting;
+        let flow = std::mem::replace(&mut self.ctx.flow, outer).expect("flow context");
+        let result = Type::result_of(value, Self::union_members(flow.errors));
+        if flow.suspends || super::body_has_promise_await(body) {
+            result.async_return_type()
+        } else {
+            result
+        }
+    }
+
     fn check_unwrap(&mut self, inner: &Expr, span: Span) -> Type {
         let ty = self.check_expr_with_expected(inner, None);
+        if let Some(flow) = &mut self.ctx.flow {
+            let ty = if matches!(ty, Type::Promise(_)) {
+                flow.suspends = true;
+                ty.awaited_type()
+            } else { ty };
+            if let Some(error) = ty.result_err() {
+                flow.errors.push(error.clone());
+                return ty.result_ok().cloned().unwrap_or(Type::Unknown);
+            }
+            if ty.is_option() {
+                flow.errors.push(Type::Record(vec![("kind".into(), Type::StringLiteral("UnwrappedNone".into()))]));
+                return ty.unwrap_option();
+            }
+            self.emit_error(format!("cannot bind `{ty}` in a flow"), span, ErrorCode::InvalidTryOperator,
+                "expected Result, Option, or a promise of either");
+            return Type::Error;
+        }
         // Rule 5: ? only allowed in functions returning Result/Option,
         // OR inside a collect block (where ? accumulates errors)
         if !self.ctx.inside_collect {
@@ -1011,6 +1044,7 @@ impl Checker {
             .collect();
         let outer_callback = self.ctx.callback.replace(super::CallbackKind::Arrow);
         let outer_collect = std::mem::take(&mut self.ctx.inside_collect);
+        let outer_flow = self.ctx.flow.take();
         let outer_errors = self.ctx.collect_err_type.take();
         let expected = self
             .ctx
@@ -1022,6 +1056,7 @@ impl Checker {
             });
         let return_type = self.check_expr_with_expected(body, expected);
         self.ctx.inside_collect = outer_collect;
+        self.ctx.flow = outer_flow;
         self.ctx.collect_err_type = outer_errors;
         self.ctx.callback = outer_callback;
         self.env.pop_scope();
@@ -1587,6 +1622,7 @@ impl Checker {
         // and E is the error type from ? operations
         self.env.push_scope();
         let prev_inside_collect = self.ctx.inside_collect;
+        let outer_flow = self.ctx.flow.take();
         let outer_errors = self.ctx.collect_err_type.take();
         self.ctx.inside_collect = true;
         let mut last_type = Type::Unit;
@@ -1618,6 +1654,7 @@ impl Checker {
 
         let err_type = self.ctx.collect_err_type.take();
         self.ctx.inside_collect = prev_inside_collect;
+        self.ctx.flow = outer_flow;
         self.ctx.collect_err_type = outer_errors;
         self.env.pop_scope();
 
@@ -5038,11 +5075,13 @@ impl Checker {
         // function or collect block. Propagation cannot escape that callback.
         let outer_return = self.ctx.current_return_type.replace(Type::Unknown);
         let outer_collect = std::mem::take(&mut self.ctx.inside_collect);
+        let outer_flow = self.ctx.flow.take();
         let outer_callback = self.ctx.callback.replace(super::CallbackKind::Shorthand);
         let outer_errors = self.ctx.collect_err_type.take();
         let rhs_ty = self.check_expr_with_expected(rhs, None);
         self.ctx.current_return_type = outer_return;
         self.ctx.inside_collect = outer_collect;
+        self.ctx.flow = outer_flow;
         self.ctx.collect_err_type = outer_errors;
         self.ctx.callback = outer_callback;
         rhs_ty

@@ -1694,11 +1694,12 @@ impl TypeScriptGenerator<'_> {
                     ]));
                 }
                 Step::Unwrap {
+                    flow,
                     name,
                     value,
                     binding,
                 } => {
-                    self.emit_unwrap(name, binding.as_deref().unwrap_or(name), value, &mut docs);
+                    self.emit_unwrap(name, binding.as_deref().unwrap_or(name), value, *flow, &mut docs);
                 }
                 Step::Item(item) => docs.push(self.emit_item(item)),
                 Step::Scope { name, body } => {
@@ -1791,15 +1792,21 @@ impl TypeScriptGenerator<'_> {
         carrier: &str,
         name: &str,
         value: &crate::parser::ast::TypedExpr,
+        flow: bool,
         docs: &mut Vec<Document>,
     ) {
-        if value.ty.is_option() {
+        let (ty, prefix) = match value.ty.as_ref() {
+            crate::checker::Type::Promise(inner) if flow => (inner.as_ref(), "await "),
+            ty => (ty, ""),
+        };
+        if ty.is_option() {
+            let missing = if flow { "{ ok: false as const, error: { kind: \"UnwrappedNone\" as const } }" } else { "undefined" };
             docs.push(pretty::concat([
-                pretty::str(format!("const {name} = ")),
+                pretty::str(format!("const {name} = {prefix}")),
                 self.emit_expr(value),
                 pretty::str(";"),
                 pretty::line(),
-                pretty::str(format!("if ({name} === undefined) return undefined;")),
+                pretty::str(format!("if ({name} === undefined) return {missing};")),
             ]));
             return;
         }
@@ -1807,7 +1814,7 @@ impl TypeScriptGenerator<'_> {
         // expressions, including source identifiers, must be evaluated once.
         let captured = value.id == crate::parser::ast::ExprId::SYNTHETIC
             && matches!(value.kind, ExprKind::Identifier(_));
-        if captured {
+        if captured && prefix.is_empty() {
             docs.push(pretty::concat([
                 pretty::str("if (!"),
                 self.emit_expr(value),
@@ -1822,7 +1829,7 @@ impl TypeScriptGenerator<'_> {
         } else {
             let result = format!("{carrier}$result");
             docs.push(pretty::concat([
-                pretty::str(format!("const {result} = ")),
+                pretty::str(format!("const {result} = {prefix}")),
                 self.emit_expr(value),
                 pretty::str(";"),
                 pretty::line(),

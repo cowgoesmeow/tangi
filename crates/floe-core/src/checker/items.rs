@@ -734,6 +734,7 @@ impl Checker {
         let outer_callback = self.ctx.callback.take();
         let outer_collect = std::mem::take(&mut self.ctx.inside_collect);
         let outer_errors = self.ctx.collect_err_type.take();
+        let outer_flow = self.ctx.flow.take();
         let prev_expected = self.ctx.expected_type.take();
         let prev_function = self.ctx.current_function.replace(decl.name.clone());
         // For Promise<T> return types, unwrap so ? sees the inner type
@@ -998,6 +999,7 @@ impl Checker {
         self.ctx.callback = outer_callback;
         self.ctx.inside_collect = outer_collect;
         self.ctx.collect_err_type = outer_errors;
+        self.ctx.flow = outer_flow;
         self.ctx.expected_type = prev_expected;
         self.ctx.current_function = prev_function;
         self.active_type_params = prev_type_params;

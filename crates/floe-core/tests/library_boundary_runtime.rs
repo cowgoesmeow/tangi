@@ -413,3 +413,34 @@ export fn option(o: Option<number>, f: (number) -> Promise<number>, g: () -> Pro
 })();
 "#);
 }
+
+#[test]
+fn flow_stops_at_the_first_failure_without_leaking_into_the_outer_function() {
+    strict_run(r#"
+export fn run(first: Result<number, string>, next: (number) -> Promise<Option<number>>, finish: (number) -> Result<number, number>) {
+    flow {
+        const n = first?
+        const m = next(n)?
+        finish(m)? + 1
+    }
+}
+export fn local(r: Result<number, string>): number {
+    const inner = flow { r? + 1 }
+    inner |> Result.unwrapOr(99)
+}
+export fn sync(r: Result<number, string>): Result<number, string> { flow { r? + 1 } }
+"#, r#"
+(async () => {
+    const err = {ok: false, error: 'stop'} as const;
+    const ok = {ok: true, value: 1} as const;
+    const never = (): never => { throw Error('unreachable'); };
+    const typed: Promise<{ok: true; value: number} | {ok: false; error: number | string | {kind: 'UnwrappedNone'}}> = run(err, never, never);
+    assert(await typed === err);
+    equal(await run(ok, async () => undefined, never), {ok:false, error:{kind:'UnwrappedNone'}});
+    equal(await run(ok, async n => n+1, n => ({ok:false, error:n})), {ok:false,error:2});
+    equal(await run(ok, async n => n+1, n => ({ok:true, value:n})), {ok:true,value:3});
+    equal(sync(ok), {ok:true, value:2});
+    equal(local(err), 99);
+})();
+"#);
+}

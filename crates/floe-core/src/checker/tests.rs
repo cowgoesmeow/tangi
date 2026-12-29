@@ -3,6 +3,23 @@ use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
 #[test]
+fn record_destructuring_function_parameters_check_field_types() {
+    let diagnostics = check(
+        "fn greet({ name: display, age }: { name: string, age: number }): string { display }
+         const greeting = greet({ name: \"Ada\", age: 37 })",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    for source in [
+        "fn bad({ missing }: { name: string }): string { missing }",
+        "fn bad({ name }: { name: string }): number { name }",
+        "fn bad({ name }): string { name }",
+    ] {
+        let diagnostics = check(source);
+        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{source}: {diagnostics:?}");
+    }
+}
+
+#[test]
 fn nullable_record_array_widening_keeps_inferred_variant_arguments_consistent() {
     for (first, second) in [("[1, null]", "[1]"), ("[1]", "[1, null]")] {
         let diagnostics = check(&format!(
@@ -13284,5 +13301,14 @@ export fn array(xs: Array<number>): Array<Promise<string>> { xs |> Array.map(lab
         let diagnostics = check(&format!("async fn label(n: number): string {{ \"ok\" }}
 export fn bad(r: Result<number, string>): {result} {{ r |> Result.map(label) }}"));
         assert!(diagnostics.iter().any(|d| d.severity == Severity::Error), "{result}");
+    }
+}
+
+#[test]
+fn flow_rejects_non_container_binds_and_keeps_failures_local() {
+    for input in ["1", "plain()"] {
+        let errors = check(&format!("async fn plain(): number {{ 2 }}
+export fn bad() {{ flow {{ {input}? }} }}"));
+        assert!(errors.iter().any(|d| d.message.contains("cannot bind")), "{errors:?}");
     }
 }

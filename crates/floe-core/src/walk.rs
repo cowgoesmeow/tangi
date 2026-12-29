@@ -167,6 +167,7 @@ pub fn walk_expr_children_mut<T, R: WalkDecision>(
         ExprKind::Unwrap(inner)
         | ExprKind::Value(inner)
         | ExprKind::Grouped(inner)
+        | ExprKind::Flow(inner)
         | ExprKind::Spread(inner) => walk_expr_mut(inner, f),
         ExprKind::Parse { value, .. } => walk_expr_mut(value, f),
         ExprKind::Mock { overrides, .. } => walk_args_mut(overrides, f),
@@ -299,6 +300,7 @@ pub fn walk_expr_children<'a, T, R: WalkDecision>(
         ExprKind::Unwrap(inner)
         | ExprKind::Value(inner)
         | ExprKind::Grouped(inner)
+        | ExprKind::Flow(inner)
         | ExprKind::Spread(inner) => walk_expr(inner, f),
         ExprKind::Parse { value, .. } => walk_expr(value, f),
         ExprKind::Mock { overrides, .. } => walk_args(overrides, f),

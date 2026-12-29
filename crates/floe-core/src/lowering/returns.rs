@@ -32,6 +32,7 @@ pub enum Step {
         value: TypedExpr,
     },
     Unwrap {
+        flow: bool,
         binding: Option<String>,
         name: String,
         value: TypedExpr,
@@ -79,19 +80,29 @@ impl Returns {
         if !needs_plan(expr) {
             return None;
         }
+        Some(self.build(expr, false))
+    }
+
+    pub fn flow(&self, expr: &TypedExpr) -> Plan {
+        self.build(expr, true)
+    }
+
+    fn build(&self, expr: &TypedExpr, flow: bool) -> Plan {
         let mut builder = Builder {
+            flow,
             next: &self.next,
             reserved_names: &self.reserved_names,
             resolution: &self.resolution,
         };
-        Some(match &expr.kind {
+        match &expr.kind {
             ExprKind::Block(items) => builder.block(expr, items),
             _ => builder.lower(expr),
-        })
+        }
     }
 }
 
 struct Builder<'a> {
+    flow: bool,
     next: &'a std::cell::Cell<usize>,
     reserved_names: &'a std::collections::HashSet<String>,
     resolution: &'a crate::hir::Resolution,
@@ -204,9 +215,9 @@ impl Builder<'_> {
                     // Keep the synthetic name for the distinct failure carrier.
                     if !decl.mutable && !decl.exported && decl.type_ann.is_none()
                         && let crate::parser::ast::ConstBinding::Name(target) = &decl.binding
-                        && let Some(Step::Unwrap { name, binding, value }) = plan.steps.last_mut()
+                        && let Some(Step::Unwrap { name, binding, value, .. }) = plan.steps.last_mut()
                         // A hoisted function cannot use narrowing of an outer Option.
-                        && !value.ty.is_option()
+                        && !value.ty.is_option() && !matches!(value.ty.as_ref(), crate::checker::Type::Promise(t) if t.is_option())
                         && matches!(&plan.value.kind, ExprKind::Identifier(id) if id == name)
                     {
                         *binding = Some(target.clone());
@@ -296,6 +307,7 @@ impl Builder<'_> {
                 steps.extend(inner_plan.steps);
                 let name = self.name();
                 steps.push(Step::Unwrap {
+                    flow: self.flow,
                     binding: None,
                     name: name.clone(),
                     value: inner_plan.value,

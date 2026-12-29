@@ -146,6 +146,10 @@ impl<'src> Formatter<'src> {
             SyntaxKind::TYPE_EXPR => self.fmt_type_expr(node),
             SyntaxKind::IMPL_BLOCK => self.fmt_impl_block(node),
             SyntaxKind::TRAIT_DECL => self.fmt_trait_decl(node),
+            SyntaxKind::FLOW_EXPR => pretty::concat(vec![
+                pretty::str("flow "),
+                self.fmt_expr_after_keyword(node, SyntaxKind::IDENT),
+            ]),
             SyntaxKind::COLLECT_EXPR => pretty::concat(vec![
                 pretty::str("collect "),
                 self.fmt_expr_after_keyword(node, SyntaxKind::KW_COLLECT),

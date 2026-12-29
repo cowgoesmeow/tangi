@@ -309,6 +309,7 @@ impl<'a> TypeScriptGenerator<'a> {
             }
 
             ExprKind::Collect(items) => self.emit_collect_block(items, false),
+            ExprKind::Flow(body) => self.emit_flow(body, matches!(expr.ty.as_ref(), crate::checker::Type::Promise(_)), false),
             ExprKind::Block(items) => self.emit_block_items(items),
 
             ExprKind::Grouped(inner) => {
@@ -1000,6 +1001,25 @@ impl<'a> TypeScriptGenerator<'a> {
             pretty::nest(2, pretty::concat(inner)),
             pretty::line(),
             pretty::str("}"),
+        ])
+    }
+
+    pub(super) fn emit_flow(&mut self, body: &TypedExpr, asynchronous: bool, tail: bool) -> Document {
+        let plan = self.ctx.lowering.returns.flow(body);
+        let steps = self.emit_return_plan(&plan);
+        let result = pretty::concat([
+            steps,
+            pretty::str("return { ok: true as const, value: "),
+            self.emit_expr(&plan.value),
+            pretty::str(" };"),
+        ]);
+        if tail && !asynchronous {
+            return Self::function_block(None, pretty::concat([pretty::line(), result]));
+        }
+        pretty::concat([
+            pretty::str(if asynchronous { "(async () => " } else { "(() => " }),
+            Self::function_block(None, pretty::concat([pretty::line(), result])),
+            pretty::str(")()"),
         ])
     }
 

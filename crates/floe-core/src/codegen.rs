@@ -384,6 +384,7 @@ fn collect_constructors_from_expr(expr: &TypedExpr, names: &mut HashSet<String>)
                 collect_constructors_from_expr(&arm.body, names);
             }
         }
+        ExprKind::Flow(e) |
         ExprKind::Unwrap(e) | ExprKind::Value(e) | ExprKind::Unary { operand: e, .. } => {
             collect_constructors_from_expr(e, names);
         }
@@ -522,6 +523,7 @@ pub(crate) fn collect_value_names_from_expr<T>(
             collect_value_names_from_expr(right, names);
         }
         ExprKind::Unary { operand, .. } => collect_value_names_from_expr(operand, names),
+        ExprKind::Flow(e) |
         ExprKind::Unwrap(e) | ExprKind::Value(e) => {
             collect_value_names_from_expr(e, names);
         }

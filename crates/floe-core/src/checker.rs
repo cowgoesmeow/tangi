@@ -124,7 +124,7 @@ pub(crate) fn body_has_promise_await<T>(expr: &Expr<T>) -> bool {
             return false;
         }
         match &node.kind {
-            ExprKind::Arrow { .. } => return false,
+            ExprKind::Arrow { .. } | ExprKind::Flow(_) => return false,
             ExprKind::Block(items) | ExprKind::Collect(items) => {
                 for item in items {
                     match &item.kind {
@@ -177,6 +177,12 @@ enum CallbackKind {
 }
 
 /// Transient context flags that change during recursive expression checking.
+#[derive(Clone, Default)]
+struct FlowContext {
+    suspends: bool,
+    errors: Vec<Type>,
+}
+
 /// Bundled together so they can be saved/restored as a unit via `with_context`.
 #[derive(Clone, Default)]
 pub(crate) struct CheckContext {
@@ -188,6 +194,7 @@ pub(crate) struct CheckContext {
     pub inside_collect: bool,
     /// The error type collected from `?` operations inside a `collect` block.
     pub collect_err_type: Option<Type>,
+    flow: Option<FlowContext>,
     /// Whether we are checking an event handler prop value (onChange, onClick, etc.)
     pub event_handler_context: bool,
     /// Hints for lambda parameter type inference from calling context.

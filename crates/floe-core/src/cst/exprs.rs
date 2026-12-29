@@ -287,6 +287,13 @@ impl<'src> CstParser<'src> {
                 self.error("unexpected `else` without a matching `if`");
                 self.bump();
             }
+            Some(TokenKind::Identifier(name)) if name == "flow" && self.peek_is(&TokenKind::LeftBrace) => {
+                self.builder.start_node(SyntaxKind::FLOW_EXPR.into());
+                self.bump();
+                self.eat_trivia();
+                self.parse_block_expr();
+                self.builder.finish_node();
+            }
             Some(TokenKind::Collect) if self.peek_is(&TokenKind::LeftBrace) => {
                 self.builder.start_node(SyntaxKind::COLLECT_EXPR.into());
                 self.bump(); // collect

@@ -464,6 +464,10 @@ impl Lowerer<'_> {
                 ))
             }
 
+            SyntaxKind::FLOW_EXPR => {
+                let body = self.lower_first_expr(node)?;
+                Some(self.expr(ExprKind::Flow(Box::new(body)), span))
+            }
             SyntaxKind::COLLECT_EXPR => {
                 // collect { ... } — the child is a BLOCK_EXPR
                 let mut items = Vec::new();
@@ -1136,6 +1140,7 @@ fn visit_pipe_projections(expr: &mut Expr, visit: &mut impl FnMut(&mut Expr)) {
         | ExprKind::Match { .. }
         | ExprKind::Block(_)
         | ExprKind::Collect(_)
+        | ExprKind::Flow(_)
         | ExprKind::DotShorthand { .. } => false,
         ExprKind::Member { .. } => {
             if let Some(input) = root(expr) {
