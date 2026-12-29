@@ -12,18 +12,18 @@ The Tangi extension ID is `cowgoesmoo.tangi`. Install it from [Open VSX](https:/
 
 ### From a Tangi release
 
-Download `tangi-vscode-0.44.0.vsix` and `SHA256SUMS` from the
+Download `tangi-vscode-0.45.0.vsix` and `SHA256SUMS` from the
 [public downloads](https://github.com/cowgoesmeow/tangi/releases).
 Verify the VSIX checksum before installing:
 
 ```bash
-vsix=tangi-vscode-0.44.0.vsix
+vsix=tangi-vscode-0.45.0.vsix
 awk -v file="$vsix" '$2 == file { hash = $1; count++ }
   END { if (count != 1) exit 1; print hash "  " file }' SHA256SUMS |
   sha256sum --strict -c - && code --install-extension "./$vsix" --force
 ```
 
-The 0.44.0 VSIX targets `tangi 0.44.0`. Open a `.tg` file in a trusted folder to start discovery. The extension checks an explicit path, project mise pin, compatible `PATH` compiler and verified editor cache, in order. Install missing pins with `mise install`. In Restricted Mode only syntax highlighting and snippets are available.
+The 0.45.0 VSIX targets `tangi 0.45.0`. Open a `.tg` file in a trusted folder to start discovery. The extension checks an explicit path, project mise pin, compatible `PATH` compiler and verified editor cache, in order. Install missing pins with `mise install`. In Restricted Mode only syntax highlighting and snippets are available.
 
 With no compiler available, the extension automatically downloads a verified binary into editor storage in trusted workspaces on Linux x64 or ARM64 (glibc), or Windows x64. This requires `tar` and leaves your shell untouched. Click the Tangi status bar item to inspect the compiler path and server state. Use **Tangi: Select Compiler** for manual selection, or **Tangi: Update Compiler** to refresh the managed compiler for this extension version.
 

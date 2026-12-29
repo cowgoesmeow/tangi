@@ -1,6 +1,6 @@
 {
   "name": "@tangilang/esbuild-plugin",
-  "version": "0.44.0",
+  "version": "0.45.0",
   "description": "Compile Tangi imports with esbuild, wrangler and tsup",
   "type": "module",
   "main": "dist/index.js",
