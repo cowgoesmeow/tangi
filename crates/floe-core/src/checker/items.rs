@@ -585,32 +585,59 @@ impl Checker {
         }
     }
 
-    /// Only function bodies can see later declarations. Value initializers
-    /// keep source order, and every signature is resolved exactly once.
+    /// Check dependencies before their callers so inferred constraints and
+    /// return types are available, even across a chain of forward references.
+    /// Register the signature on entry to break cycles, then check the body
+    /// on exit. An explicit stack keeps long call chains off the Rust stack.
     pub(super) fn check_module_items(&mut self, program: &Program) {
-        let functions: super::HashMap<_, _> = program.items.iter().filter_map(|item| {
+        enum Work<'a> {
+            Visit(&'a Item),
+            Body(&'a FunctionDecl, Span, FunctionHeader),
+            Methods(&'a Item),
+        }
+        let mut functions: super::HashMap<_, _> = program.items.iter().filter_map(|item| {
             let ItemKind::Function(decl) = &item.kind else { return None };
-            Some((decl.name.as_str(), (decl, item.span)))
+            Some((decl.name.as_str(), item))
         }).collect();
-        let mut pending = super::HashMap::new();
+        let mut visited = super::HashSet::new();
+        let mut stack = Vec::new();
         for item in &program.items {
-            if matches!(item.kind, ItemKind::Import(_)) { continue; }
-            if matches!(item.kind, ItemKind::Function(_) | ItemKind::ForBlock(_)) {
-                crate::walk::walk_item(item, &mut |expr| {
-                    if let ExprKind::Identifier(name) = &expr.kind
-                        && let Some(&(decl, span)) = functions.get(name.as_str())
-                        && span.start > item.span.start
-                    {
-                        pending.entry(span).or_insert_with(|| self.declare_function(decl, span));
+            stack.push(Work::Visit(item));
+            while let Some(work) = stack.pop() {
+                let item = match work {
+                    Work::Visit(item) => item,
+                    Work::Body(decl, span, header) => {
+                        self.check_function_body(decl, span, header);
+                        continue;
                     }
-                });
-            }
-            if let ItemKind::Function(decl) = &item.kind
-                && let Some(header) = pending.remove(&item.span)
-            {
-                self.check_function_body(decl, item.span, header);
-            } else {
-                self.check_item(item);
+                    Work::Methods(item) => {
+                        self.check_item(item);
+                        continue;
+                    }
+                };
+                match &item.kind {
+                    ItemKind::Import(_) => continue,
+                    ItemKind::Function(decl) => {
+                        if !visited.insert(item.span) { continue; }
+                        functions.remove(decl.name.as_str());
+                        let header = self.declare_function(decl, item.span);
+                        stack.push(Work::Body(decl, item.span, header));
+                    }
+                    ItemKind::ForBlock(_) => stack.push(Work::Methods(item)),
+                    _ => {
+                        self.check_item(item);
+                        continue;
+                    }
+                }
+                if !functions.is_empty() {
+                    crate::walk::walk_item(item, &mut |expr| {
+                        if let ExprKind::Identifier(name) = &expr.kind
+                            && let Some(dependency) = functions.get(name.as_str())
+                        {
+                            stack.push(Work::Visit(dependency));
+                        }
+                    });
+                }
             }
         }
     }

@@ -13355,3 +13355,14 @@ fn optional_match_does_not_drop_guarded_null_or_narrow_mutable_subjects() {
         assert!(has_error(&diagnostics, ErrorCode::TypeMismatch), "{source}: {diagnostics:?}");
     }
 }
+
+#[test]
+fn forward_inference_checks_transitive_inputs_and_results_in_dependency_order() {
+    for source in [
+        "export fn first(): number { later(\"bad\") }\nfn later(x) { x + 1 }",
+        "export fn first(): number { middle() }\nfn middle() { last() }\nfn last() { \"bad\" }",
+    ] {
+        let errors = check(source);
+        assert!(has_error(&errors, ErrorCode::TypeMismatch), "{errors:?}");
+    }
+}
