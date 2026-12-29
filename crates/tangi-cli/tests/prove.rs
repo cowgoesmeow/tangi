@@ -116,6 +116,48 @@ fn proof_of_double_negation_matches_emitted_typescript() {
     assert!(Command::new("bun").current_dir(root.path()).args(["-e", "import {charge} from './.tangi/rules.ts'; for (const x of [-2147483648, 0, 5, 2147483647]) if (charge(x) !== x) throw Error('decrement')"]).status().unwrap().success());
 }
 
+#[test]
+fn baseline_must_not_alias_the_edited_file() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("rules.tg");
+    std::fs::write(&file, SOURCE).unwrap();
+    let mut aliases = vec![file.clone(), root.path().join("link.tg")];
+    std::fs::hard_link(&file, &aliases[1]).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let link = root
+            .path()
+            .join(std::ffi::OsStr::from_bytes(b"nonutf-\xff.tg"));
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        aliases.push(link);
+    }
+    for alias in aliases.drain(..) {
+        let output = Command::new(env!("CARGO_BIN_EXE_tangi"))
+            .arg("prove")
+            .arg(&file)
+            .args([
+                "charge",
+                "--requires",
+                "valid",
+                "--ensures",
+                "fair",
+                "--json",
+                "--against",
+            ])
+            .arg(alias)
+            .output()
+            .unwrap();
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(!output.status.success());
+        assert_eq!(report["outcome"]["status"], "unsupported");
+        assert_eq!(
+            report["outcome"]["reason"],
+            "baseline must be a separate file"
+        );
+    }
+}
+
 fn compare(baseline: &str, candidate: &str) -> Value {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("trusted.tg"), baseline).unwrap();

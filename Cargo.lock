@@ -1700,6 +1700,7 @@ dependencies = [
  "oxc_parser",
  "oxc_sourcemap",
  "oxc_span",
+ "same-file",
  "serde_json",
  "tangi-core",
  "tangi-lsp",

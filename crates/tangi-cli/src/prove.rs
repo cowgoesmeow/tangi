@@ -39,7 +39,7 @@ impl Options {
         let mut context = Vec::new();
         let outcome = self.prepare(&self.path, &mut context).and_then(|mut plan| {
             if let Some(path) = &self.against {
-                ensure!(path.canonicalize()? != self.path.canonicalize()?, "baseline must be a separate file");
+                ensure!(!same_file::is_same_file(path, &self.path)?, "baseline must be a separate file");
                 let prior = self.prepare(path, &mut Vec::new()).context("cannot check trusted baseline")?;
                 if plan.declarations != prior.declarations || plan.names != prior.names || plan.visibility != prior.visibility || plan.result != prior.result || plan.goal != prior.goal {
                     return Ok(json!({"status":"specification_changed", "reason":"restore the selected signature and predicates from the trusted baseline"}));
@@ -50,8 +50,8 @@ impl Options {
             writeln!(plan.declarations, "(define-fun output () {} {})", plan.result, plan.body)?;
             Ok(plan.solve(self.against.is_some()).unwrap_or_else(|error| json!({"status":"unknown", "reason":error.to_string()})))
         }).unwrap_or_else(|error| json!({"status":"unsupported", "reason":format!("{error:#}")}));
-        let report = json!({"schema":1, "function":self.function, "requires":self.requires, "ensures":self.ensures, "domain":DOMAIN, "against":self.against, "context":context, "outcome":outcome});
         if self.json {
+            let report = json!({"schema":1, "function":self.function, "requires":self.requires, "ensures":self.ensures, "domain":DOMAIN, "against":self.against.as_ref().map(|p| p.to_string_lossy()), "context":context, "outcome":outcome});
             println!("{report}");
         } else {
             println!(
