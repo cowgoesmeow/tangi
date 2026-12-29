@@ -6,6 +6,13 @@ from .conftest import URI, open_doc
 from . import fixtures as F
 
 
+
+def test_bool_payload_is_not_a_whole_arm_capture(lsp):
+    source = "export fn read(x: Option<boolean>) { match x { Some(enabled) -> enabled, None -> false } }"
+    assert "W005" not in open_doc(lsp, URI, source).codes
+    assert "W005" in open_doc(lsp, URI, "export fn read(x: boolean) { match x { typo -> false } }").codes
+
+
 @pytest.mark.parametrize("wrapper,helper", [
     ("Option<number>", "Option.unwrapOr"),
     ("Result<number, string>", "Result.unwrapOr"),

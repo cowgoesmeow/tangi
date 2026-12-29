@@ -1384,7 +1384,7 @@ impl Checker {
             } else {
                 pattern_ty
             };
-            self.check_pattern(&arm.pattern, pattern_ty);
+            self.check_arm_pattern(&arm.pattern, pattern_ty);
             // Type-check guard expression if present
             if let Some(guard) = &arm.guard {
                 self.check_boolean_condition(guard, "match guard");

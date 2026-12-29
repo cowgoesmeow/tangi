@@ -4383,6 +4383,19 @@ fn string_literal_on_string_type_ok() {
 // ── Suspicious binding patterns ──────────────────────────────
 
 #[test]
+fn nested_pattern_bindings_do_not_capture_the_whole_subject() {
+    let diagnostics = check(
+        "export fn changed(x: Option<boolean>): boolean {
+            match x { Some(enabled) -> enabled, None -> false }
+        }
+        export fn first(pair: (boolean, boolean)): boolean {
+            match pair { (enabled, _) -> enabled }
+        }",
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
 fn binding_on_boolean_warns() {
     let source = r#"
         const _b = true
