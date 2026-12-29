@@ -29,7 +29,7 @@ export function priceLabel(price: string | undefined): string {
 
 Use **Tangi: Preview TypeScript** before saving a change. Compare the output for `None` with `Some("")`: the first selects the fallback, while the second preserves an intentionally empty label. The preview never replaces your project files. Use **Run** on a saved program to execute it with Bun, or the Testing sidebar to rerun just one failing test.
 
-If you’re following a long pipeline, turn on inlay hints to see the type at each step. Hover over `?` to see which value continues and which branch returns early. The file icon comes from the language extension unless your file icon theme overrides it. Choose **Preferences: File Icon Theme → Minimal** to try a built-in theme.
+If you’re following a long pipeline, turn on inlay hints to see the type at each step. Hover over `?` to see which value continues and which branch returns early. The file icon comes from the language extension unless your file icon theme overrides it. Choose **Preferences: File Icon Theme → Seti (Visual Studio Code)** to try a built-in theme.
 Save the file and run **Tangi: Build** from the Command Palette to generate TypeScript. Checking and building need no separate runtime. For **Tangi: Test** and **Tangi: Test Nearest**, the default test host is [Bun](https://bun.sh/).
 
 ### Choosing a compiler
