@@ -492,3 +492,25 @@ equal([...index([1,2,3], x => { seen.push(x); return String(x % 2); })], [['1',3
 equal(seen, [1,2,3]);
 "#);
 }
+
+#[test]
+fn awaited_maps_use_direct_statements_without_intermediate_promises() {
+    let source = r#"
+export async fn run(r: Result<number, string>, first: (number) -> Promise<number>, next: (number) -> number, last: (number) -> Promise<Result<number, string>>): Result<number, string> {
+    const n = r |> Result.map(first) |> Result.map(next) |> Result.flatMap(last) |> await?
+    Ok(n + 1)
+}
+"#;
+    let code = emit(source);
+    assert!(!code.contains(".then(") && code.contains("await first(") && code.contains("await last("), "{code}");
+    strict_run(source, r#"
+(async () => {
+    const ok = {ok: true, value: 1} as const;
+    const err = {ok:false, error:'stop'} as const;
+    const never = (): never => { throw Error('unreachable'); };
+    assert(await run(err, never, never, never) === err);
+    assert(await run(ok, async n => n, n => n, async () => err) === err);
+    equal(await run(ok, async n => n+1, n => n*2, async value => ({ok:true, value})), {ok:true, value:5});
+})();
+"#);
+}

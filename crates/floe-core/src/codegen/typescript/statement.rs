@@ -1805,6 +1805,9 @@ impl TypeScriptGenerator<'_> {
         flow: bool,
         docs: &mut Vec<Document>,
     ) {
+        if self.emit_awaited_maps(value, name, flow, docs) {
+            return;
+        }
         let (ty, prefix) = match value.ty.as_ref() {
             crate::checker::Type::Promise(inner) if flow => (inner.as_ref(), "await "),
             ty => (ty, ""),
