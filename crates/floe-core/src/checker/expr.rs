@@ -3976,6 +3976,13 @@ impl Checker {
                 TypeDef::Record(entries) => Some(self.resolve_record_fields(entries)),
                 _ => None,
             }
+        } else if let Some(Type::Union { name: owner, .. }) = self.env.lookup(type_name).cloned() {
+            self.generic_variant_signature(&owner, type_name, &[])
+                .map(|(fields, labels)| {
+                    labels.into_iter().zip(fields)
+                        .filter_map(|(label, ty)| label.map(|label| (label, ty)))
+                        .collect()
+                })
         } else {
             None
         };
