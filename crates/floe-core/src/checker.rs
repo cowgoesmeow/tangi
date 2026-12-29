@@ -1222,6 +1222,14 @@ impl Checker {
             }
         }
 
+        // Imports must be bound before inherent signatures resolve their
+        // parameter and return types, just as they are for function bodies.
+        for item in &program.items {
+            if matches!(item.kind, ItemKind::Import(_)) {
+                self.check_item(item);
+            }
+        }
+
         // Make inherent methods available to preceding functions and other impls.
         for item in &program.items {
             if let ItemKind::ForBlock(block) = &item.kind
@@ -1234,7 +1242,9 @@ impl Checker {
 
         // Second pass: check all items
         for item in &program.items {
-            self.check_item(item);
+            if !matches!(item.kind, ItemKind::Import(_)) {
+                self.check_item(item);
+            }
         }
         self.complete_type_arguments();
         self.check_stdlib_callback_returns();
