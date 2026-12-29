@@ -917,6 +917,12 @@ impl Checker {
         }
     }
 
+    fn has_owner_method(&self, owner: &str, field: &str) -> bool {
+        self.struct_methods
+            .get(field)
+            .is_some_and(|methods| methods.contains_key(owner))
+    }
+
     fn check_member(&mut self, id: ExprId, object: &Expr, field: &str, span: Span) -> Type {
         // Trait names don't live in the value namespace — `TraitName.method(...)`
         // calls a trait like a module and must be rejected.
@@ -954,6 +960,22 @@ impl Checker {
         }
 
         let obj_ty = self.check_expr_with_expected(object, None);
+        // Verification APIs have no JavaScript namespace. A bare member is
+        // a callable adapter, never the result of an implicit invocation.
+        if let ExprKind::Identifier(module) = &object.kind
+            && matches!(module.as_str(), "Model" | "Contract" | "Property")
+            && !self.local_names.contains(module)
+            && !self.env.has_local_binding(module)
+            && let Some(f) = self.stdlib.lookup(module, field)
+        {
+            let ty = Type::Function {
+                required_params: f.params.len(),
+                params: f.params.clone(),
+                return_type: Arc::new(f.return_type.clone()),
+            };
+            self.record_dispatch(id, module, field, span, true, None);
+            return ty;
+        }
         self.checked_member(object, field, span, &obj_ty)
     }
 
@@ -1897,7 +1919,7 @@ impl Checker {
         let mut selected = None;
         if let ExprKind::Member { object, field } = &callee.kind
             && (self.struct_methods.contains_key(field) || Lift::supports("Result", field))
-            && !matches!(&object.kind, ExprKind::Identifier(name) if self.stdlib.lookup(name, field).is_some() || self.is_trait(name))
+            && !matches!(&object.kind, ExprKind::Identifier(name) if self.is_trait(name) || (self.stdlib.lookup(name, field).is_some() && !self.has_owner_method(name, field)))
         {
             if let ExprKind::Identifier(owner) = &object.kind
                 && let Some(method) = self
@@ -2030,7 +2052,8 @@ impl Checker {
             self.record_dispatch(callee.id, receiver, field, callee.span, false, None);
         }
         // Check for stdlib call: Array.sort(arr), Option.map(opt, fn), etc.
-        if let ExprKind::Member { object, field } = &callee.kind
+        if method.is_none()
+            && let ExprKind::Member { object, field } = &callee.kind
             && let ExprKind::Identifier(module) = &object.kind
             && !self.local_names.contains(module)
             && !self.env.has_local_binding(module)
@@ -4834,7 +4857,10 @@ impl Checker {
                 let ExprKind::Identifier(module) = &object.kind else {
                     return None;
                 };
-                if self.local_names.contains(module) || self.env.has_local_binding(module) {
+                if self.local_names.contains(module)
+                    || self.env.has_local_binding(module)
+                    || self.has_owner_method(module, field)
+                {
                     return None;
                 }
                 self.stdlib
@@ -4929,6 +4955,7 @@ impl Checker {
         if let Some((module, func_name)) = member_info
             && !self.local_names.contains(module)
             && !self.env.has_local_binding(module)
+            && !self.has_owner_method(module, func_name)
             && let Some(stdlib_fn) = self.stdlib.lookup(module, func_name).cloned()
         {
             self.unused.used_names.insert(module.to_string());
@@ -5338,6 +5365,7 @@ impl Checker {
                 if let ExprKind::Identifier(module) = &object.kind
                     && !self.local_names.contains(module)
                     && !self.env.has_local_binding(module)
+                    && !self.has_owner_method(module, field)
                     && let Some(f) = self.stdlib.lookup(module, field) =>
             {
                 if module == "Promise" && field == "await" {

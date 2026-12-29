@@ -1,5 +1,10 @@
 # Changelog
 
+## [Tangi 0.45.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.45.0)
+
+- Check every reachable state of a finite, deterministic transition model with `Model.explore`. Invariant violations include a shortest failing schedule.
+- Reproduce a specific event sequence with `Model.replay`. Both calls check the starting state and reject invalid transitions. The result covers the model, not the live system.
+
 ## [Tangi 0.44.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.44.0)
 
 - Check input assumptions, state invariants and result guarantees with `Contract`.

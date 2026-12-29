@@ -41,7 +41,7 @@ class TestCompletionPipe:
         assert {"map", "Array"} <= set(labels)
 
     def test_correctness_methods(self, lsp):
-        for module, methods in [("Contract", {"requires", "ensures", "invariant"}), ("Property", {"integers", "arrays"})]:
+        for module, methods in [("Contract", {"requires", "ensures", "invariant"}), ("Property", {"integers", "arrays"}), ("Model", {"explore", "replay"})]:
             line = f"const r = {module}."
             open_doc(lsp, URI, line)
             assert methods <= set(completion_labels(lsp.completion(URI, 0, len(line))))

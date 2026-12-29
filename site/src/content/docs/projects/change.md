@@ -81,6 +81,31 @@ Run `tangi test src/discount.test.tg`. Then replace the clamp with `cents - cred
 
 The first integer depends on the seed. The next five cases try −1, 0, 1 and both ends of the signed 16-bit range before drawing more numbers. The same seed replays the same inputs. Keep callbacks synchronous and deterministic: shrinking calls them again and won’t undo a charge or reset a database. Arrays start empty, then vary in size, so code that assumes a first element gets challenged right away. Passing samples aren’t proof; keep the exact 5,000-cent boundary test too.
 
+## Can a retry undo a cancellation?
+
+A reminder is queued when a customer cancels it. A retry already in flight arrives later. Testing cancellation and retry separately misses the only order that matters: **cancel, then retry**.
+
+Use three states: queued (`0`), cancelled (`1`), and sent after cancellation (`2`). The two events are cancel (`0`) and retry (`1`). A retry on a live reminder keeps it live. A retry on a cancelled reminder must leave it cancelled.
+
+```tg
+fn deliver(state: number, event: number): number {
+    if event == 0 { 1 } else if state == 1 { 1 } else { 0 }
+}
+
+fn safe(state: number): boolean { state != 2 }
+
+test "a late resend cannot revive a cancelled reminder" {
+    assert Model.explore(3, 2, 0, deliver, safe) == 2
+    assert Model.replay(3, 2, 0, deliver, safe, [0, 1]) == 1
+}
+```
+
+Why expect two states when we supplied three? The third represents the very mistake we want to rule out. Starting at queued, the explorer tries both events at each new state. Once it gets back to a known state, it already knows how that state behaves. That's why repeated retries don't require an arbitrary timeout.
+
+Try changing `else if state == 1 { 1 }` to `else if state == 1 { 2 }`. Run `tangi test`. The shortest failing history is `actions=[0,1] state=2`. Paste the actions into `Model.replay` and run that assertion on its own to reproduce the bug without searching. Restore the guard and keep both checks: the replay documents the incident, and exploration covers other event orders.
+
+This works because the next decision depends only on the current state and event. If retry attempts expire, give each remaining attempt a distinct state. Reading a clock, mutating a queue or hiding a retry counter in a closure breaks that assumption. Keep the real queue integration test too: passing this model says nothing about whether a provider actually honours a cancellation.
+
 ## Find the people relying on that rule
 
 Run this while the package still checks. In a larger store, modules that import the calculator indirectly through another file also show up.

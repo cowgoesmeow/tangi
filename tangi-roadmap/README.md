@@ -18,7 +18,7 @@ These are related failures, not proof of a single implementation defect. Plan th
 
 ## Sequence and status
 
-**0.44: Check assumptions and reduce failures.** Turn expectations about inputs, outputs and state into executable checks. Generate examples and shrink counterexamples before adding finite models.
+**0.45: Check every reachable state in a finite model.** Reproduce the earliest failing action sequence before trying a fix.
 
 | ID | Proposed slot | Outcome | Depends on | Status |
 |---|---|---|---|---|
@@ -36,8 +36,8 @@ These are related failures, not proof of a single implementation defect. Plan th
 | E4 | 0.41 | [Language ergonomics and agent-readable semantics](https://github.com/cowgoesmeow/tangi/tree/v0.41.0/tangi-roadmap) | E3 | Shipped |
 | A2 | 0.42 | Production adoption and autonomous programming | E4 | [Shipped](https://github.com/cowgoesmeow/tangi/tree/v0.42.0/tangi-roadmap) |
 | E5 | 0.43 | Preserve absent, false and null settings without widening annotations | A2 | [Released](https://github.com/cowgoesmeow/tangi/releases/tag/v0.43.0) |
-| C2 | 0.44 | Contracts, executable invariants, generated properties and shrinking | E5 | [Current](TASKS.md) |
-| C3 | 0.45 | Finite models, deterministic scheduling and replayable counterexamples | C2 | Planned |
+| C2 | 0.44 | Contracts, executable invariants, generated properties and shrinking | E5 | [Released](https://github.com/cowgoesmeow/tangi/releases/tag/v0.44.0) |
+| C3 | 0.45 | Finite models, deterministic scheduling and replayable counterexamples | C2 | [Current](TASKS.md) |
 | C4 | 0.46 | Restricted proofs with explicit numeric semantics, assumptions and unknown outcomes | C3 | Planned |
 | A3 | 0.47 | Protected specifications, semantic context and checked agent refactors | C4 | Planned |
 | A4 | 0.48 | Validate mixed TypeScript adoption and rollback on a real application slice | A3 | Planned |

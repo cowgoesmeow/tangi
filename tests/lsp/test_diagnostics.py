@@ -6,6 +6,17 @@ from .conftest import URI, open_doc
 from . import fixtures as F
 
 
+def test_uncalled_explorer_is_not_a_count(lsp):
+    source = 'export fn count(): number { Model.explore }'
+    assert "E001" in open_doc(lsp, URI, source).codes
+
+
+def test_model_rejects_non_state_transitions(lsp):
+    source = 'export fn verify() { Model.explore(3, 1, 0, (s, a) => true, (s) => s != 2) }'
+    assert "E001" in open_doc(lsp, URI, source).codes
+    assert not open_doc(lsp, URI, source.replace("=> true", "=> s + a")).errors
+
+
 @pytest.mark.parametrize("call", ['Contract.requires(1, "positive")', 'Property.integers(1, 5, (x) => x + 1)'])
 def test_contract_and_property_predicates_must_be_boolean(lsp, call):
     assert "E001" in open_doc(lsp, URI, "export fn verify() { " + call + " }").codes

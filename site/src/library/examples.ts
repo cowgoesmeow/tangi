@@ -57,6 +57,14 @@ export fn sample(): Promise<string> {
     expected: "4",
   },
   {
+    module: "Model",
+    title: "Count reachable settings of an on/off switch",
+    source: `export fn sample(): number {
+    Model.explore(2, 1, 0, (state, _) => 1 - state, (state) => state <= 1)
+}`,
+    expected: "2",
+  },
+  {
     module: "Property",
     title: "Check that reversing twice restores the list",
     source: `export fn sample(): string {

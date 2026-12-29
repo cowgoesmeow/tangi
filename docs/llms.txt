@@ -4,7 +4,7 @@
 
 Tangi is a programming language that compiles to TypeScript. It targets TypeScript/React developers who want stronger guarantees. The syntax is familiar but stricter: no any, no classes, no exceptions. Nullable data uses `T | null`; only undefined denotes absence. Output is clean, readable .ts/.tsx files with zero runtime dependencies.
 
-## Tangi 0.44
+## Tangi 0.45
 
 Source: `.tg`. Project: `tangi.jsonc`. Build output: `.tangi/`. Declarations: `.d.tg.ts`. Package export condition: `tangi`. Integrations: `@tangilang/*`. Editor: `cowgoesmoo.tangi`.
 
@@ -14,6 +14,7 @@ Source: `.tg`. Project: `tangi.jsonc`. Build output: `.tangi/`. Declarations: `.
 
 - `Contract.requires(condition, label)`, `Contract.ensures(condition, label)` and `Contract.invariant(condition, label)` take `boolean, string`, return unit and throw a labelled host Error unless the condition is true. Always enabled, including production. Place explicitly at entry, before returning, or after each transition. Use Result for expected errors.
 - `Property.integers(seed, count, (n) => predicate)` checks signed 16-bit integers. Scalar cases 2–6 cover -1, 0, 1, -32768 and 32767 before resuming the seeded sequence. `Property.arrays(seed, count, (xs) => predicate)` checks arrays of 0–16 such integers, starting empty. Seed: uint32. Count: integer 1–10000. Invalid bounds throw RangeError. Pure synchronous boolean predicates only. A passing run returns unit, not proof.
+- `Model.explore(states, actions, initial, step, valid): number` checks the initial state then breadth-first visits every reachable state once, trying each action in ascending order. Returns reachable count. `Model.replay(states, actions, initial, step, valid, trace): number` checks initial and each prefix of a `number[]` trace, returns final state. Counts: integers 1..4096 and 1..64; IDs are zero-based integers below count. `step: (number, number) => number`; `valid: (number) => boolean`. Both must be pure, total, deterministic, synchronous; encode every relevant distinction in the state ID, use self-loops for ignored events. Invalid bounds/IDs, exceptions and invariant failures throw; copy `actions=[...]` from a failure into replay. Exhaustive for reachable state safety in that finite model only; no real scheduler, liveness or implementation proof. Keep the original bounds and invariant when repairing code.
 - Replay the same seed and count with the same compiler. First failure reports 1-based case, original input, reduced input and reason. Shrinking drops array elements and reduces magnitude towards zero, retaining the same failure message; no global minimum guaranteed. Turn the reduced input into a fixed regression. [Worked example](https://tangi.cowgoesmoo.org/projects/change/#what-if-the-price-goes-negative)
 
 ## Applying a partial update
@@ -1516,7 +1517,7 @@ export fn load(read: (AbortSignal) -> Promise<string>): Promise<string> {
 
 `tangi build`, `check` and `test` accept `--timings` or `--timings=json` for one run. Read the JSON line from stderr (`command`, `success`, `total_ms`, `phases_ms`); inclusive phase times can overlap.
 
-Build from source with `cargo install --locked --path crates/tangi-cli`. Pin `mise use github:cowgoesmeow/tangi@0.44.0` and verify `mise exec -- tangi --version`. Targets: Linux x64/ARM64 glibc and Windows x64. In trusted folders, `tangi.compiler.autoInstall` defaults to `always` (verified managed compiler on supported platforms); use `prompt` or `never` in user settings. Explicit paths and project pins take precedence.
+Build from source with `cargo install --locked --path crates/tangi-cli`. Pin `mise use github:cowgoesmeow/tangi@0.45.0` and verify `mise exec -- tangi --version`. Targets: Linux x64/ARM64 glibc and Windows x64. In trusted folders, `tangi.compiler.autoInstall` defaults to `always` (verified managed compiler on supported platforms); use `prompt` or `never` in user settings. Explicit paths and project pins take precedence.
 `tangi upgrade --check` queries the signed stable feed. `tangi upgrade` downloads a newer verified compiler to a versioned directory under ~/.local/share/tangi/compilers and prints its path. Requires Node 22+, and system tar for extraction. Does not update PATH or project pins.
 
 `tangi run FILE [--host bun|node] [-- ARGS...]` checks and executes a saved graph with an installed host (default Bun), propagating the exit code. `tangi preview FILE` reads unsaved source on stdin and writes checked TypeScript on stdout, resolving relative to FILE. `tangi explain E005 --json` returns {schema:1,code,help} offline. Unknown or retired codes fail without a JSON success record. Do not execute code to get diagnostics. In Restricted Mode the VS Code extension uses an isolated WASM checker, local completions and formatting. Trust is required for project resolution and executable commands.
