@@ -22,12 +22,6 @@ pub(super) fn format_params(f: &tangi_core::stdlib::StdlibFn) -> String {
     }
 }
 
-/// Format a stdlib function signature for display.
-fn format_fn_signature(f: &tangi_core::stdlib::StdlibFn) -> String {
-    let ret = format_type(&f.return_type);
-    format!("{}.{}({}) -> {}", f.module, f.name, format_params(f), ret)
-}
-
 /// Generate hover text for a stdlib module name (Array, String, Option, etc.).
 /// Returns None if the word is not a stdlib module.
 pub(super) fn hover_stdlib_module(word: &str) -> Option<String> {
@@ -69,7 +63,7 @@ pub(super) fn hover_stdlib_method(module: &str, method: &str) -> Option<String> 
 
     let mut lines = Vec::new();
     for f in &matching {
-        lines.push(format!("```tangi\n{}\n```", format_fn_signature(f)));
+        lines.push(format!("```tangi\n{f}\n```"));
     }
     lines.push(format!("Stdlib function from `{module}`."));
     Some(lines.join("\n"))
@@ -86,7 +80,7 @@ pub(super) fn hover_stdlib_function(word: &str) -> Option<String> {
 
     let mut lines = Vec::new();
     for f in &matches {
-        lines.push(format!("```tangi\n{}\n```", format_fn_signature(f)));
+        lines.push(format!("```tangi\n{f}\n```"));
     }
 
     if matches.len() == 1 {
