@@ -86,6 +86,28 @@ assert(failure.includes('seed=17 case=1') && failure.includes('reduced=-1:'));"#
 }
 
 #[test]
+fn declared_owner_methods_win_and_unbound_model_functions_are_callable() {
+    strict_run(
+        r#"struct Model { value: number }
+impl Model {
+    fn replay(n: number): number { n + 1 }
+    fn explore(n: number): number { n * 2 }
+}
+export fn direct(): number { Model.replay(42) }
+export fn piped(): number { 42 |> Model.explore }
+export fn mapped(): Array<number> { Array.map([1, 2], Model.replay) }"#,
+        "equal(direct(), 43); equal(piped(), 84); equal(mapped(), [2,3]);",
+    );
+    strict_run(
+        r#"export fn throughAlias(): number {
+    const visit = Model.explore
+    visit(2, 1, 0, (s, a) => 1 - s, (s) => true)
+}"#,
+        "equal(throughAlias(), 2);",
+    );
+}
+
+#[test]
 fn finite_model_reports_shortest_replayable_traces() {
     strict_run(
         r#"export fn search(n: number, k: number, start: number, step: (number, number) -> number, valid: (number) -> boolean): number {

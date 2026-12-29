@@ -6,6 +6,11 @@ from .conftest import URI, open_doc
 from . import fixtures as F
 
 
+def test_uncalled_explorer_is_not_a_count(lsp):
+    source = 'export fn count(): number { Model.explore }'
+    assert "E001" in open_doc(lsp, URI, source).codes
+
+
 def test_model_rejects_non_state_transitions(lsp):
     source = 'export fn verify() { Model.explore(3, 1, 0, (s, a) => true, (s) => s != 2) }'
     assert "E001" in open_doc(lsp, URI, source).codes
