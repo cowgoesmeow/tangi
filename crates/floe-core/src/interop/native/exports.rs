@@ -435,10 +435,15 @@ impl<'a> View<'a> {
         // A return-only interface need not be explicitly imported by the Floe
         // caller. Preserve its wire name, but carry its fields so inference
         // does not invent unresolved names such as `PickupInput.counter`.
-        if depth > 0
+        // Keep ambient APIs and callback inputs nominal. Expanding e.g.
+        // Request here makes it incompatible with the same global Request.
+        if !self.input && depth > 0
+            && let Some(locals) = self.locals
             && let Some(n) = name
-            && t.symbol().is_some_and(|symbol| symbol.flags().intersects(SymbolFlags::Interface))
-            && self.locals.and_then(|locals| locals.lookup(n)).is_none()
+            && locals.lookup(n).is_none()
+            && let Some(symbol) = t.symbol()
+            && symbol.flags().intersects(SymbolFlags::Interface)
+            && self.checker.get_global_symbol_exported(n, SymbolFlags::Type, None) != Some(symbol)
             && let TsType::Object(fields) = self.object_fields(t, name, depth)
         {
             return TsType::NamedIntersection { name: n.into(), fields };

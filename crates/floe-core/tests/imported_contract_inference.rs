@@ -6,7 +6,10 @@ use std::fs;
 fn compile(source: &str) -> floe_core::build::CompiledFile {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
+    fs::write(root.join("tsconfig.json"), r#"{"compilerOptions":{"target":"ES2022","strict":true,"lib":["ES2022","DOM"],"types":[]}}"#).unwrap();
     fs::write(root.join("catalog.ts"), r#"
+export function locationOf(request: Request): URL { return new URL(request.url); }
+export function respond(): Response { return new Response(); }
 export interface PickupInput {
     counter: string;
     actions: string[];
@@ -44,4 +47,16 @@ export fn counter(raw: unknown): Result<number, string> {
 }
 "#);
     assert!(compiled.has_errors(), "foreign string field must not become unknown");
+}
+
+#[test]
+fn global_interfaces_keep_identity_at_imported_function_boundaries() {
+    let compiled = compile(r#"
+import trusted { locationOf, respond } from "./catalog"
+export fn handle(request: Request): Response {
+    const _url = locationOf(request)
+    respond()
+}
+"#);
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
 }
