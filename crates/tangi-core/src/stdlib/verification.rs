@@ -21,5 +21,9 @@ pub fn register(fns: &mut Vec<StdlibFn>) {
             "$tangiProperty<number>($0, $1, $2, true)"),
         stdlib_fn!("Property", "arrays", [Type::Number, Type::Number, fun(vec![array_of(Type::Number)], Type::Bool)], Type::Unit,
             "$tangiProperty<number[]>($0, $1, $2, false)"),
+        stdlib_fn!("Model", "explore", [Type::Number, Type::Number, Type::Number, fun(vec![Type::Number, Type::Number], Type::Number), fun(vec![Type::Number], Type::Bool)], Type::Number,
+            "$tangiModel($0, $1, $2, $3, $4, null)"),
+        stdlib_fn!("Model", "replay", [Type::Number, Type::Number, Type::Number, fun(vec![Type::Number, Type::Number], Type::Number), fun(vec![Type::Number], Type::Bool), array_of(Type::Number)], Type::Number,
+            "$tangiModel($0, $1, $2, $3, $4, $5)"),
     ]);
 }

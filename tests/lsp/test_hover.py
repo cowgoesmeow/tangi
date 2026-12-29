@@ -261,6 +261,12 @@ class TestHoverImprovements403:
         h = hover_text(lsp.hover(URI, 0, source.index("arrays") + 1))
         assert h and "arrays" in h and "number" in h and "boolean" in h
 
+    def test_model_callback_hover(self, lsp):
+        source = "export fn run() { Model.explore(2, 1, 0, (s, a) => s, (s) => true) }"
+        open_doc(lsp, URI, source)
+        h = hover_text(lsp.hover(URI, 0, source.index("explore") + 1))
+        assert h and "explore" in h and "number" in h and "boolean" in h
+
     def test_stdlib_module_hover(self, lsp):
         open_doc(lsp, URI,F.HOVER_STDLIB_MEMBER)
         h = hover_text(lsp.hover(URI, 1, 25))

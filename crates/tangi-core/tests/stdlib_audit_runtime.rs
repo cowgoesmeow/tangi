@@ -85,6 +85,41 @@ assert(failure.includes('seed=17 case=1') && failure.includes('reduced=-1:'));"#
     );
 }
 
+#[test]
+fn finite_model_reports_shortest_replayable_traces() {
+    strict_run(
+        r#"export fn search(n: number, k: number, start: number, step: (number, number) -> number, valid: (number) -> boolean): number {
+    Model.explore(n, k, start, step, valid)
+}
+export fn replay(path: Array<number>): number {
+    Model.replay(5, 2, 0, (s, a) => s + a + 1, (s) => s != 4, path)
+}"#,
+        r#"const add = (s: number, a: number) => s + a + 1;
+const ok = () => true;
+function rejected(run: () => number, reason: string) {
+  try { run() } catch (e) { if (!String(e).includes(reason)) throw e; return; }
+  throw Error('accepted: ' + reason);
+}
+const witness = 'initial=0 actions=[1,1] state=4: invariant failed';
+rejected(() => search(5, 2, 0, add, s => s !== 4), witness);
+rejected(() => replay([1,1,0]), witness);
+equal(replay([]), 0);
+equal(replay([0,1]), 3);
+rejected(() => replay([0,2]), 'invalid replay action at index 1');
+rejected(() => search(2, 1, 0, add, () => false), 'actions=[] state=0');
+rejected(() => search(4, 2, 0, add, s => s !== 3), 'actions=[0,1] state=3');
+rejected(() => search(2, 1, 0, add, ok), 'actions=[0,0] state=1: transition returned an invalid state');
+rejected(() => search(2, 1, 0, () => { throw Error('fault') }, ok), 'actions=[0] state=0: threw: Error: fault');
+rejected(() => search(2, 1, 0, add, s => { if (s) throw Error('fault'); return true }), 'actions=[0] state=1: threw: Error: fault');
+for (const [n,k,s] of [[0,1,0],[1,0,0],[4097,1,0],[1,65,0],[1,1,1],[1,1,-1],[2,1,0.5]])
+  rejected(() => search(n,k,s,add,ok), 'expected 1..4096');
+let calls = 0;
+equal(search(4096, 64, 4095, (s,a) => { calls++; return (s+a)%4096 }, ok), 4096);
+equal(calls, 4096*64);
+equal(search(8, 2, 5, s => s, ok), 1);"#,
+    );
+}
+
 fn strict_run(source: &str, driver: &str) {
     strict_run_many(&[source], driver);
 }
