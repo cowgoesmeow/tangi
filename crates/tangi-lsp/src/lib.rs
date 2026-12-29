@@ -6,6 +6,7 @@ mod goto_def;
 mod handlers;
 mod hover;
 mod index;
+mod inlay;
 mod refactor;
 mod rename;
 mod resolution;
@@ -1849,7 +1850,8 @@ impl TangiLsp {
                     }
                     true
                 } else {
-                    piped_type.is_some_and(|pt| is_pipe_compatible_typed(first_param, pt))
+                    matches!(first_param, tangi_core::checker::Type::Var(_))
+                        || piped_type.is_some_and(|pt| is_pipe_compatible_typed(first_param, pt))
                 };
 
                 let sort_prefix = if compatible { "0" } else { "1" };

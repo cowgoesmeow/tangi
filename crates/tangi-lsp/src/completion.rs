@@ -316,7 +316,8 @@ pub(super) fn is_pipe_compatible(fn_first_param: &str, piped_type: &str) -> bool
 /// `Arc<Type>` since pipe completions iterate every function in every
 /// open document.
 pub(super) fn is_pipe_compatible_typed(fn_first_param: &Type, piped_type: &str) -> bool {
-    is_base_name_compatible(type_base_name(fn_first_param), base_type_name(piped_type))
+    matches!(fn_first_param, Type::Var(_))
+        || is_base_name_compatible(type_base_name(fn_first_param), base_type_name(piped_type))
 }
 
 fn is_base_name_compatible(fn_base: &str, piped_base: &str) -> bool {

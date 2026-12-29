@@ -46,6 +46,11 @@ impl TangiLsp {
         };
 
         let offset = position_to_offset(&doc.content, position);
+        if let Some(program) = &doc.typed_program
+            && let Some(hover) = super::inlay::hover(&doc.content, program, offset)
+        {
+            return Ok(Some(hover));
+        }
         let word = word_at_offset(&doc.content, offset);
         if super::config::is_config(&uri)
             && let Some(help) = super::config::help(word)
@@ -54,21 +59,6 @@ impl TangiLsp {
         }
 
         if word.is_empty() {
-            // Check for pipe operator `|>` at cursor
-            let bytes = doc.content.as_bytes();
-            let is_pipe = (offset > 0
-                && offset < bytes.len()
-                && bytes[offset - 1] == b'|'
-                && bytes[offset] == b'>')
-                || (offset + 1 < bytes.len() && bytes[offset] == b'|' && bytes[offset + 1] == b'>');
-            if is_pipe
-                && let Some(ref typed_program) = doc.typed_program
-                && let Some(pipe_ty) = super::find_pipe_input_type_at_offset(typed_program, offset)
-            {
-                return Ok(Some(markdown_hover(format!(
-                    "```tangi\n|> {pipe_ty}\n```\nPipe input type"
-                ))));
-            }
             return Ok(None);
         }
 
