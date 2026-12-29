@@ -2,7 +2,9 @@
 title: Get started
 ---
 
-Count warm readings in a Tangi module, then call it from TypeScript. You’ll use Bun to run the example.
+Want to try one file? [Install the Tangi extension](/projects/editor/), open a `.tg` file in a trusted window and start typing. The editor can check and build it without a separate CLI install on supported systems.
+
+For a complete project, follow the steps below to count warm readings in a Tangi module and call it from TypeScript. You’ll use Bun to run the example.
 
 ## Install the compiler
 
