@@ -4,8 +4,8 @@ set -euo pipefail
 source_root=$(realpath -e "${1:?pass the wavelength-floe workspace}")
 [[ $source_root == "$(realpath -e "$HOME/hobby/wavelength-floe")" ]]
 previous=$(realpath -e "${2:?pass the previous compiler}")
-[[ $("$previous" --version) == "floe 0.36.0-privfloe.2" ]] || {
-  echo 'The control must be the published Floe 0.36.0-privfloe.2 compiler' >&2
+[[ $("$previous" --version) == "floe 0.37.0-privfloe.1" ]] || {
+  echo 'The control must be the published Floe 0.37.0-privfloe.1 compiler' >&2
   exit 1
 }
 stages=(install)
