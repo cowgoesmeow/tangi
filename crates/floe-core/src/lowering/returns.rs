@@ -162,6 +162,14 @@ impl Builder<'_> {
     ) -> TypedExpr {
         let mut value = expr.clone();
         if let ExprKind::Call { callee, args, .. } = &mut value.kind {
+            // Intrinsic dot dispatch consumes the member object as argument
+            // zero. It is an evaluated receiver, not the static module name
+            // that ordinary dispatched callees intentionally skip.
+            if super::Invocation::intrinsic_receiver(self.resolution, callee).is_some()
+                && let ExprKind::Member { object, .. } = &mut callee.kind
+            {
+                **object = self.capture(object, steps);
+            }
             if !self.resolution.dispatch.contains_key(&callee.id)
                 && !self.resolution.constructors.contains_key(&callee.id)
             {
