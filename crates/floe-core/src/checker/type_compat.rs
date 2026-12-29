@@ -439,7 +439,9 @@ impl Checker {
             {
                 return self.types_compatible_inner(expected, &type_, false);
             }
-            if matches!(expected, Type::Unknown | Type::Error)
+            // During generic evidence comparison, an absent slot on either
+            // side contributes no constraint. Assignments are directional below.
+            if matches!(expected, Type::Unknown | Type::Error | Type::Never)
                 || matches!(actual, Type::Error | Type::Never)
             {
                 return true;
