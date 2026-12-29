@@ -432,6 +432,17 @@ impl<'a> View<'a> {
         {
             return TsType::NamedIntersection { name: n.into(), fields };
         }
+        // A return-only interface need not be explicitly imported by the Floe
+        // caller. Preserve its wire name, but carry its fields so inference
+        // does not invent unresolved names such as `PickupInput.counter`.
+        if depth > 0
+            && let Some(n) = name
+            && t.symbol().is_some_and(|symbol| symbol.flags().intersects(SymbolFlags::Interface))
+            && self.locals.and_then(|locals| locals.lookup(n)).is_none()
+            && let TsType::Object(fields) = self.object_fields(t, name, depth)
+        {
+            return TsType::NamedIntersection { name: n.into(), fields };
+        }
         if depth > 0
             && let Some(n) = name
         {
