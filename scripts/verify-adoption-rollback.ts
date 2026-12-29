@@ -47,8 +47,8 @@ try {
   };
   const previousVersion = execFileSync(previous, ["--version"], { encoding: "utf8" }).trim();
   const candidateVersion = execFileSync(candidate, ["--version"], { encoding: "utf8" }).trim();
-  assert.equal(previousVersion, "tangi 0.39.2", "Use the published Tangi control");
-  assert.equal(candidateVersion, "tangi 0.40.0", "Use the Tangi candidate");
+  assert.equal(previousVersion, "tangi 0.40.0", "Use the published Tangi control");
+  assert.equal(candidateVersion, "tangi 0.41.0", "Use the Tangi candidate");
   build(previous);
   consume();
   cpSync(app, saved, { recursive: true, filter: (path) => !path.includes("node_modules") });

@@ -1,5 +1,7 @@
 # Local performance baseline
 
+On Linux x64, the 0.40.0 archive vs 0.39.2 passed all 9 fast and 16 calibrated budgets (six alternating pairs, CPUs 0,1). Median cold build: 16.93 vs 16.83 ms. Median peak RSS: 50,278 vs 49,606 KiB. [Release evidence](https://github.com/cowgoesmeow/tangi/pull/9).
+
 Run from the repository root on Linux with GNU `time`, `/proc` and Bun. Use the actual binary, not a mise shim: the harness changes project directories. Keep both runs on the same host and use optimized release binaries.
 
 Run standalone and LSP probes from the matching checkout for each compiler. Run paired budgets and the generated-code comparison from the candidate checkout. Both 0.25 and 0.26 use the same declaration syntax.
