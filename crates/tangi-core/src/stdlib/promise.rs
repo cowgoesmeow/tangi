@@ -43,13 +43,22 @@ macro_rules! retry {
             const _abort = () => { _controller.abort(_parent!.reason); _reject(_parent!.reason); };
             if (_parent?.aborted) throw _parent.reason;
             _parent?.addEventListener("abort", _abort, { once: true });
+            let _timer: ReturnType<typeof setTimeout> | undefined;
             try {
-                for (let _attempt = 0; ; _attempt++) {
-                    _signal.throwIfAborted();
-                    try { return await Promise.race([Promise.resolve().then(() => { _signal.throwIfAborted(); return _task(_signal); }), _stopped]); }
-                    catch (_error) { if (_signal.aborted || _attempt + 1 === _attempts) throw _error; }
-                }
-            } finally { _parent?.removeEventListener("abort", _abort); }
+                const _run = async () => {
+                    for (let _attempt = 0; ; _attempt++) {
+                        _signal.throwIfAborted();
+                        try { return await _task(_signal); }
+                        catch (_error) { if (_signal.aborted || _attempt + 1 === _attempts) throw _error; }
+                        // A chain of immediately rejected promises must not starve the deadline.
+                        await new Promise<void>(resolve => { _timer = setTimeout(resolve, 0); });
+                    }
+                };
+                return await Promise.race([Promise.resolve().then(_run), _stopped]);
+            } finally {
+                clearTimeout(_timer);
+                _parent?.removeEventListener("abort", _abort);
+            }
         })"#
     };
 }

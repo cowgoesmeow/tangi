@@ -57,7 +57,7 @@ Pass a callback, not an array of already-started promises. `Promise.all` cannot 
 
 To give a whole batch one budget, define a task accepting `signal: AbortSignal`, call `Promise.mapConcurrentWithSignal(items, limit, signal, worker)` inside it, and pass that task to `Promise.timeout(task, 500)`. Starting a separate timeout for each item would not enforce a budget for the complete batch.
 
-`Promise.retry(task, attempts)` retries **rejected JavaScript promises**, including synchronous exceptions from the callback. `attempts` includes the first call and must be a positive safe integer. Attempts run sequentially, with no delay between attempts. Use only for operations safe to repeat: retrying a payment without an idempotency key can charge twice.
+`Promise.retry(task, attempts)` retries **rejected JavaScript promises**, including synchronous exceptions from the callback. `attempts` includes the first call and must be a positive safe integer. Attempts run sequentially, yielding to the event loop between attempts. Use only for operations safe to repeat: retrying a payment without an idempotency key can charge twice.
 
 `Promise.retryWithSignal(task, attempts, signal)` stops retrying when its parent signal aborts. Use this inside a timeout task to share the same budget rather than starting an independent retry scope. `Promise.mapConcurrentWithSignal(items, limit, signal, worker)` similarly connects a batch to an outer cancellation scope. Already-aborted signals reject before invoking callbacks. Parent listeners are removed when the operation settles.
 

@@ -110,6 +110,15 @@ async function main() {
         await Promise.resolve();
         const fire = timers.values().next().value!; fire();
         await rejects(timeout); assert(stopped && timers.size === 0);
+        const budget = new AbortController(); let attempted = 0;
+        let scheduled!: () => void;
+        const yielded = new Promise<void>(resolve => { scheduled = resolve; });
+        const schedule = globalThis.setTimeout;
+        globalThis.setTimeout = ((fn: () => void) => { scheduled(); return schedule(fn, 0); }) as unknown as typeof setTimeout;
+        const interrupted = retryCancelled(() => { attempted++; throw failure; }, 100, budget.signal);
+        await Promise.race([yielded, interrupted]);
+        budget.abort(failure);
+        await rejects(interrupted, failure); assert(attempted === 1 && timers.size === 0);
         const c = new AbortController(); const sleeping = sleep(10, c.signal); c.abort(failure); await rejects(sleeping, failure); assert(timers.size === 0);
     } finally { globalThis.setTimeout = originalSet; globalThis.clearTimeout = originalClear; }
 }
