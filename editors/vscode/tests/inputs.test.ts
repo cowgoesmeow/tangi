@@ -27,7 +27,7 @@ test('navigation includes sibling consumers only in a matching workspace', async
     writeFileSync(join(root, 'package.json'), '{}');
     writeFileSync(file, 'export const price = 3');
     writeFileSync(sibling, 'export const value = 2');
-    for (const workspaces of [['packages/*'], { packages: ['packages/*'] }, ['other/*']]) {
+    for (const workspaces of [['packages/*'], { packages: ['packages/*'] }, ['packages/**/lib'], ['other/*']]) {
       writeFileSync(join(dir, 'package.json'), JSON.stringify({ workspaces }));
       const inputs = await actionInputs(root, file, true);
       const included = !Array.isArray(workspaces) || workspaces[0] !== 'other/*';

@@ -13,10 +13,14 @@ async function navigationRoot(root: string) {
       const workspaces = manifest?.workspaces;
       if (dir === root && workspaces !== undefined) return dir;
       const patterns = Array.isArray(workspaces) ? workspaces : workspaces?.packages;
-      // Rust globset lets '*' span separators. Match as one segment here too.
-      const member = relative(dir, root).replace(/[\\/]/g, "\0");
-      if (Array.isArray(patterns) && patterns.some(pattern => typeof pattern === "string" &&
-        matchGlob(member, pattern.replace(/\//g, "\0"), { dot: true, nonegate: true, nocomment: true, noext: true }))) return dir;
+      const member = relative(dir, root).replace(/\\/g, "/");
+      const options = { dot: true, nonegate: true, nocomment: true, noext: true };
+      // Preserve zero-directory globstars. Rust globset also lets ordinary
+      // wildcards span separators, so check the single-segment form second.
+      if (Array.isArray(patterns) && patterns.some(pattern => typeof pattern === "string" && (
+        matchGlob(member, pattern, options) ||
+        matchGlob(member.replace(/\//g, "\0"), pattern.replace(/\//g, "\0"), options)
+      ))) return dir;
     } catch (error) {
       if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
