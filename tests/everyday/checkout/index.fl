@@ -1,0 +1,39 @@
+import trusted { Product, shipping } from "@everyday/catalog"
+
+struct Inventory<K> {
+    entries: Map<K, Product>,
+}
+
+impl Inventory<K> {
+    fn lookup(self, key: K): Option<Product> {
+        self.entries |> Map.get(key)
+    }
+}
+
+internal fn subtotal({ cents, stock }: Product, quantity: number): Result<number, string> {
+    if quantity <= 0 {
+        Err("quantity")
+    } else if stock < quantity {
+        Err("stock")
+    } else {
+        Ok(cents * quantity)
+    }
+}
+
+export fn checkout(
+    products: Array<Product>,
+    sku: string,
+    quantity: number,
+): Promise<Result<number, string>> {
+    const inventory: Inventory<string> = Inventory {
+        entries: products |> Array.indexBy((item) => item.sku),
+    }
+
+    flow {
+        const product = inventory.lookup(sku) |> Option.toResult("missing")?
+        const cents = subtotal(product, quantity)?
+        const fee = Ok(cents) |> Result.map(shipping)?
+
+        cents + fee
+    }
+}
