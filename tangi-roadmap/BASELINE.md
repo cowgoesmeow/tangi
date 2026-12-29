@@ -1,5 +1,7 @@
 # Local performance baseline
 
+On Linux x64, 0.42.0 vs 0.41.0 passed 9 fast and 16 calibrated budgets (CPUs 0,1). Median cold build: 16.58 vs 17.01 ms; median peak RSS: 50,562 vs 49,978 KiB. Watch and churn exceeded the first six-pair limits. Across all twelve pairs they were +0.84% and +1.09% with unchanged limits. [Release evidence](https://github.com/cowgoesmeow/tangi/pull/13).
+
 On Linux x64, 0.41.0 vs 0.40.0 passed 9 fast and 16 calibrated budgets (six alternating pairs, CPUs 0,1). Median cold build: 17.15 vs 16.82 ms. Median peak RSS: 50,364 vs 49,904 KiB. [Release evidence](https://github.com/cowgoesmeow/tangi/pull/11).
 
 On Linux x64, the 0.40.0 archive vs 0.39.2 passed all 9 fast and 16 calibrated budgets (six alternating pairs, CPUs 0,1). Median cold build: 16.93 vs 16.83 ms. Median peak RSS: 50,278 vs 49,606 KiB. [Release evidence](https://github.com/cowgoesmeow/tangi/pull/9).

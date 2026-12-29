@@ -29,6 +29,29 @@ Both return `"offshore"` for undefined and preserve `""`. Tangi erases `Some` to
 
 A generic cache cannot use `Some(value)` to tell a stored JavaScript `undefined` from a cache miss. If the payload can itself be undefined, use a tagged variant such as `enum Entry<T> { Cached(T), Missing, }`. The tag survives even when the payload is absent.
 
+## Change one setting without resetting the others
+
+A form sends only the switches someone touched. An old account may have no recorded preference yet (`null`). If the form sends `false`, the user turned a switch off. If it sends nothing, keep the saved value, even when that value is `null`.
+
+```tangi title="preferences.tg"
+export fn updatedEmail(changes: Record<string, boolean>, saved: boolean | null): boolean | null {
+    Record.get(changes, "email") |> Option.unwrapOr(saved)
+}
+```
+
+```ts title="preferences.ts"
+export function updatedEmail(
+  changes: Record<string, boolean>,
+  saved: boolean | null,
+): boolean | null {
+  return Object.hasOwn(changes, "email") ? changes.email! : saved;
+}
+```
+
+Try `updatedEmail({ email: false }, true)`: the result is `false`. With `updatedEmail({}, null)` it’s `null`. A default of `false` would silently turn an unanswered question into a decision. A truthiness check would undo a deliberate opt-out.
+
+Here the lookup can only contain a boolean. If the form can also **clear** a preference, use `Option<boolean | null>` instead: `Some(null)` clears it and `None` leaves it alone. A pattern such as `Some(enabled)` names the payload; a bare `enabled` as the entire arm would accept everything.
+
 ## Lazy fallbacks
 
 Use `unwrapOrElse` when computing a fallback takes work. The callback runs only for `None` or `Err`; `Result` also passes the error to it.

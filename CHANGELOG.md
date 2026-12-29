@@ -1,5 +1,10 @@
 # Changelog
 
+## [Tangi 0.43.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.43.0)
+
+- Use a nullable saved value directly as the fallback for `Option` and `Result`. The return type includes null; a present false or null stays present.
+- Capture payloads such as `Some(enabled)` without W005. A suspicious bare binding in a match arm still warns.
+
 ## [Tangi 0.42.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.42.0)
 
 - Trace package impact, inspect one symbol and search the installed compiler’s examples and signatures offline.

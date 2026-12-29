@@ -36,9 +36,13 @@ impl Checker {
 
     // ── Pattern Checking ─────────────────────────────────────────
 
+    pub(super) fn check_arm_pattern(&mut self, pattern: &Pattern, subject_ty: &Type) {
+        self.check_pattern(pattern, subject_ty, true);
+    }
+
     #[allow(clippy::too_many_lines)]
     #[allow(clippy::cognitive_complexity)]
-    pub(super) fn check_pattern(&mut self, pattern: &Pattern, subject_ty: &Type) {
+    fn check_pattern(&mut self, pattern: &Pattern, subject_ty: &Type, whole_arm: bool) {
         if matches!(
             pattern.kind,
             PatternKind::Variant { .. } | PatternKind::Record { .. }
@@ -143,7 +147,7 @@ impl Checker {
                             "qualified variant does not match the subject type",
                         );
                         for pat in fields.patterns() {
-                            self.check_pattern(pat, &Type::Error);
+                            self.check_pattern(pat, &Type::Error, false);
                         }
                         return;
                     }
@@ -232,14 +236,14 @@ impl Checker {
                         },
                     );
                     for pat in fields.patterns() {
-                        self.check_pattern(pat, &Type::Error);
+                        self.check_pattern(pat, &Type::Error, false);
                     }
                     return;
                 }
                 // Unknown subjects still register bindings for error recovery.
                 if !handled {
                     for pat in fields.patterns() {
-                        self.check_pattern(pat, fallback);
+                        self.check_pattern(pat, fallback, false);
                     }
                 }
             }
@@ -249,7 +253,7 @@ impl Checker {
                     .resolve_to_concrete(subject_ty, &expr::simple_resolve_type_expr);
                 for (field, pat) in fields {
                     let field_ty = self.resolve_member_type(&ty, field, pat.span);
-                    self.check_pattern(pat, &field_ty);
+                    self.check_pattern(pat, &field_ty, false);
                 }
             }
             PatternKind::StringPattern { segments } => {
@@ -271,7 +275,8 @@ impl Checker {
                 }
             }
             PatternKind::Binding(name) => {
-                if name != "_" && !matches!(subject_ty, Type::Unknown) {
+                // A captured payload (e.g. Some(enabled)) doesn't catch every arm.
+                if whole_arm && name != "_" && !matches!(subject_ty, Type::Unknown) {
                     let hint = match subject_ty {
                         Type::Bool => Some("use `true`, `false`, or `_` to match booleans"),
                         _ if subject_ty.is_option() => {
@@ -322,7 +327,7 @@ impl Checker {
                     }
                     for (i, pat) in patterns.iter().enumerate() {
                         let ty = types.get(i).unwrap_or(&Type::Unknown);
-                        self.check_pattern(pat, ty);
+                        self.check_pattern(pat, ty, false);
                     }
                 } else {
                     if !matches!(
@@ -338,7 +343,7 @@ impl Checker {
                         );
                     }
                     for pat in patterns {
-                        self.check_pattern(pat, fallback);
+                        self.check_pattern(pat, fallback, false);
                     }
                 }
             }
@@ -367,7 +372,7 @@ impl Checker {
 
                 // Bind each element pattern
                 for pat in elements {
-                    self.check_pattern(pat, elem_ty);
+                    self.check_pattern(pat, elem_ty, false);
                 }
 
                 // Bind rest as array of same element type
@@ -452,7 +457,7 @@ impl Checker {
             VariantPatternFields::Positional(pats) => {
                 for (i, pat) in pats.iter().enumerate() {
                     let ty = field_types.get(i).unwrap_or(&Type::Unknown);
-                    self.check_pattern(pat, ty);
+                    self.check_pattern(pat, ty, false);
                 }
             }
             VariantPatternFields::Named(named) => {
@@ -513,7 +518,7 @@ impl Checker {
                         })
                         .and_then(|i| field_types.get(i))
                         .unwrap_or(&Type::Unknown);
-                    self.check_pattern(pat, ty);
+                    self.check_pattern(pat, ty, false);
                 }
             }
         }

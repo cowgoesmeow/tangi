@@ -1384,7 +1384,7 @@ impl Checker {
             } else {
                 pattern_ty
             };
-            self.check_pattern(&arm.pattern, pattern_ty);
+            self.check_arm_pattern(&arm.pattern, pattern_ty);
             // Type-check guard expression if present
             if let Some(guard) = &arm.guard {
                 self.check_boolean_condition(guard, "match guard");
@@ -2046,7 +2046,7 @@ impl Checker {
 
             // Instantiate the stdlib signature: turn `Generic(id)` into fresh
             // `Unbound` vars so each call site specializes independently.
-            let (inst_params, inst_ret) = hydrator::instantiate_signature(
+            let (mut inst_params, mut inst_ret) = hydrator::instantiate_signature(
                 &stdlib_params_src,
                 &stdlib_ret_src,
                 &mut self.next_var,
@@ -2069,7 +2069,14 @@ impl Checker {
                     } else {
                         actual_ty
                     };
-                    if let Some(param_ty) = inst_params.get(i) {
+                    if let Some(param_ty) = inst_params.get_mut(i) {
+                        self.widen_nullable_fallback(
+                            &display,
+                            i,
+                            param_ty,
+                            &mut inst_ret,
+                            &actual_ty,
+                        );
                         self.unify_stdlib_argument(param_ty, &actual_ty);
                     }
                     non_arrow_args.push((i, actual_ty, e.span));
@@ -2121,7 +2128,14 @@ impl Checker {
                             );
                         }
                     }
-                    if let Some(param_ty) = inst_params.get(i) {
+                    if let Some(param_ty) = inst_params.get_mut(i) {
+                        self.widen_nullable_fallback(
+                            &display,
+                            i,
+                            param_ty,
+                            &mut inst_ret,
+                            &actual_ty,
+                        );
                         self.unify_stdlib_argument(param_ty, &actual_ty);
                         if !self.stdlib_compatible(&param_ty.deep_resolved(), &actual_ty) {
                             let (msg, label) =
@@ -5476,6 +5490,54 @@ impl Checker {
         }
     }
 
+    // The fallback is an alternative result, not a value stored in the wrapper.
+    // Widen only the output and fallback slot; keep the input and error type intact.
+    fn widen_nullable_fallback(
+        &mut self,
+        display: &str,
+        index: usize,
+        expected: &mut Type,
+        result: &mut Type,
+        actual: &Type,
+    ) {
+        if index != 1 {
+            return;
+        }
+        let lazy = match display {
+            "Option.unwrapOr" | "Result.unwrapOr" => false,
+            "Option.unwrapOrElse" | "Result.unwrapOrElse" => true,
+            _ => return,
+        };
+        let fallback = if lazy {
+            let Type::Function { return_type, .. } = actual else {
+                return;
+            };
+            return_type.as_ref()
+        } else {
+            actual
+        };
+        let fallback = self.normalize_nullable_type(fallback, 0);
+        if !matches!(&fallback, Type::Null)
+            && !matches!(&fallback, Type::TsUnion(parts) if parts.contains(&Type::Null))
+        {
+            return;
+        }
+        let payload = result.deep_resolved();
+        if payload.is_undetermined() || self.types_compatible(&payload, &Type::Null) {
+            return;
+        }
+        let widened = Self::union_members(vec![payload, Type::Null]);
+        if !self.record_types_compatible(&widened, &fallback) {
+            return;
+        }
+        if lazy && let Type::Function { return_type, .. } = expected {
+            *return_type = Arc::new(widened.clone());
+        } else {
+            *expected = widened.clone();
+        }
+        *result = widened;
+    }
+
     fn resolve_stdlib_return(
         &mut self,
         display: &str,
@@ -5520,7 +5582,8 @@ impl Checker {
                 && params
                     .iter()
                     .zip(taken)
-                    .all(|(a, b)| self.types_compatible(a, b))
+                    // A callback must accept every value the library can supply.
+                    .all(|(supplied, accepted)| self.record_types_compatible(accepted, supplied))
                 && self.types_compatible(return_type, ret);
         }
         self.types_compatible(expected, actual)
@@ -5546,7 +5609,7 @@ impl Checker {
         let input = literal.as_ref().unwrap_or(input);
         self.unify_stdlib_argument(param, input);
         let expected = param.deep_resolved();
-        if !self.types_compatible(&expected, input) {
+        if !self.stdlib_compatible(&expected, input) {
             let (msg, label) = self.type_mismatch_detail(&expected, input);
             self.emit_error(
                 format!("argument {position} to `{display_name}`: {msg}"),
@@ -5574,7 +5637,7 @@ impl Checker {
         };
 
         // Instantiate the stdlib signature so Generics become fresh Unbounds.
-        let (inst_params, inst_ret) = hydrator::instantiate_signature(
+        let (mut inst_params, mut inst_ret) = hydrator::instantiate_signature(
             &stdlib_fn.params,
             &stdlib_fn.return_type,
             &mut self.next_var,
@@ -5617,7 +5680,14 @@ impl Checker {
                 let (Arg::Positional(e) | Arg::Named { value: e, .. }) = arg;
                 let inst_param = inst_params.get(i + prefix);
                 if is_hole(arg) {
-                    if !callbacks && let Some(param) = inst_param {
+                    if !callbacks && let Some(param) = inst_params.get_mut(i + prefix) {
+                        self.widen_nullable_fallback(
+                            display_name,
+                            i + prefix,
+                            param,
+                            &mut inst_ret,
+                            left_ty,
+                        );
                         self.check_pipe_input(param, left_ty, display_name, i + 1, e.span);
                     }
                     continue;
@@ -5637,7 +5707,14 @@ impl Checker {
                     actual_ty
                 };
                 self.ctx.lambda_param_hints.clear();
-                if let Some(p) = inst_param {
+                if let Some(p) = inst_params.get_mut(i + prefix) {
+                    self.widen_nullable_fallback(
+                        display_name,
+                        i + prefix,
+                        p,
+                        &mut inst_ret,
+                        &actual_ty,
+                    );
                     self.unify_stdlib_argument(p, &actual_ty);
                     checked_args.push((i + prefix, actual_ty, e.span));
                 }
