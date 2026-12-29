@@ -22,7 +22,9 @@ For editor integration, `floe check --diagnostics-json src/` writes one JSON obj
 
 `floe fmt` leaves a file unchanged when it cannot parse it or cannot preserve its comments. The skip message identifies the reason and the original file's 1-based line and UTF-8 byte column. Fix a reported syntax error before retrying. For an unsafe comment change, try moving the indicated comment onto its own line. `--check` exits unsuccessfully for skipped files as well as files needing formatting.
 
-On repeat builds, Floe can skip checking and emitting unchanged, self-contained modules. Changes to a dependency's public types can force importers to rebuild.
+On repeat builds, Floe can skip checking and emitting unchanged, self-contained modules, including projects with a local `tsconfig.json` containing only self-contained compiler options. Source, configuration, resolution candidates and owned output contents are revalidated before reuse; changing or deleting inputs invalidates the relevant result. Changes to a dependency's public types can force importers to rebuild.
+
+Projects with external configuration or declaration inputs still use the normal compiler path: this includes `extends`, project references, explicit root-file lists, path mappings, nonempty `types`, custom `lib`/type roots, installed ambient types or TypeScript libraries, and Floe environment configuration. Unsupported or malformed options also disable this fast path rather than trusting an incomplete dependency fingerprint.
 
 Input errors include the selected path and a suggested correction. Explicit source paths are relative to the invocation directory; omitted paths use the project's `floe.source` setting or default source directory. If no sources are found, check that selection before changing compiler settings. Discovery excludes hidden directories, `node_modules` and `target`; select a symlink target directly rather than traversing a linked directory inside the source tree.
 
