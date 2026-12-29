@@ -1,5 +1,10 @@
 # Changelog
 
+## [Tangi 0.47.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.47.0)
+
+- Use `tangi prove --against trusted.tg` to require fixed specifications and equal results on the selected domain. A changed contract stops the comparison.
+- JSON proof reports include the selected source declarations, their roles and line numbers. Counterexamples in comparison mode include both results.
+
 ## [Tangi 0.46.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.46.0)
 
 - Check pure Boolean and signed integer rules with `tangi prove` and an optional local Z3 installation. A proof covers only the declared input domain and assumptions.
