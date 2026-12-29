@@ -215,64 +215,6 @@ impl TypeScriptGenerator<'_> {
         Some(parts.join(", "))
     }
 
-    /// An immediately propagated success chain does not need to rebuild Ok
-    /// between maps. Only move immutable callbacks across a suspension: eager
-    /// factories and live imports retain the ordinary invocation plan.
-    pub(super) fn emit_awaited_maps(&mut self, expr: &TypedExpr, name: &str, flow: bool, docs: &mut Vec<Document>) -> bool {
-        let hir = &self.ctx.resolution;
-        let mut input = match &expr.kind {
-            ExprKind::Pipe { left, right } if hir.dispatch.get(&right.id)
-                .is_some_and(|d| d.stdlib && d.receiver == "Promise" && d.method == "await") => left.as_ref(),
-            _ if flow && matches!(expr.ty.as_ref(), Type::Promise(_)) => expr,
-            _ => return false,
-        };
-        let mut maps = Vec::new();
-        loop {
-            let (stage, pipe) = match &input.kind {
-                ExprKind::Pipe { left, right } => (right.as_ref(), Some(left.as_ref())),
-                ExprKind::Call { .. } => (input, None),
-                _ => break,
-            };
-            let ExprKind::Call { callee, args, .. } = &stage.kind else { break };
-            let Some(d) = hir.dispatch.get(&callee.id) else { break };
-            if !d.stdlib || d.receiver != "Result" || !matches!(d.method.as_str(), "map" | "flatMap") { break }
-            let (source, callback) = match (pipe.or_else(|| Invocation::intrinsic_receiver(hir, callee)), args.as_slice()) {
-                (Some(source), [f]) => (source, value(f)),
-                (None, [source, f]) => (value(source), value(f)),
-                _ => break,
-            };
-            if !crate::lowering::stable_operand(hir, callback) { break }
-            maps.push((callback, d.lift.callback, d.method == "flatMap"));
-            input = source;
-        }
-        if maps.is_empty() || !maps.iter().any(|(_, asynchronous, _)| *asynchronous) && !matches!(input.ty.as_ref(), Type::Promise(_)) {
-            return false;
-        }
-        let first = self.fresh_capture_name();
-        let prefix = if matches!(input.ty.as_ref(), Type::Promise(_)) { "await " } else { "" };
-        docs.push(pretty::concat([
-            pretty::str(format!("const {first} = {prefix}")), self.emit_expr(input), pretty::str(";"),
-            pretty::line(), pretty::str(format!("if (!{first}.ok) return {first};")),
-        ]));
-        let mut payload = format!("{first}.value");
-        while let Some((callback, asynchronous, fallible)) = maps.pop() {
-            let target = if maps.is_empty() && !fallible { name.to_owned() } else { self.fresh_capture_name() };
-            let prefix = if asynchronous { "await " } else { "" };
-            docs.push(pretty::concat([
-                pretty::str(format!("const {target} = {prefix}")), self.emit_expr(callback),
-                pretty::str(format!("({payload});")),
-            ]));
-            if fallible {
-                docs.push(pretty::str(format!("if (!{target}.ok) return {target};")));
-                payload = format!("{target}.value");
-                if maps.is_empty() { docs.push(pretty::str(format!("const {name} = {payload};"))); }
-            } else {
-                payload = target;
-            }
-        }
-        true
-    }
-
     pub(super) fn emit_pipe(&mut self, left: &TypedExpr, right: &TypedExpr) -> Document {
         self.emit_invocation(right, Some(left))
     }
