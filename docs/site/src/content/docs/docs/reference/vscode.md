@@ -8,12 +8,12 @@ The Tangi VS Code extension provides syntax highlighting, LSP integration, and c
 
 ### From Open VSX
 
-The Tangi extension ID is `cowgoesmoo.tangi`. Once published, install it from [Open VSX](https://open-vsx.org/extension/cowgoesmoo/tangi) or use the matching VSIX.
+The Tangi extension ID is `cowgoesmoo.tangi`. Install it from [Open VSX](https://open-vsx.org/extension/cowgoesmoo/tangi) or use the matching VSIX.
 
 ### From a Tangi release
 
 Download `tangi-vscode-0.39.0.vsix` and `SHA256SUMS` from the
-[public downloads](https://github.com/cowgoesmeow/tangi-releases/releases).
+[public downloads](https://github.com/cowgoesmeow/tangi/releases).
 Verify the VSIX checksum before installing:
 
 ```bash
@@ -53,10 +53,10 @@ credentials or compiler binaries. `verify:vsix` downloads disposable VS Code
 can select another disposable CLI, and `TANGI` selects the exact matching compiler.
 It installs into temporary user-data and extension directories, tests the installed
 artifact's TextMate keyword/string tokens, language detection, LSP diagnostics,
-symbol completion, formatting and restart, then upgrades the same profile and
-repeats. It never uses your normal editor profile. By default the lower-version
-fixture is built from the current runtime to test installer/version transitions.
-For a real prior-release runtime, set `PREVIOUS_VSIX` and `PREVIOUS_RELEASE`.
+symbol completion, formatting and restart. It never uses your normal editor profile.
+For upgrade and rollback checks, supply `PREVIOUS_RELEASE`, `PREVIOUS_VSIX`,
+`PREVIOUS_TANGI` and the matching `PREVIOUS_VSIX_SHA256` and
+`PREVIOUS_TANGI_SHA256` from a verified earlier Tangi release.
 
 `bun run dist:matrix` includes the VSIX with all three CLI archives in
 `SHA256SUMS`. `bun run verify:release-assets` rejects missing, extra, duplicate,

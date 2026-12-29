@@ -2,13 +2,13 @@
 
 Language support for Tangi, an independent continuation of [Floe](https://github.com/floeorg/floe). The extension identity is [`cowgoesmoo.tangi`](https://open-vsx.org/extension/cowgoesmoo/tangi). Disable Floe extensions when migrating a project to Tangi.
 
-[Try the playground](https://tangi.cowgoesmoo.org/playground/) · [Get started](https://tangi.cowgoesmoo.org/start/) · [Editor guide](https://tangi.cowgoesmoo.org/projects/editor/) · [Downloads](https://github.com/cowgoesmeow/tangi-releases/releases)
+[Try the playground](https://tangi.cowgoesmoo.org/playground/) · [Get started](https://tangi.cowgoesmoo.org/start/) · [Editor guide](https://tangi.cowgoesmoo.org/projects/editor/) · [Downloads](https://github.com/cowgoesmeow/tangi/releases)
 
-Version 0.39.0 is the first Tangi release candidate, following Floe 0.38.0-privfloe.1. Tangi release binaries and this extension are not published yet. For now, build locally and select the resulting `tangi` executable. The release commands below apply once those artifacts are published.
+Tangi 0.39.0 is the first release under the Tangi name. Use `.tg` for source files and `tangi` for the CLI. Keep the matching Floe toolchain for projects that still use `.fl`.
 
 ## Start with one file
 
-1. Install the locally packaged **Tangi** extension and open a folder you trust.
+1. Install **Tangi** from Open VSX or the release VSIX and open a folder you trust.
 2. Save this as `main.tg`:
 
 ```tangi
@@ -20,16 +20,12 @@ export fn greeting(name: Option<string>): string {
 }
 ```
 
-3. Use **Tangi: Select Compiler** to select your local build. Published release packages can offer **Install compiler** when they contain verified archive pins.
+3. Choose **Install compiler** if prompted, or use **Tangi: Select Compiler** to select an existing `tangi` executable.
 4. Hover over `greeting`, try **Format Document**, or remove the `None` arm to see an exhaustiveness diagnostic. Click **Tangi** in the status bar to see the running compiler, its path and how it was selected.
-
-![Tangi highlighting and compiler status in VS Code](https://tangi.cowgoesmoo.org/editor/tangi-code.png)
 
 Syntax highlighting and snippets work without the compiler. Diagnostics, completions, hover, navigation, rename and formatting use `tangi lsp`. In Restricted Mode the extension does not start executables or download a compiler.
 
 Highlighting covers `export` and package-internal `internal` declarations, including implementations and methods, generic method calls and references, and qualified enum patterns. Use `ifn` for an internal function or method; `efn` remains the exported-function snippet.
-
-![Tangi compiler installation prompt in VS Code](https://tangi.cowgoesmoo.org/editor/tangi-install.png)
 
 ## Which compiler runs?
 
@@ -47,7 +43,7 @@ Source and unqualified candidate builds contain no download pins and refuse mana
 For terminal builds and CI, [install mise and Bun](https://tangi.cowgoesmoo.org/start/) and pin the same release in your project:
 
 ```sh
-mise use github:cowgoesmeow/tangi-releases@0.39.0
+mise use github:cowgoesmeow/tangi@0.39.0
 mise exec -- tangi --version
 ```
 
@@ -84,5 +80,5 @@ Use the editor’s native `editor.formatOnSave` setting under `[tangi]` for form
 
 - **Highlighting only?** Check workspace trust, then run **Tangi: Show Compiler Information**. For a missing pin review the mise configuration before trusting it, run `mise install`, and restart the server.
 - **Wrong version?** Check `tangi.serverPath` and `tangi.compiler.version`. Explicit paths and project pins take precedence; other minor versions may not support all features.
-- **Offline or download blocked?** Select an existing binary. For a checksum failure, do not bypass verification. Check the [release downloads](https://github.com/cowgoesmeow/tangi-releases/releases) and retry.
+- **Offline or download blocked?** Select an existing binary. For a checksum failure, do not bypass verification. Check the [release downloads](https://github.com/cowgoesmeow/tangi/releases) and retry.
 - **Still stuck?** Check **Output → Tangi Language Server**. Disable `floeorg.floe` and the historical `cowgoesmeow.floe` extension if installed.

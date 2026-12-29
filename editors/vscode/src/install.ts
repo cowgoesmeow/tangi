@@ -126,7 +126,7 @@ export async function installCompiler(storage: string, version: string): Promise
     const archive = join(temporary, pinned.archive);
     await download(
       new URL(
-        `https://github.com/cowgoesmeow/tangi-releases/releases/download/v${version}/${pinned.archive}`,
+        `https://github.com/cowgoesmeow/tangi/releases/download/v${version}/${pinned.archive}`,
       ),
       archive,
       controller.signal,

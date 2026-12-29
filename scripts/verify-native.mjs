@@ -28,7 +28,7 @@ try {
   if (!mode) env.MISE_USE_VERSIONS_HOST = 'false';
   const run = (command, ...args) => execFileSync(command, args, { cwd, env, encoding: 'utf8', timeout: 120000 }).trim();
   const identity = version => version === previous ? 'floe' : 'tangi';
-  const tool = version => mode ? `http:${identity(version)}` : `github:cowgoesmeow/${identity(version)}-releases`;
+  const tool = version => mode ? `http:${identity(version)}` : version === previous ? 'github:cowgoesmeow/floe-releases' : 'github:cowgoesmeow/tangi';
   if (mode) {
     for (const [version, path] of [[previous, oldPath], [current, newPath]]) {
       const directory = resolve(path);

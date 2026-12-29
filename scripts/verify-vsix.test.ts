@@ -21,11 +21,11 @@ test("publisher smoke overrides an inherited VSIX before any public upload", () 
     const archive = join(work, "source.tar.gz");
     execFileSync("tar", ["-czf", archive, "-C", work, "tagged"]);
     executable(join(bin, "gh"), `
-if [ "$1" = api ]; then cat "$FIXTURE_SOURCE"; exit 0; fi
-if [ "$1 $2" = 'release view' ]; then
-  if [ "$5" = cowgoesmeow/tangi ]; then printf 'false\\n'; exit 0; fi
-  exit 1
-fi
+case "$1 $2" in
+  'api repos/cowgoesmeow/tangi/git/ref/tags/v'*|'api repos/cowgoesmeow/tangi/commits/main') echo test-tag; exit 0;;
+  'api repos/cowgoesmeow/tangi/tarball/test-tag') cat "$FIXTURE_SOURCE"; exit 0;;
+  'release view') exit 1;;
+esac
 echo 'unexpected GitHub operation' >&2
 exit 91`);
     executable(join(bin, "bun"), `
@@ -39,7 +39,7 @@ exit 0`);
     for (const command of ["mise", "xvfb-run", "curl"]) executable(join(bin, command), "exit 92");
     const result = join(work, "result");
     const inherited = join(work, "unrelated-same-version.vsix");
-    const run = spawnSync("bash", [join(repo, "scripts/publish.sh")], {
+    const run = spawnSync("bash", [join(repo, "scripts/publish.sh"), join(repo, "CHANGELOG.md")], {
       encoding: "utf8", timeout: 10000,
       env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, VSIX: inherited, TANGI_SMOKE_TASKS_ONLY: "1",
         FIXTURE_VERSION: release, FIXTURE_SOURCE: archive, FIXTURE_RESULT: result },

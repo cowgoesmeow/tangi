@@ -59,7 +59,7 @@ try {
 printf '%s %s %s\\n' '${stage.version}' "$1" "$PWD" >> "$TANGI_PIN_LOG"
 exec "${stage.compiler}" "$@"
 `, { mode: 0o755 });
-      execFileSync("mise", ["link", "github:cowgoesmeow/tangi-releases@" + stage.version, dir], {cwd: work});
+      execFileSync("mise", ["link", "github:cowgoesmeow/tangi@" + stage.version, dir], {cwd: work});
     }
   }
   const bin = join(work, "bin");
@@ -88,7 +88,7 @@ exec "$TANGI_TEST_CLI" "$@"
     writeFileSync(join(work, "project/main.tg"), 'fn greeting( name:string):string{ name }\nconst broken: number = "wrong"\ngre\n');
     const result = join(work, "result.json");
     rmSync(result, { force: true });
-    const output = run([join(work, "project"), "--wait", "--verbose", "--extensionDevelopmentPath", join(work, "driver"), "--extensionTestsPath", join(work, "driver/smoke.cjs")], { ...process.env, PATH: `${bin}:${process.env.PATH}`, TANGI_TEST_CLI: compiler, TANGI_SMOKE_CANDIDATE: version === release && stages.length > 1 ? JSON.stringify([stages[1].version, release]) : "", TANGI_TEST_STARTED: started, TANGI_SMOKE_MODULES: resolve(code, "../../resources/app/node_modules"), TANGI_SMOKE_PROJECT: join(work, "project"), TANGI_SMOKE_RESULT: result, TANGI_SMOKE_VERSION: editorVersion(version) });
+    const output = run([join(work, "project"), "--wait", "--verbose", "--extensionDevelopmentPath", join(work, "driver"), "--extensionTestsPath", join(work, "driver/smoke.cjs")], { ...process.env, PATH: `${bin}:${process.env.PATH}`, TANGI_TEST_CLI: compiler, TANGI_SMOKE_CANDIDATE: version === release ? "1" : "", TANGI_SMOKE_PINS: version === release && stages.length > 1 ? JSON.stringify([stages[1].version, release]) : "", TANGI_TEST_STARTED: started, TANGI_SMOKE_MODULES: resolve(code, "../../resources/app/node_modules"), TANGI_SMOKE_PROJECT: join(work, "project"), TANGI_SMOKE_RESULT: result, TANGI_SMOKE_VERSION: editorVersion(version) });
     if (!existsSync(result)) {
       console.error(output);
       if (process.env.TANGI_PIN_LOG) console.error(readFileSync(process.env.TANGI_PIN_LOG, 'utf8'));

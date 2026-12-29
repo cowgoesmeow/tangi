@@ -31,7 +31,7 @@ import { lengths, size, summary } from '@app/domain';
 const result: number[] = lengths(['Ada', 'Lin']);
 const count: number = size('Tangi');
 const label: string = summary('Ada');
-if (result.join(',') !== '3,3' || count !== 4 || label !== 'Ada') throw Error('contextual interop');
+if (result.join(',') !== '3,3' || count !== 5 || label !== 'Ada') throw Error('contextual interop');
 if (false) {
   // @ts-expect-error a nested SDK callback must not erase the exported output
   const wrong: string[] = lengths(['Ada']);

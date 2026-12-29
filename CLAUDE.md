@@ -49,4 +49,4 @@ Do **not** use parser generators (pest, nom, lalrpop). The parser is handwritten
 
 ## Tangi distribution
 
-Use the local [release procedure](.claude/skills/tangi-release/SKILL.md). Keep hosted workflows disabled. The private source is `cowgoesmeow/tangi`; only qualified release assets belong in `cowgoesmeow/tangi-releases`. Use Bun for the `@tangilang/*` integration packages. Do not publish them to npm.
+Use the local [release procedure](.claude/skills/tangi-release/SKILL.md). Keep hosted workflows disabled. Publish source and verified downloads together in `cowgoesmeow/tangi`. Use Bun for the `@tangilang/*` integration packages. Do not publish them to npm.

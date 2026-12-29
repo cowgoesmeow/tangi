@@ -176,7 +176,7 @@ Use [one temporary JJ workspace and one draft PR](../.claude/skills/tangi-releas
 
 ### Upgrade and rollback
 
-Keep the previous pin, lockfile, API snapshot and deployable output together. Install the published version with `mise install github:cowgoesmeow/tangi-releases@VERSION`, verify the active `tangi --version`, restart the language server and rebuild. Compare public APIs and run callers before switching. Restore application and compiler together if a check fails.
+Keep the previous pin, lockfile, API snapshot and deployable output together. Install the published version with `mise install github:cowgoesmeow/tangi@VERSION`, verify the active `tangi --version`, restart the language server and rebuild. Compare public APIs and run callers before switching. Restore application and compiler together if a check fails.
 
 ### When to consider 1.0
 

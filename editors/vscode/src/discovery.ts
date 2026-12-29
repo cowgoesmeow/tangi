@@ -100,7 +100,7 @@ export async function discover(options: Options): Promise<Compiler | undefined> 
           if (error.code !== "ENOENT") throw error;
           return "";
         });
-        if (/^\s*['"]?(?:github:cowgoesmeow\/tangi-releases|tangi)['"]?\s*(?:=|\s+\d)/m.test(text)) {
+        if (/^\s*['"]?(?:github:cowgoesmeow\/tangi|tangi)['"]?\s*(?:=|\s+\d)/m.test(text)) {
           throw new Error(
             `This project pins Tangi in ${file}. Install mise or explicitly select its compiler.`,
           );
