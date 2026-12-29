@@ -593,16 +593,26 @@ impl Checker {
         enum Work<'a> {
             Visit(&'a Item),
             Body(&'a FunctionDecl, Span, FunctionHeader),
-            Methods(&'a Item),
+            Check(&'a Item),
         }
-        let mut functions: super::HashMap<_, _> = program.items.iter().filter_map(|item| {
-            let ItemKind::Function(decl) = &item.kind else { return None };
-            Some((decl.name.as_str(), item))
-        }).collect();
+        let mut functions: super::HashMap<_, _> = program
+            .items
+            .iter()
+            .filter_map(|item| {
+                let ItemKind::Function(decl) = &item.kind else {
+                    return None;
+                };
+                Some((decl.name.as_str(), item))
+            })
+            .collect();
         // A later declaration sees the preceding module values, even if a
         // caller pulled its body forward. Check each initializer once, in
         // source order. The caller must not inherit the callee's captures.
-        let mut values = program.items.iter().filter(|item| matches!(item.kind, ItemKind::Const(_))).peekable();
+        let mut values = program
+            .items
+            .iter()
+            .filter(|item| matches!(item.kind, ItemKind::Const(_)))
+            .peekable();
         let mut visited = super::HashSet::new();
         let mut stack = Vec::new();
         for item_origin in &program.items {
@@ -615,39 +625,51 @@ impl Checker {
                         self.check_function_body(decl, span, header);
                         continue;
                     }
-                    Work::Methods(item) => {
+                    Work::Check(item) => {
                         self.env.value_cutoff = item.span.start;
                         self.check_item(item);
                         continue;
                     }
                 };
-                if matches!(item.kind, ItemKind::Import(_)) { continue; }
-                while let Some(value) = values.next_if(|v| v.span.start <= item.span.start) {
-                    self.env.value_cutoff = value.span.start;
-                    self.check_item(value);
+                if matches!(item.kind, ItemKind::Import(_)) {
+                    continue;
+                }
+                let item = if let Some(value) = values.next_if(|v| v.span.start <= item.span.start)
+                {
                     if value.span.start > item_origin.span.start {
                         self.env.deferred_values.insert(value.span.start);
                     }
-                }
-                self.env.value_cutoff = item.span.start;
-                match &item.kind {
-                    ItemKind::Const(_) => continue,
-                    ItemKind::Function(decl) => {
-                        if !visited.insert(item.span) { continue; }
-                        functions.remove(decl.name.as_str());
-                        let header = self.declare_function(decl, item.span);
-                        stack.push(Work::Body(decl, item.span, header));
+                    if value.span != item.span {
+                        stack.push(Work::Visit(item));
                     }
-                    ItemKind::ForBlock(_) => stack.push(Work::Methods(item)),
-                    _ => {
-                        self.check_item(item);
-                        continue;
+                    stack.push(Work::Check(value));
+                    value
+                } else {
+                    self.env.value_cutoff = item.span.start;
+                    match &item.kind {
+                        ItemKind::Const(_) => continue,
+                        ItemKind::Function(decl) => {
+                            if !visited.insert(item.span) {
+                                continue;
+                            }
+                            functions.remove(decl.name.as_str());
+                            let header = self.declare_function(decl, item.span);
+                            stack.push(Work::Body(decl, item.span, header));
+                        }
+                        ItemKind::ForBlock(_) => stack.push(Work::Check(item)),
+                        _ => {
+                            self.check_item(item);
+                            continue;
+                        }
                     }
-                }
+                    item
+                };
                 if !functions.is_empty() {
                     crate::walk::walk_item(item, &mut |expr| {
                         if let ExprKind::Identifier(name) = &expr.kind
                             && let Some(dependency) = functions.get(name.as_str())
+                            && (!matches!(item.kind, ItemKind::Const(_))
+                                || dependency.span.start < item.span.start)
                         {
                             stack.push(Work::Visit(dependency));
                         }
