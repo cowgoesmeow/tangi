@@ -1014,7 +1014,7 @@ impl<'a> TypeScriptGenerator<'a> {
             self.emit_expr(&plan.value),
             pretty::str(" };"),
         ]);
-        if tail && !asynchronous {
+        if tail {
             return Self::function_block(None, pretty::concat([pretty::line(), result]));
         }
         pretty::concat([

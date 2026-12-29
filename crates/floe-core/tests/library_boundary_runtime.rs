@@ -580,3 +580,25 @@ equal(scale(null), 0); equal(scale(undefined), -1); equal(scale(4), 8);
 equal(label(''), 'empty'); equal(label('abc'), 'abc'); equal(label(undefined), 'missing');
 "#);
 }
+
+#[test]
+fn a_whole_async_flow_uses_the_function_promise_boundary() {
+    let source = r#"
+export fn fetchOrder(order: Promise<Result<number, string>>) {
+    flow { order? + 1 }
+}
+export fn withDefault(order: Promise<Result<number, string>>, prepare: () -> number, n: number = prepare()) {
+    flow { order? + n }
+}
+"#;
+    let output = emit(source);
+    assert!(output.contains("async function fetchOrder("), "{output}");
+    assert!(!output.contains("async function withDefault("), "{output}");
+    strict_run(source, r#"
+const order = Promise.resolve({ok: true as const, value: 1});
+let caught = false;
+try { withDefault(order, () => { throw Error('prepare'); }); } catch { caught = true; }
+assert(caught);
+fetchOrder(order).then(value => equal(value, {ok:true, value:2}));
+"#);
+}

@@ -509,6 +509,22 @@ impl<'a> TypeScriptGenerator<'a> {
 
     // ── Function ─────────────────────────────────────────────────
 
+    /// Move the promise boundary only when the entire function is the flow.
+    /// Moving defaults, destructuring or preceding statements inside an async
+    /// function would turn synchronous exceptions into rejected promises.
+    fn sole_async_flow(decl: &TypedFunctionDecl) -> Option<&crate::parser::ast::TypedExpr> {
+        if decl.async_fn || decl.params.iter().any(|p| p.default.is_some() || p.destructure.is_some())
+            || decl.return_type.as_ref().is_some_and(|ty| !matches!(&ty.kind,
+                TypeExprKind::Named { name, .. } if name == "Promise")) {
+            return None;
+        }
+        let ExprKind::Block(items) = &decl.body.kind else { return None };
+        let [item] = items.as_slice() else { return None };
+        let ItemKind::Expr(expr) = &item.kind else { return None };
+        let ExprKind::Flow(body) = &expr.kind else { return None };
+        matches!(expr.ty.as_ref(), Type::Promise(_)).then_some(body)
+    }
+
     fn emit_function(&mut self, decl: &TypedFunctionDecl) -> Document {
         self.emit_function_named(decl, &decl.name, false)
     }
@@ -549,7 +565,8 @@ impl<'a> TypeScriptGenerator<'a> {
         if decl.exported {
             docs.push(pretty::str("export "));
         }
-        if decl.async_fn && !guarded_defaults {
+        let async_flow = Self::sole_async_flow(decl);
+        if (decl.async_fn && !guarded_defaults) || async_flow.is_some() {
             docs.push(pretty::str("async "));
         }
         docs.push(pretty::str("function "));
@@ -610,7 +627,11 @@ impl<'a> TypeScriptGenerator<'a> {
         }
 
         docs.push(pretty::str(" "));
-        docs.push(self.emit_function_contents(decl, is_unit_return, guarded_defaults));
+        docs.push(if let Some(body) = async_flow {
+            self.emit_flow(body, true, true)
+        } else {
+            self.emit_function_contents(decl, is_unit_return, guarded_defaults)
+        });
 
         self.current_type_param_bounds.clear();
         pretty::concat(docs)
