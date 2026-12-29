@@ -81,6 +81,7 @@ impl LanguageServer for TangiLsp {
                     TextDocumentSyncKind::FULL,
                 )),
                 hover_provider: Some(HoverProviderCapability::Simple(true)),
+                inlay_hint_provider: Some(OneOf::Left(true)),
                 signature_help_provider: Some(SignatureHelpOptions {
                     trigger_characters: Some(vec!["(".into(), ",".into()]),
                     ..Default::default()
@@ -240,6 +241,21 @@ impl LanguageServer for TangiLsp {
         self.await_document(&params.text_document_position_params.text_document.uri)
             .await;
         self.handle_hover(params).await
+    }
+
+    async fn inlay_hint(
+        &self,
+        params: tower_lsp::lsp_types::InlayHintParams,
+    ) -> Result<Option<Vec<tower_lsp::lsp_types::InlayHint>>> {
+        self.await_document(&params.text_document.uri).await;
+        let docs = self.documents.read().await;
+        let Some(doc) = docs.get(&params.text_document.uri) else {
+            return Ok(None);
+        };
+        Ok(doc
+            .typed_program
+            .as_ref()
+            .map(|program| super::inlay::hints(&doc.content, program, params.range)))
     }
 
     async fn signature_help(&self, params: SignatureHelpParams) -> Result<Option<SignatureHelp>> {

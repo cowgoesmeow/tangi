@@ -1,6 +1,6 @@
-# Tangi 0.39 — compiler and interop contracts
+# Tangi 0.40 — compiler and interop contracts
 
-Compiler `0.39.2`, extension `cowgoesmoo.tangi@0.39.2`, sources `.tg`. Pin with `mise use github:cowgoesmeow/tangi@0.39.2`. [Runnable propagation and chaining cases](https://tangi.cowgoesmoo.org/language/chains/) · [Examples and command reference](https://tangi.cowgoesmoo.org/llms-full.txt)
+Compiler `0.40.0`, extension `cowgoesmoo.tangi@0.40.0`, sources `.tg`. Pin with `mise use github:cowgoesmeow/tangi@0.40.0`. [Runnable propagation and chaining cases](https://tangi.cowgoesmoo.org/language/chains/) · [Examples and command reference](https://tangi.cowgoesmoo.org/llms-full.txt)
 
 ## Effects and failure
 
@@ -48,6 +48,10 @@ Direct means a checked call or read. An adapter keeps operations that require Ty
 
 ## Tooling
 
+- Check without running code: `tangi check --diagnostics-json src/`. Parse stderr as newline-delimited records with `type: "diagnostic"`; line and UTF-8 byte column are 1-based. Keep the exit status and non-JSON errors. `tangi explain E005 --json` returns `{schema:1,code,help}` offline. Unknown codes fail.
+- Preview with `tangi preview FILE < buffer.tg`; FILE sets the resolution context. Read checked TypeScript from stdout. Only execute trusted saved programs: `tangi run FILE [--host bun|node] [-- ARGS...]`. The default is Bun. No host installation; the child exit status propagates.
 - [CLI](https://tangi.cowgoesmoo.org/reference/cli/): run `tangi fmt --check src/`, `tangi check src/` and `tangi build src/`. A formatting skip reports the reason, line and UTF-8 byte column. Correct original source, not generated TypeScript. Mapped TS errors retain generated coordinates. `tangi build --timings=json` distinguishes validated cache reuse from a fresh build.
 - [Editor](https://tangi.cowgoesmoo.org/projects/editor/#check-and-test-while-editing): restart the matching language server after upgrading. Run `tangi check --watch` and `tangi test --watch` in separate terminals. The test watcher does not check every module. In trusted folders, `tangi.compiler.autoInstall` defaults to `always` (verified managed compiler on supported platforms); use `prompt` or `never` in user settings. Explicit paths and project pins take precedence.
-- [Release and checksums](https://github.com/cowgoesmeow/tangi/releases/tag/v0.39.2): if mise has not indexed the tag, use `MISE_USE_VERSIONS_HOST=false mise install github:cowgoesmeow/tangi@0.39.2`. Verify `mise exec -- tangi --version` prints `tangi 0.39.2`.
+- Execute: `tangi run FILE [--host bun|node] [-- ARGS...]` compiles the saved runtime graph in a temporary directory, forwards arguments and status, defaults to Bun, and never installs a host. Do not execute untrusted code. `tangi preview FILE` reads unsaved source on stdin, resolves imports relative to FILE, and writes checked TypeScript to stdout without replacing artifacts.
+- Editor: VS Code family (Open VSX or VSIX), Neovim, Zed and Helix. Single-file VS Code Restricted Mode is isolated; full projects require trust. LSP: `textDocument/inlayHint` and operator hover report pipeline input and propagation types. Version pins take precedence over managed patch updates.
+- [Release and checksums](https://github.com/cowgoesmeow/tangi/releases/tag/v0.40.0): if mise has not indexed the tag, use `MISE_USE_VERSIONS_HOST=false mise install github:cowgoesmeow/tangi@0.40.0`. Verify `mise exec -- tangi --version` prints `tangi 0.40.0`.

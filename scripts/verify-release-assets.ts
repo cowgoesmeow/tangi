@@ -4,9 +4,12 @@ import { readdirSync, readFileSync, lstatSync } from "node:fs";
 import { resolve, join } from "node:path";
 import type { ReleasePins } from "../editors/vscode/src/install";
 import { archives, archivePins, asset, release, verifyVsix, verifyCurrentVsix, vsixPins } from "./pack-vsix";
+import { authenticate } from "../editors/vscode/src/manifest";
+import { inventory } from "./sign-manifest";
+import { execFileSync } from "node:child_process";
 
-export function verifyReleaseAssets(dir: string) {
-  const expected = [...Object.values(archives), asset].sort();
+export function verifyReleaseAssets(dir: string, key?: string) {
+  const expected = [...Object.values(archives), asset, "manifest.json"].sort();
   assert.deepEqual(readdirSync(dir).sort(), [...expected, "SHA256SUMS"].sort(), "Unexpected or missing release assets");
   const lines = readFileSync(join(dir, "SHA256SUMS"), "utf8").trim().split("\n");
   const names: string[] = [];
@@ -21,6 +24,9 @@ export function verifyReleaseAssets(dir: string) {
   }
   assert.deepEqual(names.sort(), expected, "Missing or duplicate checksum entries");
   verifyVsix(join(dir, asset));
+  const raw = readFileSync(join(dir, "manifest.json"), "utf8");
+  assert.deepEqual(authenticate(raw, key), inventory(dir), "Incorrect signed inventory");
+  assert.equal(execFileSync("unzip", ["-p", join(dir, asset), "extension/manifest.json"], { encoding: "utf8" }), raw, "VSIX manifest differs");
   const actual = archivePins(dir, true);
   assert.deepEqual(vsixPins(join(dir, asset)), actual, "VSIX installer pins differ from release archives");
 }

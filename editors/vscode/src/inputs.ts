@@ -2,6 +2,41 @@ import { existsSync, type Dirent } from "node:fs";
 import { readFile, readdir, realpath, lstat, stat } from "node:fs/promises";
 import { dirname, join, relative, resolve, extname, isAbsolute } from "node:path";
 
+const matchGlob: (path: string, pattern: string, options: object) => boolean = require("minimatch");
+
+// Like navigate.rs, start from the owning package and include reverse dependencies
+// only when an enclosing workspace declares this package as a member.
+async function navigationRoot(root: string) {
+  for (let dir = root; ; dir = dirname(dir)) {
+    try {
+      const manifest = JSON.parse(await readFile(join(dir, "package.json"), "utf8"));
+      const workspaces = manifest?.workspaces;
+      if (dir === root && workspaces !== undefined) return dir;
+      const patterns = Array.isArray(workspaces) ? workspaces : workspaces?.packages;
+      const member = relative(dir, root).replace(/\\/g, "/");
+      const options = { dot: true, nonegate: true, nocomment: true, noext: true };
+      // Preserve zero-directory globstars. Rust globset also lets ordinary
+      // wildcards span separators, so check the single-segment form second.
+      if (Array.isArray(patterns) && patterns.some(pattern => typeof pattern === "string" && (
+        matchGlob(member, pattern, options) ||
+        matchGlob(member.replace(/\//g, "\0"), pattern.replace(/\//g, "\0"), options)
+      ))) return dir;
+    } catch (error) {
+      if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    if (dirname(dir) === dir) return root;
+  }
+}
+
+export async function actionInputs(root: string, file: string, navigation: boolean) {
+  const before = await signature(file);
+  const inputs = await collectInputs(navigation ? await navigationRoot(root) : root);
+  return {
+    affects: (path: string) => relative(path, file) === "" || inputs.affects(path),
+    current: async () => before === await signature(file) && await inputs.current(),
+  };
+}
+
 export function ownerRoot(file: string): string {
   let fallback: string | undefined;
   for (let dir = dirname(file); ; dir = dirname(dir)) {
@@ -11,7 +46,7 @@ export function ownerRoot(file: string): string {
   }
 }
 const ignored: Record<string, true> = { node_modules: true, ".git": true, ".jj": true, ".tangi": true, target: true, dist: true };
-const sourceFile = (file: string) => /\.(tg|tsx?|jsx?|jsonc?)$/.test(file) || /^(mise\.toml|\.mise\.toml|\.tool-versions)$/.test(file.split(/[\\/]/).pop()!);
+const sourceFile = (file: string) => /\.(tg|tsx?|jsx?|[cm][jt]s|jsonc?)$/.test(file) || /^(mise\.toml|\.mise\.toml|\.tool-versions)$/.test(file.split(/[\\/]/).pop()!);
 function within(root: string, file: string) {
   const path = relative(root, file);
   return path === "" || (!isAbsolute(path) && path !== ".." && !path.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`));
@@ -27,10 +62,10 @@ async function signature(path: string): Promise<string | undefined> {
 }
 function candidates(base: string) {
   const extension = extname(base);
-  const stem = [".js", ".jsx", ".ts", ".tsx"].includes(extension) ? base.slice(0, -extension.length) : base;
+  const stem = [".js", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".mjs", ".cjs"].includes(extension) ? base.slice(0, -extension.length) : base;
   return [...new Set([
     ...(extension === ".tg" ? [base] : [base + ".tg", join(base, "index.tg")]),
-    ...([".ts", ".tsx"].includes(extension) ? [base] : []),
+    ...([".ts", ".tsx", ".mts", ".cts", ".mjs", ".cjs"].includes(extension) ? [base] : []),
     ...[".ts", ".tsx", ".d.ts"].map(suffix => stem + suffix),
     ...["index.ts", "index.tsx", "index.d.ts"].map(name => join(base, name)),
     base, base + ".js", base + ".json",
@@ -105,7 +140,7 @@ export async function collectInputs(root: string, overlays?: ReadonlyMap<string,
       }
       return;
     }
-    if (!/\.(tg|tsx?|jsx?)$/.test(path)) return;
+    if (!/\.(tg|tsx?|jsx?|[cm][jt]s)$/.test(path)) return;
     const source = overlays?.get(path) ?? await readFile(path, "utf8");
     for (const match of source.matchAll(/\b(?:from\s*|import\s*\(?|require\s*\()\s*["']([^"']+)["']/g)) {
       if (!match[1].startsWith(".")) {

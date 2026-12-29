@@ -2,6 +2,57 @@
 title: Editor setup
 ---
 
+## VS Code, Windsurf, VSCodium, RSCode and Cursor
+
+1. **Install Tangi.** In Windsurf, VSCodium or [RSCode](https://rscode.app/), search Extensions for [Tangi on Open VSX](https://open-vsx.org/extension/cowgoesmoo/tangi) (`cowgoesmoo.tangi`). In VS Code or Cursor, or if your gallery doesn’t show it, [download the VSIX](https://github.com/cowgoesmeow/tangi/releases/download/v0.40.0/tangi-vscode-0.40.0.vsix) and choose **Extensions → … → Install from VSIX…**. A gallery listing alone doesn’t guarantee that a third-party host implements every VS Code API.
+2. **Open a `.tg` file** or save a new one as `price.tg`. No project, terminal or settings file is required. In Restricted Mode you can check and format this file without trusting the folder.
+3. **Start typing.** Try the function below. Once **Tangi** appears in the status bar with a version, hover over `priceLabel` to see its signature.
+
+In a trusted window on Linux x64 or ARM64 (glibc) or Windows x64, the extension downloads and verifies a compiler if needed. The first download needs internet access and system `tar`. In Restricted Mode, a bundled WebAssembly compiler checks only the open text. You can format it and complete local names, but imports need a trusted project. Never trust an unfamiliar folder just to get a hover.
+
+Try a price label for a storefront. A missing price means “Ask us”, not “Free”. Remove the `None` arm to see the editor flag that missing case, then restore it and run **Tangi: Check**.
+
+```tangi title="price.tg"
+export fn priceLabel(price: Option<string>): string {
+    match price {
+        Some(label) -> label,
+        None -> "Ask us",
+    }
+}
+```
+
+```ts title="price.ts"
+export function priceLabel(price: string | undefined): string {
+  return price === undefined ? "Ask us" : price;
+}
+```
+
+Use **Tangi: Preview TypeScript** before saving a change. Compare the output for `None` with `Some("")`: the first selects the fallback, while the second preserves an intentionally empty label. The preview never replaces your project files. Use **Run** on a saved program to execute it with Bun, or the Testing sidebar to rerun just one failing test.
+
+If you’re following a long pipeline, turn on inlay hints to see the type at each step. Hover over `?` to see which value continues and which branch returns early. The file icon comes from the language extension unless your file icon theme overrides it. Choose **Preferences: File Icon Theme → Seti (Visual Studio Code)** to try a built-in theme.
+Save the file and run **Tangi: Build** from the Command Palette to generate TypeScript. Checking and building need no separate runtime. For **Tangi: Test** and **Tangi: Test Nearest**, the default test host is [Bun](https://bun.sh/).
+
+### Choosing a compiler
+
+Click **Tangi** in the status bar to see which compiler is running. An explicit `tangi.serverPath` or a project’s mise pin takes priority over a compatible compiler on `PATH` and the managed copy. If the project pins a missing version, review its configuration and run `mise install`. For terminal commands and CI, [install the CLI separately](/start/#install-the-compiler).
+Use **Tangi: Select Compiler** for an existing executable. With automatic discovery, a managed compiler checks for signed updates at most once a day. Compatible patches install alongside the current version. Other upgrades need your approval. Turn off `tangi.compiler.checkForUpdates` to prevent background checks or set `tangi.compiler.autoUpdate` to `off` to review patches too. **Tangi: Check for Compiler Updates** still works manually. To reproduce a teammate’s build, choose **Pin version** from the status menu. The extension never edits `mise.toml`.
+
+If you work offline, set `tangi.compiler.autoInstall` to `never`. Choose `prompt` to review each download instead. The default, `always`, fetches a verified compiler when needed.
+
+Run **Tangi: Create Project** to choose a starter and a new folder. **Tangi: Open Playground** and **Tangi: Open Documentation** open the browser.
+
+### Install the VSIX
+
+Download `tangi-vscode-0.40.0.vsix` and `SHA256SUMS` from [Tangi 0.40.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.40.0). Compare `sha256sum tangi-vscode-0.40.0.vsix` with its entry in `SHA256SUMS` before installing. Then run:
+
+```sh
+code --install-extension ./tangi-vscode-0.40.0.vsix --force
+```
+
+The Tangi VSIX (`cowgoesmoo.tangi` version `0.40.0`) targets compiler `0.40.0`.
+
+The VSIX uses the same automatic setup as Open VSX. After an upgrade, run **Developer: Reload Window** or **Tangi: Restart Language Server**. To roll back, install the earlier verified VSIX with `--force` and restore any explicit compiler selection or project pin.
+
 ## Neovim
 
 With Tangi on your path and Neovim 0.11 or newer, close Neovim and run:
@@ -31,52 +82,19 @@ In `init.lua`, set `vim.g.tangi_format_on_save = true` to opt in to formatting. 
 
 After switching compiler versions, rerun `tangi install-neovim` and restart the editor.
 
-## Install from Open VSX
+If you already use `nvim-web-devicons` or `mini.icons`, Tangi supplies a glyph for `.tg` without replacing your own choice. For a terminal without a patched font use `require("tangi").setup({ icons = { glyph = "T" } })`. No icon plugin is required.
 
-Install [Tangi on Open VSX](https://open-vsx.org/extension/cowgoesmoo/tangi) (`cowgoesmoo.tangi`) or [install the VSIX](#install-the-vsix).
+## Zed and Helix
 
-Save `price.tg` in a trusted folder. If there’s no compiler to use, the extension installs one automatically on supported systems. The extension verifies both the archive and executable, and stores the compiler privately without modifying `PATH`. Managed downloads require system `tar` and support Linux x64 and ARM64 (glibc) and Windows x64. Highlighting and snippets also work in Restricted Mode.
+Both integrations use your installed CLI. In the project shell, check `tangi --version` first. Use a [checkout of the matching release](https://github.com/cowgoesmeow/tangi/tree/v0.40.0/editors) for these steps.
 
-Try a price label for a storefront. A missing price means “Ask us”, not “Free”. Remove the `None` arm to see the editor flag that missing case, then restore it and run **Tangi: Check**.
+**Zed.** Install Rust and run `rustup target add wasm32-wasip1`. In the command palette choose **zed: install dev extension** and select `editors/zed`. If your GUI doesn’t inherit your shell environment, set `lsp.tangi.binary.path` to the absolute path of your CLI in Zed settings.
 
-```tangi title="price.tg"
-export fn priceLabel(price: Option<string>): string {
-    match price {
-        Some(label) -> label,
-        None -> "Ask us",
-    }
-}
-```
+**Helix.** With Python 3.11+ and a C compiler on a POSIX host, run `python3 editors/helix/install.py` from the checkout. This builds the bundled grammar locally and preserves unrelated languages. Restart Helix and run `hx --health tangi`. If highlighting works but hover doesn’t, check that Helix can find `tangi` on PATH.
 
-```ts title="price.ts"
-export function priceLabel(price: string | undefined): string {
-  return price === undefined ? "Ask us" : price;
-}
-```
+## Standalone LSP
 
-Click **Tangi** in the status bar to see the compiler version, path, source and language server status. Automatic discovery checks `tangi.serverPath`, your project’s mise pin, a compatible `PATH` compiler, then the managed cache. Install missing project pins with `mise install` after reviewing the project configuration. For shell builds and CI, [pin the CLI separately](/start/).
-
-Use **Tangi: Select Compiler** to choose an existing executable or return to automatic discovery. **Tangi: Install Compiler** and **Tangi: Update Compiler** target the verified release matched to the extension, without overriding other selections. `tangi.compiler.autoInstall` accepts `always` (default), `prompt` to ask before downloading or `never` to disable automatic downloads. `tangi.compiler.version` defaults to `bundled` or accepts an exact Tangi version. `tangi.compiler.useMise` defaults to `true`. For debugging, set `tangi.trace.server` to `messages` or `verbose`.
-
-Use **Tangi: Check**, **Tangi: Build**, **Tangi: Test** or **Tangi: Test Nearest** from the Command Palette after saving your work.
-
-Run **Tangi: Create Project** to choose a starter and a new folder. **Tangi: Open Playground** and **Tangi: Open Documentation** open the browser.
-
-## Install the VSIX
-
-Download `tangi-vscode-0.39.2.vsix` and `SHA256SUMS` from [Tangi 0.39.2](https://github.com/cowgoesmeow/tangi/releases/tag/v0.39.2). Compare `sha256sum tangi-vscode-0.39.2.vsix` with its entry in `SHA256SUMS` before installing. Then run:
-
-```sh
-code --install-extension ./tangi-vscode-0.39.2.vsix --force
-```
-
-The Tangi VSIX (`cowgoesmoo.tangi` version `0.39.2`) targets compiler `0.39.2`.
-
-Install the matching CLI with the [project pin](/start/). Make it available on the editor's `PATH`, or set `tangi.serverPath` to the absolute path of that executable. Run **Developer: Reload Window** or **Tangi: Restart Language Server** after upgrades. To roll back to a release with a VSIX, install that verified VSIX with `--force`, restore its matching CLI and project artifact, and restart again.
-
-## Connect the language server
-
-Run `tangi --version` in the environment your editor inherits. If the editor can't find the project pin, start it from a mise-enabled shell or configure its language client to launch `mise exec -- tangi lsp` from the package directory.
+For editors with a built-in LSP client, [install the CLI](/start/#install-the-compiler), then run `tangi --version` in the environment your editor inherits. Set the server command to `tangi` and its only argument to `lsp`. For projects managed by mise, use `mise exec -- tangi lsp` from the package directory instead.
 
 Associate `*.tg` with the `tangi` language ID and use standard input and output for the server. Open the [temperature example](/start/) and hover over `aboveZero` to inspect its signature. Go to definition follows a reference to its binding. Signature help shows the active argument for Tangi, standard library and imported TypeScript functions. Completions respect lexical scope and existing aliases. You can import an export without opening its file first, and Find References includes closed project files.
 

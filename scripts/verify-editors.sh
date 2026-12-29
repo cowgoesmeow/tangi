@@ -14,6 +14,7 @@ mkdir -p "$fixture/editors/tree-sitter-tangi" "$XDG_CONFIG_HOME/nvim"
 cp -a editors/neovim "$fixture/editors/"
 cp -a editors/tree-sitter-tangi/src "$fixture/editors/tree-sitter-tangi/"
 nvim --headless -u NONE -i NONE -n -l scripts/verify-editors.lua first
+nvim --headless -u NONE -i NONE -n -l scripts/verify-editor-icons.lua
 source="$fixture/editors/tree-sitter-tangi/src/parser.c"
 cp "$source" "$fixture/current.c"
 # An older grammar that does not recognize struct, with the current ABI.

@@ -1,6 +1,6 @@
 # Tangi roadmap
 
-[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility and rollback](COMPATIBILITY.md) · [Previous release](https://github.com/cowgoesmeow/tangi/releases/tag/v0.39.1)
+[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility and rollback](COMPATIBILITY.md) · [Previous release](https://github.com/cowgoesmeow/tangi/releases/tag/v0.39.2)
 
 **Goal:** A TypeScript team can move a domain module to Tangi, use it from an unchanged application, debug it in its normal editor, and ship or roll it back without maintaining a second implementation. Tangi should earn its place through precise types, readable data transformations, exhaustive matching and explicit failure handling. Keep JavaScript's ecosystem, framework tooling and deployment model.
 
@@ -18,7 +18,7 @@ These are related failures, not proof of a single implementation defect. Plan th
 
 ## Sequence and status
 
-**0.39: Tangi.** Establish the independent toolchain, project format and package identities. Preserve the prior release as a migration and rollback control.
+**0.40: Open a file and start working.** One release covers compiler distribution, editor setup, updates and everyday editing. Use 0.39.2 as the upgrade and rollback control.
 
 | ID | Proposed slot | Outcome | Depends on | Status |
 |---|---|---|---|---|
@@ -31,7 +31,25 @@ These are related failures, not proof of a single implementation defect. Plan th
 | L | 0.37 | [Bound editor cost and stale state](#l--bound-editor-cost-and-stale-state) | P: dependency evidence; T: mixed workspaces | Shipped 0.37 |
 | A | 0.37 | [Prove adoption and recovery](#a--prove-adoption-and-recovery) | C–L: supported workflows and budgets | Staged rehearsals shipped; native Windows and production evidence remain open |
 | E2 | 0.38 | Everyday Floe | Mixed application and editor regressions | Shipped |
-| T2 | 0.39 | [Tangi identity](TASKS.md) | Source, editor and distribution migration | In development |
+| T2 | 0.39 | [Tangi identity and onboarding](https://github.com/cowgoesmeow/tangi/tree/v0.39.2/tangi-roadmap) | Source, editor and distribution migration | Shipped 0.39.2 |
+| E4 | 0.41 | Language ergonomics and agent-readable semantics | E3 | After 0.40 upgrade and rollback |
+| A2 | 0.42 | Production adoption and autonomous programming | E4 | After 0.41 upgrade and rollback |
+| E3 | 0.40 | [Open a file and start working](TASKS.md) | T2, L, A | Planned together for 0.40.0 |
+
+
+## 0.41 — Make intent checkable, including for agents
+
+Use checkout and account confirmation to compare typed holes, named/default arguments, guards, multi-value matching, newtypes, explicit discards, error accumulation and type assertions with existing syntax. Keep one canonical spelling. Admit new syntax only where both programs benefit; record excluded alternatives and why. Include diagnostics for discarded promises and results. Exercise bounded concurrency, ordering, cancellation, timeouts, retry limits, rejection versus domain failure and cleanup under Bun and Node. Never turn sequential effects into parallel calls implicitly.
+
+For autonomous programming, measure a cold start with just the repository, compiler and goal. Return versioned, deterministic JSON for capabilities, affected declarations, expected types, applicable functions, error causes and safe edits. Identify each edit by relative path, source revision and precise byte range. Reject stale or overlapping changes before writing anything. A second check after a successful repair must be clean and a second application must make no changes. Keep human diagnostics readable. No agent-only dialect, guessed casts, hidden network calls, automatic package installs or implicit code execution while inspecting a project.
+
+## 0.42 — Prove autonomous adoption on real work
+
+Run the same tasks against the previous release and candidate: implement checkout, repair a failed async write, add a variant, migrate a TypeScript module and update a consumer of a breaking API. Give the agent no human hints. Verify output with independent tests including ordering, invalid inputs and rollback. Record first-pass success, correction turns, context bytes, changed files, unrelated edits and final correctness. Include stale snapshots, untrusted workspaces and malicious instructions in source comments. No edits outside scope, credential reads or unapproved execution. Report failures as well as successes.
+
+Expose bounded context and version-matched references from the compiler. Compare direct CLI use with opt-in MCP and project instructions before adding another protocol. Prefer queryable signatures and examples over dumping the repository. Keep inference, diagnostics and edits identical across clients. Remove facilities that increase context or side effects without improving task completion.
+
+Prove adoption through affected builds and tests, dependency graphs, unused code, API impact, reversible migration, readable TypeScript, declaration parity, source maps through bundlers, opt-in production sources, test exclusion, table/property/snapshot and type-error tests, coverage, executable documentation and searchable standard-library signatures. Check runtime integrations in disposable projects before documenting them.
 
 Test the same workflows throughout. Start recording costs and friction in C, not six releases later. Run existing regression gates every release. Reserve deep optimization for P and L unless a gate fails. Start arranging native host access and an authorized production rehearsal now; neither is permission to deploy.
 

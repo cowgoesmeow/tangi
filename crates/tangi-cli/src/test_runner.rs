@@ -18,7 +18,7 @@ use crate::{
 mod cache;
 pub(crate) mod coverage;
 mod report;
-mod stack;
+pub(super) mod stack;
 use report::Reporting;
 
 #[derive(Default, clap::Args)]
@@ -1019,18 +1019,18 @@ fn validate_results(suite: &Suite, directory: &Path) -> Result<Value> {
 }
 
 #[cfg(unix)]
-fn link_packages(modules: &Path, link: &Path, _host: &str) -> Result<()> {
+pub(crate) fn link_packages(modules: &Path, link: &Path, _host: &str) -> Result<()> {
     std::os::unix::fs::symlink(modules, link)?;
     Ok(())
 }
 
 #[cfg(windows)]
-fn link_packages(modules: &Path, link: &Path, host: &str) -> Result<()> {
+pub(crate) fn link_packages(modules: &Path, link: &Path, host: &str) -> Result<()> {
     let executable = if host == "bun" { "bun" } else { "node" };
-    let output = std::process::Command::new(executable).args(["--eval", "const [target, path] = process.argv.slice(-2); require('node:fs').symlinkSync(target, path, 'junction');", "--"]).arg(modules).arg(link).output().context("failed to create test package junction")?;
+    let output = std::process::Command::new(executable).args(["--eval", "const [target, path] = process.argv.slice(-2); require('node:fs').symlinkSync(target, path, 'junction');", "--"]).arg(modules).arg(link).output().context("failed to create package junction")?;
     ensure!(
         output.status.success(),
-        "failed to create test package junction: {}",
+        "failed to create package junction: {}",
         String::from_utf8_lossy(&output.stderr)
     );
     Ok(())

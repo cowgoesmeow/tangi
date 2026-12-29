@@ -5,6 +5,9 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import type { ReleasePins } from "../editors/vscode/src/install";
+import { archives } from "../editors/vscode/src/manifest";
+import { notices as rustNotices } from "./notices";
+export { archives };
 
 export const repo = resolve(import.meta.dir, "..");
 export const release = JSON.parse(readFileSync(join(repo, "integrations/core/package.json"), "utf8")).version as string;
@@ -14,9 +17,7 @@ export function editorVersion(version: string): string {
     `Unsupported release version: ${version}`);
   assert(version.split(".").every(part => Number.isSafeInteger(Number(part)) && Number(part) <= 2147483647),
     "VSIX version component overflow");
-  if (version === editor.tangiRelease) {
-    assert.equal(editor.version, version, "Extension and CLI versions must match");
-  }
+  if (version === editor.tangiRelease && editor.version !== version) return editorVersion(editor.version);
   return version;
 }
 export function assertEditorUpgrade(previous: string, candidate: string) {
@@ -26,18 +27,15 @@ export function assertEditorUpgrade(previous: string, candidate: string) {
   assert(differing !== -1 && before[differing] < after[differing],
     "Previous extension version must be strictly lower than the candidate");
 }
-export const asset = `tangi-vscode-${release}.vsix`;
+export const asset = `tangi-vscode-${editorVersion(release)}.vsix`;
 const helper = "extension/out/terminateProcess.sh";
 const legacyFiles = ["extension.vsixmanifest", "[Content_Types].xml", ...["package.json", "README.md", "out/extension.js", "LICENSE", "THIRD-PARTY-NOTICES", "language-configuration.json", "syntaxes/tangi.tmLanguage.json", "snippets/tangi.json", "icons/tangi-icon.png", "icons/logo.svg"].map(p => `extension/${p}`)].sort();
-export const files = [...legacyFiles, helper, "extension/compiler-pins.json"].sort();
+const previousFiles = [...legacyFiles, helper, "extension/compiler-pins.json"].sort();
+const wasmFiles = ["tangi_wasm.js", "tangi_wasm_bg.wasm"];
+export const files = [...previousFiles, ...wasmFiles.map(file => "extension/out/" + file), "extension/manifest.json"].sort();
 const run = (command: string, args: string[], cwd = repo) =>
   execFileSync(command, args, { cwd, encoding: "utf8", timeout: 30_000, maxBuffer: 8 * 1024 * 1024 });
 
-export const archives = {
-  "linux-x64": "tangi-linux-x64.tar.gz",
-  "linux-arm64": "tangi-linux-arm64.tar.gz",
-  "win32-x64": "tangi-windows-x64.zip",
-};
 /** Never extract paths or execute a candidate binary while computing pins. */
 export function archivePins(dir: string, required = false): ReleasePins {
   if (!required && !Object.values(archives).some(name => existsSync(join(dir, name)))) return {};
@@ -70,7 +68,7 @@ export function vsixPins(path: string, version = release): ReleasePins {
 }
 export function verifyVsix(path: string, version = release) {
   const entries = run("unzip", ["-Z1", resolve(path)]).trim().split("\n").sort();
-  const expected = files;
+  const expected = version !== release && !entries.includes("extension/manifest.json") ? previousFiles : files;
   assert.deepEqual(entries, expected, "Unexpected or missing VSIX contents");
   const manifest = JSON.parse(run("unzip", ["-p", resolve(path), "extension/package.json"]));
   const metadata = run("zipinfo", ["-l", resolve(path)]).split("\n").filter(line => /^[bcdlps-][rwx-]{9}/.test(line));
@@ -101,8 +99,9 @@ export async function verifyCurrentVsix(path: string) {
     await packVsix(reference, release, dirname(resolve(path)));
     for (const file of files) {
       const selector = file.replaceAll("[", "[[]");
-      const actual = execFileSync("unzip", ["-p", resolve(path), selector]);
-      const expected = execFileSync("unzip", ["-p", reference, selector]);
+      const options = { maxBuffer: 8 * 1024 * 1024 };
+      const actual = execFileSync("unzip", ["-p", resolve(path), selector], options);
+      const expected = execFileSync("unzip", ["-p", reference, selector], options);
       assert(actual.equals(expected), `Stale or modified VSIX entry: ${file}`);
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -123,6 +122,9 @@ export async function packVsix(out: string, version = release, archiveDirectory 
     manifest.version = editorVersion(version); manifest.tangiRelease = version;
     writeFileSync(join(extension, "package.json"), JSON.stringify(manifest, null, 2));
     writeFileSync(join(extension, "compiler-pins.json"), JSON.stringify({ version, pins }));
+    const inventory = join(archiveDirectory, "manifest.json");
+    if (existsSync(inventory)) copyFileSync(inventory, join(extension, "manifest.json"));
+    else writeFileSync(join(extension, "manifest.json"), "null");
     copyFileSync(join(repo, "LICENSE"), join(extension, "LICENSE"));
     // Resolve the language client's shutdown helper beside the installed
     // bundle. Bun otherwise inlines the build machine's node_modules path.
@@ -136,6 +138,7 @@ export async function packVsix(out: string, version = release, archiveDirectory 
     assert(build.success, String(build.logs));
     mkdirSync(join(extension, "out"));
     writeFileSync(join(extension, "out/extension.js"), await build.outputs[0].text());
+    for (const file of wasmFiles) copyFileSync(join(repo, "target/editor-wasm", file), join(extension, "out", file));
     const client = require.resolve("vscode-languageclient/package.json", { paths: [source] });
     copyFileSync(resolve(client, "../lib/node/terminateProcess.sh"), join(work, helper));
     chmodSync(join(work, helper), 0o755);
@@ -147,8 +150,8 @@ export async function packVsix(out: string, version = release, archiveDirectory 
       assert(license, `Missing license for ${name}`);
       return `${name}\n${readFileSync(join(dir, license), "utf8")}`;
     }).join("\n\n");
-    writeFileSync(join(extension, "THIRD-PARTY-NOTICES"), notices);
-    writeFileSync(join(work, "[Content_Types].xml"), '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="md" ContentType="text/markdown"/><Default Extension="json" ContentType="application/json"/><Default Extension="js" ContentType="application/javascript"/><Default Extension="sh" ContentType="application/x-sh"/><Default Extension="vsixmanifest" ContentType="text/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="svg" ContentType="image/svg+xml"/><Default Extension="" ContentType="text/plain"/></Types>');
+    writeFileSync(join(extension, "THIRD-PARTY-NOTICES"), notices + "\n\n" + rustNotices("wasm32-unknown-unknown", "tangi-wasm"));
+    writeFileSync(join(work, "[Content_Types].xml"), '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="wasm" ContentType="application/wasm"/><Default Extension="md" ContentType="text/markdown"/><Default Extension="json" ContentType="application/json"/><Default Extension="js" ContentType="application/javascript"/><Default Extension="sh" ContentType="application/x-sh"/><Default Extension="vsixmanifest" ContentType="text/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="svg" ContentType="image/svg+xml"/><Default Extension="" ContentType="text/plain"/></Types>');
     writeFileSync(join(work, "extension.vsixmanifest"), `<?xml version="1.0"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
   <Metadata>

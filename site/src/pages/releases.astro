@@ -1,11 +1,51 @@
 ---
 import Layout from "../Layout.astro";
 import Landscape from "../Landscape.astro";
+import { existsSync, readFileSync } from "node:fs";
+import { version } from "../../package.json";
+import { authenticate } from "../../../editors/vscode/src/manifest";
+const feed = "public/releases/stable.json";
+const current = existsSync(feed) ? authenticate(readFileSync(feed, "utf8")) : undefined;
 ---
 
 <Layout title="Release notes">
   <Landscape title="Release notes" label="Tangi" region="summit" />
   <div class="wrap history">
+    {current?.version === version && (
+      <section>
+        <h2>Download Tangi {version}</h2>
+        <p>
+          Choose the machine that runs your editor’s language server. For remote projects that’s the
+          development host.
+        </p>
+        <ul>
+          {Object.values(current.platforms).map((pin) => (
+            <li>
+              <a
+                href={`https://github.com/cowgoesmeow/tangi/releases/download/v${version}/${pin.archive}`}
+              >
+                {pin.host === "win32" ? "Windows" : "Linux"} {pin.arch} {pin.libc} ·{" "}
+                {(pin.size / 1048576).toFixed(1)} MiB
+              </a>
+            </li>
+          ))}
+        </ul>
+        <a href="/releases/stable.json">Signed checksums</a>
+      </section>
+    )}
+    <section id="v0.40.0">
+      <h2>0.40.0 · From an open file to a running program</h2>
+      <p>
+        Open a file in Restricted Mode to check it locally. In a trusted project, hover over a
+        pipeline or <code>?</code>, preview the generated TypeScript as you edit, then run a single
+        test from the editor.
+      </p>
+      <p>
+        Prefer the terminal? Use <code>tangi run main.tg</code> for Bun or add{" "}
+        <code>--host node</code>. Runtime errors point back to your source.
+      </p>
+      <a href="/projects/editor/">Set up your editor →</a>
+    </section>
     <section id="v0.39.2">
       <time datetime="2026-12-29">2026-12-29</time>
       <h2>0.39.2 · Start with a single file</h2>

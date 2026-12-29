@@ -40,7 +40,7 @@ platforms=(windows-x64 linux-arm64)
 targets=(x86_64-pc-windows-gnu aarch64-unknown-linux-gnu)
 "${container[@]}" "$image" rustup toolchain install "$toolchain" --no-self-update --profile minimal \
   --target "$(IFS=,; echo "${targets[*]}")"
-cp -a Cargo.toml Cargo.lock crates "$work/src/"
+cp -a Cargo.toml Cargo.lock crates install.sh "$work/src/"
 cp -a --parents integrations/*/src/index.ts editors/neovim/{lua,plugin,ftdetect,queries} \
   editors/tree-sitter-tangi/src "$work/src/"
 mkdir "$work/src/.cargo"
@@ -61,7 +61,9 @@ for i in "${!targets[@]}"; do
     "$target" >"$dir/THIRD-PARTY-NOTICES"
   archive "$platform" "$dir"
 done
-bun run scripts/pack-vsix.ts "$work/out/$(bun -p '`tangi-vscode-${require("./integrations/core/package.json").version}.vsix`')"
-(cd "$work/out" && sha256sum tangi-* > SHA256SUMS && sha256sum -c SHA256SUMS)
+bash scripts/build-editor-wasm.sh
+pass show tangi/releases/manifest-ed25519 | bun scripts/sign-manifest.ts "$work/out"
+bun run scripts/pack-vsix.ts "$work/out/$(bun -p '`tangi-vscode-${require("./editors/vscode/package.json").version}.vsix`')"
+(cd "$work/out" && sha256sum tangi-* manifest.json > SHA256SUMS && sha256sum -c SHA256SUMS)
 bun run scripts/verify-release-assets.ts "$work/out"
 bun run scripts/stage-release.ts "$work/out" dist/release

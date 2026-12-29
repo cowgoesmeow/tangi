@@ -1,0 +1,16 @@
+id = "tangi"
+name = "Tangi"
+version = "0.1.0"
+schema_version = 1
+authors = ["Tangi contributors"]
+description = "Tangi language support"
+repository = "https://github.com/cowgoesmeow/tangi"
+
+[language_servers.tangi]
+name = "Tangi"
+languages = ["Tangi"]
+
+[grammars.tangi]
+repository = "https://github.com/cowgoesmeow/tangi"
+rev = "deae03a33f6e3b8d25776647cf75810c380327fd"
+path = "editors/tree-sitter-tangi"

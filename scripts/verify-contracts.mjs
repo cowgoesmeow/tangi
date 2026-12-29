@@ -182,7 +182,7 @@ if (!isNone(undefined) || isSome(undefined) || unwrapOr(undefined, 3) !== 3
   mkdirSync(join(root, 'node_modules'));
   symlinkSync(resolve('node_modules/typescript'), join(root, 'node_modules/typescript'), 'junction');
   const migrate = direction => execFileSync(process.execPath, [resolve('scripts/compatibility-copy.mjs'), root, direction]);
-  if (previous) migrate('floe');
+  if (previous && execFileSync(previous, ['--version'], { encoding: 'utf8' }).startsWith('floe ')) migrate('floe');
   run(previous || cli, 'config', 'helpers');
   const published = () => Object.fromEntries(readdirSync(join(root, 'output'), { recursive: true, withFileTypes: true })
     .filter(entry => entry.isFile())
