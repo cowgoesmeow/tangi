@@ -6,7 +6,6 @@ script_root=$PWD/scripts
 previous=$1 candidate=$2
 select_cli() {
   local name=tangi
-  if [[ $1 == "$previous" ]]; then name=floe; fi
   cli=$(cd "$HOME" && mise which --tool "http:$name@$1" "$name")
   [[ $("$cli" --version) == "$name $1" ]]
 }
@@ -22,20 +21,18 @@ cd "$work"
 cd app
 bun install --ignore-scripts
 cp bun.lock ../original.lock
-cat > src/greet.test.fl <<'TANGI'
+cat > src/greet.test.tg <<'TANGI'
 import { greet } from "./index"
 test "greeting" { assert greet("Ada").message == "Hello, Ada!" }
 TANGI
 cp -R src ../original-src
 cp -R src ../candidate-src
-node "$script_root/compatibility-copy.mjs" "$work/candidate-src"
 for stage in install upgrade; do
   if [[ $stage == install ]]; then
     select_cli "$previous"
   else
     select_cli "$candidate"
     rm -rf dist
-    node "$script_root/compatibility-copy.mjs" "$work/app"
     printf '%s\n' 'import { greet } from "#tangi/index"; console.log(greet("Ada").message);' > main.mjs
   fi
   "$cli" test src --filter greeting
@@ -62,7 +59,7 @@ cd ..
 for stage in install upgrade install; do
   ln -s "$stage" next
   mv -T next live
-  expected='Hello, Floe!'
+  expected='Hello, Tangi!'
   if [[ $stage == upgrade ]]; then expected='Hello, Ada!'; fi
   for runtime in node bun; do
     actual=$(env -i PATH= "$(command -v "$runtime")" live/main.mjs)

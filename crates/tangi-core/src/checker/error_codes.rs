@@ -156,76 +156,88 @@ pub enum ErrorCode {
     UnnecessaryMutability,
 }
 
-impl ErrorCode {
-    /// Returns the string error code (e.g. "E001").
-    pub fn code(&self) -> &'static str {
-        match self {
-            Self::TypeMismatch => "E001",
-            Self::UndefinedName => "E002",
-            Self::OpaqueConstruction => "E003",
-            Self::NonExhaustiveMatch => "E004",
-            Self::InvalidTryOperator => "E005",
-            Self::UnhandledResult => "E006",
-            Self::FieldAccessOnResult => "E007",
-            Self::InvalidComparison => "E008",
-            Self::UnusedImport => "E009",
-            // E010 (`MissingReturnType`) retired — Tangi now infers and
-            // exports return types from the body, including narrow
-            // tsrs-resolved shapes a user couldn't write manually.
-            Self::MissingReturnValue => "E011",
-            Self::ModuleNotFound => "E012",
-            Self::PackageNotFound => "E013",
-            Self::UntrustedImport => "E014",
-            Self::UnknownField => "E015",
-            Self::DuplicateDefinition => "E016",
-            Self::AmbiguousVariant => "E017",
-            Self::InvalidArrayIndex => "E018",
-            Self::InvalidTupleIndex => "E019",
-            Self::InvalidBracketAccess => "E020",
-            Self::InvalidFieldAccess => "E021",
-            Self::UnknownTrait => "E022",
-            Self::MissingTraitMethod => "E023",
-            Self::TraitMethodSignatureMismatch => "E048",
-            Self::UnsafeNarrowing => "E024",
-            Self::AccessOnUnknown => "E025",
-            Self::AccessOnPromise => "E026",
-            Self::TypeNameCase => "E028",
-            Self::InvalidEnumSpread => "E029",
-            Self::DuplicateField => "E030",
-            Self::SpreadFieldConflict => "E031",
-            Self::InvalidSpreadType => "E032",
-            Self::InvalidDerive => "E033",
-            Self::AssertNotBoolean => "E034",
-            Self::StringPatternOnNonString => "E037",
-            Self::TuplePatternArity => "E038",
-            Self::VariantPatternArity => "E039",
-            Self::LiteralPatternMismatch => "E040",
-            Self::TodoPlaceholder => "W002",
-            Self::UncheckedForeignArguments => "W004",
-            Self::UncheckedArguments => "E051",
-            Self::SuspiciousBinding => "W005",
-            Self::UnknownBinding => "W006",
-            Self::TryOnTangiFunction => "W007",
-            Self::MissingPromiseReturn => "E041",
-            Self::ExportNotFound => "E044",
-            Self::TypeArgumentArity => "E045",
-            Self::TypeUsedAsValue => "E046",
-            Self::NotCallable => "E047",
-            Self::TraitUsedAsType => "E049",
-            Self::DotCallOnForBlockMethod => "E050",
-            Self::TraitImportWithoutFor => "E053",
-            Self::BareStringLiteralUnion => "E201",
-            Self::InlineRecordTypeInSignature => "E202",
-            Self::InvalidDefaultExport => "E054",
-            Self::OrphanImpl => "E055",
-            Self::DuplicateImpl => "E056",
-            Self::StructuralImpl => "E057",
-            Self::UnvalidatableParseType => "E058",
-            Self::UnemittableExpression => "E059",
-            Self::InvalidAssignment => "E060",
-            Self::UnnecessaryMutability => "W008",
+// The forward mapping stays exhaustive; adding a variant requires an explanation.
+macro_rules! diagnostics {
+    ($($kind:ident => $code:literal, $help:literal;)*) => {
+        impl ErrorCode {
+            pub fn code(&self) -> &'static str {
+                match self { $(Self::$kind => $code,)* }
+            }
+
+            pub fn explain(code: &str) -> Option<&'static str> {
+                match code {
+                    $($code => Some($help),)*
+                    "W001" => Some("Remove the unused binding or use it. Preserve any side effects of its initializer."),
+                    _ => None,
+                }
+            }
         }
-    }
+    };
+}
+
+// E010 was retired when return types became inferable. Never reuse its number.
+diagnostics! {
+    TypeMismatch => "E001", "Check the annotated boundary first. Convert the value or correct the annotation; avoid casting away a mismatch.";
+    UndefinedName => "E002", "Check spelling, scope and imports. Import a named export with the same spelling or use its local alias.";
+    OpaqueConstruction => "E003", "Construct the value through a public function in the module that defines the opaque type.";
+    NonExhaustiveMatch => "E004", "Handle each missing case. For Option, cover both Some(value) and None, including when a present value is false.";
+    InvalidTryOperator => "E005", "Use ? on a Result or Option in a compatible return context. For a promised Result, use value.await?; for a plain value, remove ?. A rejected promise is distinct from Err.";
+    UnhandledResult => "E006", "Match Ok and Err locally or propagate with ?. Do not discard the result just to silence this error.";
+    FieldAccessOnResult => "E007", "Handle the failure before accessing the success value. Use match when the caller must choose a fallback.";
+    InvalidComparison => "E008", "Compare values of compatible types; convert external strings before comparing them to numbers.";
+    UnusedImport => "E009", "Remove the unused binding. Preserve a side-effect-only import if initialization matters.";
+    MissingReturnValue => "E011", "Return a value of the declared type on every path. Check the final expression and each match arm.";
+    ModuleNotFound => "E012", "Check the relative path and filename case against the importing file, not your shell’s working directory.";
+    PackageNotFound => "E013", "Check package.json in the importing package and restore its locked dependencies. Verify the package exports the requested subpath and declarations.";
+    UntrustedImport => "E014", "Handle the failure from the foreign call. Only mark an import trusted when you have checked its runtime contract.";
+    UnknownField => "E015", "Check the declared field name. Narrow a union before reading a variant-specific field.";
+    DuplicateDefinition => "E016", "Rename one binding or give the import a local alias.";
+    AmbiguousVariant => "E017", "Qualify the constructor or provide the expected union type so only one variant matches.";
+    InvalidArrayIndex => "E018", "Use a numeric index. For keyed data use a record or map.";
+    InvalidTupleIndex => "E019", "Use a literal index within the declared tuple length.";
+    InvalidBracketAccess => "E020", "Narrow the receiver to an indexable value before using brackets.";
+    InvalidFieldAccess => "E021", "Check the receiver type. Handle absence or failure before accessing a field.";
+    UnknownTrait => "E022", "Check the trait spelling and import it with the for prefix.";
+    MissingTraitMethod => "E023", "Implement every required method with the declared parameter and return types.";
+    TraitMethodSignatureMismatch => "E048", "Match the declared trait parameters, receiver and return type exactly.";
+    UnsafeNarrowing => "E024", "Check the value at runtime before assigning it a narrower type. A type annotation alone is not validation.";
+    AccessOnUnknown => "E025", "Validate the shape before reading fields from unknown input.";
+    AccessOnPromise => "E026", "Wait for the promise with .await before reading the resolved value.";
+    TypeNameCase => "E028", "Start type names with an uppercase letter and rename their references.";
+    InvalidEnumSpread => "E029", "List the variants explicitly rather than spreading them into an enum.";
+    DuplicateField => "E030", "Keep one declaration for each field.";
+    SpreadFieldConflict => "E031", "Resolve the conflicting field types before combining the records.";
+    InvalidSpreadType => "E032", "Match the union first and spread a concrete record inside the appropriate branch.";
+    InvalidDerive => "E033", "Check that the type and all its fields support the requested derivation.";
+    AssertNotBoolean => "E034", "Pass a boolean condition. Compare the value explicitly rather than relying on truthiness.";
+    StringPatternOnNonString => "E037", "Use a pattern matching the subject type, or parse the subject before matching.";
+    TuplePatternArity => "E038", "Match exactly the number of tuple elements; use _ for elements you ignore.";
+    VariantPatternArity => "E039", "Check the variant declaration and supply a pattern for each payload field.";
+    LiteralPatternMismatch => "E040", "Match a literal of the same type as the subject.";
+    TodoPlaceholder => "W002", "Replace the placeholder with a real value or an explicit failure before running the program.";
+    UncheckedForeignArguments => "W004", "Provide the foreign function’s declaration so its arguments can be checked.";
+    UncheckedArguments => "E051", "Provide a callable type at the import or parameter boundary before calling this value.";
+    SuspiciousBinding => "W005", "Check spelling and case: a bare binding accepts every remaining value instead of testing a variant.";
+    UnknownBinding => "W006", "Validate the unknown value at the boundary before using it as a specific type.";
+    TryOnTangiFunction => "W007", "Call the Tangi function directly and handle its declared return value.";
+    MissingPromiseReturn => "E041", "Use a Promise return type when the function awaits a value.";
+    ExportNotFound => "E044", "Check the module’s named and default exports. Re-export a symbol explicitly from a barrel if needed.";
+    TypeArgumentArity => "E045", "Supply the number of type arguments in the declaration, in declaration order.";
+    TypeUsedAsValue => "E046", "Construct a value of the type instead of referring to the type name as a value.";
+    NotCallable => "E047", "Inspect the callee. Select a callable member or use the value directly.";
+    TraitUsedAsType => "E049", "Use a concrete type and express the trait as a constraint.";
+    DotCallOnForBlockMethod => "E050", "Pipe the receiver into the method rather than accessing it as a field.";
+    TraitImportWithoutFor => "E053", "Use import { for Trait } to bring the implementation methods into scope.";
+    BareStringLiteralUnion => "E201", "Use OneOf for a set of literal string values.";
+    InlineRecordTypeInSignature => "E202", "Give the record a name and use that name in the signature.";
+    InvalidDefaultExport => "E054", "Declare the exported value at module scope and choose exactly one default export.";
+    OrphanImpl => "E055", "Define the implementation in the module that owns the trait or type.";
+    DuplicateImpl => "E056", "Keep one implementation for this trait and type in scope.";
+    StructuralImpl => "E057", "Declare a named type before attaching an implementation.";
+    UnvalidatableParseType => "E058", "Parse into a concrete type at the boundary or pass a validator into the generic function.";
+    UnemittableExpression => "E059", "Fix the earlier source diagnostic before retrying emission.";
+    InvalidAssignment => "E060", "Assign only to mutable bindings; create a new binding for a derived value.";
+    UnnecessaryMutability => "W008", "Use an immutable binding when the value is never reassigned.";
 }
 
 impl fmt::Display for ErrorCode {

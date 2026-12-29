@@ -28,25 +28,16 @@ if [[ $platform == windows-x64 ]]; then
 fi
 install_version() {
   local dir=$1 release=$2 checksum name=tangi file
-  if [[ $release == "$previous" ]]; then name=floe; fi
   file=${archive/tangi-/$name-}
   checksum=$(awk -v file="$file" '$2 == file { print $1 }' "$dir/SHA256SUMS")
   [[ $checksum =~ ^[a-f0-9]{64}$ ]]
   "${installer[@]}" install "http:$name[url=$prefix$dir/$file,checksum=sha256:$checksum]@$release"
 }
 compile_version() {
-  local release=$1 output=$2 bin name=tangi ext=tg
-  if [[ $release == "$previous" ]]; then name=floe; ext=fl; fi
+  local release=$1 output=$2 bin name=tangi
   bin=$("${installer[@]}" which --tool "http:$name@$release" "$name" | tr -d '\r')
   local cli=("${runner[@]}" "$bin")
   [[ $("${cli[@]}" --version | tr -d '\r') == "$name $release" ]]
-  # Change only the disposable source suffixes; source text stays frozen.
-  for directory in "source files" original; do
-    for file in "$directory"/*.fl "$directory"/*.tg; do
-      [[ -f $file ]] || continue
-      [[ $file == *."$ext" ]] || mv "$file" "${file%.*}.$ext"
-    done
-  done
   diff -r original "source files"
   "${cli[@]}" check "source files"
   "${cli[@]}" build "source files" --emit js --out-dir "$output"

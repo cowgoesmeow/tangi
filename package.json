@@ -27,7 +27,7 @@
     "verify:compatibility": "bash scripts/verify-compatibility.sh",
     "verify:editors": "bash scripts/verify-editors.sh",
     "dist:pack": "bun run scripts/pack-linux.ts",
-    "dist:vsix": "bun run scripts/pack-vsix.ts",
+    "dist:vsix": "bash scripts/build-editor-wasm.sh && bun run scripts/pack-vsix.ts",
     "verify:vsix": "bun run scripts/verify-vsix.ts",
     "verify:release-assets": "bun run scripts/verify-release-assets.ts",
     "dist:verify": "bun run dist:pack && bun run scripts/verify-distribution.ts && bun run scripts/verify-standalone.ts",

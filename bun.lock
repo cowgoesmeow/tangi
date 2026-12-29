@@ -36,8 +36,9 @@
     },
     "editors/vscode": {
       "name": "tangi",
-      "version": "0.39.2",
+      "version": "0.40.0",
       "dependencies": {
+        "minimatch": "5.1.9",
         "vscode-languageclient": "^9.0.1",
       },
       "devDependencies": {
@@ -136,7 +137,7 @@
     },
     "integrations/bun-plugin": {
       "name": "@tangilang/bun-plugin",
-      "version": "0.39.2",
+      "version": "0.40.0",
       "dependencies": {
         "@tangilang/core": "workspace:*",
       },
@@ -147,7 +148,7 @@
     },
     "integrations/core": {
       "name": "@tangilang/core",
-      "version": "0.39.2",
+      "version": "0.40.0",
       "devDependencies": {
         "@types/node": "^25.9.5",
         "typescript": "^6.0.3",
@@ -155,7 +156,7 @@
     },
     "integrations/esbuild-plugin": {
       "name": "@tangilang/esbuild-plugin",
-      "version": "0.39.2",
+      "version": "0.40.0",
       "dependencies": {
         "@tangilang/core": "workspace:*",
       },
@@ -170,7 +171,7 @@
     },
     "integrations/hono": {
       "name": "@tangilang/hono",
-      "version": "0.39.2",
+      "version": "0.40.0",
       "devDependencies": {
         "@types/node": "^25.9.5",
         "hono": "^4.13.1",
@@ -182,7 +183,7 @@
     },
     "integrations/register": {
       "name": "@tangilang/register",
-      "version": "0.39.2",
+      "version": "0.40.0",
       "dependencies": {
         "@tangilang/core": "workspace:*",
       },
@@ -193,7 +194,7 @@
     },
     "integrations/rolldown-plugin": {
       "name": "@tangilang/rolldown-plugin",
-      "version": "0.39.2",
+      "version": "0.40.0",
       "dependencies": {
         "@tangilang/core": "workspace:*",
       },
@@ -209,7 +210,7 @@
     },
     "integrations/vite-plugin": {
       "name": "@tangilang/vite-plugin",
-      "version": "0.39.2",
+      "version": "0.40.0",
       "dependencies": {
         "@tangilang/core": "workspace:*",
       },

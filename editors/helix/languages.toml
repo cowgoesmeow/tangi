@@ -1,0 +1,17 @@
+[language-server.tangi]
+command = "tangi"
+args = ["lsp"]
+
+[[language]]
+name = "tangi"
+scope = "source.tangi"
+file-types = ["tg"]
+roots = ["tangi.toml", "mise.toml", ".git"]
+comment-token = "//"
+block-comment-tokens = { start = "/*", end = "*/" }
+indent = { tab-width = 2, unit = "  " }
+language-servers = ["tangi"]
+
+[[grammar]]
+name = "tangi"
+source = { git = "https://github.com/cowgoesmeow/tangi", rev = "deae03a33f6e3b8d25776647cf75810c380327fd", subpath = "editors/tree-sitter-tangi" }

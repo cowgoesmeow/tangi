@@ -6,6 +6,10 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { archivePins, asset, editorVersion, packVsix, repo, verifyVsix, verifyCurrentVsix, vsixPins } from "./pack-vsix";
 import { verifyInstallerPins, verifyReleaseAssets } from "./verify-release-assets";
+import { generateKeyPairSync } from "node:crypto";
+import { inventory, signed } from "./sign-manifest";
+import { authenticate } from "../editors/vscode/src/manifest";
+import { stageFeed } from "./stage-feed";
 
 test("plain release versions are preserved and invalid semver is rejected", () => {
   expect(editorVersion("0.39.0")).toBe("0.39.0");
@@ -51,9 +55,26 @@ test("release allowlist fails closed for missing, stale, leaked and duplicate as
     for (const file of ["tangi", "tangi.exe", "LICENSE", "THIRD-PARTY-NOTICES"]) writeFileSync(join(source, file), "fixture\n");
     for (const platform of ["x64", "arm64"]) execFileSync("tar", ["-czf", join(dir, `tangi-linux-${platform}.tar.gz`), "-C", source, "tangi", "LICENSE", "THIRD-PARTY-NOTICES"]);
     execFileSync("zip", ["-Xq", join(dir, "tangi-windows-x64.zip"), "tangi.exe", "LICENSE", "THIRD-PARTY-NOTICES"], { cwd: source });
+    const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+    const pub = publicKey.export({ type: "spki", format: "pem" }).toString();
+    const key = Buffer.from(privateKey.export({ type: "pkcs8", format: "pem" }));
+    const manifest = inventory(dir);
+    const raw = signed(manifest, key);
+    expect(authenticate(raw, pub)).toEqual(manifest);
+    expect(() => authenticate(raw)).toThrow("signature");
+    expect(() => authenticate(raw.replace("linux-x64", "linux-arm64"), pub)).toThrow("signature");
+    expect(() => authenticate(signed({ ...manifest, schema: 2 } as never, key), pub)).toThrow("Unsupported");
+    writeFileSync(join(dir, "manifest.json"), raw);
     await packVsix(join(dir, asset));
     sums();
-    verifyReleaseAssets(dir);
+    verifyReleaseAssets(dir, pub);
+    const feed = join(work, "releases");
+    stageFeed(feed, dir, pub);
+    expect(readFileSync(join(feed, "stable.json"), "utf8")).toBe(raw);
+    const immutable = join(feed, manifest.version, "manifest.json");
+    expect(readFileSync(immutable, "utf8")).toBe(raw);
+    writeFileSync(immutable, "conflict");
+    expect(() => stageFeed(feed, dir, pub)).toThrow("immutable");
     const binarySha256 = createHash("sha256").update("fixture\n").digest("hex");
     const pin = (archive: string) => ({
       archive, sha256: createHash("sha256").update(readFileSync(join(dir, archive))).digest("hex"), binarySha256,
@@ -81,17 +102,17 @@ test("release allowlist fails closed for missing, stale, leaked and duplicate as
     expect(helper).toEqual(readFileSync(join(repo, "node_modules/vscode-languageclient/lib/node/terminateProcess.sh")));
     const original = readFileSync(join(dir, "SHA256SUMS"), "utf8");
     writeFileSync(join(dir, "SHA256SUMS"), original + original.split("\n")[0] + "\n");
-    expect(() => verifyReleaseAssets(dir)).toThrow();
+    expect(() => verifyReleaseAssets(dir, pub)).toThrow();
     writeFileSync(join(dir, "SHA256SUMS"), original.split("\n").slice(1).join("\n"));
-    expect(() => verifyReleaseAssets(dir)).toThrow();
+    expect(() => verifyReleaseAssets(dir, pub)).toThrow();
     writeFileSync(join(dir, "private.key"), "secret"); sums();
-    expect(() => verifyReleaseAssets(dir)).toThrow();
+    expect(() => verifyReleaseAssets(dir, pub)).toThrow();
     rmSync(join(dir, "private.key"));
     const clean = join(work, "clean.vsix"); copyFileSync(join(dir, asset), clean);
     const leak = join(work, "extension"); mkdirSync(leak);
     writeFileSync(join(leak, "credentials.env"), "private");
     execFileSync("zip", ["-q", join(dir, asset), "extension/credentials.env"], { cwd: work });
-    sums(); expect(() => verifyReleaseAssets(dir)).toThrow();
+    sums(); expect(() => verifyReleaseAssets(dir, pub)).toThrow();
     copyFileSync(clean, join(dir, asset));
     writeFileSync(join(leak, "package.json"), "{}");
     execFileSync("zip", ["-q", join(dir, asset), "extension/package.json"], { cwd: work });
@@ -99,9 +120,9 @@ test("release allowlist fails closed for missing, stale, leaked and duplicate as
     copyFileSync(clean, join(dir, asset));
     mkdirSync(join(leak, "out")); writeFileSync(join(leak, "out/extension.js"), "// stale runtime\n".repeat(10));
     execFileSync("zip", ["-q", join(dir, asset), "extension/out/extension.js"], { cwd: work });
-    sums(); verifyReleaseAssets(dir);
+    sums(); verifyReleaseAssets(dir, pub);
     await expect(verifyCurrentVsix(join(dir, asset))).rejects.toThrow("Stale or modified VSIX entry");
     rmSync(join(dir, asset));
-    expect(() => verifyReleaseAssets(dir)).toThrow();
+    expect(() => verifyReleaseAssets(dir, pub)).toThrow();
   } finally { rmSync(work, { recursive: true, force: true }); }
 });

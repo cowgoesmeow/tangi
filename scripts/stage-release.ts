@@ -9,11 +9,11 @@ export function stageRelease(source: string, destination: string) {
   assert(lstatSync(destination).isDirectory(), "Expected a release directory");
   const names = new Set(readdirSync(destination));
   if (names.size) {
-    assert(names.delete("SHA256SUMS") && names.size === 4, "Preserve unrecognized release files");
+    assert(names.delete("SHA256SUMS") && names.size === (names.has("manifest.json") ? 5 : 4), "Preserve unrecognized release files");
     const manifest = join(destination, "SHA256SUMS");
     assert(lstatSync(manifest).isFile());
     for (const line of readFileSync(manifest, "utf8").trimEnd().split("\n")) {
-      const entry = /^([a-f0-9]{64})  (tangi-(?:linux-(?:x64|arm64)\.tar\.gz|windows-x64\.zip|vscode-(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.vsix))$/.exec(line);
+      const entry = /^([a-f0-9]{64})  (manifest\.json|tangi-(?:linux-(?:x64|arm64)\.tar\.gz|windows-x64\.zip|vscode-(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.vsix))$/.exec(line);
       assert(entry && names.delete(entry[2]), "Unknown prior asset");
       const file = join(destination, entry[2]);
       assert(lstatSync(file).isFile());

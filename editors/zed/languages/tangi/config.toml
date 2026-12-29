@@ -1,0 +1,5 @@
+name = "Tangi"
+grammar = "tangi"
+path_suffixes = ["tg"]
+line_comments = ["// "]
+block_comment = ["/*", "*/"]

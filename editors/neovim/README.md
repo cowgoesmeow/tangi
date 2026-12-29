@@ -1,6 +1,6 @@
 # tangi.nvim
 
-Neovim plugin for [Tangi](https://tangi.cowgoesmoo.org): filetype detection, LSP, and tree-sitter highlighting. Tangi 0.39.2 is an unpublished release candidate; use a local build until release artifacts are available.
+Neovim plugin for [Tangi](https://tangi.cowgoesmoo.org): filetype detection, LSP, and tree-sitter highlighting. Tangi 0.40.0 is an unpublished release candidate; use a local build until release artifacts are available.
 
 ## Neovim
 
@@ -50,8 +50,26 @@ require("tangi").setup({
   root_markers = { "tangi.config.tg", "tangi.jsonc", "package.json", "bun.lock", "bun.lockb", ".git" },
   on_attach = nil,                      -- function(client, bufnr) for keymaps
   capabilities = nil,                   -- override LSP capabilities (e.g. nvim-cmp)
+  icons = {},                          -- false to disable; { glyph = "T" } for ASCII
 })
 ```
+
+### File icons
+
+Optional `nvim-tree/nvim-web-devicons` and `mini.icons` integrations register `.tg`
+icons without loading or installing either provider. Configure your provider normally;
+Tangi fills only missing entries after setup, on buffer entry, colorscheme changes,
+and lazy.nvim's `User LazyLoad` event. For other lazy loaders, call
+`require("tangi.icons").refresh()` after the provider's setup if an icon is needed
+before the next buffer entry. Provider setup must finish before registration.
+
+Existing devicons `tg` overrides (including strict extension lookup), mini.icons
+`extension.tg` / `filetype.tangi`, filename overrides, styles and colors are preserved.
+The default is a cyan Nerd Font cube; set `icons = { glyph = "T" }` without a Nerd
+Font (font support cannot be detected automatically). mini.icons' `style = "ascii"`
+continues to supply its own ASCII fallback. With no provider, editor defaults remain
+unchanged. Set `icons = false` before registration to opt out. Already registered
+provider entries are not removed when reconfiguring Tangi.
 
 ### Dependency changes
 

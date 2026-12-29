@@ -2,27 +2,53 @@
 title: Get started
 ---
 
-Count warm readings in a Tangi module, then call it from TypeScript. You’ll use Bun to run the example.
+Want to try one file? [Install the Tangi extension](/projects/editor/), open a `.tg` file in a trusted window and start typing. The editor can check and build it without a separate CLI install on supported systems.
+
+For a complete project, follow the steps below to count warm readings in a Tangi module and call it from TypeScript. You’ll use Bun to run the example.
 
 ## Install the compiler
 
-Use [mise](https://mise.jdx.dev/getting-started.html) to pin Tangi for this project and [Bun](https://bun.sh/) to run the example. The pin lets teammates rebuild the same JavaScript even when a newer compiler is available. You can also [download the compiler and checksums](https://github.com/cowgoesmeow/tangi/releases/tag/v0.39.2) for Linux x64 and ARM64 (glibc) or Windows x64.
+Use [mise](https://mise.jdx.dev/getting-started.html) to pin Tangi for this project and [Bun](https://bun.sh/) to run the example. The pin lets teammates rebuild the same JavaScript even when a newer compiler is available. You can also [download the compiler and checksums](https://github.com/cowgoesmeow/tangi/releases/tag/v0.40.0) for Linux x64 and ARM64 (glibc) or Windows x64.
 
 ```sh
-mise exec github:cowgoesmeow/tangi@0.39.2 -- tangi init ice-log
+mise exec github:cowgoesmeow/tangi@0.40.0 -- tangi init ice-log
 cd ice-log
-mise use github:cowgoesmeow/tangi@0.39.2
+mise use github:cowgoesmeow/tangi@0.40.0
 mise exec -- tangi --version
 bun install
 ```
 
-Expect `tangi 0.39.2`. If you installed the standalone binary, run `tangi init ice-log`, enter `ice-log` and run `bun install`. Use `tangi` directly instead of `mise exec -- tangi`.
+Expect `tangi 0.40.0`. If you installed the standalone binary, run `tangi init ice-log`, enter `ice-log` and run `bun install`. Use `tangi` directly instead of `mise exec -- tangi`.
 
 Commit `mise.toml` so teammates can run `mise install`. With mise activated you can omit `mise exec --`. If a published pin is missing from mise’s mirror, use `MISE_USE_VERSIONS_HOST=false mise install` to query GitHub directly. Do not bypass checksums or switch to `latest`. In PowerShell, set `$env:MISE_USE_VERSIONS_HOST = 'false'` first.
+Run `tangi upgrade --check` (or `:TangiCheckUpdates` in Neovim) to compare your compiler with the signed stable release. With Node 22+ and system tar, `tangi upgrade` installs a newer version side by side and prints its path. Try that executable before updating a team pin. The command doesn’t replace your shell’s compiler, edit mise settings or upgrade the editor extension.
+
+### Run one file
+
+For a quick experiment, save this as `reading.tg` in a scratch directory:
+
+```tangi title="reading.tg"
+export fn aboveFreezing(degrees: number): boolean { degrees > 0 }
+```
+
+```ts title="reading.ts"
+export function aboveFreezing(degrees: number): boolean {
+  return degrees > 0;
+}
+```
+
+To see why that distinction matters, call the predicate from a consumer. Two of these three samples are above freezing; zero is the boundary, not a warm reading.
+
+```ts title="main.ts"
+import { aboveFreezing } from "#tangi/reading";
+console.log([0, 1, 2].filter(aboveFreezing).length);
+```
+
+Run `tangi run reading.tg` with Bun, or `tangi run reading.tg --host node` with Node. Running a module evaluates its top-level statements; exporting a function alone doesn’t call it. Try changing `degrees > 0` to `"yes"`. The return type catches the mistake before the runtime starts. Run `tangi explain E001` for advice on which side of the mismatch to change. Restore the comparison before continuing.
 
 ### Use from source
 
-To work on the compiler itself, check out [the 0.39.2 source](https://github.com/cowgoesmeow/tangi/tree/v0.39.2). Run `bun install --frozen-lockfile` and `cargo build --locked --release -p tangi`. Add `target/release` to `PATH` or select its executable in your editor.
+To work on the compiler itself, check out [the 0.40.0 source](https://github.com/cowgoesmeow/tangi/tree/v0.40.0). Run `bun install --frozen-lockfile` and `cargo build --locked --release -p tangi`. Add `target/release` to `PATH` or select its executable in your editor.
 
 ## Package imports
 

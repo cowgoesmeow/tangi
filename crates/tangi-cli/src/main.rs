@@ -3,6 +3,7 @@ mod build_cache;
 mod doctor;
 mod emit;
 mod env;
+mod execute;
 mod fixes;
 mod helpers;
 mod migrate;
@@ -86,6 +87,30 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Download the latest verified compiler side by side (requires Node 22+)
+    Upgrade {
+        /// Report versions without downloading a compiler
+        #[arg(long)]
+        check: bool,
+    },
+    /// Explain a checker diagnostic without loading a project
+    Explain {
+        code: String,
+        /// Return a stable machine-readable record
+        #[arg(long)]
+        json: bool,
+    },
+    /// Compile and execute a Tangi entrypoint using an installed runtime (offline)
+    Run {
+        path: PathBuf,
+        #[arg(long, value_enum, default_value_t = execute::Host::Bun)]
+        host: execute::Host,
+        /// Arguments passed unchanged to the entrypoint
+        #[arg(last = true)]
+        args: Vec<std::ffi::OsString>,
+    },
+    /// Compile unsaved stdin as FILE, printing TypeScript without writing files
+    Preview { path: PathBuf },
     /// Keep a local compiler session available for check and build
     Serve,
     /// Compile .tg files to TypeScript or deployable ESM
@@ -345,9 +370,53 @@ fn main() -> Result<()> {
     result
 }
 
+fn upgrade(check: bool) -> Result<()> {
+    let script = include_str!("../../../install.sh")
+        .split_once("<<'TANGI_NODE'\n")
+        .and_then(|(_, script)| script.strip_suffix("TANGI_NODE\n"))
+        .context("invalid embedded Tangi installer")?;
+    let status = std::process::Command::new("node")
+        .args([
+            "--input-type=module",
+            "--eval",
+            script,
+            "--",
+            "tangi",
+            if check { "check" } else { "upgrade" },
+            "latest",
+            env!("CARGO_PKG_VERSION"),
+        ])
+        .status()
+        .context("tangi upgrade requires Node 22 or later")?;
+    if !status.success() {
+        bail!("could not verify the Tangi release")
+    }
+    Ok(())
+}
+
+fn explain(code: &str, json: bool) -> Result<()> {
+    let code = code.to_ascii_uppercase();
+    let help = tangi_core::checker::ErrorCode::explain(&code).with_context(|| {
+        format!("unknown diagnostic {code}; check the code and compiler version")
+    })?;
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({"schema": 1, "code": code, "help": help})
+        );
+    } else {
+        println!("{code}: {help}");
+    }
+    Ok(())
+}
+
 fn run(command: Command) -> Result<()> {
     match command {
+        Command::Upgrade { check } => upgrade(check),
+        Command::Explain { code, json } => explain(&code, json),
         Command::Serve => service::serve(),
+        Command::Run { path, host, args } => execute::run(&path, host, &args),
+        Command::Preview { path } => execute::preview(&path),
         Command::Build {
             path,
             out_dir,
@@ -361,18 +430,15 @@ fn run(command: Command) -> Result<()> {
             emit,
             ..
         } => {
-            if module_json {
-                if module_session {
-                    return cmd_module_session(resolve_imports, platform, environment.as_deref());
-                }
-                return cmd_module(
-                    path.as_deref().context("--module-json requires a file")?,
-                    resolve_imports,
-                    platform,
-                    environment.as_deref(),
-                );
+            if !module_json {
+                return build_output(path, out_dir, root_dir, emit, emit_stdout);
             }
-            build_output(path, out_dir, root_dir, emit, emit_stdout)
+            let env = environment.as_deref();
+            if module_session {
+                return cmd_module_session(resolve_imports, platform, env);
+            }
+            let file = path.as_deref().context("--module-json requires a file")?;
+            cmd_module(file, resolve_imports, platform, env)
         }
         Command::Check {
             path,
@@ -437,12 +503,10 @@ fn run(command: Command) -> Result<()> {
             template,
             workspace,
             dry_run,
-        } => scaffold::init(
-            path.as_deref().unwrap_or(Path::new(".")),
-            template,
-            workspace,
-            dry_run,
-        ),
+        } => {
+            let target = path.as_deref().unwrap_or(Path::new("."));
+            scaffold::init(target, template, workspace, dry_run)
+        }
         Command::Add { targets, dry_run } => scaffold::add(&targets, dry_run),
         Command::Lsp => run_lsp(),
     }
