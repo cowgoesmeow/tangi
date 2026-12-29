@@ -3,6 +3,88 @@ use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
 #[test]
+fn native_contracts_scope_results_and_require_boolean_conditions() {
+    for (source, message) in [
+        ("fn f(x: number) requires x { x }", "must be boolean"),
+        (
+            "fn f(x: number) ensures result + 1 { x }",
+            "must be boolean",
+        ),
+        ("fn f(x: number) invariant result > 0 { x }", "result"),
+        ("fn f(x: number) ensures result == x { result }", "result"),
+        (
+            "fn f(x: Option<number>) requires x? > 0 { x }",
+            "without suspending",
+        ),
+        (
+            "property \"bad\"(x: number) { assert x }",
+            "must be boolean",
+        ),
+        (
+            "property \"bad\"(x: (number) -> boolean) { assert x(1) }",
+            "cannot generate",
+        ),
+    ] {
+        let diagnostics = check(source);
+        assert!(
+            has_error_containing(&diagnostics, message),
+            "{source}: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn native_contracts_check_known_arguments_with_resolved_binding_and_order() {
+    let rules = "fn debit(balance: number, amount: number = 5): number
+        invariant balance >= 0 requires amount > 0 requires amount <= balance
+        ensures result >= 0 { balance - amount }";
+    for call in [
+        "debit(3, amount: 4)",
+        "debit(amount: 8, balance: 7)",
+        "debit(3)",
+        "debit(8, amount: 3 - 3)",
+        "2 |> debit(amount: 4)",
+    ] {
+        let diagnostics = check(&format!("{rules} export fn bad() {{ {call} }}"));
+        assert!(
+            has_error(&diagnostics, ErrorCode::ContractViolation),
+            "{call}: {diagnostics:?}"
+        );
+    }
+    let diagnostics = check(&format!(
+        "{rules}
+        export fn dynamic(n: number) {{ debit(n, amount: 3) }}
+        export fn ok() {{ debit(amount: 3, balance: 4) }}
+        export fn shadow(debit: (number, number) -> number) {{ debit(3, 4) }}"
+    ));
+    assert!(error_messages(&diagnostics).is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn native_contracts_follow_import_aliases_without_importing_the_body() {
+    let module = Parser::new("export fn positive(n: number): number requires n > 0 { n }")
+        .parse_program()
+        .unwrap();
+    let ItemKind::Function(function) = &module.items[0].kind else {
+        panic!()
+    };
+    let mut resolved = ResolvedImports::default();
+    resolved.function_decls.push(function.into());
+    let program = Parser::new(
+        r#"import { positive as count } from "./policy"
+        export fn bad() { count(-2) }"#,
+    )
+    .parse_program()
+    .unwrap();
+    let diagnostics =
+        Checker::with_imports(HashMap::from([("./policy".to_string(), resolved)])).check(&program);
+    assert!(
+        has_error(&diagnostics, ErrorCode::ContractViolation),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
 fn discarded_effects_diagnose_module_block_and_test_statements() {
     let diagnostics = check(
         "async fn save(): number { 1 }
@@ -6887,6 +6969,7 @@ fn for_block_same_fn_name_different_types_no_conflict() {
             async_fn: false,
             name: "fromRow".to_string(),
             type_params: vec![],
+            contracts: vec![],
             params: vec![],
             return_type: Some(TypeExpr {
                 kind: TypeExprKind::Named {
