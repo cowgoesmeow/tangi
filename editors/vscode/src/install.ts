@@ -12,18 +12,18 @@ export const bundledVersion = "0.38.0-privfloe.1";
 export const releases: Record<string, { archive: string; sha256: string; binarySha256: string }> = {
   "linux-x64": {
     archive: "floe-linux-x64.tar.gz",
-    sha256: "0df47b9b31a155e277d397eafccd6100ebd5fc3f931c137a11cb98e553fe197b",
-    binarySha256: "3d0f753a333cd0b2516e180a9b0f2c20f624c076fb73d7d40df26ed622ce9671",
+    sha256: "0bc2007779ffa717d87f2eb60ef8fd7e3d6468afaf7a2156187718d86a0c4b37",
+    binarySha256: "540508e0ead1035e762ac2856dd5f7074c545fe2c57d8e72dd842b0d4b18d3c8",
   },
   "linux-arm64": {
     archive: "floe-linux-arm64.tar.gz",
-    sha256: "a8492d3a2f49029a4973e3d6b435fb48e0e1f3086a897f4309979e304de783eb",
-    binarySha256: "09900c8cfb555a3a60bc77a84691f4ca322d1c56ecee76012b80d313bc767f17",
+    sha256: "8a5e3bfbcb41eee3da5d47d7b9f3a5b2e135fb540100befc2fefb88c03e96204",
+    binarySha256: "a148d2f5cbba0a03d07fcaef47f5ffabdf7f2992b0520328d1dcf7319d112a76",
   },
   "win32-x64": {
     archive: "floe-windows-x64.zip",
-    sha256: "d7561ca07bd6b524968bbcccc37e91043bc51c166351c27df5935df16b2e280e",
-    binarySha256: "f0293909631fe6aefea7d5188196978c8070b80a9bc242db88749674f70fd9c2",
+    sha256: "2c58d8377744a35175d8d8e23e15eaf8d5d42026dc1f2b15e925d60214df4fcb",
+    binarySha256: "595188de268898a55f89bf1286cb6c76fbbb385f894322854e256b880ebd3aff",
   },
 };
 
