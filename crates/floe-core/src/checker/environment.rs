@@ -107,6 +107,18 @@ impl TypeEnv {
         }
     }
 
+    pub(super) fn set_module_position(&mut self, start: usize) {
+        self.value_cutoff = start;
+        self.function_cutoff = start;
+    }
+
+    pub(super) fn clear_module_visibility(&mut self) {
+        self.value_cutoff = usize::MAX;
+        self.deferred_values.clear();
+        self.function_cutoff = usize::MAX;
+        self.module_functions.clear();
+    }
+
     fn visible(&self, index: usize, name: &str) -> bool {
         index != self.module_scope
             || self.def_spans[index].get(name).is_none_or(|span| {

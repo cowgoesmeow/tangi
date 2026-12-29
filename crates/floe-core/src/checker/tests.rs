@@ -13428,3 +13428,84 @@ export const valid = later()";
         "{errors:?}"
     );
 }
+
+#[test]
+fn forward_impl_methods_keep_function_visibility() {
+    let errors = check("struct Counter { value: number }
+impl Counter {
+    fn get(self): number { later() }
+    fn withDefault(self, offset: number = later()): number { self.value + offset }
+}
+fn later(): number { 42 }
+export fn read(counter: Counter): number { counter.get() + counter.withDefault() }");
+    assert!(
+        !errors.iter().any(|d| d.severity == Severity::Error),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn forward_module_initializers_reject_transitive_eager_reads() {
+    for (start, later) in [
+        ("fn start(): number { later() }", "fn later(): number { seed }"),
+        ("fn start() { later() }", "fn later() { seed }"),
+        ("fn start(): number { later() }", "fn later(n: number = seed): number { n }"),
+    ] {
+        let source = format!("{start}
+export const early = start()
+const seed = 42
+{later}");
+        let errors = check(&source);
+        assert!(
+            errors.iter().any(|d| d.code.as_deref() == Some(ErrorCode::UndefinedName.code())
+                && d.span.start == source.find("start()\nconst seed").unwrap()
+                && d.message.contains("initializer reads `seed`")),
+            "{source}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn forward_module_initializers_preserve_resolved_and_deferred_bindings() {
+    for source in [
+        "fn start(): number { later(1) }
+export const early = start()
+const seed = 42
+fn later(seed: number): number { seed }",
+        "fn start(): number { later(n: 1) }
+export const early = start()
+const seed = 42
+fn later(n: number = seed): number { n }",
+        "fn start(): (number) -> number { (n) => later() + n }
+export const deferred = start()
+const seed = 42
+fn later(): number { seed }",
+        "fn start(): (number) -> number { later(_) }
+export const deferred = start()
+const seed = 42
+fn later(n: number): number { seed + n }",
+        "fn start(useLater: boolean): boolean { useLater && later() }
+export const early = start(false)
+const seed = true
+fn later(): boolean { seed }",
+        "fn start(useLater: boolean): number {
+    match useLater { true -> later(), false -> 1 }
+}
+export const early = start(false)
+const seed = 42
+fn later(): number { seed }",
+        "fn start() { later() }
+export const pending = start()
+const seed = 42
+async fn later(): number {
+    const _ready = Promise.resolve(1) |> await
+    seed
+}",
+    ] {
+        let errors = check(source);
+        assert!(
+            !errors.iter().any(|d| d.severity == Severity::Error),
+            "{source}: {errors:?}"
+        );
+    }
+}

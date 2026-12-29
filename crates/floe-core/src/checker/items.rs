@@ -28,6 +28,59 @@ fn last_expr_span(body: &Expr) -> Span {
     body.span
 }
 
+fn deferred_application(expr: &Expr, call: Option<&crate::hir::ResolvedCall>) -> bool {
+    let ExprKind::Call { args, .. } = &expr.kind else { return false };
+    args.iter().enumerate().any(|(index, arg)| {
+        let (Arg::Positional(value) | Arg::Named { value, .. }) = arg;
+        matches!(value.kind, ExprKind::Placeholder)
+            && call.is_none_or(|call| call.arguments.contains(&crate::hir::Argument::Source(index)))
+    })
+}
+
+fn has_eager_function_body(function: &FunctionDecl) -> bool {
+    if function.async_fn {
+        return false;
+    }
+    let mut propagates = false;
+    crate::walk::walk_expr(&function.body, &mut |expr| {
+        if matches!(expr.kind, ExprKind::Arrow { .. } | ExprKind::Flow(_) | ExprKind::DotShorthand { .. }) {
+            return false;
+        }
+        propagates |= matches!(expr.kind, ExprKind::Unwrap(_));
+        !propagates
+    });
+    !propagates
+}
+
+fn queue_eager_children<'a>(expr: &'a Expr, pending: &mut Vec<&'a Expr>) {
+    match &expr.kind {
+        ExprKind::Arrow { .. } | ExprKind::DotShorthand { .. }
+        | ExprKind::Flow(_) | ExprKind::Collect(_) => {}
+        ExprKind::If { branches, .. } => {
+            if let Some(first) = branches.first() {
+                pending.push(&first.condition);
+            }
+        }
+        ExprKind::Match { subject, .. } => pending.push(subject),
+        ExprKind::Binary { left, op: crate::parser::ast::BinOp::And | crate::parser::ast::BinOp::Or, .. } => {
+            pending.push(left);
+        }
+        ExprKind::Block(items) => {
+            for item in items {
+                match &item.kind {
+                    ItemKind::Const(decl) => pending.push(&decl.value),
+                    ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => pending.push(expr),
+                    _ => {}
+                }
+            }
+        }
+        _ => crate::walk::walk_expr_children(expr, &mut |child| {
+            pending.push(child);
+            false
+        }),
+    }
+}
+
 impl Checker {
     // ── Default Exports ──────────────────────────────────────────
 
@@ -628,8 +681,7 @@ impl Checker {
                         continue;
                     }
                     Work::Check(item) => {
-                        self.env.value_cutoff = item.span.start;
-                        self.env.function_cutoff = item.span.start;
+                        self.env.set_module_position(item.span.start);
                         self.check_item(item);
                         continue;
                     }
@@ -648,8 +700,7 @@ impl Checker {
                     stack.push(Work::Check(value));
                     value
                 } else {
-                    self.env.value_cutoff = item.span.start;
-                    self.env.function_cutoff = item.span.start;
+                    self.env.set_module_position(item.span.start);
                     match &item.kind {
                         ItemKind::Const(_) => continue,
                         ItemKind::Function(decl) => {
@@ -695,10 +746,88 @@ impl Checker {
                 }
             }
         }
-        self.env.value_cutoff = usize::MAX;
-        self.env.deferred_values.clear();
-        self.env.function_cutoff = usize::MAX;
-        self.env.module_functions.clear();
+        self.env.clear_module_visibility();
+        self.check_eager_module_initializers(program);
+    }
+
+    /// Catch eager reads through resolved module-function targets, not arbitrary
+    /// whole-program TDZ violations. Unknown indirect calls, conditional branches,
+    /// deferred closures/partials, async bodies and propagation paths are not
+    /// followed. No branch reachability or callback execution is inferred.
+    fn check_eager_module_initializers(&mut self, program: &Program) {
+        let values: super::HashSet<_> = program.items.iter()
+            .filter(|item| matches!(item.kind, ItemKind::Const(_)))
+            .map(|item| item.span)
+            .collect();
+        if values.is_empty() {
+            return;
+        }
+        let functions: super::HashMap<_, _> = program.items.iter().filter_map(|item| {
+            let ItemKind::Function(function) = &item.kind else { return None };
+            Some((item.span, (function, has_eager_function_body(function))))
+        }).collect();
+        if functions.is_empty() {
+            return;
+        }
+        let hir = self.expr_types.resolution();
+        let mut errors = Vec::new();
+        for item in &program.items {
+            let initializer = match &item.kind {
+                ItemKind::Const(decl) => &decl.value,
+                ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => expr,
+                _ => continue,
+            };
+            let mut pending = vec![initializer];
+            let mut visited = super::HashSet::new();
+            let mut reported = super::HashSet::new();
+            while let Some(expr) = pending.pop() {
+                let call = hir.calls.get(&expr.id);
+                if deferred_application(expr, call) {
+                    continue;
+                }
+                if let ExprKind::Identifier(name) = &expr.kind
+                    && let Some(symbol) = hir.references.get(&expr.id)
+                {
+                    let declaration = hir.declaration(*symbol);
+                    if declaration.module == crate::hir::Module::Local
+                        && let Some(span) = declaration.span
+                        && span.start >= item.span.start
+                        && values.contains(&span)
+                        && reported.insert(span)
+                    {
+                        errors.push((initializer.span, name.as_str()));
+                    }
+                }
+                if let Some(call) = call {
+                    let declaration = hir.declaration(call.target.0);
+                    if declaration.module == crate::hir::Module::Local
+                        && let Some((function, eager)) = declaration.span.and_then(|s| functions.get(&s))
+                    {
+                        if *eager && visited.insert(function.body.id) {
+                            pending.push(&function.body);
+                        }
+                        for (param, slot) in function.params.iter().zip(&call.arguments) {
+                            if *slot == crate::hir::Argument::Default
+                                && let Some(default) = &param.default
+                                && visited.insert(default.id)
+                            {
+                                pending.push(default);
+                            }
+                        }
+                    }
+                }
+                queue_eager_children(expr, &mut pending);
+            }
+        }
+        for (span, name) in errors {
+            self.emit_error_with_help(
+                format!("module initializer reads `{name}` before its declaration"),
+                span,
+                ErrorCode::UndefinedName,
+                "this initializer reaches an uninitialized module binding",
+                format!("declare `{name}` before this initializer, or defer the call until module initialization finishes"),
+            );
+        }
     }
 
     fn check_function(&mut self, decl: &FunctionDecl, span: Span) {
@@ -1005,6 +1134,7 @@ impl Checker {
             && matches!(return_type.resolved(), Type::Promise(_))
             && !matches!(body_type.resolved(), Type::Promise(_))
         {
+            self.check_async_option_payload(&return_type.awaited_type(), last_expr_span(&decl.body));
             self.expr_types
                 .resolution_mut()
                 .implicit_async
