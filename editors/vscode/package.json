@@ -1,9 +1,9 @@
 {
   "name": "tangi",
   "displayName": "Tangi",
-  "description": "Tangi language support: verified compiler setup, diagnostics, completions and formatting.",
-  "version": "0.39.1",
-  "tangiRelease": "0.39.1",
+  "description": "Write Tangi alongside TypeScript with inline diagnostics, completions, go to definition, rename and formatting for .tg files.",
+  "version": "0.39.2",
+  "tangiRelease": "0.39.2",
   "homepage": "https://tangi.cowgoesmoo.org/projects/editor/",
   "capabilities": {
     "untrustedWorkspaces": {
@@ -91,15 +91,15 @@
           "type": "string",
           "scope": "machine",
           "enum": ["prompt", "always", "never"],
-          "default": "prompt",
-          "description": "When no compiler is available, ask before downloading, install automatically, or leave installation to you. Only applies in trusted workspaces."
+          "default": "always",
+          "description": "Automatically download and verify a missing compiler in trusted workspaces. Choose prompt to ask first or never to manage installation yourself."
         },
         "tangi.compiler.version": {
           "type": "string",
           "scope": "resource",
           "default": "bundled",
           "pattern": "^(bundled|(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*))$",
-          "description": "Use the extension-matched release (bundled) or require an exact Tangi version, e.g. 0.39.1. Only releases with embedded checksums can be downloaded."
+          "description": "Use the extension-matched release (bundled) or require an exact Tangi version, e.g. 0.39.2. Only releases with embedded checksums can be downloaded."
         },
         "tangi.compiler.useMise": {
           "type": "boolean",

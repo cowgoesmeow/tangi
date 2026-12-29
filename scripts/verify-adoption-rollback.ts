@@ -48,7 +48,7 @@ try {
   const previousVersion = execFileSync(previous, ["--version"], { encoding: "utf8" }).trim();
   const candidateVersion = execFileSync(candidate, ["--version"], { encoding: "utf8" }).trim();
   assert.equal(previousVersion, "floe 0.38.0-privfloe.1", "Use the actual previous Floe control");
-  assert.equal(candidateVersion, "tangi 0.39.1", "Use the Tangi candidate");
+  assert.equal(candidateVersion, "tangi 0.39.2", "Use the Tangi candidate");
   build(previous);
   consume();
   cpSync(app, saved, { recursive: true, filter: (path) => !path.includes("node_modules") });

@@ -1,6 +1,6 @@
 {
   "name": "@tangilang/rolldown-plugin",
-  "version": "0.39.1",
+  "version": "0.39.2",
   "description": "Rolldown and tsdown plugin for Tangi - resolves and compiles .tg imports",
   "type": "module",
   "main": "dist/index.js",

@@ -4,7 +4,7 @@ Use napi-rs for the native build and packaging. Tangi can consume its generated 
 
 ## Run locally
 
-From `examples/napi-rs/project`, with Tangi `0.39.1`, Rust, a native linker, Bun and Node on PATH:
+From `examples/napi-rs/project`, with Tangi `0.39.2`, Rust, a native linker, Bun and Node on PATH:
 
 ```sh
 bun install --frozen-lockfile

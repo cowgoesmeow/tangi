@@ -12,20 +12,20 @@ The Tangi extension ID is `cowgoesmoo.tangi`. Install it from [Open VSX](https:/
 
 ### From a Tangi release
 
-Download `tangi-vscode-0.39.1.vsix` and `SHA256SUMS` from the
+Download `tangi-vscode-0.39.2.vsix` and `SHA256SUMS` from the
 [public downloads](https://github.com/cowgoesmeow/tangi/releases).
 Verify the VSIX checksum before installing:
 
 ```bash
-vsix=tangi-vscode-0.39.1.vsix
+vsix=tangi-vscode-0.39.2.vsix
 awk -v file="$vsix" '$2 == file { hash = $1; count++ }
   END { if (count != 1) exit 1; print hash "  " file }' SHA256SUMS |
   sha256sum --strict -c - && code --install-extension "./$vsix" --force
 ```
 
-The 0.39.1 VSIX targets `tangi 0.39.1`. Open a `.tg` file in a trusted folder to start discovery. The extension checks an explicit path, project mise pin, compatible `PATH` compiler and verified editor cache, in order. Install missing pins with `mise install`. In Restricted Mode only syntax highlighting and snippets are available.
+The 0.39.2 VSIX targets `tangi 0.39.2`. Open a `.tg` file in a trusted folder to start discovery. The extension checks an explicit path, project mise pin, compatible `PATH` compiler and verified editor cache, in order. Install missing pins with `mise install`. In Restricted Mode only syntax highlighting and snippets are available.
 
-When prompted, choose **Install compiler** to download a verified binary into editor storage on Linux x64 or ARM64 (glibc), or Windows x64. This requires `tar` and leaves your shell untouched. Click the Tangi status bar item to inspect the compiler path and server state. Use **Tangi: Select Compiler** for manual selection, or **Tangi: Update Compiler** to refresh the managed compiler for this extension version.
+With no compiler available, the extension automatically downloads a verified binary into editor storage in trusted workspaces on Linux x64 or ARM64 (glibc), or Windows x64. This requires `tar` and leaves your shell untouched. Click the Tangi status bar item to inspect the compiler path and server state. Use **Tangi: Select Compiler** for manual selection, or **Tangi: Update Compiler** to refresh the managed compiler for this extension version.
 
 ### Upgrade and rollback
 
@@ -131,7 +131,7 @@ change wait for that document's current analysis, not for unrelated projects.
 | Setting | Description | Default |
 |---------|-------------|---------|
 | `tangi.serverPath` | Explicit executable path, or automatic discovery | Empty |
-| `tangi.compiler.autoInstall` | `prompt`, `always` or `never` | `prompt` |
+| `tangi.compiler.autoInstall` | `prompt`, `always` or `never` | `always` |
 | `tangi.compiler.version` | Extension target or exact Tangi version | `bundled` |
 | `tangi.compiler.useMise` | Check project mise pins | `true` |
 | `tangi.trace.server` | `off`, `messages` or `verbose` | `off` |
