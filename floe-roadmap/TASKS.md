@@ -58,4 +58,6 @@ Priority: infer sync → async → sync chains from known callback and input typ
 
 ## Release decision
 
-Retain the existing nine fast and sixteen calibrated budgets. Review each task and the complete tree independently. Verify native Linux and Kiri artifacts separately. Keep #439 (native Windows) and #440 (production owner) open. No promotion or publication without approval.
+Independent task and integrated reviews covered compiler source through `1f97432643ae` and installer pins through `51f6d8289b09`. Regressions include await precedence, effect propagation in pipe arguments, implicit async arrows, falling through a failed receiver, local completion, promise adoption and source-order visibility. Module initialization checks follow resolved, eager direct calls and omitted defaults. They do not prove safety of arbitrary callbacks, conditional branches or asynchronous control flow.
+
+The local gate passed, including strict generated code, Node, Bun, Chromium pages/workers, editor startup and rollback. Additional coverage: 2,254 core and boundary tests, 79 ignored interop and snapshot cases, 742 Python LSP cases, 241 Rust LSP tests, four protocol checks, 29 guide examples and six homepage examples. See [measurements](BASELINE.md#038-qualification) and [staged assets](COMPATIBILITY.md#038-candidate--staged-artifacts). No promotion or publication without approval.

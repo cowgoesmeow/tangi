@@ -23,6 +23,22 @@ For each change, record whether existing valid source still checks, emitted valu
 
 The [0.13 client](../tests/compatibility/0.13/consumer.mts) consumes the frozen 0.12 library through its package exports. Run `node scripts/verify-contracts.mjs /absolute/candidate/floe /absolute/previous/floe` on Linux. It keeps the same project and caches through install, upgrade and rollback, checks the public API in both directions and compiles the strict client each time. Each stage changes and restores an implementation without changing the source length or public API, checks successful and failed timing reports, compares every published file after a broken edit, runs the client with Bun, repairs the source and reruns it with Node. The single-binary form checks one stage during `bun run verify`. CLI helper tests also cover opt-out, collisions and variant exhaustiveness.
 
+## 0.38 candidate — staged artifacts
+
+Compiler source `1f97432643ae`, editor pins `51f6d8289b09`. The release matrix checked the archive allowlist, extracted compiler identities and bundled VSIX installer pins. The extracted x64 compiler passed the cache acceptance and tamper-rejection exercise.
+
+| Asset | SHA-256 |
+|---|---|
+| floe-linux-arm64.tar.gz | `322ca1e1a50c226b4c12dfdc5037fc91fd7f96e0a62e74bc1014e6c5e5aef411` |
+| floe-linux-x64.tar.gz | `0b8e0c73059f0a0ddf9e47935d29086709ff34aba0d90c60405fe71d36499b45` |
+| floe-vscode-0.38.0-privfloe.1.vsix | `1f88daacac0135fc2e22da338bd5350f148d20a1848bd535eb3db66f5242d2c0` |
+| floe-windows-x64.zip | `38c4b4bca6c4777a442da3b4d451742be6c0be44973f1b68a2b0c4aca59e9c54` |
+
+- Staged Linux x64 and native ARM64: 0.37 install → 0.38 upgrade → 0.37 rollback, preserving the last good output across errors and repair. Kiri additionally exercised ARM64 and Windows x64 under emulation. The frozen 0.36 declarations, API snapshot and Node/Bun consumers passed all three stages on all three targets. Native Windows remains [#439](https://github.com/cowgoesmeow/privfloe/issues/439).
+- VS Code: packaged 0.38.1 clean profile and 0.37.1 → 0.38.1 → 0.37.1, with diagnostics, completion, formatting and restart. Isolated Neovim startup, parser, task commands, reinstall, upgrade and rollback passed.
+- Disposable floe-test: 24 integration tests (100 assertions), three checkout cases and the real editor probe. Wavelength: install, upgrade, mixed and rollback. Existing and fresh React/TanStack projects exercised refresh, recovery and dependency changes. Real packages passed strict TypeScript 5.9/6/7 consumers. Production-owner evidence remains [#440](https://github.com/cowgoesmeow/privfloe/issues/440).
+- This is staged evidence. Test published GitHub and Open VSX downloads separately after promotion.
+
 ## 0.36 nominal data and package visibility
 
 This is a source migration. Save a clean 0.35 checkout, its lockfile and editor before upgrading. Run `floe migrate` with the 0.35 syntax migration described in the [language guide](../site/src/content/docs/language/data.md), inspect the diff, and resolve ambiguous calls manually. Test each package from both sides of its public entry point: use `internal` for package-only helpers, and export only the methods the consumer needs. Rebuild JavaScript and declarations together. Test the consumer against those artifacts before switching its pin.

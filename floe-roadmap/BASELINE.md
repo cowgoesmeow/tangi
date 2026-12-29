@@ -34,6 +34,45 @@ bun run qualify:performance compare PREVIOUS CANDIDATE controls.json > qualifica
 
 Six alternating pairs cover the first and repeat builds of 1,000 files, a shared dependency watch edit, editor latency and peak RSS with many open documents and dependency churn, and eight generated workloads plus bundle size. Each workload uses the median candidate/control ratio. Its limit is the largest symmetric variation in the control pairs, capped at 1.20. Missing observations or an obsolete calibration fail the run. Schema 2 uses 15 rounds of 32,768 calls per generated workload.
 
+## 0.38 qualification
+
+Staged Linux x64 (`3bc330f90bd87c5e088b96d45c16e422eafd8c8989d4c185eb1fb2115dd9a7fe`) against published 0.37.0-privfloe.1, CPUs 0,1, Bun 1.4.5, Node 26.15.1. Fast rows use 6 alternating pairs, median / p95. See the [candidate decisions](TASKS.md#evidence-and-decisions) for cache eligibility and allocation experiments.
+
+| Fast workload | 0.37 | 0.38 | Decision |
+|---|---:|---:|---|
+| cold build ms | 16.6441 / 18.1157 | 16.8637 / 18.466 | Pass |
+| check 25 ms | 17.5051 / 18.839 | 17.6916 / 19.5413 | Pass |
+| runtime 250k ms | 0.7315 / 0.9749 | 0.5197 / 0.8665 | Pass |
+| warm edit ms | 0.1326 / 0.2865 | 0.1484 / 0.2665 | Pass |
+| foreign edit ms | 0.414 / 0.637 | 0.3521 / 0.4417 | Pass |
+| hover ms | 0.0434 / 0.1871 | 0.0445 / 0.0975 | Pass |
+| peak rss kib | 49746 / 50020 | 49834 / 50504 | Pass |
+| test 50 ms | 164.134 / 190.6617 | 166.8817 / 188.4912 | Pass |
+| test 50 peak rss kib | 30648 / 30976 | 30700 / 30972 | Pass |
+
+Six self-pairs of 0.37 established the scale limits before comparison. 6 candidate pairs; columns are medians (ranges). The ratio is the median of individual paired ratios, not the quotient of the medians.
+
+| Scale workload | 0.37 | 0.38 | Ratio | Limit | Decision |
+|---|---:|---:|---:|---:|---|
+| directory first ms | 329.6799 (317.1222–338.3625) | 336.1454 (326.512–344.1441) | 1.0168 | 1.0613 | Pass |
+| directory repeat ms | 23.3258 (22.0493–23.7796) | 22.798 (21.0026–23.5341) | 0.9781 | 1.1827 | Pass |
+| incremental watch ms | 161.7414 (159.0437–164.9949) | 163.4312 (160.0264–169.3474) | 1.0198 | 1.1691 | Pass |
+| open documents peak kib | 537576 (521004–567408) | 547110 (542612–552120) | 1.0157 | 1.017 | Pass |
+| open documents edit ms | 31.4902 (28.4051–34.8189) | 33.0118 (31.3643–35.2533) | 1.0491 | 1.1143 | Pass |
+| dependency churn peak kib | 153714 (150280–156876) | 153874 (150632–160136) | 1.0105 | 1.2 | Pass |
+| dependency churn ms | 80.4999 (78.272–85.957) | 81.5449 (78.417–91.4134) | 1.0129 | 1.0294 | Pass |
+| generated matching ms | 0.091 (0.0887–0.1105) | 0.0922 (0.0892–0.1104) | 1.0117 | 1.2 | Pass |
+| generated nested ms | 0.1215 (0.116–0.1233) | 0.1209 (0.1125–0.1267) | 0.999 | 1.1003 | Pass |
+| generated pipes ms | 0.1051 (0.1037–0.1078) | 0.1046 (0.1035–0.1109) | 1.0026 | 1.2 | Pass |
+| generated partials ms | 0.1004 (0.0988–0.1062) | 0.1012 (0.0986–0.1052) | 1.0157 | 1.0687 | Pass |
+| generated collections ms | 1.8492 (1.8102–1.8943) | 1.8865 (1.808–2.0558) | 1.0152 | 1.0475 | Pass |
+| generated records ms | 0.2425 (0.2376–0.2532) | 0.246 (0.2372–0.2755) | 1.0118 | 1.0672 | Pass |
+| generated propagation ms | 2.1804 (2.0834–2.2494) | 2.173 (2.1118–2.2952) | 1.0007 | 1.1716 | Pass |
+| generated strings ms | 0.754 (0.7387–0.8006) | 0.7806 (0.7418–0.8117) | 1.0153 | 1.2 | Pass |
+| generated bundle bytes | 723 (723–723) | 723 (723–723) | 1 | 1 | Pass |
+
+All 25 budgets passed on the first six alternating pairs. The closest was peak memory at 64 open documents (1.0157× against 1.0170×). The generated bundle remained 723 bytes. Warm-edit median rose from 0.133 ms to 0.148 ms while its p95 fell from 0.287 ms to 0.267 ms. These measurements do not support a general speedup claim.
+
 ## 0.37 qualification
 
 Compared the staged Linux x64 executable (SHA-256 `df2dee2732d4d4defc6e6f612105697b7683835f5140a2d13de6928dc2647f26`) with the published 0.36.0-privfloe.2 control on CPUs 0 and 1, Bun 1.4.5, Node 26.15.1. Both independent six-pair runs passed all nine fast budgets. First-run values are median / p95. See the [control and library experiment](#037-control-and-library-experiment) for the host and toolchains.
