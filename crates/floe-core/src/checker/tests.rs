@@ -13323,3 +13323,9 @@ fn b(text: string): string { text }");
 const later = 1");
     assert!(has_error(&bad, ErrorCode::UndefinedName), "{bad:?}");
 }
+
+#[test]
+fn generic_presence_help_offers_a_lossless_representation() {
+    let diagnostics = check("export fn wrap<T>(x: T): Option<T> { Some(x) }");
+    assert!(diagnostics.iter().any(|d| d.help.as_deref().is_some_and(|s| s.contains("enum Maybe<T>"))), "{diagnostics:?}");
+}

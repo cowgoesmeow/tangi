@@ -525,3 +525,15 @@ export fn even(n: number): boolean { if n == 0 { true } else { odd(n - 1) } }
 fn odd(n: number): boolean { if n == 0 { false } else { even(n - 1) } }
 "#, "equal(preview(4), 6); equal(even(12), true); equal(even(3), false);");
 }
+
+#[test]
+fn generic_presence_preserves_even_an_explicit_undefined() {
+    strict_run(r#"
+export enum Maybe<T> { Present(T), Missing }
+export fn wrap<T>(x: T): Maybe<T> { Present(x) }
+export fn isPresent<T>(x: Maybe<T>): boolean {
+    match x { Present(_) -> true, Missing -> false }
+}
+export fn missing(): Maybe<number> { Missing }
+"#, "assert(isPresent(wrap(undefined))); assert(isPresent(wrap(null))); assert(!isPresent(missing()));");
+}
