@@ -153,12 +153,6 @@
 .history time {
   font: 500 0.8rem var(--sl-font-mono);
 }
-.history nav {
-  display: flex;
-  gap: 0.85rem;
-  flex-wrap: wrap;
-  margin-bottom: 2rem;
-}
 @media (max-width: 53rem) {
   .lesson {
     display: block;

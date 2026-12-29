@@ -2,7 +2,7 @@
 title: Get started
 ---
 
-Count warm readings in Tangi and call the result from TypeScript. You’ll add a module to a starter project and call it from Bun. Already using Tangi? [Upgrade your project](#upgrade).
+Count warm readings in a Tangi module, then call it from TypeScript. You’ll use Bun to run the example.
 
 ## Install the compiler
 
@@ -69,27 +69,3 @@ console.log(aboveZero([-3, 2, 0, 7]));
 Run `bun main.ts`. It prints `2`. Bun resolves the package import to JavaScript; your application doesn't load the compiler. Change `>` to `>=`, rebuild and the count becomes `3`. To rebuild on save, leave `tangi watch src --emit js --out-dir dist` running in another terminal.
 
 Next: [build a readings CLI](/tutorials/readings/), take the [language tour](/language/tour/) or [build JavaScript for Node](/projects/modules/#deployable-esm).
-
-## Upgrade
-
-### Upgrade from Floe 0.38
-
-Keep the previous Floe `0.38.0-privfloe.1` compiler, editor, source, lockfile and deployed artifact together. Tangi 0.39.0 changes the toolchain identity, not just the executable name.
-
-1. Rename `.fl` source files to `.tg` and `floe.jsonc` to `tangi.jsonc`. Change `floe` commands to `tangi`.
-2. Update package configuration from `floe` to `tangi`, package imports from `#floe/*` to `#tangi/*`, npm integrations from `@floeorg/*` to `@tangilang/*`, and `FLOE_*` environment variables to `TANGI_*`. Review scripts, CI, bundler configuration and TypeScript callers, not just source.
-3. Keep the last build for rollback, then start with a clean output directory. `.tangi/` replaces `.floe/`. If both compilers target `dist/`, move the old generated files aside first. Tangi will not overwrite files it does not own.
-4. Disable the old Floe editor extension and use the [Tangi editor setup](/projects/editor/). Restart the language server.
-5. Run `tangi fmt --check src/`, `tangi check src/`, rebuild producers before consumers and run your existing TypeScript checks and application tests. Exercise failures as well as successes.
-
-Replace the Floe mise entry with `github:cowgoesmeow/tangi@0.39.0` and refresh only that tool in the lockfile. The [Floe archive](https://github.com/cowgoesmeow/floe-releases/releases) still serves earlier pins.
-
-For rollback, restore the complete previous artifact first, then its Floe source, compiler pin, editor, configuration and lockfile. A renamed source tree with an old compiler is not a rollback.
-
-### Earlier Floe versions
-
-The [release history](/releases/) preserves actual Floe tags and links to the [Floe archive](https://github.com/cowgoesmeow/floe-releases/releases). Those binaries use Floe names and `.fl` files, not the Tangi commands shown here.
-
-Resolve older version-specific migrations with the matching Floe toolchain before renaming. Preview the pre-0.36 declaration migration on original source only; never run it twice on already-migrated declarations. Preserve the previous source and deployable artifact before changing syntax, absence handling or package boundaries.
-
-For a small migration, [move one TypeScript module](/tutorials/migration/), compare generated declarations and run the same consumer cases. The [cookbook](/tutorials/cookbook/) and [backend tutorial](/tutorials/backend/) include failure handling and rollback.

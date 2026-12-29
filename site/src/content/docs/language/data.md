@@ -16,11 +16,7 @@ Tangi separates structural aliases from nominal data:
 - `enum Name<T> { A, B(T), C { value: T }, }` declares **nominal variants**, separated by commas. A single-variant wrapper is `enum Id { Id(string), }`.
 - `opaque type Name = string` brands a structural representation; `opaque struct` and `opaque enum` hide nominal fields and constructors outside the defining module.
 
-**Upgrading from 0.35:** old `type` records and tagged sums must become `struct` and `enum`, not structural aliases. Rename old `typealias` to `type`, and inherent `for Foo` blocks to `impl Foo`. Keep `impl Trait for Foo` and extension imports (`import { for Foo }`). Remove per-method `export` in trait implementations: visibility comes from the trait. The migrator handles redundant modifiers and unambiguous calls to local nominal methods; review imported calls separately. There are no legacy syntax aliases.
-
-Preview the explicit one-time source migration with `tangi migrate --from-035 --dry-run <path>`, then run `tangi migrate --from-035 <path>`. Review the changes before formatting. Run this once, only on original 0.35 `.tg` files: `type A = { ... }` is valid in both versions and the migration treats it as an old nominal record.
-
-After migration, run `tangi check`. The syntax migration does not guess which struct owns a bare call. Rewrite `display(user)` as `user.display()` or `User.display(user)` if it was a struct method. If an ordinary function shares the name, `user |> display` uses that function; qualify the method to disambiguate.
+Call a method as `user.display()` or `User.display(user)`. If a standalone function has the same name, `user |> display` calls that function. Qualifying the method makes the choice explicit.
 
 Aliases must expand to a finite type. For recursive records, use a nominal definition such as `struct Tree { children: Array<Tree> }`.
 

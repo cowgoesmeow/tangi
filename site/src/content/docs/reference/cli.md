@@ -38,7 +38,7 @@ To investigate a slow edit, run `tangi build --timings=json` twice without chang
 
 ## Condition diagnostics
 
-In 0.17, an incompatible `if` or `else if` branch points to the result expression, rather than the whole block. Correct that branch or make the branch results share a type.
+An incompatible `if` or `else if` branch points to the result expression, rather than the whole block. Correct that branch or make the branch results share a type.
 
 Conditions must already be booleans. Preview safe corrections without writing:
 
@@ -56,13 +56,13 @@ A numeric condition instead gets guidance to compare explicitly, such as `count 
 
 Run `tangi migrate src --analyze` to check readiness without writing files. Supported optional data properties keep missing keys absent. Module initializers can call local functions when dependency order preserves constant evaluation. Review foreign and indirect initializer calls manually: catching an exception could change whether the module loads.
 
-In 0.16, a returning guard followed by a final fallback return can become one conditional. Preview it with `tangi migrate input.ts --dry-run`. Keep strict absence checks on nullable generic inputs and multi-statement branches containing `await` in TypeScript when conversion could merge `null` with `undefined` or change when a promise settles.
+A returning guard followed by a final fallback return can become one conditional. Preview it with `tangi migrate input.ts --dry-run`. Keep strict absence checks on nullable generic inputs and multi-statement branches containing `await` in TypeScript when conversion could merge `null` with `undefined` or change when a promise settles.
 
-In 0.13, `tangi migrate` accepts local type-only export lists such as `export type { Reading }`. Keep renamed or mixed exports in a TypeScript facade.
+`tangi migrate` accepts local type-only export lists such as `export type { Reading }`. Keep renamed or mixed exports in a TypeScript facade.
 
 Imported record defaults run in their defining module. If a browser build starts pulling in a server-only dependency, move the default into a shared module or pass the field explicitly. Rebuild both modules and test the browser bundle.
 
-When upgrading to 0.12, check object spreads and key enumeration. A required `Settable` field initialized with `Unchanged` now has its own key with value `undefined`. Defaulted fields still allow omission.
+Check which keys survive an object spread. A required `Settable` field initialized with `Unchanged` has its own key with value `undefined`. Defaulted fields still allow omission.
 
 ## Public API checks
 

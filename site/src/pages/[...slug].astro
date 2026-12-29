@@ -15,7 +15,10 @@ const { entry, docs } = Astro.props;
 const { Content, headings } = await render(entry);
 const groups = [
   { name: "Orientation", ids: ["why", "start", "projects/editor"] },
-  { name: "Language", ids: ["language/tour", "language/data", "language/errors"] },
+  {
+    name: "Language",
+    ids: ["language/tour", "language/data", "language/errors", "language/chains"],
+  },
   {
     name: "Projects",
     ids: [

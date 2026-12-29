@@ -149,4 +149,4 @@ First reproduce a wrong decision with `bun main.ts`. Run `tangi check src` befor
 
 Build in CI with the pinned compiler and `bun install --frozen-lockfile`, then run `bun run build` and `bun main.ts`. Ship `server.ts`, `dist/`, `package.json`, the lockfile and any runtime dependencies together to a host with the pinned Bun runtime. Start with `bun server.ts`; the host needs no Tangi compiler. Preserve package `imports` mappings: copying `dist/` alone does not preserve `#tangi/backend`. Configure the host's listening port, TLS, process supervision and health probe explicitly before exposing it publicly. Do not copy development secrets into the artifact.
 
-For rollback restore the previous application artifact, package mappings, runtime and dependency lock together. Rebuilding old source with a new compiler is not the same artifact. See [version recovery](/start/#upgrade).
+For rollback restore the previous application artifact, package mappings, runtime and dependency lock together. Rebuilding old source with a new compiler is not the same artifact.
