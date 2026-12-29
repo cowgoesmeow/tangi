@@ -19,8 +19,8 @@ export function DrizzleRepo__findById(self: DrizzleRepo, id: number): string {
 export function DrizzleRepo__make(__data: DrizzleRepo) {
   return {
     ...__data,
-    create: (input: string) => DrizzleRepo__create(__data, input),
-    findById: (id: number) => DrizzleRepo__findById(__data, id),
+    create: globalThis.Object.defineProperty((input: string) => DrizzleRepo__create(__data, input), globalThis.Symbol.for("tangi.traitMethod"), { value: DrizzleRepo__create }),
+    findById: globalThis.Object.defineProperty((id: number) => DrizzleRepo__findById(__data, id), globalThis.Symbol.for("tangi.traitMethod"), { value: DrizzleRepo__findById }),
   };
 }
 

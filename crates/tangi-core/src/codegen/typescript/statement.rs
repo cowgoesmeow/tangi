@@ -859,7 +859,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 };
 
                 return_inner.push(pretty::str(format!(
-                    "{}: ({params_str}) => {mangled}(__data{call_args_str}),",
+                    "{}: globalThis.Object.defineProperty(({params_str}) => {mangled}(__data{call_args_str}), globalThis.Symbol.for(\"tangi.traitMethod\"), {{ value: {mangled} }}),",
                     func.name
                 )));
             }

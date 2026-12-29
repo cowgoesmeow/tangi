@@ -14,8 +14,8 @@ export function User__display(self: User): string {
 export function User__make(__data: User) {
   return {
     ...__data,
-    display: () => User__display(__data),
-    eq: (other: string) => User__eq(__data, other),
+    display: globalThis.Object.defineProperty(() => User__display(__data), globalThis.Symbol.for("tangi.traitMethod"), { value: User__display }),
+    eq: globalThis.Object.defineProperty((other: string) => User__eq(__data, other), globalThis.Symbol.for("tangi.traitMethod"), { value: User__eq }),
   };
 }
 

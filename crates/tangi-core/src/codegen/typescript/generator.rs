@@ -890,8 +890,17 @@ fn deep_equal_doc() -> Document {
   }}
   const keys = Object.keys(a);
   if (keys.length !== Object.keys(b).length) return false;
-  return keys.every(k => Object.prototype.hasOwnProperty.call(b, k) &&
-    {DEEP_EQUAL_FN}((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+  return keys.every(k => {{
+    if (!Object.prototype.hasOwnProperty.call(b, k)) return false;
+    const left = (a as Record<string, unknown>)[k];
+    const right = (b as Record<string, unknown>)[k];
+    if (typeof left === "function" && typeof right === "function") {{
+      const marker = globalThis.Symbol.for("tangi.traitMethod");
+      const method = globalThis.Reflect.get(left, marker);
+      if (method !== undefined && method === globalThis.Reflect.get(right, marker)) return true;
+    }}
+    return {DEEP_EQUAL_FN}(left, right);
+  }});
 }}
 
 "#
