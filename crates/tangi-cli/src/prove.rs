@@ -1,30 +1,30 @@
-use std::fmt::Write as _;
-use std::io::Write as _;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
+mod engine;
+mod smt;
+mod types;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
+use engine::Engine;
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
 use tangi_core::checker::Checker;
 use tangi_core::diagnostic::Severity;
 use tangi_core::parser::Parser;
-use tangi_core::parser::ast::{
-    BinOp, Expr, ExprKind, FunctionDecl, ItemKind, TypeExpr, TypeExprKind, UnaryOp,
-};
+use tangi_core::parser::ast::*;
 
 #[derive(clap::Args)]
 pub struct Options {
-    /// A standalone Tangi file containing only function declarations
+    /// A standalone Tangi source file
     path: PathBuf,
-    /// Implementation to check
+    /// Function (or property name) to prove; grouped functions use Type.name
     function: String,
-    /// Boolean predicate over the same inputs followed by the result
+    /// Legacy Boolean predicate over the inputs followed by the result
     #[arg(long)]
-    ensures: String,
-    /// Optional Boolean predicate over the same inputs
-    #[arg(long)]
+    ensures: Option<String>,
+    /// Legacy Boolean predicate over the inputs (requires --ensures)
+    #[arg(long, requires = "ensures")]
     requires: Option<String>,
-    /// Also preserve the specification and outputs of this trusted source file
+    /// Preserve the trusted source's signature, clauses and outputs
     #[arg(long)]
     against: Option<PathBuf>,
     /// Print one machine-readable outcome
@@ -32,329 +32,335 @@ pub struct Options {
     json: bool,
 }
 
-const DOMAIN: &str = "boolean and signed 32-bit integer inputs; exact safe integer arithmetic";
+#[derive(clap::Args)]
+pub struct VerifyOptions {
+    /// A standalone Tangi source file
+    path: PathBuf,
+    /// Print all verification outcomes as one JSON document
+    #[arg(long)]
+    json: bool,
+}
+
+const DOMAIN: &str = "boolean and signed 32-bit integer inputs, finite records/enums/Option; exact safe integer arithmetic; pure acyclic local calls";
+
+fn load(path: &Path) -> Result<(String, Program)> {
+    let source = std::fs::read_to_string(path)?;
+    let program = Parser::new(&source)
+        .parse_program()
+        .map_err(|errors| anyhow::anyhow!("invalid source; run tangi check: {errors:?}"))?;
+    if let Some(diagnostic) = Checker::new()
+        .check(&program)
+        .into_iter()
+        .find(|diagnostic| diagnostic.severity == Severity::Error)
+    {
+        anyhow::bail!("{}", diagnostic.message);
+    }
+    Ok((source, program))
+}
 
 impl Options {
     pub fn run(self) -> Result<()> {
         let mut context = Vec::new();
-        let outcome = self.prepare(&self.path, &mut context).and_then(|mut plan| {
-            if let Some(path) = &self.against {
-                ensure!(!same_file::is_same_file(path, &self.path)?, "baseline must be a separate file");
-                let prior = self.prepare(path, &mut Vec::new()).context("cannot check trusted baseline")?;
-                if plan.declarations != prior.declarations || plan.names != prior.names || plan.visibility != prior.visibility || plan.result != prior.result || plan.goal != prior.goal {
-                    return Ok(json!({"status":"specification_changed", "reason":"restore the selected signature and predicates from the trusted baseline"}));
-                }
-                writeln!(plan.declarations, "(define-fun prior () {} {})", prior.result, prior.body)?;
-                plan.goal = format!("(and {} (= output prior))", plan.goal);
-            }
-            writeln!(plan.declarations, "(define-fun output () {} {})", plan.result, plan.body)?;
-            Ok(plan.solve(self.against.is_some()).unwrap_or_else(|error| json!({"status":"unknown", "reason":error.to_string()})))
-        }).unwrap_or_else(|error| json!({"status":"unsupported", "reason":format!("{error:#}")}));
+        let outcome = self.prepare(&mut context).unwrap_or_else(unsupported);
         if self.json {
-            let report = json!({"schema":1, "function":self.function, "requires":self.requires, "ensures":self.ensures, "domain":DOMAIN, "against":self.against.as_ref().map(|p| p.to_string_lossy()), "context":context, "outcome":outcome});
-            println!("{report}");
-        } else {
             println!(
-                "{}: {} under {} ensures {} ({DOMAIN})",
-                outcome["status"].as_str().unwrap_or("unknown"),
-                self.function,
-                self.requires.as_deref().unwrap_or("true"),
-                self.ensures
+                "{}",
+                json!({"schema":1,"function":self.function,"requires":self.requires,"ensures":self.ensures,"domain":DOMAIN,"against":self.against.as_ref().map(|path| path.to_string_lossy()),"context":context,"outcome":outcome})
             );
-            if let Some(path) = &self.against {
-                println!("comparison baseline: {}", path.display());
+        } else {
+            print_outcome(&self.function, &outcome);
+        }
+        ensure!(outcome["status"] == "proved", "no proof established");
+        Ok(())
+    }
+    fn prepare(&self, context: &mut Vec<Value>) -> Result<Value> {
+        if let Some(path) = &self.against {
+            ensure!(
+                !same_file::is_same_file(path, &self.path)?,
+                "baseline must be a separate file"
+            );
+        }
+        let (source, program) = load(&self.path)?;
+        let mut engine = Engine::new(&program)?;
+        for item in &program.items {
+            if let ItemKind::Function(function) = &item.kind {
+                for (role, selected) in [
+                    ("implementation", Some(self.function.as_str())),
+                    ("requires", self.requires.as_deref()),
+                    ("ensures", self.ensures.as_deref()),
+                ] {
+                    if selected == Some(function.name.as_str()) {
+                        context.push(json!({"role":role,"name":function.name,"line":item.span.line,"source":source.get(item.span.start..item.span.end).context("invalid declaration span")?}));
+                    }
+                }
+            }
+        }
+        let result = if let Some(ensures) = &self.ensures {
+            engine.legacy(&self.function, self.requires.as_deref(), ensures)?
+        } else {
+            engine.native(&self.function)?
+        };
+        let mut prior_result = None;
+        if let Some(path) = &self.against {
+            let (_, prior_program) = load(path).context("cannot check trusted baseline")?;
+            let mut prior = Engine::new(&prior_program)?;
+            // Resolve both signatures before comparing: number and boolean have
+            // different shapes even though both happen to be scalar SMT sorts.
+            let current_signature = specification(
+                &engine,
+                &self.function,
+                self.requires.as_deref(),
+                self.ensures.as_deref(),
+            )?;
+            let prior_signature = specification(
+                &prior,
+                &self.function,
+                self.requires.as_deref(),
+                self.ensures.as_deref(),
+            )
+            .context("cannot check trusted baseline")?;
+            if current_signature != prior_signature {
+                return Ok(
+                    json!({"status":"specification_changed","reason":"restore the selected signature and clauses from the trusted baseline"}),
+                );
+            }
+            // Share the datatype registry so symbols in the two bodies use
+            // identical sorts, regardless of type declaration order.
+            prior.smt = std::mem::take(&mut engine.smt);
+            let previous = if let Some(ensures) = &self.ensures {
+                prior.legacy(&self.function, self.requires.as_deref(), ensures)?
+            } else {
+                prior.native(&self.function)?
+            };
+            ensure!(
+                engine
+                    .inputs
+                    .iter()
+                    .map(|(name, term)| (name, &term.ty))
+                    .eq(prior.inputs.iter().map(|(name, term)| (name, &term.ty))),
+                "baseline input type shape changed"
+            );
+            if engine.legacy_spec != prior.legacy_spec {
+                return Ok(
+                    json!({"status":"specification_changed","reason":"restore the trusted predicate semantics"}),
+                );
+            }
+            engine.smt = prior.smt;
+            engine.goals.extend(prior.goals);
+            engine.entry_goals.extend(prior.entry_goals);
+            prior_result = Some(previous);
+        }
+        Ok(engine
+            .solve(&result, prior_result.as_ref())
+            .unwrap_or_else(|error| json!({"status":"unknown","reason":format!("{error:#}")})))
+    }
+}
+
+impl VerifyOptions {
+    pub fn run(self) -> Result<()> {
+        let outcome = self.prepare().unwrap_or_else(
+            |error| json!({"status":"unsupported","reason":format!("{error:#}"),"results":[]}),
+        );
+        if self.json {
+            println!(
+                "{}",
+                json!({"schema":1,"domain":DOMAIN,"outcome":outcome,"results":outcome["results"]})
+            );
+        } else {
+            if let Some(results) = outcome["results"].as_array() {
+                for result in results {
+                    print_outcome(
+                        result["name"].as_str().unwrap_or("unknown"),
+                        &result["outcome"],
+                    );
+                }
             }
             if let Some(reason) = outcome["reason"].as_str() {
-                println!("{reason}");
-            }
-            if let Some(inputs) = outcome.get("inputs") {
-                println!("inputs: {inputs}; result: {}", outcome["result"]);
-                if let Some(prior) = outcome.get("baselineResult") {
-                    println!("baseline result: {prior}");
-                }
+                println!(
+                    "{}: {reason}",
+                    outcome["status"].as_str().unwrap_or("unknown")
+                );
             }
         }
         ensure!(outcome["status"] == "proved", "no proof established");
         Ok(())
     }
-
-    fn prepare(&self, path: &std::path::Path, context: &mut Vec<Value>) -> Result<Plan> {
-        let source = std::fs::read_to_string(path)?;
-        let program = Parser::new(&source)
-            .parse_program()
-            .map_err(|_| anyhow::anyhow!("invalid source; run tangi check"))?;
-        let mut functions = std::collections::HashMap::new();
-        for item in &program.items {
-            let ItemKind::Function(f) = &item.kind else {
-                bail!("expected a standalone file of functions")
-            };
-            if self.json && path == self.path {
-                for (role, selected) in [
-                    ("implementation", Some(&self.function)),
-                    ("requires", self.requires.as_ref()),
-                    ("ensures", Some(&self.ensures)),
-                ] {
-                    if selected == Some(&f.name) {
-                        context.push(json!({"role":role,"name":f.name,"line":item.span.line,"source":source.get(item.span.start..item.span.end).context("invalid declaration span")?}));
-                    }
+    fn prepare(&self) -> Result<Value> {
+        let (_, program) = load(&self.path)?;
+        let index = Engine::new(&program)?;
+        let mut names = index
+            .functions
+            .keys()
+            .chain(index.properties.keys())
+            .cloned()
+            .collect::<Vec<_>>();
+        names.sort();
+        ensure!(!names.is_empty(), "file has no verification targets");
+        let mut results = Vec::new();
+        for name in names {
+            let mut engine = Engine::new(&program)?;
+            let result = engine.native(&name);
+            let outcome = match result {
+                Ok(result) => engine.solve(&result, None).unwrap_or_else(
+                    |error| json!({"status":"unknown","reason":format!("{error:#}")}),
+                ),
+                Err(error)
+                    if error.to_string()
+                        == "function has no postcondition, invariant or caller obligations" =>
+                {
+                    json!({"status":"not_applicable","reason":"no verification obligations"})
                 }
-            }
-            ensure!(
-                functions.insert(f.name.as_str(), f).is_none(),
-                "duplicate function {}",
-                f.name
-            );
+                Err(error) => unsupported(error),
+            };
+            results.push(json!({"name":name,"outcome":outcome}));
         }
-        if let Some(d) = Checker::new()
-            .check(&program)
-            .into_iter()
-            .find(|d| d.severity == Severity::Error)
-        {
-            bail!("{}", d.message);
-        }
-        let get = |name: &str| {
-            functions
-                .get(name)
-                .copied()
-                .with_context(|| format!("missing function {name}"))
-        };
-        let implementation = get(&self.function)?;
-        ensure!(
-            !implementation.params.is_empty(),
-            "expected at least one input"
-        );
-        let mut plan = Plan {
-            declarations: String::from("(set-logic QF_LIA)\n"),
-            names: Vec::new(),
-            goal: String::new(),
-            visibility: (implementation.exported, implementation.internal),
-            result: sort(implementation.return_type.as_ref())?,
-            body: String::new(),
-        };
-        let mut args = Vec::new();
-        for (i, p) in implementation.params.iter().enumerate() {
-            let sort = sort(p.type_ann.as_ref())?;
-            let symbol = format!("p{i}");
-            writeln!(plan.declarations, "(declare-const {symbol} {sort})")?;
-            if sort == "Int" {
-                writeln!(
-                    plan.declarations,
-                    "(assert (and (<= (- 2147483648) {symbol}) (<= {symbol} 2147483647)))"
-                )?;
-            }
-            args.push((symbol, sort));
-            plan.names.push(p.name.clone());
-        }
-        if let Some(name) = &self.requires {
-            let predicate = translate(get(name)?, &args, "Bool")?;
-            writeln!(plan.declarations, "(assert {predicate})")?;
-        }
-        plan.body = translate(implementation, &args, plan.result)?;
-        args.push(("output".into(), plan.result));
-        plan.goal = translate(get(&self.ensures)?, &args, "Bool")?;
-        Ok(plan)
+        let proved = results
+            .iter()
+            .any(|result| result["outcome"]["status"] == "proved");
+        let all = results.iter().all(|result| {
+            matches!(
+                result["outcome"]["status"].as_str(),
+                Some("proved" | "not_applicable")
+            )
+        });
+        Ok(json!({"status":if all && proved { "proved" } else { "unproved" },"results":results}))
     }
 }
 
-fn sort(ty: Option<&TypeExpr>) -> Result<&'static str> {
-    if let Some(TypeExprKind::Named {
-        name,
-        type_args,
-        bounds,
-    }) = ty.map(|t| &t.kind)
-        && type_args.is_empty()
-        && bounds.is_empty()
-    {
-        match name.as_str() {
-            "number" => return Ok("Int"),
-            "boolean" => return Ok("Bool"),
+fn unsupported(error: anyhow::Error) -> Value {
+    json!({"status":"unsupported","reason":format!("{error:#}")})
+}
+fn print_outcome(name: &str, outcome: &Value) {
+    println!(
+        "{}: {name}",
+        outcome["status"].as_str().unwrap_or("unknown")
+    );
+    if let Some(reason) = outcome["reason"].as_str() {
+        println!("{reason}");
+    }
+    if let Some(inputs) = outcome.get("inputs") {
+        println!("inputs: {inputs}; result: {}", outcome["result"]);
+    }
+    if let Some(result) = outcome.get("baselineResult") {
+        println!("baseline result: {result}");
+    }
+}
+
+fn canonical(mut value: Value) -> Value {
+    fn strip(value: &mut Value) {
+        match value {
+            Value::Object(object) => {
+                for field in ["span", "id", "ty", "target", "default_scope"] {
+                    object.remove(field);
+                }
+                for value in object.values_mut() {
+                    strip(value);
+                }
+            }
+            Value::Array(values) => {
+                for value in values {
+                    strip(value);
+                }
+            }
             _ => {}
         }
     }
-    bail!("explicit number or boolean annotations required")
+    strip(&mut value);
+    value
 }
 
-fn translate(f: &FunctionDecl, args: &[(String, &str)], expected: &str) -> Result<String> {
-    ensure!(
-        !f.async_fn
-            && f.type_params.is_empty()
-            && f.params.len() == args.len()
-            && sort(f.return_type.as_ref())? == expected,
-        "unsupported signature for {}",
-        f.name
-    );
-    let mut bindings = std::collections::HashMap::new();
-    for (p, (symbol, expected)) in f.params.iter().zip(args) {
-        ensure!(
-            p.default.is_none()
-                && p.destructure.is_none()
-                && sort(p.type_ann.as_ref())? == *expected
-                && bindings.insert(p.name.as_str(), symbol.as_str()).is_none(),
-            "invalid parameter {} in {}",
-            p.name,
-            f.name
-        );
+fn specification(
+    engine: &Engine<'_>,
+    selected: &str,
+    _requires: Option<&str>,
+    _ensures: Option<&str>,
+) -> Result<Value> {
+    let signature = |function: &FunctionDecl| -> Result<Value> {
+        Ok(
+            json!({"exported":function.exported,"internal":function.internal,"async":function.async_fn,"generics":function.type_params,"params":function.params.iter().map(|param| Ok(json!({"name":param.name,"shape":format!("{:?}", engine.param_ty(param, function)?),"default":canonical(serde_json::to_value(&param.default)?),"destructure":param.destructure}))).collect::<Result<Vec<_>>>()?,"result":format!("{:?}", engine.types.resolve(function.return_type.as_ref())?),"contracts":canonical(serde_json::to_value(&function.contracts)?)}),
+        )
+    };
+    fn reference_name(value: &Value) -> Option<String> {
+        let kind = value.get("kind")?;
+        if let Some(name) = kind.get("Identifier").and_then(Value::as_str) {
+            return Some(name.to_owned());
+        }
+        let member = kind.get("Member")?;
+        Some(format!(
+            "{}.{}",
+            reference_name(&member["object"])?,
+            member["field"].as_str()?
+        ))
     }
-    // Each leaf has magnitude <= 2^31. Addition/subtraction cannot exceed
-    // the sum of leaf magnitudes, even after substituting the result.
-    let mut remaining = 1024;
-    term(&f.body, &bindings, &mut remaining).with_context(|| format!("{}: expected one pure expression over inputs, i32 constants, +/- , comparisons, Boolean operators or if", f.name))
-}
-
-fn term(
-    expr: &Expr,
-    bindings: &std::collections::HashMap<&str, &str>,
-    remaining: &mut usize,
-) -> Result<String> {
-    ensure!(*remaining > 0, "proof expression too large");
-    *remaining -= 1;
-    let mut emit = |part: &Expr| term(part, bindings, remaining);
-    Ok(match &expr.kind {
-        ExprKind::Bool(b) => b.to_string(),
-        ExprKind::Number(n)
-            if n.bytes().all(|b| b.is_ascii_digit()) && (!n.starts_with('0') || n == "0") =>
+    fn referenced(value: &Value, pending: &mut Vec<String>) {
+        if let Some(name) = reference_name(value) {
+            pending.push(name);
+        }
+        if let Some(field) = value
+            .get("kind")
+            .and_then(|kind| kind.get("Member"))
+            .and_then(|member| member["field"].as_str())
         {
-            n.parse::<i32>()?.to_string()
+            pending.push(format!(".{field}"));
         }
-        ExprKind::Identifier(name) => bindings
-            .get(name.as_str())
-            .context("unknown input")?
-            .to_string(),
-        ExprKind::Grouped(inner) => emit(inner)?,
-        ExprKind::Block(items) if items.len() == 1 => {
-            let ItemKind::Expr(inner) = &items[0].kind else {
-                bail!("not an expression")
-            };
-            emit(inner)?
-        }
-        ExprKind::Unary { op, operand } => {
-            let op = match op {
-                UnaryOp::Neg => "-",
-                UnaryOp::Not => "not",
-            };
-            format!("({op} {})", emit(operand)?)
-        }
-        ExprKind::Binary { left, op, right } => {
-            let op = match op {
-                BinOp::Add => "+",
-                BinOp::Sub => "-",
-                BinOp::Eq => "=",
-                BinOp::NotEq => "distinct",
-                BinOp::Lt => "<",
-                BinOp::Gt => ">",
-                BinOp::LtEq => "<=",
-                BinOp::GtEq => ">=",
-                BinOp::And => "and",
-                BinOp::Or => "or",
-                _ => bail!("unsupported arithmetic"),
-            };
-            format!("({op} {} {})", emit(left)?, emit(right)?)
-        }
-        ExprKind::If {
-            branches,
-            otherwise,
-        } => {
-            let mut out = String::new();
-            for branch in branches {
-                write!(
-                    out,
-                    "(ite {} {} ",
-                    emit(&branch.condition)?,
-                    emit(&branch.body)?
-                )?;
+        match value {
+            Value::Object(object) => {
+                for value in object.values() {
+                    referenced(value, pending);
+                }
             }
-            out.push_str(&emit(otherwise)?);
-            out.extend(std::iter::repeat_n(')', branches.len()));
-            out
+            Value::Array(values) => {
+                for value in values {
+                    referenced(value, pending);
+                }
+            }
+            _ => {}
         }
-        _ => bail!("unsupported expression"),
-    })
-}
-
-struct Plan {
-    declarations: String,
-    names: Vec<String>,
-    goal: String,
-    visibility: (bool, bool),
-    result: &'static str,
-    body: String,
-}
-
-impl Plan {
-    fn query(&self, suffix: &str) -> Result<String> {
-        let mut child = Command::new("z3")
-            .args(["-in", "-smt2", "-T:5"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .context("cannot run z3; install Z3 and put it on PATH")?;
-        let mut input = child.stdin.take().context("missing solver input")?;
-        let sent = writeln!(input, "{}{suffix}", self.declarations);
-        drop(input);
-        let answer = child.wait_with_output()?;
-        sent?;
-        ensure!(answer.status.success(), "solver rejected the query");
-        Ok(String::from_utf8(answer.stdout)?.trim().to_owned())
     }
-
-    fn solve(&self, compare: bool) -> Result<Value> {
-        match self.query("(check-sat)")?.as_str() {
-            "unsat" => {
-                return Ok(
-                    json!({"status":"inconsistent", "reason":"no inputs satisfy the precondition"}),
+    let mut pending = Vec::new();
+    let target = if let Some(property) = engine.properties.get(selected) {
+        let body = canonical(serde_json::to_value(&property.body)?);
+        referenced(&body, &mut pending);
+        json!({"params":property.params.iter().map(|param| Ok(json!({"name":param.name,"shape":format!("{:?}", engine.types.resolve(param.type_ann.as_ref())?)}))).collect::<Result<Vec<_>>>()?,"body":body})
+    } else {
+        let function = engine.function(selected)?;
+        for contract in &function.contracts {
+            referenced(&serde_json::to_value(&contract.condition)?, &mut pending);
+        }
+        signature(function)?
+    };
+    let mut clauses = BTreeMap::new();
+    let mut constants = BTreeMap::new();
+    let mut visited = HashSet::new();
+    while let Some(name) = pending.pop() {
+        if !visited.insert(name.clone()) {
+            continue;
+        }
+        if let Some(constant) = engine.constants.get(&name) {
+            let value = canonical(serde_json::to_value(constant)?);
+            referenced(&value, &mut pending);
+            constants.insert(name.clone(), value);
+        }
+        if !engine.functions.contains_key(&name) {
+            if let Some((_, method)) = name.rsplit_once('.') {
+                let suffix = format!(".{method}");
+                pending.extend(
+                    engine
+                        .functions
+                        .keys()
+                        .filter(|candidate| candidate.ends_with(&suffix))
+                        .cloned(),
                 );
             }
-            "sat" => {}
-            _ => bail!("solver could not establish feasibility"),
         }
-        let violation = format!("(assert (not {}))\n(check-sat)", self.goal);
-        match self.query(&violation)?.as_str() {
-            "unsat" => return Ok(json!({"status":"proved"})),
-            "sat" => {}
-            _ => bail!("solver did not decide the postcondition"),
-        }
-        let mut witness = violation;
-        for i in 0..self.names.len() {
-            write!(witness, "\n(get-value (p{i}))")?;
-        }
-        witness.push_str("\n(get-value (output))");
-        if compare {
-            witness.push_str("\n(get-value (prior))");
-        }
-        let answer = self.query(&witness)?;
-        let mut lines = answer.lines();
-        ensure!(lines.next() == Some("sat"), "missing witness");
-        let mut inputs = serde_json::Map::new();
-        for (i, name) in self.names.iter().enumerate() {
-            inputs.insert(name.clone(), value(lines.next(), &format!("p{i}"))?);
-        }
-        let result = value(lines.next(), "output")?;
-        let mut outcome = json!({"status":"counterexample", "inputs":inputs, "result":result});
-        if compare {
-            outcome["baselineResult"] = value(lines.next(), "prior")?;
-        }
-        ensure!(lines.next().is_none(), "unexpected solver output");
-        Ok(outcome)
-    }
-}
-
-fn value(line: Option<&str>, symbol: &str) -> Result<Value> {
-    let raw = line
-        .and_then(|s| s.strip_prefix(&format!("(({symbol} ")))
-        .and_then(|s| s.strip_suffix("))"))
-        .context("malformed solver witness")?;
-    match raw {
-        "true" | "false" => Ok(json!(raw == "true")),
-        _ => {
-            if let Some(n) = raw.strip_prefix("(- ").and_then(|s| s.strip_suffix(')')) {
-                Ok(json!(
-                    n.parse::<i64>()?
-                        .checked_neg()
-                        .context("integer out of range")?
-                ))
-            } else {
-                Ok(json!(raw.parse::<i64>()?))
+        if let Some(predicate) = engine.functions.get(&name) {
+            let body = canonical(serde_json::to_value(&predicate.body)?);
+            referenced(&body, &mut pending);
+            for contract in &predicate.contracts {
+                referenced(&serde_json::to_value(&contract.condition)?, &mut pending);
             }
+            clauses.insert(name, json!({"signature":signature(predicate)?,"body":body}));
         }
     }
+    Ok(json!({"signature":target,"predicates":clauses,"constants":constants}))
 }
