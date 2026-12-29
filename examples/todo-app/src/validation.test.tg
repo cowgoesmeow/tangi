@@ -1,6 +1,25 @@
 import { validateTodo, parseTodo, parseTodos } from "./todo"
 import { Todo, Display } from "./types"
 
+fn deliver(state: number, event: number): number {
+    if event == 0 {
+        1
+    } else if state == 1 {
+        1
+    } else {
+        0
+    }
+}
+
+fn safe(state: number): boolean {
+    state != 2
+}
+
+test "a late resend cannot revive a cancelled reminder" {
+    assert Model.explore(3, 2, 0, deliver, safe) == 2
+    assert Model.replay(3, 2, 0, deliver, safe, [0, 1]) == 1
+}
+
 test "normalizing a reminder twice is the same as applying it once" {
     Property.integers(73, 100, (minutes) => {
             const once = Number.clamp(minutes, 0, 1440)

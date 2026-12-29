@@ -54,6 +54,8 @@ for (const name of ["new react", "new tanstack", "existing-react", "existing-tan
     writeFileSync(domain, logic.replace('Draft -> "Draft"', 'Draft -> missingValue'));
     await browser("wait", "vite-error-overlay");
     writeFileSync(domain, logic);
+    // The old component stays mounted behind the error overlay during recovery.
+    await browser("wait", "--fn", "!document.querySelector('vite-error-overlay')");
     await wait("Remaining: Review the content");
     await browser("find", "role", "checkbox", "check", "--name", "Content reviewed");
     await click("Submit for review");

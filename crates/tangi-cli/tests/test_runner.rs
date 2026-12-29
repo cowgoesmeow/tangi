@@ -35,6 +35,7 @@ fn property_and_contract_failures_reach_the_json_report() {
 test "range" { Property.integers(17, 100, (n) => n == 0) }
 test "empty" { Property.arrays(5, 8, (xs) => Array.length(xs) > 0) }
 test "stock" { Contract.invariant(false, "negative stock") }
+test "race" { Model.explore(5, 2, 0, (s, a) => s + a + 1, (s) => s != 4) }
 "#,
     )]);
     for host in ["node", "bun"] {
@@ -50,6 +51,7 @@ test "stock" { Contract.invariant(false, "negative stock") }
             "reduced=-1:",
             "seed=5 case=1 original=[] reduced=[]",
             "Contract.invariant: negative stock",
+            "Model initial=0 actions=[1,1] state=4: invariant failed",
         ] {
             assert!(text.contains(message), "{text}");
         }

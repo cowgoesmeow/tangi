@@ -828,16 +828,28 @@ impl<'a> TypeScriptGenerator<'a> {
         template: &str,
         arg_strings: &[String],
     ) -> String {
-        if template.starts_with("$tangiProperty<") {
-            if self.property_helper.is_none() {
-                self.property_helper = Some(self.fresh_capture_name());
+        for marker in ["$tangiProperty", "$tangiModel"] {
+            if !template.starts_with(marker) {
+                continue;
             }
-            let name = self
-                .property_helper
-                .as_deref()
-                .expect("allocated property helper");
+            let property = marker == "$tangiProperty";
+            let binding = if property {
+                &self.property_helper
+            } else {
+                &self.model_helper
+            };
+            let name = if let Some(name) = binding {
+                name
+            } else {
+                let fresh = self.fresh_capture_name();
+                if property {
+                    self.property_helper.insert(fresh)
+                } else {
+                    self.model_helper.insert(fresh)
+                }
+            };
             return super::super::expand_codegen_template(
-                &template.replacen("$tangiProperty", name, 1),
+                &template.replacen(marker, name, 1),
                 arg_strings,
             );
         }

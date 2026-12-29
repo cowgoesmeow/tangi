@@ -80,6 +80,10 @@ function type(expression: string): string {
   throw new Error(`Unknown compiler type: ${s}`);
 }
 const descriptions: Record<string, string> = {
+  explore:
+    "Explore every reachable state in breadth-first order. Return the number visited or throw with a shortest failing action list.",
+  replay:
+    "Follow one list of action IDs, checking each state. Return the final state or throw at the first failure.",
   requires: "Check an input assumption. False throws with the supplied label.",
   ensures: "Check a result before returning it. False throws with the supplied label.",
   invariant: "Check a state rule at this point. Repeat it after each transition.",

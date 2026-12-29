@@ -1,0 +1,7 @@
+export fn toggle(): number {
+    Model.explore(2, 1, 0, (s, a) => 1 - s, (s) => s <= 1)
+}
+
+export fn repeat(): number {
+    Model.replay(2, 1, 0, (s, a) => 1 - s, (s) => s <= 1, [0, 0])
+}

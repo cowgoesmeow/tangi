@@ -519,6 +519,7 @@ pub(crate) struct TypeScriptGenerator<'a> {
     /// One module-local helper, named against bindings in every nested scope.
     pub(super) filter_map_helper: Option<String>,
     pub(super) property_helper: Option<String>,
+    pub(super) model_helper: Option<String>,
     pub(super) record_helper: Option<String>,
     error_constructor: Option<String>,
     pub(super) validation_helpers: std::collections::BTreeMap<String, String>,
@@ -557,6 +558,7 @@ impl<'a> TypeScriptGenerator<'a> {
             needs_deep_equal: false,
             filter_map_helper: None,
             property_helper: None,
+            model_helper: None,
             record_helper: None,
             error_constructor: None,
             validation_helpers: std::collections::BTreeMap::new(),
@@ -610,6 +612,7 @@ impl<'a> TypeScriptGenerator<'a> {
             || self.error_constructor.is_some()
             || self.filter_map_helper.is_some()
             || self.property_helper.is_some()
+            || self.model_helper.is_some()
             || !self.projection_bindings.is_empty())
             && !program.items.iter().any(|item| match &item.kind {
                 ItemKind::Import(_) | ItemKind::ReExport(_) | ItemKind::DefaultExport(_) => true,
@@ -696,9 +699,17 @@ impl<'a> TypeScriptGenerator<'a> {
         if self.needs_deep_equal {
             prefix.push(deep_equal_doc());
         }
-        if let Some(name) = &self.property_helper {
-            let helper = include_str!("../../stdlib/property.ts.inc");
-            // Hoist once, outside caller scopes, even when the file has several properties.
+        for (binding, helper) in [
+            (
+                &self.property_helper,
+                include_str!("../../stdlib/property.ts.inc"),
+            ),
+            (
+                &self.model_helper,
+                include_str!("../../stdlib/model.ts.inc"),
+            ),
+        ] {
+            let Some(name) = binding else { continue };
             let helper = if self.ctx.local_names.contains("globalThis") {
                 let error = if self.ctx.local_names.contains("Error") {
                     "TypeError"
