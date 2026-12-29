@@ -47,6 +47,25 @@ export fn sample(): Promise<string> {
     expected: "logged",
   },
   {
+    module: "Contract",
+    title: "Catch a negative inventory count",
+    source: `export fn sample(): number {
+    const remaining = 7 - 3
+    Contract.invariant(remaining >= 0, "negative stock")
+    remaining
+}`,
+    expected: "4",
+  },
+  {
+    module: "Property",
+    title: "Check that reversing twice restores the list",
+    source: `export fn sample(): string {
+    Property.arrays(17, 100, (xs) => Array.reverse(Array.reverse(xs)) == xs)
+    "100 samples passed"
+}`,
+    expected: "100 samples passed",
+  },
+  {
     module: "Date",
     title: "Format the Unix epoch",
     source: `export fn sample(): string {
