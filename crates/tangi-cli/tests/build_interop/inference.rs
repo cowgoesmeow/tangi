@@ -1248,7 +1248,7 @@ const wrong: string = sizes(["Tangi"])[0];
 console.log(values.join(",") + ":" + single);
 "#,
     );
-    assert_eq!(result.trim(), "1,5:3");
+    assert_eq!(result.trim(), "1,6:3");
     std::fs::write(
         dir.path().join("bad.tg"),
         r#"

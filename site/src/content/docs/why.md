@@ -54,6 +54,6 @@ For example, React can own rendering, hooks, event types and requests. Tangi can
 
 - **External data.** A type declaration doesn't validate a server response. Validate untrusted data before turning it into domain values.
 - **Complex library types.** Keep framework-specific generics, overloads and element-specific event handlers in TypeScript when Tangi can't represent them precisely. Start with a small [typed boundary](/projects/interop/).
-- **Adoption risk.** Tangi is experimental. Version 0.39.0 is not published yet; [use an authorized source checkout](/start/#use-from-source). Keep the compiler version fixed, check your TypeScript callers and retain a rollback path. For straightforward UI glue, staying in TSX may be simpler.
+- **Adoption risk.** Tangi is experimental. [Pin the compiler](/start/), check your TypeScript callers and retain a rollback path. For straightforward UI glue, staying in TSX may be simpler.
 
 [Build your first module](/start/) or [compare the two tutorial projects](/tutorials/).

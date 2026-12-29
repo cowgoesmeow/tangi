@@ -1,6 +1,6 @@
 # Tangi 0.39 — compiler and interop contracts
 
-Target: `0.39.0`, matching VSIX `0.39.0`; neither is published yet. Use an authorized private source checkout. Tangi follows Floe `0.38.0-privfloe.1`; archived Floe binaries are not Tangi. [Source setup and migration](https://tangi.cowgoesmoo.org/start/#upgrade) · [Examples and command reference](https://tangi.cowgoesmoo.org/llms-full.txt)
+Compiler `0.39.0`, extension `cowgoesmoo.tangi@0.39.0`, sources `.tg`. Pin with `mise use github:cowgoesmeow/tangi@0.39.0`. [Upgrade from Floe 0.38](https://tangi.cowgoesmoo.org/start/#upgrade) · [Examples and command reference](https://tangi.cowgoesmoo.org/llms-full.txt)
 
 ## Effects and failure
 
@@ -50,4 +50,4 @@ Direct means a checked call or read. An adapter keeps operations that require Ty
 
 - [CLI](https://tangi.cowgoesmoo.org/reference/cli/): run `tangi fmt --check src/`, `tangi check src/` and `tangi build src/`. A formatting skip reports the reason, line and UTF-8 byte column. Correct original source, not generated TypeScript. Mapped TS errors retain generated coordinates. `tangi build --timings=json` distinguishes validated cache reuse from a fresh build.
 - [Editor](https://tangi.cowgoesmoo.org/projects/editor/#check-and-test-while-editing): restart the matching language server after upgrading. Run `tangi check --watch` and `tangi test --watch` in separate terminals. The test watcher does not check every module.
-- [Future release target](https://github.com/cowgoesmeow/tangi-releases/releases/tag/v0.39.0): use only after the release and checksums are published. If mise has not indexed a published tag, use `MISE_USE_VERSIONS_HOST=false mise install github:cowgoesmeow/tangi-releases@0.39.0`. Keep exact versions and checksum validation. Until then, follow the authorized source setup.
+- [Release and checksums](https://github.com/cowgoesmeow/tangi/releases/tag/v0.39.0): if mise has not indexed the tag, use `MISE_USE_VERSIONS_HOST=false mise install github:cowgoesmeow/tangi@0.39.0`. Verify `mise exec -- tangi --version` prints `tangi 0.39.0`.

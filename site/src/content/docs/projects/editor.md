@@ -33,9 +33,9 @@ After switching compiler versions, rerun `tangi install-neovim` and restart the 
 
 ## Install from Open VSX
 
-The Tangi extension target is [cowgoesmoo.tangi](https://open-vsx.org/extension/cowgoesmoo/tangi), version `0.39.0`. It is not published yet. Tangi is independent of the original [Floe project](https://github.com/floeorg/floe); disable old Floe extensions rather than running competing language servers.
+Install [Tangi on Open VSX](https://open-vsx.org/extension/cowgoesmoo/tangi) (`cowgoesmoo.tangi`) or [install the VSIX](#install-the-vsix). Disable the Floe extension when moving a project so only one language server is running.
 
-Until publication, package the extension from an authorized source checkout and select your [source-built compiler](/start/#use-from-source) with `tangi.serverPath`. After publication, open a `.tg` file in a trusted folder and choose **Install compiler** if prompted. The extension verifies both the archive and executable, and stores the compiler privately without modifying `PATH`. Managed downloads require system `tar` and support Linux x64 and ARM64 (glibc) and Windows x64. Highlighting and snippets also work in Restricted Mode.
+Open a `.tg` file in a trusted folder and choose **Install compiler** if prompted. The extension verifies both the archive and executable, and stores the compiler privately without modifying `PATH`. Managed downloads require system `tar` and support Linux x64 and ARM64 (glibc) and Windows x64. Highlighting and snippets also work in Restricted Mode.
 
 Click **Tangi** in the status bar to see the compiler version, path, source and language server status. Automatic discovery checks `tangi.serverPath`, your project’s mise pin, a compatible `PATH` compiler, then the managed cache. Install missing project pins with `mise install` after reviewing the project configuration. For shell builds and CI, [pin the CLI separately](/start/).
 
@@ -47,7 +47,7 @@ Run **Tangi: Create Project** to choose a starter and a new folder. **Tangi: Ope
 
 ## Install the VSIX
 
-After publication, download `tangi-vscode-0.39.0.vsix` and `SHA256SUMS` from the [Tangi 0.39.0 release target](https://github.com/cowgoesmeow/tangi-releases/releases/tag/v0.39.0). These assets are not available yet. Verify the asset against its entry in `SHA256SUMS` before installing (for example `sha256sum tangi-vscode-0.39.0.vsix` on Linux). Then run:
+Download `tangi-vscode-0.39.0.vsix` and `SHA256SUMS` from [Tangi 0.39.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.39.0). Compare `sha256sum tangi-vscode-0.39.0.vsix` with its entry in `SHA256SUMS` before installing. Then run:
 
 ```sh
 code --install-extension ./tangi-vscode-0.39.0.vsix --force

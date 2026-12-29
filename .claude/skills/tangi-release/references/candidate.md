@@ -1,6 +1,6 @@
 # Preparing a candidate
 
-1. Fetch `main` and `dev` with `jj git fetch --remote origin -b main -b dev`. Compare them with the latest private release. Check open issues against shipped changes before planning.
+1. Fetch `main` and `dev` with `jj git fetch --remote origin -b main -b dev`. Compare them with the latest release. Check open issues against shipped changes before planning.
 2. Check `jj workspace list` and existing draft PRs first. Start one temporary JJ workspace from `dev` for `release/tangi-X.Y.Z`, or resume the same release there. Confirm ownership, `pwd`, `jj status` and the expected parent before editing. If the workspace is dirty, active elsewhere or ambiguous, stop and ask instead of creating another.
 3. In that workspace, refresh `tangi-roadmap/README.md` and `TASKS.md`; link the previous tag rather than carrying completed tasks forward. Preserve comparable measurements in `BASELINE.md`. Open one draft PR to `dev` in `cowgoesmeow/tangi` and update it throughout the release. Use `X.Y.Z` consistently across Cargo, package manifests, locks and release notes.
 4. One owner edits, verifies, commits and pushes. Keep a separate commit per task, not a workspace, bookmark, PR or reviewer per task. Work inline unless substantial independent implementation slices have clear file boundaries. Give helpers only their slice and focused checks. The owner runs shared gates once.

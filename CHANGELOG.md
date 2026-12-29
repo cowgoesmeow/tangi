@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased — Tangi
+## [Tangi 0.39.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.39.0)
 
 - Rename the compiler and command to `tangi`, source files to `.tg`, configuration to `tangi.jsonc`, and build output to `.tangi/`. Use `@tangilang/*` integrations and rebuild generated declarations.
+- Pin `github:cowgoesmeow/tangi@0.39.0` with mise. The `cowgoesmoo.tangi` extension verifies the matching compiler before installation. Keep your Floe compiler and project together for rollback.
 
 ## Floe history
 

@@ -6,37 +6,23 @@ Count warm readings in Tangi and call the result from TypeScript. You’ll add a
 
 ## Install the compiler
 
-Tangi 0.39.0 follows Floe `0.38.0-privfloe.1` and is not published yet. Do not install an archived Floe binary and expect Tangi commands to work.
-
-### Use from source
-
-Source is private at `cowgoesmeow/tangi`; repository access is required. In an authorized checkout with Rust, Bun and the platform build prerequisites installed:
+Use [mise](https://mise.jdx.dev/getting-started.html) to pin Tangi for this project and [Bun](https://bun.sh/) to run the example. The pin lets teammates rebuild the same JavaScript even when a newer compiler is available. You can also [download the compiler and checksums](https://github.com/cowgoesmeow/tangi/releases/tag/v0.39.0) for Linux x64 and ARM64 (glibc) or Windows x64.
 
 ```sh
-bun install --frozen-lockfile
-cargo build --locked --release -p tangi
-export PATH="$PWD/target/release:$PATH"
-tangi --version
-tangi init ice-log
+mise exec github:cowgoesmeow/tangi@0.39.0 -- tangi init ice-log
 cd ice-log
-bun install
-```
-
-Expect `tangi 0.39.0`. Keep the absolute binary path available in later shells, or configure your editor's `tangi.serverPath`. On Windows, add `target/release` to `PATH` using PowerShell instead of `export`. Until publication, omit the tutorials' `mise exec --` prefix and use this compiler directly.
-
-### Install after publication
-
-Once the [release and checksums](https://github.com/cowgoesmeow/tangi-releases/releases/tag/v0.39.0) exist, install [mise](https://mise.jdx.dev/getting-started.html) and [Bun](https://bun.sh/), then pin the compiler:
-
-```sh
-mise exec github:cowgoesmeow/tangi-releases@0.39.0 -- tangi init ice-log
-cd ice-log
-mise use github:cowgoesmeow/tangi-releases@0.39.0
+mise use github:cowgoesmeow/tangi@0.39.0
 mise exec -- tangi --version
 bun install
 ```
 
+Expect `tangi 0.39.0`. If you installed the standalone binary, run `tangi init ice-log`, enter `ice-log` and run `bun install`. Use `tangi` directly instead of `mise exec -- tangi`.
+
 Commit `mise.toml` so teammates can run `mise install`. With mise activated you can omit `mise exec --`. If a published pin is missing from mise’s mirror, use `MISE_USE_VERSIONS_HOST=false mise install` to query GitHub directly. Do not bypass checksums or switch to `latest`. In PowerShell, set `$env:MISE_USE_VERSIONS_HOST = 'false'` first.
+
+### Use from source
+
+To work on the compiler itself, check out [the 0.39.0 source](https://github.com/cowgoesmeow/tangi/tree/v0.39.0). Run `bun install --frozen-lockfile` and `cargo build --locked --release -p tangi`. Add `target/release` to `PATH` or select its executable in your editor.
 
 ## Package imports
 
@@ -92,11 +78,11 @@ Keep the previous Floe `0.38.0-privfloe.1` compiler, editor, source, lockfile an
 
 1. Rename `.fl` source files to `.tg` and `floe.jsonc` to `tangi.jsonc`. Change `floe` commands to `tangi`.
 2. Update package configuration from `floe` to `tangi`, package imports from `#floe/*` to `#tangi/*`, npm integrations from `@floeorg/*` to `@tangilang/*`, and `FLOE_*` environment variables to `TANGI_*`. Review scripts, CI, bundler configuration and TypeScript callers, not just source.
-3. Regenerate output with the new compiler. `.tangi/` replaces `.floe/`; do not mix generated helpers or declarations from the two toolchains.
+3. Keep the last build for rollback, then start with a clean output directory. `.tangi/` replaces `.floe/`. If both compilers target `dist/`, move the old generated files aside first. Tangi will not overwrite files it does not own.
 4. Disable the old Floe editor extension and use the [Tangi editor setup](/projects/editor/). Restart the language server.
 5. Run `tangi fmt --check src/`, `tangi check src/`, rebuild producers before consumers and run your existing TypeScript checks and application tests. Exercise failures as well as successes.
 
-Until publication, use the authorized source build above. After publication, replace the Floe mise entry with `github:cowgoesmeow/tangi-releases@0.39.0` and refresh only that tool in the lockfile. Do not point the old Floe release repository at a Tangi version.
+Replace the Floe mise entry with `github:cowgoesmeow/tangi@0.39.0` and refresh only that tool in the lockfile. The [Floe archive](https://github.com/cowgoesmeow/floe-releases/releases) still serves earlier pins.
 
 For rollback, restore the complete previous artifact first, then its Floe source, compiler pin, editor, configuration and lockfile. A renamed source tree with an old compiler is not a rollback.
 
