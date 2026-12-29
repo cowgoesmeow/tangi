@@ -340,6 +340,9 @@ pub struct Checker {
     /// Maps interface names (Window, Navigator, Console, etc.) to their Record types.
     /// Used by `resolve_type_to_concrete()` to resolve member access on globals.
     ambient_types: HashMap<String, Type>,
+    /// Constructor/static values whose names also denote ambient instance types.
+    /// Kept separate so a type annotation never resolves to the constructor.
+    ambient_constructors: HashMap<String, Type>,
     /// Names of ambient namespaces from TypeScript lib files: `Intl`, `NodeJS`,
     /// `JSX`, and any nested one such as `A.B`. `ambient_types` holds a
     /// namespace member under its bare name and loses the namespace, so this
@@ -623,6 +626,7 @@ impl Checker {
             jsx_callback_hints: HashMap::new(),
             jsx_children_hints: HashMap::new(),
             ambient_types: HashMap::new(),
+            ambient_constructors: HashMap::new(),
             ambient_namespaces: HashSet::new(),
             imported_root_names: HashSet::new(),
             missing_npm_packages: HashMap::new(),
@@ -710,11 +714,13 @@ impl Checker {
         self.ambient_types = ambient.types;
         self.ambient_namespaces = ambient.namespaces;
 
-        // Preserve Floe-specific types (Response, Error, Event) from stdlib
+        // These stdlib instance shapes remain available for type resolution.
+        // Their ambient constructor values belong to the value namespace.
         const PRESERVED: &[&str] = &["Response", "Error", "Event"];
 
         for (name, ty) in ambient.globals {
             if PRESERVED.contains(&name.as_str()) {
+                self.ambient_constructors.insert(name, ty);
                 continue;
             }
             // Same rule, read from the stdlib instead of a list: a global
@@ -726,10 +732,10 @@ impl Checker {
             if self.stdlib.declares_type(&name) {
                 continue;
             }
-            // Skip constructor entries (`declare var Foo: { prototype: Foo }`)
-            // that shadow interface definitions — we want the interface for
-            // member access, not the constructor object.
+            // A constructor and its instance interface share a spelling, but
+            // member access on the value must retain the constructor surface.
             if self.ambient_types.contains_key(&name) && matches!(ty, Type::Record(_)) {
+                self.ambient_constructors.insert(name, ty);
                 continue;
             }
             if name == "fetch" {

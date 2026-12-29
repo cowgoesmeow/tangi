@@ -467,8 +467,7 @@ impl Checker {
         Some(ty)
     }
 
-    fn check_identifier(&mut self, name: &str, span: Span) -> Type {
-        self.unused.used_names.insert(name.to_string());
+    fn check_variant_ambiguity(&mut self, name: &str, span: Span) {
         // Check for ambiguous bare variant usage
         let unions = self.ambiguous_variants.get(name).cloned().map(|unions| {
             unions
@@ -501,6 +500,11 @@ impl Checker {
                 .with_error_code(ErrorCode::AmbiguousVariant),
             );
         }
+    }
+
+    fn check_identifier(&mut self, name: &str, span: Span) -> Type {
+        self.unused.used_names.insert(name.to_string());
+        self.check_variant_ambiguity(name, span);
         // Type declarations (records, unions, aliases, string literal unions) are
         // never runtime values. Union variants are in the value scope but not
         // type_defs, so they are correctly allowed through.
@@ -512,6 +516,11 @@ impl Checker {
                 "type name used as value",
             );
             return Type::Error;
+        }
+        if self.env.lookup_def_span(name).is_none()
+            && let Some(constructor) = self.ambient_constructors.get(name)
+        {
+            return constructor.clone();
         }
         if let Some(ty) = self.env.lookup(name).cloned() {
             // Record (definition_span, reference_span) when the name has a
@@ -709,24 +718,35 @@ impl Checker {
         }
     }
 
+    fn check_flow_bind(&mut self, ty: Type, span: Span) -> Type {
+        let flow = self.ctx.flow.as_mut().expect("inside flow");
+        let ty = if matches!(ty, Type::Promise(_)) {
+            flow.suspends = true;
+            ty.awaited_type()
+        } else {
+            ty
+        };
+        if let Some(error) = ty.result_err() {
+            flow.errors.push(error.clone());
+            return ty.result_ok().cloned().unwrap_or(Type::Unknown);
+        }
+        if ty.is_option() {
+            flow.errors.push(Type::Record(vec![(
+                "kind".into(), Type::StringLiteral("UnwrappedNone".into()),
+            )]));
+            return ty.unwrap_option();
+        }
+        self.emit_error(
+            format!("cannot bind `{ty}` in a flow"), span, ErrorCode::InvalidTryOperator,
+            "expected Result, Option, or a promise of either",
+        );
+        Type::Error
+    }
+
     fn check_unwrap(&mut self, inner: &Expr, span: Span) -> Type {
         let ty = self.check_expr_with_expected(inner, None);
-        if let Some(flow) = &mut self.ctx.flow {
-            let ty = if matches!(ty, Type::Promise(_)) {
-                flow.suspends = true;
-                ty.awaited_type()
-            } else { ty };
-            if let Some(error) = ty.result_err() {
-                flow.errors.push(error.clone());
-                return ty.result_ok().cloned().unwrap_or(Type::Unknown);
-            }
-            if ty.is_option() {
-                flow.errors.push(Type::Record(vec![("kind".into(), Type::StringLiteral("UnwrappedNone".into()))]));
-                return ty.unwrap_option();
-            }
-            self.emit_error(format!("cannot bind `{ty}` in a flow"), span, ErrorCode::InvalidTryOperator,
-                "expected Result, Option, or a promise of either");
-            return Type::Error;
+        if self.ctx.flow.is_some() {
+            return self.check_flow_bind(ty, span);
         }
         // Rule 5: ? only allowed in functions returning Result/Option,
         // OR inside a collect block (where ? accumulates errors)
@@ -6393,6 +6413,13 @@ impl Checker {
             _ => None,
         };
         if let Some(name) = name {
+            // Ambient instance declarations supersede synthetic stdlib shapes,
+            // but never a lexically declared or imported value of the same name.
+            if self.env.lookup_def_span(name).is_none()
+                && let Some(instance @ Type::Record(_)) = self.ambient_types.get(name)
+            {
+                return instance.clone();
+            }
             // Check env first (built-in types, previous imports)
             if let Some(val_ty) = self.env.lookup(name).cloned()
                 && matches!(val_ty, Type::Record(_))
