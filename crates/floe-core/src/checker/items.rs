@@ -599,24 +599,39 @@ impl Checker {
             let ItemKind::Function(decl) = &item.kind else { return None };
             Some((decl.name.as_str(), item))
         }).collect();
+        // A later declaration sees the preceding module values, even if a
+        // caller pulled its body forward. Check each initializer once, in
+        // source order. The caller must not inherit the callee's captures.
+        let mut values = program.items.iter().filter(|item| matches!(item.kind, ItemKind::Const(_))).peekable();
         let mut visited = super::HashSet::new();
         let mut stack = Vec::new();
-        for item in &program.items {
-            stack.push(Work::Visit(item));
+        for item_origin in &program.items {
+            stack.push(Work::Visit(item_origin));
             while let Some(work) = stack.pop() {
                 let item = match work {
                     Work::Visit(item) => item,
                     Work::Body(decl, span, header) => {
+                        self.env.value_cutoff = span.start;
                         self.check_function_body(decl, span, header);
                         continue;
                     }
                     Work::Methods(item) => {
+                        self.env.value_cutoff = item.span.start;
                         self.check_item(item);
                         continue;
                     }
                 };
+                if matches!(item.kind, ItemKind::Import(_)) { continue; }
+                while let Some(value) = values.next_if(|v| v.span.start <= item.span.start) {
+                    self.env.value_cutoff = value.span.start;
+                    self.check_item(value);
+                    if value.span.start > item_origin.span.start {
+                        self.env.deferred_values.insert(value.span.start);
+                    }
+                }
+                self.env.value_cutoff = item.span.start;
                 match &item.kind {
-                    ItemKind::Import(_) => continue,
+                    ItemKind::Const(_) => continue,
                     ItemKind::Function(decl) => {
                         if !visited.insert(item.span) { continue; }
                         functions.remove(decl.name.as_str());
@@ -640,6 +655,8 @@ impl Checker {
                 }
             }
         }
+        self.env.value_cutoff = usize::MAX;
+        self.env.deferred_values.clear();
     }
 
     fn check_function(&mut self, decl: &FunctionDecl, span: Span) {

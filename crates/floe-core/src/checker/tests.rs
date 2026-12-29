@@ -13366,3 +13366,27 @@ fn forward_inference_checks_transitive_inputs_and_results_in_dependency_order() 
         assert!(has_error(&errors, ErrorCode::TypeMismatch), "{errors:?}");
     }
 }
+
+#[test]
+fn forward_calls_keep_each_declarations_lexical_captures() {
+    for source in [
+        "export fn first(): number { later() }
+const seed = 1
+fn later(): number { seed }",
+        "export fn first(): number { later() }
+const seed = 1
+fn later(x: number = seed) { x }",
+        "export fn first(): number { middle() }
+const x = 1
+fn middle() { last() + x }
+const y = x + 1
+fn last() { y }",
+    ] {
+        let errors = check(source);
+        assert!(!errors.iter().any(|d| d.severity == Severity::Error), "{source}: {errors:?}");
+    }
+    let early = check("export fn first() { later() + seed }
+const seed = 1
+fn later() { seed }");
+    assert!(has_error(&early, ErrorCode::UndefinedName), "{early:?}");
+}
