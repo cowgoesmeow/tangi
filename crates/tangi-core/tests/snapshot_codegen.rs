@@ -211,6 +211,14 @@ fn snapshot_contracts_model() {
     insta::assert_snapshot!(compile_fixture("model"));
 }
 #[test]
+fn snapshot_nested_negation() {
+    insta::assert_snapshot!(compile("export fn identity(x: number): number { - -x }"), @r#"
+    export function identity(x: number): number {
+      return -(-x);
+    }
+    "#);
+}
+#[test]
 fn snapshot_hello() {
     let output = compile_fixture("hello");
     insta::assert_snapshot!(output);

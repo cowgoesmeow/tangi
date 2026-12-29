@@ -1,8 +1,8 @@
-# 0.45.0 · Explore and replay finite schedules
+# 0.46.0 · Prove restricted application rules
 
-[Previous plan](https://github.com/cowgoesmeow/tangi/blob/v0.44.0/tangi-roadmap/TASKS.md) · [Baseline](BASELINE.md) · [Roadmap](README.md)
+[Previous plan](https://github.com/cowgoesmeow/tangi/blob/v0.45.0/tangi-roadmap/TASKS.md) · [Baseline](BASELINE.md) · [Roadmap](README.md)
 
-- Check the initial state, explore every reachable transition in breadth-first order, and report a shortest failing schedule. Reject invalid bounds and state IDs instead of silently dropping transitions.
-- Replay explicit action lists with the same checks. Demonstrate a scheduling bug with a known smallest counterexample.
-- Check the generated API in strict TypeScript, actual test hosts, the browser, and the language server. Explain why finite exploration does not cover unmodelled application behavior.
-- Compare against 0.44.0, including rollback, both consumers and the signed distribution matrix.
+- Check pure typed implementation and postcondition functions, with an optional satisfiable precondition, using local Z3. Never execute the module.
+- Specify Boolean and signed 32-bit integer inputs, exact safe arithmetic, and unsupported constructs. Only report proof on unsatisfiability of the violation.
+- Test real solver outcomes, witness values, invalid assumptions, missing solver, unsupported programs and the human guide. Include machine-readable outcomes.
+- Compare against 0.45.0, including rollback, both consumers and the signed distribution matrix.
