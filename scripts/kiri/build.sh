@@ -26,6 +26,8 @@ install -m755 "$binary" /out/
 cd /tmp
 cli=("${runner[@]}" "/out/${binary##*/}")
 [[ $("${cli[@]}" --version | tr -d '\r') == "tangi $version" ]]
+"${cli[@]}" docs Promise.retry --limit 2 > /tmp/retry.txt
+grep -Fq 'Promise.retry(read, 2)' /tmp/retry.txt
 export NVIM_APPNAME=tangi-guest
 "${cli[@]}" install-neovim
 "${cli[@]}" install-neovim --check
