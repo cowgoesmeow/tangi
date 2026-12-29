@@ -549,6 +549,16 @@ fn navigation_follows_scaffolded_package_imports() {
             .unwrap()
             .ends_with("dist/math.js")
     );
+    let map = fs::read_to_string(root.join("dist/math.js.map")).unwrap();
+    assert!(!map.contains("export fn twice"));
+    fs::write(
+        root.join("src/math.tg"),
+        "export fn twice(n: number): number { n * 3 }\n",
+    )
+    .unwrap();
+    let stale = command(root, &["navigate", "definition", "src/app.tsx", "2", "22"]);
+    assert!(!stale.status.success());
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("Stale build"));
 }
 
 #[cfg(unix)]

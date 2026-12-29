@@ -696,7 +696,7 @@ pub(super) fn test_artifacts(
                 {
                     compose(&js, &code, map, None, true)?
                 } else if let Some(inner) = graph.rewrite_maps.get(&path) {
-                    relocate_helper_sources(&compose_maps(&js, inner, &map, true)?)?
+                    relocate_helper_sources(&compose_maps(&js, inner, &map, true, true)?)?
                 } else {
                     relocate_helper_sources(&map)?
                 };
@@ -1779,23 +1779,48 @@ fn compose(
         if let Some(location) = location {
             let mut map = SourceMap::from_json_string(&outer)?;
             map.set_sources([location.source_name(location.module, None)?]);
-            if !include_sources {
-                map.set_source_contents(Vec::new());
-            }
-            return Ok(map.to_json_string());
+            return deployment_map(map, include_sources);
         }
         return Ok(outer);
     };
     if let Some(location) = location {
         inner.set_sources(location.sources(&inner)?);
     }
-    if !include_sources {
-        inner.set_source_contents(Vec::new());
-    }
-    compose_maps(js, &inner, &outer, false)
+    compose_maps(js, &inner, &outer, false, include_sources)
 }
 
-fn compose_maps(js: &Path, inner: &SourceMap, outer: &str, interpolate: bool) -> Result<String> {
+// Keep a per-source freshness check for editor navigation without publishing source text.
+fn deployment_map(mut map: SourceMap, include_sources: bool) -> Result<String> {
+    if include_sources {
+        return Ok(map.to_json_string());
+    }
+    let fingerprints = map
+        .get_source_contents()
+        .map(|content| {
+            content.map(|text| {
+                format!(
+                    "{:016x}",
+                    tangi_core::build::ModuleInterface::fingerprint(text.as_bytes())
+                )
+            })
+        })
+        .collect::<Vec<_>>();
+    map.set_source_contents(Vec::new());
+    let mut json = map.to_json_string();
+    ensure!(json.pop() == Some('}'), "invalid source map object");
+    json.push_str(r#","x_tangi_fingerprints":"#);
+    json.push_str(&serde_json::to_string(&fingerprints)?);
+    json.push('}');
+    Ok(json)
+}
+
+fn compose_maps(
+    js: &Path,
+    inner: &SourceMap,
+    outer: &str,
+    interpolate: bool,
+    include_sources: bool,
+) -> Result<String> {
     let outer = SourceMap::from_json_string(outer)?;
     let table = inner.generate_lookup_table();
     let mut map = SourceMapBuilder::default();
@@ -1835,7 +1860,7 @@ fn compose_maps(js: &Path, inner: &SourceMap, outer: &str, interpolate: bool) ->
             .map(|content| content.map(AsRef::as_ref))
             .collect(),
     );
-    Ok(output.to_json_string())
+    deployment_map(output, include_sources)
 }
 
 #[cfg(test)]
@@ -2271,6 +2296,7 @@ mod source_map_tests {
             &inner.into_sourcemap(),
             &outer.into_sourcemap().to_json_string(),
             false,
+            true,
         )
         .unwrap();
         let composed = SourceMap::from_json_string(&composed).unwrap();
@@ -2442,6 +2468,7 @@ mod source_map_tests {
             &inner,
             &outer.into_sourcemap().to_json_string(),
             false,
+            true,
         )
         .unwrap();
         let composed = SourceMap::from_json_string(&composed).unwrap();

@@ -439,6 +439,30 @@ fn resolve_requests(
     Ok(Value::Array(resolutions))
 }
 
+fn matches_source(
+    current: &str,
+    is_tangi: bool,
+    embedded: Option<&str>,
+    fingerprint: Option<&str>,
+) -> bool {
+    let matches = |source: &str| match embedded {
+        Some(mapped) => source == mapped,
+        None => fingerprint.is_some_and(|value| {
+            u64::from_str_radix(value, 16).ok()
+                == Some(tangi_core::build::ModuleInterface::fingerprint(
+                    source.as_bytes(),
+                ))
+        }),
+    };
+    matches(current)
+        || (is_tangi
+            && Parser::parse(current).is_ok_and(|program| {
+                matches(&tangi_core::codegen::production_map_source(
+                    &program, current,
+                ))
+            }))
+}
+
 fn validate_build(
     artifacts: &[PathBuf],
     disk: &BTreeMap<PathBuf, String>,
@@ -449,6 +473,7 @@ fn validate_build(
     let mut built = BTreeMap::<PathBuf, Vec<PathBuf>>::new();
     for artifact in artifacts {
         let code = fs::read_to_string(artifact)?;
+        let mut fingerprints = Value::Null;
         let map = if let Some(map) = crate::emit::inline_map(&code)? {
             Some(map)
         } else {
@@ -456,6 +481,10 @@ fn validate_build(
             if map_path.is_file() {
                 let text = fs::read_to_string(&map_path)?;
                 let map = oxc_sourcemap::SourceMap::from_json_string(&text)?;
+                if map.get_source_content(0).is_none() {
+                    fingerprints =
+                        serde_json::from_str::<Value>(&text)?["x_tangi_fingerprints"].take();
+                }
                 generated_snapshot.insert(map_path, text);
                 Some(map)
             } else {
@@ -478,14 +507,12 @@ fn validate_build(
                 continue;
             };
             let is_tangi = original.extension().is_some_and(|e| e == "tg");
-            let matches = map.get_source_content(index as u32).is_some_and(|mapped| {
-                mapped.as_ref() == current
-                    || (is_tangi
-                        && Parser::parse(current).is_ok_and(|program| {
-                            tangi_core::codegen::production_map_source(&program, current)
-                                == mapped.as_ref()
-                        }))
-            });
+            let matches = matches_source(
+                current,
+                is_tangi,
+                map.get_source_content(index as u32).map(AsRef::as_ref),
+                fingerprints[index].as_str(),
+            );
             ensure!(
                 matches,
                 "Stale build for {}; run tangi build",
