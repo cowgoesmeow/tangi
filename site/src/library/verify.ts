@@ -33,7 +33,7 @@ for (const example of examples) {
   const exports: Record<string, (fixture?: unknown) => unknown> = {};
   runInNewContext(
     javascript,
-    { exports, console: { log: capture }, Response, URL, URLSearchParams },
+    { exports, console: { log: capture }, Response, URL, URLSearchParams, AbortController },
     { timeout: 1000 },
   );
   const fixture =

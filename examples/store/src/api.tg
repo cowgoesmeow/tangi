@@ -80,6 +80,17 @@ export async fn fetchProduct(id: ProductId): Result<(Product, Array<Review>), Ap
     Ok((toProduct(product), detail.reviews))
 }
 
+// Keep comparison-card order while avoiding a request burst. Domain failures
+// remain per-card values, so one unavailable product does not hide the rest.
+export fn fetchComparisonProducts(
+    ids: Array<ProductId>,
+): Promise<Array<Result<(Product, Array<Review>), ApiError>>> {
+    ids |> Promise.mapConcurrent(3, (id: ProductId, signal: AbortSignal) => {
+        signal |> AbortSignal.throwIfAborted
+        fetchProduct(id)
+    })
+}
+
 // ── Product list with filters ──────────────────────────
 
 fn productsUrl(category: string, search: string, limit: number, skip: number): string {

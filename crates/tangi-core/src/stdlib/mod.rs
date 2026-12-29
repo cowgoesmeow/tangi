@@ -775,7 +775,7 @@ mod tests {
     // ── URL ───────────────────────────────────────────────────
 
     #[test]
-    fn declared_types_is_exactly_the_four_stdlib_types() {
+    fn declared_types_is_exactly_the_public_stdlib_types() {
         // Pin the whole set, not one membership at a time. A new signature
         // that writes `Type::Named("Blob")` must not make `Blob` writable in
         // a type position without a person deciding that it should be.
@@ -783,7 +783,10 @@ mod tests {
         let mut names: Vec<&str> = reg.declared_types().iter().map(String::as_str).collect();
         names.sort_unstable();
 
-        assert_eq!(names, ["Date", "RegExp", "URL", "URLSearchParams"]);
+        assert_eq!(
+            names,
+            ["AbortSignal", "Date", "RegExp", "URL", "URLSearchParams"]
+        );
     }
 
     #[test]
