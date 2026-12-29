@@ -13313,3 +13313,13 @@ export fn bad() {{ flow {{ {input}? }} }}"));
         assert!(errors.iter().any(|d| d.message.contains("cannot bind")), "{errors:?}");
     }
 }
+
+#[test]
+fn forward_calls_validate_arguments_and_do_not_hoist_values() {
+    let bad = check("fn a() { b(123) }
+fn b(text: string): string { text }");
+    assert!(has_error(&bad, ErrorCode::TypeMismatch), "{bad:?}");
+    let bad = check("fn a() { later }
+const later = 1");
+    assert!(has_error(&bad, ErrorCode::UndefinedName), "{bad:?}");
+}

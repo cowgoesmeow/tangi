@@ -7,6 +7,13 @@ use super::{
     type_layout,
 };
 
+struct FunctionHeader {
+    parameters: Vec<Type>,
+    result: Type,
+    required: usize,
+    generics: super::HashMap<String, Type>,
+}
+
 /// Returns the span of the last item in a block body, falling back to the body's own span.
 /// Used to point return-type errors at the actual return value instead of the whole function.
 fn last_expr_span(body: &Expr) -> Span {
@@ -578,10 +585,44 @@ impl Checker {
         }
     }
 
+    /// Only function bodies can see later declarations. Value initializers
+    /// keep source order, and every signature is resolved exactly once.
+    pub(super) fn check_module_items(&mut self, program: &Program) {
+        let functions: super::HashMap<_, _> = program.items.iter().filter_map(|item| {
+            let ItemKind::Function(decl) = &item.kind else { return None };
+            Some((decl.name.as_str(), (decl, item.span)))
+        }).collect();
+        let mut pending = super::HashMap::new();
+        for item in &program.items {
+            if matches!(item.kind, ItemKind::Import(_)) { continue; }
+            if matches!(item.kind, ItemKind::Function(_) | ItemKind::ForBlock(_)) {
+                crate::walk::walk_item(item, &mut |expr| {
+                    if let ExprKind::Identifier(name) = &expr.kind
+                        && let Some(&(decl, span)) = functions.get(name.as_str())
+                        && span.start > item.span.start
+                    {
+                        pending.entry(span).or_insert_with(|| self.declare_function(decl, span));
+                    }
+                });
+            }
+            if let ItemKind::Function(decl) = &item.kind
+                && let Some(header) = pending.remove(&item.span)
+            {
+                self.check_function_body(decl, item.span, header);
+            } else {
+                self.check_item(item);
+            }
+        }
+    }
+
+    fn check_function(&mut self, decl: &FunctionDecl, span: Span) {
+        let header = self.declare_function(decl, span);
+        self.check_function_body(decl, span, header);
+    }
+
     #[allow(clippy::too_many_lines)]
     #[allow(clippy::cognitive_complexity)]
-    pub(crate) fn check_function(&mut self, decl: &FunctionDecl, span: Span) {
-        let outer_inferred_inputs = std::mem::take(&mut self.inferred_input_requirements);
+    fn declare_function(&mut self, decl: &FunctionDecl, span: Span) -> FunctionHeader {
         // Hydrate the fn's generic type parameters into `Generic` vars. Each
         // unconstrained name (`T`, `U`, …) becomes a unique Generic variable
         // shared across every occurrence inside the signature. Trait-bounded
@@ -728,6 +769,19 @@ impl Checker {
             self.unused.used_names.insert(decl.name.clone());
         }
         self.unused.defined_names.push((decl.name.clone(), span));
+        FunctionHeader {
+            parameters: param_types,
+            result: return_type,
+            required: required_params,
+            generics: std::mem::replace(&mut self.active_type_params, prev_type_params),
+        }
+    }
+
+    #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
+    fn check_function_body(&mut self, decl: &FunctionDecl, span: Span, header: FunctionHeader) {
+        let FunctionHeader { parameters: param_types, result: return_type, required: required_params, generics } = header;
+        let prev_type_params = std::mem::replace(&mut self.active_type_params, generics);
+        let outer_inferred_inputs = std::mem::take(&mut self.inferred_input_requirements);
 
         // Set up scope for function body
         let prev_return_type = self.ctx.current_return_type.take();

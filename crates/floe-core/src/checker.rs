@@ -1240,12 +1240,7 @@ impl Checker {
             }
         }
 
-        // Second pass: check all items
-        for item in &program.items {
-            if !matches!(item.kind, ItemKind::Import(_)) {
-                self.check_item(item);
-            }
-        }
+        self.check_module_items(program);
         self.complete_type_arguments();
         self.check_stdlib_callback_returns();
 

@@ -514,3 +514,14 @@ export async fn run(r: Result<number, string>, first: (number) -> Promise<number
 })();
 "#);
 }
+
+#[test]
+fn forward_calls_keep_generic_defaults_and_recursive_signatures() {
+    strict_run(r#"
+export fn preview(n: number): number { quote(identity(n)) }
+fn quote(n: number, extra: number = 2): number { n + extra }
+fn identity<T>(n: T): T { n }
+export fn even(n: number): boolean { if n == 0 { true } else { odd(n - 1) } }
+fn odd(n: number): boolean { if n == 0 { false } else { even(n - 1) } }
+"#, "equal(preview(4), 6); equal(even(12), true); equal(even(3), false);");
+}
