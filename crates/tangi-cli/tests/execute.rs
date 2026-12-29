@@ -91,6 +91,39 @@ fn run(root: &Path, host: &str, args: &[&str]) -> Output {
 }
 
 #[test]
+fn bun_does_not_install_imports_from_javascript_adapters() {
+    if Command::new("bun").arg("--version").output().is_err() {
+        return;
+    }
+    let project = tempfile::tempdir().unwrap();
+    fs::write(
+        project.path().join("main.tg"),
+        "import trusted { execute } from \"./adapter\"\nexecute()\n",
+    )
+    .unwrap();
+    fs::write(
+        project.path().join("adapter.ts"),
+        r#"export function execute(): void {
+        void import("tangi-missing-offline-package");
+    }"#,
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_tangi"))
+        .current_dir(project.path())
+        .env("BUN_CONFIG_REGISTRY", "http://127.0.0.1:1/")
+        .args(["run", "main.tg"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("Cannot find package") || error.contains("Cannot find module"),
+        "{error}"
+    );
+    assert!(!project.path().join("node_modules").exists());
+}
+
+#[test]
 fn installed_hosts_run_real_graph_offline_and_forward_arguments_and_exit_status() {
     let project = tempfile::tempdir().unwrap();
     fs::write(project.path().join("package.json"), "{\"type\":\"module\"}").unwrap();

@@ -24,6 +24,15 @@ fn known_type(ty: &Type) -> Option<String> {
         .then_some(rendered)
 }
 
+fn operator_span(source: &str, from: usize, to: usize, operator: &str) -> Option<(usize, usize)> {
+    let gap = source.get(from..to)?;
+    let token = Lexer::new(gap)
+        .tokenize_with_trivia()
+        .into_iter()
+        .find(|token| gap.get(token.span.start..token.span.end) == Some(operator))?;
+    Some((from + token.span.start, from + token.span.end))
+}
+
 /// Operator locations come from the typed AST and lexer, never textual matches
 /// in strings or comments. All offsets remain bytes until the LSP boundary.
 pub(super) fn operators(source: &str, program: &TypedProgram) -> Vec<OperatorInfo> {
@@ -34,13 +43,8 @@ pub(super) fn operators(source: &str, program: &TypedProgram) -> Vec<OperatorInf
                 let Some(input) = known_type(&left.ty) else {
                     return;
                 };
-                let Some(gap) = source.get(left.span.end..right.span.start) else {
-                    return;
-                };
-                let Some(token) = Lexer::new(gap)
-                    .tokenize_with_trivia()
-                    .into_iter()
-                    .find(|token| gap.get(token.span.start..token.span.end) == Some("|>"))
+                let Some((start, end)) =
+                    operator_span(source, left.span.end, right.span.start, "|>")
                 else {
                     return;
                 };
@@ -48,8 +52,8 @@ pub(super) fn operators(source: &str, program: &TypedProgram) -> Vec<OperatorInf
                     .map(|ty| format!("\n\nPipeline result: `{ty}`."))
                     .unwrap_or_default();
                 (
-                    left.span.end + token.span.start,
-                    left.span.end + token.span.end,
+                    start,
+                    end,
                     source[..left.span.end].trim_end().len(),
                     format!(": {input}"),
                     format!(
@@ -62,19 +66,14 @@ pub(super) fn operators(source: &str, program: &TypedProgram) -> Vec<OperatorInf
                     return;
                 };
                 let Some(first) = arms.first() else { return };
-                let Some(gap) = source.get(subject.span.end..first.body.span.start) else {
-                    return;
-                };
-                let Some(token) = Lexer::new(gap)
-                    .tokenize_with_trivia()
-                    .into_iter()
-                    .find(|token| gap.get(token.span.start..token.span.end) == Some("|>"))
+                let Some((start, end)) =
+                    operator_span(source, subject.span.end, first.body.span.start, "|>")
                 else {
                     return;
                 };
                 (
-                    subject.span.end + token.span.start,
-                    subject.span.end + token.span.end,
+                    start,
+                    end,
                     source[..subject.span.end].trim_end().len(),
                     format!(": {input}"),
                     format!(
@@ -100,19 +99,13 @@ pub(super) fn operators(source: &str, program: &TypedProgram) -> Vec<OperatorInf
                 } else {
                     return;
                 };
-                let Some(gap) = source.get(inner.span.end..expr.span.end) else {
-                    return;
-                };
-                let Some(token) = Lexer::new(gap)
-                    .tokenize_with_trivia()
-                    .into_iter()
-                    .find(|token| gap.get(token.span.start..token.span.end) == Some("?"))
+                let Some((start, end)) = operator_span(source, inner.span.end, expr.span.end, "?")
                 else {
                     return;
                 };
                 (
-                    inner.span.end + token.span.start,
-                    inner.span.end + token.span.end,
+                    start,
+                    end,
                     expr.span.end,
                     format!(": {output}"),
                     format!("`{input}` → `{output}`\n\n{propagation}"),

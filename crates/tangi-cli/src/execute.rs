@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -50,6 +51,68 @@ pub(super) fn preview(path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn prepare_maps(
+    artifacts: &mut BTreeMap<PathBuf, String>,
+    originals: &BTreeMap<PathBuf, PathBuf>,
+    host: Host,
+    directory: &Path,
+    root: &Path,
+) -> Result<PathBuf> {
+    // Native source-map consumers resolve URLs reliably, even after graph relocation.
+    for (generated, original) in originals {
+        let map_path = generated.with_extension("js.map");
+        if let Some(body) = artifacts.get_mut(&map_path) {
+            let mut map: serde_json::Value = serde_json::from_str(body)?;
+            if map["sources"]
+                .as_array()
+                .is_some_and(|sources| sources.len() == 1)
+            {
+                map["sources"] = serde_json::json!([url::Url::from_file_path(original)
+                    .map_err(|()| anyhow::anyhow!("invalid source path {}", original.display()))?
+                    .as_str()]);
+                map.as_object_mut()
+                    .context("invalid source map")?
+                    .remove("sourceRoot");
+                *body = serde_json::to_string(&map)?;
+            }
+        }
+    }
+    // Bun does not consistently consume external JS maps. Observe failures without
+    // swallowing them or changing import.meta.main and process.argv for the entry.
+    let monitor = directory.join(".tangi-stack.mjs");
+    if matches!(host, Host::Bun) {
+        let mapper = crate::test_runner::stack::mapper(
+            artifacts,
+            originals,
+            Path::new(".tangi-stack.mjs"),
+            root,
+        )?;
+        std::fs::write(
+            &monitor,
+            format!(
+                r#"{mapper}
+process.on('uncaughtExceptionMonitor', error => {{
+  for (const location of tangiFrames(error)) console.error('    at ' + location);
+}});
+"#
+            ),
+        )?;
+    }
+    Ok(monitor)
+}
+
+fn exit_code(status: std::process::ExitStatus) -> i32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        status
+            .code()
+            .unwrap_or_else(|| 128 + status.signal().unwrap_or(1))
+    }
+    #[cfg(not(unix))]
+    status.code().unwrap_or(1)
+}
+
 pub(super) fn run(path: &Path, host: Host, args: &[OsString]) -> Result<()> {
     let path = source_path(path)?
         .canonicalize()
@@ -96,46 +159,7 @@ pub(super) fn run(path: &Path, host: Host, args: &[OsString]) -> Result<()> {
         .strip_prefix(&root)
         .context("entrypoint is outside its workspace")?;
     let entry = relative.with_extension("js");
-    // Native source-map consumers resolve URLs reliably, even after graph relocation.
-    for (generated, original) in &originals {
-        let map_path = generated.with_extension("js.map");
-        if let Some(body) = artifacts.get_mut(&map_path) {
-            let mut map: serde_json::Value = serde_json::from_str(body)?;
-            if map["sources"]
-                .as_array()
-                .is_some_and(|sources| sources.len() == 1)
-            {
-                map["sources"] = serde_json::json!([url::Url::from_file_path(original)
-                    .map_err(|()| anyhow::anyhow!("invalid source path {}", original.display()))?
-                    .as_str()]);
-                map.as_object_mut()
-                    .context("invalid source map")?
-                    .remove("sourceRoot");
-                *body = serde_json::to_string(&map)?;
-            }
-        }
-    }
-    // Bun does not consistently consume external JS maps. Observe failures without
-    // swallowing them or changing import.meta.main and process.argv for the entry.
-    let monitor = temp.path().join(".tangi-stack.mjs");
-    if matches!(host, Host::Bun) {
-        let mapper = crate::test_runner::stack::mapper(
-            &artifacts,
-            &originals,
-            Path::new(".tangi-stack.mjs"),
-            &root,
-        )?;
-        std::fs::write(
-            &monitor,
-            format!(
-                r#"{mapper}
-process.on('uncaughtExceptionMonitor', error => {{
-  for (const location of tangiFrames(error)) console.error('    at ' + location);
-}});
-"#
-            ),
-        )?;
-    }
+    let monitor = prepare_maps(&mut artifacts, &originals, host, temp.path(), &root)?;
     artifacts.insert(
         PathBuf::from("package.json"),
         "{\"type\":\"module\"}".into(),
@@ -160,7 +184,7 @@ process.on('uncaughtExceptionMonitor', error => {{
     if matches!(host, Host::Node) {
         command.arg("--enable-source-maps");
     } else {
-        command.arg("--preload").arg(monitor);
+        command.arg("--no-install").arg("--preload").arg(monitor);
     }
     if let Some(environment) = &selected {
         for condition in environment.effective_conditions() {
@@ -174,10 +198,7 @@ process.on('uncaughtExceptionMonitor', error => {{
             let target = temp.path().join(directory).join("node_modules");
             if modules.is_dir() && !target.exists() {
                 std::fs::create_dir_all(target.parent().context("missing package directory")?)?;
-                #[cfg(unix)]
-                std::os::unix::fs::symlink(&modules, &target)?;
-                #[cfg(windows)]
-                std::os::windows::fs::symlink_dir(&modules, &target)?;
+                crate::test_runner::link_packages(&modules, &target, executable)?;
             }
         }
     }
@@ -185,16 +206,7 @@ process.on('uncaughtExceptionMonitor', error => {{
         .with_context(|| format!("failed to start {executable}; install it and make it available on PATH (tangi run never installs runtimes)"))?;
     drop(temp);
     if !status.success() {
-        #[cfg(unix)]
-        let code = {
-            use std::os::unix::process::ExitStatusExt;
-            status
-                .code()
-                .unwrap_or_else(|| 128 + status.signal().unwrap_or(1))
-        };
-        #[cfg(not(unix))]
-        let code = status.code().unwrap_or(1);
-        std::process::exit(code);
+        std::process::exit(exit_code(status));
     }
     Ok(())
 }

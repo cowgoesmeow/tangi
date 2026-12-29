@@ -370,46 +370,50 @@ fn main() -> Result<()> {
     result
 }
 
+fn upgrade(check: bool) -> Result<()> {
+    let script = include_str!("../../../install.sh")
+        .split_once("<<'TANGI_NODE'\n")
+        .and_then(|(_, script)| script.strip_suffix("TANGI_NODE\n"))
+        .context("invalid embedded Tangi installer")?;
+    let status = std::process::Command::new("node")
+        .args([
+            "--input-type=module",
+            "--eval",
+            script,
+            "--",
+            "tangi",
+            if check { "check" } else { "upgrade" },
+            "latest",
+            env!("CARGO_PKG_VERSION"),
+        ])
+        .status()
+        .context("tangi upgrade requires Node 22 or later")?;
+    if !status.success() {
+        bail!("could not verify the Tangi release")
+    }
+    Ok(())
+}
+
+fn explain(code: &str, json: bool) -> Result<()> {
+    let code = code.to_ascii_uppercase();
+    let help = tangi_core::checker::ErrorCode::explain(&code).with_context(|| {
+        format!("unknown diagnostic {code}; check the code and compiler version")
+    })?;
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({"schema": 1, "code": code, "help": help})
+        );
+    } else {
+        println!("{code}: {help}");
+    }
+    Ok(())
+}
+
 fn run(command: Command) -> Result<()> {
     match command {
-        Command::Upgrade { check } => {
-            let script = include_str!("../../../install.sh")
-                .split_once("<<'TANGI_NODE'\n")
-                .and_then(|(_, script)| script.strip_suffix("TANGI_NODE\n"))
-                .context("invalid embedded Tangi installer")?;
-            let status = std::process::Command::new("node")
-                .args([
-                    "--input-type=module",
-                    "--eval",
-                    script,
-                    "--",
-                    "tangi",
-                    if check { "check" } else { "upgrade" },
-                    "latest",
-                    env!("CARGO_PKG_VERSION"),
-                ])
-                .status()
-                .context("tangi upgrade requires Node 22 or later")?;
-            if !status.success() {
-                bail!("could not verify the Tangi release")
-            }
-            Ok(())
-        }
-        Command::Explain { code, json } => {
-            let code = code.to_ascii_uppercase();
-            let help = tangi_core::checker::ErrorCode::explain(&code).with_context(|| {
-                format!("unknown diagnostic {code}; check the code and compiler version")
-            })?;
-            if json {
-                println!(
-                    "{}",
-                    serde_json::json!({"schema": 1, "code": code, "help": help})
-                );
-            } else {
-                println!("{code}: {help}");
-            }
-            Ok(())
-        }
+        Command::Upgrade { check } => upgrade(check),
+        Command::Explain { code, json } => explain(&code, json),
         Command::Serve => service::serve(),
         Command::Run { path, host, args } => execute::run(&path, host, &args),
         Command::Preview { path } => execute::preview(&path),
@@ -426,18 +430,15 @@ fn run(command: Command) -> Result<()> {
             emit,
             ..
         } => {
-            if module_json {
-                if module_session {
-                    return cmd_module_session(resolve_imports, platform, environment.as_deref());
-                }
-                return cmd_module(
-                    path.as_deref().context("--module-json requires a file")?,
-                    resolve_imports,
-                    platform,
-                    environment.as_deref(),
-                );
+            if !module_json {
+                return build_output(path, out_dir, root_dir, emit, emit_stdout);
             }
-            build_output(path, out_dir, root_dir, emit, emit_stdout)
+            let env = environment.as_deref();
+            if module_session {
+                return cmd_module_session(resolve_imports, platform, env);
+            }
+            let file = path.as_deref().context("--module-json requires a file")?;
+            cmd_module(file, resolve_imports, platform, env)
         }
         Command::Check {
             path,
@@ -502,12 +503,10 @@ fn run(command: Command) -> Result<()> {
             template,
             workspace,
             dry_run,
-        } => scaffold::init(
-            path.as_deref().unwrap_or(Path::new(".")),
-            template,
-            workspace,
-            dry_run,
-        ),
+        } => {
+            let target = path.as_deref().unwrap_or(Path::new("."));
+            scaffold::init(target, template, workspace, dry_run)
+        }
         Command::Add { targets, dry_run } => scaffold::add(&targets, dry_run),
         Command::Lsp => run_lsp(),
     }
