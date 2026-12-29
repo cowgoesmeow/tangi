@@ -215,6 +215,28 @@ impl FloeLsp {
                     .or_else(|| doc.index.symbols.iter().any(|symbol|
                         symbol.kind == SymbolKind::TYPE_PARAMETER && symbol.name == name).then(|| name.to_owned()))));
             if let Some(receiver_type) = receiver_type {
+                // Reuse checker dispatch, including Promise adoption, rather
+                // than suggesting module functions that cannot be dot-called.
+                for function in registry.all_functions() {
+                    if !function.name.starts_with(prefix.as_str())
+                        || !member.is_some_and(|member|
+                            floe_core::checker::lifted_method_receiver(&member.receiver_type, function.name)
+                                == Some(function.module))
+                        || items.iter().any(|item| item.label == function.name)
+                    {
+                        continue;
+                    }
+                    items.push(CompletionItem {
+                        label: function.name.to_owned(),
+                        kind: Some(CompletionItemKind::METHOD),
+                        detail: Some(format!("(impl {}) ({}) -> {}", function.module,
+                            stdlib_hover::format_params(function),
+                            stdlib_hover::format_type(&function.return_type))),
+                        insert_text: Some(function.name.to_owned()),
+                        insert_text_format: Some(InsertTextFormat::PLAIN_TEXT),
+                        ..Default::default()
+                    });
+                }
                 if receiver_type == "number" && "toString".starts_with(prefix.as_str()) {
                     items.push(CompletionItem {
                         label: "toString".into(),
@@ -1153,6 +1175,50 @@ mod lexical_completion_tests {
         let other_arm = source.find("None ->").unwrap() + 8;
         let names = doc.index.completions_at(other_arm);
         assert!(!names.iter().any(|s| s.name == "bound" || s.name == "local"));
+    }
+
+    #[tokio::test]
+    async fn contextual_receiver_methods_include_result_option_and_promised_chains() {
+        for (setup, expression, module) in [
+            ("fn input(): Option<number> { Some(1) }", "input()", "Option"),
+            ("fn input(): Result<number, string> { Ok(1) }", "input()", "Result"),
+            ("async fn input(): Option<number> { Some(1) }", "(input() |> Promise.await)", "Option"),
+            ("async fn input(): Result<number, string> { Ok(1) }", "(input() |> Promise.await)", "Result"),
+            ("async fn input(): Option<number> { Some(1) }", "input()", "Option"),
+            ("async fn input(): Result<number, string> { Ok(1) }", "input()", "Result"),
+            ("async fn load(x: number): number { x }\nconst input: Option<number> = Some(1)",
+             "input.map(load)", "Option"),
+            ("async fn load(x: number): number { x }\nconst input: Result<number, string> = Ok(1)",
+             "input.map(load)", "Result"),
+        ] {
+            let source = format!("{setup}\nconst result = {expression}.map((x) => x)");
+            let cursor = source.rfind(".ma").unwrap() + ".ma".len();
+            let items = lookup(&source, cursor).await;
+            let item = items.iter().find(|item| item.label == "map")
+                .unwrap_or_else(|| panic!("{expression}: {items:?}"));
+            assert!(item.detail.as_deref().unwrap().starts_with(&format!("(impl {module})")),
+                "{expression}: {item:?}");
+            let all_source = format!("{setup}\nconst result = {expression}.");
+            let all = lookup(&all_source, all_source.len()).await;
+            assert!(!all.iter().any(|item| matches!(item.label.as_str(),
+                "unwrapOr" | "isSome" | "isOk" | "fromNullable")), "{expression}: {all:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn contextual_generic_methods_pipes_and_match_arm_bindings() {
+        let source = "struct Box<T> { value: T }\n\
+            impl Box {\nfn read<T>(self): T { self.value }\n}\n\
+            fn inspect(boxed: Box<number>): number { boxed.read() }";
+        let cursor = source.rfind(".re").unwrap() + ".re".len();
+        let items = lookup(source, cursor).await;
+        assert!(items.iter().any(|item| item.label == "read"), "{items:?}");
+        let source = "fn choose(input: Option<Array<number>>): Array<number> {\n\
+            match input {\nSome(values) -> values |> map((x) => x),\nNone -> [],\n}\n}";
+        let cursor = source.find("|> ma").unwrap() + "|> ma".len();
+        let items = lookup(source, cursor).await;
+        let map = items.iter().find(|item| item.label == "map").expect("match arm pipe map");
+        assert!(map.detail.as_deref().unwrap().starts_with("(impl Array)"), "{map:?}");
     }
 
 }

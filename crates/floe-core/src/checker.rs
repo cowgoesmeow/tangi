@@ -1370,3 +1370,8 @@ impl Checker {
         }
     }
 }
+
+/// Standard-library operations available through direct method syntax.
+pub fn lifted_method_receiver(ty: &Type, name: &str) -> Option<&'static str> {
+    dispatch::Lift::receiver(ty, name)
+}
