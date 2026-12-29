@@ -5583,7 +5583,7 @@ impl Checker {
                     .iter()
                     .zip(taken)
                     // A callback must accept every value the library can supply.
-                    .all(|(supplied, accepted)| self.types_compatible(accepted, supplied))
+                    .all(|(supplied, accepted)| self.record_types_compatible(accepted, supplied))
                 && self.types_compatible(return_type, ret);
         }
         self.types_compatible(expected, actual)

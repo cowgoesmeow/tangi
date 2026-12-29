@@ -222,6 +222,7 @@ fn nullable_defaults_preserve_payload_constraints_across_call_forms() {
         "fn bad(x: Result<number, string>): number { Result.unwrapOrElse(x, (_) => null) }",
         "fn bad(x: Result<number, string>, other: boolean | null) { x |> Result.unwrapOr(other) }",
         "fn bad<T>(x: Option<boolean>, other: T | null): boolean | null { Option.unwrapOr(x, other) }",
+        "fn bad<E>(x: Result<number, E>, f: (string) -> number | null) { Result.unwrapOrElse(x, f) }",
         "fn bad(x: Result<number, string | null>, f: (string) -> number | null) { Result.unwrapOrElse(x, f) }",
         "fn bad(x: Result<number, string | null>, f: (string) -> number | null) { x |> Result.unwrapOrElse(f) }",
         "fn bad(x: Result<number, string | null>, f: (string) -> number | null) { f |> Result.unwrapOrElse(x, _) }",
