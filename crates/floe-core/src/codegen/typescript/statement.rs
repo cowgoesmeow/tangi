@@ -754,6 +754,16 @@ impl<'a> TypeScriptGenerator<'a> {
             Some(ParamDestructure::Array(fields)) => {
                 docs.push(pretty::str(format!("[{}]", fields.join(", "))));
             }
+            None if param.name == "_" => {
+                let mut name = format!("_$discard{}", param.span.start);
+                while self.reserved_capture_names.contains(&name) {
+                    name.push('_');
+                }
+                docs.push(pretty::str(name));
+                if param.type_ann.is_none() {
+                    docs.push(pretty::str(": unknown"));
+                }
+            }
             None => {
                 docs.push(pretty::str(&param.name));
             }

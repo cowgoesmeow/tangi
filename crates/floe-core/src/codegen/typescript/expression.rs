@@ -210,6 +210,7 @@ impl<'a> TypeScriptGenerator<'a> {
                         }
                         docs.push(self.emit_param(param));
                         if param.type_ann.is_none()
+                            && param.name != "_"
                             && param.default.is_none()
                             && let Some(input) = inputs.get(i)
                             && let Some(name) = self.callback_input(input)

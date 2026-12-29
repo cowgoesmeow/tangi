@@ -444,3 +444,19 @@ export fn sync(r: Result<number, string>): Result<number, string> { flow { r? + 
 })();
 "#);
 }
+
+#[test]
+fn discarded_arguments_preserve_positions_and_arity() {
+    strict_run(r#"
+export fn parseText(text: string): Result<unknown, string> {
+    JSON.parse<unknown>(text) |> Result.mapErr((_) => "Malformed JSON.")
+}
+export fn last(xs: Array<number>): number { xs |> Array.reduce((_, item) => item, 0) }
+export fn ignore(xs: Array<number>): number { xs |> Array.reduce((_, _) => 123, 0) }
+"#, r#"
+equal(parseText("!"), {ok:false, error:"Malformed JSON."});
+equal(parseText("0"), {ok:true, value:0});
+equal(last([1, 2, 3]), 3);
+equal(ignore([1, 2, 3]), 123);
+"#);
+}
