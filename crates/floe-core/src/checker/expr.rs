@@ -6257,7 +6257,10 @@ impl Checker {
                                 );
                                 Type::Error
                             });
-                        self.env.define_with_span(f.bound_name(), field_ty, span);
+                        let name = f.bound_name();
+                        self.references.register_binding(name, f.binding_span);
+                        self.name_types.insert(name.to_owned(), field_ty.to_string());
+                        self.env.define_with_span(name, field_ty, f.binding_span);
                     }
                 } else {
                     if !type_is_unresolved {
@@ -6270,7 +6273,7 @@ impl Checker {
                     }
                     for f in fields {
                         self.env
-                            .define_with_span(f.bound_name(), Type::Unknown, span);
+                            .define_with_span(f.bound_name(), Type::Unknown, f.binding_span);
                     }
                 }
             }

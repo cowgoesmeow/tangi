@@ -255,6 +255,24 @@ expr |> match {
 
 Patterns: literals (`42`, `"hello"`, `true`), ranges (`1..10`), variants (`Ok(x)`), records (`{ x, y }`), string patterns (`"/users/{id}"`), bindings (`x`), wildcard (`_`), array patterns (`[first, ..rest]`).
 
+### Record parameters
+
+Named functions and anonymous functions can destructure a record parameter.
+An alias after `:` renames a field locally; the type annotation follows the
+closing brace:
+
+```floe
+type User = { name: string, age: number }
+fn greet({ name: display, age }: User): string {
+  display
+}
+const greeting = greet({ name: "Ada", age: 37 })
+```
+
+Use an explicit named parameter type on named functions. Anonymous functions may
+instead infer the record shape from the expected callback type. Missing fields
+and incompatible field types are type errors, just as with ordinary parameters.
+
 ### Object literals
 
 Object literal keys can be identifiers or quoted strings. Quote names containing

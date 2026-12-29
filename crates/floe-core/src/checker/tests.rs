@@ -5,13 +5,14 @@ use crate::parser::Parser;
 #[test]
 fn record_destructuring_function_parameters_check_field_types() {
     let diagnostics = check(
-        "fn greet({ name: display, age }: { name: string, age: number }): string { display }
+        "type User = { name: string, age: number }
+         fn greet({ name: display, age }: User): string { display }
          const greeting = greet({ name: \"Ada\", age: 37 })",
     );
     assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
     for source in [
-        "fn bad({ missing }: { name: string }): string { missing }",
-        "fn bad({ name }: { name: string }): number { name }",
+        "type User = { name: string }\nfn bad({ missing }: User): string { missing }",
+        "type User = { name: string }\nfn bad({ name }: User): number { name }",
         "fn bad({ name }): string { name }",
     ] {
         let diagnostics = check(source);

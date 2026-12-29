@@ -1,0 +1,22 @@
+==================
+Named record parameter with alias
+==================
+fn greet({ name: display, age }: User): string { display }
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (object_pattern
+          (identifier)
+          (identifier)
+          (identifier))
+        (type_identifier)))
+    (primitive_type)
+    (block
+      (expression_statement
+        (primary_expression
+          (identifier))))))

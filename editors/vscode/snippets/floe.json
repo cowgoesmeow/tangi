@@ -1,4 +1,13 @@
 {
+  "Record Parameter Function": {
+    "prefix": "fnrecord",
+    "body": [
+      "fn ${1:name}({ ${2:field}: ${3:local} }: ${4:RecordType}): ${5:ReturnType} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Named function with a typed record-destructuring parameter"
+  },
   "Quoted Object Field": {
     "prefix": "qfield",
     "body": ["\"${1:Content-Type}\": ${2:\"application/json\"}$0"],

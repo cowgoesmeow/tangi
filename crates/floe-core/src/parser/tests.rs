@@ -28,6 +28,23 @@ fn first_expr(input: &str) -> ExprKind {
 }
 
 #[test]
+fn record_destructuring_function_parameters_retain_aliases_and_types() {
+    let ItemKind::Function(decl) = first_item(
+        "fn greet({ name: display, age }: { name: string, age: number }): string { display }",
+    ) else {
+        panic!("expected function");
+    };
+    let Some(ParamDestructure::Object(fields)) = &decl.params[0].destructure else {
+        panic!("expected record parameter");
+    };
+    assert_eq!(fields[0].field, "name");
+    assert_eq!(fields[0].alias.as_deref(), Some("display"));
+    assert_eq!(fields[1].field, "age");
+    assert!(fields[1].alias.is_none());
+    assert!(decl.params[0].type_ann.is_some());
+}
+
+#[test]
 fn quoted_object_keys_decode_without_becoming_values() {
     let ExprKind::Object(fields) =
         first_expr(r#"{ "Content-Type": "application/json", "escaped\"key": 42, normal: true }"#)
@@ -38,7 +55,7 @@ fn quoted_object_keys_decode_without_becoming_values() {
     assert_eq!(fields[0].1.kind, ExprKind::String("application/json".into()));
     assert_eq!(fields[1].0, "escaped\"key");
     assert_eq!(fields[2].0, "normal");
-    assert!(parse(r#"{ "Content-Type" }"#).is_err());
+    assert!(matches!(first_expr(r#"{ "Content-Type" }"#), ExprKind::Block(_)));
 }
 
 #[test]

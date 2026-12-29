@@ -263,6 +263,8 @@ pub struct ConstDecl<T = ()> {
 pub struct ObjectDestructureField {
     pub field: String,
     pub alias: Option<String>,
+    /// The bound identifier, not the complete destructuring pattern.
+    pub binding_span: Span,
 }
 
 impl ObjectDestructureField {

@@ -12,11 +12,13 @@ module.exports = grammar({
     [$.match_arm, $.call_expression],
     [$.array_literal, $.array_pattern],
     [$.match_arm, $.index_expression],
-    [$._field_name, $.object_pattern, $.primary_expression],
-    [$._field_name, $.object_pattern],
     [$.primary_expression, $.generic_function],
     [$._property_name, $.generic_function],
     [$.record_pattern_field, $.brace_construct_field],
+    [$.object_pattern, $.brace_construct_field],
+    [$.object_pattern, $.primary_expression],
+    [$.object_pattern, $.record_pattern_field, $.brace_construct_field],
+    [$.object_pattern, $.primary_expression, $.binding_pattern],
     [$.underscore, $.wildcard_pattern],
     [$.variant_field_pattern, $.brace_construct_field],
     [$._field_name, $.primary_expression],
@@ -216,7 +218,7 @@ module.exports = grammar({
 
     parameter: ($) =>
       seq(
-        field("name", choice($.identifier, $.self)),
+        field("name", choice($.identifier, $.self, $.object_pattern)),
         optional(seq(":", field("type", $._type_expression))),
         optional(seq("=", field("default", $._expression))),
       ),
@@ -450,7 +452,10 @@ module.exports = grammar({
       ),
 
     object_pattern: ($) =>
-      seq("{", commaSep1($.identifier), "}"),
+      seq("{", commaSep1(seq(
+        field("name", $._field_name),
+        optional(seq(":", field("alias", $.identifier))),
+      )), optional(","), "}"),
 
     tuple_pattern: ($) =>
       seq("(", commaSep1($.identifier), optional(","), ")"),
