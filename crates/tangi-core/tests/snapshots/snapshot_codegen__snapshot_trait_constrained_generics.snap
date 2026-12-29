@@ -17,11 +17,14 @@ export function DrizzleRepo__findById(self: DrizzleRepo, id: number): string {
   return "found";
 }
 export function DrizzleRepo__make(__data: DrizzleRepo) {
-  return {
+  const __record = {
     ...__data,
-    create: globalThis.Object.defineProperty((input: string) => DrizzleRepo__create(__data, input), globalThis.Symbol.for("tangi.traitMethod"), { value: DrizzleRepo__create }),
-    findById: globalThis.Object.defineProperty((id: number) => DrizzleRepo__findById(__data, id), globalThis.Symbol.for("tangi.traitMethod"), { value: DrizzleRepo__findById }),
+    create: (input: string) => DrizzleRepo__create(__data, input),
+    findById: (id: number) => DrizzleRepo__findById(__data, id),
   };
+  globalThis.Object.defineProperty(__record.create, globalThis.Symbol.for("tangi.traitMethod"), { value: [__record, "create", DrizzleRepo__create] });
+  globalThis.Object.defineProperty(__record.findById, globalThis.Symbol.for("tangi.traitMethod"), { value: [__record, "findById", DrizzleRepo__findById] });
+  return __record;
 }
 
 function doWork<R extends Repo>(repo: R, input: string): string {

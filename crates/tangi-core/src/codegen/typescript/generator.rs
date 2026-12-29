@@ -896,8 +896,9 @@ fn deep_equal_doc() -> Document {
     const right = (b as Record<string, unknown>)[k];
     if (typeof left === "function" && typeof right === "function") {{
       const marker = globalThis.Symbol.for("tangi.traitMethod");
-      const method = globalThis.Reflect.get(left, marker);
-      if (method !== undefined && method === globalThis.Reflect.get(right, marker)) return true;
+      const x = globalThis.Reflect.get(left, marker);
+      const y = globalThis.Reflect.get(right, marker);
+      if (x?.[0] === a && y?.[0] === b && x[1] === k && y[1] === k && x[2] === y[2]) return true;
     }}
     return {DEEP_EQUAL_FN}(left, right);
   }});

@@ -38,9 +38,12 @@ export fn same(a: () -> number, b: () -> number, id: number): boolean {
     run_driver(
         dir.path(),
         r#"
-import { same } from './main.ts';
+import { same, Row__make } from './main.ts';
 const read = () => 1;
 if (!same(read,read,1) || same(read,read,2) || same(read,()=>1,1)) throw Error('structural comparison');
+const first = Row__make({ id: 1, read }).key;
+const second = Row__make({ id: 2, read }).key;
+if (first() === second() || same(first,second,1) || !same(first,first,1)) throw Error('extracted callback identity');
 "#,
     );
 }
