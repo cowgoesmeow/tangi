@@ -1,6 +1,6 @@
 # Tangi roadmap
 
-[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility and rollback](COMPATIBILITY.md) · [Last Floe plan: 0.38](https://github.com/cowgoesmeow/privfloe/tree/v0.38.0-privfloe.1/floe-roadmap)
+[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility and rollback](COMPATIBILITY.md) · [Previous release](https://github.com/cowgoesmeow/tangi/releases/tag/v0.39.0)
 
 **Goal:** A TypeScript team can move a domain module to Tangi, use it from an unchanged application, debug it in its normal editor, and ship or roll it back without maintaining a second implementation. Tangi should earn its place through precise types, readable data transformations, exhaustive matching and explicit failure handling. Keep JavaScript's ecosystem, framework tooling and deployment model.
 

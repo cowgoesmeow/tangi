@@ -5,7 +5,7 @@
 #   sh install.sh
 #
 # Environment overrides:
-#   TANGI_VERSION  tag to install (default: latest). Use e.g. "v0.39.0".
+#   TANGI_VERSION  tag to install (default: latest). Use e.g. "v0.39.1".
 #   INSTALL_DIR    where to write the binary (default: "$HOME/.local/bin").
 
 set -eu
@@ -44,7 +44,7 @@ if [ "$VERSION" = "latest" ]; then
     VERSION=$(printf '%s' "$release_json" \
         | sed -n 's/.*"tag_name" *: *"\([^"]*\)".*/\1/p' \
         | head -n 1)
-    [ -n "$VERSION" ] || die "failed to resolve latest tag; set TANGI_VERSION explicitly (e.g. v0.39.0)."
+    [ -n "$VERSION" ] || die "failed to resolve latest tag; set TANGI_VERSION explicitly (e.g. v0.39.1)."
 fi
 
 base="https://github.com/$REPO/releases/download/$VERSION"

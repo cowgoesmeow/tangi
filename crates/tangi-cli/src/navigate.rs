@@ -477,13 +477,21 @@ fn validate_build(
             let Some(current) = disk.get(&original) else {
                 continue;
             };
+            let is_tangi = original.extension().is_some_and(|e| e == "tg");
+            let matches = map.get_source_content(index as u32).is_some_and(|mapped| {
+                mapped.as_ref() == current
+                    || (is_tangi
+                        && Parser::parse(current).is_ok_and(|program| {
+                            tangi_core::codegen::production_map_source(&program, current)
+                                == mapped.as_ref()
+                        }))
+            });
             ensure!(
-                map.get_source_content(index as u32)
-                    .is_some_and(|s| s.as_ref() == current),
+                matches,
                 "Stale build for {}; run tangi build",
                 original.display()
             );
-            if original.extension().is_some_and(|e| e == "tg") {
+            if is_tangi {
                 built.entry(original).or_default().push(artifact.clone());
             }
         }
