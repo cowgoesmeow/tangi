@@ -35,16 +35,22 @@ After switching compiler versions, rerun `tangi install-neovim` and restart the 
 
 Install [Tangi on Open VSX](https://open-vsx.org/extension/cowgoesmoo/tangi) (`cowgoesmoo.tangi`) or [install the VSIX](#install-the-vsix).
 
-Save `main.tg` in a trusted folder. If there’s no compiler to use, the extension installs one automatically on supported systems. The extension verifies both the archive and executable, and stores the compiler privately without modifying `PATH`. Managed downloads require system `tar` and support Linux x64 and ARM64 (glibc) and Windows x64. Highlighting and snippets also work in Restricted Mode.
+Save `price.tg` in a trusted folder. If there’s no compiler to use, the extension installs one automatically on supported systems. The extension verifies both the archive and executable, and stores the compiler privately without modifying `PATH`. Managed downloads require system `tar` and support Linux x64 and ARM64 (glibc) and Windows x64. Highlighting and snippets also work in Restricted Mode.
 
 Try a price label for a storefront. A missing price means “Ask us”, not “Free”. Remove the `None` arm to see the editor flag that missing case, then restore it and run **Tangi: Check**.
 
-```tangi
+```tangi title="price.tg"
 export fn priceLabel(price: Option<string>): string {
     match price {
         Some(label) -> label,
         None -> "Ask us",
     }
+}
+```
+
+```ts title="price.ts"
+export function priceLabel(price: string | undefined): string {
+  return price === undefined ? "Ask us" : price;
 }
 ```
 
