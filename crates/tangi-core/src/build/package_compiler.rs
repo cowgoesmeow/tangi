@@ -30,6 +30,13 @@ pub fn is_test_module(path: &Path) -> bool {
             .is_some_and(|name| name.to_string_lossy().contains(".test."))
 }
 
+fn first_test_import(dependencies: &std::collections::HashSet<PathBuf>) -> Option<&PathBuf> {
+    dependencies
+        .iter()
+        .filter(|path| is_test_module(path))
+        .min()
+}
+
 /// One compiled file's outputs.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct CompiledFile {
@@ -575,10 +582,7 @@ impl PackageCompiler {
         };
         dep_paths.extend(tsrs_result.dependencies);
         if !is_test_module(path)
-            && let Some(test) = dep_paths
-                .iter()
-                .filter(|dependency| is_test_module(dependency))
-                .min()
+            && let Some(test) = first_test_import(&dep_paths)
         {
             graph_diagnostics.push(Diagnostic::error(
                 format!(
