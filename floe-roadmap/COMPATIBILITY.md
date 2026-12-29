@@ -1,8 +1,8 @@
 # What a 1.0 freeze would cover
 
-0.37 compares against [`0.36.0-privfloe.2`](https://github.com/cowgoesmeow/floe-releases/releases/tag/v0.36.0-privfloe.2). The 1.0 rehearsals below are historical; development continues on 0.x. The freeze starts only after the [RC blockers](#rc-blockers) are cleared. Review changes against the last published compiler, even if current examples still build.
+0.38 compares against [`0.37.0-privfloe.1`](https://github.com/cowgoesmeow/floe-releases/releases/tag/v0.37.0-privfloe.1). The 1.0 rehearsals below are historical; development continues on 0.x. The freeze starts only after the [RC blockers](#rc-blockers) are cleared. Review changes against the last published compiler, even if current examples still build.
 
-The frozen [0.36 package](../tests/compatibility/0.36) is a normal upgrade, not a migration. Check its [entry point snapshot](../tests/compatibility/0.36/api.json) with consumer-installed TypeScript. The control Linux x64 executable has SHA-256 `44472d4d4871a705e088deedaa965d5e24645ba7beffc48500801073461dcba1`. The published VSIX is 0.36.101. Verify both before running editor upgrades.
+The frozen [0.36 package](../tests/compatibility/0.36) is a normal upgrade, not a migration. Check its [entry point snapshot](../tests/compatibility/0.36/api.json) with consumer-installed TypeScript. The control Linux x64 executable has SHA-256 `df2dee2732d4d4defc6e6f612105697b7683835f5140a2d13de6928dc2647f26`. The published VSIX is 0.37.1. Verify both before running editor upgrades.
 
 | Surface | Keep compatible | Outside the promise |
 |---|---|---|

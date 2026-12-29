@@ -26,10 +26,11 @@ These are related failures, not proof of a single implementation defect. Plan th
 | T | 0.34 | [Move a module across the TypeScript boundary](#t--move-a-module-across-the-typescript-boundary) | C: values, effects, failure paths | [Shipped 0.34](https://github.com/cowgoesmeow/privfloe/tree/v0.34.0-privfloe.1/floe-roadmap) |
 | J | 0.35 | [Idiomatic output and precise absence](https://github.com/cowgoesmeow/privfloe/tree/v0.35.0-privfloe.1/floe-roadmap) | C and T: evaluation and public boundaries | Shipped 0.35 |
 | E | 0.36 | [Simplify application code](#e--simplify-application-code) | T: distinguish inference problems from missing syntax | [Shipped 0.36](https://github.com/cowgoesmeow/privfloe/blob/v0.36.0-privfloe.2/floe-roadmap/TASKS.md) |
-| S | 0.37 | [Finish the core library](#s--finish-the-core-library) | E: repeated application needs; C: semantics | Planned |
-| P | 0.37 | [Meet build and watch budgets](#p--meet-build-and-watch-budgets) | C: clean-build equivalence; T: real projects | Planned |
-| L | 0.37 | [Bound editor cost and stale state](#l--bound-editor-cost-and-stale-state) | P: dependency evidence; T: mixed workspaces | Planned |
-| A | 0.37 | [Prove adoption and recovery](#a--prove-adoption-and-recovery) | C–L: supported workflows and budgets | Planned |
+| S | 0.37 | [Finish the core library](#s--finish-the-core-library) | E: repeated application needs; C: semantics | Shipped 0.37 |
+| P | 0.37 | [Meet build and watch budgets](#p--meet-build-and-watch-budgets) | C: clean-build equivalence; T: real projects | Shipped 0.37 |
+| L | 0.37 | [Bound editor cost and stale state](#l--bound-editor-cost-and-stale-state) | P: dependency evidence; T: mixed workspaces | Shipped 0.37 |
+| A | 0.37 | [Prove adoption and recovery](#a--prove-adoption-and-recovery) | C–L: supported workflows and budgets | Staged rehearsals shipped; native Windows and production evidence remain open |
+| E2 | 0.38 | [Everyday Floe](TASKS.md) | Mixed application and editor regressions | Candidate |
 
 Test the same workflows throughout. Start recording costs and friction in C, not six releases later. Run existing regression gates every release. Reserve deep optimization for P and L unless a gate fails. Start arranging native host access and an authorized production rehearsal now; neither is permission to deploy.
 
