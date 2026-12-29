@@ -44,6 +44,17 @@ struct Package {
 fn declarations(node: &mut Node, module: &tangi_core::analyse::AnalysedModule, file: &str) {
     for item in &module.program.items {
         let declaration = match &item.kind {
+            ItemKind::TraitDecl(t) => Some((&t.name, "trait", t.exported)),
+            ItemKind::DefaultExport(d) => {
+                node.exports.push(json!({"file": file, "name": "default", "kind": "default", "span": d.name_span}));
+                None
+            }
+            ItemKind::ReExport(r) => {
+                for spec in &r.specifiers {
+                    node.exports.push(json!({"file": file, "name": spec.alias.as_ref().unwrap_or(&spec.name), "kind": "re-export", "span": spec.span}));
+                }
+                None
+            }
             ItemKind::Function(f) => Some((&f.name, "function", f.exported)),
             ItemKind::TypeDecl(t) => Some((&t.name, "type", t.exported)),
             ItemKind::Const(c) => match &c.binding {
@@ -60,11 +71,11 @@ fn declarations(node: &mut Node, module: &tangi_core::analyse::AnalysedModule, f
             let record = json!({"file": file, "name": symbol, "kind": kind, "span": item.span});
             if exported {
                 node.exports.push(record);
-            } else if module.diagnostics.iter().any(|d| {
-                d.code.as_deref() == Some("W001")
-                    && d.span == item.span
-                    && d.message == format!("unused variable `{symbol}`")
-            }) {
+            } else if module
+                .diagnostics
+                .iter()
+                .any(|d| d.code.as_deref() == Some("W001") && d.span == item.span)
+            {
                 node.unused.push(record);
             }
         }
@@ -91,6 +102,64 @@ fn affected_by(graph: &BTreeMap<PathBuf, Node>, selected: &BTreeSet<PathBuf>) ->
         }
     }
     affected
+}
+
+fn analyse_module(compiler: &PackageCompiler, root: &Path, file: &Path) -> Result<Node> {
+    if !file.extension().is_some_and(|ext| ext == "tg") {
+        return Ok(Node {
+            dependencies: crate::emit::peer_dependencies(file)?,
+            ..Node::default()
+        });
+    }
+    let source = crate::read_fl_file(file)?;
+    let pass = compiler
+        .analyse_path(file, &source)
+        .map_err(|diagnostics| {
+            anyhow::anyhow!(
+                "incomplete impact graph: {}",
+                tangi_core::diagnostic::render_diagnostics(
+                    &file.to_string_lossy(),
+                    &source,
+                    &diagnostics
+                )
+            )
+        })?;
+    ensure!(
+        !pass
+            .analysed
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error),
+        "incomplete impact graph: {}",
+        tangi_core::diagnostic::render_diagnostics(
+            &file.to_string_lossy(),
+            &source,
+            &pass.analysed.diagnostics
+        )
+    );
+    let mut node = Node::default();
+    declarations(&mut node, &pass.analysed, &name(root, file)?);
+    for item in &pass.analysed.program.items {
+        let source = match &item.kind {
+            ItemKind::Import(i) => &i.source,
+            ItemKind::ReExport(r) => &r.source,
+            _ => continue,
+        };
+        if source.ends_with(".cjs")
+            || source.ends_with(".mjs")
+            || source.ends_with(".js")
+            || ((source.starts_with("./") || source.starts_with("../"))
+                && file.parent().is_some_and(|parent| {
+                    [".cjs", "/index.cjs"]
+                        .iter()
+                        .any(|suffix| parent.join(format!("{source}{suffix}")).is_file())
+                }))
+        {
+            crate::emit::deployment_target(file, source, &mut node.dependencies)?;
+        }
+    }
+    node.dependencies.extend(pass.dep_paths);
+    Ok(node)
 }
 
 fn analyse(project: &crate::project::Project) -> Result<Package> {
@@ -124,34 +193,8 @@ fn analyse(project: &crate::project::Project) -> Result<Package> {
         if tangi_core::environment::is_config_file(&file) {
             continue;
         }
-        let source = crate::read_fl_file(&file)?;
-        let pass = compiler
-            .analyse_path(&file, &source)
-            .map_err(|diagnostics| {
-                anyhow::anyhow!(
-                    "incomplete impact graph: {}",
-                    tangi_core::diagnostic::render_diagnostics(
-                        &file.to_string_lossy(),
-                        &source,
-                        &diagnostics
-                    )
-                )
-            })?;
-        ensure!(
-            !pass
-                .analysed
-                .diagnostics
-                .iter()
-                .any(|d| d.severity == Severity::Error),
-            "incomplete impact graph: {}",
-            tangi_core::diagnostic::render_diagnostics(
-                &file.to_string_lossy(),
-                &source,
-                &pass.analysed.diagnostics
-            )
-        );
-        let mut node = Node::default();
-        for dependency in pass.dep_paths {
+        let mut node = analyse_module(&compiler, root, &file)?;
+        for dependency in std::mem::take(&mut node.dependencies) {
             // Resolution probes are inputs too, including paths not present yet.
             let dependency = if dependency.exists() {
                 dependency.canonicalize()?
@@ -163,7 +206,19 @@ fn analyse(project: &crate::project::Project) -> Result<Package> {
                 "incomplete impact graph: relative dependency {}",
                 dependency.display()
             );
-            if dependency.extension().is_some_and(|ext| ext == "tg") && dependency.exists() {
+            let peer = matches!(
+                dependency.extension().and_then(|s| s.to_str()),
+                Some("js" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts")
+            ) && dependency.starts_with(root)
+                && !dependency
+                    .components()
+                    .any(|c| c.as_os_str() == "node_modules")
+                && !dependency
+                    .file_stem()
+                    .is_some_and(|s| s.to_string_lossy().ends_with(".d"));
+            if (peer || dependency.extension().is_some_and(|ext| ext == "tg"))
+                && dependency.is_file()
+            {
                 ensure!(
                     dependency.starts_with(root),
                     "incomplete impact graph: linked source outside package: {}",
@@ -176,7 +231,6 @@ fn analyse(project: &crate::project::Project) -> Result<Package> {
             known.insert(dependency.clone());
             node.dependencies.insert(dependency);
         }
-        declarations(&mut node, &pass.analysed, &name(root, &file)?);
         graph.insert(file, node);
     }
     Ok(Package {

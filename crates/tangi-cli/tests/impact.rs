@@ -127,3 +127,41 @@ fn unknown_external_and_broken_inputs_fail_without_a_partial_plan() {
     assert!(!impact(root.path(), &["src/base.tg"]).status.success());
     assert!(!root.path().join(".tangi").exists());
 }
+
+#[test]
+fn configured_packages_report_private_bindings_and_external_export_names() {
+    let root = fixture();
+    std::fs::write(
+        root.path().join("tangi.config.tg"),
+        include_str!("../../../examples/hono-api/tangi.config.tg"),
+    )
+    .unwrap();
+    std::fs::write(
+        root.path().join("src/barrel.tg"),
+        r#"export { base as amount } from "./base"
+export trait Display { fn display(self): string }
+fn local(): number { 1 }
+export default local
+"#,
+    )
+    .unwrap();
+    let info = report(&impact(root.path(), &[]));
+    for name in ["amount", "Display", "default"] {
+        assert!(
+            info["exportsAtRisk"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["name"] == name),
+            "{info}"
+        );
+    }
+    assert!(
+        info["unusedPrivateDeclarations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["name"] == "forgotten"),
+        "{info}"
+    );
+}

@@ -75,6 +75,17 @@ enum Requests {
     Runtime,
 }
 
+// Follow local runtime edges even when the checker selected a declaration companion.
+pub(super) fn peer_dependencies(file: &Path) -> Result<BTreeSet<PathBuf>> {
+    let mut code = std::fs::read_to_string(file)?;
+    let mut targets = BTreeSet::new();
+    commonjs_dependencies(file, &code, &mut targets, false, None)?;
+    rewrite(file, &mut code, Requests::All, |name| {
+        deployment_target(file, name, &mut targets)
+    })?;
+    Ok(targets)
+}
+
 // The checker stops at TypeScript boundaries. Complete those edges for watch,
 // including Tangi modules reached again through a peer.
 pub(super) fn watch_dependencies(dependencies: &mut BTreeSet<PathBuf>) -> Result<()> {
@@ -223,6 +234,44 @@ impl SourceGraph<'_> {
 // In particular napi loaders can contain dynamic require calls.
 fn copied_module(path: &Path) -> bool {
     path.extension().is_some_and(|ext| ext == "cjs") || path.to_string_lossy().ends_with(".d.cts")
+}
+
+fn copy_module(path: &Path, code: &str, include_sources: bool) -> Result<String> {
+    if include_sources || !code.contains("sourceMappingURL") {
+        return Ok(code.to_owned());
+    }
+    // Only remove actual directives, never strings containing map-like text.
+    let arena = Allocator::default();
+    let kind = if path.extension().is_some_and(|ext| ext == "cjs") {
+        SourceType::cjs()
+    } else {
+        SourceType::ts()
+    };
+    let parsed = Parser::new(&arena, code, kind).parse();
+    if let Some(error) = parsed.errors.first() {
+        bail!("{}: {error}", path.display());
+    }
+    let mut output = code.to_owned();
+    for comment in parsed.program.comments.iter().rev() {
+        let span = comment.span;
+        let text = &code[span.start as usize + 2..span.end as usize];
+        if let Some(directive) = text.trim_start().strip_prefix(['#', '@'])
+            && let Some(url) = directive.trim_start().strip_prefix("sourceMappingURL")
+            && let Some(value) = url.trim_start().strip_prefix('=')
+            && value
+                .trim_start()
+                .get(..5)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:"))
+        {
+            let replacement = if text.contains(['\n', '\r', '\u{2028}', '\u{2029}']) {
+                "\n"
+            } else {
+                " "
+            };
+            output.replace_range(span.start as usize..span.end as usize, replacement);
+        }
+    }
+    Ok(output)
 }
 
 #[derive(Default)]
@@ -1163,11 +1212,13 @@ fn artifacts_with_selection<'cache>(
         {
             continue;
         }
-        if let Some(original) = originals.get(path) {
-            tangi_core::timings::record_path("emitted", original);
-        }
+        let original = originals
+            .get(path)
+            .context("missing original module path")?;
+        tangi_core::timings::record_path("emitted", original);
         if copied_module(path) {
-            outputs.insert(output_path(path, prefix)?.to_owned(), code.to_string());
+            let target = output_path(path, prefix)?.to_owned();
+            outputs.insert(target, copy_module(path, code, include_sources)?);
             continue;
         }
         let mut take = |ext: &str| {
@@ -1177,9 +1228,6 @@ fn artifacts_with_selection<'cache>(
                 .with_context(|| format!("missing emitted file {}", name.display()))
         };
         let declaration = take("d.ts")?;
-        let original = originals
-            .get(path)
-            .context("missing original module path")?;
         let path = output_path(path, prefix)?;
         let destination = cwd.join(layout.directory).join(path);
         let location = SourceMapLocation {
@@ -1793,6 +1841,17 @@ fn compose_maps(js: &Path, inner: &SourceMap, outer: &str, interpolate: bool) ->
 #[cfg(test)]
 mod commonjs_dependency_tests {
     use super::*;
+
+    #[test]
+    fn copied_maps_respect_opt_in_and_only_strip_directives() {
+        let source = "const text = '//# sourceMappingURL=data:keep';\n/*# sourceMappingURL=data:private */\n//@ sourceMappingURL=DATA:secret\n";
+        for path in [Path::new("loader.cjs"), Path::new("loader.d.cts")] {
+            assert_eq!(copy_module(path, source, true).unwrap(), source);
+            let public = copy_module(path, source, false).unwrap();
+            assert!(public.contains("data:keep"));
+            assert!(!public.contains("private") && !public.contains("secret"));
+        }
+    }
 
     #[test]
     fn ordinary_and_canonical_absolute_loader_paths_resolve_identically() {
