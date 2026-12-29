@@ -44,11 +44,9 @@ fn parseError(error: Error): ApiError {
 }
 
 fn getJson(url: string): Promise<Result<unknown, ApiError>> {
-    flow {
-        const response = Http.get(url) |> Result.mapErr(requestError)?
+    const response = Http.get(url).mapErr(requestError).await?
 
-        Http.json(response) |> Result.mapErr(parseError)?
-    }
+    Http.json(response).mapErr(parseError).await
 }
 
 fn toProduct(data: ProductResponse): Product {

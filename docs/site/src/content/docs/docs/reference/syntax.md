@@ -304,19 +304,18 @@ Call rules:
 - A slot cannot be covered twice (positional + name for the same slot, or two named args with the same label).
 - Defaulted parameters must be passed by name (not positionally) so a skipped default cannot silently shift a later value into the wrong slot.
 
-### Flow block
+### Explicit await and propagation
 
 ```floe
 export fn shipping(input: Result<number, string>, lookup: (number) -> Promise<Option<number>>) {
-    flow {
-        const id = input?
-        const cents = lookup(id)?
-        cents + 300
-    }
+    const id = input?
+    const price = lookup(id).await
+    const cents = price |> Option.toResult("missing price")?
+    Ok(cents + 300)
 }
 ```
 
-Each `?` binds a successful Result or Option. Promised containers are awaited automatically. An Err stops just the block, and None becomes an error tagged `UnwrappedNone`. The final value becomes Ok. Throws and rejections are not converted.
+Use `task.await?` (or `task |> await?`) for a promised Result or Option. The await makes the function async. The `?` returns an Err or None from that function, without catching rejections. An unannotated function infers the union of propagated and returned errors. Return Ok or Some explicitly, and convert Option to Result yourself to give absence a domain error. A direct method call such as `object.await()` remains a call.
 
 For a single chain use `order.map(load).map(price).map(save)`. Result supports map, mapErr, flatMap and orElse; Option supports map, flatMap and orElse. A promised receiver or callback result lifts the chain. Arrays still map to arrays, including arrays of promises.
 
@@ -382,7 +381,6 @@ etc.). Outside those positions they parse as ordinary identifiers.
 | `deriving` | Tails a record type (`... deriving (Display)`) |
 | `mock`, `parse` | Followed by `<` (e.g. `parse<User>(value)`) |
 | `collect` | Followed by `{` (`collect { ... }`) |
-| `flow` | Followed by `{` (`flow { const n = step()? n + 1 }`); each `?` binds a Result or Option, awaiting promised containers and stopping on failure. The block wraps the last value in Ok. |
 | `todo`, `unreachable`, `clear`, `unchanged` | No local binding with the same name is in scope |
 
 ```floe

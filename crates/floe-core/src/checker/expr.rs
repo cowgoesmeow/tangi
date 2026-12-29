@@ -236,8 +236,6 @@ impl Checker {
                     ExprKind::String(value) => Some(value.clone()),
                     _ => None,
                 };
-                // Pipe hints are lexical; errors and suspension collected by a
-                // surrounding flow must survive the right-hand expression.
                 let prev_literal = std::mem::replace(&mut self.ctx.pipe_input_literal, literal);
                 let prev_callee = std::mem::replace(&mut self.ctx.checked_pipe_callee, checked_callee);
                 let result = self.check_pipe_right(&left_ty, right, array_literal);
@@ -387,7 +385,6 @@ impl Checker {
                 Type::Named(type_layout::TYPE_JSX_ELEMENT.to_string())
             }
             ExprKind::Collect(items) => self.check_collect(items),
-            ExprKind::Flow(body) => self.check_flow(body),
             ExprKind::Block(items) => self.in_scope(|this| {
                 let mut last_type = Type::Unit;
                 for (i, item) in items.iter().enumerate() {
@@ -711,76 +708,64 @@ impl Checker {
             && self.record_types_compatible(merged, &Self::merge_types(b, merged))
     }
 
-    fn check_flow(&mut self, body: &Expr) -> Type {
-        let outer = self.ctx.flow.replace(super::FlowContext::default());
-        let collecting = std::mem::take(&mut self.ctx.inside_collect);
-        let expected = self.ctx.expected_type.as_ref().and_then(|ty| ty.awaited_type().result_ok().cloned());
-        let value = self.check_expr_with_expected(body, expected);
-        self.ctx.inside_collect = collecting;
-        let flow = std::mem::replace(&mut self.ctx.flow, outer).expect("flow context");
-        let result = Type::result_of(value, Self::union_members(flow.errors));
-        if flow.suspends || super::body_has_promise_await(body) {
-            result.async_return_type()
-        } else {
-            result
+    /// Only unannotated callables need deferred validation. The tail still
+    /// chooses the container; propagation never wraps a plain value.
+    pub(super) fn finish_propagation(&mut self, body: Type, asynchronous: bool) -> Type {
+        let Some(mut pending) = self.ctx.propagation.take() else { return body };
+        let Some(span) = pending.first else { return body };
+        let tail = if asynchronous { body.awaited_type() } else { body.resolved() };
+        if matches!(tail, Type::Error) {
+            return body;
         }
-    }
-
-    fn check_flow_bind(&mut self, ty: Type, span: Span) -> Type {
-        let promised = matches!(ty, Type::Promise(_));
-        let ty = if promised { ty.awaited_type() } else { ty };
-        let flow = self.ctx.flow.as_mut().expect("inside flow");
-        flow.suspends |= promised;
-        if let Some(error) = ty.result_err() {
-            flow.errors.push(error.clone());
-            return ty.result_ok().cloned().unwrap_or(Type::Unknown);
+        if pending.errors.is_empty() && tail.is_option() {
+            return body;
         }
-        if ty.is_option() {
-            flow.errors.push(Type::Record(vec![(
-                "kind".into(), Type::StringLiteral("UnwrappedNone".into()),
-            )]));
-            return ty.unwrap_option();
-        }
-        self.emit_error(
-            format!("cannot bind `{ty}` in a flow"), span, ErrorCode::InvalidTryOperator,
-            "expected Result, Option, or a promise of either",
-        );
-        Type::Error
-    }
-
-    fn check_unwrap(&mut self, inner: &Expr, span: Span) -> Type {
-        let ty = self.check_expr_with_expected(inner, None);
-        if self.ctx.flow.is_some() {
-            return self.check_flow_bind(ty, span);
-        }
-        // Rule 5: ? only allowed in functions returning Result/Option,
-        // OR inside a collect block (where ? accumulates errors)
-        if !self.ctx.inside_collect {
-            match &self.ctx.current_return_type {
-                Some(ret) if ret.is_result() || ret.is_option() => {}
-                Some(_) => {
-                    self.emit_error_with_help(
-                        "`?` operator requires function to return `Result` or `Option`",
-                        span,
-                        ErrorCode::InvalidTryOperator,
-                        "enclosing function does not return `Result` or `Option`",
-                        "change the function's return type to `Result` or `Option`",
-                    );
-                }
-                None => {
-                    self.emit_error(
-                        "`?` operator can only be used inside a function",
-                        span,
-                        ErrorCode::InvalidTryOperator,
-                        "not inside a function",
-                    );
-                }
+        if !pending.option && let (Some(ok), Some(error)) = (tail.result_ok(), tail.result_err()) {
+            // An uncontextualized Ok has no error of its own.
+            if !matches!(error, Type::Unknown) {
+                pending.errors.push(error.clone());
             }
+            return Type::result_of(ok.clone(), Self::union_members(pending.errors));
         }
-        if !self.ctx.inside_collect
-            && let Some(ret) = self.ctx.current_return_type.clone()
-            && (ret.is_result() || ret.is_option())
-        {
+        self.emit_error_with_help(
+            format!("`?` cannot propagate into inferred return type `{tail}`"),
+            span,
+            ErrorCode::InvalidTryOperator,
+            "incompatible early return",
+            "return a matching Result or Option explicitly; use Option.toResult to choose an error for None",
+        );
+        body
+    }
+
+    fn check_propagation(&mut self, ty: &Type, span: Span) {
+        if let Some(pending) = &mut self.ctx.propagation {
+            if let Some(error) = ty.result_err() {
+                pending.first.get_or_insert(span);
+                pending.errors.push(error.clone());
+            } else if ty.is_option() {
+                pending.first.get_or_insert(span);
+                pending.option = true;
+            }
+            return;
+        }
+        let Some(ret) = self.ctx.current_return_type.clone() else {
+            self.emit_error(
+                "`?` operator can only be used inside a function",
+                span,
+                ErrorCode::InvalidTryOperator,
+                "not inside a function",
+            );
+            return;
+        };
+        if !ret.is_result() && !ret.is_option() {
+            self.emit_error_with_help(
+                "`?` operator requires function to return `Result` or `Option`",
+                span,
+                ErrorCode::InvalidTryOperator,
+                "enclosing function does not return `Result` or `Option`",
+                "change the function's return type to `Result` or `Option`",
+            );
+        } else {
             let compatible = if ty.is_result() && ret.is_result() {
                 match (ret.result_err(), ty.result_err()) {
                     (Some(expected), Some(found)) => self.types_compatible(expected, found),
@@ -799,7 +784,13 @@ impl Checker {
                 );
             }
         }
-        // Unwrap the inner type
+    }
+
+    fn check_unwrap(&mut self, inner: &Expr, span: Span) -> Type {
+        let ty = self.check_expr_with_expected(inner, None);
+        if !self.ctx.inside_collect {
+            self.check_propagation(&ty, span);
+        }
         if ty.is_result() {
             let ok = ty.result_ok().cloned().unwrap_or(Type::Unknown);
             let err = ty.result_err().cloned().unwrap_or(Type::Unknown);
@@ -841,6 +832,16 @@ impl Checker {
                     );
                 }
                 ty.unwrap_option()
+            }
+            Type::Promise(_) => {
+                self.emit_error_with_help(
+                    format!("`?` cannot propagate a promise of type `{ty}`"),
+                    span,
+                    ErrorCode::InvalidTryOperator,
+                    "await the promise before propagating its result",
+                    "use .await? or |> await? on a promised Result or Option",
+                );
+                Type::Error
             }
             _ => {
                 self.emit_error(
@@ -1078,7 +1079,8 @@ impl Checker {
             .collect();
         let outer_callback = self.ctx.callback.replace(super::CallbackKind::Arrow);
         let outer_collect = std::mem::take(&mut self.ctx.inside_collect);
-        let outer_flow = self.ctx.flow.take();
+        let outer_return = self.ctx.current_return_type.take();
+        let outer_propagation = self.ctx.propagation.replace(super::Propagation::default());
         let outer_errors = self.ctx.collect_err_type.take();
         let expected = self
             .ctx
@@ -1093,6 +1095,7 @@ impl Checker {
             self.check_async_option_payload(&expected.awaited_type(), body.span)
         });
         let return_type = self.check_expr_with_expected(body, expected);
+        let return_type = self.finish_propagation(return_type, asynchronous);
         let return_type = if asynchronous {
             if contract_valid {
                 self.check_async_option_payload(&return_type.awaited_type(), body.span);
@@ -1102,7 +1105,8 @@ impl Checker {
             return_type
         };
         self.ctx.inside_collect = outer_collect;
-        self.ctx.flow = outer_flow;
+        self.ctx.current_return_type = outer_return;
+        self.ctx.propagation = outer_propagation;
         self.ctx.collect_err_type = outer_errors;
         self.ctx.callback = outer_callback;
         self.env.pop_scope();
@@ -1679,7 +1683,6 @@ impl Checker {
         // and E is the error type from ? operations
         self.env.push_scope();
         let prev_inside_collect = self.ctx.inside_collect;
-        let outer_flow = self.ctx.flow.take();
         let outer_errors = self.ctx.collect_err_type.take();
         self.ctx.inside_collect = true;
         let mut last_type = Type::Unit;
@@ -1711,7 +1714,6 @@ impl Checker {
 
         let err_type = self.ctx.collect_err_type.take();
         self.ctx.inside_collect = prev_inside_collect;
-        self.ctx.flow = outer_flow;
         self.ctx.collect_err_type = outer_errors;
         self.env.pop_scope();
 
@@ -5115,13 +5117,13 @@ impl Checker {
         // function or collect block. Propagation cannot escape that callback.
         let outer_return = self.ctx.current_return_type.replace(Type::Unknown);
         let outer_collect = std::mem::take(&mut self.ctx.inside_collect);
-        let outer_flow = self.ctx.flow.take();
+        let outer_propagation = self.ctx.propagation.take();
         let outer_callback = self.ctx.callback.replace(super::CallbackKind::Shorthand);
         let outer_errors = self.ctx.collect_err_type.take();
         let rhs_ty = self.check_expr_with_expected(rhs, None);
         self.ctx.current_return_type = outer_return;
         self.ctx.inside_collect = outer_collect;
-        self.ctx.flow = outer_flow;
+        self.ctx.propagation = outer_propagation;
         self.ctx.collect_err_type = outer_errors;
         self.ctx.callback = outer_callback;
         rhs_ty

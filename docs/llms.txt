@@ -647,14 +647,13 @@ const rows = data |> Option.unwrapOr([])
 // Array.map(asyncFn) still produces Array<Promise<T>>. Ok(p) keeps p as data.
 // An arrow containing |> await is async. A promised Option cannot hold a
 // promise as data: use a record field instead so JS won't adopt the promise.
-// flow: stop locally on Err; None -> Err({ kind: "UnwrappedNone" }); await
-// promised containers at ?, union the errors, wrap the last value in Ok.
+// ? propagates to the enclosing function. For a promised Result or Option,
+// use .await? (equivalent to |> await?). Bare ? never awaits or converts None.
 export fn shipping(input: Result<number, string>, lookup: (number) -> Promise<Option<number>>) {
-    flow {
-        const id = input?
-        const cents = lookup(id)?
-        cents + 300
-    }
+    const id = input?
+    const price = lookup(id).await
+    const cents = price |> Option.toResult("missing price")?
+    Ok(cents + 300)
 }
 
 // collect block — accumulate all errors instead of short-circuiting
@@ -1245,7 +1244,6 @@ else they parse as ordinary identifiers so names don't collide with user code
 | `mock` | Followed by `<` (`mock<User>(...)`) | `const mock = fakeUser()` |
 | `parse` | Followed by `<` (`parse<T>(value)`) | `const parse = decoder` |
 | `collect` | Followed by `{` (`collect { ... }`) | `const collect = reducer` |
-| `flow` | Followed by `{` (`flow { ... }`) | `const flow = reducer` |
 | `todo`, `unreachable`, `clear`, `unchanged` | No local binding of the same name in scope | `const todo = "wip"; const note = todo` — reads the local |
 
 Shadowing rule for the last row: a local binding with the same name wins. Once

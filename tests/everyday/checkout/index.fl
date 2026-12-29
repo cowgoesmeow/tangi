@@ -20,11 +20,9 @@ export fn checkout(
         entries: products |> Array.indexBy((item) => item.sku),
     }
 
-    flow {
-        const product = inventory.lookup(sku) |> Option.toResult("missing")?
-        const cents = subtotal(product, quantity)?
-        const fee = Ok(cents) |> Result.map(shipping)?
+    const product = inventory.lookup(sku) |> Option.toResult("missing")?
+    const cents = subtotal(product, quantity)?
+    const fee = Ok(cents).map(shipping).await?
 
-        cents + fee
-    }
+    Ok(cents + fee)
 }

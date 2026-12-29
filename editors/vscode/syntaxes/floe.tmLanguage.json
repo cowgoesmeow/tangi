@@ -141,7 +141,7 @@
       "patterns": [
         {
           "name": "keyword.control.floe",
-          "match": "\\bflow\\b(?=\\s*\\{)"
+          "match": "(?<=\\.)await\\b(?!\\s*[<(])"
         },
         {
           "name": "keyword.control.floe",

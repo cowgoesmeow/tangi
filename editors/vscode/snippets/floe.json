@@ -244,10 +244,10 @@
     ],
     "description": "Inline test block"
   },
-  "Flow Block": {
-    "prefix": "flow",
-    "body": ["flow {", "\tconst ${1:value} = ${2:step}?", "\t$0", "}"],
-    "description": "Bind Result or Option steps and stop at the first failure"
+  "Await Result": {
+    "prefix": "await",
+    "body": ["${1:promise}.await?"],
+    "description": "Await a promise and propagate its Result or Option failure"
   },
   "Collect Block": {
     "prefix": "collect",

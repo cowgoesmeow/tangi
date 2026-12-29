@@ -31,6 +31,20 @@ use super::index::{SymbolIndex, VariantShapeHint, symbol_kind_to_completion};
 use super::stdlib_hover;
 use super::{BUILTINS, FloeLsp, KEYWORDS, position_to_offset, word_prefix_at_offset};
 
+fn builtin_member(receiver: &str, prefix: &str) -> Option<CompletionItem> {
+    let (label, kind, detail) = match receiver {
+        "Promise" => ("await", CompletionItemKind::KEYWORD, "Await a promise; append ? to propagate a Result or Option"),
+        "number" => ("toString", CompletionItemKind::METHOD, "toString(radix?: number): string"),
+        _ => return None,
+    };
+    label.starts_with(prefix).then(|| CompletionItem {
+        label: label.into(),
+        kind: Some(kind),
+        detail: Some(detail.into()),
+        ..Default::default()
+    })
+}
+
 fn add_lifted_methods(
     registry: &StdlibRegistry,
     receiver: Option<&floe_core::checker::Type>,
@@ -258,14 +272,7 @@ impl FloeLsp {
                         symbol.kind == SymbolKind::TYPE_PARAMETER && symbol.name == name).then(|| name.to_owned()))));
             if let Some(receiver_type) = receiver_type {
                 add_lifted_methods(&registry, member.map(|m| m.receiver_type.as_ref()), &prefix, &mut items);
-                if receiver_type == "number" && "toString".starts_with(prefix.as_str()) {
-                    items.push(CompletionItem {
-                        label: "toString".into(),
-                        kind: Some(CompletionItemKind::METHOD),
-                        detail: Some("toString(radix?: number): string".into()),
-                        ..Default::default()
-                    });
-                }
+                items.extend(builtin_member(&receiver_type, &prefix));
                 for symbol in &doc.index.symbols {
                     if symbol.kind != SymbolKind::FUNCTION
                         || symbol.owner_type.as_deref() != Some(receiver_type.as_str())
@@ -1196,6 +1203,16 @@ mod lexical_completion_tests {
         let other_arm = source.find("None ->").unwrap() + 8;
         let names = doc.index.completions_at(other_arm);
         assert!(!names.iter().any(|s| s.name == "bound" || s.name == "local"));
+    }
+
+    #[tokio::test]
+    async fn postfix_await_completes_only_on_promises() {
+        for (expr, expected) in [("load()", true), ("42", false)] {
+            let source = format!("async fn load(): number {{ 42 }}\nfn run() {{ {expr}.aw }}");
+            let cursor = source.rfind(".aw").unwrap() + 3;
+            let items = lookup(&source, cursor).await;
+            assert_eq!(items.iter().any(|item| item.label == "await"), expected);
+        }
     }
 
     #[tokio::test]

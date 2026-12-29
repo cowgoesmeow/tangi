@@ -561,7 +561,6 @@ impl Attacher<'_> {
                 ExprKind::Collect(items.into_iter().map(|i| self.item(i)).collect())
             }
             ExprKind::Grouped(e) => ExprKind::Grouped(self.boxed_expr(e)),
-            ExprKind::Flow(e) => ExprKind::Flow(self.boxed_expr(e)),
             ExprKind::Array(es) => ExprKind::Array(es.into_iter().map(|e| self.expr(e)).collect()),
             ExprKind::Object(fields) => ExprKind::Object(
                 fields

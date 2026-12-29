@@ -43,7 +43,7 @@ fn has_eager_function_body(function: &FunctionDecl) -> bool {
     }
     let mut propagates = false;
     crate::walk::walk_expr(&function.body, &mut |expr| {
-        if matches!(expr.kind, ExprKind::Arrow { .. } | ExprKind::Flow(_) | ExprKind::DotShorthand { .. }) {
+        if matches!(expr.kind, ExprKind::Arrow { .. } | ExprKind::DotShorthand { .. }) {
             return false;
         }
         propagates |= matches!(expr.kind, ExprKind::Unwrap(_));
@@ -55,7 +55,7 @@ fn has_eager_function_body(function: &FunctionDecl) -> bool {
 fn queue_eager_children<'a>(expr: &'a Expr, pending: &mut Vec<&'a Expr>) {
     match &expr.kind {
         ExprKind::Arrow { .. } | ExprKind::DotShorthand { .. }
-        | ExprKind::Flow(_) | ExprKind::Collect(_) => {}
+        | ExprKind::Collect(_) => {}
         ExprKind::If { branches, .. } => {
             if let Some(first) = branches.first() {
                 pending.push(&first.condition);
@@ -1024,7 +1024,7 @@ impl Checker {
         let outer_callback = self.ctx.callback.take();
         let outer_collect = std::mem::take(&mut self.ctx.inside_collect);
         let outer_errors = self.ctx.collect_err_type.take();
-        let outer_flow = self.ctx.flow.take();
+        let outer_propagation = self.ctx.propagation.take();
         let prev_expected = self.ctx.expected_type.take();
         let prev_function = self.ctx.current_function.replace(decl.name.clone());
         // For Promise<T> return types, unwrap so ? sees the inner type
@@ -1059,17 +1059,7 @@ impl Checker {
                 if param.type_ann.is_none() {
                     let _ = super::unify::unify(ty, &default_ty);
                 }
-                if !self.types_compatible(ty, &default_ty) {
-                    self.emit_error(
-                        format!(
-                            "default value for `{}`: expected `{}`, found `{}`",
-                            param.name, ty, default_ty
-                        ),
-                        default_expr.span,
-                        ErrorCode::TypeMismatch,
-                        format!("expected `{ty}`"),
-                    );
-                }
+                self.check_default_type(&param.name, ty, &default_ty, default_expr.span);
             }
             if let Some(destructure) = &param.destructure {
                 let resolved = ty.resolved();
@@ -1087,6 +1077,7 @@ impl Checker {
         }
 
         // Check body
+        self.ctx.propagation = decl.return_type.is_none().then(super::Propagation::default);
         let body_type =
             if self.ctx.current_return_type.as_ref().is_some_and(|ty| {
                 ty.is_string_literal_union() || matches!(ty, Type::StringLiteral(_))
@@ -1096,6 +1087,7 @@ impl Checker {
                 self.check_expr(&decl.body)
             };
         let uses_await = super::body_has_promise_await(&decl.body);
+        let body_type = self.finish_propagation(body_type, decl.async_fn || uses_await);
         // An explicit async payload contract constrains a still-unknown value
         // before adoption turns it into a deferred `Awaited` application.
         if decl.async_fn
@@ -1293,7 +1285,7 @@ impl Checker {
         self.ctx.callback = outer_callback;
         self.ctx.inside_collect = outer_collect;
         self.ctx.collect_err_type = outer_errors;
-        self.ctx.flow = outer_flow;
+        self.ctx.propagation = outer_propagation;
         self.ctx.expected_type = prev_expected;
         self.ctx.current_function = prev_function;
         self.active_type_params = prev_type_params;
@@ -1473,6 +1465,17 @@ impl Checker {
         }
     }
 
+    fn check_default_type(&mut self, name: &str, ty: &Type, default_ty: &Type, span: Span) {
+        if !self.types_compatible(ty, default_ty) {
+            self.emit_error(
+                format!("default value for `{name}`: expected `{ty}`, found `{default_ty}`"),
+                span,
+                ErrorCode::TypeMismatch,
+                format!("expected `{ty}`"),
+            );
+        }
+    }
+
     pub(super) fn check_method_body(
         &mut self,
         func: &FunctionDecl,
@@ -1484,6 +1487,8 @@ impl Checker {
             std::mem::replace(&mut self.env.function_cutoff, usize::MAX);
         let prev_return_type = self.ctx.current_return_type.take();
         let outer_callback = self.ctx.callback.take();
+        let outer_propagation = self.ctx.propagation.take();
+        let outer_collect = std::mem::take(&mut self.ctx.inside_collect);
         let prev_expected = self.ctx.expected_type.take();
         let is_async = func.async_fn || super::body_has_promise_await(&func.body);
         // For Promise<T> return types, unwrap so ? sees the inner type
@@ -1516,21 +1521,13 @@ impl Checker {
         for (param, ty) in func.params.iter().zip(param_types.iter()) {
             if let Some(default_expr) = &param.default {
                 let default_ty = self.check_expr_with_expected(default_expr, Some(ty.clone()));
-                if !self.types_compatible(ty, &default_ty) {
-                    self.emit_error(
-                        format!(
-                            "default value for `{}`: expected `{}`, found `{}`",
-                            param.name, ty, default_ty
-                        ),
-                        default_expr.span,
-                        ErrorCode::TypeMismatch,
-                        format!("expected `{ty}`"),
-                    );
-                }
+                self.check_default_type(&param.name, ty, &default_ty, default_expr.span);
             }
         }
 
+        self.ctx.propagation = func.return_type.is_none().then(super::Propagation::default);
         let body_type = self.check_expr(&func.body);
+        let body_type = self.finish_propagation(body_type, is_async);
         if func.return_type.is_none() {
             let _ = super::unify::unify(&effective_return, &body_type);
         }
@@ -1590,6 +1587,8 @@ impl Checker {
         self.env.pop_scope();
         self.ctx.current_return_type = prev_return_type;
         self.ctx.callback = outer_callback;
+        self.ctx.propagation = outer_propagation;
+        self.ctx.inside_collect = outer_collect;
         self.ctx.expected_type = prev_expected;
         self.env.function_cutoff = outer_function_cutoff;
     }

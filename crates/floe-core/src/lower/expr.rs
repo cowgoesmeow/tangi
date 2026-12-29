@@ -188,6 +188,7 @@ impl Lowerer<'_> {
                 // Find the field name: the token AFTER the DOT
                 let mut found_dot = false;
                 let mut field = String::new();
+                let mut field_span = span;
                 for token in node.children_with_tokens() {
                     if let Some(token) = token.as_token() {
                         if token.kind() == SyntaxKind::DOT {
@@ -196,9 +197,28 @@ impl Lowerer<'_> {
                             && !matches!(token.kind(), SyntaxKind::WHITESPACE | SyntaxKind::COMMENT)
                         {
                             field = token.text().to_string();
+                            field_span = self.token_span(token);
                             break;
                         }
                     }
+                }
+                // A called `.await()` is an ordinary JavaScript member call.
+                // Bare `.await` is the postfix spelling of the await pipe.
+                let called = node.parent().is_some_and(|parent| {
+                    parent.kind() == SyntaxKind::CALL_EXPR
+                        && parent.children().next().as_ref() == Some(node)
+                });
+                let named_await =
+                    matches!(&object.kind, ExprKind::Identifier(name) if name == "Promise");
+                if field == "await" && !called && !named_await {
+                    let rhs = self.expr(ExprKind::Identifier("await".into()), field_span);
+                    return Some(self.expr(
+                        ExprKind::Pipe {
+                            left: Box::new(object),
+                            right: Box::new(rhs),
+                        },
+                        span,
+                    ));
                 }
                 Some(self.expr(
                     ExprKind::Member {
@@ -464,10 +484,6 @@ impl Lowerer<'_> {
                 ))
             }
 
-            SyntaxKind::FLOW_EXPR => {
-                let body = self.lower_first_expr(node)?;
-                Some(self.expr(ExprKind::Flow(Box::new(body)), span))
-            }
             SyntaxKind::COLLECT_EXPR => {
                 // collect { ... } — the child is a BLOCK_EXPR
                 let mut items = Vec::new();
@@ -1140,7 +1156,6 @@ fn visit_pipe_projections(expr: &mut Expr, visit: &mut impl FnMut(&mut Expr)) {
         | ExprKind::Match { .. }
         | ExprKind::Block(_)
         | ExprKind::Collect(_)
-        | ExprKind::Flow(_)
         | ExprKind::DotShorthand { .. } => false,
         ExprKind::Member { .. } => {
             if let Some(input) = root(expr) {

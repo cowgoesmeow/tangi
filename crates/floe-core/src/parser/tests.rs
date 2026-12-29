@@ -3270,7 +3270,52 @@ fn bare_unreachable_is_still_placeholder() {
 }
 
 #[test]
-fn flow_is_contextual_before_a_block() {
-    assert!(matches!(first_expr("flow { 42 }"), ExprKind::Flow(_)));
+fn flow_is_an_ordinary_identifier() {
+    assert!(matches!(first_expr("flow"), ExprKind::Identifier(name) if name == "flow"));
     assert!(matches!(first_expr("flow(42)"), ExprKind::Call { .. }));
+}
+
+#[test]
+fn postfix_await_lowers_before_unwrap_with_distinct_ids() {
+    let ItemKind::Expr(expr) = first_item("fetch().await?") else {
+        panic!("expected expression");
+    };
+    let ExprKind::Unwrap(inner) = expr.kind else {
+        panic!("expected unwrap");
+    };
+    let ExprKind::Pipe { left, right } = &inner.kind else {
+        panic!("expected await pipe");
+    };
+    assert!(matches!(left.kind, ExprKind::Call { .. }));
+    assert!(matches!(&right.kind, ExprKind::Identifier(name) if name == "await"));
+    assert_ne!(inner.id, right.id);
+    assert_ne!(inner.id, left.id);
+    assert_ne!(expr.id, inner.id);
+}
+
+#[test]
+fn named_await_and_called_await_remain_members() {
+    for source in [
+        "Promise.await",
+        "Promise.await(fetch())",
+        "object.await()",
+        "object.await<number>()",
+    ] {
+        let expr = first_expr(source);
+        match expr {
+            ExprKind::Member { field, .. } => assert_eq!(field, "await"),
+            ExprKind::Call { callee, .. } => {
+                assert!(matches!(&callee.kind, ExprKind::Member { field, .. } if field == "await"));
+            }
+            other => panic!("expected member or member call for {source}, got {other:?}"),
+        }
+    }
+    let ExprKind::Unwrap(inner) = first_expr("fetch() |> Promise.await?") else {
+        panic!("expected unwrap");
+    };
+    let ExprKind::Pipe { right, .. } = inner.kind else {
+        panic!("expected pipe");
+    };
+    assert!(matches!(&right.kind, ExprKind::Member { field, .. } if field == "await"));
+    assert!(matches!(first_expr("object[\"await\"]"), ExprKind::Index { .. }));
 }

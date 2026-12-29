@@ -23,7 +23,6 @@
 "assert" @keyword
 "when" @keyword
 "collect" @keyword
-(flow_expression "flow" @keyword)
 "use" @keyword
 
 ; ── Self ────────────────────────────────────────────────
@@ -246,6 +245,9 @@
 
 (member_expression
   property: [(identifier) (keyword_property) (number)] @property)
+
+((member_expression property: (identifier) @keyword.coroutine)
+  (#eq? @keyword.coroutine "await"))
 
 ; A projected input is a value parameter, not a dot-shorthand callback.
 (member_expression

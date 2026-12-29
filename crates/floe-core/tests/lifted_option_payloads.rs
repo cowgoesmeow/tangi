@@ -11,10 +11,8 @@ fn lifted_options_reject_promise_payload_assimilation() {
         r#"export fn make(fallback: () -> Promise<Option<Promise<number>>>) { Option.orElse(_, fallback) }"#,
         r#"export fn pending(value: Option<Promise<number>>): Promise<Option<Promise<number>>> { value }"#,
         r#"export fn f(r: Promise<Option<Promise<number>>>, h: (Promise<number>) -> string) {
-    flow {
         const x = r |> await
-        h(x?)
-    }
+        Some(h(x?))
 }"#,
         r#"export fn f(r: Promise<Option<Promise<number>>>) { Promise.await(r) }"#,
         r#"export fn f(r: Promise<Option<number>>, g: (number) -> Option<Promise<number>>, h: (Promise<number>) -> string) { r.flatMap(g).map(h) }"#,
@@ -51,10 +49,10 @@ export impl Holder { async fn pending(self): Option<Promise<number>> { unreachab
     }
 }"#,
         r#"export fn f(r: Promise<Option<Promise<number>>>, h: (Promise<number>) -> string) {
-    flow { h(r?) }
+    Some(h(r.await?))
 }"#,
         r#"async fn pending(n: number): Option<Promise<number>> { Some(Promise.resolve(n)) }
-export fn f(h: (Promise<number>) -> string) { flow { h(pending(1)?) } }"#,
+export fn f(h: (Promise<number>) -> string) { Some(h(pending(1).await?)) }"#,
     ] {
         let compiled = compiler.compile_file(&tmp.path().join("bad.fl"), source.into());
         let diagnostic = compiled.diagnostics.iter().find(|diagnostic| diagnostic.message.contains("cannot preserve a promise"))
@@ -128,13 +126,13 @@ if (!namedResult.ok || namedResult.value !== task) throw Error('async named Resu
 }
 
 #[test]
-fn imported_promised_options_do_not_expose_assimilated_promises_to_flow_callbacks() {
+fn imported_promised_options_do_not_expose_assimilated_promises_to_propagation_callbacks() {
     let tmp = tempfile::tempdir().unwrap();
     fs::write(tmp.path().join("foreign.d.ts"),
         "export declare function pending(): Promise<Promise<number> | undefined>;").unwrap();
     let source = r#"
 import trusted { pending } from "./foreign"
-export fn rejected(h: (Promise<number>) -> string) { flow { h(pending()?) } }
+export fn rejected(h: (Promise<number>) -> string) { Some(h(pending().await?)) }
 "#;
     fs::write(tmp.path().join("main.fl"), source).unwrap();
     let compiled = PackageCompiler::new(tmp.path().to_owned())

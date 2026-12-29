@@ -415,28 +415,26 @@ export fn option(o: Option<number>, f: (number) -> Promise<number>, g: () -> Pro
 }
 
 #[test]
-fn flow_stops_at_the_first_failure_without_leaking_into_the_outer_function() {
+fn propagation_stops_at_the_first_failure_and_explicit_functions_scope_returns() {
     strict_run(r#"
 export fn run(first: Result<number, string>, next: (number) -> Promise<Option<number>>, finish: (number) -> Result<number, number>) {
-    flow {
-        const n = first?
-        const m = next(n)?
-        finish(m)? + 1
-    }
+    const n = first?
+    const m = next(n).await |> Option.toResult("missing")?
+    Ok(finish(m)? + 1)
 }
 export fn local(r: Result<number, string>): number {
-    const inner = flow { r? + 1 }
+    const inner = (() => { Ok(r? + 1) })()
     inner |> Result.unwrapOr(99)
 }
-export fn sync(r: Result<number, string>): Result<number, string> { flow { r? + 1 } }
+export fn sync(r: Result<number, string>): Result<number, string> { Ok(r? + 1) }
 "#, r#"
 (async () => {
     const err = {ok: false, error: 'stop'} as const;
     const ok = {ok: true, value: 1} as const;
     const never = (): never => { throw Error('unreachable'); };
-    const typed: Promise<{ok: true; value: number} | {ok: false; error: number | string | {kind: 'UnwrappedNone'}}> = run(err, never, never);
+    const typed: Promise<{ok: true; value: number} | {ok: false; error: number | string}> = run(err, never, never);
     assert(await typed === err);
-    equal(await run(ok, async () => undefined, never), {ok:false, error:{kind:'UnwrappedNone'}});
+    equal(await run(ok, async () => undefined, never), {ok:false, error:'missing'});
     equal(await run(ok, async n => n+1, n => ({ok:false, error:n})), {ok:false,error:2});
     equal(await run(ok, async n => n+1, n => ({ok:true, value:n})), {ok:true,value:3});
     equal(sync(ok), {ok:true, value:2});
@@ -582,37 +580,49 @@ equal(label(''), 'empty'); equal(label('abc'), 'abc'); equal(label(undefined), '
 }
 
 #[test]
-fn a_whole_async_flow_uses_the_function_promise_boundary() {
+fn explicit_await_uses_the_function_promise_boundary() {
     let source = r#"
 export fn fetchOrder(order: Promise<Result<number, string>>) {
-    flow { order? + 1 }
+    Ok(order.await? + 1)
 }
 export fn withDefault(order: Promise<Result<number, string>>, prepare: () -> number, n: number = prepare()) {
-    flow { order? + n }
+    Ok(order.await? + n)
 }
+export fn callback() { (order: Promise<Result<number, string>>) => Ok(order.await? + 1) }
+export struct Loader { order: Promise<Result<number, string>> }
+export impl Loader { fn load(self) { Ok(self.order.await? + 1) } }
 "#;
     let output = emit(source);
     assert!(output.contains("async function fetchOrder("), "{output}");
-    assert!(!output.contains("async function withDefault("), "{output}");
+    assert!(output.contains("async function withDefault("), "{output}");
+    assert!(!output.contains("await (async"), "{output}");
     strict_run(source, r#"
+(async () => {
 const order = Promise.resolve({ok: true as const, value: 1});
 let caught = false;
-try { withDefault(order, () => { throw Error('prepare'); }); } catch { caught = true; }
+try { await withDefault(order, () => { throw Error('prepare'); }); } catch { caught = true; }
 assert(caught);
-fetchOrder(order).then(value => equal(value, {ok:true, value:2}));
+equal(await fetchOrder(order), {ok:true, value:2});
+equal(await callback()(order), {ok:true, value:2});
+equal(await Loader.load({order}), {ok:true, value:2});
+})();
 "#);
 }
 
 #[test]
-fn flow_binds_await_the_full_lifted_expression_and_preserve_pipe_effects() {
+fn explicit_await_binds_the_full_lifted_expression_and_preserves_pipe_effects() {
     strict_run(r#"
 fn plus(a: number, b: number): number { a + b }
-export fn piped(r: Promise<Result<number, string>>) { flow { 1 |> plus(r?) } }
+export fn piped(r: Promise<Result<number, string>>) { Ok(1 |> plus(r.await?)) }
+export fn pipedAwait(r: Promise<Result<number, string>>) {
+    const n = r |> await?
+    Ok(n + 1)
+}
 export fn mapped(r: Result<number, string>, next: (number) -> Promise<number>) {
-    flow { r.map(next)? + 1 }
+    Ok(r.map(next).await? + 1)
 }
 export fn optional(r: Option<number>, next: (number) -> Promise<number>) {
-    flow { r.map(next)? + 1 }
+    Some(r.map(next).await? + 1)
 }
 export fn skipped(o: Option<number>, step: (number) -> Promise<number>, Promise: number) { o.map(step) }
 export fn shadowed(r: Result<number, string>, step: (number) -> Promise<number>, Promise: number, globalThis: number) { r.map(step) }
@@ -626,8 +636,9 @@ export fn shadowed(r: Result<number, string>, step: (number) -> Promise<number>,
     equal(await piped(Promise.resolve(initial)), {ok: true, value: 2});
     equal(await mapped(initial, next), {ok: true, value: 3});
     assert(await mapped(failed, next) === failed);
-    equal(await optional(0, next), {ok: true, value: 2});
-    equal(await optional(undefined, next), {ok: false, error: {kind: 'UnwrappedNone'}});
+    equal(await optional(0, next), 2);
+    equal(await pipedAwait(Promise.resolve(initial)), {ok: true, value: 2});
+    equal(await optional(undefined, next), undefined);
     assert(await skipped(undefined, next, 1) === undefined);
     assert(await shadowed(failed, next, 1, 2) === failed);
 })();
@@ -637,9 +648,9 @@ export fn shadowed(r: Result<number, string>, step: (number) -> Promise<number>,
         ("Result<number, string>", "Result<number, number>"),
     ] {
         let source = format!("fn plus(x: number, y: number): number {{ x + y }}
-export fn invalid(r: {input}): {output} {{ flow {{ 1 |> plus(r?) }} }}");
+export fn invalid(r: {input}): {output} {{ Ok(1 |> plus(r?)) }}");
         let program = Parser::new(&source).parse_program().expect("parse");
         let (diagnostics, ..) = Checker::new().check_full(&program);
-        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error && d.message.contains("expected return type")), "{diagnostics:?}");
+        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error && d.code.as_deref() == Some("E005")), "{diagnostics:?}");
     }
 }

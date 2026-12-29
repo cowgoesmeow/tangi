@@ -789,8 +789,6 @@ pub enum ExprKind<T = ()> {
     Block(Vec<Item<T>>),
     /// Collect block: `collect { ... }` — accumulates errors from `?` instead of short-circuiting
     Collect(Vec<Item<T>>),
-    /// A local fail-fast boundary for Result and Option bindings.
-    Flow(Box<Expr<T>>),
 
     // -- Grouping --
     /// Parenthesized expression: `(a + b)`

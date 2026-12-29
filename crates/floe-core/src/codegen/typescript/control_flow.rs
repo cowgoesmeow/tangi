@@ -106,7 +106,6 @@ impl TypeScriptGenerator<'_> {
             ]);
         }
         let doc = match &expr.kind {
-            ExprKind::Flow(body) if matches!(dest, Return) && !matches!(expr.ty.as_ref(), crate::checker::Type::Promise(_)) => self.emit_flow(body, false, true),
             ExprKind::Collect(items) if matches!(dest, Return) => self.emit_collect_block(items, true),
             ExprKind::Parse { type_arg, value } if matches!(dest, Return) => self.emit_validation(type_arg, value, expr.id, true),
             ExprKind::Pipe { left, right } if matches!(dest, Return) && matches!(right.kind, ExprKind::Parse { .. }) => {

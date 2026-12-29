@@ -413,7 +413,6 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("assert", "assert ${0:condition}"),
     ("when", "when "),
     ("collect", "collect "),
-    ("flow", "flow {\n\t$0\n}"),
     ("typeof", "typeof ${0:value}"),
     ("export", "export "),
     ("import", "import { ${1:name} } from \"${0:module}\""),

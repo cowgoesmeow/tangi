@@ -350,7 +350,6 @@ module.exports = grammar({
         "opaque",
         "trusted",
         "collect",
-        "flow",
         "parse",
         "mock",
         "todo",
@@ -524,14 +523,12 @@ module.exports = grammar({
         $.jsx_fragment,
         $.block,
         $.collect_expression,
-        $.flow_expression,
         $.return_statement,
       ),
 
     primary_expression: ($) =>
       choice(
         $.identifier,
-        alias("flow", $.identifier),
         $.type_identifier,
         $.number,
         $.string,
@@ -955,7 +952,6 @@ module.exports = grammar({
     collect_expression: ($) =>
       seq("collect", $.block),
 
-    flow_expression: ($) => prec(1, seq("flow", $.block)),
 
     // ── Comments ────────────────────────────────────────────
 

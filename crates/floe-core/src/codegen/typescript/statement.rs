@@ -509,22 +509,6 @@ impl<'a> TypeScriptGenerator<'a> {
 
     // ── Function ─────────────────────────────────────────────────
 
-    /// Move the promise boundary only when the entire function is the flow.
-    /// Moving defaults, destructuring or preceding statements inside an async
-    /// function would turn synchronous exceptions into rejected promises.
-    fn sole_async_flow(decl: &TypedFunctionDecl) -> Option<&crate::parser::ast::TypedExpr> {
-        if decl.async_fn || decl.params.iter().any(|p| p.default.is_some() || p.destructure.is_some())
-            || decl.return_type.as_ref().is_some_and(|ty| !matches!(&ty.kind,
-                TypeExprKind::Named { name, .. } if name == "Promise")) {
-            return None;
-        }
-        let ExprKind::Block(items) = &decl.body.kind else { return None };
-        let [item] = items.as_slice() else { return None };
-        let ItemKind::Expr(expr) = &item.kind else { return None };
-        let ExprKind::Flow(body) = &expr.kind else { return None };
-        matches!(expr.ty.as_ref(), Type::Promise(_)).then_some(body)
-    }
-
     fn emit_function(&mut self, decl: &TypedFunctionDecl) -> Document {
         self.emit_function_named(decl, &decl.name, false)
     }
@@ -565,8 +549,7 @@ impl<'a> TypeScriptGenerator<'a> {
         if decl.exported {
             docs.push(pretty::str("export "));
         }
-        let async_flow = Self::sole_async_flow(decl);
-        if (decl.async_fn && !guarded_defaults) || async_flow.is_some() {
+        if decl.async_fn && !guarded_defaults {
             docs.push(pretty::str("async "));
         }
         docs.push(pretty::str("function "));
@@ -627,11 +610,7 @@ impl<'a> TypeScriptGenerator<'a> {
         }
 
         docs.push(pretty::str(" "));
-        docs.push(if let Some(body) = async_flow {
-            self.emit_flow(body, true, true)
-        } else {
-            self.emit_function_contents(decl, is_unit_return, guarded_defaults)
-        });
+        docs.push(self.emit_function_contents(decl, is_unit_return, guarded_defaults));
 
         self.current_type_param_bounds.clear();
         pretty::concat(docs)
@@ -1725,12 +1704,11 @@ impl TypeScriptGenerator<'_> {
                     ]));
                 }
                 Step::Unwrap {
-                    flow,
                     name,
                     value,
                     binding,
                 } => {
-                    self.emit_unwrap(name, binding.as_deref().unwrap_or(name), value, *flow, &mut docs);
+                    self.emit_unwrap(name, binding.as_deref().unwrap_or(name), value, &mut docs);
                 }
                 Step::Item(item) => docs.push(self.emit_item(item)),
                 Step::Scope { name, body } => {
@@ -1823,21 +1801,15 @@ impl TypeScriptGenerator<'_> {
         carrier: &str,
         name: &str,
         value: &crate::parser::ast::TypedExpr,
-        flow: bool,
         docs: &mut Vec<Document>,
     ) {
-        let (ty, prefix, end) = match value.ty.as_ref() {
-            crate::checker::Type::Promise(inner) if flow => (inner.as_ref(), "await (", ");"),
-            ty => (ty, "", ";"),
-        };
-        if ty.is_option() {
-            let missing = if flow { "{ ok: false as const, error: { kind: \"UnwrappedNone\" as const } }" } else { "undefined" };
+        if value.ty.is_option() {
             docs.push(pretty::concat([
-                pretty::str(format!("const {name} = {prefix}")),
+                pretty::str(format!("const {name} = ")),
                 self.emit_expr(value),
-                pretty::str(end),
+                pretty::str(";"),
                 pretty::line(),
-                pretty::str(format!("if ({name} === undefined) return {missing};")),
+                pretty::str(format!("if ({name} === undefined) return undefined;")),
             ]));
             return;
         }
@@ -1845,7 +1817,7 @@ impl TypeScriptGenerator<'_> {
         // expressions, including source identifiers, must be evaluated once.
         let captured = value.id == crate::parser::ast::ExprId::SYNTHETIC
             && matches!(value.kind, ExprKind::Identifier(_));
-        if captured && prefix.is_empty() {
+        if captured {
             docs.push(pretty::concat([
                 pretty::str("if (!"),
                 self.emit_expr(value),
@@ -1860,9 +1832,9 @@ impl TypeScriptGenerator<'_> {
         } else {
             let result = format!("{carrier}$result");
             docs.push(pretty::concat([
-                pretty::str(format!("const {result} = {prefix}")),
+                pretty::str(format!("const {result} = ")),
                 self.emit_expr(value),
-                pretty::str(end),
+                pretty::str(";"),
                 pretty::line(),
                 pretty::str(format!("if (!{result}.ok) return {result};")),
                 pretty::line(),

@@ -7,7 +7,7 @@ Priority: infer sync → async → sync chains from known callback and input typ
 - [x] A1 Infer async lifting throughout Result and Option chains
 - [x] A2 Emit idiomatic sequential TypeScript and verify effects
 - [x] A3 Support dot syntax and investigate array semantics
-- [x] A4 Implement native Flow-style workflows
+- [x] A4 Propagate errors through ordinary functions with explicit `.await?`
 - [x] 1 Discarded callback arguments
 - [x] 2 Imported field inference
 - [x] 3 Imported types in generic impls
@@ -44,8 +44,8 @@ Priority: infer sync → async → sync chains from known callback and input typ
 ## What changed
 
 - A mapper with a known promise return lifts the container. Dot calls, pipes and direct calls share the same rule; `.map(fetch).map(normalize).map(save)` has one outer promise. A returned rejection is not an `Err`. A skipped branch still returns a promise; an explicit `Ok(promise)` still carries data. Arbitrary generic callbacks with an unknown effect require a concrete contract.
-- [Carbonteq Flow](https://github.com/carbonteq/fp/blob/main/docs/flow-spec.md) motivates local, sequential binding. Floe uses `flow { … }` and `?` rather than a second generator protocol. A bind accepts Result, Option or a promise of either. The block infers its possible errors, including `{ kind: "UnwrappedNone" }` for absence. A plain final expression becomes the success value. Use `collect` for independent errors, not for dependent work.
-- The first async transformation starts on the selected track. Subsequent promise continuations preserve ordering, including observable microtasks. An entire async flow can become an ordinary async function. Embedded flows and throwing default arguments keep the boundary where the source puts it. No generator library or runtime package is needed.
+- Use ordinary functions for dependent steps, as in [Carbonteq Flow](https://github.com/carbonteq/fp/blob/main/docs/flow-spec.md). A bare `?` only propagates, `.await?` explicitly waits first, and the function infers the union of propagated and returned errors. Keep constructors and Option-to-Result conversions explicit. Use `collect` for independent failures.
+- The first async transformation starts on the selected track. Subsequent promise continuations preserve ordering, including observable microtasks. No generator library or runtime package is needed.
 - `Array.map` still returns an array of promises for an async mapper. Choosing concurrency is a separate application decision. An unconstrained generic `Some<T>` still cannot distinguish `undefined` from absence; use a tagged enum for generic presence. Null remains data.
 - For upgrades, read [the migration notes](../site/src/content/docs/start.md) and [the paired examples](../site/src/content/docs/language/errors.md). Recheck callers that previously stored a callback's promise inside Result or Option. Update the CLI, editor and parser together.
 

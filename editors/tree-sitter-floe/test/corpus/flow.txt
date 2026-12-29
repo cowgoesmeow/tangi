@@ -1,7 +1,7 @@
 ==================
-Flow block and ordinary flow calls
+Ordinary flow calls and postfix await
 ==================
-fn run(n: number) { flow { flow(n)? } }
+fn run(n: number) { flow(n).await? }
 
 ---
 
@@ -14,14 +14,13 @@ fn run(n: number) { flow { flow(n)? } }
         (primitive_type)))
     (block
       (expression_statement
-        (flow_expression
-          (block
-            (expression_statement
-              (unwrap_expression
-                (call_expression
+        (unwrap_expression
+          (member_expression
+            (call_expression
+              (primary_expression
+                (identifier))
+              (argument_list
+                (argument
                   (primary_expression
-                    (identifier))
-                  (argument_list
-                    (argument
-                      (primary_expression
-                        (identifier)))))))))))))
+                    (identifier)))))
+            (identifier)))))))

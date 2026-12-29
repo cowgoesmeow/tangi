@@ -13306,12 +13306,38 @@ export fn bad(r: Result<number, string>): {result} {{ r |> Result.map(label) }}"
 }
 
 #[test]
-fn flow_rejects_non_container_binds_and_keeps_failures_local() {
-    for input in ["1", "plain()"] {
-        let errors = check(&format!("async fn plain(): number {{ 2 }}
-export fn bad() {{ flow {{ {input}? }} }}"));
-        assert!(errors.iter().any(|d| d.message.contains("cannot bind")), "{errors:?}");
+fn propagation_infers_the_union_of_early_and_tail_failures() {
+    let source = "export fn total(input: Result<number, string>, load: (number) -> Promise<Result<number, boolean>>, tail: Result<number, number>) {
+        const id = input?
+        const price = load(id).await?
+        tail
+    }";
+    let program = Parser::new(source).parse_program().expect("valid function");
+    let (diagnostics, names, _, _) = Checker::new().check_with_types(&program);
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    let signature = &names["total"];
+    assert!(signature.contains("Promise<Result<number, string | boolean | number>>"), "{signature}");
+}
+
+#[test]
+fn propagation_keeps_container_and_await_explicit() {
+    for source in [
+        "fn invalid(x: Result<number, string>) { x? }",
+        "fn invalid(x: Option<number>) { Ok(x?) }",
+        "fn invalid(x: Result<number, string>) { Some(x?) }",
+        "fn invalid(x: Promise<Result<number, string>>) { Ok(x?) }",
+        "fn invalid(x: Promise<Option<number>>) { Some(x?) }",
+        "fn invalid(x: Result<number, string>): Result<number, boolean> { Ok(x?) }",
+    ] {
+        let diagnostics = check(source);
+        assert!(has_error(&diagnostics, ErrorCode::InvalidTryOperator), "{source}: {diagnostics:?}");
     }
+    let diagnostics = check("fn independent(x: Result<number, string>) {
+        const add = (y: Option<number>) => Some(y? + 1)
+        const n = x?
+        Ok(add(Some(n)))
+    }");
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
 }
 
 #[test]

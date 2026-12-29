@@ -3,23 +3,23 @@
 use floe_core::build::PackageCompiler;
 
 #[test]
-fn flow_intrinsic_receivers_and_fallible_callbacks_evaluate_in_source_order() {
+fn propagation_intrinsic_receivers_and_fallible_callbacks_evaluate_in_source_order() {
     let root = tempfile::tempdir().unwrap();
     let source = r#"
 export fn run(r: Result<Result<number, string>, string>) {
-    flow { (r?).map((x) => x + 1)? }
+    Ok((r?).map((x) => x + 1)?)
 }
 export fn ordered(
     receiver: () -> Result<Result<number, string>, string>,
     callback: () -> Result<(number) -> number, string>,
 ) {
-    flow { (receiver()?).map(callback()?)? }
+    Ok((receiver()?).map(callback()?)?)
 }
 export fn promised(
     receiver: () -> Promise<Result<Result<number, string>, string>>,
     callback: () -> Result<(number) -> number, string>,
 ) {
-    flow { (receiver()?).map(callback()?)? }
+    Ok((receiver().await?).map(callback()?)?)
 }
 "#;
     std::fs::write(root.path().join("producer.fl"), source).unwrap();

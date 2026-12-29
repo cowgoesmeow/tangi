@@ -181,7 +181,6 @@ pub enum SyntaxKind {
     ARRAY_EXPR,
     SPREAD_EXPR,
     COLLECT_EXPR,
-    FLOW_EXPR,
     TUPLE_EXPR,
     DOT_SHORTHAND,
     VALUE_EXPR,

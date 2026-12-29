@@ -147,19 +147,18 @@ export async function quote(
 
 The equivalent pipe is `order |> Result.map(lookup) |> Result.map(discount) |> Result.map(save)`. Append `|> await?` inside an async function to propagate the first failure. Rejections still reject. To store a promise as data, construct `Ok(promise)` explicitly. Array mapping keeps its normal JavaScript behavior: an async callback returns an array of promises, without an implicit wait.
 
-An arrow that uses `|> await` is async, even without an explicit `async`. When an async function, lifted chain or `flow` step returns `Promise<Option<T>>`, `T` must not itself be a promise. JavaScript would wait for that promise because `Some(x)` is just `x` at runtime. If the promise really is data, use a record such as `{ pending: task }` to preserve it.
+An arrow that uses `.await` or `|> await` is async, even without an explicit `async`. When an async function or lifted chain returns `Promise<Option<T>>`, `T` must not itself be a promise. JavaScript would wait for that promise because `Some(x)` is just `x` at runtime. If the promise really is data, use a record such as `{ pending: task }` to preserve it.
 
-## Bind dependent steps locally
+## Propagate a failure from a function
 
-A `flow` block gives `?` its own return boundary. Use it when the next step needs earlier values or when a failure should stop only part of the function.
+Use `findUser(id).await?` when a promise resolves to a Result or Option. The `.await` waits for the value; `?` returns its failure from the enclosing function. A bare `?` never waits. Use a separate function if you want to handle a failure locally.
 
 ```floe title="shipping.fl"
 export fn shipping(input: Result<number, string>, lookup: (number) -> Promise<Option<number>>) {
-    flow {
-        const id = input?
-        const cents = lookup(id)?
-        cents + 300
-    }
+    const id = input?
+    const price = lookup(id).await
+    const cents = price |> Option.toResult("missing price")?
+    Ok(cents + 300)
 }
 ```
 
@@ -171,12 +170,12 @@ export async function shipping(
 ) {
   if (!input.ok) return input;
   const cents = await lookup(input.value);
-  if (cents === undefined) return { ok: false, error: { kind: "UnwrappedNone" } } as const;
+  if (cents === undefined) return { ok: false, error: "missing price" } as const;
   return { ok: true, value: cents + 300 } as const;
 }
 ```
 
-`input` fails before lookup runs. Otherwise the block awaits the promised option. `None` becomes `Err({ kind: "UnwrappedNone" })`, while zero is a valid price. The final expression becomes `Ok(cents + 300)`. Floe infers the union of possible failures. Use `Option.toResult` before `?` to supply a domain error instead.
+An invalid input skips the lookup. A missing price becomes a domain error through `Option.toResult`; zero remains a valid price. Return `Ok` or `Some` explicitly. Without an annotation, Floe infers the union of the errors returned by `?` and the final expression. A rejected promise still rejects.
 
 ## Report independent failures together
 

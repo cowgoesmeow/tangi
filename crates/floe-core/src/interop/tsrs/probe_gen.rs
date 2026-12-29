@@ -1904,7 +1904,6 @@ fn collect_member_accesses_expr(
             }
         }
         ExprKind::Grouped(inner)
-        | ExprKind::Flow(inner)
         | ExprKind::Unary { operand: inner, .. }
         | ExprKind::Unwrap(inner)
         | ExprKind::Spread(inner) => {

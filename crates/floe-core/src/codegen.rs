@@ -266,7 +266,8 @@ pub(crate) fn expand_codegen_template(template: &str, args: &[String]) -> String
         let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
         let (index, after) = tail.split_at(digits);
         if let Some(arg) = index.parse::<usize>().ok().and_then(|i| args.get(i)) {
-            let group = arg.contains(" ? ") && after.starts_with(['.', '[', '(']);
+            let group = arg.contains(" ? ")
+                && (after.starts_with(['.', '[', '(']) || head.ends_with("await "));
             if group {
                 result.push('(');
             }
@@ -384,7 +385,6 @@ fn collect_constructors_from_expr(expr: &TypedExpr, names: &mut HashSet<String>)
                 collect_constructors_from_expr(&arm.body, names);
             }
         }
-        ExprKind::Flow(e) |
         ExprKind::Unwrap(e) | ExprKind::Value(e) | ExprKind::Unary { operand: e, .. } => {
             collect_constructors_from_expr(e, names);
         }
@@ -523,7 +523,6 @@ pub(crate) fn collect_value_names_from_expr<T>(
             collect_value_names_from_expr(right, names);
         }
         ExprKind::Unary { operand, .. } => collect_value_names_from_expr(operand, names),
-        ExprKind::Flow(e) |
         ExprKind::Unwrap(e) | ExprKind::Value(e) => {
             collect_value_names_from_expr(e, names);
         }

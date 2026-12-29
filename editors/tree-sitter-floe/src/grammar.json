@@ -1651,10 +1651,6 @@
         },
         {
           "type": "STRING",
-          "value": "flow"
-        },
-        {
-          "type": "STRING",
           "value": "parse"
         },
         {
@@ -2709,10 +2705,6 @@
         },
         {
           "type": "SYMBOL",
-          "name": "flow_expression"
-        },
-        {
-          "type": "SYMBOL",
           "name": "return_statement"
         }
       ]
@@ -2723,15 +2715,6 @@
         {
           "type": "SYMBOL",
           "name": "identifier"
-        },
-        {
-          "type": "ALIAS",
-          "content": {
-            "type": "STRING",
-            "value": "flow"
-          },
-          "named": true,
-          "value": "identifier"
         },
         {
           "type": "SYMBOL",
@@ -5900,23 +5883,6 @@
           "name": "block"
         }
       ]
-    },
-    "flow_expression": {
-      "type": "PREC",
-      "value": 1,
-      "content": {
-        "type": "SEQ",
-        "members": [
-          {
-            "type": "STRING",
-            "value": "flow"
-          },
-          {
-            "type": "SYMBOL",
-            "name": "block"
-          }
-        ]
-      }
     },
     "comment": {
       "type": "CHOICE",
