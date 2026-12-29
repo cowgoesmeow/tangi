@@ -869,6 +869,7 @@ fn collect_expr(expr: &TypedExpr, symbols: &mut Vec<Symbol>) {
             collect_expr(right, symbols);
         }
         ExprKind::Grouped(inner)
+        | ExprKind::Flow(inner)
         | ExprKind::Unwrap(inner)
         | ExprKind::Unary { operand: inner, .. }
         | ExprKind::Spread(inner)
