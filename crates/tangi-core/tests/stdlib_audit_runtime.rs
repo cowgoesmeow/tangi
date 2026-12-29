@@ -31,6 +31,13 @@ fn contracts_and_properties_replay_and_preserve_the_failure() {
 export fn numbers(seed: number, count: number, check: (number) -> boolean) { Property.integers(seed, count, check) }
 export fn lists(seed: number, check: (Array<number>) -> boolean) { seed |> Property.arrays(50, check) }
 export fn post(ok: boolean) { ok |> Contract.ensures("balanced") }
+struct Checks { requires: (number) -> number }
+export fn shadow(Contract: Checks): number { Contract.requires(2) + (3 |> Contract.requires) }
+export fn globals(globalThis: number, Error: number, Math: number, Number: number) {
+    Property.integers(17, 3, (n) => n == 0)
+    Contract.requires(false, "contract")
+}
+export fn labelled(Error: number) { Contract.invariant(false, "shadowed") }
 "#,
         r#"
 function failed(run: () => void): string {
@@ -55,6 +62,10 @@ assert(/seed=17 case=1 original=-?\d+ reduced=-?10: predicate returned false/.te
 const problem = failed(() => lists(17, xs => { const length = xs.length; xs.length = 0; return length < 2; }));
 assert(problem.includes('reduced=[0,0]'));
 const thrown = failed(() => numbers(9, 3, n => { post(n === 0); return true }));
+equal(shadow({requires: n => n * 2}), 10);
+assert(failed(() => globals(0, 0, 0, 0)).includes('reduced=-1:'));
+assert(failed(() => labelled(0)).includes('Contract.invariant: shadowed'));
+assert(failed(() => numbers(1, 3, () => { throw Object.create(null) })).includes('reduced=0: unprintable thrown value'));
 assert(thrown.includes('Contract.ensures: balanced') && /reduced=-?1:/.test(thrown));
 "#,
     );

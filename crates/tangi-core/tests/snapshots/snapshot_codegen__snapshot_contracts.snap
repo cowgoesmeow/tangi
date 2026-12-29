@@ -4,9 +4,9 @@ assertion_line: 207
 expression: "compile_fixture(\"contracts\")"
 ---
 export function withdraw(stock: number, quantity: number): number {
-  (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([quantity > 0], ($arg0) => ((($ok: boolean, $label: string): void => { if ($ok !== true) throw new Error('Contract.requires: ' + $label); })($arg0, "positive order")));
+  (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([quantity > 0], ($arg0) => ((($ok: boolean, $label: string): void => { if ($ok !== true) throw new globalThis.Error('Contract.requires: ' + $label); })($arg0, "positive order")));
   const left = stock - quantity;
-  (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([left >= 0], ($arg0) => ((($ok: boolean, $label: string): void => { if ($ok !== true) throw new Error('Contract.invariant: ' + $label); })($arg0, "stock cannot be negative")));
-  (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([(((left + quantity) as number) === (stock))], ($arg0) => ((($ok: boolean, $label: string): void => { if ($ok !== true) throw new Error('Contract.ensures: ' + $label); })($arg0, "stock must balance")));
+  (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([left >= 0], ($arg0) => ((($ok: boolean, $label: string): void => { if ($ok !== true) throw new globalThis.Error('Contract.invariant: ' + $label); })($arg0, "stock cannot be negative")));
+  (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([(((left + quantity) as number) === (stock))], ($arg0) => ((($ok: boolean, $label: string): void => { if ($ok !== true) throw new globalThis.Error('Contract.ensures: ' + $label); })($arg0, "stock must balance")));
   return left;
 }
