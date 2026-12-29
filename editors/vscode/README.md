@@ -8,7 +8,7 @@ The example below handles two cases: a visitor with a name and a guest without o
 
 ## Start with one file
 
-1. Install **Tangi** from Open VSX or the release VSIX and open a folder you trust.
+1. Install **Tangi** from Open VSX or the release VSIX and open a `.tg` file.
 2. Save this as `main.tg`:
 
 ```tangi
@@ -37,7 +37,7 @@ test "guests get a welcome" {
 
 Type `efn`, `matcho` or `test` and choose the snippet from completions to insert an exported function, an optional-value match or a test. Use **Tab** to move between fields.
 
-Syntax highlighting and snippets work without the compiler. Diagnostics, completions, hover, navigation, rename and formatting use `tangi lsp`. In Restricted Mode the extension does not start executables or download a compiler.
+Restricted Mode uses the bundled WebAssembly compiler for single-file diagnostics and formatting, with local completions. Trust a known folder for project imports, hover, navigation, Test Explorer, Run and **Tangi: Preview TypeScript**. Use **Tangi: Compiler Menu** for version selection, updates and logs.
 
 Highlighting covers `export` and package-internal `internal` declarations, including implementations and methods, generic method calls and references, and qualified enum patterns. Use `ifn` for an internal function or method; `efn` remains the exported-function snippet.
 
@@ -50,14 +50,14 @@ In a trusted workspace the extension checks, in order:
 3. A compatible `tangi` on the editor’s `PATH` (same major and minor by default).
 4. A verified compiler in the editor’s extension storage.
 
-If none is available, the extension installs a verified compiler automatically in trusted folders. Managed installs support **Linux x64 and ARM64 (glibc)** and **Windows x64**, with system `tar`. The extension downloads the matching release from GitHub over HTTPS, verifies the archive and executable against SHA-256 digests shipped in the extension, and keeps the executable in editor storage. The VSIX contains no compiler. No shell profile or global `PATH` is changed. Other platforms require a compatible local build.
+If none is available, the extension installs a verified compiler automatically in trusted folders. Managed installs support **Linux x64 and ARM64 (glibc)** and **Windows x64**, with system `tar`. The extension downloads the matching release from GitHub over HTTPS, verifies the archive and executable against SHA-256 digests shipped in the extension, and keeps the executable in editor storage. The VSIX contains a single-file WebAssembly checker, not a native executable. No shell profile or global `PATH` is changed. Other platforms require a compatible local build.
 
 Managed installation is available in release builds. If you built the extension from source, select an existing compiler instead.
 
 For terminal builds and CI, [install mise and Bun](https://tangi.cowgoesmoo.org/start/) and pin the same release in your project:
 
 ```sh
-mise use github:cowgoesmeow/tangi@0.39.2
+mise use github:cowgoesmeow/tangi@0.40.0
 mise exec -- tangi --version
 ```
 
@@ -71,7 +71,7 @@ Open the Command Palette and type `Tangi:`.
 Tasks rediscover the compiler from the project root, honoring the project mise pin and explicit compiler settings. Save modified project buffers first; tasks never silently save or run stale inputs. Compiler and test failures appear as navigable **Problems** using structured source locations. Non-source failures and full command output appear in **Output → Tangi tasks**. Each workspace folder has its own language client and compiler. Rerun a task after editing; superseded results are discarded.
 
 - **Install Compiler** downloads the extension-matched compiler if it isn't already cached.
-- **Update Compiler** checks the managed installation against this extension’s target. Update the extension to get a new verified target. Neither command changes mise, PATH or an explicit selection.
+- **Check for Compiler Updates** checks the signed stable release. Managed patches do not change mise, PATH or an explicit selection.
 - **Select Compiler** chooses an existing executable or returns to automatic discovery.
 - **Show Compiler Information** reports the active version, source, path and server state.
 - **Restart Language Server** repeats discovery after pin, environment or binary changes.
@@ -84,7 +84,9 @@ Tasks rediscover the compiler from the project root, honoring the project mise p
 | --- | --- | --- |
 | `tangi.serverPath` | Empty | Automatic discovery. Set an absolute executable path to override it. |
 | `tangi.compiler.autoInstall` | `always` | Automatically install a missing compiler in trusted folders. Set `prompt` to ask first or `never` to disable automatic downloads. User setting only. |
-| `tangi.compiler.version` | `bundled` | Target this extension’s release, or require an exact version such as `0.39.2`. Only the matched release has download checksums; supply other versions yourself. |
+| `tangi.compiler.version` | `bundled` | Use the managed release line or request an exact version. Older releases without signed metadata require a local compiler. |
+| `tangi.compiler.checkForUpdates` | `true` | Check signed releases in the background at most once per day. |
+| `tangi.compiler.autoUpdate` | `patch` | Apply compatible managed patches, or set to `off` for manual upgrades. |
 | `tangi.compiler.useMise` | `true` | Consult project mise pins before PATH. |
 | `tangi.trace.server` | `off` | Set to `messages` or `verbose` to trace language-server communication. |
 

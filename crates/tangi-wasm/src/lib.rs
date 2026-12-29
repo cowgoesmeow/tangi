@@ -151,6 +151,12 @@ pub fn check(source: &str) -> JsValue {
     serde_wasm_bindgen::to_value(&all_diagnostics).unwrap_or(JsValue::NULL)
 }
 
+/// Format only the supplied document. Invalid syntax must never replace a buffer.
+#[wasm_bindgen]
+pub fn format_document(source: &str) -> Option<String> {
+    tangi_core::formatter::format(source)
+}
+
 /// Get the compiler version.
 #[wasm_bindgen]
 pub fn version() -> String {

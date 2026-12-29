@@ -52,6 +52,7 @@ const workspace = {
     .sort((a, b) => b.uri.fsPath.length - a.uri.fsPath.length)[0],
   getConfiguration: (_section: string, scope?: Uri) => ({
     get: <T>(key: string, fallback: T) => {
+      if (key === 'compiler.checkForUpdates') return false;
       if (key === 'compiler.autoInstall' && policy) return policy;
       if (scope?.fsPath === '/projects/b' && key === 'compiler.version') return '0.32.0';
       if (scope?.fsPath === '/another' && key === 'compiler.version') return standaloneVersion;
@@ -64,6 +65,8 @@ const workspace = {
   onDidGrantWorkspaceTrust: listen('trust'), onDidChangeWorkspaceFolders: listen('folders'),
   onDidChangeConfiguration: listen('config'), onDidChangeTextDocument: listen('change'), onDidCloseTextDocument: listen('close'),
 };
+mock.module('../src/everyday', () => ({ registerEveryday() {} }));
+mock.module('../src/restricted', () => ({ registerRestricted: () => ({ dispose() {} }) }));
 mock.module('vscode', () => ({
   window, workspace, commands: { registerCommand: (id: string, callback: () => Promise<void>) => { handlers.set(id, callback); return { dispose() {} }; }, executeCommand: async () => {} },
   ProgressLocation: { Notification: 15 },
@@ -132,7 +135,7 @@ mock.module('../src/inputs', () => ({
 // Load after installing editor/process mocks; a static import binds real APIs.
 const { activate, deactivate } = await import('../src/extension');
 // The extension context is intentionally limited to the APIs exercised here.
-const context = { globalStorageUri: uri('/storage'), subscriptions: [] } as unknown as ExtensionContext;
+const context = { globalState: { get: () => undefined }, globalStorageUri: uri('/storage'), subscriptions: [] } as unknown as ExtensionContext;
 await activate(context);
 assert.equal(clients.length, 1);
 window.activeTextEditor = { document: documents[1] };

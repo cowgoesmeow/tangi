@@ -6,10 +6,11 @@ import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { pipeline } from "node:stream/promises";
 import { Transform } from "node:stream";
+import type { Manifest } from "./manifest";
 
 declare const __TANGI_RELEASE_VERSION__: string;
 export const bundledVersion =
-  typeof __TANGI_RELEASE_VERSION__ === "undefined" ? "0.39.2" : __TANGI_RELEASE_VERSION__;
+  typeof __TANGI_RELEASE_VERSION__ === "undefined" ? "0.40.0" : __TANGI_RELEASE_VERSION__;
 
 export type ReleasePins = Record<string, { archive: string; sha256: string; binarySha256: string }>;
 // Source checkouts have no trusted downloads. Release packaging injects digests
@@ -24,8 +25,9 @@ function host(): string {
 function binaryName(): string {
   return process.platform === "win32" ? "tangi.exe" : "tangi";
 }
-function release(version: string) {
-  return version === bundledVersion ? releases[host()] : undefined;
+function release(version: string, manifest?: Manifest) {
+  if (process.platform === "linux" && !(process.report?.getReport() as { header?: { glibcVersionRuntime?: string } })?.header?.glibcVersionRuntime) return;
+  return version === bundledVersion ? releases[host()] : manifest?.version === version ? manifest.platforms[host()] : undefined;
 }
 
 /** A stable location, including on hosts with no downloadable compiler. */
@@ -43,8 +45,9 @@ async function digest(path: string): Promise<string> {
 export async function cachedCompiler(
   storage: string,
   version: string,
+  manifest?: Manifest,
 ): Promise<string | undefined> {
-  const pinned = release(version);
+  const pinned = release(version, manifest);
   if (!pinned) return undefined;
   const path = managedPath(storage, version);
   try {
@@ -107,10 +110,10 @@ async function download(url: URL, path: string, signal: AbortSignal, redirects =
 }
 
 /** Download and authenticate an explicitly pinned release before invoking system tar. */
-export async function installCompiler(storage: string, version: string): Promise<string> {
-  const pinned = release(version);
+export async function installCompiler(storage: string, version: string, manifest?: Manifest): Promise<string> {
+  const pinned = release(version, manifest);
   if (!pinned) throw new Error(`No trusted Tangi download for version ${version} on ${host()}`);
-  const cached = await cachedCompiler(storage, version);
+  const cached = await cachedCompiler(storage, version, manifest);
   if (cached) return cached;
   const target = managedPath(storage, version);
   const parent = join(target, "..");

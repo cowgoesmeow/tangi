@@ -83,7 +83,7 @@ test("upgrade smoke rejects equal/newer releases before starting VS Code", async
       const rejected = spawnSync(process.execPath, [join(repo, "scripts/verify-vsix.ts")], {
         encoding: "utf8", timeout: 10000,
         env: { ...process.env, VSCODE: code, TANGI: tangi, VSIX: candidate,
-          PREVIOUS_VSIX: file, PREVIOUS_RELEASE: prior, FIXTURE_EDITOR_MARKER: marker },
+          PREVIOUS_VSIX: file, PREVIOUS_VSIX_SHA256: "", PREVIOUS_RELEASE: prior, FIXTURE_EDITOR_MARKER: marker },
       });
       expect(rejected.status).not.toBe(0);
       expect(rejected.stderr).toContain("Set PREVIOUS_VSIX and PREVIOUS_VSIX_SHA256");

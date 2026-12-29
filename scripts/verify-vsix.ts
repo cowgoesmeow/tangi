@@ -21,7 +21,7 @@ assert.equal(execFileSync(tangi, ["--version"], { encoding: "utf8" }).trim(), `t
 const artifact = resolve(process.env.VSIX ?? join(repo, "dist/vsix", asset));
 verifyVsix(artifact);
 let profile = "fresh";
-const run = (args: string[], env = process.env) => execFileSync("xvfb-run", ["-a", code, "--no-sandbox", "--disable-gpu", "--disable-workspace-trust", "--skip-welcome", "--skip-release-notes", "--user-data-dir", join(work, profile, "profile"), "--extensions-dir", join(work, profile, "extensions"), ...args], { encoding: "utf8", timeout: 90000, env });
+const run = (args: string[], env = process.env) => execFileSync("xvfb-run", ["-a", code, "--no-sandbox", "--disable-gpu", ...(profile === "restricted" ? [] : ["--disable-workspace-trust"]), "--skip-welcome", "--skip-release-notes", "--user-data-dir", join(work, profile, "profile"), "--extensions-dir", join(work, profile, "extensions"), ...args], { encoding: "utf8", timeout: 90000, env });
 try {
   mkdirSync(join(work, "driver"));
   mkdirSync(join(work, "project"));
@@ -61,6 +61,18 @@ exec "${stage.compiler}" "$@"
 `, { mode: 0o755 });
       execFileSync("mise", ["link", "github:cowgoesmeow/tangi@" + stage.version, dir], {cwd: work});
     }
+  }
+  if (!process.env.TANGI_SMOKE_TASKS_ONLY) {
+    profile = "restricted";
+    mkdirSync(join(work, profile, "profile/User"), { recursive: true });
+    writeFileSync(join(work, profile, "profile/User/settings.json"), JSON.stringify({ "security.workspace.trust.emptyWindow": false, "security.workspace.trust.untrustedFiles": "open", "extensions.autoUpdate": false, "update.mode": "none" }));
+    copyFileSync(join(repo, "scripts/vsix-restricted.cjs"), join(work, "driver/restricted.cjs"));
+    const single = join(work, "project/isolated.tg"), result = join(work, "restricted.result");
+    writeFileSync(single, 'export fn greeting( name:string):string{ name }\nconst broken: number = "wrong"\n');
+    run(["--install-extension", artifact]);
+    const output = run([single, "--wait", "--verbose", "--extensionDevelopmentPath", join(work, "driver"), "--extensionTestsPath", join(work, "driver/restricted.cjs")], { ...process.env, PATH: "/usr/bin:/bin", TANGI_SINGLE: single, TANGI_RESULT: result });
+    if (!existsSync(result)) console.error(output);
+    console.log(readFileSync(result, "utf8"));
   }
   const bin = join(work, "bin");
   mkdirSync(bin);

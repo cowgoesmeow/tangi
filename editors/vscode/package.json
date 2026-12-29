@@ -2,13 +2,13 @@
   "name": "tangi",
   "displayName": "Tangi",
   "description": "Write Tangi alongside TypeScript with inline diagnostics, completions, go to definition, rename and formatting for .tg files.",
-  "version": "0.39.2",
-  "tangiRelease": "0.39.2",
+  "version": "0.40.0",
+  "tangiRelease": "0.40.0",
   "homepage": "https://tangi.cowgoesmoo.org/projects/editor/",
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "Syntax highlighting and snippets only. Trust the workspace to run the compiler or create projects.",
+      "description": "Bundled single-file diagnostics, completion and formatting. Trust the workspace for project resolution and execution.",
       "restrictedConfigurations": ["tangi.serverPath", "tangi.compiler.useMise", "tangi.compiler.version"]
     },
     "virtualWorkspaces": false
@@ -27,7 +27,9 @@
     "Programming Languages"
   ],
   "activationEvents": [
-    "onLanguage:tangi"
+    "onLanguage:tangi",
+    "onLanguage:typescript",
+    "onLanguage:typescriptreact"
   ],
   "main": "./out/extension.js",
   "contributes": {
@@ -62,6 +64,10 @@
       }
     ],
     "commands": [
+      { "command": "tangi.runFile", "title": "Tangi: Run File" },
+      { "command": "tangi.previewTypeScript", "title": "Tangi: Preview TypeScript" },
+      { "command": "tangi.checkUpdates", "title": "Tangi: Check for Compiler Updates" },
+      { "command": "tangi.compilerMenu", "title": "Tangi: Compiler Menu" },
       { "command": "tangi.check", "title": "Tangi: Check" },
       { "command": "tangi.build", "title": "Tangi: Build" },
       { "command": "tangi.test", "title": "Tangi: Test" },
@@ -81,6 +87,10 @@
     "configuration": {
       "title": "Tangi",
       "properties": {
+        "tangi.codeLens.enabled": { "type": "boolean", "default": true, "description": "Show Run and Test links above Tangi source." },
+        "tangi.navigation.enabled": { "type": "boolean", "default": true, "description": "Follow definitions and references across TypeScript and Tangi." },
+        "tangi.compiler.checkForUpdates": { "type": "boolean", "scope": "machine", "default": true, "description": "Check signed compiler releases at most daily." },
+        "tangi.compiler.autoUpdate": { "type": "string", "scope": "machine", "enum": ["patch", "off"], "default": "patch", "description": "Automatically apply compatible managed compiler patches. Project and explicit pins are never changed." },
         "tangi.serverPath": {
           "type": "string",
           "default": "",
@@ -99,7 +109,7 @@
           "scope": "resource",
           "default": "bundled",
           "pattern": "^(bundled|(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*))$",
-          "description": "Use the extension-matched release (bundled) or require an exact Tangi version, e.g. 0.39.2. Only releases with embedded checksums can be downloaded."
+          "description": "Use the extension-matched release (bundled) or require an exact Tangi version, e.g. 0.40.0. Only releases with embedded checksums can be downloaded."
         },
         "tangi.compiler.useMise": {
           "type": "boolean",

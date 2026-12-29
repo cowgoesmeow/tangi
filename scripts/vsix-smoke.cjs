@@ -250,6 +250,11 @@ exports.run = async function () {
     const valid = new vscode.WorkspaceEdit();
     valid.replace(uri, new vscode.Range(new vscode.Position(0, 0), document.positionAt(document.getText().length)), 'fn greeting(name: string): string { name }\n');
     assert(await vscode.workspace.applyEdit(valid));
+    await vscode.commands.executeCommand('tangi.previewTypeScript', uri);
+    const preview = vscode.workspace.textDocuments.find(doc => doc.uri.scheme === 'tangi-preview');
+    assert(preview?.getText().includes('function greeting'), 'Unsaved source did not reach preview');
+    const lenses = await vscode.commands.executeCommand('vscode.executeCodeLensProvider', uri);
+    assert(lenses.some(lens => lens.command?.title.includes('Run')));
     assert(await document.save());
   }
   await checkWorkspace(process.env.TANGI_SMOKE_PROJECT);
