@@ -18,7 +18,7 @@ pub(crate) fn reserved_names(program: &TypedProgram) -> HashSet<String> {
 }
 
 fn reserve(name: &str, names: &mut HashSet<String>) {
-    if (name.starts_with('$') || name.starts_with("_$discard") || matches!(name, "globalThis" | "__v")) && !names.contains(name) {
+    if (name.starts_with('$') || name.starts_with("_$discard") || matches!(name, "globalThis" | "Promise" | "__v")) && !names.contains(name) {
         names.insert(name.to_owned());
     }
 }

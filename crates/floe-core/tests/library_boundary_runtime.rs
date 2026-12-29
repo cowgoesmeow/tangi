@@ -602,3 +602,44 @@ assert(caught);
 fetchOrder(order).then(value => equal(value, {ok:true, value:2}));
 "#);
 }
+
+#[test]
+fn flow_binds_await_the_full_lifted_expression_and_preserve_pipe_effects() {
+    strict_run(r#"
+fn plus(a: number, b: number): number { a + b }
+export fn piped(r: Promise<Result<number, string>>) { flow { 1 |> plus(r?) } }
+export fn mapped(r: Result<number, string>, next: (number) -> Promise<number>) {
+    flow { r.map(next)? + 1 }
+}
+export fn optional(r: Option<number>, next: (number) -> Promise<number>) {
+    flow { r.map(next)? + 1 }
+}
+export fn skipped(o: Option<number>, step: (number) -> Promise<number>, Promise: number) { o.map(step) }
+export fn shadowed(r: Result<number, string>, step: (number) -> Promise<number>, Promise: number, globalThis: number) { r.map(step) }
+"#, r#"
+(async () => {
+    const failed = {ok: false, error: 'bad'} as const;
+    const initial = {ok: true, value: 1} as const;
+    const next = async (x: number) => x + 1;
+    const later: Promise<{ok:false, error:string} | {ok:true, value:number}> = piped(Promise.resolve(failed));
+    assert(await later === failed);
+    equal(await piped(Promise.resolve(initial)), {ok: true, value: 2});
+    equal(await mapped(initial, next), {ok: true, value: 3});
+    assert(await mapped(failed, next) === failed);
+    equal(await optional(0, next), {ok: true, value: 2});
+    equal(await optional(undefined, next), {ok: false, error: {kind: 'UnwrappedNone'}});
+    assert(await skipped(undefined, next, 1) === undefined);
+    assert(await shadowed(failed, next, 1, 2) === failed);
+})();
+"#);
+    for (input, output) in [
+        ("Promise<Result<number, string>>", "Result<number, string>"),
+        ("Result<number, string>", "Result<number, number>"),
+    ] {
+        let source = format!("fn plus(x: number, y: number): number {{ x + y }}
+export fn invalid(r: {input}): {output} {{ flow {{ 1 |> plus(r?) }} }}");
+        let program = Parser::new(&source).parse_program().expect("parse");
+        let (diagnostics, ..) = Checker::new().check_full(&program);
+        assert!(diagnostics.iter().any(|d| d.severity == Severity::Error && d.message.contains("expected return type")), "{diagnostics:?}");
+    }
+}

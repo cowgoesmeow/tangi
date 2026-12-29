@@ -1826,16 +1826,16 @@ impl TypeScriptGenerator<'_> {
         flow: bool,
         docs: &mut Vec<Document>,
     ) {
-        let (ty, prefix) = match value.ty.as_ref() {
-            crate::checker::Type::Promise(inner) if flow => (inner.as_ref(), "await "),
-            ty => (ty, ""),
+        let (ty, prefix, end) = match value.ty.as_ref() {
+            crate::checker::Type::Promise(inner) if flow => (inner.as_ref(), "await (", ");"),
+            ty => (ty, "", ";"),
         };
         if ty.is_option() {
             let missing = if flow { "{ ok: false as const, error: { kind: \"UnwrappedNone\" as const } }" } else { "undefined" };
             docs.push(pretty::concat([
                 pretty::str(format!("const {name} = {prefix}")),
                 self.emit_expr(value),
-                pretty::str(";"),
+                pretty::str(end),
                 pretty::line(),
                 pretty::str(format!("if ({name} === undefined) return {missing};")),
             ]));
@@ -1862,7 +1862,7 @@ impl TypeScriptGenerator<'_> {
             docs.push(pretty::concat([
                 pretty::str(format!("const {result} = {prefix}")),
                 self.emit_expr(value),
-                pretty::str(";"),
+                pretty::str(end),
                 pretty::line(),
                 pretty::str(format!("if (!{result}.ok) return {result};")),
                 pretty::line(),

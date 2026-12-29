@@ -300,7 +300,17 @@ impl TypeScriptGenerator<'_> {
                 ("Option", _) => "$0 !== undefined ? ($1)($0) : Promise.resolve(undefined)",
                 _ => unreachable!("checked lifting operation"),
             };
-            self.apply_stdlib_template(mapping, values)
+            if !self.reserved_capture_names.contains("Promise") {
+                return self.apply_stdlib_template(mapping, values);
+            }
+            // Avoid capturing a source binding on the skipped track. Even
+            // globalThis can be shadowed; an async identity needs no globals.
+            let resolve = if self.reserved_capture_names.contains("globalThis") {
+                "(async <T,>(value: T) => value)"
+            } else {
+                "globalThis.Promise.resolve"
+            };
+            self.apply_stdlib_template(&mapping.replace("Promise.resolve", resolve), values)
         } else {
             self.apply_stdlib_template(template, values)
         }
