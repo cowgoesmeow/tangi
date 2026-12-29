@@ -155,7 +155,16 @@ impl Checker {
     fn check_expr_inner(&mut self, expr: &Expr, pipe_array_literal: bool) -> Type {
         match &expr.kind {
             ExprKind::Number(_) => Type::Number,
-            ExprKind::String(_) => Type::String,
+            ExprKind::String(value) => {
+                if self.ctx.expected_type.as_ref().is_some_and(|expected| {
+                    matches!(expected, Type::StringLiteral(_))
+                        || matches!(expected, Type::TsUnion(parts) if parts.iter().any(|part| matches!(part, Type::StringLiteral(_))))
+                }) {
+                    Type::StringLiteral(value.clone())
+                } else {
+                    Type::String
+                }
+            }
             ExprKind::TemplateLiteral(parts) => {
                 for part in parts {
                     if let TemplatePart::Expr(e) = part {
