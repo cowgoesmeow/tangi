@@ -1,6 +1,6 @@
 # Tangi roadmap
 
-[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility and rollback](COMPATIBILITY.md) · [Previous release](https://github.com/cowgoesmeow/tangi/releases/tag/v0.39.1)
+[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility and rollback](COMPATIBILITY.md) · [Previous release](https://github.com/cowgoesmeow/tangi/releases/tag/v0.39.2)
 
 **Goal:** A TypeScript team can move a domain module to Tangi, use it from an unchanged application, debug it in its normal editor, and ship or roll it back without maintaining a second implementation. Tangi should earn its place through precise types, readable data transformations, exhaustive matching and explicit failure handling. Keep JavaScript's ecosystem, framework tooling and deployment model.
 
@@ -18,7 +18,7 @@ These are related failures, not proof of a single implementation defect. Plan th
 
 ## Sequence and status
 
-**0.39: Tangi.** Establish the independent toolchain, project format and package identities. Preserve the prior release as a migration and rollback control.
+**0.40: Open a file and start working.** One release covers compiler distribution, editor setup, updates and everyday editing. Use 0.39.2 as the upgrade and rollback control.
 
 | ID | Proposed slot | Outcome | Depends on | Status |
 |---|---|---|---|---|
@@ -31,7 +31,8 @@ These are related failures, not proof of a single implementation defect. Plan th
 | L | 0.37 | [Bound editor cost and stale state](#l--bound-editor-cost-and-stale-state) | P: dependency evidence; T: mixed workspaces | Shipped 0.37 |
 | A | 0.37 | [Prove adoption and recovery](#a--prove-adoption-and-recovery) | C–L: supported workflows and budgets | Staged rehearsals shipped; native Windows and production evidence remain open |
 | E2 | 0.38 | Everyday Floe | Mixed application and editor regressions | Shipped |
-| T2 | 0.39 | [Tangi identity](TASKS.md) | Source, editor and distribution migration | In development |
+| T2 | 0.39 | [Tangi identity and onboarding](https://github.com/cowgoesmeow/tangi/tree/v0.39.2/tangi-roadmap) | Source, editor and distribution migration | Shipped 0.39.2 |
+| E3 | 0.40 | [Open a file and start working](TASKS.md) | T2, L, A | Planned together for 0.40.0 |
 
 Test the same workflows throughout. Start recording costs and friction in C, not six releases later. Run existing regression gates every release. Reserve deep optimization for P and L unless a gate fails. Start arranging native host access and an authorized production rehearsal now; neither is permission to deploy.
 
