@@ -24,6 +24,9 @@ pub struct Options {
     /// Optional Boolean predicate over the same inputs
     #[arg(long)]
     requires: Option<String>,
+    /// Also preserve the specification and outputs of this trusted source file
+    #[arg(long)]
+    against: Option<PathBuf>,
     /// Print one machine-readable outcome
     #[arg(long)]
     json: bool,
@@ -33,14 +36,21 @@ const DOMAIN: &str = "boolean and signed 32-bit integer inputs; exact safe integ
 
 impl Options {
     pub fn run(self) -> Result<()> {
-        let outcome = self.prepare().map_or_else(
-            |error| json!({"status":"unsupported", "reason":error.to_string()}),
-            |plan| {
-                plan.solve()
-                    .unwrap_or_else(|error| json!({"status":"unknown", "reason":error.to_string()}))
-            },
-        );
-        let report = json!({"schema":1, "function":self.function, "requires":self.requires, "ensures":self.ensures, "domain":DOMAIN, "outcome":outcome});
+        let mut context = Vec::new();
+        let outcome = self.prepare(&self.path, &mut context).and_then(|mut plan| {
+            if let Some(path) = &self.against {
+                ensure!(path.canonicalize()? != self.path.canonicalize()?, "baseline must be a separate file");
+                let prior = self.prepare(path, &mut Vec::new()).context("cannot check trusted baseline")?;
+                if plan.declarations != prior.declarations || plan.names != prior.names || plan.visibility != prior.visibility || plan.result != prior.result || plan.goal != prior.goal {
+                    return Ok(json!({"status":"specification_changed", "reason":"restore the selected signature and predicates from the trusted baseline"}));
+                }
+                writeln!(plan.declarations, "(define-fun prior () {} {})", prior.result, prior.body)?;
+                plan.goal = format!("(and {} (= output prior))", plan.goal);
+            }
+            writeln!(plan.declarations, "(define-fun output () {} {})", plan.result, plan.body)?;
+            Ok(plan.solve(self.against.is_some()).unwrap_or_else(|error| json!({"status":"unknown", "reason":error.to_string()})))
+        }).unwrap_or_else(|error| json!({"status":"unsupported", "reason":format!("{error:#}")}));
+        let report = json!({"schema":1, "function":self.function, "requires":self.requires, "ensures":self.ensures, "domain":DOMAIN, "against":self.against, "context":context, "outcome":outcome});
         if self.json {
             println!("{report}");
         } else {
@@ -51,19 +61,25 @@ impl Options {
                 self.requires.as_deref().unwrap_or("true"),
                 self.ensures
             );
+            if let Some(path) = &self.against {
+                println!("comparison baseline: {}", path.display());
+            }
             if let Some(reason) = outcome["reason"].as_str() {
                 println!("{reason}");
             }
             if let Some(inputs) = outcome.get("inputs") {
                 println!("inputs: {inputs}; result: {}", outcome["result"]);
+                if let Some(prior) = outcome.get("baselineResult") {
+                    println!("baseline result: {prior}");
+                }
             }
         }
         ensure!(outcome["status"] == "proved", "no proof established");
         Ok(())
     }
 
-    fn prepare(&self) -> Result<Plan> {
-        let source = std::fs::read_to_string(&self.path)?;
+    fn prepare(&self, path: &std::path::Path, context: &mut Vec<Value>) -> Result<Plan> {
+        let source = std::fs::read_to_string(path)?;
         let program = Parser::new(&source)
             .parse_program()
             .map_err(|_| anyhow::anyhow!("invalid source; run tangi check"))?;
@@ -72,6 +88,17 @@ impl Options {
             let ItemKind::Function(f) = &item.kind else {
                 bail!("expected a standalone file of functions")
             };
+            if self.json && path == self.path {
+                for (role, selected) in [
+                    ("implementation", Some(&self.function)),
+                    ("requires", self.requires.as_ref()),
+                    ("ensures", Some(&self.ensures)),
+                ] {
+                    if selected == Some(&f.name) {
+                        context.push(json!({"role":role,"name":f.name,"line":item.span.line,"source":source.get(item.span.start..item.span.end).context("invalid declaration span")?}));
+                    }
+                }
+            }
             ensure!(
                 functions.insert(f.name.as_str(), f).is_none(),
                 "duplicate function {}",
@@ -100,6 +127,9 @@ impl Options {
             declarations: String::from("(set-logic QF_LIA)\n"),
             names: Vec::new(),
             goal: String::new(),
+            visibility: (implementation.exported, implementation.internal),
+            result: sort(implementation.return_type.as_ref())?,
+            body: String::new(),
         };
         let mut args = Vec::new();
         for (i, p) in implementation.params.iter().enumerate() {
@@ -119,10 +149,8 @@ impl Options {
             let predicate = translate(get(name)?, &args, "Bool")?;
             writeln!(plan.declarations, "(assert {predicate})")?;
         }
-        let result = sort(implementation.return_type.as_ref())?;
-        let body = translate(implementation, &args, result)?;
-        writeln!(plan.declarations, "(define-fun output () {result} {body})")?;
-        args.push(("output".into(), result));
+        plan.body = translate(implementation, &args, plan.result)?;
+        args.push(("output".into(), plan.result));
         plan.goal = translate(get(&self.ensures)?, &args, "Bool")?;
         Ok(plan)
     }
@@ -247,6 +275,9 @@ struct Plan {
     declarations: String,
     names: Vec<String>,
     goal: String,
+    visibility: (bool, bool),
+    result: &'static str,
+    body: String,
 }
 
 impl Plan {
@@ -266,7 +297,7 @@ impl Plan {
         Ok(String::from_utf8(answer.stdout)?.trim().to_owned())
     }
 
-    fn solve(&self) -> Result<Value> {
+    fn solve(&self, compare: bool) -> Result<Value> {
         match self.query("(check-sat)")?.as_str() {
             "unsat" => {
                 return Ok(
@@ -287,6 +318,9 @@ impl Plan {
             write!(witness, "\n(get-value (p{i}))")?;
         }
         witness.push_str("\n(get-value (output))");
+        if compare {
+            witness.push_str("\n(get-value (prior))");
+        }
         let answer = self.query(&witness)?;
         let mut lines = answer.lines();
         ensure!(lines.next() == Some("sat"), "missing witness");
@@ -295,8 +329,12 @@ impl Plan {
             inputs.insert(name.clone(), value(lines.next(), &format!("p{i}"))?);
         }
         let result = value(lines.next(), "output")?;
+        let mut outcome = json!({"status":"counterexample", "inputs":inputs, "result":result});
+        if compare {
+            outcome["baselineResult"] = value(lines.next(), "prior")?;
+        }
         ensure!(lines.next().is_none(), "unexpected solver output");
-        Ok(json!({"status":"counterexample", "inputs":inputs, "result":result}))
+        Ok(outcome)
     }
 }
 

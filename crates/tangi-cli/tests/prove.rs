@@ -115,3 +115,80 @@ fn proof_of_double_negation_matches_emitted_typescript() {
     );
     assert!(Command::new("bun").current_dir(root.path()).args(["-e", "import {charge} from './.tangi/rules.ts'; for (const x of [-2147483648, 0, 5, 2147483647]) if (charge(x) !== x) throw Error('decrement')"]).status().unwrap().success());
 }
+
+fn compare(baseline: &str, candidate: &str) -> Value {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("trusted.tg"), baseline).unwrap();
+    std::fs::write(root.path().join("rules.tg"), candidate).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_tangi"))
+        .current_dir(root.path())
+        .args([
+            "prove",
+            "rules.tg",
+            "charge",
+            "--requires",
+            "valid",
+            "--ensures",
+            "fair",
+            "--against",
+            "trusted.tg",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        output.status.success(),
+        report["outcome"]["status"] == "proved",
+        "{report}"
+    );
+    report
+}
+
+#[test]
+fn refactors_cannot_change_assumptions_postconditions_or_named_inputs() {
+    for (from, to) in [
+        ("price >= 0", "price > 8"),
+        ("paid >= 0", "true"),
+        ("export fn", "fn"),
+        ("price", "cost"),
+    ] {
+        let report = compare(SOURCE, &SOURCE.replace(from, to));
+        assert_eq!(
+            report["outcome"]["status"], "specification_changed",
+            "{report}"
+        );
+    }
+    assert_eq!(compare("", SOURCE)["outcome"]["status"], "unsupported");
+}
+
+#[test]
+#[ignore = "requires Z3 on PATH"]
+fn comparison_preserves_outputs_even_under_a_loose_specification() {
+    let baseline = "export fn charge(x: number): number { x }\nfn valid(x: number): boolean { x >= 0 }\nfn fair(x: number, y: number): boolean { y >= 0 }\nfn unrelated(): number { 1 }";
+    let same = compare(
+        baseline,
+        &baseline.replace("{ x }", "{ if x < 0 { 0 } else { x + 0 } }"),
+    );
+    assert_eq!(same["outcome"]["status"], "proved", "{same}");
+    assert_eq!(same["context"][1]["line"], 2);
+    assert_eq!(same["context"][1]["role"], "requires");
+    assert!(
+        same["context"][1]["source"]
+            .as_str()
+            .unwrap()
+            .contains("x >= 0")
+    );
+    assert!(!same.to_string().contains("unrelated"));
+    let changed = compare(baseline, &baseline.replace("{ x }", "{ 0 }"));
+    let witness = &changed["outcome"];
+    assert_eq!(witness["status"], "counterexample", "{changed}");
+    assert_eq!(witness["result"], 0);
+    assert!(witness["baselineResult"].as_i64().unwrap() > 0);
+    assert_eq!(witness["inputs"]["x"], witness["baselineResult"]);
+    let broken = baseline.replace("{ x }", "{ -1 }");
+    assert_eq!(
+        compare(&broken, &broken)["outcome"]["status"],
+        "counterexample"
+    );
+}
