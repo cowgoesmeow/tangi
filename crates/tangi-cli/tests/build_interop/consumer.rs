@@ -176,6 +176,21 @@ fn commonjs_companion_type_edges_need_only_declaration_files() {
         ("src/nested/value.d.cts", "export type Value = number;\n"),
     ]);
     let root = dir.path();
+    let impact = Command::new(env!("CARGO_BIN_EXE_tangi"))
+        .current_dir(root)
+        .args(["impact", "src/nested/value.d.cts", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        impact.status.success(),
+        "{}",
+        String::from_utf8_lossy(&impact.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&impact.stdout).unwrap();
+    assert_eq!(
+        report["affectedBuildInputs"],
+        serde_json::json!(["src/main.tg"])
+    );
     success(build_js(root));
     for path in ["loader.d.cts", "options.d.cts", "nested/value.d.cts"] {
         assert_eq!(

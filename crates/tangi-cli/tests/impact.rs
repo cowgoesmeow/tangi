@@ -50,6 +50,32 @@ fn fixture() -> tempfile::TempDir {
 }
 
 #[test]
+fn extensionless_import_follows_runtime_even_with_a_declaration_companion() {
+    for extension in ["js", "mjs"] {
+        let root = fixture();
+        let src = root.path().join("src");
+        std::fs::write(src.join("main.tg"), "import trusted { compute } from \"./loader\"\nexport fn answer(): number { compute() }\n").unwrap();
+        std::fs::write(
+            src.join("loader.d.ts"),
+            "export declare function compute(): number;",
+        )
+        .unwrap();
+        std::fs::write(
+            src.join(format!("loader.{extension}")),
+            "export { compute } from './peer.js';",
+        )
+        .unwrap();
+        std::fs::write(
+            src.join("peer.js"),
+            "export function compute() { return 42; }",
+        )
+        .unwrap();
+        let result = report(&impact(root.path(), &["src/peer.js"]));
+        assert_eq!(result["affectedBuildInputs"], json!(["src/main.tg"]));
+    }
+}
+
+#[test]
 fn transitive_impact_includes_tests_but_not_unrelated_builds() {
     let root = fixture();
     let first = impact(root.path(), &["src/base.tg"]);

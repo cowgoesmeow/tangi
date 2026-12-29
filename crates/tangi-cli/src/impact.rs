@@ -145,18 +145,7 @@ fn analyse_module(compiler: &PackageCompiler, root: &Path, file: &Path) -> Resul
             ItemKind::ReExport(r) => &r.source,
             _ => continue,
         };
-        if source.ends_with(".cjs")
-            || source.ends_with(".mjs")
-            || source.ends_with(".js")
-            || ((source.starts_with("./") || source.starts_with("../"))
-                && file.parent().is_some_and(|parent| {
-                    [".cjs", "/index.cjs"]
-                        .iter()
-                        .any(|suffix| parent.join(format!("{source}{suffix}")).is_file())
-                }))
-        {
-            crate::emit::deployment_target(file, source, &mut node.dependencies)?;
-        }
+        crate::emit::deployment_target(file, source, &mut node.dependencies)?;
     }
     node.dependencies.extend(pass.dep_paths);
     Ok(node)
@@ -213,9 +202,10 @@ fn analyse(project: &crate::project::Project) -> Result<Package> {
                 && !dependency
                     .components()
                     .any(|c| c.as_os_str() == "node_modules")
-                && !dependency
-                    .file_stem()
-                    .is_some_and(|s| s.to_string_lossy().ends_with(".d"));
+                && (dependency.extension().is_some_and(|ext| ext == "cts")
+                    || !dependency
+                        .file_stem()
+                        .is_some_and(|s| s.to_string_lossy().ends_with(".d")));
             if (peer || dependency.extension().is_some_and(|ext| ext == "tg"))
                 && dependency.is_file()
             {
