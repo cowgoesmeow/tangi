@@ -138,6 +138,22 @@ Tangi checks that at least one order satisfies `valid`, then asks Z3 for an orde
 
 The proof covers **signed 32-bit integer inputs** (here, cents) and Boolean inputs. Intermediate sums and differences are exact, without 32-bit wrapping. Fractional prices, arbitrary JavaScript numbers, calls, mutable state and provider behavior are outside the claim. Use small standalone functions with explicit types and a single expression. Missing Z3, a timeout or unsupported code never counts as success. You can still build, test and run Tangi without Z3.
 
+## How do I review an agent's rewrite?
+
+A refactor should keep the same answers, even when your written rule leaves some choices open. A rule that says “never charge a negative amount” would happily accept an agent that made everything free.
+
+Start with the working `rules.tg` above. Before the edit, put a reviewed copy somewhere the agent cannot change, such as a separate read-only CI input named `trusted.tg`. Ask the agent to replace the body of `charge` with `if price > credit { price - credit } else { 0 }`. Run the comparison from a trusted job:
+
+```sh
+tangi prove rules.tg charge --requires valid --ensures fair --against trusted.tg --json
+```
+
+The branches are reversed, yet every admitted order still costs the same. A `proved` result checks that equivalence **and** the guarantee. Try replacing the body with `0`. The counterexample gives you the inputs, the new `result` and the old `baselineResult`. Pass those values back to the agent rather than asking it to guess what went wrong.
+
+If the agent edits `fair` instead, `specification_changed` stops the check before solving. The JSON context includes the three selected declarations and their line numbers, so you can point the agent to the implementation without sharing unrelated functions. Treat that report as source code.
+
+Keep the compiler, command, predicate names and baseline under reviewer control. The comparison covers only the selected function on valid inputs. Still run integration tests. If the task really changes the business rule, review that change separately rather than refreshing the baseline to make a failing comparison pass.
+
 ## Find the people relying on that rule
 
 Run this while the package still checks. In a larger store, modules that import the calculator indirectly through another file also show up.

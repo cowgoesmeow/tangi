@@ -18,7 +18,7 @@ These are related failures, not proof of a single implementation defect. Plan th
 
 ## Sequence and status
 
-**0.46: Prove a restricted rule.** Compare an implementation with an independently written guarantee, and report exactly which inputs the result covers.
+**0.47: Keep agent edits accountable.** Compare a rewrite with a separate trusted implementation and keep its specification fixed.
 
 | ID | Proposed slot | Outcome | Depends on | Status |
 |---|---|---|---|---|
@@ -38,8 +38,8 @@ These are related failures, not proof of a single implementation defect. Plan th
 | E5 | 0.43 | Preserve absent, false and null settings without widening annotations | A2 | [Released](https://github.com/cowgoesmeow/tangi/releases/tag/v0.43.0) |
 | C2 | 0.44 | Contracts, executable invariants, generated properties and shrinking | E5 | [Released](https://github.com/cowgoesmeow/tangi/releases/tag/v0.44.0) |
 | C3 | 0.45 | Finite models, deterministic scheduling and replayable counterexamples | C2 | [Released](https://github.com/cowgoesmeow/tangi/releases/tag/v0.45.0) |
-| C4 | 0.46 | Restricted proofs with explicit numeric semantics, assumptions and unknown outcomes | C3 | [Current](TASKS.md) |
-| A3 | 0.47 | Protected specifications, semantic context and checked agent refactors | C4 | Planned |
+| C4 | 0.46 | Restricted proofs with explicit numeric semantics, assumptions and unknown outcomes | C3 | [Released](https://github.com/cowgoesmeow/tangi/releases/tag/v0.46.0) |
+| A3 | 0.47 | Protected specifications, semantic context and checked agent refactors | C4 | [Current](TASKS.md) |
 | A4 | 0.48 | Validate mixed TypeScript adoption and rollback on a real application slice | A3 | Planned |
 
 
