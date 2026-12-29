@@ -1055,7 +1055,7 @@ impl Checker {
         // Type-check default parameter values
         for (param, ty) in decl.params.iter().zip(param_types.iter()) {
             if let Some(default_expr) = &param.default {
-                let default_ty = self.check_expr_with_expected(default_expr, Some(ty.clone()));
+                let default_ty = self.check_parameter_default(default_expr, ty);
                 if param.type_ann.is_none() {
                     let _ = super::unify::unify(ty, &default_ty);
                 }
@@ -1087,7 +1087,7 @@ impl Checker {
                 self.check_expr(&decl.body)
             };
         let uses_await = super::body_has_promise_await(&decl.body);
-        let body_type = self.finish_propagation(body_type, decl.async_fn || uses_await);
+        let body_type = self.finish_propagation(&decl.body, body_type, decl.async_fn || uses_await);
         // An explicit async payload contract constrains a still-unknown value
         // before adoption turns it into a deferred `Awaited` application.
         if decl.async_fn
@@ -1465,6 +1465,24 @@ impl Checker {
         }
     }
 
+    fn check_parameter_default(&mut self, expr: &Expr, ty: &Type) -> Type {
+        // A parameter initializer cannot suspend or return from the function.
+        // Nested callbacks own their own async and propagation boundaries.
+        if super::body_has_promise_await(expr) {
+            self.emit_error_with_help(
+                "cannot await in a parameter default",
+                expr.span,
+                ErrorCode::MissingPromiseReturn,
+                "parameter initializers must be synchronous",
+                "move the await into the function body",
+            );
+        }
+        let outer = self.ctx.current_return_type.take();
+        let result = self.check_expr_with_expected(expr, Some(ty.clone()));
+        self.ctx.current_return_type = outer;
+        result
+    }
+
     fn check_default_type(&mut self, name: &str, ty: &Type, default_ty: &Type, span: Span) {
         if !self.types_compatible(ty, default_ty) {
             self.emit_error(
@@ -1520,14 +1538,14 @@ impl Checker {
         // Type-check default parameter values
         for (param, ty) in func.params.iter().zip(param_types.iter()) {
             if let Some(default_expr) = &param.default {
-                let default_ty = self.check_expr_with_expected(default_expr, Some(ty.clone()));
+                let default_ty = self.check_parameter_default(default_expr, ty);
                 self.check_default_type(&param.name, ty, &default_ty, default_expr.span);
             }
         }
 
         self.ctx.propagation = func.return_type.is_none().then(super::Propagation::default);
         let body_type = self.check_expr(&func.body);
-        let body_type = self.finish_propagation(body_type, is_async);
+        let body_type = self.finish_propagation(&func.body, body_type, is_async);
         if func.return_type.is_none() {
             let _ = super::unify::unify(&effective_return, &body_type);
         }

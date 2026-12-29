@@ -710,10 +710,11 @@ impl Checker {
 
     /// Only unannotated callables need deferred validation. The tail still
     /// chooses the container; propagation never wraps a plain value.
-    pub(super) fn finish_propagation(&mut self, body: Type, asynchronous: bool) -> Type {
+    pub(super) fn finish_propagation(&mut self, expr: &Expr, body: Type, asynchronous: bool) -> Type {
         let Some(mut pending) = self.ctx.propagation.take() else { return body };
         let Some(span) = pending.first else { return body };
         let tail = if asynchronous { body.awaited_type() } else { body.resolved() };
+        let tail = self.normalize_value_evidence(expr, tail);
         if matches!(tail, Type::Error) {
             return body;
         }
@@ -721,10 +722,7 @@ impl Checker {
             return body;
         }
         if !pending.option && let (Some(ok), Some(error)) = (tail.result_ok(), tail.result_err()) {
-            // An uncontextualized Ok has no error of its own.
-            if !matches!(error, Type::Unknown) {
-                pending.errors.push(error.clone());
-            }
+            pending.errors.push(error.clone());
             return Type::result_of(ok.clone(), Self::union_members(pending.errors));
         }
         self.emit_error_with_help(
@@ -787,7 +785,10 @@ impl Checker {
     }
 
     fn check_unwrap(&mut self, inner: &Expr, span: Span) -> Type {
-        let ty = self.check_expr_with_expected(inner, None);
+        let mut ty = self.check_expr_with_expected(inner, None);
+        if self.ctx.propagation.is_some() && !self.ctx.inside_collect && ty.is_result() {
+            ty = self.normalize_value_evidence(inner, ty);
+        }
         if !self.ctx.inside_collect {
             self.check_propagation(&ty, span);
         }
@@ -1095,7 +1096,7 @@ impl Checker {
             self.check_async_option_payload(&expected.awaited_type(), body.span)
         });
         let return_type = self.check_expr_with_expected(body, expected);
-        let return_type = self.finish_propagation(return_type, asynchronous);
+        let return_type = self.finish_propagation(body, return_type, asynchronous);
         let return_type = if asynchronous {
             if contract_valid {
                 self.check_async_option_payload(&return_type.awaited_type(), body.span);

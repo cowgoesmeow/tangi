@@ -649,6 +649,7 @@ const rows = data |> Option.unwrapOr([])
 // promise as data: use a record field instead so JS won't adopt the promise.
 // ? propagates to the enclosing function. For a promised Result or Option,
 // use .await? (equivalent to |> await?). Bare ? never awaits or converts None.
+// For a field named await, destructure { await: value }. A direct obj.await() is still a call.
 export fn shipping(input: Result<number, string>, lookup: (number) -> Promise<Option<number>>) {
     const id = input?
     const price = lookup(id).await

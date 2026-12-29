@@ -63,7 +63,7 @@ function _testPipeUnwrapOpOption(): number | undefined {
 type Post = { id: number; title: string };
 
 async function _testAwaitChainTail(url: string): Promise<{ ok: true; value: Post } | { ok: false; error: Error }> {
-  const $return8$result = (await (async () => { try { const _r = await fetch(url); return { ok: true as const, value: _r }; } catch (_e) { return { ok: false as const, error: _e instanceof Error ? _e : new Error(String(_e)) }; } })());
+  const $return8$result = (await ((async () => { try { const _r = await fetch(url); return { ok: true as const, value: _r }; } catch (_e) { return { ok: false as const, error: _e instanceof Error ? _e : new Error(String(_e)) }; } })()));
   if (!$return8$result.ok) return $return8$result;
   const $return8 = $return8$result.value;
   const $return9 = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([$return8], ($pipe) => ((async () => { try { const _r = await $pipe.json(); return { ok: true as const, value: _r }; } catch (_e) { return { ok: false as const, error: _e instanceof Error ? _e : new Error(String(_e)) }; } })()));
@@ -74,7 +74,7 @@ async function _testAwaitChainTail(url: string): Promise<{ ok: true; value: Post
 }
 
 async function _testAwaitSingleTail(url: string): Promise<{ ok: true; value: Response } | { ok: false; error: Error }> {
-  const $return11$result = (await (async () => { try { const _r = await fetch(url); return { ok: true as const, value: _r }; } catch (_e) { return { ok: false as const, error: _e instanceof Error ? _e : new Error(String(_e)) }; } })());
+  const $return11$result = (await ((async () => { try { const _r = await fetch(url); return { ok: true as const, value: _r }; } catch (_e) { return { ok: false as const, error: _e instanceof Error ? _e : new Error(String(_e)) }; } })()));
   if (!$return11$result.ok) return $return11$result;
   const $return11 = $return11$result.value;
   return { ok: true as const, value: $return11 };

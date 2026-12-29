@@ -153,6 +153,8 @@ An arrow that uses `.await` or `|> await` is async, even without an explicit `as
 
 Use `findUser(id).await?` when a promise resolves to a Result or Option. The `.await` waits for the value; `?` returns its failure from the enclosing function. A bare `?` never waits. Use a separate function if you want to handle a failure locally.
 
+A method named `await` is still called as `object.await()`. To read a record field named `await`, destructure it with an alias such as `{ await: value }`. Parameter defaults cannot await or propagate; do that in the function body.
+
 ```floe title="shipping.fl"
 export fn shipping(input: Result<number, string>, lookup: (number) -> Promise<Option<number>>) {
     const id = input?

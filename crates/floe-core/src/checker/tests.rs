@@ -13306,6 +13306,38 @@ export fn bad(r: Result<number, string>): {result} {{ r |> Result.map(label) }}"
 }
 
 #[test]
+fn propagation_distinguishes_absent_and_unknown_errors() {
+    let source = "export fn anyError(x: Result<number, string>, tail: Result<number, unknown>) {
+        const n = x?
+        tail
+    }
+    export fn onlyString(x: Result<number, string>) {
+        const n = Ok(1)?
+        Ok(x? + n)
+    }";
+    let program = Parser::new(source).parse_program().expect("valid function");
+    let (diagnostics, names, _, _) = Checker::new().check_with_types(&program);
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    assert!(names["anyError"].contains("unknown"), "{names:?}");
+    assert!(names["onlyString"].contains("Result<number, string>"), "{names:?}");
+}
+
+#[test]
+fn parameter_defaults_cannot_await_or_propagate_out_of_the_function() {
+    for source in [
+        "fn f(p: Promise<number>, n: number = p.await) { n }",
+        "fn f(p: Promise<Result<number, string>>, n: number = p.await?): Result<number, string> { Ok(n) }",
+        "fn f(p: Option<number>, n: number = p?): Option<number> { Some(n) }",
+    ] {
+        let diagnostics = check(source);
+        assert!(has_error(&diagnostics, ErrorCode::InvalidTryOperator)
+            || has_error(&diagnostics, ErrorCode::MissingPromiseReturn), "{source}: {diagnostics:?}");
+    }
+    let valid = check("fn callback(p: Promise<number>, run: () -> Promise<number> = () => p.await) { run() }");
+    assert!(!valid.iter().any(|d| d.severity == Severity::Error), "{valid:?}");
+}
+
+#[test]
 fn propagation_infers_the_union_of_early_and_tail_failures() {
     let source = "export fn total(input: Result<number, string>, load: (number) -> Promise<Result<number, boolean>>, tail: Result<number, number>) {
         const id = input?

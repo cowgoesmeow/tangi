@@ -246,8 +246,8 @@
 (member_expression
   property: [(identifier) (keyword_property) (number)] @property)
 
-((member_expression property: (identifier) @keyword.coroutine)
-  (#eq? @keyword.coroutine "await"))
+((member_expression property: (identifier) @keyword)
+  (#eq? @keyword "await"))
 
 ; A projected input is a value parameter, not a dot-shorthand callback.
 (member_expression
