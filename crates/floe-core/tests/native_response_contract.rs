@@ -21,6 +21,8 @@ fn response_json_accepts_quoted_headers_without_adapters() {
     let dir = fixture();
     let root = dir.path();
     let source = r#"
+type Event = { text: string }
+export fn describe(event: Event): string { event.text }
 export fn response(): Response {
     Response.json({ accepted: true, count: 3 }, {
         status: 201,
@@ -31,12 +33,16 @@ export fn defaultResponse(): Response { Response.json({ accepted: true }) }
 export async fn parsed(value: Response): unknown { value.json() |> await }
 type JsonFactory = { json: (number) -> number }
 export fn shadow(Response: JsonFactory): number { Response.json(7) }
+export async fn both(Response: JsonFactory, value: Response): unknown {
+    const _id = Response.json(7)
+    value.json() |> await
+}
 "#;
     let compiled = compile(root, source);
     assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
     fs::write(root.join("main.ts"), compiled.code).unwrap();
     fs::write(root.join("consumer.ts"), r#"
-import { response, defaultResponse, parsed, shadow } from './main';
+import { response, defaultResponse, parsed, shadow, both } from './main';
 const result: Response = response();
 if (result.status !== 201) throw Error('status');
 if (result.headers.get('Content-Type') !== 'application/json') throw Error('quoted header');
@@ -44,6 +50,7 @@ if (result.headers.get('X-Checkout') !== 'native') throw Error('custom header');
 if (await result.text() !== '{"accepted":true,"count":3}') throw Error('JSON payload');
 if (defaultResponse().status !== 200) throw Error('omitted optional init');
 if (JSON.stringify(await parsed(response())) !== '{"accepted":true,"count":3}') throw Error('instance json');
+if (JSON.stringify(await both({ json: n => n + 1 }, response())) !== '{"accepted":true,"count":3}') throw Error('instance annotation shadowed');
 if (shadow({ json: n => n + 1 }) !== 8) throw Error('lexical constructor shadowing');
 "#).unwrap();
     let checked = Command::new("bun")

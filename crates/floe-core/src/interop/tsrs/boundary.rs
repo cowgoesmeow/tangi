@@ -152,6 +152,7 @@ pub(super) fn resolve(
                 && let ExprKind::Member { object, .. } = &callee.kind
                 && let ExprKind::Identifier(name) = &object.kind
                 && !stdlib.is_module(name)
+                && !matches!(&item.kind, ItemKind::Function(f) if f.params.iter().any(|p| p.name == *name))
             {
                 candidates.insert(name.as_str());
             }
@@ -174,6 +175,11 @@ pub(super) fn resolve(
         }
     }
     let imports = plan.collect_imports(program, resolved, dir, paths)?;
+    // A native call can be the only foreign reference in a Floe module.
+    // Keep synthesized declarations local even without any TS imports.
+    if imports.is_empty() {
+        plan.source.push_str("export {};\n");
+    }
     plan.source
         .push_str(&super::probe_gen::imported_type_context(
             program, resolved, dir,
@@ -757,7 +763,9 @@ impl<'a> Plan<'a> {
                 if import.is_none()
                     && !bindings[declared..].contains(&root)
                     && !(member.is_some() && Self::foreign_receiver(&item.kind, root, imports))
-                    && !self.globals.contains(root)
+                    && (!self.globals.contains(root)
+                        || self.reads.bindings.iter().any(|(name, _)| *name == root)
+                        || self.reads.callbacks.iter().any(|(_, params)| params.iter().any(|p| p.name == root)))
                 {
                     return;
                 }

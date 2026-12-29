@@ -6413,10 +6413,11 @@ impl Checker {
             _ => None,
         };
         if let Some(name) = name {
-            // Ambient instance declarations supersede synthetic stdlib shapes,
-            // but never a lexically declared or imported value of the same name.
-            if self.env.lookup_def_span(name).is_none()
-                && let Some(instance @ Type::Record(_)) = self.ambient_types.get(name)
+            // A same-named parameter shadows the constructor value, not its
+            // instance type. Explicit local and imported types still win.
+            if let Some(instance @ Type::Record(_)) = self.ambient_types.get(name)
+                && self.env.lookup_type(name).is_none()
+                && !self.is_imported_name(name)
             {
                 return instance.clone();
             }
