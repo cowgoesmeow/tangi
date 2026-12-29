@@ -31,6 +31,48 @@ use super::index::{SymbolIndex, VariantShapeHint, symbol_kind_to_completion};
 use super::stdlib_hover;
 use super::{BUILTINS, FloeLsp, KEYWORDS, position_to_offset, word_prefix_at_offset};
 
+fn add_lifted_methods(
+    registry: &StdlibRegistry,
+    receiver: Option<&floe_core::checker::Type>,
+    prefix: &str,
+    items: &mut Vec<CompletionItem>,
+) {
+    let Some(receiver) = receiver else { return };
+    // Reuse checker dispatch, including Promise adoption, rather
+    // than suggesting module functions that cannot be dot-called.
+    for function in registry.all_functions() {
+        if !function.name.starts_with(prefix)
+            || floe_core::checker::lifted_method_receiver(receiver, function.name)
+                != Some(function.module)
+            || items.iter().any(|item| item.label == function.name)
+        {
+            continue;
+        }
+        let parameters = function
+            .params
+            .iter()
+            .skip(1)
+            .map(stdlib_hover::format_type)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut returned = stdlib_hover::format_type(&function.return_type);
+        if matches!(receiver, floe_core::checker::Type::Promise(_)) {
+            returned = format!("Promise<{returned}>");
+        }
+        items.push(CompletionItem {
+            label: function.name.to_owned(),
+            kind: Some(CompletionItemKind::METHOD),
+            detail: Some(format!(
+                "(impl {}) ({parameters}) -> {returned}",
+                function.module
+            )),
+            insert_text: Some(function.name.to_owned()),
+            insert_text_format: Some(InsertTextFormat::PLAIN_TEXT),
+            ..Default::default()
+        });
+    }
+}
+
 fn suppress_trigger(trigger: Option<&str>, source: &str, offset: usize) -> bool {
     matches!(trigger, Some("/" | "\""))
         || (trigger == Some(" ")
@@ -215,34 +257,7 @@ impl FloeLsp {
                     .or_else(|| doc.index.symbols.iter().any(|symbol|
                         symbol.kind == SymbolKind::TYPE_PARAMETER && symbol.name == name).then(|| name.to_owned()))));
             if let Some(receiver_type) = receiver_type {
-                // Reuse checker dispatch, including Promise adoption, rather
-                // than suggesting module functions that cannot be dot-called.
-                for function in registry.all_functions() {
-                    if !function.name.starts_with(prefix.as_str())
-                        || !member.is_some_and(|member|
-                            floe_core::checker::lifted_method_receiver(&member.receiver_type, function.name)
-                                == Some(function.module))
-                        || items.iter().any(|item| item.label == function.name)
-                    {
-                        continue;
-                    }
-                    let parameters = function.params.iter().skip(1)
-                        .map(stdlib_hover::format_type).collect::<Vec<_>>().join(", ");
-                    let mut returned = stdlib_hover::format_type(&function.return_type);
-                    if member.is_some_and(|member|
-                        matches!(member.receiver_type.as_ref(), floe_core::checker::Type::Promise(_)))
-                    {
-                        returned = format!("Promise<{returned}>");
-                    }
-                    items.push(CompletionItem {
-                        label: function.name.to_owned(),
-                        kind: Some(CompletionItemKind::METHOD),
-                        detail: Some(format!("(impl {}) ({parameters}) -> {returned}", function.module)),
-                        insert_text: Some(function.name.to_owned()),
-                        insert_text_format: Some(InsertTextFormat::PLAIN_TEXT),
-                        ..Default::default()
-                    });
-                }
+                add_lifted_methods(&registry, member.map(|m| m.receiver_type.as_ref()), &prefix, &mut items);
                 if receiver_type == "number" && "toString".starts_with(prefix.as_str()) {
                     items.push(CompletionItem {
                         label: "toString".into(),
