@@ -520,7 +520,8 @@ impl<'a> TypeScriptGenerator<'a> {
         guarded_defaults: bool,
     ) -> Document {
         // Derived function binding: fn name = expr → const name = expr;
-        if decl.params.is_empty()
+        if decl.contracts.is_empty()
+            && decl.params.is_empty()
             && decl.return_type.is_none()
             && !matches!(decl.body.kind, ExprKind::Block(_))
         {
@@ -633,6 +634,11 @@ impl<'a> TypeScriptGenerator<'a> {
             self.emit_block_expr_with_return(&decl.body)
         };
         self.collect_reads = context;
+        let body = if decl.contracts.is_empty() {
+            body
+        } else {
+            self.emit_contract_body(decl, body)
+        };
         if guarded_defaults && decl.async_fn {
             pretty::concat([
                 pretty::str("{ return (async () => "),
@@ -642,6 +648,109 @@ impl<'a> TypeScriptGenerator<'a> {
         } else {
             body
         }
+    }
+
+    fn emit_contract_body(&mut self, decl: &TypedFunctionDecl, body: Document) -> Document {
+        use crate::parser::ast::ContractKind;
+
+        let result = self.fresh_capture_name();
+        let mut docs = vec![pretty::str("{\n")];
+        for contract in &decl.contracts {
+            if matches!(
+                contract.kind,
+                ContractKind::Requires | ContractKind::Invariant
+            ) {
+                docs.push(self.emit_contract_guard(&decl.name, contract));
+            }
+        }
+        // A separate lexical body keeps local bindings out of the contract scope
+        // and funnels every normal completion (including propagation) through one
+        // exit. Await before checking the resolved value of an async function.
+        docs.push(pretty::str(format!("const {result} = ")));
+        docs.push(pretty::str(if decl.async_fn {
+            "await (async ()"
+        } else {
+            "(()"
+        }));
+        if let Some(ret) = &decl.return_type {
+            docs.push(pretty::str(": "));
+            let wrap = decl.async_fn
+                && !matches!(&ret.kind, TypeExprKind::Named { name, type_args, .. } if name == "Promise" && !type_args.is_empty());
+            if wrap {
+                docs.push(pretty::str("Promise<"));
+            }
+            docs.push(self.emit_type_expr(ret));
+            if wrap {
+                docs.push(pretty::str(">"));
+            }
+        } else if decl.body.ty.is_string_literal_union()
+            || matches!(decl.body.ty.as_ref(), Type::StringLiteral(_))
+        {
+            docs.push(pretty::str(": "));
+            if decl.async_fn {
+                docs.push(pretty::str("Promise<"));
+            }
+            let values = match decl.body.ty.as_ref() {
+                Type::StringLiteral(value) => vec![value.as_str()],
+                ty => ty.as_string_literal_variants().expect("literal union"),
+            };
+            docs.push(pretty::str(
+                values
+                    .into_iter()
+                    .map(|value| {
+                        serde_json::to_string(value).expect("string literal serialization")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" | "),
+            ));
+            if decl.async_fn {
+                docs.push(pretty::str(">"));
+            }
+        }
+        docs.push(pretty::str(" => "));
+        docs.push(body);
+        docs.push(pretty::str(")();\n"));
+        for contract in &decl.contracts {
+            match contract.kind {
+                ContractKind::Ensures => {
+                    docs.push(pretty::str(format!("{{ const result = {result};\n")));
+                    docs.push(self.emit_contract_guard(&decl.name, contract));
+                    docs.push(pretty::str("}\n"));
+                }
+                ContractKind::Invariant => {
+                    docs.push(self.emit_contract_guard(&decl.name, contract))
+                }
+                ContractKind::Requires => {}
+            }
+        }
+        docs.push(pretty::str(format!("return {result};\n}}")));
+        pretty::concat(docs)
+    }
+
+    fn emit_contract_guard(
+        &mut self,
+        function: &str,
+        contract: &crate::parser::ast::Contract<std::sync::Arc<crate::checker::Type>>,
+    ) -> Document {
+        let (declarations, condition) =
+            self.in_projection_scope(|generator| generator.emit_expr(&contract.condition));
+        let message = match contract.kind {
+            crate::parser::ast::ContractKind::Requires => "requires contract failed",
+            crate::parser::ast::ContractKind::Ensures => "ensures contract failed",
+            crate::parser::ast::ContractKind::Invariant => "invariant contract failed",
+        };
+        let failure = self.match_failure(&format!(
+            "{message} in {function} at {}:{}",
+            contract.span.line, contract.span.column
+        ));
+        pretty::concat([
+            declarations.unwrap_or_else(|| pretty::str("")),
+            pretty::str("if (!("),
+            condition,
+            pretty::str(")) { "),
+            failure,
+            pretty::str(" }\n"),
+        ])
     }
 
     fn emit_async_adoption_overload(&mut self, decl: &TypedFunctionDecl, name: &str) -> Document {
@@ -1030,11 +1139,7 @@ impl<'a> TypeScriptGenerator<'a> {
         }
 
         docs.push(pretty::str(" "));
-        if is_unit_return {
-            docs.push(self.emit_block_expr(&func.body));
-        } else {
-            docs.push(self.emit_block_expr_with_return(&func.body));
-        }
+        docs.push(self.emit_function_contents(func, is_unit_return, false));
 
         pretty::concat(docs)
     }
@@ -1085,7 +1190,7 @@ impl<'a> TypeScriptGenerator<'a> {
                     inner.push(pretty::line());
                     inner.push(pretty::str(comparison));
                 }
-                TestStatement::Let(decl) => {
+                TestStatement::Let(decl, _) => {
                     inner.push(pretty::line());
                     inner.push(self.emit_const(decl));
                 }
@@ -1111,14 +1216,66 @@ impl<'a> TypeScriptGenerator<'a> {
             pretty::concat(inner)
         };
 
+        let (signature, callback) = if block.params.is_empty() {
+            (
+                "()",
+                pretty::concat([
+                    pretty::str("async () => {"),
+                    pretty::nest(2, inner),
+                    pretty::line(),
+                    pretty::str("}"),
+                ]),
+            )
+        } else {
+            (
+                "(seed: number, runs: number)",
+                self.emit_property_callback(block, inner),
+            )
+        };
         pretty::concat([
             pretty::str(format!(
-                "(globalThis as unknown as {{ __tangi_register: (name: string, callback: () => Promise<void>) => void }}).__tangi_register(\"{}\", async () => {{",
+                "(globalThis as unknown as {{ __tangi_register: (name: string, callback: {signature} => Promise<void>) => void }}).__tangi_register(\"{}\", ",
                 escape_string(&block.name)
             )),
+            callback,
+            pretty::str(");"),
+        ])
+    }
+
+    fn emit_property_callback(&mut self, block: &TypedTestBlock, inner: Document) -> Document {
+        if self.generated_property_helper.is_none() {
+            self.generated_property_helper = Some(self.fresh_capture_name());
+        }
+        let schemas = block
+            .params
+            .iter()
+            .map(|p| self.ctx.resolution.property_schemas[&p.span].as_str())
+            .collect::<Vec<_>>()
+            .join(",");
+        let params = block
+            .params
+            .iter()
+            .map(|p| {
+                format!(
+                    "{}: {}",
+                    p.name,
+                    Self::doc_to_string(
+                        &self
+                            .emit_type_expr(p.type_ann.as_ref().expect("typed property parameter"))
+                    )
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let helper = self
+            .generated_property_helper
+            .as_deref()
+            .expect("allocated helper");
+        pretty::concat([
+            pretty::str(format!("{helper}([{schemas}], async ({params}) => {{")),
             pretty::nest(2, inner),
             pretty::line(),
-            pretty::str("});"),
+            pretty::str("})"),
         ])
     }
 
