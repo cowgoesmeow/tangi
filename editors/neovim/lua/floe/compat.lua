@@ -4,6 +4,7 @@ local M = { version = "0.38.0-privfloe.1", compatibility = "floe-0.38" }
 M.samples = {
   { "use", "use resource <- open()" },
   { "collect", "const xs = collect { 1 }" },
+  { "flow", "const result = flow { input? }" },
   { "type", "type Count = number" },
   { "struct", "struct Point { x: number }" },
   { "enum", "enum Id { Id(string), }" },
