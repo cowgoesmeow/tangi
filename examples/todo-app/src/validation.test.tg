@@ -29,8 +29,20 @@ test "normalizing a reminder twice is the same as applying it once" {
         })
 }
 
-fn applyReminder(edit: Option<boolean>, saved: boolean | null): boolean | null {
+fn applyReminder(edit: Option<boolean>, saved: boolean | null): boolean | null
+    ensures edit == None implies result == saved
+    ensures edit == Some(false) implies result == false
+{
     edit |> Option.unwrapOr(saved)
+}
+
+property "replaying a reminder edit preserves the saved choice" (
+    edit: Option<boolean>,
+    saved: boolean | null,
+) {
+    const once = applyReminder(edit, saved)
+
+    assert applyReminder(edit, once) == once
 }
 
 test "a missing reminder edit keeps the preference unanswered" {

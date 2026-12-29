@@ -7,6 +7,10 @@ Two notifications arrive for one payment. Both have valid types. Both pass valid
 
 ## Start with the question
 
+**Can the caller even make this withdrawal?** [Put the rules beside the calculation](/correctness/withdrawal/). Compare an invalid literal, an untrusted request and a branch the solver can justify.
+
+**What if an edit is missing?** [Protect a privacy setting](/correctness/visibility/). A missing value and a deliberate “no” look alike in a truthiness check. Generate edits, prove what stays unchanged and see why replaying an edit twice isn’t enough.
+
 **Did this particular call lose money?** [Follow a transfer across three balances](/correctness/wallet/). A runtime contract stops an actual bad calculation, including one you never thought to test. Untaken branches remain unchecked.
 
 **Which inputs did we miss?** [Generate a stream of partial refunds](/correctness/refunds/). Let Tangi reduce a failing sample to a small receipt you can read. A green run covers the samples it tried.

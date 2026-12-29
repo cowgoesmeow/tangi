@@ -144,7 +144,7 @@ tangi prove rules.tg charge --requires valid --ensures fair
 
 Tangi checks that at least one order satisfies `valid`, then asks Z3 for an order that violates `fair`. Only a definitive “none exists” gives `proved`. Replace the first `{ 0 }` with `{ price - credit }` and try again. A counterexample includes actual prices, credit and the negative result. Keep it as a regression test. If you drop `--requires valid`, a negative price can also break the rule: validate inputs where they enter your app.
 
-The proof covers **signed 32-bit integer inputs** (here, cents) and Boolean inputs. Intermediate sums and differences are exact, without 32-bit wrapping. Fractional prices, arbitrary JavaScript numbers, calls, mutable state and provider behavior are outside the claim. Use small standalone functions with explicit types and a single expression. Missing Z3, a timeout or unsupported code never counts as success. You can still build, test and run Tangi without Z3.
+The proof covers **signed 32-bit integer inputs** (here, cents) and Boolean inputs. Intermediate sums and differences are exact, without 32-bit wrapping. Fractional prices, arbitrary JavaScript numbers, mutable state and provider behavior are outside the claim. You can also check [local calls](/correctness/withdrawal/) and [edits to records](/correctness/visibility/). Missing Z3, a timeout or unsupported code never counts as success. You can still build, test and run Tangi without Z3.
 
 ## How do I review an agent's rewrite?
 

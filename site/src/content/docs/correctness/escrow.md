@@ -65,7 +65,7 @@ test "debit the approved amount, not the request" {
 }
 ```
 
-Run `tangi test ledger.test.tg`. The proof commands don’t follow calls or inspect which value your adapter passes. That’s why the test wires the two functions together.
+Run `tangi test ledger.test.tg`. Proving each function in isolation leaves the wiring unchecked. This test catches an adapter passing the requested amount instead of the payout. You can also [verify a caller and its local calls](/correctness/withdrawal/) when they fit the proof language.
 
 ## Read the scope before shipping
 
