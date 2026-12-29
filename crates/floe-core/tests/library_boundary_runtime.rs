@@ -460,3 +460,21 @@ equal(last([1, 2, 3]), 3);
 equal(ignore([1, 2, 3]), 123);
 "#);
 }
+
+#[test]
+fn with_error_evaluates_replacement_once_and_preserves_success() {
+    strict_run(r#"
+export fn convert(r: Result<number, string>, replacement: () -> number): Result<number, number> {
+    r |> Result.withError(replacement())
+}
+export fn parseValue(text: string): Result<unknown, string> {
+    JSON.parse<unknown>(text) |> Result.withError("Malformed JSON.")
+}
+"#, r#"
+let calls = 0;
+const ok = {ok:true, value:0} as const;
+assert(convert(ok, () => ++calls) === ok);
+equal(convert({ok:false, error:'bad'}, () => ++calls), {ok:false, error:2});
+equal(parseValue('!'), {ok:false, error:'Malformed JSON.'});
+"#);
+}

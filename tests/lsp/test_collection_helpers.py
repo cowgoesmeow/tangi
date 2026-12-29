@@ -7,6 +7,7 @@ from .conftest import URI, completion_labels, open_doc
 
 @pytest.mark.parametrize("prefix,label", [
     ("Result.co", "collect"),
+    ("Result.withE", "withError"),
     ("Array.partitionM", "partitionMap"),
     ("[Ok(1)] |> Result.co", "collect"),
     ("[1, 2] |> Array.partitionM", "partitionMap"),

@@ -12,6 +12,7 @@ Functions for working with `Result<T, E>` (`Ok(v)` / `Err(e)`) values.
 |----------|-----------|-------------|
 | `Result.map` | `(Result<T, E>, (T) -> U) -> Result<U, E>` | Transform the Ok value |
 | `Result.mapErr` | `(Result<T, E>, (E) -> F) -> Result<T, F>` | Transform the Err value |
+| `Result.withError` | `(Result<T, E>, F) -> Result<T, F>` | Replace the error with an eagerly evaluated value; use `mapErr` for lazy conversion |
 | `Result.flatMap` | `(Result<T, E>, (T) -> Result<U, E>) -> Result<U, E>` | Chain result-returning operations |
 | `Result.unwrapOr` | `(Result<T, E>, T) -> T` | Extract Ok value or use default |
 | `Result.unwrapOrElse` | `(Result<T, E>, (E) -> T) -> T` | Extract Ok or lazily compute a default from the error |

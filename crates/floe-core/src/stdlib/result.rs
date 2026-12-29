@@ -8,6 +8,7 @@ pub fn register(fns: &mut Vec<StdlibFn>) {
     fns.extend([
         stdlib_fn!("Result", "map", [result_of(t.clone(), u.clone()), fun(vec![t.clone()], tv(2))], result_of(tv(2), u.clone()), "$0.ok ? { ok: true as const, value: ($1)($0.value) } : $0"),
         stdlib_fn!("Result", "mapErr", [result_of(t.clone(), u.clone()), fun(vec![u.clone()], tv(2))], result_of(t.clone(), tv(2)), "$0.ok ? $0 : { ok: false as const, error: ($1)($0.error) }"),
+        stdlib_fn!("Result", "withError", [result_of(t.clone(), u.clone()), tv(2)], result_of(t.clone(), tv(2)), "$0.ok ? $0 : { ok: false as const, error: $1 }"),
         stdlib_fn!("Result", "flatMap", [result_of(t.clone(), u.clone()), fun(vec![t.clone()], result_of(tv(2), u.clone()))], result_of(tv(2), u.clone()), "$0.ok ? ($1)($0.value) : $0"),
         stdlib_fn!("Result", "unwrapOr", [result_of(t.clone(), u.clone()), t.clone()], t.clone(), "$0.ok ? $0.value : $1"),
         stdlib_fn!("Result", "unwrapOrElse", [result_of(t.clone(), u.clone()), fun(vec![u.clone()], t.clone())], t.clone(), "(<T, E>($result: { ok: true; value: T } | { ok: false; error: E }, $fallback: (error: E) => T): T => $result.ok ? $result.value : $fallback($result.error))($0, $1)"),

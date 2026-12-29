@@ -203,6 +203,7 @@ const descriptions: Record<string, string> = {
   source: "Read the regular expression's pattern source.",
   flags: "Read the regular expression's flags.",
   mapErr: "Transform the Err value, leaving Ok unchanged.",
+  withError: "Replace any error with a value evaluated at the call site. Use mapErr for lazy conversion.",
   isOk: "Test whether a Result is Ok.",
   isErr: "Test whether a Result is Err.",
   toOption: "Convert Ok(value) to Some(value), discarding Err as None.",
