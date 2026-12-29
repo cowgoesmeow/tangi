@@ -3,8 +3,19 @@
 1. Fetch `main` and `dev` with `jj git fetch --remote origin -b main -b dev`. Compare them with the latest private release. Check open issues against shipped changes before planning.
 2. Check `jj workspace list` and existing draft PRs first. Start one temporary JJ workspace from `dev` for `release/privfloe-X.Y.Z`, or resume the same release there. Confirm ownership, `pwd`, `jj status` and the expected parent before editing. If the workspace is dirty, active elsewhere or ambiguous, stop and ask instead of creating another.
 3. In that workspace, refresh `floe-roadmap/README.md` and `TASKS.md`; link the previous tag rather than carrying completed tasks forward. Preserve comparable measurements in `BASELINE.md`. Open one draft PR to `dev` in `cowgoesmeow/privfloe` and update it throughout the release. Use `X.Y.Z-privfloe.N` consistently across Cargo, package manifests, locks and release notes.
-4. Make at least one separate commit per task on the release bookmark. No task workspaces, bookmarks or PRs. One owner coordinates edits, commits and pushes. Independent reviewers inspect each task's exact commit range, tests and user-visible behavior read-only, without extra workspaces. Fix blockers and re-review changes.
-5. Review the integrated candidate independently. Report the draft PR, exact head, results, regressions, unresolved risks and website upgrade notes. **Stop for release approval.** Keep the workspace for promotion. Do not deploy the website while preparing a candidate. A changed candidate needs fresh verification and review.
+4. One owner edits, verifies, commits and pushes. Keep a separate commit per task, not a workspace, bookmark, PR or reviewer per task. Work inline unless substantial independent implementation slices have clear file boundaries. Give helpers only their slice and focused checks. The owner runs shared gates once.
+5. After focused tests and affected callers pass, request one read-only independent review of the integrated diff before packaging. Supply the base and head, changed contracts, evidence and concrete risks. Prioritize interactions, wrong code, data loss and upgrade regressions. Ask for actionable findings together, not a verdict per commit. No additional reviewer unless a specific unresolved risk needs different expertise.
+6. Fix blockers together and run their regressions. Reuse the reviewer only for unresolved findings or a material behavior change, scoped to the delta and affected callers. Close mechanical fixes with direct evidence. Do not start a fresh review for generated pins, measurement tables or PR wording.
+7. Run the full local gates below on the stable candidate. Finish correctness checks before building release archives, then verify installer pins against those archives and benchmark the extracted binary. Record the tested revision, asset hashes, results and remaining risks in the existing roadmap or draft PR.
+8. Report the draft PR, exact head, results, regressions, unresolved risks and website upgrade notes. **Stop for release approval.** Keep the workspace for promotion. Do not deploy the website while preparing a candidate. Approval applies only to the reviewed head.
+
+## If the candidate changes
+
+Reuse a passing result only when its inputs are unchanged. Record which revision or artifact it covers. If uncertain, rerun the affected gate.
+
+- Compiler or build-input change: check the affected behavior and callers first, then repeat integrated qualification, packaging and measurements for the new binaries. Reuse the original review for unchanged code.
+- Installer pins only: verify archive and executable hashes, repackage and test the VSIX, and verify the final asset set. Do not rebuild or benchmark identical CLI binaries.
+- Documentation or evidence only: check links, recorded hashes and measurements, and run site or example checks for changed content. Treat executable examples and generated inputs according to what consumes them. PR text alone needs no build.
 
 ## Local evidence
 

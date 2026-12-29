@@ -3,7 +3,7 @@ name: floe-release
 description: Plan, implement or review a Privfloe roadmap in one temporary JJ workspace, verify or publish a Floe release, update the local CLI or a requested consumer pin, or check stale Floe workspaces.
 ---
 
-# Floe release workflow
+- [Plan, review and verify](references/candidate.md): one temporary JJ workspace, one release bookmark and one draft PR to `dev`. Work inline by default. Keep task commits separate, batch independent review at the integrated candidate, then qualify the stable build. This overrides generic per-issue worktree and PR rules.
 
 Use only the requested phase. A request to prepare a release is not permission to publish it. Keep hosted CI off; use JJ and local checks rather than the generic `ship` and `land` automation.
 

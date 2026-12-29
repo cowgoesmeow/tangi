@@ -32,6 +32,10 @@ Input errors include the selected path and a suggested correction. Explicit sour
 
 If TypeScript rejects generated code during a build or test run, the error points back to the original Floe source when a source-map location is available, and retains the generated TypeScript coordinates in parentheses. Handwritten TypeScript errors keep their own file location. Errors without a usable map keep the generated location rather than guessing a Floe location.
 
+For example, after changing an SDK version, run `floe check src/` first. If a call no longer fits, compare the highlighted argument with the installed declaration. For an unsupported tuple shape, [return named fields from a TypeScript adapter](/projects/interop/#keep-absence-and-null-separate). Editing the emitted file only hides the problem until the next build.
+
+To investigate a slow edit, run `floe build --timings=json` twice without changes, then edit a public return type and build again. The second run measures reuse. The third may need to recheck callers, so compare those timings separately. Keep type libraries that the application needs even if they prevent a cache hit.
+
 ## Condition diagnostics
 
 In 0.17, an incompatible `if` or `else if` branch points to the result expression, rather than the whole block. Correct that branch or make the branch results share a type.

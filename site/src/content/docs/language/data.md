@@ -187,6 +187,51 @@ Both preserve a reading of `0` and return `-1` for an absent index. Floe gives `
 
 Arrays compare by length and entries. Two maps need the same keys and structurally equal values. Sets need the same members. Map keys and set members follow JavaScript membership rules, so object identity matters there; insertion order does not.
 
+## Index a delivery by SKU
+
+Build an index once when several screens look up products by key. Use `Array.indexBy` to retain the whole row, or `Array.toMap` when a caller needs only one projected value. A single search may be cheaper than allocating an index.
+
+```floe title="stock.fl"
+export type Item = { sku: string, stock: number }
+
+export fn available(items: Array<Item>): Map<string, number> {
+    items |> Array.toMap(({ sku, stock }) => (sku, stock))
+}
+
+export fn catalog(items: Array<Item>): Map<string, Item> {
+    items |> Array.indexBy((item) => item.sku)
+}
+```
+
+```ts title="stock.ts"
+export type Item = { sku: string; stock: number };
+export function available(items: Item[]) {
+  return new Map(items.map(({ sku, stock }) => [sku, stock] as const));
+}
+export function catalog(items: Item[]) {
+  return new Map(items.map((item) => [item.sku, item] as const));
+}
+```
+
+```ts title="main.ts"
+import { available, catalog } from "#floe/stock";
+const rows = [
+  { sku: "tea", stock: 5 },
+  { sku: "rice", stock: 2 },
+  { sku: "tea", stock: 0 },
+];
+const counts = available(rows);
+console.log([...counts.keys()].join(","), counts.get("tea"), catalog(rows).get("rice")?.stock);
+console.log(counts.has("coffee"), available([]).size);
+```
+
+```text
+tea,rice 0 2
+false 0
+```
+
+The last row for a key wins without moving the key. Zero means sold out; a missing key means the SKU was never delivered. If each row is a separate delivery to add up, use [a reducer](#infer-a-reducers-accumulator) instead. The tuple in `toMap` supplies both key and value, so the callback can also transform them.
+
 ## Converting strings and iterables
 
 Convert a string to Unicode code points before using an indexed mapper.
