@@ -19,6 +19,7 @@ pub mod parse;
 pub(crate) mod parse_validation;
 pub mod parser;
 pub mod pretty;
+mod property;
 pub(crate) mod record_resolution;
 pub mod reference;
 pub mod resolve;
