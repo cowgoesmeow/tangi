@@ -86,9 +86,10 @@ export fn fetchComparisonProducts(
     ids: Array<ProductId>,
 ): Promise<Array<Result<(Product, Array<Review>), ApiError>>> {
     ids |> Promise.mapConcurrent(3, (id: ProductId, signal: AbortSignal) => {
-        signal |> AbortSignal.throwIfAborted
-        fetchProduct(id)
-    })
+            signal |> AbortSignal.throwIfAborted
+
+            fetchProduct(id)
+        })
 }
 
 // ── Product list with filters ──────────────────────────

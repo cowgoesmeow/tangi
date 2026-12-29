@@ -434,6 +434,41 @@ fn commonjs_deployment_rejects_loaders_outside_root_and_output_collisions() {
 }
 
 #[test]
+fn timeout_and_retry_survive_js_module_rewriting() {
+    let root = fixture(&[
+        ("package.json", r#"{"type":"module"}"#),
+        (
+            "src/price.tg",
+            r#"
+export fn price(read: (AbortSignal) -> Promise<number>): Promise<number> {
+    Promise.timeout((signal: AbortSignal) => Promise.retryWithSignal(read, 2, signal), 1000)
+}
+"#,
+        ),
+    ]);
+    success(build_js(root.path()));
+    let run = Command::new("node")
+        .current_dir(root.path())
+        .args([
+            "--input-type=module",
+            "-e",
+            r#"
+import { price } from './dist/price.js';
+let calls = 0;
+console.log(await price(async signal => {
+    signal.throwIfAborted();
+    if (++calls === 1) throw Error('offline');
+    return 125;
+}), calls);
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "125 2");
+}
+
+#[test]
 fn array_count_generics_survive_js_module_rewriting() {
     let root = fixture(&[
         ("package.json", r#"{"type":"module"}"#),

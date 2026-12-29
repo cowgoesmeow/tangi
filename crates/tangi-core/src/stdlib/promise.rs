@@ -34,7 +34,7 @@ macro_rules! bounded {
 
 macro_rules! retry {
     () => {
-        r#"(async <T,>(_task: (signal: AbortSignal) => Promise<T>, _attempts: number, _parent: AbortSignal | undefined): Promise<T> => {
+        r#"(async <T extends unknown>(_task: (signal: AbortSignal) => Promise<T>, _attempts: number, _parent: AbortSignal | undefined): Promise<T> => {
             if (!Number.isSafeInteger(_attempts) || _attempts < 1) throw new RangeError("attempts must be a positive safe integer");
             const _controller = new AbortController();
             const _signal = _controller.signal;
@@ -88,7 +88,7 @@ pub fn register(fns: &mut Vec<StdlibFn>) {
         stdlib_fn!("Promise", "mapConcurrentWithSignal", [array_of(t.clone()), Type::Number, signal.clone(), worker], promise_of(array_of(u.clone())), concat!(bounded!(), "($0, $1, $2, $3)")),
         stdlib_fn!("Promise", "retry", [task.clone(), Type::Number], promise_of(t.clone()), concat!(retry!(), "($0, $1, undefined)")),
         stdlib_fn!("Promise", "retryWithSignal", [task.clone(), Type::Number, signal.clone()], promise_of(t.clone()), concat!(retry!(), "($0, $1, $2)")),
-        stdlib_fn!("Promise", "timeout", [task, Type::Number], promise_of(t.clone()), r#"(async <T,>(_task: (signal: AbortSignal) => Promise<T>, _ms: number): Promise<T> => {
+        stdlib_fn!("Promise", "timeout", [task, Type::Number], promise_of(t.clone()), r#"(async <T extends unknown>(_task: (signal: AbortSignal) => Promise<T>, _ms: number): Promise<T> => {
             if (!Number.isFinite(_ms) || _ms < 0 || _ms > 2147483647) throw new RangeError("timeout must be between 0 and 2147483647 milliseconds");
             const _controller = new AbortController();
             let _timer: ReturnType<typeof setTimeout> | undefined;
