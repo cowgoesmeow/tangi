@@ -1,6 +1,6 @@
 # Tangi 0.39 — compiler and interop contracts
 
-Compiler `0.39.1`, extension `cowgoesmoo.tangi@0.39.1`, sources `.tg`. Pin with `mise use github:cowgoesmeow/tangi@0.39.1`. [Runnable propagation and chaining cases](https://tangi.cowgoesmoo.org/language/chains/) · [Examples and command reference](https://tangi.cowgoesmoo.org/llms-full.txt)
+Compiler `0.39.2`, extension `cowgoesmoo.tangi@0.39.2`, sources `.tg`. Pin with `mise use github:cowgoesmeow/tangi@0.39.2`. [Runnable propagation and chaining cases](https://tangi.cowgoesmoo.org/language/chains/) · [Examples and command reference](https://tangi.cowgoesmoo.org/llms-full.txt)
 
 ## Effects and failure
 
@@ -49,5 +49,5 @@ Direct means a checked call or read. An adapter keeps operations that require Ty
 ## Tooling
 
 - [CLI](https://tangi.cowgoesmoo.org/reference/cli/): run `tangi fmt --check src/`, `tangi check src/` and `tangi build src/`. A formatting skip reports the reason, line and UTF-8 byte column. Correct original source, not generated TypeScript. Mapped TS errors retain generated coordinates. `tangi build --timings=json` distinguishes validated cache reuse from a fresh build.
-- [Editor](https://tangi.cowgoesmoo.org/projects/editor/#check-and-test-while-editing): restart the matching language server after upgrading. Run `tangi check --watch` and `tangi test --watch` in separate terminals. The test watcher does not check every module.
-- [Release and checksums](https://github.com/cowgoesmeow/tangi/releases/tag/v0.39.1): if mise has not indexed the tag, use `MISE_USE_VERSIONS_HOST=false mise install github:cowgoesmeow/tangi@0.39.1`. Verify `mise exec -- tangi --version` prints `tangi 0.39.1`.
+- [Editor](https://tangi.cowgoesmoo.org/projects/editor/#check-and-test-while-editing): restart the matching language server after upgrading. Run `tangi check --watch` and `tangi test --watch` in separate terminals. The test watcher does not check every module. In trusted folders, `tangi.compiler.autoInstall` defaults to `always` (verified managed compiler on supported platforms); use `prompt` or `never` in user settings. Explicit paths and project pins take precedence.
+- [Release and checksums](https://github.com/cowgoesmeow/tangi/releases/tag/v0.39.2): if mise has not indexed the tag, use `MISE_USE_VERSIONS_HOST=false mise install github:cowgoesmeow/tangi@0.39.2`. Verify `mise exec -- tangi --version` prints `tangi 0.39.2`.

@@ -1,7 +1,7 @@
-# 0.39.1 · Mixed-language navigation
+# 0.39.2 · Editor onboarding
 
-[Previous plan](https://github.com/cowgoesmeow/tangi/blob/v0.39.0/tangi-roadmap/TASKS.md) · [Baseline](BASELINE.md) · [Long-term targets](README.md)
+[Previous plan](https://github.com/cowgoesmeow/tangi/blob/v0.39.1/tangi-roadmap/TASKS.md) · [Baseline](BASELINE.md) · [Long-term targets](README.md)
 
-- Resolve TSX imports through built packages containing inline tests without exposing test bodies in production maps.
-- Reject stale implementation edits and preserve ordinary TypeScript definition jumps.
-- Verify compiler archives and the matching editor extension together.
+- Start a trusted project with the extension alone on supported hosts. Respect explicit selections, project pins and download policies.
+- Verify the examples, the packaged listing and a clean editor install with no compiler on PATH.
+- Upgrade the local CLI and both consumer pins after publication.
