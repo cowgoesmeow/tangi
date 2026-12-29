@@ -1,8 +1,9 @@
 import { join, resolve } from "node:path";
+import { readFile } from "node:fs/promises";
 import * as vscode from "vscode";
 import { LanguageClient, State } from "vscode-languageclient/node";
 import { discover, type Compiler } from "./discovery";
-import { bundledVersion, cachedCompiler, installCompiler } from "./install";
+import { bundledVersion, cachedCompiler, installCompiler, releases } from "./install";
 import { contains, diagnostics, nearestTest, projectRoot, run } from "./tasks";
 import { projectMiddleware, applyCurrentAction } from "./ownership";
 import { ownerRoot, collectInputs } from "./inputs";
@@ -78,6 +79,9 @@ interface ProjectClient {
 export async function activate(context: vscode.ExtensionContext) {
   const storage = context.globalStorageUri.fsPath;
   const updates = new Updates(context.globalState);
+  if (Object.keys(releases).length) {
+    await updates.remember(await readFile(join(context.extensionPath, "manifest.json"), "utf8"), bundledVersion);
+  }
   const preferred = "managed:" + bundledVersion.split(".", 2).join(".");
   function managedVersion() {
     const active = context.globalState.get<string>(preferred);
@@ -95,7 +99,8 @@ export async function activate(context: vscode.ExtensionContext) {
     }
     const patch = latest.version.split(".", 2).join(".") === bundledVersion.split(".", 2).join(".");
     const managed = compiler.source === "Managed" && compiler.version === managedVersion();
-    if (patch && managed && !manual && config.get<string>("compiler.autoUpdate", "patch") === "patch") return selected.upgrade(latest);
+    if (patch && managed && !manual && config.get<string>("compiler.autoUpdate", "patch") === "patch" &&
+      config.get<string>("compiler.autoInstall", "always") === "always") return selected.upgrade(latest);
     const action = await window.showInformationMessage("Tangi " + latest.version + " is available. You use " + compiler.source + " " + compiler.version + ".",
       ...(managed ? ["Upgrade"] : []), "Release notes", "Later");
     if (action === "Release notes") await showRelease(latest.version);
@@ -156,14 +161,28 @@ export async function activate(context: vscode.ExtensionContext) {
     }
     return value;
   }
-  function trustedFeatures() {
-    registerEveryday(context, async uri => {
-      const selected = project(owner(uri));
-      if (selected.state === "Not started") await selected.restart();
-      await selected.busy;
-      if (!selected.compiler || selected.state === "Failed") throw Error("No working Tangi compiler. Select a compiler first.");
-      return selected.compiler.path;
+  async function projectCompiler(uri: vscode.Uri, root: string) {
+    const owning = project(owner(uri));
+    if (owning.state === "Not started") await owning.restart();
+    await owning.busy;
+    const config = workspace.getConfiguration("tangi", uri);
+    const requested = config.get<string>("compiler.version", "bundled");
+    const version = requested === "bundled" ? owning.compiler?.source === "Managed" ? owning.compiler.version : managedVersion() : requested;
+    let selected = await discover({
+      cwd: root, version, exact: requested !== "bundled",
+      serverPath: config.get("serverPath", ""), useMise: config.get("compiler.useMise", true),
+      cached: () => cachedCompiler(storage, version, updates.saved(version)),
     });
+    // Keep an unchanged server alive; pin changes restart only this owner.
+    if (selected && (owning.compiler?.path !== selected.path || owning.compiler?.version !== selected.version)) {
+      await owning.restart();
+      selected = owning.compiler;
+    }
+    if (!selected) throw new Error("No matching project compiler. Install or select a compiler first.");
+    return selected;
+  }
+  function trustedFeatures() {
+    registerEveryday(context, async (uri, root) => (await projectCompiler(uri, root)).path);
   }
   const restricted = workspace.isTrusted ? undefined : registerRestricted(context);
   if (restricted) context.subscriptions.push(restricted);
@@ -476,22 +495,7 @@ export async function activate(context: vscode.ExtensionContext) {
     if (workspace.textDocuments.some(document => document.isDirty &&
       (document.isUntitled || inputs.affects(document.uri.fsPath))))
       throw new Error(`Save modified project buffers before running ${kind}.`);
-    const owning = project(owner(editor.document.uri));
-    await owning.busy;
-    const config = workspace.getConfiguration("tangi", editor.document.uri);
-    const requested = config.get<string>("compiler.version", "bundled");
-    const version = requested === "bundled" ? owning.compiler?.source === "Managed" ? owning.compiler.version : managedVersion() : requested;
-    let selected = await discover({
-      cwd: root, version, exact: requested !== "bundled",
-      serverPath: config.get("serverPath", ""), useMise: config.get("compiler.useMise", true),
-      cached: () => cachedCompiler(storage, version, updates.saved(version)), 
-    });
-    // Keep an unchanged server alive; pin changes restart only this owner.
-    if (selected && (owning.compiler?.path !== selected.path || owning.compiler?.version !== selected.version)) {
-      await owning.restart();
-      selected = owning.compiler;
-    }
-    if (!selected) throw new Error("No matching project compiler. Install or select a compiler first.");
+    const selected = await projectCompiler(editor.document.uri, root);
     const args: string[] = [kind];
     const [major, minor] = selected.version.split(".").map(Number);
     if (major > 0 || minor >= 31) args.push("--diagnostics-json");

@@ -35,6 +35,20 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(config.read_text(), '# Keep this\n')
             self.assertFalse((target / "runtime").exists())
 
+    def test_existing_or_edited_runtime_is_preserved(self):
+        for existing in (True, False):
+            with self.subTest(existing=existing), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                if existing:
+                    installer.install(root, "cc")
+                query = root / "runtime/queries/tangi/highlights.scm"
+                query.parent.mkdir(parents=True, exist_ok=True)
+                query.write_text("; personal highlights")
+                with self.assertRaisesRegex(ValueError, "unmanaged or edited"):
+                    installer.install(root, "cc")
+                self.assertEqual(query.read_text(), "; personal highlights")
+                self.assertEqual((root / "runtime/grammars/tangi.so").exists(), existing)
+
     def test_real_parser_install_and_reinstall(self):
         import ctypes
         with tempfile.TemporaryDirectory() as temporary:

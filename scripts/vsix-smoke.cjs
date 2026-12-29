@@ -206,9 +206,12 @@ exports.run = async function () {
     return;
   }
   const uri = vscode.Uri.file(path.join(process.env.TANGI_SMOKE_PROJECT, 'main.tg'));
+  const opened = performance.now();
   const document = await vscode.workspace.openTextDocument(uri);
   await vscode.window.showTextDocument(document);
   assert.equal(document.languageId, 'tangi');
+  const diagnostics = await until(() => vscode.languages.getDiagnostics(uri).find(d => d.severity === vscode.DiagnosticSeverity.Error), 'type diagnostics');
+  const firstDiagnosticMs = Math.round(performance.now() - opened);
   const grammar = JSON.parse(fs.readFileSync(path.join(extension.extensionPath, 'syntaxes/tangi.tmLanguage.json'), 'utf8'));
   assert.equal(grammar.scopeName, 'source.tangi');
   assert(grammar.patterns.length > 0);
@@ -225,7 +228,6 @@ exports.run = async function () {
   assert(tokens.some(token => token.scopes.includes('storage.type.function.tangi')), 'Function keyword highlighting');
   assert(tokens.some(token => token.scopes.some(scope => scope.startsWith('string.'))), 'String highlighting');
   registry.dispose();
-  const diagnostics = await until(() => vscode.languages.getDiagnostics(uri).find(d => d.severity === vscode.DiagnosticSeverity.Error), 'type diagnostics');
   assert(diagnostics.message.length > 0);
   const completions = await until(async () => {
     const result = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', uri, new vscode.Position(2, 3));
@@ -241,11 +243,13 @@ exports.run = async function () {
   assert(await vscode.workspace.applyEdit(edit));
   await document.save();
   assert(document.getText().includes('fn greeting('));
+  const restarted = performance.now();
   await vscode.commands.executeCommand('tangi.restartServer');
   const replacement = new vscode.WorkspaceEdit();
   replacement.insert(uri, new vscode.Position(document.lineCount, 0), '\nconst afterRestart: number = "wrong"\n');
   assert(await vscode.workspace.applyEdit(replacement));
   await until(() => vscode.languages.getDiagnostics(uri).some(d => d.severity === vscode.DiagnosticSeverity.Error && d.range.start.line >= 4), 'fresh diagnostics after restart');
+  const restartDiagnosticMs = Math.round(performance.now() - restarted);
   if (process.env.TANGI_SMOKE_CANDIDATE) {
     const valid = new vscode.WorkspaceEdit();
     valid.replace(uri, new vscode.Range(new vscode.Position(0, 0), document.positionAt(document.getText().length)), 'fn greeting(name: string): string { name }\n');
@@ -262,5 +266,5 @@ exports.run = async function () {
   if (process.env.TANGI_SMOKE_PINS) await checkPins(process.env.TANGI_SMOKE_PROJECT);
   if (extension.packageJSON.contributes.commands.some(command => command.command === 'tangi.testNearest'))
     await checkTasks(process.env.TANGI_SMOKE_PROJECT);
-  fs.writeFileSync(process.env.TANGI_SMOKE_RESULT, JSON.stringify({ version: extension.packageJSON.version, language: document.languageId, diagnostics: true, completion: true, formatting: true, restart: true }));
+  fs.writeFileSync(process.env.TANGI_SMOKE_RESULT, JSON.stringify({ version: extension.packageJSON.version, language: document.languageId, firstDiagnosticMs, restartDiagnosticMs, diagnostics: true, completion: true, formatting: true, restart: true }));
 };

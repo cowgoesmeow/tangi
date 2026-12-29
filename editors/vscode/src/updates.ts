@@ -8,6 +8,16 @@ export class Updates {
   private pending?: Promise<Manifest | undefined>;
   constructor(private store: Memento, private request = fetch, private clock = Date.now, private key?: string) {}
 
+  async remember(raw: string, version?: string, previous?: Snapshot) {
+    const manifest = authenticate(raw, this.key);
+    if (version && manifest.version !== version) throw Error("Unexpected Tangi version");
+    if (previous && compare(manifest.version, authenticate(previous.raw, this.key).version) < 0) throw Error("Stale release metadata");
+    const key = "release:" + manifest.version;
+    const existing = this.store.get<string>(key);
+    if (existing === undefined) await this.store.update(key, raw);
+    else if (existing !== raw) throw Error("Previously verified release has changed");
+    return manifest;
+  }
   saved(version: string) {
     const raw = this.store.get<string>("release:" + version);
     if (!raw) return;
@@ -50,12 +60,7 @@ export class Updates {
       }
     } finally { await reader.cancel(); }
     const raw = Buffer.concat(chunks).toString("utf8");
-    const current = authenticate(raw, this.key);
-    if (version && current.version !== version) throw Error("Unexpected Tangi version");
-    if (previous && compare(current.version, authenticate(previous.raw, this.key).version) < 0) throw Error("Stale release metadata");
-    const key = "release:" + current.version;
-    if (this.store.get(key, raw) !== raw) throw Error("Previously verified release has changed");
-    await this.store.update(key, raw);
+    const current = await this.remember(raw, version, previous);
     if (!version) await this.store.update("stable", { raw, etag: response.headers.get("etag") ?? undefined });
     return current;
   }

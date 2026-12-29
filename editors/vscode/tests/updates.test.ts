@@ -22,6 +22,9 @@ test("updates coalesce, cache for a day, revalidate, survive offline and refuse 
   const first = updates.check(false);
   expect(updates.check(true)).toBe(first);
   expect((await first)?.version).toBe("0.40.2");
+  await updates.remember(record("0.40.0"), "0.40.0");
+  expect((await updates.pinned("0.40.0")).version).toBe("0.40.0");
+  await expect(updates.remember(record("0.40.1"), "0.40.0")).rejects.toThrow("Unexpected");
   now += 86399999;
   expect(await updates.check(false)).toBeUndefined();
   expect(calls).toBe(1);
@@ -33,6 +36,6 @@ test("updates coalesce, cache for a day, revalidate, survive offline and refuse 
   reply = new Response(record("0.40.1"));
   await expect(updates.check(true)).rejects.toThrow("Stale");
   reply = new Response(record("0.40.1"));
-  await expect(updates.pinned("0.40.0")).rejects.toThrow("Unexpected");
+  await expect(updates.pinned("0.40.3")).rejects.toThrow("Unexpected");
   expect(updates.latest()?.version).toBe("0.40.2");
 });

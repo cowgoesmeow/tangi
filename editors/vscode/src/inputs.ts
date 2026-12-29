@@ -11,7 +11,7 @@ export function ownerRoot(file: string): string {
   }
 }
 const ignored: Record<string, true> = { node_modules: true, ".git": true, ".jj": true, ".tangi": true, target: true, dist: true };
-const sourceFile = (file: string) => /\.(tg|tsx?|jsx?|jsonc?)$/.test(file) || /^(mise\.toml|\.mise\.toml|\.tool-versions)$/.test(file.split(/[\\/]/).pop()!);
+const sourceFile = (file: string) => /\.(tg|tsx?|jsx?|[cm][jt]s|jsonc?)$/.test(file) || /^(mise\.toml|\.mise\.toml|\.tool-versions)$/.test(file.split(/[\\/]/).pop()!);
 function within(root: string, file: string) {
   const path = relative(root, file);
   return path === "" || (!isAbsolute(path) && path !== ".." && !path.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`));
@@ -27,10 +27,10 @@ async function signature(path: string): Promise<string | undefined> {
 }
 function candidates(base: string) {
   const extension = extname(base);
-  const stem = [".js", ".jsx", ".ts", ".tsx"].includes(extension) ? base.slice(0, -extension.length) : base;
+  const stem = [".js", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".mjs", ".cjs"].includes(extension) ? base.slice(0, -extension.length) : base;
   return [...new Set([
     ...(extension === ".tg" ? [base] : [base + ".tg", join(base, "index.tg")]),
-    ...([".ts", ".tsx"].includes(extension) ? [base] : []),
+    ...([".ts", ".tsx", ".mts", ".cts", ".mjs", ".cjs"].includes(extension) ? [base] : []),
     ...[".ts", ".tsx", ".d.ts"].map(suffix => stem + suffix),
     ...["index.ts", "index.tsx", "index.d.ts"].map(name => join(base, name)),
     base, base + ".js", base + ".json",
@@ -105,7 +105,7 @@ export async function collectInputs(root: string, overlays?: ReadonlyMap<string,
       }
       return;
     }
-    if (!/\.(tg|tsx?|jsx?)$/.test(path)) return;
+    if (!/\.(tg|tsx?|jsx?|[cm][jt]s)$/.test(path)) return;
     const source = overlays?.get(path) ?? await readFile(path, "utf8");
     for (const match of source.matchAll(/\b(?:from\s*|import\s*\(?|require\s*\()\s*["']([^"']+)["']/g)) {
       if (!match[1].startsWith(".")) {

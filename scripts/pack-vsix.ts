@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import type { ReleasePins } from "../editors/vscode/src/install";
 import { archives } from "../editors/vscode/src/manifest";
+import { notices as rustNotices } from "./notices";
 export { archives };
 
 export const repo = resolve(import.meta.dir, "..");
@@ -149,7 +150,7 @@ export async function packVsix(out: string, version = release, archiveDirectory 
       assert(license, `Missing license for ${name}`);
       return `${name}\n${readFileSync(join(dir, license), "utf8")}`;
     }).join("\n\n");
-    writeFileSync(join(extension, "THIRD-PARTY-NOTICES"), notices);
+    writeFileSync(join(extension, "THIRD-PARTY-NOTICES"), notices + "\n\n" + rustNotices("wasm32-unknown-unknown", "tangi-wasm"));
     writeFileSync(join(work, "[Content_Types].xml"), '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="wasm" ContentType="application/wasm"/><Default Extension="md" ContentType="text/markdown"/><Default Extension="json" ContentType="application/json"/><Default Extension="js" ContentType="application/javascript"/><Default Extension="sh" ContentType="application/x-sh"/><Default Extension="vsixmanifest" ContentType="text/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="svg" ContentType="image/svg+xml"/><Default Extension="" ContentType="text/plain"/></Types>');
     writeFileSync(join(work, "extension.vsixmanifest"), `<?xml version="1.0"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">

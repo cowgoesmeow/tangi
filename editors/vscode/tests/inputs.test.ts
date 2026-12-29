@@ -4,6 +4,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { collectInputs, ownerRoot } from '../src/inputs';
 
+test('module-specific TypeScript files invalidate mixed-language navigation', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tangi-navigation-'));
+  try {
+    for (const ext of ['mts', 'cts']) {
+      const file = join(dir, 'consumer.' + ext);
+      writeFileSync(file, 'export const price = 3');
+      const before = await collectInputs(dir);
+      expect(before.affects(file)).toBe(true);
+      writeFileSync(file, 'export const price = 123');
+      expect(await before.current()).toBe(false);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('closed linked inputs invalidate results, unrelated siblings do not', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'tangi-inputs-'));
   try {

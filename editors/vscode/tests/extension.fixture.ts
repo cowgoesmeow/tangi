@@ -99,7 +99,7 @@ mock.module('../src/discovery', () => ({ discover: async (options: { cwd: string
   return { path: `${options.cwd}/tangi`, version: options.version, source: 'Project' };
 } }));
 mock.module('../src/install', () => ({
-  bundledVersion: '0.32.0', cachedCompiler: async () => undefined,
+  releases: {}, bundledVersion: '0.32.0', cachedCompiler: async () => undefined,
   installCompiler: async () => {
     assert(firstRun && workspace.isTrusted, 'unexpected compiler installation');
     downloads++;

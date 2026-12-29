@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Install Tangi into a Helix config directory without fetching executable code."""
 import argparse
+import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -51,8 +53,18 @@ def install(destination, compiler):
         parsers.mkdir(parents=True, exist_ok=True)
         queries.mkdir(parents=True, exist_ok=True)
         # Atomic per-file replacement also works when updating a loaded grammar.
-        for source, target in [(parser, parsers / "tangi.so"),
-                               (here / "runtime/queries/tangi/highlights.scm", queries / "highlights.scm")]:
+        targets = [(parser, parsers / "tangi.so"),
+                   (here / "runtime/queries/tangi/highlights.scm", queries / "highlights.scm")]
+        receipt = destination / ".tangi-runtime.json"
+        owned = json.loads(receipt.read_text()) if receipt.exists() else {}
+        for _, target in targets:
+            if target.is_symlink() or (target.exists() and (
+                    not target.is_file() or hashlib.sha256(target.read_bytes()).hexdigest() != owned.get(target.name))):
+                raise ValueError(f"Refusing to overwrite unmanaged or edited file: {target}")
+        hashes = {target.name: hashlib.sha256(source.read_bytes()).hexdigest() for source, target in targets}
+        record = Path(temporary) / "receipt"
+        record.write_text(json.dumps(hashes))
+        for source, target in [*targets, (record, receipt)]:
             with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as staging:
                 temporary_path = Path(staging.name)
             try:

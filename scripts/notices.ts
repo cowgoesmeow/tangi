@@ -9,8 +9,8 @@ const cargo = (...args: string[]) => execFileSync("cargo", [...args, "--locked"]
 const read = (file: string) => readFileSync(file, "utf8");
 
 // Collect the target's actual normal dependencies, not every workspace/dev crate.
-export function notices(host: string) {
-  const tree = cargo("tree", "-p", "tangi", "--target", host, "-e", "normal", "--prefix", "none", "--format", "{p}");
+export function notices(host: string, crate: "tangi" | "tangi-wasm" = "tangi") {
+  const tree = cargo("tree", "-p", crate, "--target", host, "-e", "normal", "--prefix", "none", "--format", "{p}");
   const required = new Set(tree.split("\n").map(line => line.split(" ", 2).join(" ")));
   const { packages } = JSON.parse(cargo("metadata", "--format-version", "1", "--filter-platform", host));
   const texts = new Map<string, string[]>();

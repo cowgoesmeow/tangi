@@ -4,7 +4,7 @@ import { projectRoot } from "./tasks";
 import { collectInputs } from "./inputs";
 import { byteColumn, navigationLocations, testBlocks, utf16Column } from "./everyday-model";
 
-type CompilerFor = (uri: vscode.Uri) => Promise<string>;
+type CompilerFor = (uri: vscode.Uri, root: string) => Promise<string>;
 
 /** All execution uses the owning project's trusted compiler, never a shell. */
 export function registerEveryday(context: vscode.ExtensionContext, compilerFor: CompilerFor) {
@@ -13,7 +13,13 @@ export function registerEveryday(context: vscode.ExtensionContext, compilerFor: 
   const children = new Set<ChildProcess>();
   const output = window.createOutputChannel("Tangi everyday");
   const previewChanges = new vscode.EventEmitter<vscode.Uri>();
-  const previews = new Map<string, vscode.Uri>();
+  const previews = new Map<string, { source: vscode.Uri; inputs?: Awaited<ReturnType<typeof collectInputs>> }>();
+  function refreshPreviews(changed?: vscode.Uri) {
+    for (const [preview, { source, inputs }] of previews) {
+      if (!changed || changed.toString() === source.toString() || inputs?.affects(changed.fsPath))
+        previewChanges.fire(vscode.Uri.parse(preview));
+    }
+  }
   const controller = tests.createTestController("tangi", "Tangi");
   const generations = new Map<string, number>();
   const keep = (...items: vscode.Disposable[]) => context.subscriptions.push(...items);
@@ -23,9 +29,9 @@ export function registerEveryday(context: vscode.ExtensionContext, compilerFor: 
   function saved(document: vscode.TextDocument) {
     if (document.uri.scheme !== "file") throw new Error("Save this file to disk first.");
   }
-  function clean() {
+  function clean(inputs: Awaited<ReturnType<typeof collectInputs>>) {
     if (workspace.textDocuments.some(document => document.isDirty &&
-      (document.isUntitled || /\.(tg|tsx?|jsx?|jsonc?)$/.test(document.uri.path))))
+      (document.isUntitled || inputs.affects(document.uri.fsPath))))
       throw new Error("Save modified project buffers before running or navigating Tangi.");
   }
   function current(version: number, token?: vscode.CancellationToken) {
@@ -65,14 +71,15 @@ export function registerEveryday(context: vscode.ExtensionContext, compilerFor: 
     });
   }
   async function snapshot(uri: vscode.Uri) {
-    trusted(); clean();
+    trusted();
     const version = revision;
     const root = await projectRoot(uri.fsPath);
     const inputs = await collectInputs(root);
-    const compiler = await compilerFor(uri);
+    clean(inputs);
+    const compiler = await compilerFor(uri, root);
     const valid = async () => current(version) && await inputs.current() && current(version);
     if (!await valid()) throw new vscode.CancellationError();
-    clean(); trusted();
+    clean(inputs); trusted();
     return { root, compiler, valid };
   }
 
@@ -145,7 +152,7 @@ export function registerEveryday(context: vscode.ExtensionContext, compilerFor: 
     const document = await documentFor(uri);
     const state = await snapshot(document.uri);
     if (!await state.valid()) return;
-    trusted(); clean();
+    trusted();
     const task = new vscode.Task({ type: "tangi", action: "run", file: document.uri.fsPath },
       workspace.getWorkspaceFolder(document.uri) ?? vscode.TaskScope.Workspace,
       `Run ${workspace.asRelativePath(document.uri)}`, "Tangi",
@@ -183,13 +190,15 @@ export function registerEveryday(context: vscode.ExtensionContext, compilerFor: 
     onDidChange: previewChanges.event,
     async provideTextDocumentContent(uri, token) {
       trusted();
-      const source = previews.get(uri.toString());
-      if (!source) throw new Error("Reopen the Tangi preview from its source file.");
+      const entry = previews.get(uri.toString());
+      if (!entry) throw new Error("Reopen the Tangi preview from its source file.");
+      const { source } = entry;
       const document = await documentFor(source);
       const version = revision, documentVersion = document.version;
       const root = await projectRoot(source.fsPath);
       const inputs = await collectInputs(root);
-      const compiler = await compilerFor(source);
+      entry.inputs = inputs;
+      const compiler = await compilerFor(source, root);
       if (!current(version, token)) throw new vscode.CancellationError();
       const text = await invoke(compiler, ["preview", source.fsPath], root, token, document.getText());
       if (!current(version, token) || !await inputs.current() || !current(version, token) ||
@@ -200,7 +209,7 @@ export function registerEveryday(context: vscode.ExtensionContext, compilerFor: 
   command("tangi.previewTypeScript", async (uri?: vscode.Uri) => {
     const document = await documentFor(uri);
     const preview = vscode.Uri.from({ scheme: "tangi-preview", path: `${document.uri.path}.ts`, query: document.uri.toString() });
-    previews.set(preview.toString(), document.uri);
+    previews.set(preview.toString(), { source: document.uri });
     const result = await workspace.openTextDocument(preview);
     await languages.setTextDocumentLanguage(result, "typescript");
     await window.showTextDocument(result, { viewColumn: vscode.ViewColumn.Beside, preview: true, preserveFocus: true });
@@ -208,11 +217,11 @@ export function registerEveryday(context: vscode.ExtensionContext, compilerFor: 
 
   async function navigate(kind: "definition" | "references", document: vscode.TextDocument, position: vscode.Position, token: vscode.CancellationToken) {
     if (!workspace.isTrusted || document.uri.scheme !== "file" || !workspace.getConfiguration("tangi", document.uri).get("navigation.enabled", true)) return [];
+    try {
       if (document.languageId !== "tangi") {
         const folder = workspace.getWorkspaceFolder(document.uri);
-        if (!folder || ! (await workspace.findFiles(new vscode.RelativePattern(folder, "**/*.tg"), "**/{node_modules,.git,dist,.tangi}/**", 1, token)).length) return [];
+        if (!folder || !(await workspace.findFiles(new vscode.RelativePattern(folder, "**/*.tg"), "**/{node_modules,.git,dist,.tangi}/**", 1, token)).length) return [];
       }
-    try {
       const state = await snapshot(document.uri);
       const json = await invoke(state.compiler, ["navigate", kind, document.uri.fsPath, String(position.line + 1),
         String(byteColumn(document.lineAt(position.line).text, position.character))], state.root, token);
@@ -239,18 +248,22 @@ export function registerEveryday(context: vscode.ExtensionContext, compilerFor: 
       return options.includeDeclaration ? locations : locations.filter(location => location.uri.toString() !== document.uri.toString() || location.range.start.line !== position.line);
     },
   }));
-  const watcher = workspace.createFileSystemWatcher("**/*.tg");
+  const watcher = workspace.createFileSystemWatcher("**/{*.tg,*.ts,*.tsx,*.mts,*.cts,*.js,*.jsx,*.cjs,*.mjs,*.json,*.jsonc,*.toml,.tool-versions}");
+  function changed(uri: vscode.Uri) {
+    refreshPreviews(uri);
+    if (uri.path.endsWith(".tg") && controller.items.get(uri.toString()))
+      void workspace.openTextDocument(uri).then(discover, report);
+  }
   keep(output, previewChanges, controller, watcher,
-    watcher.onDidCreate(uri => { void workspace.openTextDocument(uri).then(discover, report); }),
-    watcher.onDidChange(uri => { void workspace.openTextDocument(uri).then(discover, report); }),
-    watcher.onDidDelete(uri => { generations.set(uri.toString(), (generations.get(uri.toString()) ?? 0) + 1); controller.items.delete(uri.toString()); }),
+    watcher.onDidCreate(changed), watcher.onDidChange(changed), watcher.onDidDelete(refreshPreviews),
+    watcher.onDidDelete(uri => { if (uri.path.endsWith(".tg")) { generations.delete(uri.toString()); controller.items.delete(uri.toString()); } }),
     workspace.onDidChangeTextDocument(event => {
       revision++;
       void discover(event.document);
-      for (const [preview, source] of previews) if (source.toString() === event.document.uri.toString()) previewChanges.fire(vscode.Uri.parse(preview));
+      if (event.document.uri.scheme === "file" && event.document.languageId === "tangi") refreshPreviews(event.document.uri);
     }),
-    workspace.onDidCloseTextDocument(() => { revision++; }),
-    workspace.onDidChangeConfiguration(() => { revision++; }),
+    workspace.onDidCloseTextDocument(doc => { revision++; previews.delete(doc.uri.toString()); }),
+    workspace.onDidChangeConfiguration(event => { if (event.affectsConfiguration("tangi")) { revision++; refreshPreviews(); } }),
     workspace.onDidChangeWorkspaceFolders(() => { revision++; controller.items.replace([]); void scan(); }),
     { dispose() { disposed = true; revision++; for (const child of children) child.kill(); previews.clear(); } });
   for (const doc of workspace.textDocuments) void discover(doc);
