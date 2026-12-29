@@ -41,7 +41,7 @@ test("a project pin without mise cannot silently select a different PATH compile
   const cwd = await directory();
   await writeFile(
     join(cwd, "mise.toml"),
-    '[tools]\n"github:cowgoesmeow/tangi-releases" = "0.25.0"\n',
+    '[tools]\n"github:cowgoesmeow/tangi" = "0.25.0"\n',
   );
   await script(cwd, "tangi", "echo tangi 0.26.0");
   process.env.PATH = cwd;
@@ -118,7 +118,7 @@ describe("compiler discovery", () => {
     "real mise reports an uninstalled project pin with actionable installation steps",
     async () => {
       const cwd = await directory();
-      await writeFile(join(cwd, ".tool-versions"), "github:cowgoesmeow/tangi-releases 0.0.0\n");
+      await writeFile(join(cwd, ".tool-versions"), "github:cowgoesmeow/tangi 0.0.0\n");
       await symlink(installedMise!, join(cwd, "mise"));
       process.env.PATH = cwd;
       await expect(discover({ ...options(), cwd, useMise: true })).rejects.toThrow("mise install");
@@ -131,7 +131,7 @@ describe("compiler discovery", () => {
     await script(
       cwd,
       "mise",
-      `case "$1" in\nls) echo '{"github:cowgoesmeow/tangi-releases":[{"installed":true,"version":"0.25.0"}]}' ;;\nwhich) echo '${compiler}' ;;\nesac`,
+      `case "$1" in\nls) echo '{"github:cowgoesmeow/tangi":[{"installed":true,"version":"0.25.0"}]}' ;;\nwhich) echo '${compiler}' ;;\nesac`,
     );
     process.env.PATH = cwd;
     expect((await discover({ ...options(), cwd, useMise: true }))?.source).toBe("mise");

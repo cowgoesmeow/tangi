@@ -163,7 +163,7 @@ Build before the TypeScript check so `#tangi/pricing` has generated declarations
 
 In the application, switch only the selected boundary import from `./pricing` to `#tangi/pricing`. Run the same consumer cases and your existing request/UI tests. Expand one boundary at a time; compare failures as well as successes. The [mixed playground application](https://github.com/cowgoesmeow/tangi/tree/main/examples/mixed-playground) demonstrates a larger application consuming TypeScript from Tangi and Tangi from TypeScript. The [cookbook](/tutorials/cookbook/) covers throwing and asynchronous dependencies.
 
-In an authorized Tangi source checkout with its development dependencies installed and candidate compiler built, run `node examples/mixed-playground/verify.mjs` from the repository root. Set `TANGI_BIN=/absolute/path/to/tangi` to select another candidate binary. This checks the TypeScript catalog → Tangi checkout → TypeScript receipt chain with strict TypeScript, runs it in Node and verifies rejected boundary cases; it does not deploy anything. The private repository link above requires access.
+In the Tangi repository with its development dependencies installed and candidate compiler built, run `node examples/mixed-playground/verify.mjs` from the repository root. Set `TANGI_BIN=/absolute/path/to/tangi` to select another candidate binary. This checks the TypeScript catalog → Tangi checkout → TypeScript receipt chain with strict TypeScript, runs it in Node and verifies rejected boundary cases; it does not deploy anything.
 
 ## Roll back the boundary, not the toolchain accidentally
 

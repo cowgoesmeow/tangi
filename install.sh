@@ -10,7 +10,7 @@
 
 set -eu
 
-REPO="cowgoesmeow/tangi-releases"
+REPO="cowgoesmeow/tangi"
 VERSION="${TANGI_VERSION:-latest}"
 INSTALL_DIR="${INSTALL_DIR:-$HOME/.local/bin}"
 

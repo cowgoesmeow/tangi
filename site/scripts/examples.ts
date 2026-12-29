@@ -14,7 +14,7 @@ if (exampleVersion !== version)
   console.warn(`Compatibility run with ${exampleVersion}; release ${version} remains unverified`);
 const start = readFileSync("src/content/docs/start.md", "utf8");
 assert.ok(start.includes(`releases/tag/v${version}`), "Download link must match the site release");
-assert.ok(start.includes(`mise use github:cowgoesmeow/tangi-releases@${version}`));
+assert.ok(start.includes(`mise use github:cowgoesmeow/tangi@${version}`));
 assert.ok(start.includes(`Expect \`tangi ${version}\``));
 const suite = mkdtempSync(join(tmpdir(), "tangi-comparisons-"));
 const modules: string[] = [];

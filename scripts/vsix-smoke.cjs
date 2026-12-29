@@ -76,7 +76,7 @@ async function checkWorkspace(root) {
 // Each wrapper logs the compiler actually invoked, independently of extension metadata.
 async function checkPins(root) {
   const { execFileSync } = require('node:child_process');
-  const pins = JSON.parse(process.env.TANGI_SMOKE_CANDIDATE);
+  const pins = JSON.parse(process.env.TANGI_SMOKE_PINS);
   const log = process.env.TANGI_PIN_LOG;
   const projects = [];
   for (const [i, parent] of [root, root, path.dirname(root), path.dirname(root)].entries()) {
@@ -85,7 +85,7 @@ async function checkPins(root) {
     const entry = path.join(dir, 'main.tg');
     fs.writeFileSync(entry, 'export const value = 42\n');
     const pin = version => {
-      fs.writeFileSync(path.join(dir, 'mise.toml'), '[tools]\n"github:cowgoesmeow/tangi-releases" = "' + version + '"\n');
+      fs.writeFileSync(path.join(dir, 'mise.toml'), '[tools]\n"github:cowgoesmeow/tangi" = "' + version + '"\n');
       execFileSync('mise', ['trust', 'mise.toml'], {cwd: dir});
     };
     const version = pins[i % 2];
@@ -254,7 +254,7 @@ exports.run = async function () {
   }
   await checkWorkspace(process.env.TANGI_SMOKE_PROJECT);
   if (process.env.TANGI_SMOKE_CANDIDATE) await checkLinkedTasks(process.env.TANGI_SMOKE_PROJECT);
-  if (process.env.TANGI_SMOKE_CANDIDATE) await checkPins(process.env.TANGI_SMOKE_PROJECT);
+  if (process.env.TANGI_SMOKE_PINS) await checkPins(process.env.TANGI_SMOKE_PROJECT);
   if (extension.packageJSON.contributes.commands.some(command => command.command === 'tangi.testNearest'))
     await checkTasks(process.env.TANGI_SMOKE_PROJECT);
   fs.writeFileSync(process.env.TANGI_SMOKE_RESULT, JSON.stringify({ version: extension.packageJSON.version, language: document.languageId, diagnostics: true, completion: true, formatting: true, restart: true }));

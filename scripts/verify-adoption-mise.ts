@@ -16,7 +16,7 @@ try {
     env[`MISE_${name}_DIR`] = join(root, name);
   const run = (cwd: string, command: string, ...args: string[]) =>
     execFileSync(command, args, { cwd, env, encoding: "utf8" }).trim();
-  const spec = `github:cowgoesmeow/tangi-releases@${version}`;
+  const spec = `github:cowgoesmeow/tangi@${version}`;
   if (installation) run(root, "mise", "link", spec, resolve(installation));
   else run(root, "mise", "install", spec);
   const tangi = (cwd: string, ...args: string[]) =>
