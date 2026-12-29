@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(bun -p 'require("./integrations/core/package.json").version')
-previous=0.38.0-privfloe.1
+previous=0.39.2
 if [[ $previous == "$version" ]]; then
   echo 'The control and candidate need distinct mise versions' >&2
   exit 1
@@ -30,13 +30,13 @@ SUMS
   # The host and offline guests must agree on the version behind these hashes.
   mkdir previous
   cd previous
-  for archive in floe-linux-{x64,arm64}.tar.gz floe-windows-x64.zip; do
-    curl -fsSL "https://github.com/cowgoesmeow/floe-releases/releases/download/v$previous/$archive" -o "$archive"
+  for archive in tangi-linux-{x64,arm64}.tar.gz tangi-windows-x64.zip; do
+    curl -fsSL "https://github.com/cowgoesmeow/tangi/releases/download/v$previous/$archive" -o "$archive"
   done
   cat > SHA256SUMS <<'SUMS'
-422a5eb59b383051198fe6386af6f28cb00da48d939cf8afd29b0e044853753f  floe-linux-arm64.tar.gz
-d3658340aab92859cbb2e3e936a305a3e04453060792b23b3c4fabedc39d0fc0  floe-linux-x64.tar.gz
-b43a176d52bd705009e901b3dab479b49a1ab44bc1a87132dae367cf6f1b0bc3  floe-windows-x64.zip
+90b9d04b924f0a80ba9ef2e10f5a27e5f9a6963150d46092a7d811e33e4665f6  tangi-linux-arm64.tar.gz
+7e8ee3144f675767024aaaa00a0eccf4a9822acc6daa3f2377137b0ff3cccd2d  tangi-linux-x64.tar.gz
+7356816d348f0515fc65b1343dc85a736c4ee8bf32d3bd7e6af24c026df10e91  tangi-windows-x64.zip
 SUMS
   sha256sum -c SHA256SUMS
 )

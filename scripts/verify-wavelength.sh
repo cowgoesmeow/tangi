@@ -3,10 +3,9 @@
 set -euo pipefail
 source_root=$(realpath -e "${1:?pass the wavelength-floe workspace}")
 [[ $source_root == "$(realpath -e "$HOME/hobby/wavelength-floe")" ]]
-script_root=$(cd "$(dirname "$0")" && pwd)
 previous=$(realpath -e "${2:?pass the previous compiler}")
-[[ $("$previous" --version) == "floe 0.38.0-privfloe.1" ]] || {
-  echo 'The control must be the published Floe 0.38.0-privfloe.1 compiler' >&2
+[[ $("$previous" --version) == "tangi 0.39.2" ]] || {
+  echo 'The control must be the published Tangi 0.39.2 compiler' >&2
   exit 1
 }
 stages=(install)
@@ -15,8 +14,8 @@ if [[ -n ${3:-} ]]; then
   candidate=$(realpath -e "$3")
   previous_version=$("$previous" --version)
   candidate_version=$("$candidate" --version)
-  if [[ $candidate_version != "tangi 0.39.2" ]]; then
-    echo 'Pass the Tangi 0.39.2 candidate for the upgrade rehearsal' >&2
+  if [[ $candidate_version != "tangi 0.40.0" ]]; then
+    echo 'Pass the Tangi 0.40.0 candidate for the upgrade rehearsal' >&2
     exit 1
   fi
   stages+=(upgrade mixed rollback)
@@ -33,7 +32,7 @@ for name in core testcore; do
 done
 # Preserve the original language sources separately from generated build outputs.
 mkdir "$work/original-sources"
-cp -R packages/core/src/floe "$work/original-sources/core"
+cp -R packages/core/src/tangi "$work/original-sources/core"
 cp -R packages/testcore/src "$work/original-sources/testcore"
 adapter=apps/backend/src/app/presentation/location.ts
 cp "$source_root/$adapter" "$adapter"
@@ -115,10 +114,8 @@ JSON
 export PATH="$work/bin:$PATH"
 for stage in "${stages[@]}"; do
   cli=$previous
-  language=floe
-  if [[ $stage == upgrade || $stage == mixed ]]; then cli=$candidate; language=tangi; fi
-  node "$script_root/compatibility-copy.mjs" "$work/packages" "$language"
-  node "$script_root/compatibility-copy.mjs" "$work/original-sources" "$language"
+  language=tangi
+  if [[ $stage == upgrade || $stage == mixed ]]; then cli=$candidate; fi
   ln -sfn "$cli" "bin/$language"
   echo "$stage: $("$cli" --version)"
   # Never let a successful prior stage's outputs satisfy the next compiler.
