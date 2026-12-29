@@ -29,6 +29,12 @@ pub(crate) enum ApiCommand {
         package: PathBuf,
         #[arg(long)]
         entry: Vec<String>,
+        /// Also check whether the saved package can replace the current one
+        #[arg(long)]
+        rollback: bool,
+        /// Emit the completed compatibility report as JSON
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -140,20 +146,36 @@ impl ApiCommand {
                 baseline,
                 package,
                 entry,
+                rollback,
+                json,
             } => {
                 let old: Value = serde_json::from_slice(&std::fs::read(&baseline)?)?;
                 let candidate = snapshot(&package, &entry)?;
                 let result = invoke(
-                    &json!({"action":"check", "root":package.canonicalize()?, "baseline":old,"candidate":candidate}),
+                    &json!({"action":"check", "root":package.canonicalize()?, "baseline":old,"candidate":candidate,"rollback":rollback}),
                 )?;
+                if json {
+                    println!("{result}");
+                }
                 if result["compatible"] == true {
-                    println!("Public API is compatible");
+                    if !json {
+                        println!("Public API is compatible");
+                    }
                     return Ok(());
+                }
+                if json {
+                    bail!("public API is incompatible");
                 }
                 for change in result["changes"]
                     .as_array()
                     .context("missing API changes")?
                 {
+                    if rollback {
+                        eprint!(
+                            "{}: ",
+                            change["direction"].as_str().context("missing direction")?
+                        );
+                    }
                     eprintln!(
                         "{} :: {}: {}\n  before: {}\n  after:  {}",
                         change["path"].as_str().unwrap_or(""),
