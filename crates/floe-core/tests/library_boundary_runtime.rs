@@ -478,3 +478,17 @@ equal(convert({ok:false, error:'bad'}, () => ++calls), {ok:false, error:2});
 equal(parseValue('!'), {ok:false, error:'Malformed JSON.'});
 "#);
 }
+
+#[test]
+fn map_builders_use_last_value_and_original_insertion_order() {
+    strict_run(r#"
+export fn entries(xs: Array<number>): Map<number, number> { xs |> Array.toMap((n) => (n % 2, n * 10)) }
+export fn index(xs: Array<number>, key: (number) -> string): Map<string, number> { Array.indexBy(xs, key) }
+"#, r#"
+equal([...entries([3,2,1])], [[1,10],[0,20]]);
+equal([...entries([])], []);
+const seen: number[] = [];
+equal([...index([1,2,3], x => { seen.push(x); return String(x % 2); })], [['1',3],['0',2]]);
+equal(seen, [1,2,3]);
+"#);
+}

@@ -108,6 +108,8 @@ const descriptions: Record<string, string> = {
   uniqueBy: "Keep the first value for each callback key, using JavaScript Set equality.",
   groupBy:
     "Group elements into a record by the callback's string key; requires Object.groupBy support.",
+  toMap: "Build a Map from key/value pairs in one pass. Later entries replace earlier values.",
+  indexBy: "Index items in a Map by key. The last item for a duplicate key wins.",
   zip: "Combine two containers into pairs.",
   from: "Map an array with a callback receiving both value and index.",
   mapResult: "Map with a Result callback, stopping at the first Err.",
