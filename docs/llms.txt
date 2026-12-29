@@ -632,6 +632,20 @@ const { data, error } = supabase.rpc("get_entries", { query }) |> Promise.await
 error |> Option.toErr?              // bail if error exists
 const rows = data |> Option.unwrapOr([])
 
+// Result.map/mapErr/flatMap/orElse and Option.map/flatMap/orElse lift a
+// promised receiver or callback result. Dot and module calls work alike.
+// r.map(load).map(normalize).map(save) |> await? — no implicit catching.
+// Array.map(asyncFn) still produces Array<Promise<T>>. Ok(p) keeps p as data.
+// flow: stop locally on Err; None -> Err({ kind: "UnwrappedNone" }); await
+// promised containers at ?, union the errors, wrap the last value in Ok.
+export fn shipping(input: Result<number, string>, lookup: (number) -> Promise<Option<number>>) {
+    flow {
+        const id = input?
+        const cents = lookup(id)?
+        cents + 300
+    }
+}
+
 // collect block — accumulate all errors instead of short-circuiting
 fn validateForm(input: FormInput): Result<ValidForm, Array<ValidationError>> {
     collect {
@@ -1220,6 +1234,7 @@ else they parse as ordinary identifiers so names don't collide with user code
 | `mock` | Followed by `<` (`mock<User>(...)`) | `const mock = fakeUser()` |
 | `parse` | Followed by `<` (`parse<T>(value)`) | `const parse = decoder` |
 | `collect` | Followed by `{` (`collect { ... }`) | `const collect = reducer` |
+| `flow` | Followed by `{` (`flow { ... }`) | `const flow = reducer` |
 | `todo`, `unreachable`, `clear`, `unchanged` | No local binding of the same name in scope | `const todo = "wip"; const note = todo` — reads the local |
 
 Shadowing rule for the last row: a local binding with the same name wins. Once

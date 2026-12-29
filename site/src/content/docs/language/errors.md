@@ -121,6 +121,43 @@ export async function confirm(
 
 Both versions preserve ID `0` and a receipt of `""`. A rejected promise still rejects: `Option.toResult` handles absence, not exceptions. For a checkout with several independent missing fields, use `collect` instead.
 
+## Chain sync and async transformations
+
+Use the same mapper for both. The first promise moves the chain to `Promise<Result<…>>` or `Promise<Option<…>>`. A synchronous chain stays synchronous. Use `map` for a value and `flatMap` when the callback can return another failure.
+
+```floe title="quote.fl"
+export fn quote(order: Result<number, string>, lookup: (number) -> Promise<number>, discount: (number) -> number, save: (number) -> Promise<number>): Promise<Result<number, string>> {
+    order.map(lookup).map(discount).map(save)
+}
+```
+
+The equivalent pipe is `order |> Result.map(lookup) |> Result.map(discount) |> Result.map(save)`. Append `|> await?` inside an async function to propagate the first failure. Rejections still reject. To store a promise as data, construct `Ok(promise)` explicitly. Array mapping keeps its normal JavaScript behavior: an async callback returns an array of promises, without an implicit wait.
+
+## Bind dependent steps locally
+
+A `flow` block gives `?` its own return boundary. Use it when the next step needs earlier values or when a failure should stop only part of the function.
+
+```floe title="shipping.fl"
+export fn shipping(input: Result<number, string>, lookup: (number) -> Promise<Option<number>>) {
+    flow {
+        const id = input?
+        const cents = lookup(id)?
+        cents + 300
+    }
+}
+```
+
+`input` fails before lookup runs. Otherwise the block awaits the promised option. `None` becomes `Err({ kind: "UnwrappedNone" })`, while zero is a valid price. The final expression becomes `Ok(cents + 300)`. Floe infers the union of possible failures. Use `Option.toResult` before `?` to supply a domain error instead.
+
+```ts title="shipping.ts"
+export async function shipping(input: Result<number, string>, lookup: (id: number) => Promise<number | undefined>) {
+  if (!input.ok) return input;
+  const cents = await lookup(input.value);
+  if (cents === undefined) return { ok: false, error: { kind: "UnwrappedNone" } } as const;
+  return { ok: true, value: cents + 300 } as const;
+}
+```
+
 ## Report independent failures together
 
 Use `collect` when the caller can fix several inputs at once. Both checks below run even if the first fails. If both fail, the errors arrive in input order. For dependent steps, use ordinary `?` so the first failure stops the sequence.

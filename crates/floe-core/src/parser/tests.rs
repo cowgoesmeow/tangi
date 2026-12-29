@@ -3268,3 +3268,9 @@ fn bare_todo_is_still_placeholder() {
 fn bare_unreachable_is_still_placeholder() {
     assert_eq!(first_expr("unreachable"), ExprKind::Unreachable);
 }
+
+#[test]
+fn flow_is_contextual_before_a_block() {
+    assert!(matches!(first_expr("flow { 42 }"), ExprKind::Flow(_)));
+    assert!(matches!(first_expr("flow(42)"), ExprKind::Call { .. }));
+}

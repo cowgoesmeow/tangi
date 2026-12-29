@@ -141,6 +141,10 @@
       "patterns": [
         {
           "name": "keyword.control.floe",
+          "match": "\\bflow\\b(?=\\s*\\{)"
+        },
+        {
+          "name": "keyword.control.floe",
           "match": "\\b(if|else|match|return|collect|for|impl|trait|test|assert|when|todo|unreachable|parse|mock)\\b"
         },
         {

@@ -23,6 +23,7 @@
 "assert" @keyword
 "when" @keyword
 "collect" @keyword
+(flow_expression "flow" @keyword)
 "use" @keyword
 
 ; ── Self ────────────────────────────────────────────────

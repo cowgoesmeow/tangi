@@ -1,0 +1,27 @@
+==================
+Flow block and ordinary flow calls
+==================
+fn run(n: number) { flow { flow(n)? } }
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (identifier)
+        (primitive_type)))
+    (block
+      (expression_statement
+        (flow_expression
+          (block
+            (expression_statement
+              (unwrap_expression
+                (call_expression
+                  (primary_expression
+                    (identifier))
+                  (argument_list
+                    (argument
+                      (primary_expression
+                        (identifier)))))))))))))

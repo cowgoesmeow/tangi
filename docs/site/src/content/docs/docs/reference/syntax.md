@@ -366,6 +366,7 @@ etc.). Outside those positions they parse as ordinary identifiers.
 | `deriving` | Tails a record type (`... deriving (Display)`) |
 | `mock`, `parse` | Followed by `<` (e.g. `parse<User>(value)`) |
 | `collect` | Followed by `{` (`collect { ... }`) |
+| `flow` | Followed by `{` (`flow { const n = step()? n + 1 }`); each `?` binds a Result or Option, awaiting promised containers and stopping on failure. The block wraps the last value in Ok. |
 | `todo`, `unreachable`, `clear`, `unchanged` | No local binding with the same name is in scope |
 
 ```floe
