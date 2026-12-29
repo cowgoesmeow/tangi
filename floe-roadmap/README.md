@@ -171,7 +171,7 @@ At each milestone boundary, compare results with the stated exit, record intenti
 
 ### Release workflow
 
-Use [one temporary JJ workspace and one draft PR](../.claude/skills/floe-release/SKILL.md) to `dev` per release. Each task gets a separate commit and independent review, not its own workspace or PR. Review the integrated head and run the [candidate gates](../.claude/skills/floe-release/references/candidate.md). Keep the previous task list linked by tag. Wait for explicit approval before promotion or publication. Remove only the verified, inactive and fully merged release workspace; preserve `default`, `floe-docs` and other projects.
+Use [one temporary JJ workspace and one draft PR](../.claude/skills/floe-release/SKILL.md) to `dev` per release. Commit tasks separately. Request one integrated review before packaging and follow the [candidate gates and rerun rules](../.claude/skills/floe-release/references/candidate.md). Keep the previous task list linked by tag. Wait for explicit approval before promotion or publication. Remove only the verified, inactive and fully merged release workspace; preserve `default`, `floe-docs` and other projects.
 
 ### Upgrade and rollback
 
