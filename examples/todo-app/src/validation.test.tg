@@ -1,6 +1,16 @@
 import { validateTodo, parseTodo, parseTodos } from "./todo"
 import { Todo, Display } from "./types"
 
+fn applyReminder(edit: Option<boolean>, saved: boolean | null): boolean | null {
+    edit |> Option.unwrapOr(saved)
+}
+
+test "a missing reminder edit keeps the preference unanswered" {
+    assert applyReminder(None, null) == null
+    assert applyReminder(None, true) == true
+    assert applyReminder(Some(false), true) == false
+}
+
 // A table: each input has a checked output, not just a generated example.
 test "table: validation trims text and preserves IDs" {
     const inputs = ["buy milk", "  walk dog  ", "ship Tangi"]

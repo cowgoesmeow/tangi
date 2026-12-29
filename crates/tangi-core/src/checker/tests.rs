@@ -195,6 +195,47 @@ fn nullable_array_joins_distinguish_constructor_holes_from_unknown() {
 }
 
 #[test]
+fn a_fallback_can_accept_more_than_the_library_supplies() {
+    let diagnostics = check(
+        "export fn recover(x: Result<number, string>, f: (string | null) -> number | null): number | null {
+            f |> Result.unwrapOrElse(x, _)
+        }",
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+#[test]
+fn nullable_defaults_preserve_payload_constraints_across_call_forms() {
+    let diagnostics = check(
+        "type Saved = boolean | null
+        export fn direct(x: Option<boolean>, old: Saved): Saved { Option.unwrapOr(x, old) }
+        export fn lazy(x: Option<boolean>): Saved { x |> Option.unwrapOrElse(() => null) }
+        export fn explicit(x: Option<boolean>): Saved { null |> Option.unwrapOr(x, _) }
+        export fn failed(x: Result<number, string>): number | null { Result.unwrapOrElse(x, (e) => if e == \"empty\" { null } else { 1 }) }",
+    );
+    assert!(
+        !diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
+    for source in [
+        "fn bad(x: Option<boolean>): boolean { x |> Option.unwrapOr(null) }",
+        "fn bad(x: Option<boolean>, other: string | null) { Option.unwrapOr(x, other) }",
+        "fn bad(x: Result<number, string>): number { Result.unwrapOrElse(x, (_) => null) }",
+        "fn bad(x: Result<number, string>, other: boolean | null) { x |> Result.unwrapOr(other) }",
+        "fn bad<T>(x: Option<boolean>, other: T | null): boolean | null { Option.unwrapOr(x, other) }",
+        "fn bad<E>(x: Result<number, E>, f: (string) -> number | null) { Result.unwrapOrElse(x, f) }",
+        "fn bad(x: Result<number, string | null>, f: (string) -> number | null) { Result.unwrapOrElse(x, f) }",
+        "fn bad(x: Result<number, string | null>, f: (string) -> number | null) { x |> Result.unwrapOrElse(f) }",
+        "fn bad(x: Result<number, string | null>, f: (string) -> number | null) { f |> Result.unwrapOrElse(x, _) }",
+    ] {
+        let diagnostics = check(source);
+        assert!(
+            diagnostics.iter().any(|d| d.severity == Severity::Error),
+            "{source}: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
 fn nullable_conversion_recognizes_normalized_null_only_aliases() {
     let diagnostics = check(
         "type Empty = null
@@ -4381,6 +4422,19 @@ fn string_literal_on_string_type_ok() {
 }
 
 // ── Suspicious binding patterns ──────────────────────────────
+
+#[test]
+fn nested_pattern_bindings_do_not_capture_the_whole_subject() {
+    let diagnostics = check(
+        "export fn changed(x: Option<boolean>): boolean {
+            match x { Some(enabled) -> enabled, None -> false }
+        }
+        export fn first(pair: (boolean, boolean)): boolean {
+            match pair { (enabled, _) -> enabled }
+        }",
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
 
 #[test]
 fn binding_on_boolean_warns() {

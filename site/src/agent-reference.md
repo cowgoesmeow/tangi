@@ -1,6 +1,6 @@
-# Tangi 0.42 — compiler and interop contracts
+# Tangi 0.43 — compiler and interop contracts
 
-Compiler `0.42.0`, extension `cowgoesmoo.tangi@0.42.0`, sources `.tg`. Pin with `mise use github:cowgoesmeow/tangi@0.42.0`. [Runnable propagation and chaining cases](https://tangi.cowgoesmoo.org/language/chains/) · [Examples and command reference](https://tangi.cowgoesmoo.org/llms-full.txt)
+Compiler `0.43.0`, extension `cowgoesmoo.tangi@0.43.0`, sources `.tg`. Pin with `mise use github:cowgoesmeow/tangi@0.43.0`. [Runnable propagation and chaining cases](https://tangi.cowgoesmoo.org/language/chains/) · [Examples and command reference](https://tangi.cowgoesmoo.org/llms-full.txt)
 
 ## Effects and failure
 
@@ -10,6 +10,7 @@ Compiler `0.42.0`, extension `cowgoesmoo.tangi@0.42.0`, sources `.tg`. Pin with 
 - `obj.await()` remains a method call. Read a data property with `const { await: value } = obj`. Bare `obj.await` means suspension.
 - `Result<T,E>?` yields `T` on success. Unannotated returns combine propagated and final errors; an absent constructor slot contributes `never`, a real `unknown` remains unknown. Declared returns must cover all paths. Return `Ok(value)` or `Some(value)` explicitly. Widen a mutable binding at declaration before writing another variant.
 - `Option<T>?` propagates absence, not an invented error. Use `option |> Option.toResult(error)?` in a Result function. `Some(null)` is present. For arbitrary generic payloads including `undefined`, use a tagged enum. `Some(x)` erases to `x`.
+- For fully applied `Option.unwrapOr` / `Result.unwrapOr` and `unwrapOrElse`, a fallback of `null` or `T | null` widens a known success type `T` to `T | null`. This works in direct and piped calls. A nullable default does not make an unrelated type compatible. `Some(false)` and `Some(null)` bypass the default. W005 flags suspicious bare arm bindings, not payload captures like `Some(enabled)`.
 - `Result.map/mapErr/flatMap/orElse` and `Option.map/flatMap/orElse` accept synchronous or known promise-returning callbacks. A promised receiver or async callback yields one outer promise, even on a skipped track. Dot, pipe and module calls share this rule. Use `flatMap` for a callback returning the same container. `Array.map` preserves individual promises. `Ok(p)` stores a promise; wrap it in a record to store it inside a promised Option.
 - `Result.withError(result, replacement)` retains success and replaces failure. The argument is eager. `mapErr` calls the mapper only on failure. `collect` accumulates independent failures in order with one common error type.
 
@@ -83,4 +84,4 @@ export fn load(read: (AbortSignal) -> Promise<string>): Promise<string> {
 - [Editor](https://tangi.cowgoesmoo.org/projects/editor/#check-and-test-while-editing): restart the matching language server after upgrading. Run `tangi check --watch` and `tangi test --watch` in separate terminals. The test watcher does not check every module. In trusted folders, `tangi.compiler.autoInstall` defaults to `always` (verified managed compiler on supported platforms); use `prompt` or `never` in user settings. Explicit paths and project pins take precedence.
 - Execute: `tangi run FILE [--host bun|node] [-- ARGS...]` compiles the saved runtime graph in a temporary directory, forwards arguments and status, defaults to Bun, and never installs a host. Do not execute untrusted code. `tangi preview FILE` reads unsaved source on stdin, resolves imports relative to FILE, and writes checked TypeScript to stdout without replacing artifacts.
 - Editor: VS Code family (Open VSX or VSIX), Neovim, Zed and Helix. Single-file VS Code Restricted Mode is isolated; full projects require trust. LSP: `textDocument/inlayHint` and operator hover report pipeline input and propagation types. Version pins take precedence over managed patch updates.
-- [Release and checksums](https://github.com/cowgoesmeow/tangi/releases/tag/v0.42.0): if mise has not indexed the tag, use `MISE_USE_VERSIONS_HOST=false mise install github:cowgoesmeow/tangi@0.42.0`. Verify `mise exec -- tangi --version` prints `tangi 0.42.0`.
+- [Release and checksums](https://github.com/cowgoesmeow/tangi/releases/tag/v0.43.0): if mise has not indexed the tag, use `MISE_USE_VERSIONS_HOST=false mise install github:cowgoesmeow/tangi@0.43.0`. Verify `mise exec -- tangi --version` prints `tangi 0.43.0`.
