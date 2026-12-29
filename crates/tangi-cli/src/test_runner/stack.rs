@@ -5,7 +5,7 @@ use oxc_sourcemap::SourceMap;
 use serde_json::json;
 
 /// Embed source locations for the emitted Tangi/TypeScript graph; never read runtime paths.
-pub(super) fn mapper(
+pub(crate) fn mapper(
     artifacts: &std::collections::BTreeMap<std::path::PathBuf, String>,
     originals: &std::collections::BTreeMap<std::path::PathBuf, std::path::PathBuf>,
     entry: &Path,

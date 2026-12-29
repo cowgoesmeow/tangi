@@ -18,7 +18,7 @@ use crate::{
 mod cache;
 pub(crate) mod coverage;
 mod report;
-mod stack;
+pub(super) mod stack;
 use report::Reporting;
 
 #[derive(Default, clap::Args)]

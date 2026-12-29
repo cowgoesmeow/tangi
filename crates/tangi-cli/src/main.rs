@@ -3,6 +3,7 @@ mod build_cache;
 mod doctor;
 mod emit;
 mod env;
+mod execute;
 mod fixes;
 mod helpers;
 mod migrate;
@@ -86,6 +87,30 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Download the latest verified compiler side by side (requires Node 22+)
+    Upgrade {
+        /// Report versions without downloading a compiler
+        #[arg(long)]
+        check: bool,
+    },
+    /// Explain a checker diagnostic without loading a project
+    Explain {
+        code: String,
+        /// Return a stable machine-readable record
+        #[arg(long)]
+        json: bool,
+    },
+    /// Compile and execute a Tangi entrypoint using an installed runtime (offline)
+    Run {
+        path: PathBuf,
+        #[arg(long, value_enum, default_value_t = execute::Host::Bun)]
+        host: execute::Host,
+        /// Arguments passed unchanged to the entrypoint
+        #[arg(last = true)]
+        args: Vec<std::ffi::OsString>,
+    },
+    /// Compile unsaved stdin as FILE, printing TypeScript without writing files
+    Preview { path: PathBuf },
     /// Keep a local compiler session available for check and build
     Serve,
     /// Compile .tg files to TypeScript or deployable ESM
@@ -347,7 +372,47 @@ fn main() -> Result<()> {
 
 fn run(command: Command) -> Result<()> {
     match command {
+        Command::Upgrade { check } => {
+            let script = include_str!("../../../install.sh")
+                .split_once("<<'TANGI_NODE'\n")
+                .and_then(|(_, script)| script.strip_suffix("TANGI_NODE\n"))
+                .context("invalid embedded Tangi installer")?;
+            let status = std::process::Command::new("node")
+                .args([
+                    "--input-type=module",
+                    "--eval",
+                    script,
+                    "--",
+                    "tangi",
+                    if check { "check" } else { "upgrade" },
+                    "latest",
+                    env!("CARGO_PKG_VERSION"),
+                ])
+                .status()
+                .context("tangi upgrade requires Node 22 or later")?;
+            if !status.success() {
+                bail!("could not verify the Tangi release")
+            }
+            Ok(())
+        }
+        Command::Explain { code, json } => {
+            let code = code.to_ascii_uppercase();
+            let help = tangi_core::checker::ErrorCode::explain(&code).with_context(|| {
+                format!("unknown diagnostic {code}; check the code and compiler version")
+            })?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({"schema": 1, "code": code, "help": help})
+                );
+            } else {
+                println!("{code}: {help}");
+            }
+            Ok(())
+        }
         Command::Serve => service::serve(),
+        Command::Run { path, host, args } => execute::run(&path, host, &args),
+        Command::Preview { path } => execute::preview(&path),
         Command::Build {
             path,
             out_dir,
