@@ -537,3 +537,23 @@ export fn isPresent<T>(x: Maybe<T>): boolean {
 export fn missing(): Maybe<number> { Missing }
 "#, "assert(isPresent(wrap(undefined))); assert(isPresent(wrap(null))); assert(!isPresent(missing()));");
 }
+
+#[test]
+fn nested_lift_specializes_each_callback_against_its_input() {
+    strict_run(r#"
+fn identity<T>(value: T): T { value }
+export fn nested(input: Result<Array<number>, string>, load: (number) -> Promise<number>): Promise<Result<number, string>> {
+    input
+        |> Result.map((items) => items |> Array.map((item) => item + 1) |> Array.length)
+        |> Result.map(identity)
+        |> Result.map(load)
+        |> Result.map((n) => n * 2)
+}
+export fn sync(input: Result<string, string>): Result<string, string> { input.map(identity) }
+"#, r#"
+void (async () => {
+    equal(await nested({ok:true, value:[0,1]}, async n => n + 4), {ok:true, value:12});
+    equal(sync({ok:true, value:'A'}), {ok:true, value:'A'});
+})();
+"#);
+}

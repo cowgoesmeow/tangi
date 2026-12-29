@@ -13329,3 +13329,16 @@ fn generic_presence_help_offers_a_lossless_representation() {
     let diagnostics = check("export fn wrap<T>(x: T): Option<T> { Some(x) }");
     assert!(diagnostics.iter().any(|d| d.help.as_deref().is_some_and(|s| s.contains("enum Maybe<T>"))), "{diagnostics:?}");
 }
+
+#[test]
+fn nested_lift_requires_a_consistent_effect_and_checks_the_awaited_input() {
+    for source in [
+        "fn run<T>(r: Result<number, string>, f: (number) -> T) { r.map(f) }",
+        "fn run(r: Result<number, string>, f: (number) -> Promise<number> | null) { r |> Result.map(f) }",
+    ] {
+        let errors = check(source);
+        assert!(has_error_containing(&errors, "whether this mapper returns a promise"), "{errors:?}");
+    }
+    let bad = check("fn f(r: Result<number, string>, load: (number) -> Promise<string>, double: (number) -> number) { r.map(load).map(double) }");
+    assert!(has_error(&bad, ErrorCode::TypeMismatch), "{bad:?}");
+}

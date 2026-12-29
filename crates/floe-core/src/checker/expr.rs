@@ -1925,7 +1925,7 @@ impl Checker {
                 let (Arg::Positional(e) | Arg::Named { value: e, .. }) = arg;
                 if !is_hole(arg) && !matches!(e.kind, ExprKind::Arrow { .. }) {
                     let actual_ty = self.check_stdlib_value(e, inst_params.get(i));
-                    let actual_ty = if liftable { lift.argument(i, actual_ty) } else { actual_ty };
+                    let actual_ty = if liftable { self.lift_argument(&mut lift, i, actual_ty, inst_params.get(i), e.span) } else { actual_ty };
                     if let Some(param_ty) = inst_params.get(i) {
                         self.unify_stdlib_argument(param_ty, &actual_ty);
                     }
@@ -1961,7 +1961,7 @@ impl Checker {
                         self.ctx.lambda_param_hints = params.iter().map(|p| p.resolved()).collect();
                     }
                     let actual_ty = self.check_stdlib_value(e, inst_params.get(i));
-                    let actual_ty = if liftable { lift.argument(i, actual_ty) } else { actual_ty };
+                    let actual_ty = if liftable { self.lift_argument(&mut lift, i, actual_ty, inst_params.get(i), e.span) } else { actual_ty };
                     if partial {
                         self.expr_types.resolution_mut().callback_hints.insert(e.id);
                         if let Type::Function { params, .. } = &actual_ty
@@ -2084,35 +2084,7 @@ impl Checker {
                             _ => None,
                         };
                         let actual = self.check_expr_with_expected(e, expected);
-                        if matches!(actual, Type::Function { .. }) {
-                            // Passing a polymorphic function specializes this use,
-                            // not its stored binding. Enclosing type parameters
-                            // remain rigid, just as when calling callback params.
-                            let mut mapping = HashMap::new();
-                            super::type_var::map_children(&actual, &mut |ty| {
-                                let id = ty.var_id()?;
-                                if !ty.is_generic_var()
-                                    || self
-                                        .active_type_params
-                                        .values()
-                                        .any(|active| active.var_id() == Some(id))
-                                {
-                                    return None;
-                                }
-                                Some(
-                                    mapping
-                                        .entry(id)
-                                        .or_insert_with(|| {
-                                            let fresh = Type::unbound(self.next_var);
-                                            self.next_var += 1;
-                                            fresh
-                                        })
-                                        .clone(),
-                                )
-                            })
-                        } else {
-                            actual
-                        }
+                        self.specialize_callback(actual)
                     }
                 }
             })
@@ -5207,6 +5179,61 @@ impl Checker {
         callback
     }
 
+    fn specialize_callback(&mut self, actual: Type) -> Type {
+        if matches!(actual, Type::Function { .. }) {
+            // Passing a polymorphic function specializes this use,
+            // not its stored binding. Enclosing type parameters
+            // remain rigid, just as when calling callback params.
+            let mut mapping = HashMap::new();
+            super::type_var::map_children(&actual, &mut |ty| {
+                let id = ty.var_id()?;
+                if !ty.is_generic_var()
+                    || self
+                        .active_type_params
+                        .values()
+                        .any(|active| active.var_id() == Some(id))
+                {
+                    return None;
+                }
+                Some(
+                    mapping
+                        .entry(id)
+                        .or_insert_with(|| {
+                            let fresh = Type::unbound(self.next_var);
+                            self.next_var += 1;
+                            fresh
+                        })
+                        .clone(),
+                )
+            })
+        } else {
+            actual
+        }
+    }
+
+    fn lift_argument(&mut self, lift: &mut Lift, slot: usize, actual: Type, expected: Option<&Type>, span: Span) -> Type {
+        if slot != 1 { return lift.argument(slot, actual); }
+        let actual = self.specialize_callback(actual);
+        if let Type::Function { params, return_type, .. } = &actual {
+            // Resolve identity-like generic callbacks from their input before
+            // deciding which side of the container owns the promise.
+            if let Some(Type::Function { params: inputs, .. }) = expected {
+                for (input, param) in inputs.iter().zip(params) {
+                    let _ = unify::unify(input, param);
+                }
+            }
+            let output = return_type.resolved();
+            if output.is_generic_var() || matches!(&output, Type::TsUnion(parts) if parts.iter().any(|t| matches!(t.resolved(), Type::Promise(_)))) {
+                self.emit_error_with_help(
+                    "cannot infer whether this mapper returns a promise", span, ErrorCode::TypeMismatch,
+                    "the callback needs a consistent synchronous or asynchronous result",
+                    "return a Promise on every path, or wrap the value in a record to store it as data",
+                );
+            }
+        }
+        lift.argument(slot, actual)
+    }
+
     fn unify_stdlib_argument(&mut self, expected: &Type, actual: &Type) {
         if let (
             Type::Function {
@@ -5376,7 +5403,7 @@ impl Checker {
         let normalized;
         let left_ty = if liftable {
             let slot = call_args.iter().position(is_hole).unwrap_or(0);
-            normalized = lift.argument(slot, left_ty.resolved());
+            normalized = self.lift_argument(&mut lift, slot, left_ty.resolved(), inst_params.get(slot), right.span);
             &normalized
         } else { left_ty };
         if prefix == 1
@@ -5409,7 +5436,7 @@ impl Checker {
                     self.ctx.lambda_param_hints = params.iter().map(|p| p.resolved()).collect();
                 }
                 let actual_ty = self.check_stdlib_value(e, inst_param);
-                let actual_ty = if liftable { lift.argument(i + prefix, actual_ty) } else { actual_ty };
+                let actual_ty = if liftable { self.lift_argument(&mut lift, i + prefix, actual_ty, inst_param, e.span) } else { actual_ty };
                 self.ctx.lambda_param_hints.clear();
                 if let Some(p) = inst_param {
                     self.unify_stdlib_argument(p, &actual_ty);

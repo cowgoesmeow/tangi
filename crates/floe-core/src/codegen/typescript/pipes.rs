@@ -399,9 +399,14 @@ impl TypeScriptGenerator<'_> {
         if dispatch.is_some_and(|d| d.receiver == "Bool" && d.method == "guard") {
             template = Some("(($0) ? ($2)() : ($1))");
         }
+        // A .then receiver occurs once before its continuation. Only inert
+        // callbacks can move into it; factories and mutable reads stay eager.
+        let continuation = dispatch.is_some_and(|d| d.lift.input)
+            && matches!(plan.slots.as_slice(), [Input::Pipe, Input::Argument(0)] | [Input::Argument(0), Input::Argument(1)])
+            && inert(plan.slots[1]);
         let bindings = if !partial
             && !plan.bindings.is_empty()
-            && (coalesce || boolean_guard
+            && (coalesce || boolean_guard || continuation
                 || ((pipe.is_none()
                     || (plan.slots.first() == Some(&Input::Pipe)
                         && !plan.slots[1..].contains(&Input::Pipe)))
