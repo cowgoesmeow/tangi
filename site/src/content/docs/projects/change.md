@@ -106,6 +106,38 @@ Try changing `else if state == 1 { 1 }` to `else if state == 1 { 2 }`. Run `tang
 
 This works because the next decision depends only on the current state and event. If retry attempts expire, give each remaining attempt a distinct state. Reading a clock, mutating a queue or hiding a retry counter in a closure breaks that assumption. Keep the real queue integration test too: passing this model says nothing about whether a provider actually honours a cancellation.
 
+## Could any valid order go negative?
+
+A few hundred generated receipts can expose a mistake. To ask whether **any** valid pair of integer amounts breaks the rule, isolate the calculation. Save this as `rules.tg`:
+
+```tg
+export fn charge(price: number, credit: number): number {
+    if credit >= price { 0 } else { price - credit }
+}
+
+fn valid(price: number, credit: number): boolean {
+    price >= 0 && credit >= 0
+}
+
+fn fair(price: number, credit: number, paid: number): boolean {
+    paid >= 0 && paid <= price &&
+        (paid == 0 || paid + credit == price) &&
+        (paid != 0 || credit >= price)
+}
+```
+
+The first two checks in `fair` keep the total between zero and the sticker price. They aren't enough: a bug that makes everything free would pass. The last two checks require every cent to be accounted for and forbid a free order unless the credit covers it.
+
+Install [Z3](https://github.com/Z3Prover/z3/releases) locally so `z3 -version` works, then run:
+
+```sh
+tangi prove rules.tg charge --requires valid --ensures fair
+```
+
+Tangi checks that at least one order satisfies `valid`, then asks Z3 for an order that violates `fair`. Only a definitive “none exists” gives `proved`. Replace the first `{ 0 }` with `{ price - credit }` and try again. A counterexample includes actual prices, credit and the negative result. Keep it as a regression test. If you drop `--requires valid`, a negative price can also break the rule: validate inputs where they enter your app.
+
+The proof covers **signed 32-bit integer inputs** (here, cents) and Boolean inputs. Intermediate sums and differences are exact, without 32-bit wrapping. Fractional prices, arbitrary JavaScript numbers, calls, mutable state and provider behavior are outside the claim. Use small standalone functions with explicit types and a single expression. Missing Z3, a timeout or unsupported code never counts as success. You can still build, test and run Tangi without Z3.
+
 ## Find the people relying on that rule
 
 Run this while the package still checks. In a larger store, modules that import the calculator indirectly through another file also show up.

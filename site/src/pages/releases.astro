@@ -33,6 +33,13 @@ const current = existsSync(feed) ? authenticate(readFileSync(feed, "utf8")) : un
         <a href="/releases/stable.json">Signed checksums</a>
       </section>
     )}
+    <section id="v0.46.0">
+      <h2>0.46.0 · Check every valid price and credit</h2>
+      <p>
+        <a href="/projects/change/#could-any-valid-order-go-negative">Prove a checkout rule</a> with
+        local Z3. See exactly which inputs the result covers, or get an order that breaks the rule.
+      </p>
+    </section>
     <section id="v0.45.0">
       <h2>0.45.0 · Find the event order that breaks a rule</h2>
       <p>
