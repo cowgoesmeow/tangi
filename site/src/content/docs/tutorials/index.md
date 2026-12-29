@@ -3,7 +3,18 @@ title: Choose a project
 description: Build the same small applications in Tangi and TypeScript, then run both with one caller.
 ---
 
-Each project comes with a Tangi implementation, a handwritten TypeScript equivalent and one caller. Run both against the same inputs to see what changes in the source and what stays the same at runtime.
+Run the same inputs through Tangi and TypeScript in the five projects below. Already have a working app? Try breaking it before a customer does.
+
+## Correctness · What did the tests miss?
+
+[Choose a check](/correctness/) or follow one incident from symptom to regression test:
+
+- [Trace a missing cent](/correctness/wallet/) with runtime contracts.
+- [Generate partial refunds](/correctness/refunds/) until a discount bug shrinks to a tiny invoice.
+- [Replay a duplicate payment webhook](/correctness/webhooks/) after a cancellation.
+- [Prove a withdrawal respects escrow](/correctness/escrow/) for every admitted balance.
+- [Review an agent’s pricing rewrite](/correctness/refactor/) against a trusted copy.
+- [Sell the last seat once](/correctness/reservations/) by combining the checks.
 
 ## 01 · [Validate sensor readings](/tutorials/readings/)
 
