@@ -166,6 +166,19 @@ tangi docs Array.map --limit 2
 
 The first command follows dependencies across the package. A receipt export on that list means “check this caller,” not “the public API broke.” The second narrows the review to one declaration and its local uses. The third looks up the signature in your installed compiler, even offline. None runs the application. In an unfamiliar checkout, read the suggested test commands and host settings before running them.
 
+## Can we roll back just the calculator?
+
+Suppose the cart and the receipt deploy separately. You want to replace the TypeScript calculator without having to redeploy both callers if the new version goes wrong. Save the TypeScript example above as `src/delivery.ts` beside `src/delivery.tg` for this comparison only. With Node and a local TypeScript dependency installed, give the two files the same public name, `.`, so you compare what callers import.
+
+```sh
+tangi api snapshot --entry .=src/delivery.ts --output old.json
+tangi api check old.json --entry .=src/delivery.tg --rollback --json
+```
+
+Both directions pass: either calculator accepts a number and returns a number. Now add `export fn freeDelivery(): number { 0 }` to the Tangi file and run the check again. Existing carts can still upgrade. But if a new receipt imports `freeDelivery`, the old package cannot serve it. Look for `direction: "rollback"` and `export: "freeDelivery"`. Without `--rollback` the same change passes.
+
+Keep the receipt on `delivery` until the rollback window closes, or deploy and revert the two packages together. Remove the extra export and temporary TypeScript sibling before the normal build. For a published package, save the old snapshot before rebuilding and point both commands at the shipped declarations, for example `--entry .=dist/index.d.ts`. Repeat it for each public subpath. That catches a broken export even if the source still looks right. It won’t catch a change from `>=` to `>`. That’s why you keep the three prices in the test.
+
 ## Make sure the wrong call stays wrong
 
 Put `const fee: number = "350"` in `negative/wrong-fee.tg`, outside `src` and `tests`. It’s deliberately invalid. If that assignment starts compiling, a type boundary has moved. The first command below should **pass** because it sees exactly E001; it never runs the file.
