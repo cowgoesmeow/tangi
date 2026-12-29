@@ -38,6 +38,7 @@
       "name": "tangi",
       "version": "0.40.0",
       "dependencies": {
+        "minimatch": "5.1.9",
         "vscode-languageclient": "^9.0.1",
       },
       "devDependencies": {

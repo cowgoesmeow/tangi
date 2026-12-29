@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import { execFile, type ChildProcess } from "node:child_process";
 import { projectRoot } from "./tasks";
-import { collectInputs } from "./inputs";
+import { actionInputs, collectInputs } from "./inputs";
 import { byteColumn, navigationLocations, testBlocks, utf16Column } from "./everyday-model";
 
 type CompilerFor = (uri: vscode.Uri, root: string) => Promise<string>;
@@ -29,7 +29,7 @@ export function registerEveryday(context: vscode.ExtensionContext, compilerFor: 
   function saved(document: vscode.TextDocument) {
     if (document.uri.scheme !== "file") throw new Error("Save this file to disk first.");
   }
-  function clean(inputs: Awaited<ReturnType<typeof collectInputs>>) {
+  function clean(inputs: Awaited<ReturnType<typeof actionInputs>>) {
     if (workspace.textDocuments.some(document => document.isDirty &&
       (document.isUntitled || inputs.affects(document.uri.fsPath))))
       throw new Error("Save modified project buffers before running or navigating Tangi.");
@@ -70,11 +70,11 @@ export function registerEveryday(context: vscode.ExtensionContext, compilerFor: 
       return value;
     });
   }
-  async function snapshot(uri: vscode.Uri) {
+  async function snapshot(uri: vscode.Uri, navigation = false) {
     trusted();
     const version = revision;
     const root = await projectRoot(uri.fsPath);
-    const inputs = await collectInputs(root);
+    const inputs = await actionInputs(root, uri.fsPath, navigation);
     clean(inputs);
     const compiler = await compilerFor(uri, root);
     const valid = async () => current(version) && await inputs.current() && current(version);
@@ -222,7 +222,7 @@ export function registerEveryday(context: vscode.ExtensionContext, compilerFor: 
         const folder = workspace.getWorkspaceFolder(document.uri);
         if (!folder || !(await workspace.findFiles(new vscode.RelativePattern(folder, "**/*.tg"), "**/{node_modules,.git,dist,.tangi}/**", 1, token)).length) return [];
       }
-      const state = await snapshot(document.uri);
+      const state = await snapshot(document.uri, true);
       const json = await invoke(state.compiler, ["navigate", kind, document.uri.fsPath, String(position.line + 1),
         String(byteColumn(document.lineAt(position.line).text, position.character))], state.root, token);
       if (!await state.valid() || token.isCancellationRequested) return [];

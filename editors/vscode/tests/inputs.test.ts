@@ -2,7 +2,42 @@ import { test, expect } from 'bun:test';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { collectInputs, ownerRoot } from '../src/inputs';
+import { actionInputs, collectInputs, ownerRoot } from '../src/inputs';
+
+test('directly requested files remain inputs even inside ignored trees', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tangi-direct-'));
+  try {
+    for (const name of ['dist', 'target', 'node_modules']) {
+      mkdirSync(join(dir, name));
+      const file = join(dir, name, 'main.tg');
+      writeFileSync(file, 'const price = 3');
+      const inputs = await actionInputs(dir, file, false);
+      expect(inputs.affects(file)).toBe(true);
+      writeFileSync(file, 'const price = 123');
+      expect(await inputs.current()).toBe(false);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('navigation includes sibling consumers only in a matching workspace', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tangi-siblings-'));
+  try {
+    const root = join(dir, 'packages/lib'), file = join(root, 'index.tg'), sibling = join(dir, 'app/index.tsx');
+    mkdirSync(root, { recursive: true }); mkdirSync(join(dir, 'app'));
+    writeFileSync(join(root, 'package.json'), '{}');
+    writeFileSync(file, 'export const price = 3');
+    writeFileSync(sibling, 'export const value = 2');
+    for (const workspaces of [['packages/*'], { packages: ['packages/*'] }, ['other/*']]) {
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ workspaces }));
+      const inputs = await actionInputs(root, file, true);
+      const included = !Array.isArray(workspaces) || workspaces[0] !== 'other/*';
+      expect(inputs.affects(sibling)).toBe(included);
+      expect((await actionInputs(root, file, false)).affects(sibling)).toBe(false);
+      writeFileSync(sibling, 'export const value = ' + JSON.stringify(workspaces));
+      expect(await inputs.current()).toBe(!included);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 
 test('module-specific TypeScript files invalidate mixed-language navigation', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'tangi-navigation-'));

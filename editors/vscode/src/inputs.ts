@@ -2,6 +2,37 @@ import { existsSync, type Dirent } from "node:fs";
 import { readFile, readdir, realpath, lstat, stat } from "node:fs/promises";
 import { dirname, join, relative, resolve, extname, isAbsolute } from "node:path";
 
+const matchGlob: (path: string, pattern: string, options: object) => boolean = require("minimatch");
+
+// Like navigate.rs, start from the owning package and include reverse dependencies
+// only when an enclosing workspace declares this package as a member.
+async function navigationRoot(root: string) {
+  for (let dir = root; ; dir = dirname(dir)) {
+    try {
+      const manifest = JSON.parse(await readFile(join(dir, "package.json"), "utf8"));
+      const workspaces = manifest?.workspaces;
+      if (dir === root && workspaces !== undefined) return dir;
+      const patterns = Array.isArray(workspaces) ? workspaces : workspaces?.packages;
+      // Rust globset lets '*' span separators. Match as one segment here too.
+      const member = relative(dir, root).replace(/[\\/]/g, "\0");
+      if (Array.isArray(patterns) && patterns.some(pattern => typeof pattern === "string" &&
+        matchGlob(member, pattern.replace(/\//g, "\0"), { dot: true, nonegate: true, nocomment: true, noext: true }))) return dir;
+    } catch (error) {
+      if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    if (dirname(dir) === dir) return root;
+  }
+}
+
+export async function actionInputs(root: string, file: string, navigation: boolean) {
+  const before = await signature(file);
+  const inputs = await collectInputs(navigation ? await navigationRoot(root) : root);
+  return {
+    affects: (path: string) => relative(path, file) === "" || inputs.affects(path),
+    current: async () => before === await signature(file) && await inputs.current(),
+  };
+}
+
 export function ownerRoot(file: string): string {
   let fallback: string | undefined;
   for (let dir = dirname(file); ; dir = dirname(dir)) {
