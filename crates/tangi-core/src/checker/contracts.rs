@@ -51,7 +51,7 @@ impl Checker {
                 });
                 self.env.push_scope();
                 self.env.define_with_span("result", ty.clone(), result_span);
-                self.references.register_binding("result", result_span);
+                self.references.register_implicit("result", result_span);
             }
             let actual = self.check_expr_with_expected(condition, Some(Type::Bool));
             if post {
