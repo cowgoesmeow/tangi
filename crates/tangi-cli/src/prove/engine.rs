@@ -15,6 +15,25 @@ pub(super) struct Term {
     pub text: String,
     pub ty: Ty,
 }
+impl Term {
+    fn integer_literal(value: &str) -> Result<Self> {
+        ensure!(
+            value.bytes().all(|byte| byte.is_ascii_digit())
+                && (!value.starts_with('0') || value == "0"),
+            "only decimal integer constants are supported"
+        );
+        let integer = value.parse::<i64>()?;
+        ensure!(
+            integer <= 2147483648,
+            "constant outside the signed32 literal domain"
+        );
+        Ok(Self {
+            text: integer.to_string(),
+            ty: Ty::Int,
+        })
+    }
+}
+
 type Env = HashMap<String, Term>;
 fn no_obligations() -> Value {
     json!({"status":"not_applicable","reason":"no verification obligations"})
@@ -417,22 +436,7 @@ impl<'a> Engine<'a> {
                 text: value.to_string(),
                 ty: Ty::Bool,
             },
-            ExprKind::Number(value) => {
-                ensure!(
-                    value.bytes().all(|byte| byte.is_ascii_digit())
-                        && (!value.starts_with('0') || value == "0"),
-                    "only decimal integer constants are supported"
-                );
-                let integer = value.parse::<i64>()?;
-                ensure!(
-                    integer <= 2147483648,
-                    "constant outside the signed32 literal domain"
-                );
-                Term {
-                    text: integer.to_string(),
-                    ty: Ty::Int,
-                }
-            }
+            ExprKind::Number(value) => Term::integer_literal(value)?,
             ExprKind::Identifier(name) if env.contains_key(name) => env[name].clone(),
             ExprKind::Identifier(name) if self.constants.contains_key(name) => {
                 self.constant(name)?
