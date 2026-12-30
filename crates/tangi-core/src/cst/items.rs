@@ -147,7 +147,10 @@ impl<'src> CstParser<'src> {
                 self.parse_use_decl();
                 self.builder.finish_node();
             }
-            _ if !exported && self.at_identifier("test") && self.peek_is_string() => {
+            _ if !exported
+                && (self.at_identifier("test") || self.at_identifier("property"))
+                && self.peek_is_string() =>
+            {
                 self.builder
                     .start_node_at(checkpoint, SyntaxKind::ITEM.into());
                 self.parse_test_block();
@@ -480,6 +483,30 @@ impl<'src> CstParser<'src> {
             self.bump();
             self.eat_trivia();
             self.parse_type_expr();
+            self.eat_trivia();
+        }
+
+        while self.at_identifier("requires")
+            || self.at_identifier("ensures")
+            || self.at_identifier("invariant")
+        {
+            if signature_only {
+                self.error("put contracts on the implementing function, not a trait signature");
+            }
+            self.builder.start_node(SyntaxKind::CONTRACT_CLAUSE.into());
+            self.bump();
+            self.eat_trivia();
+            let previous = self.no_struct_literal;
+            self.no_struct_literal = true;
+            if self.at(&TokenKind::LeftBrace) {
+                self.error("expected a contract condition before the function body");
+            } else {
+                self.builder.start_node(SyntaxKind::EXPR_ITEM.into());
+                self.parse_expr();
+                self.builder.finish_node();
+            }
+            self.no_struct_literal = previous;
+            self.builder.finish_node();
             self.eat_trivia();
         }
 
@@ -936,7 +963,12 @@ impl<'src> CstParser<'src> {
     // ── Test Blocks ──────────────────────────────────────────────
 
     fn parse_test_block(&mut self) {
-        self.builder.start_node(SyntaxKind::TEST_BLOCK.into());
+        let property = self.at_identifier("property");
+        self.builder.start_node(if property {
+            SyntaxKind::PROPERTY_BLOCK.into()
+        } else {
+            SyntaxKind::TEST_BLOCK.into()
+        });
 
         // `test` is a contextual keyword (an identifier)
         self.bump(); // consume "test" identifier
@@ -945,6 +977,19 @@ impl<'src> CstParser<'src> {
         // Test name (string literal)
         self.expect(&TokenKind::String(String::new()));
         self.eat_trivia();
+
+        if property {
+            self.expect(&TokenKind::LeftParen);
+            self.eat_trivia();
+            if self.at(&TokenKind::RightParen) {
+                self.error(
+                    "a property needs at least one typed input; use test for fixed examples",
+                );
+            }
+            self.parse_comma_separated(Self::parse_property_param, &TokenKind::RightParen);
+            self.expect(&TokenKind::RightParen);
+            self.eat_trivia();
+        }
 
         self.expect(&TokenKind::LeftBrace);
         self.eat_trivia();
@@ -972,6 +1017,16 @@ impl<'src> CstParser<'src> {
 
         self.expect(&TokenKind::RightBrace);
 
+        self.builder.finish_node();
+    }
+
+    fn parse_property_param(&mut self) {
+        self.builder.start_node(SyntaxKind::PARAM.into());
+        self.expect_binding_name();
+        self.eat_trivia();
+        self.expect(&TokenKind::Colon);
+        self.eat_trivia();
+        self.parse_type_expr();
         self.builder.finish_node();
     }
 

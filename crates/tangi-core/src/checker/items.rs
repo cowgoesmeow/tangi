@@ -1171,6 +1171,20 @@ impl Checker {
                 "recursive type has no finite form",
             );
         }
+        let body_is_error = matches!(body_type, Type::Error);
+        let implicit_async = !decl.async_fn
+            && !uses_await
+            && !body_is_error
+            && matches!(return_type.resolved(), Type::Promise(_))
+            && !matches!(body_type.resolved(), Type::Promise(_));
+        if !decl.contracts.is_empty() {
+            let result = if decl.return_type.is_some() {
+                &return_type
+            } else {
+                &effective_body_type
+            };
+            self.check_contracts(decl, result, decl.async_fn || uses_await || implicit_async);
+        }
         self.validate_inferred_inputs();
         self.inferred_input_requirements = outer_inferred_inputs;
 
@@ -1178,13 +1192,7 @@ impl Checker {
         // Body type may itself be an unbound type variable (e.g. `fn id(x) { x }`);
         // we still want to register and generalise in that case so the fn becomes
         // polymorphic at call sites.
-        let body_is_error = matches!(body_type, Type::Error);
-        if !decl.async_fn
-            && !uses_await
-            && !body_is_error
-            && matches!(return_type.resolved(), Type::Promise(_))
-            && !matches!(body_type.resolved(), Type::Promise(_))
-        {
+        if implicit_async {
             self.check_async_option_payload(
                 &return_type.awaited_type(),
                 last_expr_span(&decl.body),
@@ -1537,6 +1545,23 @@ impl Checker {
         }
     }
 
+    fn method_body_return(return_type: &Type, is_async: bool) -> Type {
+        let effective_return = match return_type {
+            Type::Promise(inner) => inner.as_ref().clone(),
+            _ => return_type.clone(),
+        };
+        // The callable adopts promises, but inference must bind the raw return
+        // variable before Awaited is reduced at each specialized call site.
+        match &effective_return {
+            Type::Applied { name, args }
+                if is_async && name == crate::type_layout::TYPE_AWAITED =>
+            {
+                args[0].clone()
+            }
+            _ => effective_return,
+        }
+    }
+
     pub(super) fn check_method_body(
         &mut self,
         func: &FunctionDecl,
@@ -1552,20 +1577,7 @@ impl Checker {
         let prev_expected = self.ctx.expected_type.take();
         let is_async = func.async_fn || super::body_has_promise_await(&func.body);
         // For Promise<T> return types, unwrap so ? sees the inner type
-        let effective_return = match return_type {
-            Type::Promise(inner) => inner.as_ref().clone(),
-            _ => return_type.clone(),
-        };
-        // The callable adopts promises, but inference must bind the raw return
-        // variable before Awaited is reduced at each specialized call site.
-        let effective_return = match &effective_return {
-            Type::Applied { name, args }
-                if is_async && name == crate::type_layout::TYPE_AWAITED =>
-            {
-                args[0].clone()
-            }
-            _ => effective_return,
-        };
+        let effective_return = Self::method_body_return(return_type, is_async);
         self.ctx.current_return_type = Some(effective_return.clone());
         self.ctx.expected_type = Some(effective_return.clone());
 
@@ -1574,6 +1586,7 @@ impl Checker {
         for (param, ty) in func.params.iter().zip(param_types.iter()) {
             self.env
                 .define_with_span(&param.name, ty.clone(), param.span);
+            self.references.register_binding(&param.name, param.span);
             self.name_types.insert(param.name.clone(), ty.to_string());
         }
 
@@ -1605,6 +1618,7 @@ impl Checker {
             body_type
         };
 
+        self.check_contracts(func, return_type, is_async);
         if let Some(ref declared_return) = func.return_type {
             let resolved = self.resolve_type(declared_return);
             // For Promise<T> return types, unwrap Promise since the body
@@ -1662,6 +1676,7 @@ impl Checker {
         // Type-check test block body in its own scope
         self.env.push_scope();
 
+        self.bind_property_inputs(block);
         for stmt in &block.body {
             match stmt {
                 TestStatement::Assert(expr, span) => {
@@ -1676,8 +1691,8 @@ impl Checker {
                         );
                     }
                 }
-                TestStatement::Let(decl) => {
-                    self.check_const(decl, block.span);
+                TestStatement::Let(decl, span) => {
+                    self.check_const(decl, *span);
                 }
                 TestStatement::Expr(expr) => {
                     self.check_discarded_expr(expr);

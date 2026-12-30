@@ -122,7 +122,7 @@ impl<'src> Formatter<'src> {
             SyntaxKind::PIPE_EXPR => self.fmt_pipe(node),
             SyntaxKind::MATCH_EXPR => self.fmt_match(node),
             SyntaxKind::IF_EXPR => self.fmt_if(node),
-            SyntaxKind::BINARY_EXPR => self.fmt_binary(node),
+            SyntaxKind::BINARY_EXPR | SyntaxKind::IMPLIES_EXPR => self.fmt_binary(node),
             SyntaxKind::UNARY_EXPR => self.fmt_unary(node),
             SyntaxKind::CALL_EXPR => self.fmt_call(node),
             SyntaxKind::TAGGED_TEMPLATE_EXPR => self.fmt_tagged_template(node),
@@ -154,7 +154,7 @@ impl<'src> Formatter<'src> {
                 pretty::str("assert "),
                 self.fmt_expr_after_keyword(node, SyntaxKind::KW_ASSERT),
             ]),
-            SyntaxKind::TEST_BLOCK => self.fmt_test(node),
+            SyntaxKind::TEST_BLOCK | SyntaxKind::PROPERTY_BLOCK => self.fmt_test(node),
             // A single shorthand field also spells a one-expression closure
             // body. Don't introduce a comma or break its enclosing call.
             SyntaxKind::OBJECT_EXPR

@@ -40,6 +40,25 @@ fn config_definition(uri: &Url, doc: &Document, offset: usize) -> Option<Locatio
     ))
 }
 
+/// Structural aliases lose their name in the resolved receiver type. Retain
+/// the visible binding's annotation when navigating its declared fields.
+fn annotated_receiver_owner<'a>(
+    doc: &'a Document,
+    member: &tangi_core::analyse::MemberAccess,
+) -> Option<&'a str> {
+    let receiver = doc
+        .content
+        .get(member.receiver_span.start..member.receiver_span.end)?
+        .trim();
+    let binding = doc
+        .index
+        .completions_at(member.receiver_span.start)
+        .into_iter()
+        .find(|symbol| symbol.name == receiver)?;
+    let (_, annotation) = binding.detail.split_once(": ")?;
+    Some(super::completion::base_type_name(annotation))
+}
+
 fn find_def_in_doc(
     documents: &std::collections::HashMap<Url, Document>,
     doc: &Document,
@@ -241,7 +260,8 @@ impl TangiLsp {
                     offset_to_range(&doc.content, def_span.start, def_span.end),
                 ))));
             }
-            let owner = super::completion::type_base_name(&member.receiver_type);
+            let owner = annotated_receiver_owner(doc, member)
+                .unwrap_or_else(|| super::completion::type_base_name(&member.receiver_type));
             if let Some(field) = doc.index.symbols.iter().find(|symbol| {
                 matches!(
                     symbol.kind,

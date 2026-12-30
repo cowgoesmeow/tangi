@@ -326,7 +326,7 @@ fn migrate_item_calls(
             let mut scope = names.clone();
             for statement in &mut test.body {
                 match statement {
-                    TestStatement::Let(decl) => {
+                    TestStatement::Let(decl, _) => {
                         migrate_expr_calls(&mut decl.value, &scope, methods, edits)?;
                         bind(&decl.binding, &mut scope);
                     }

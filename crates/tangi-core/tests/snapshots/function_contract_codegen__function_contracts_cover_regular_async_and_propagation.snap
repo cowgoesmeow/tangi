@@ -1,0 +1,89 @@
+---
+source: crates/tangi-core/tests/function_contract_codegen.rs
+assertion_line: 26
+expression: "output.code.split(\"//# sourceMappingURL=\").next().unwrap()"
+---
+function __tangiEq(a: unknown, b: unknown): boolean {
+	if (a === null || b === null) return a === b;
+	if (typeof a !== "object" || typeof b !== "object") return a === b;
+	if (Array.isArray(a) || Array.isArray(b)) {
+		if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+	}
+	if (a instanceof globalThis.Map || b instanceof globalThis.Map) {
+		if (!(a instanceof globalThis.Map && b instanceof globalThis.Map) || a.size !== b.size) return false;
+		for (const [key, value] of a) {
+			if (!b.has(key) || !__tangiEq(value, b.get(key))) return false;
+		}
+		return true;
+	}
+	if (a instanceof globalThis.Set || b instanceof globalThis.Set) {
+		if (!(a instanceof globalThis.Set && b instanceof globalThis.Set) || a.size !== b.size) return false;
+		for (const value of a) if (!b.has(value)) return false;
+		return true;
+	}
+	const keys = Object.keys(a);
+	if (keys.length !== Object.keys(b).length) return false;
+	return keys.every((k) => {
+		if (!Object.prototype.hasOwnProperty.call(b, k)) return false;
+		const left = (a as Record<string, unknown>)[k];
+		const right = (b as Record<string, unknown>)[k];
+		if (typeof left === "function" && typeof right === "function") {
+			const marker = globalThis.Symbol.for("tangi.traitMethod");
+			const x = globalThis.Reflect.get(left, marker);
+			const y = globalThis.Reflect.get(right, marker);
+			if (x?.[0] === a && y?.[0] === b && x[1] === k && y[1] === k && x[2] === y[2]) return true;
+		}
+		return __tangiEq(left, right);
+	});
+}
+export function plain(value: number): number {
+	return value + 1;
+}
+export function checked(value: number): number {
+	if (!(value >= 0)) {
+		throw new globalThis.Error("requires contract failed in checked at 4:5");
+	}
+	if (!(value >= 0)) {
+		throw new globalThis.Error("invariant contract failed in checked at 6:5");
+	}
+	const $projection0 = ((): number => {
+		const result = 99;
+		return value + 1;
+	})();
+	{
+		const result = $projection0;
+		if (!(result > value)) {
+			throw new globalThis.Error("ensures contract failed in checked at 5:5");
+		}
+	}
+	if (!(value >= 0)) {
+		throw new globalThis.Error("invariant contract failed in checked at 6:5");
+	}
+	return $projection0;
+}
+export async function asynchronous(value: number): Promise<number> {
+	const $projection1 = await (async (): Promise<number> => {
+		return value;
+	})();
+	{
+		const result = $projection1;
+		if (!(result as number === value)) {
+			throw new globalThis.Error("ensures contract failed in asynchronous at 9:53");
+		}
+	}
+	return $projection1;
+}
+export function propagated(value: number | undefined): number | undefined {
+	const $projection2 = ((): number | undefined => {
+		const $return0 = value;
+		if ($return0 === undefined) return undefined;
+		return $return0;
+	})();
+	{
+		const result = $projection2;
+		if (!__tangiEq(result, value)) {
+			throw new globalThis.Error("ensures contract failed in propagated at 11:5");
+		}
+	}
+	return $projection2;
+}

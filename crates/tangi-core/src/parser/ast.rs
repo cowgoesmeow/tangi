@@ -309,6 +309,20 @@ pub struct TypeParam {
     pub bounds: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ContractKind {
+    Requires,
+    Ensures,
+    Invariant,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Contract<T = ()> {
+    pub kind: ContractKind,
+    pub condition: Expr<T>,
+    pub span: Span,
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FunctionDecl<T = ()> {
     pub exported: bool,
@@ -319,6 +333,8 @@ pub struct FunctionDecl<T = ()> {
     pub type_params: Vec<TypeParam>,
     pub params: Vec<Param<T>>,
     pub return_type: Option<TypeExpr<T>>,
+    #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
+    pub contracts: Vec<Contract<T>>,
     pub body: Box<Expr<T>>,
 }
 
@@ -528,6 +544,9 @@ impl<T> ForBlock<T> {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TestBlock<T = ()> {
     pub name: String,
+    /// A property binds generated arguments; an ordinary test has none.
+    #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<Param<T>>,
     pub body: Vec<TestStatement<T>>,
     pub span: Span,
 }
@@ -538,7 +557,7 @@ pub enum TestStatement<T = ()> {
     /// `assert expr` — asserts that the expression is truthy
     Assert(Expr<T>, Span),
     /// `let NAME = expr` — a local binding within the test
-    Let(ConstDecl<T>),
+    Let(ConstDecl<T>, Span),
     /// A regular expression statement (e.g., function calls)
     Expr(Expr<T>),
 }

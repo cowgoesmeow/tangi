@@ -150,4 +150,111 @@ export function report(total: number, count: number): string {
     result: 2,
     link: "/language/tour/",
   },
+  {
+    label: "Privacy contracts",
+    name: "updateVisibility",
+    file: "visibility",
+    source: `export struct Visibility {
+    showEmail: boolean,
+    showPhone: boolean,
+    showLocation: boolean,
+}
+
+export struct VisibilityPatch {
+    showEmail: Option<boolean>,
+    showPhone: Option<boolean>,
+    showLocation: Option<boolean>,
+}
+
+fn choose(change: Option<boolean>, saved: boolean): boolean
+    ensures change == None implies result == saved
+    ensures change != None implies Some(result) == change
+{
+    match change {
+        None -> saved,
+        Some(value) -> value,
+    }
+}
+
+export fn updateVisibility(
+    current: Visibility,
+    patch: VisibilityPatch,
+): Visibility
+    ensures patch.showEmail == None implies result.showEmail == current.showEmail
+    ensures patch.showPhone == None implies result.showPhone == current.showPhone
+    ensures patch.showLocation == None implies result.showLocation == current.showLocation
+{
+    Visibility {
+        showEmail: choose(patch.showEmail, current.showEmail),
+        showPhone: choose(patch.showPhone, current.showPhone),
+        showLocation: choose(patch.showLocation, current.showLocation),
+    }
+}
+
+property "updating settings twice is idempotent" (
+    current: Visibility,
+    patch: VisibilityPatch,
+) {
+    const once = updateVisibility(current, patch)
+    const twice = updateVisibility(once, patch)
+
+    assert once == twice
+}`,
+    typescript: `interface Visibility { showEmail: boolean; showPhone: boolean; showLocation: boolean }
+export function updateVisibility(current: Visibility, patch: Partial<Visibility>): Visibility {
+  const next = {
+    showEmail: patch.showEmail ?? current.showEmail,
+    showPhone: patch.showPhone ?? current.showPhone,
+    showLocation: patch.showLocation ?? current.showLocation,
+  };
+  for (const key of ["showEmail", "showPhone", "showLocation"] as const) {
+    if (patch[key] === undefined && next[key] !== current[key]) throw Error("lost an omitted setting");
+  }
+  return next;
+}`,
+    note: "An omitted edit keeps the old value. An explicit false turns sharing off. See the guards in the generated code; run the property locally with tangi test.",
+    call: "updateVisibility({showEmail: true, showPhone: true, showLocation: false}, {showEmail: undefined, showPhone: false, showLocation: undefined}).showEmail",
+    result: true,
+    link: "/correctness/visibility/",
+  },
+  {
+    label: "Caller obligations",
+    name: "payIfFunded",
+    file: "debit",
+    source: `export fn withdraw(balance: number, amount: number): number
+    requires amount > 0
+    requires amount <= balance
+    invariant balance >= 0
+    ensures result == balance - amount
+    ensures result >= 0
+{
+    balance - amount
+}
+
+export fn payIfFunded(balance: number, amount: number): number
+    requires balance >= 0
+    ensures result >= 0 && result <= balance
+    ensures amount > balance implies result == balance
+{
+    if amount > 0 && amount <= balance {
+        withdraw(balance, amount)
+    } else {
+        balance
+    }
+}`,
+    typescript: `function withdraw(balance: number, amount: number): number {
+  if (!(amount > 0 && amount <= balance && balance >= 0)) throw Error("invalid debit");
+  const remaining = balance - amount;
+  if (!(remaining >= 0)) throw Error("overdraft");
+  return remaining;
+}
+export function payIfFunded(balance: number, amount: number): number {
+  if (!(balance >= 0)) throw Error("invalid balance");
+  return amount > 0 && amount <= balance ? withdraw(balance, amount) : balance;
+}`,
+    note: "Replace the guarded call with withdraw(10, 11) to see a caller error. The solver can also check whether the guard is strong enough for every input in its domain.",
+    call: "payIfFunded(500, 300)",
+    result: 200,
+    link: "/correctness/withdrawal/",
+  },
 ];

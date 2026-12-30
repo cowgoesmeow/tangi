@@ -229,8 +229,30 @@ impl Formatter<'_> {
 
         parts.push(pretty::group(pretty::concat(sig)));
 
-        if let Some(block) = &block {
+        let mut clauses = Vec::new();
+        for clause in node
+            .children()
+            .filter(|c| c.kind() == SyntaxKind::CONTRACT_CLAUSE)
+        {
+            clauses.push(pretty::soft_space());
+            if let Some(kind) = self.first_ident(&clause) {
+                clauses.push(pretty::str(kind));
+                clauses.push(pretty::str(" "));
+            }
+            for condition in clause.children() {
+                clauses.push(self.fmt_node(&condition));
+            }
+        }
+
+        if !clauses.is_empty() {
+            parts.push(pretty::group(pretty::concat([
+                pretty::nest(4, pretty::concat(clauses)),
+                pretty::soft_space(),
+            ])));
+        } else if block.is_some() {
             parts.push(pretty::str(" "));
+        }
+        if let Some(block) = &block {
             parts.push(self.fmt_block(block));
         }
 

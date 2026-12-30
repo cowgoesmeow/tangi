@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Opt-in disposable rehearsal. Omit the candidate CLI for a previous-only baseline.
 set -euo pipefail
+script_root=$(cd "$(dirname "$0")" && pwd)
 source_root=$(realpath -e "${1:?pass the wavelength-floe workspace}")
 [[ $source_root == "$(realpath -e "$HOME/hobby/wavelength-floe")" ]]
 previous=$(realpath -e "${2:?pass the previous compiler}")
-[[ $("$previous" --version) == "tangi 0.47.0" ]] || {
-  echo 'The control must be the published Tangi 0.47.0 compiler' >&2
+[[ $("$previous" --version) == "tangi 0.48.0" ]] || {
+  echo 'The control must be the published Tangi 0.48.0 compiler' >&2
   exit 1
 }
 stages=(install)
@@ -14,8 +15,8 @@ if [[ -n ${3:-} ]]; then
   candidate=$(realpath -e "$3")
   previous_version=$("$previous" --version)
   candidate_version=$("$candidate" --version)
-  if [[ $candidate_version != "tangi 0.48.0" ]]; then
-    echo 'Pass the Tangi 0.48.0 candidate for the upgrade rehearsal' >&2
+  if [[ $candidate_version != "tangi 0.49.0" ]]; then
+    echo 'Pass the Tangi 0.49.0 candidate for the upgrade rehearsal' >&2
     exit 1
   fi
   stages+=(upgrade mixed rollback)
@@ -34,6 +35,33 @@ done
 mkdir "$work/original-sources"
 cp -R packages/core/src/tangi "$work/original-sources/core"
 cp -R packages/testcore/src "$work/original-sources/testcore"
+# Compare the verified three-switch model with the actual staged request adapter.
+if [[ -n $candidate ]]; then
+  mkdir visibility
+  cp "$script_root/../examples/visibility/visibility.tg" visibility/
+  cp packages/testcore/src/privacy.tg visibility/
+  (
+    cd visibility
+    "$candidate" verify visibility.tg
+    "$candidate" test visibility.tg --seed 73
+    "$candidate" build .
+    bun --eval '
+      import assert from "node:assert/strict";
+      import { planVisibility } from "./.tangi/privacy.ts";
+      import { updateVisibility } from "./.tangi/visibility.ts";
+      const records = values => values.flatMap(showEmail => values.flatMap(showPhone =>
+        values.map(showLocation => ({ showEmail, showPhone, showLocation }))));
+      for (const current of records([false, true])) for (const patch of records([undefined, false, true])) {
+        const settings = Object.fromEntries(Object.entries(patch).map(([field, value]) =>
+          [field, value === undefined ? {} : { org: value }]));
+        const response = planVisibility(current, settings, "org", false);
+        assert.equal(response.ok, true);
+        assert.deepEqual(response.value, updateVisibility(current, patch));
+        assert.equal(planVisibility(current, settings, "org", true).ok, patch.showEmail !== false);
+      }
+      console.log("Wavelength: all 216 visibility pairs agree; volunteer restriction checked separately");'
+  )
+fi
 adapter=apps/backend/src/app/presentation/location.ts
 cp "$source_root/$adapter" "$adapter"
 ln -s "$source_root/node_modules" node_modules

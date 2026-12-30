@@ -1174,7 +1174,7 @@ fn portable_suite_executes_on_all_four_real_hosts() {
         ),
         (
             "portable.test.tg",
-            "fn hidden(): number { 21 }\ntest \"portable shared\" { assert hidden() * 2 == 42 }",
+            "fn hidden(): number { 21 }\ntest \"portable shared\" { assert hidden() * 2 == 42 }\nproperty \"portable patch\" (edit: Option<boolean>, saved: boolean) { assert edit == None implies Option.unwrapOr(edit, saved) == saved }",
         ),
         (
             "realm.js",
@@ -1198,6 +1198,7 @@ fn portable_suite_executes_on_all_four_real_hosts() {
     let output = command(root.path()).args(["--jobs", "1"]).output().unwrap();
     assert!(output.status.success(), "{}", text(&output));
     let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(stdout.matches("PASS portable patch").count(), 4, "{stdout}");
     assert_eq!(
         stdout.matches("PASS portable shared").count(),
         4,

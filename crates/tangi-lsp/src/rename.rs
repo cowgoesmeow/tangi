@@ -701,6 +701,9 @@ fn is_safe_rename_origin(
     let Some(span) = resolve_def_span(doc, offset, word) else {
         return false;
     };
+    if doc.references.is_implicit(span) {
+        return false;
+    }
     let Some(sym) = import_at(doc, span) else {
         return true;
     };

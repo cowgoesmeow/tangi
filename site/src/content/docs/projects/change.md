@@ -5,6 +5,8 @@ description: Find the callers, pin the behavior, and ship a debuggable package w
 
 A seller wants to waive delivery on orders of **at least** 5,000 cents. The cart already has a price calculator. Do you change it, or add an exception in the checkout screen? Start where both the receipt and the screen get their total. Otherwise they can disagree at exactly 5,000 cents.
 
+For a deeper investigation, [follow the correctness tutorials](/correctness/). They start with a missing transfer fee and end with two customers trying to book the last seat.
+
 ## Capture the boundary
 
 In a [new project](/start/), run `bun install` and save this as `src/delivery.tg`. Keep money in integer cents. The caller has already checked that the subtotal is nonnegative.
@@ -72,10 +74,16 @@ test "a credit cannot turn a small purchase into a payout" {
     Property.integers(17, 200, (n) => discounted(Math.abs(n), 500) >= 0)
 }
 
-test "ordering the receipts cannot change their total" {
-    Property.arrays(17, 100, (xs) => Array.sum(Array.reverse(xs)) == Array.sum(xs))
+test "applying store credits one at a time agrees with a single adjustment" {
+    Property.arrays(17, 100, (xs) => {
+        const credits = xs |> Array.map((x) => Math.abs(x))
+        const remaining = credits |> Array.reduce((due, credit) => discounted(due, credit), 5000)
+        remaining == discounted(5000, Array.sum(credits))
+    })
 }
 ```
+
+The cart applies each credit as it arrives. The nightly importer combines them into a single adjustment. The same receipt must come out of both paths, including when the credits exceed 5,000 cents. That’s a business rule for fixed credits, not percentage discounts. [Try the reverse problem with partial refunds](/correctness/refunds/).
 
 Run `tangi test src/discount.test.tg`. Then replace the clamp with `cents - credit` and run it again. The invariant fails. The runner reports the seed, failing case, original value and a smaller example. A zero-cent order and a 500-cent credit are enough to explain the bug. Keep that case as an ordinary regression test before restoring the clamp.
 
@@ -136,7 +144,7 @@ tangi prove rules.tg charge --requires valid --ensures fair
 
 Tangi checks that at least one order satisfies `valid`, then asks Z3 for an order that violates `fair`. Only a definitive “none exists” gives `proved`. Replace the first `{ 0 }` with `{ price - credit }` and try again. A counterexample includes actual prices, credit and the negative result. Keep it as a regression test. If you drop `--requires valid`, a negative price can also break the rule: validate inputs where they enter your app.
 
-The proof covers **signed 32-bit integer inputs** (here, cents) and Boolean inputs. Intermediate sums and differences are exact, without 32-bit wrapping. Fractional prices, arbitrary JavaScript numbers, calls, mutable state and provider behavior are outside the claim. Use small standalone functions with explicit types and a single expression. Missing Z3, a timeout or unsupported code never counts as success. You can still build, test and run Tangi without Z3.
+The proof covers **signed 32-bit integer inputs** (here, cents) and Boolean inputs. Intermediate sums and differences are exact, without 32-bit wrapping. Fractional prices, arbitrary JavaScript numbers, mutable state and provider behavior are outside the claim. You can also check [local calls](/correctness/withdrawal/) and [edits to records](/correctness/visibility/). Missing Z3, a timeout or unsupported code never counts as success. You can still build, test and run Tangi without Z3.
 
 ## How do I review an agent's rewrite?
 

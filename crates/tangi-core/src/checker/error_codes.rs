@@ -87,6 +87,10 @@ pub enum ErrorCode {
     InvalidDerive,
     /// Assert expression must be boolean.
     AssertNotBoolean,
+    /// A known input violates a precondition or entry invariant.
+    ContractViolation,
+    /// A property parameter has no finite generator schema.
+    UnsupportedGenerator,
 
     // ── Control flow ────────────────────────────────────────────────
     /// String pattern on non-string type in match.
@@ -212,6 +216,8 @@ diagnostics! {
     InvalidSpreadType => "E032", "Match the union first and spread a concrete record inside the appropriate branch.";
     InvalidDerive => "E033", "Check that the type and all its fields support the requested derivation.";
     AssertNotBoolean => "E034", "Pass a boolean condition. Compare the value explicitly rather than relying on truthiness.";
+    ContractViolation => "E061", "Check the callee's requires and invariant clauses. Validate dynamic arguments before making the call.";
+    UnsupportedGenerator => "E062", "Use a concrete, non-recursive data type with a generator for each field or payload.";
     StringPatternOnNonString => "E037", "Use a pattern matching the subject type, or parse the subject before matching.";
     TuplePatternArity => "E038", "Match exactly the number of tuple elements; use _ for elements you ignore.";
     VariantPatternArity => "E039", "Check the variant declaration and supply a pattern for each payload field.";

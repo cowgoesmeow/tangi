@@ -23,6 +23,7 @@ pub struct ReferenceTracker {
     /// exist yet. Lets `definition_for_name` / iteration pick up unused defs.
     definitions: HashMap<String, Span>,
     definition_names: HashMap<Span, String>,
+    implicit_bindings: Vec<Span>,
 }
 
 impl ReferenceTracker {
@@ -93,6 +94,16 @@ impl ReferenceTracker {
         self.definition_names
             .iter()
             .map(|(span, name)| (name.as_str(), *span))
+    }
+
+    /// An implicit binding has a navigation target but no declaration token to edit.
+    pub(crate) fn register_implicit(&mut self, name: &str, span: Span) {
+        self.register_binding(name, span);
+        self.implicit_bindings.push(span);
+    }
+
+    pub fn is_implicit(&self, span: Span) -> bool {
+        self.implicit_bindings.contains(&span)
     }
 
     /// Retain the identity of a resolved local without changing name lookup.

@@ -81,7 +81,7 @@ impl Lowerer<'_> {
                         span,
                     });
                 }
-                SyntaxKind::TEST_BLOCK => {
+                SyntaxKind::TEST_BLOCK | SyntaxKind::PROPERTY_BLOCK => {
                     let block = self.lower_test_block(&child);
                     return Some(Item {
                         kind: ItemKind::TestBlock(block),
@@ -297,11 +297,12 @@ impl Lowerer<'_> {
         let mut params = Vec::new();
         let mut return_type = None;
         let mut body = None;
+        let mut contracts = Vec::new();
 
         for child in node.children() {
             match child.kind() {
                 SyntaxKind::PARAM => {
-                    if let Some(param) = self.lower_param(&child) {
+                    if let Some(param) = self.lower_for_block_param(&child) {
                         params.push(param);
                     }
                 }
@@ -309,6 +310,23 @@ impl Lowerer<'_> {
                     if return_type.is_none() {
                         return_type = self.lower_type_expr(&child);
                     }
+                }
+                SyntaxKind::CONTRACT_CLAUSE => {
+                    let kind = match self
+                        .collect_idents_direct(&child)
+                        .first()
+                        .map(String::as_str)
+                    {
+                        Some("requires") => crate::parser::ast::ContractKind::Requires,
+                        Some("ensures") => crate::parser::ast::ContractKind::Ensures,
+                        Some("invariant") => crate::parser::ast::ContractKind::Invariant,
+                        _ => continue,
+                    };
+                    contracts.push(crate::parser::ast::Contract {
+                        kind,
+                        condition: self.lower_first_expr(&child.children().next()?)?,
+                        span: self.node_span(&child),
+                    });
                 }
                 SyntaxKind::BLOCK_EXPR => {
                     body = self.lower_expr_node(&child);
@@ -325,6 +343,7 @@ impl Lowerer<'_> {
             type_params,
             params,
             return_type,
+            contracts,
             body: Box::new(body?),
         })
     }
@@ -527,7 +546,7 @@ impl Lowerer<'_> {
                         type_name = self.lower_type_expr(&child);
                     }
                     SyntaxKind::FUNCTION_DECL => {
-                        if let Some(mut decl) = self.lower_for_block_function(&child) {
+                        if let Some(mut decl) = self.lower_function(&child, &child) {
                             decl.exported = modifier.is_some() || item_exported;
                             decl.internal = modifier.unwrap_or(item_internal);
                             functions.push(decl);
@@ -612,45 +631,6 @@ impl Lowerer<'_> {
         })
     }
 
-    fn lower_for_block_function(&mut self, node: &SyntaxNode) -> Option<FunctionDecl> {
-        let idents = self.collect_idents_direct(node);
-        let name = idents.first()?.clone();
-
-        let mut params = Vec::new();
-        let mut return_type = None;
-        let mut body = None;
-
-        for child in node.children() {
-            match child.kind() {
-                SyntaxKind::PARAM => {
-                    if let Some(param) = self.lower_for_block_param(&child) {
-                        params.push(param);
-                    }
-                }
-                SyntaxKind::TYPE_EXPR => {
-                    if return_type.is_none() {
-                        return_type = self.lower_type_expr(&child);
-                    }
-                }
-                SyntaxKind::BLOCK_EXPR => {
-                    body = self.lower_expr_node(&child);
-                }
-                _ => {}
-            }
-        }
-
-        Some(FunctionDecl {
-            exported: false,
-            internal: false,
-            async_fn: self.has_keyword(node, SyntaxKind::KW_ASYNC),
-            name,
-            type_params: self.collect_type_params(node),
-            params,
-            return_type,
-            body: Box::new(body?),
-        })
-    }
-
     fn lower_for_block_param(&mut self, node: &SyntaxNode) -> Option<Param> {
         let span = self.node_span(node);
 
@@ -701,7 +681,7 @@ impl Lowerer<'_> {
                         if sub.kind() == SyntaxKind::CONST_DECL
                             && let Some(decl) = self.lower_const(&sub, &child)
                         {
-                            body.push(TestStatement::Let(decl));
+                            body.push(TestStatement::Let(decl, self.node_span(&sub)));
                         }
                     }
                 }
@@ -713,6 +693,16 @@ impl Lowerer<'_> {
             }
         }
 
-        TestBlock { name, body, span }
+        let params = node
+            .children()
+            .filter(|child| child.kind() == SyntaxKind::PARAM)
+            .filter_map(|child| self.lower_param(&child))
+            .collect();
+        TestBlock {
+            name,
+            params,
+            body,
+            span,
+        }
     }
 }

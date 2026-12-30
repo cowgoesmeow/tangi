@@ -191,6 +191,15 @@ impl Attacher<'_> {
                 .cloned()
                 .or(decl.return_type)
                 .map(|t| self.type_expr(t)),
+            contracts: decl
+                .contracts
+                .into_iter()
+                .map(|clause| crate::parser::ast::Contract {
+                    kind: clause.kind,
+                    condition: self.expr(clause.condition),
+                    span: clause.span,
+                })
+                .collect(),
             body: Box::new(self.expr(*decl.body)),
         }
     }
@@ -325,6 +334,7 @@ impl Attacher<'_> {
     fn test_block(&self, block: TestBlock<()>) -> TestBlock<Arc<Type>> {
         TestBlock {
             name: block.name,
+            params: block.params.into_iter().map(|p| self.param(p)).collect(),
             body: block
                 .body
                 .into_iter()
@@ -337,7 +347,7 @@ impl Attacher<'_> {
     fn test_statement(&self, stmt: TestStatement<()>) -> TestStatement<Arc<Type>> {
         match stmt {
             TestStatement::Assert(e, span) => TestStatement::Assert(self.expr(e), span),
-            TestStatement::Let(decl) => TestStatement::Let(self.const_decl(decl)),
+            TestStatement::Let(decl, span) => TestStatement::Let(self.const_decl(decl), span),
             TestStatement::Expr(e) => TestStatement::Expr(self.expr(e)),
         }
     }

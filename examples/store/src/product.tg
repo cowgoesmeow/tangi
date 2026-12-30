@@ -32,7 +32,10 @@ export impl Product {
 // ── Cart operations ─────────────────────────────────────
 
 export impl Array<CartItem> {
-    fn addItem(self, product: Product, qty: number = 1): Array<CartItem> {
+    fn addItem(self, product: Product, qty: number = 1): Array<CartItem>
+        requires qty > 0
+        ensures Array.length(result) >= Array.length(self)
+    {
         const existing = self |> Array.findIndex((item) => item.product.id == product.id)
 
         existing |> match {
@@ -49,7 +52,10 @@ export impl Array<CartItem> {
         self |> Array.filter((item) => item.product.id != productId)
     }
 
-    fn updateQuantity(self, productId: ProductId, qty: number): Array<CartItem> {
+    fn updateQuantity(self, productId: ProductId, qty: number): Array<CartItem>
+        requires qty >= 0
+        ensures qty == 0 implies Array.length(result) <= Array.length(self)
+    {
         if qty == 0 {
             self |> removeItem(productId)
         } else {
@@ -123,10 +129,25 @@ export fn formatPrice(amount: number): string {
 
 // ── Tests ──────────────────────────────────────────────
 
-test "matchesPrice filters correctly" {
-    assert true
-}
+test "a discount changes the price band and the cart total" {
+    const product = Product {
+        id: ProductId(1),
+        title: "Sensor",
+        description: "",
+        category: "sensors",
+        price: 10,
+        discountPercentage: 20,
+        rating: 5,
+        stock: 0,
+        tags: [],
+        brand: "Bay",
+        thumbnail: "",
+        images: [],
+    }
+    const cart = [CartItem { product, quantity: 3 }]
 
-test "cart totals compute discounts" {
-    assert true
+    assert matchesPrice(product, Under(9))
+    assert !matchesPrice(product, Under(8))
+    assert (cart |> totals) == (30, 6, 24)
+    assert (cart |> updateQuantity(product.id, 0) |> itemCount) == 0
 }

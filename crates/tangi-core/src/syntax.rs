@@ -119,6 +119,7 @@ pub enum SyntaxKind {
     CONST_DECL,
     ASSIGNMENT,
     FUNCTION_DECL,
+    CONTRACT_CLAUSE,
     TYPE_DECL,
     TYPE_DEF_RECORD,
     TYPE_DEF_UNION,
@@ -132,6 +133,7 @@ pub enum SyntaxKind {
     /// `export default foo` — promote a binding to the module's default export.
     DEFAULT_EXPORT_DECL,
     TEST_BLOCK,
+    PROPERTY_BLOCK,
     ASSERT_EXPR,
     RECORD_FIELD,
     RECORD_SPREAD,
@@ -156,6 +158,7 @@ pub enum SyntaxKind {
 
     // Expressions
     BINARY_EXPR,
+    IMPLIES_EXPR,
     UNARY_EXPR,
     PIPE_EXPR,
     CALL_EXPR,

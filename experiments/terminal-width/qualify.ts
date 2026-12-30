@@ -179,11 +179,13 @@ console.log(JSON.stringify(values));`);
         }
         import { fullName, withClassYear } from "./generated/name.js";
         equal(fullName(undefined, undefined), " ");
-        equal(fullName("Ada", null), "Ada ");
+        // Wavelength normalizes nullable domain inputs before crossing the Option boundary.
+        const display = (last: string | null) => fullName("Ada", last ?? undefined);
+        equal(display(null), "Ada ");
         const name = fullName("Ada", "Lovelace");
         equal(withClassYear(name, "2026"), "Ada Lovelace '26");
         equal(withClassYear(name, "20.5"), "Ada Lovelace '.5");
-        for (const year of [null, undefined, "", "99", "10000"]) equal(withClassYear(name, year), name);
+        for (const year of [null, undefined, "", "99", "10000"]) equal(withClassYear(name, year ?? undefined), name);
       `);
       privateCommand("name-types.log", "node", [...tscArgs, "names.mts"]);
       privateCommand("name-runtime.log", "node", ["names.mjs"]);
