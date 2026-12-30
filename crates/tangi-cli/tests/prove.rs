@@ -371,6 +371,33 @@ fn inconsistent_native_requires_never_prove_vacuously() {
     let source = "fn impossible(x: number): number requires x > 0 requires x < 0 ensures result == x invariant x != 0 { x }";
     let report = native(source, "prove", Some("impossible"));
     assert_eq!(report["outcome"]["status"], "inconsistent", "{report}");
+    let all = native(
+        "fn impossible(x: number): number requires x > 0 requires x < 0 { x }
+fn other(): boolean ensures result { true }",
+        "verify",
+        None,
+    );
+    assert_eq!(
+        all["outcome"]["results"][0]["outcome"]["status"], "inconsistent",
+        "{all}"
+    );
+}
+
+#[test]
+fn shared_bindings_cannot_expand_symbolic_text_without_bound() {
+    let mut source = String::from("fn expand(x0: number): number ensures result == 0 {\n");
+    for i in 0..48 {
+        source.push_str(&format!("const x{} = x{i} + x{i}\n", i + 1));
+    }
+    source.push_str("x48\n}");
+    let report = native(&source, "prove", Some("expand"));
+    assert_eq!(report["outcome"]["status"], "unsupported", "{report}");
+    assert!(
+        report["outcome"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("symbolic text budget")
+    );
 }
 
 #[test]

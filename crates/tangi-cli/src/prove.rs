@@ -206,12 +206,6 @@ impl VerifyOptions {
                 Ok(result) => engine.solve(&result, None).unwrap_or_else(
                     |error| json!({"status":"unknown","reason":format!("{error:#}")}),
                 ),
-                Err(error)
-                    if error.to_string()
-                        == "function has no postcondition, invariant or caller obligations" =>
-                {
-                    json!({"status":"not_applicable","reason":"no verification obligations"})
-                }
                 Err(error) => unsupported(&error),
             };
             results.push(json!({"name":name,"outcome":outcome}));

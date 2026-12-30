@@ -16,6 +16,9 @@ pub(super) struct Term {
     pub ty: Ty,
 }
 type Env = HashMap<String, Term>;
+fn no_obligations() -> Value {
+    json!({"status":"not_applicable","reason":"no verification obligations"})
+}
 
 pub(super) struct Engine<'a> {
     pub functions: HashMap<String, &'a FunctionDecl>,
@@ -33,6 +36,7 @@ pub(super) struct Engine<'a> {
     pub legacy_spec: Option<Value>,
     stack: Vec<String>,
     remaining: usize,
+    remaining_bytes: usize,
 }
 
 impl<'a> Engine<'a> {
@@ -55,6 +59,7 @@ impl<'a> Engine<'a> {
             legacy_spec: None,
             stack: vec![],
             remaining: 16384,
+            remaining_bytes: 8 * 1024 * 1024,
         };
         for item in &program.items {
             match &item.kind {
@@ -259,10 +264,6 @@ impl<'a> Engine<'a> {
         let result = self.eval(&function.body, &env, Some(&result_ty), "true")?;
         self.exits(function, &env, &result, "true")?;
         self.stack.pop();
-        ensure!(
-            !self.goals.is_empty(),
-            "function has no postcondition, invariant or caller obligations"
-        );
         Ok(result)
     }
     pub fn legacy(&mut self, name: &str, requires: Option<&str>, ensures: &str) -> Result<Term> {
@@ -503,6 +504,12 @@ impl<'a> Engine<'a> {
                 expression.span.line
             );
         }
+        // A chain of bindings like x = previous + previous doubles the term
+        // at each step, even though its source and AST grow linearly.
+        self.remaining_bytes = self
+            .remaining_bytes
+            .checked_sub(value.text.len() + path.len())
+            .context("proof exceeds the symbolic text budget")?;
         Ok(value)
     }
     fn eval_block(
@@ -985,6 +992,13 @@ impl<'a> Engine<'a> {
         })
     }
     pub fn solve(&mut self, result: &Term, prior: Option<&Term>) -> Result<Value> {
+        if prior.is_none()
+            && self.goals.is_empty()
+            && self.entry_goals.is_empty()
+            && self.assumptions.is_empty()
+        {
+            return Ok(no_obligations());
+        }
         let result_sort = self.smt.sort(&result.ty);
         writeln!(
             self.declarations,
@@ -1016,6 +1030,9 @@ impl<'a> Engine<'a> {
             }
             [Sexp::Atom(status)] if status == "sat" => {}
             _ => bail!("solver could not establish feasibility"),
+        }
+        if self.goals.is_empty() && self.entry_goals.is_empty() {
+            return Ok(no_obligations());
         }
         let goal = and(vec![
             and(self.entry_goals.clone()),
