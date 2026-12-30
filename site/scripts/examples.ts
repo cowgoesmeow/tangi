@@ -76,6 +76,18 @@ try {
   }
   for (const page of globSync("src/content/docs/**/*.md")) {
     const text = readFileSync(page, "utf8");
+    if (page.includes("/correctness/") && !page.endsWith("/index.md")) {
+      const cwd = mkdtempSync(join(suite, "correctness-"));
+      const files = [...text.matchAll(/^```tg title="([\w.-]+\.tg)"\n([\s\S]*?)^```/gm)];
+      assert.ok(
+        files.some(([, name]) => name.endsWith(".test.tg")),
+        page,
+      );
+      for (const [, name, code] of files) writeFileSync(join(cwd, name), code);
+      execFileSync("tangi", ["check", "."], { cwd });
+      execFileSync("tangi", ["test", "."], { cwd });
+      count += files.length;
+    }
     const pairs = [
       ...text.matchAll(
         /^```tangi title="([\w-]+)\.tg"\n([\s\S]*?)^```\s+```ts title="\1\.ts"\n([\s\S]*?)^```/gm,

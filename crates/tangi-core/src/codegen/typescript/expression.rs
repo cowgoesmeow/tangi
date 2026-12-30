@@ -176,6 +176,18 @@ impl<'a> TypeScriptGenerator<'a> {
             {
                 pretty::concat([pretty::str("-("), self.emit_expr(operand), pretty::str(")")])
             }
+            // Implication introduces a negation without source parentheses. Keep
+            // the entire antecedent under it, including comparisons and ||.
+            ExprKind::Unary {
+                op: UnaryOp::Not,
+                operand,
+            } if matches!(
+                operand.kind,
+                ExprKind::Binary { .. } | ExprKind::If { .. } | ExprKind::Pipe { .. }
+            ) =>
+            {
+                pretty::concat([pretty::str("!("), self.emit_expr(operand), pretty::str(")")])
+            }
             ExprKind::Unary { op, operand } => {
                 pretty::concat([pretty::str(unaryop_str(*op)), self.emit_expr(operand)])
             }
@@ -1213,6 +1225,13 @@ impl<'a> TypeScriptGenerator<'a> {
         declaration: &crate::parser::ast::TypedFunctionDecl,
     ) -> Document {
         let mut reads = self.collect_read_dependencies(&declaration.body);
+        for contract in &declaration.contracts {
+            for read in self.collect_read_dependencies(&contract.condition) {
+                if !reads.contains(&read) {
+                    reads.push(read);
+                }
+            }
+        }
         let mut guarded_defaults = false;
         for default in declaration
             .params

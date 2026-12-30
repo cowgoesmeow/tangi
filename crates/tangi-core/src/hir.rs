@@ -71,6 +71,8 @@ pub struct ResolvedCall {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Resolution {
     pub(crate) unstable_bindings: std::collections::HashSet<Span>,
+    /// Validated generator shapes, including imported aliases, keyed by parameter span.
+    pub(crate) property_schemas: HashMap<Span, String>,
     pub references: HashMap<ExprId, SymbolId>,
     pub constructors: HashMap<ExprId, Constructor>,
     pub calls: HashMap<ExprId, ResolvedCall>,

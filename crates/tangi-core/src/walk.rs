@@ -61,7 +61,7 @@ pub fn walk_item_mut<T, R: WalkDecision>(
                     TestStatement::Assert(expr, _) | TestStatement::Expr(expr) => {
                         walk_expr_mut(expr, f);
                     }
-                    TestStatement::Let(decl) => {
+                    TestStatement::Let(decl, _) => {
                         walk_expr_mut(&mut decl.value, f);
                     }
                 }
@@ -79,6 +79,9 @@ pub fn walk_function_mut<T, R: WalkDecision>(
     decl: &mut FunctionDecl<T>,
     f: &mut impl FnMut(&mut Expr<T>) -> R,
 ) {
+    for clause in &mut decl.contracts {
+        walk_expr_mut(&mut clause.condition, f);
+    }
     walk_expr_mut(&mut decl.body, f);
     for param in &mut decl.params {
         if let Some(default) = &mut param.default {
@@ -347,6 +350,9 @@ fn walk_function<'a, T, R: WalkDecision>(
     function: &'a FunctionDecl<T>,
     f: &mut impl FnMut(&'a Expr<T>) -> R,
 ) {
+    for clause in &function.contracts {
+        walk_expr(&clause.condition, f);
+    }
     walk_expr(&function.body, f);
     for param in &function.params {
         if let Some(default) = &param.default {
@@ -372,7 +378,7 @@ pub fn walk_item<'a, T, R: WalkDecision>(item: &'a Item<T>, f: &mut impl FnMut(&
                     TestStatement::Assert(expr, _) | TestStatement::Expr(expr) => {
                         walk_expr(expr, f)
                     }
-                    TestStatement::Let(decl) => walk_expr(&decl.value, f),
+                    TestStatement::Let(decl, _) => walk_expr(&decl.value, f),
                 }
             }
         }

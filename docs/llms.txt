@@ -4,7 +4,7 @@
 
 Tangi is a programming language that compiles to TypeScript. It targets TypeScript/React developers who want stronger guarantees. The syntax is familiar but stricter: no any, no classes, no exceptions. Nullable data uses `T | null`; only undefined denotes absence. Output is clean, readable .ts/.tsx files with zero runtime dependencies.
 
-## Tangi 0.48
+## Tangi 0.49
 
 Source: `.tg`. Project: `tangi.jsonc`. Build output: `.tangi/`. Declarations: `.d.tg.ts`. Package export condition: `tangi`. Integrations: `@tangilang/*`. Editor: `cowgoesmoo.tangi`.
 
@@ -12,10 +12,32 @@ Source: `.tg`. Project: `tangi.jsonc`. Build output: `.tangi/`. Declarations: `.
 
 ## Executable correctness checks
 
+Use **native clauses** for new code. [Caller tutorial](https://tangi.cowgoesmoo.org/correctness/withdrawal/) · [Records and optional edits](https://tangi.cowgoesmoo.org/correctness/visibility/).
+
+```tg
+fn choose(edit: Option<boolean>, saved: boolean): boolean
+    ensures edit == None implies result == saved
+    ensures edit != None implies Some(result) == edit
+{
+    match edit { None -> saved, Some(value) -> value }
+}
+
+property "an explicit no always wins" (saved: boolean) {
+    assert choose(Some(false), saved) == false
+}
+```
+
+- Function/method signature before body: zero or more `requires BOOL` (entry), `ensures BOOL` (normal return, including propagation), `invariant BOOL` (both). Guards are active in production. `result` binds only inside ensures, resolved for async functions; no implicit deep copy of inputs, rollback or exceptional-exit guarantee. Use pure expressions; no await or propagating `?` in guards. `a implies b` = `!a || b`, short-circuit, right associative below ||. E034: non-Boolean condition/assertion. E061: statically false entry clause at a resolved call. Dynamic arguments still need runtime checks or proof.
+- `property "name" (param: Type, ...) { ... assert BOOL }`: at least one typed named input and one assertion; no defaults. Generated only in tests. `tangi test file.tg --seed 73 --runs 200`: uint32 seed (default 0x74616e67), runs 1..100000 per property (default 100). Supports Booleans, finite numbers including fractions, strings, literals, nullable values, arrays, tuples, Option, Result and finite structural records/enums/aliases. E062 rejects unsupported generators (e.g. recursive types and callbacks). Keep the body deterministic and inputs immutable. Replay with identical compiler, source, seed and runs. Diagnostic: 1-based case, original and minimal argument lists (`{"$undefined":true}` means undefined), up to 1000 shrink attempts. Not a global minimum or proof.
+- `tangi prove file.tg functionName --json` or quote the property name. `tangi verify file.tg --json` checks targets together, including caller obligations at local calls on reachable paths. Schema 1: inspect `results[].name` and `results[].outcome.status`; require `proved` for each intended target. A target with no obligations is not proof. For a trusted function baseline use `tangi prove file.tg name --against trusted.tg --json`. Proving a callee assumes its entry conditions; prove its callers separately.
+- Proof: local Z3, standalone checked source, pure synchronous explicitly typed nonrecursive functions, Boolean and signed 32-bit integer inputs, safe exact sums/differences, comparisons, conditionals, local bindings, direct calls, concrete records, enums, Option, structural equality and supported match patterns. No general JS/float reasoning, network, mutation or imports. Inspect `outcome.status`: only `proved` certifies the selected obligations. Counterexamples include `inputs` and `result`; unsupported, unknown, missing solver or timeout are not success.
+
+### Explicit library checks and separate predicates
+
 - `Contract.requires(condition, label)`, `Contract.ensures(condition, label)` and `Contract.invariant(condition, label)` take `boolean, string`, return unit and throw a labelled host Error unless the condition is true. Always enabled, including production. Place explicitly at entry, before returning, or after each transition. Use Result for expected errors.
 - `Property.integers(seed, count, (n) => predicate)` checks signed 16-bit integers. Scalar cases 2–6 cover -1, 0, 1, -32768 and 32767 before resuming the seeded sequence. `Property.arrays(seed, count, (xs) => predicate)` checks arrays of 0–16 such integers, starting empty. Seed: uint32. Count: integer 1–10000. Invalid bounds throw RangeError. Pure synchronous boolean predicates only. A passing run returns unit, not proof.
 - `Model.explore(states, actions, initial, step, valid): number` checks the initial state then breadth-first visits every reachable state once, trying each action in ascending order. Returns reachable count. `Model.replay(states, actions, initial, step, valid, trace): number` checks initial and each prefix of a `number[]` trace, returns final state. Counts: integers 1..4096 and 1..64; IDs are zero-based integers below count. `step: (number, number) => number`; `valid: (number) => boolean`. Both must be pure, total, deterministic, synchronous; encode every relevant distinction in the state ID, use self-loops for ignored events. Invalid bounds/IDs, exceptions and invariant failures throw; copy `actions=[...]` from a failure into replay. Exhaustive for reachable state safety in that finite model only; no real scheduler, liveness or implementation proof. Keep the original bounds and invariant when repairing code.
-- `tangi prove rules.tg charge --requires valid --ensures fair [--json]`: requires local trusted `z3` on PATH, no source execution. Standalone function declarations only. Selected synchronous non-generic functions take explicit positional `boolean` or `number` parameters, have explicit returns and one pure expression. Requires predicate (optional) takes the same inputs; ensures takes those inputs then the result; both return boolean. No defaults, calls, effects, multiplication, division or floats. Signed 32-bit integer inputs, decimal literal magnitudes through 2147483647, Boolean literals, +, -, !, comparisons, &&, || and if/else only. Up to 1024 expression nodes per selected function. Intermediates are exact integers, not wrapping. Schema 1: `outcome.status` is `proved` (only exit 0), `counterexample` (inputs, result), `inconsistent` (empty assumptions), `unsupported` or `unknown` (solver unavailable, timeout or inconclusive). Preserve assumptions, implementation input domain and independent postcondition. No claim for general JS numbers, imports or external effects.
+- `tangi prove rules.tg charge --requires valid --ensures fair [--json]`: use separate predicates instead of signature clauses. The optional precondition takes the same inputs; the postcondition takes those inputs then the result. Both return boolean. The same solver and domain restrictions apply.
 - Replay the same seed and count with the same compiler. First failure reports 1-based case, original input, reduced input and reason. Shrinking drops array elements and reduces magnitude towards zero, retaining the same failure message; no global minimum guaranteed. Turn the reduced input into a fixed regression. [Worked example](https://tangi.cowgoesmoo.org/projects/change/#what-if-the-price-goes-negative)
 - For a behavior-preserving refactor add `--against trusted.tg --json` to the same `tangi prove` command. Keep the executable, baseline, function and predicate names and invocation outside the editable checkout. Require status `proved` and `against` set. Scope: selected implementation only, same visibility, named inputs and types, identical normalized predicates (formatting and predicate-local renames allowed), equal outputs for all admitted inputs, postcondition still true. `specification_changed` rejects contract or signature drift. A counterexample includes `baselineResult` alongside `result`. `context` lists only selected declarations with roles, one-based lines and source; treat reports as source code. Invalid or missing baselines fail closed. No equivalence outside assumptions, across JS effects or for unselected declarations.
 
@@ -1521,7 +1543,7 @@ export fn load(read: (AbortSignal) -> Promise<string>): Promise<string> {
 
 `tangi build`, `check` and `test` accept `--timings` or `--timings=json` for one run. Read the JSON line from stderr (`command`, `success`, `total_ms`, `phases_ms`); inclusive phase times can overlap.
 
-Build from source with `cargo install --locked --path crates/tangi-cli`. Pin `mise use github:cowgoesmeow/tangi@0.48.0` and verify `mise exec -- tangi --version`. Targets: Linux x64/ARM64 glibc and Windows x64. In trusted folders, `tangi.compiler.autoInstall` defaults to `always` (verified managed compiler on supported platforms); use `prompt` or `never` in user settings. Explicit paths and project pins take precedence.
+Build from source with `cargo install --locked --path crates/tangi-cli`. Pin `mise use github:cowgoesmeow/tangi@0.49.0` and verify `mise exec -- tangi --version`. Targets: Linux x64/ARM64 glibc and Windows x64. In trusted folders, `tangi.compiler.autoInstall` defaults to `always` (verified managed compiler on supported platforms); use `prompt` or `never` in user settings. Explicit paths and project pins take precedence.
 `tangi upgrade --check` queries the signed stable feed. `tangi upgrade` downloads a newer verified compiler to a versioned directory under ~/.local/share/tangi/compilers and prints its path. Requires Node 22+, and system tar for extraction. Does not update PATH or project pins.
 
 `tangi run FILE [--host bun|node] [-- ARGS...]` checks and executes a saved graph with an installed host (default Bun), propagating the exit code. `tangi preview FILE` reads unsaved source on stdin and writes checked TypeScript on stdout, resolving relative to FILE. `tangi explain E005 --json` returns {schema:1,code,help} offline. Unknown or retired codes fail without a JSON success record. Do not execute code to get diagnostics. In Restricted Mode the VS Code extension uses an isolated WASM checker, local completions and formatting. Trust is required for project resolution and executable commands.

@@ -58,6 +58,10 @@
             "named": true
           },
           {
+            "type": "implies_expression",
+            "named": true
+          },
+          {
             "type": "index_expression",
             "named": true
           },
@@ -150,6 +154,10 @@
         },
         {
           "type": "if_expression",
+          "named": true
+        },
+        {
+          "type": "implies_expression",
           "named": true
         },
         {
@@ -264,6 +272,10 @@
         },
         {
           "type": "if_expression",
+          "named": true
+        },
+        {
+          "type": "implies_expression",
           "named": true
         },
         {
@@ -476,6 +488,10 @@
             "named": true
           },
           {
+            "type": "implies_expression",
+            "named": true
+          },
+          {
             "type": "index_expression",
             "named": true
           },
@@ -583,6 +599,10 @@
           },
           {
             "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "implies_expression",
             "named": true
           },
           {
@@ -696,6 +716,10 @@
             "named": true
           },
           {
+            "type": "implies_expression",
+            "named": true
+          },
+          {
             "type": "index_expression",
             "named": true
           },
@@ -793,6 +817,10 @@
           },
           {
             "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "implies_expression",
             "named": true
           },
           {
@@ -897,6 +925,10 @@
           },
           {
             "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "implies_expression",
             "named": true
           },
           {
@@ -1033,6 +1065,10 @@
           "named": true
         },
         {
+          "type": "property_block",
+          "named": true
+        },
+        {
           "type": "struct_declaration",
           "named": true
         },
@@ -1153,6 +1189,10 @@
             "named": true
           },
           {
+            "type": "implies_expression",
+            "named": true
+          },
+          {
             "type": "index_expression",
             "named": true
           },
@@ -1250,6 +1290,10 @@
           },
           {
             "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "implies_expression",
             "named": true
           },
           {
@@ -1404,6 +1448,10 @@
           "named": true
         },
         {
+          "type": "implies_expression",
+          "named": true
+        },
+        {
           "type": "index_expression",
           "named": true
         },
@@ -1555,6 +1603,10 @@
             "named": true
           },
           {
+            "type": "implies_expression",
+            "named": true
+          },
+          {
             "type": "index_expression",
             "named": true
           },
@@ -1703,6 +1755,10 @@
             "named": true
           },
           {
+            "type": "implies_expression",
+            "named": true
+          },
+          {
             "type": "index_expression",
             "named": true
           },
@@ -1753,6 +1809,128 @@
           {
             "type": "variant_expression",
             "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "contract_clause",
+    "named": true,
+    "fields": {
+      "condition": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "arrow_closure",
+            "named": true
+          },
+          {
+            "type": "binary_expression",
+            "named": true
+          },
+          {
+            "type": "block",
+            "named": true
+          },
+          {
+            "type": "brace_construct_expression",
+            "named": true
+          },
+          {
+            "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "collect_expression",
+            "named": true
+          },
+          {
+            "type": "construct_expression",
+            "named": true
+          },
+          {
+            "type": "dot_shorthand",
+            "named": true
+          },
+          {
+            "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "implies_expression",
+            "named": true
+          },
+          {
+            "type": "index_expression",
+            "named": true
+          },
+          {
+            "type": "jsx_element",
+            "named": true
+          },
+          {
+            "type": "jsx_fragment",
+            "named": true
+          },
+          {
+            "type": "jsx_self_closing",
+            "named": true
+          },
+          {
+            "type": "match_expression",
+            "named": true
+          },
+          {
+            "type": "member_expression",
+            "named": true
+          },
+          {
+            "type": "pipe_expression",
+            "named": true
+          },
+          {
+            "type": "primary_expression",
+            "named": true
+          },
+          {
+            "type": "return_statement",
+            "named": true
+          },
+          {
+            "type": "tagged_template_expression",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "unwrap_expression",
+            "named": true
+          },
+          {
+            "type": "variant_expression",
+            "named": true
+          }
+        ]
+      },
+      "kind": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "ensures",
+            "named": false
+          },
+          {
+            "type": "invariant",
+            "named": false
+          },
+          {
+            "type": "requires",
+            "named": false
           }
         ]
       }
@@ -1875,6 +2053,10 @@
           },
           {
             "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "implies_expression",
             "named": true
           },
           {
@@ -2047,6 +2229,10 @@
           "named": true
         },
         {
+          "type": "implies_expression",
+          "named": true
+        },
+        {
           "type": "index_expression",
           "named": true
         },
@@ -2211,6 +2397,16 @@
           }
         ]
       }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "contract_clause",
+          "named": true
+        }
+      ]
     }
   },
   {
@@ -2526,6 +2722,10 @@
             "named": true
           },
           {
+            "type": "implies_expression",
+            "named": true
+          },
+          {
             "type": "index_expression",
             "named": true
           },
@@ -2680,6 +2880,218 @@
     }
   },
   {
+    "type": "implies_expression",
+    "named": true,
+    "fields": {
+      "left": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "arrow_closure",
+            "named": true
+          },
+          {
+            "type": "binary_expression",
+            "named": true
+          },
+          {
+            "type": "block",
+            "named": true
+          },
+          {
+            "type": "brace_construct_expression",
+            "named": true
+          },
+          {
+            "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "collect_expression",
+            "named": true
+          },
+          {
+            "type": "construct_expression",
+            "named": true
+          },
+          {
+            "type": "dot_shorthand",
+            "named": true
+          },
+          {
+            "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "implies_expression",
+            "named": true
+          },
+          {
+            "type": "index_expression",
+            "named": true
+          },
+          {
+            "type": "jsx_element",
+            "named": true
+          },
+          {
+            "type": "jsx_fragment",
+            "named": true
+          },
+          {
+            "type": "jsx_self_closing",
+            "named": true
+          },
+          {
+            "type": "match_expression",
+            "named": true
+          },
+          {
+            "type": "member_expression",
+            "named": true
+          },
+          {
+            "type": "pipe_expression",
+            "named": true
+          },
+          {
+            "type": "primary_expression",
+            "named": true
+          },
+          {
+            "type": "return_statement",
+            "named": true
+          },
+          {
+            "type": "tagged_template_expression",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "unwrap_expression",
+            "named": true
+          },
+          {
+            "type": "variant_expression",
+            "named": true
+          }
+        ]
+      },
+      "operator": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "implies",
+            "named": false
+          }
+        ]
+      },
+      "right": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "arrow_closure",
+            "named": true
+          },
+          {
+            "type": "binary_expression",
+            "named": true
+          },
+          {
+            "type": "block",
+            "named": true
+          },
+          {
+            "type": "brace_construct_expression",
+            "named": true
+          },
+          {
+            "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "collect_expression",
+            "named": true
+          },
+          {
+            "type": "construct_expression",
+            "named": true
+          },
+          {
+            "type": "dot_shorthand",
+            "named": true
+          },
+          {
+            "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "implies_expression",
+            "named": true
+          },
+          {
+            "type": "index_expression",
+            "named": true
+          },
+          {
+            "type": "jsx_element",
+            "named": true
+          },
+          {
+            "type": "jsx_fragment",
+            "named": true
+          },
+          {
+            "type": "jsx_self_closing",
+            "named": true
+          },
+          {
+            "type": "match_expression",
+            "named": true
+          },
+          {
+            "type": "member_expression",
+            "named": true
+          },
+          {
+            "type": "pipe_expression",
+            "named": true
+          },
+          {
+            "type": "primary_expression",
+            "named": true
+          },
+          {
+            "type": "return_statement",
+            "named": true
+          },
+          {
+            "type": "tagged_template_expression",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
+            "named": true
+          },
+          {
+            "type": "unwrap_expression",
+            "named": true
+          },
+          {
+            "type": "variant_expression",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "import_declaration",
     "named": true,
     "fields": {},
@@ -2786,6 +3198,10 @@
             "named": true
           },
           {
+            "type": "implies_expression",
+            "named": true
+          },
+          {
             "type": "index_expression",
             "named": true
           },
@@ -2877,6 +3293,10 @@
           },
           {
             "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "implies_expression",
             "named": true
           },
           {
@@ -3191,6 +3611,10 @@
         },
         {
           "type": "if_expression",
+          "named": true
+        },
+        {
+          "type": "implies_expression",
           "named": true
         },
         {
@@ -3540,6 +3964,10 @@
           "named": true
         },
         {
+          "type": "implies_expression",
+          "named": true
+        },
+        {
           "type": "index_expression",
           "named": true
         },
@@ -3706,6 +4134,10 @@
             "named": true
           },
           {
+            "type": "implies_expression",
+            "named": true
+          },
+          {
             "type": "index_expression",
             "named": true
           },
@@ -3854,6 +4286,10 @@
             "named": true
           },
           {
+            "type": "implies_expression",
+            "named": true
+          },
+          {
             "type": "index_expression",
             "named": true
           },
@@ -3964,6 +4400,10 @@
             "named": true
           },
           {
+            "type": "implies_expression",
+            "named": true
+          },
+          {
             "type": "index_expression",
             "named": true
           },
@@ -4061,6 +4501,10 @@
           },
           {
             "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "implies_expression",
             "named": true
           },
           {
@@ -4348,6 +4792,10 @@
             "named": true
           },
           {
+            "type": "implies_expression",
+            "named": true
+          },
+          {
             "type": "index_expression",
             "named": true
           },
@@ -4489,6 +4937,10 @@
           },
           {
             "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "implies_expression",
             "named": true
           },
           {
@@ -4687,6 +5139,10 @@
           "named": true
         },
         {
+          "type": "implies_expression",
+          "named": true
+        },
+        {
           "type": "index_expression",
           "named": true
         },
@@ -4786,6 +5242,10 @@
             "named": true
           },
           {
+            "type": "implies_expression",
+            "named": true
+          },
+          {
             "type": "index_expression",
             "named": true
           },
@@ -4877,6 +5337,10 @@
           },
           {
             "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "implies_expression",
             "named": true
           },
           {
@@ -5051,6 +5515,102 @@
     "fields": {}
   },
   {
+    "type": "property_block",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
+      "parameters": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "parameter_list",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "assert_statement",
+          "named": true
+        },
+        {
+          "type": "const_declaration",
+          "named": true
+        },
+        {
+          "type": "default_export_declaration",
+          "named": true
+        },
+        {
+          "type": "enum_declaration",
+          "named": true
+        },
+        {
+          "type": "export_declaration",
+          "named": true
+        },
+        {
+          "type": "expression_statement",
+          "named": true
+        },
+        {
+          "type": "function_declaration",
+          "named": true
+        },
+        {
+          "type": "impl_block",
+          "named": true
+        },
+        {
+          "type": "import_declaration",
+          "named": true
+        },
+        {
+          "type": "internal_declaration",
+          "named": true
+        },
+        {
+          "type": "property_block",
+          "named": true
+        },
+        {
+          "type": "struct_declaration",
+          "named": true
+        },
+        {
+          "type": "test_block",
+          "named": true
+        },
+        {
+          "type": "trait_declaration",
+          "named": true
+        },
+        {
+          "type": "type_declaration",
+          "named": true
+        },
+        {
+          "type": "use_declaration",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "qualified_type",
     "named": true,
     "fields": {},
@@ -5133,6 +5693,10 @@
           },
           {
             "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "implies_expression",
             "named": true
           },
           {
@@ -5479,6 +6043,10 @@
           "named": true
         },
         {
+          "type": "implies_expression",
+          "named": true
+        },
+        {
           "type": "index_expression",
           "named": true
         },
@@ -5584,6 +6152,10 @@
           "named": true
         },
         {
+          "type": "property_block",
+          "named": true
+        },
+        {
           "type": "struct_declaration",
           "named": true
         },
@@ -5648,6 +6220,10 @@
         },
         {
           "type": "if_expression",
+          "named": true
+        },
+        {
+          "type": "implies_expression",
           "named": true
         },
         {
@@ -5825,6 +6401,10 @@
             "named": true
           },
           {
+            "type": "implies_expression",
+            "named": true
+          },
+          {
             "type": "index_expression",
             "named": true
           },
@@ -5932,6 +6512,10 @@
         },
         {
           "type": "if_expression",
+          "named": true
+        },
+        {
+          "type": "implies_expression",
           "named": true
         },
         {
@@ -6065,6 +6649,10 @@
         },
         {
           "type": "internal_declaration",
+          "named": true
+        },
+        {
+          "type": "property_block",
           "named": true
         },
         {
@@ -6271,6 +6859,10 @@
         },
         {
           "type": "if_expression",
+          "named": true
+        },
+        {
+          "type": "implies_expression",
           "named": true
         },
         {
@@ -6672,6 +7264,10 @@
             "named": true
           },
           {
+            "type": "implies_expression",
+            "named": true
+          },
+          {
             "type": "index_expression",
             "named": true
           },
@@ -6807,6 +7403,10 @@
           "named": true
         },
         {
+          "type": "implies_expression",
+          "named": true
+        },
+        {
           "type": "index_expression",
           "named": true
         },
@@ -6917,6 +7517,10 @@
           },
           {
             "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "implies_expression",
             "named": true
           },
           {
@@ -7109,6 +7713,10 @@
           },
           {
             "type": "if_expression",
+            "named": true
+          },
+          {
+            "type": "implies_expression",
             "named": true
           },
           {
@@ -7591,6 +8199,10 @@
     "named": false
   },
   {
+    "type": "ensures",
+    "named": false
+  },
+  {
     "type": "enum",
     "named": false
   },
@@ -7631,11 +8243,19 @@
     "named": false
   },
   {
+    "type": "implies",
+    "named": false
+  },
+  {
     "type": "import",
     "named": false
   },
   {
     "type": "internal",
+    "named": false
+  },
+  {
+    "type": "invariant",
     "named": false
   },
   {
@@ -7676,6 +8296,14 @@
   },
   {
     "type": "parse",
+    "named": false
+  },
+  {
+    "type": "property",
+    "named": false
+  },
+  {
+    "type": "requires",
     "named": false
   },
   {

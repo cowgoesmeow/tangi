@@ -10,6 +10,47 @@ fn assert_fmt(input: &str, expected: &str) {
 }
 
 #[test]
+fn correctness_syntax_formats_and_roundtrips() {
+    for (input, expected) in [
+        (
+            "fn keep(x:boolean):boolean requires x ensures x implies result invariant x {x}",
+            "fn keep(x: boolean): boolean requires x ensures x implies result invariant x {\n    x\n}",
+        ),
+        (
+            "property \"identity\"(x:boolean,){assert x implies x}",
+            "property \"identity\" (x: boolean) {\n    assert x implies x\n}",
+        ),
+    ] {
+        assert_fmt(input, expected);
+        let formatted = format(input).expect("correctness syntax formats");
+        assert_eq!(format(&formatted).as_deref(), Some(formatted.as_str()));
+    }
+}
+
+#[test]
+fn correctness_words_remain_contextual_identifiers() {
+    let source = "const implies=true\nconst property=implies\nfn ensures(requires:boolean):boolean{requires}";
+    let formatted = format(source).expect("contextual names remain valid");
+    assert!(formatted.contains("const implies = true"));
+    assert!(formatted.contains("const property = implies"));
+    assert!(formatted.contains("fn ensures(requires: boolean): boolean"));
+    assert_eq!(format(&formatted).as_deref(), Some(formatted.as_str()));
+    assert_fmt("implies implies implies", "implies implies implies");
+}
+
+#[test]
+fn malformed_correctness_syntax_is_not_formatted() {
+    for input in [
+        "fn bad(): boolean ensures { true }",
+        "property \"missing type\" (x) { assert x }",
+        "property \"missing parameters\" { assert true }",
+        "fn bad(): boolean requires true, ensures true { true }",
+    ] {
+        assert!(format(input).is_none(), "{input}");
+    }
+}
+
+#[test]
 fn record_destructuring_function_parameters_preserve_aliases() {
     for (input, expected) in [
         (

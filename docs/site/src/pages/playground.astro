@@ -409,7 +409,7 @@
 
         if (stream.match(/^[a-zA-Z_]\w*/)) {
           let w = stream.current();
-          if (['fn','const','let','if','else','match','type','struct','enum','import','export','from','use','for','trait','impl','opaque','trusted','test','assert','when','async','await','self','todo','unreachable'].includes(w)) return 'keyword';
+          if (['fn','const','let','if','else','match','type','struct','enum','import','export','from','use','for','trait','impl','opaque','trusted','test','assert','when','async','await','self','todo','unreachable'].includes(w) || (!/\.\s*$/.test(stream.string.slice(0, stream.start)) && ((w === 'property' && /^\s*"/.test(stream.string.slice(stream.pos))) || (['requires','ensures','invariant','implies'].includes(w) && !/^(?:\s*[:=]|\()/.test(stream.string.slice(stream.pos)))))) return 'keyword';
           if (['true','false'].includes(w)) return 'atom';
           if (w === '_') return 'placeholder';
           if (['Ok','Err','Some','None'].includes(w)) return 'variant';

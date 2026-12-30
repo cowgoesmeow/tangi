@@ -60,6 +60,7 @@ pub fn watch_program_signature(program: &crate::parser::ast::Program) -> Option<
                     type_params,
                     params,
                     return_type,
+                    contracts,
                     body: _,
                 } = function;
                 serde_json::json!({
@@ -71,6 +72,7 @@ pub fn watch_program_signature(program: &crate::parser::ast::Program) -> Option<
                         "type_params": type_params,
                         "params": params,
                         "return_type": return_type,
+                        "contracts": contracts,
                     }}
                 })
             }

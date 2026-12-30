@@ -58,6 +58,22 @@ def apply_edits(source: str, edits: list[dict]) -> str:
 
 
 class TestPrepareRename:
+    def test_only_the_implicit_contract_result_is_read_only(self, lsp):
+        source = (
+            "fn id(x: number): number ensures result == x { x }\n"
+            "fn ordinary(result: number): number { result }\n"
+        )
+        open_doc(lsp, URI, source)
+        line, col = at(source, "result")
+        assert lsp.prepare_rename(URI, line, col)["result"] is None
+        assert lsp.rename(URI, line, col, "answer")["result"] is None
+        line, col = at(source, "result", nth=2)
+        edits = edits_for(lsp.rename(URI, line, col, "answer"), URI)
+        assert apply_edits(source, edits) == (
+            "fn id(x: number): number ensures result == x { x }\n"
+            "fn ordinary(answer: number): number { answer }\n"
+        )
+
     def test_returns_range_on_fn_definition(self, lsp):
         open_doc(lsp, URI, F.GOTO_DEF)
         line, col = at(F.GOTO_DEF, "add")

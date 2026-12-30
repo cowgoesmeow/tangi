@@ -1,5 +1,11 @@
 # Changelog
 
+## [Tangi 0.49.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.49.0)
+
+- Write `requires`, `ensures` and `invariant` on a function. Refer to its returned value as `result` and express conditional guarantees with `implies`. Calls check these clauses at runtime; the checker also diagnoses known bad arguments.
+- Use `property` blocks to generate typed inputs and shrink failures under the test runner.
+- Check the same contracts with `tangi prove` or verify a file with `tangi verify`. Verification includes records, variants, options, pattern matching and obligations at calls in the supported pure subset. A passing test is not a proof.
+
 ## [Tangi 0.48.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.48.0)
 
 - Run `tangi api check --rollback` to check both upgrade and rollback against the same snapshot. The default still allows compatible additions.

@@ -444,10 +444,18 @@ fn collect_constructors_from_jsx(jsx: &TypedJsxElement, names: &mut HashSet<Stri
 fn collect_constructors_from_item(item: &TypedItem, names: &mut HashSet<String>) {
     match &item.kind {
         ItemKind::Const(decl) => collect_constructors_from_expr(&decl.value, names),
-        ItemKind::Function(decl) => collect_constructors_from_expr(&decl.body, names),
+        ItemKind::Function(decl) => {
+            collect_constructors_from_expr(&decl.body, names);
+            for contract in &decl.contracts {
+                collect_constructors_from_expr(&contract.condition, names);
+            }
+        }
         ItemKind::ForBlock(block) => {
             for func in &block.functions {
                 collect_constructors_from_expr(&func.body, names);
+                for contract in &func.contracts {
+                    collect_constructors_from_expr(&contract.condition, names);
+                }
             }
         }
         ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => {
@@ -653,6 +661,9 @@ fn collect_value_names_from_item<T>(
         ItemKind::Const(decl) => collect_value_names_from_expr(&decl.value, names),
         ItemKind::Function(decl) => {
             collect_value_names_from_expr(&decl.body, names);
+            for contract in &decl.contracts {
+                collect_value_names_from_expr(&contract.condition, names);
+            }
             for param in &decl.params {
                 if let Some(default) = &param.default {
                     collect_value_names_from_expr(default, names);
@@ -662,6 +673,9 @@ fn collect_value_names_from_item<T>(
         ItemKind::ForBlock(block) => {
             for func in &block.functions {
                 collect_value_names_from_expr(&func.body, names);
+                for contract in &func.contracts {
+                    collect_value_names_from_expr(&contract.condition, names);
+                }
                 for param in &func.params {
                     if let Some(default) = &param.default {
                         collect_value_names_from_expr(default, names);
@@ -673,13 +687,18 @@ fn collect_value_names_from_item<T>(
             collect_value_names_from_expr(expr, names)
         }
         ItemKind::TestBlock(test) => {
+            for param in &test.params {
+                if let Some(default) = &param.default {
+                    collect_value_names_from_expr(default, names);
+                }
+            }
             for statement in &test.body {
                 match statement {
                     crate::parser::ast::TestStatement::Assert(expr, _)
                     | crate::parser::ast::TestStatement::Expr(expr) => {
                         collect_value_names_from_expr(expr, names)
                     }
-                    crate::parser::ast::TestStatement::Let(decl) => {
+                    crate::parser::ast::TestStatement::Let(decl, _) => {
                         collect_value_names_from_expr(&decl.value, names)
                     }
                 }

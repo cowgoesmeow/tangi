@@ -24,6 +24,9 @@
 "when" @keyword
 "collect" @keyword
 "use" @keyword
+(property_block "property" @keyword)
+(contract_clause kind: _ @keyword)
+(implies_expression "implies" @operator)
 
 ; ── Self ────────────────────────────────────────────────
 (self) @variable.builtin
@@ -37,13 +40,13 @@
 (mock_expression "mock" @keyword)
 
 ; ── Literals ─────────────────────────────────────────────
-(number) @constant.numeric
+(number) @number
 (string) @string
 (template_literal) @string
 (template_interpolation
   "${" @punctuation.special
   "}" @punctuation.special)
-(boolean) @constant.builtin.boolean
+(boolean) @boolean
 (null) @constant.builtin
 (underscore) @variable.builtin
 (unit_value) @constant.builtin
@@ -105,7 +108,7 @@
 ; ── Dot shorthand ────────────────────────────────────────
 (dot_shorthand
   "." @punctuation.delimiter
-  field: (identifier) @variable.other.member)
+  field: (identifier) @property)
 
 ; ── Operators ────────────────────────────────────────────
 "|>" @operator
@@ -125,7 +128,7 @@
   name: (type_identifier) @constructor)
 
 (variant_field
-  name: [(identifier) (type_identifier) (keyword_property)] @variable.other.member)
+  name: [(identifier) (type_identifier) (keyword_property)] @property)
 
 (variant_pattern
   name: (type_identifier) @constructor)
@@ -134,7 +137,7 @@
   qualifier: (type_identifier) @type)
 
 (variant_field_pattern
-  name: [(identifier) (type_identifier) (keyword_property)] @variable.other.member)
+  name: [(identifier) (type_identifier) (keyword_property)] @property)
 
 (variant_expression
   variant: (type_identifier) @constructor)
@@ -146,7 +149,7 @@
   type: (type_identifier) @constructor)
 
 (brace_construct_field
-  name: [(identifier) (type_identifier) (keyword_property)] @variable.other.member)
+  name: [(identifier) (type_identifier) (keyword_property)] @property)
 
 ; ── Traits ──────────────────────────────────────────────
 (trait_declaration
@@ -157,7 +160,7 @@
 
 ; ── Record fields ────────────────────────────────────────
 (record_field
-  name: [(identifier) (type_identifier) (keyword_property)] @variable.other.member)
+  name: [(identifier) (type_identifier) (keyword_property)] @property)
 
 ; ── Match ────────────────────────────────────────────────
 (match_arm
@@ -244,7 +247,7 @@
   type: (identifier) @type)
 
 (member_expression
-  property: [(identifier) (keyword_property) (number)] @variable.other.member)
+  property: [(identifier) (keyword_property) (number)] @property)
 
 ((member_expression property: (identifier) @keyword)
   (#eq? @keyword "await"))
@@ -255,7 +258,7 @@
 
 ; A keyword standing in a property position reads as a property, not as a keyword.
 ; This pattern comes last so it wins over the keyword patterns above.
-(keyword_property) @variable.other.member
+(keyword_property) @property
 
-(argument label: [(identifier) (keyword_property)] @variable.other.member)
-(record_pattern_field name: [(identifier) (type_identifier) (keyword_property)] @variable.other.member)
+(argument label: [(identifier) (keyword_property)] @property)
+(record_pattern_field name: [(identifier) (type_identifier) (keyword_property)] @property)

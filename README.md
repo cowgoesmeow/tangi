@@ -8,7 +8,7 @@ Tangi is a statically typed language that compiles to readable TypeScript. Compo
 
 [Guide](https://tangi.cowgoesmoo.org/) · [Agent reference](https://tangi.cowgoesmoo.org/reference.md) · [Moving from Floe](tangi-roadmap/COMPATIBILITY.md#upgrade-and-rollback)
 
-Install with `mise use github:cowgoesmeow/tangi@0.48.0`, then run `mise exec -- tangi --version`. [Download the compiler, checksums and VSIX](https://github.com/cowgoesmeow/tangi/releases/tag/v0.48.0) or install [Tangi on Open VSX](https://open-vsx.org/extension/cowgoesmoo/tangi).
+Install with `mise use github:cowgoesmeow/tangi@0.49.0`, then run `mise exec -- tangi --version`. [Download the compiler, checksums and VSIX](https://github.com/cowgoesmeow/tangi/releases/tag/v0.49.0) or install [Tangi on Open VSX](https://open-vsx.org/extension/cowgoesmoo/tangi).
 
 Build this checkout with `bun install --frozen-lockfile` and `cargo build --locked -p tangi`. Run `target/debug/tangi check examples/todo-app/src`. For [local Linux packages](docs/site/src/content/docs/docs/reference/cli.md#local-linux-packages), use `bun run dist:verify` on Linux x64 glibc.
 

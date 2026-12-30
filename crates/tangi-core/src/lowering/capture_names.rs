@@ -101,8 +101,9 @@ fn item_bindings(item: &TypedItem, names: &mut HashSet<String>) {
             }
         }
         ItemKind::TestBlock(test) => {
+            parameters(&test.params, names);
             for statement in &test.body {
-                if let TestStatement::Let(decl) = statement {
+                if let TestStatement::Let(decl, _) = statement {
                     binding(&decl.binding, names);
                 }
             }

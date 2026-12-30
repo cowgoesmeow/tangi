@@ -44,6 +44,12 @@ pub(super) struct Options {
     /// Host for portable ES suites (bun or node); never widens checked APIs
     #[arg(long, value_parser = ["bun", "node"])]
     pub host: Option<String>,
+    /// Replay property inputs from an unsigned 32-bit seed
+    #[arg(long, conflicts_with = "expect_error")]
+    pub seed: Option<u32>,
+    /// Number of generated cases per property (default 100)
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=100_000), conflicts_with = "expect_error")]
+    pub runs: Option<u32>,
 }
 
 /// Check and test share package discovery; explicit paths remain narrow.
@@ -443,6 +449,8 @@ fn prepare_suite(
     let cache = (environment.is_none()
         && host == "bun"
         && !options.emit_only
+        && options.seed.is_none()
+        && options.runs.is_none()
         && !options.reporting.coverage
         && cache::closed_program(&parsed.1))
     .then(|| cache::Cache::new(&root, file, &parsed.0, cases))
@@ -490,7 +498,7 @@ fn prepare_suite(
     let stack_mapper = stack::mapper(&artifacts, &originals, &entry, &root)?;
     artifacts.insert(
         entry.clone(),
-        neutral_entry(&module, &source_name, cases, &stack_mapper)?,
+        neutral_entry(&module, &source_name, cases, &stack_mapper, options)?,
     );
     if matches!(host, "node" | "bun") {
         artifacts.insert(runner.clone(), native_entry(&entry, host, name)?);
@@ -680,6 +688,7 @@ fn neutral_entry(
     source: &str,
     cases: &[Value],
     stack_mapper: &str,
+    options: &Options,
 ) -> Result<String> {
     Ok(format!(
         r#"{stack_mapper}
@@ -692,7 +701,7 @@ export async function register(register) {{
     if (cases[index]?.name !== name) throw new Error('unexpected test registration: ' + name);
     const blockLocation = `${{source}}:${{cases[index].line}}:${{cases[index].column}}`;
     register(name, async () => {{
-      try {{ await callback(); }}
+      try {{ await callback({seed}, {runs}); }}
       catch (error) {{
         const assertion = /assertion failed at byte (\d+)/.exec(error?.message ?? '');
         const point = cases[index].statements.find(point => point.byte === error?.__tangi_statement)
@@ -717,6 +726,8 @@ export async function register(register) {{
 }}
 "#,
         cases = serde_json::to_string(cases)?,
+        seed = options.seed.unwrap_or(0x7461_6e67),
+        runs = options.runs.unwrap_or(100),
         source = json!(source),
         module = json!(format!("./{module}"))
     ))

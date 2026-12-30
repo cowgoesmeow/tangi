@@ -85,6 +85,7 @@ module.exports = grammar({
       "or",
       "pipe",
       "unwrap",
+      "implies",
       "assign",
     ],
   ],
@@ -106,6 +107,7 @@ module.exports = grammar({
         $.impl_block,
         $.trait_declaration,
         $.test_block,
+        $.property_block,
         $.use_declaration,
         $.expression_statement,
       ),
@@ -184,6 +186,16 @@ module.exports = grammar({
         "}",
       ),
 
+    property_block: ($) =>
+      seq(
+        "property",
+        field("name", $.string),
+        field("parameters", $.parameter_list),
+        "{",
+        repeat(choice($.assert_statement, $._item)),
+        "}",
+      ),
+
     assert_statement: ($) =>
       seq("assert", field("expression", $._expression)),
 
@@ -212,7 +224,14 @@ module.exports = grammar({
         optional(field("type_parameters", $.type_parameters)),
         field("parameters", $.parameter_list),
         optional(seq(":", field("return_type", $._type_expression))),
+        repeat($.contract_clause),
         field("body", $.block),
+      ),
+
+    contract_clause: ($) =>
+      seq(
+        field("kind", choice("requires", "ensures", "invariant")),
+        field("condition", $._expression),
       ),
 
     parameter_list: ($) => seq("(", commaSep($.parameter), optional(","), ")"),
@@ -504,6 +523,7 @@ module.exports = grammar({
       choice(
         $.primary_expression,
         $.binary_expression,
+        $.implies_expression,
         $.unary_expression,
         $.pipe_expression,
         $.unwrap_expression,
@@ -617,6 +637,13 @@ module.exports = grammar({
 
     underscore: ($) => "_",
 
+
+    implies_expression: ($) =>
+      prec.right("implies", seq(
+        field("left", $._expression),
+        field("operator", "implies"),
+        field("right", $._expression),
+      )),
     // ── Binary expressions ──────────────────────────────────
 
     binary_expression: ($) =>

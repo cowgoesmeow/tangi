@@ -1,0 +1,187 @@
+==================
+Contracts and typed properties
+==================
+fn update(current: Visibility, patch: VisibilityPatch): Visibility
+  requires current.showEmail == true
+  ensures patch.showEmail == None implies result.showEmail == current.showEmail
+  invariant current.showEmail == true
+  ensures true implies false implies true
+{ current }
+property "idempotent" (current: Visibility, patch: VisibilityPatch,) {
+  const once = update(current, patch)
+  assert once == update(once, patch)
+}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (identifier)
+        (type_identifier))
+      (parameter
+        (identifier)
+        (type_identifier)))
+    (type_identifier)
+    (contract_clause
+      (binary_expression
+        (member_expression
+          (primary_expression
+            (identifier))
+          (identifier))
+        (operator)
+        (primary_expression
+          (boolean))))
+    (contract_clause
+      (implies_expression
+        (binary_expression
+          (member_expression
+            (primary_expression
+              (identifier))
+            (identifier))
+          (operator)
+          (primary_expression
+            (type_identifier)))
+        (binary_expression
+          (member_expression
+            (primary_expression
+              (identifier))
+            (identifier))
+          (operator)
+          (member_expression
+            (primary_expression
+              (identifier))
+            (identifier)))))
+    (contract_clause
+      (binary_expression
+        (member_expression
+          (primary_expression
+            (identifier))
+          (identifier))
+        (operator)
+        (primary_expression
+          (boolean))))
+    (contract_clause
+      (implies_expression
+        (primary_expression
+          (boolean))
+        (implies_expression
+          (primary_expression
+            (boolean))
+          (primary_expression
+            (boolean)))))
+    (block
+      (expression_statement
+        (primary_expression
+          (identifier)))))
+  (property_block
+    (string
+      (string_content))
+    (parameter_list
+      (parameter
+        (identifier)
+        (type_identifier))
+      (parameter
+        (identifier)
+        (type_identifier)))
+    (const_declaration
+      (identifier)
+      (call_expression
+        (primary_expression
+          (identifier))
+        (argument_list
+          (argument
+            (primary_expression
+              (identifier)))
+          (argument
+            (primary_expression
+              (identifier))))))
+    (assert_statement
+      (binary_expression
+        (primary_expression
+          (identifier))
+        (operator)
+        (call_expression
+          (primary_expression
+            (identifier))
+          (argument_list
+            (argument
+              (primary_expression
+                (identifier)))
+            (argument
+              (primary_expression
+                (identifier)))))))))
+
+==================
+Contract words remain identifiers
+==================
+const requires = true
+const ensures = requires
+fn invariant(implies: boolean): boolean { implies }
+const property = invariant(ensures)
+const fields = { requires: true, ensures: false, invariant: true, implies: false, property: true }
+const value = fields.requires
+
+---
+
+(source_file
+  (const_declaration
+    (identifier)
+    (primary_expression
+      (boolean)))
+  (const_declaration
+    (identifier)
+    (primary_expression
+      (identifier)))
+  (function_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (identifier)
+        (primitive_type)))
+    (primitive_type)
+    (block
+      (expression_statement
+        (primary_expression
+          (identifier)))))
+  (const_declaration
+    (identifier)
+    (call_expression
+      (primary_expression
+        (identifier))
+      (argument_list
+        (argument
+          (primary_expression
+            (identifier))))))
+  (const_declaration
+    (identifier)
+    (primary_expression
+      (object_literal
+        (brace_construct_field
+          (identifier)
+          (primary_expression
+            (boolean)))
+        (brace_construct_field
+          (identifier)
+          (primary_expression
+            (boolean)))
+        (brace_construct_field
+          (identifier)
+          (primary_expression
+            (boolean)))
+        (brace_construct_field
+          (identifier)
+          (primary_expression
+            (boolean)))
+        (brace_construct_field
+          (identifier)
+          (primary_expression
+            (boolean))))))
+  (const_declaration
+    (identifier)
+    (member_expression
+      (primary_expression
+        (identifier))
+      (identifier))))

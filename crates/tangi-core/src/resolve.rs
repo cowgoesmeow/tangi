@@ -526,6 +526,8 @@ pub struct ImportedFunction {
     pub name: String,
     pub type_params: Vec<crate::parser::ast::TypeParam>,
     pub params: Vec<crate::parser::ast::Param>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contracts: Vec<crate::parser::ast::Contract>,
     pub return_type: Option<TypeExpr>,
 }
 
@@ -537,6 +539,7 @@ impl From<&FunctionDecl> for ImportedFunction {
             name: decl.name.clone(),
             type_params: decl.type_params.clone(),
             params: decl.params.clone(),
+            contracts: decl.contracts.clone(),
             return_type: decl.return_type.clone(),
         }
     }

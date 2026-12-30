@@ -10,10 +10,10 @@ Tangi is pre-1.0 software. The compiler may have bugs, and the language syntax, 
 
 From a Tangi source checkout, run `cargo install --locked --path crates/tangi-cli` and check `tangi --version`.
 
-Pin a [Tangi release](https://github.com/cowgoesmeow/tangi/releases) with [mise](https://mise.jdx.dev/getting-started.html). For example, for 0.48.0:
+Pin a [Tangi release](https://github.com/cowgoesmeow/tangi/releases) with [mise](https://mise.jdx.dev/getting-started.html). For example, for 0.49.0:
 
 ```bash
-mise use github:cowgoesmeow/tangi@0.48.0
+mise use github:cowgoesmeow/tangi@0.49.0
 mise exec -- tangi --version
 ```
 

@@ -32,6 +32,7 @@ verify() {
   "${tests[@]}" -p tangi-lsp --lib -E 'test(=tests::imported_private_record_intersection_reports_missing_member_at_argument)'
   for suite in snapshot_errors parse_runtime npm_exports_resolution concurrency_runtime \
     pattern_admissibility array_pattern_coverage named_variant_pattern_labels \
+    function_contract_codegen function_contract_runtime \
     propagation_receiver_runtime implicit_async_lifting lifted_option_payloads native_response_contract \
     collect_boundaries stdlib_audit_runtime library_boundary_runtime stdlib_registry_report optional_import_boundary data_shapes union_boundary; do
     "${tests[@]}" -p tangi-core --test "$suite"

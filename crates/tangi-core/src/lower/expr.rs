@@ -145,6 +145,51 @@ impl Lowerer<'_> {
                 }
             }
 
+            SyntaxKind::IMPLIES_EXPR => {
+                let mut operands = Vec::new();
+                let mut saw_left = false;
+                let mut saw_operator = false;
+                for element in node.children_with_tokens() {
+                    match element {
+                        rowan::NodeOrToken::Node(child) => {
+                            if let Some(expr) = self.lower_expr_node(&child) {
+                                operands.push(expr);
+                                saw_left = true;
+                            }
+                        }
+                        rowan::NodeOrToken::Token(token) => {
+                            if saw_left
+                                && !saw_operator
+                                && token.kind() == SyntaxKind::IDENT
+                                && token.text() == "implies"
+                            {
+                                saw_operator = true;
+                            } else if let Some(expr) = self.token_to_expr(&token) {
+                                operands.push(expr);
+                                saw_left = true;
+                            }
+                        }
+                    }
+                }
+                let mut operands = operands.into_iter();
+                let left = operands.next()?;
+                let right = operands.next()?;
+                let negated = self.expr(
+                    ExprKind::Unary {
+                        op: super::UnaryOp::Not,
+                        operand: Box::new(left),
+                    },
+                    span,
+                );
+                Some(self.expr(
+                    ExprKind::Binary {
+                        left: Box::new(negated),
+                        op: super::BinOp::Or,
+                        right: Box::new(right),
+                    },
+                    span,
+                ))
+            }
             SyntaxKind::BINARY_EXPR => {
                 let op = self.find_binary_op(node)?;
                 let exprs = self.lower_child_exprs(node);

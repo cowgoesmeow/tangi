@@ -1,4 +1,5 @@
 mod attach;
+mod contracts;
 mod dispatch;
 mod resolution;
 pub use dispatch::Dispatch;
@@ -1267,6 +1268,7 @@ impl Checker {
 
         self.check_module_items(program);
         self.complete_type_arguments();
+        self.check_call_contracts(program);
         self.check_stdlib_callback_returns();
 
         self.check_default_exports(program);

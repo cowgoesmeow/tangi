@@ -519,6 +519,7 @@ pub(crate) struct TypeScriptGenerator<'a> {
     /// One module-local helper, named against bindings in every nested scope.
     pub(super) filter_map_helper: Option<String>,
     pub(super) property_helper: Option<String>,
+    pub(super) generated_property_helper: Option<String>,
     pub(super) model_helper: Option<String>,
     pub(super) record_helper: Option<String>,
     error_constructor: Option<String>,
@@ -558,6 +559,7 @@ impl<'a> TypeScriptGenerator<'a> {
             needs_deep_equal: false,
             filter_map_helper: None,
             property_helper: None,
+            generated_property_helper: None,
             model_helper: None,
             record_helper: None,
             error_constructor: None,
@@ -612,6 +614,7 @@ impl<'a> TypeScriptGenerator<'a> {
             || self.error_constructor.is_some()
             || self.filter_map_helper.is_some()
             || self.property_helper.is_some()
+            || self.generated_property_helper.is_some()
             || self.model_helper.is_some()
             || !self.projection_bindings.is_empty())
             && !program.items.iter().any(|item| match &item.kind {
@@ -700,6 +703,10 @@ impl<'a> TypeScriptGenerator<'a> {
             prefix.push(deep_equal_doc());
         }
         for (binding, helper) in [
+            (
+                &self.generated_property_helper,
+                include_str!("property_runtime.ts"),
+            ),
             (
                 &self.property_helper,
                 include_str!("../../stdlib/property.ts.inc"),

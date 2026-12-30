@@ -8,17 +8,17 @@ For a complete project, follow the steps below to count warm readings in a Tangi
 
 ## Install the compiler
 
-Use [mise](https://mise.jdx.dev/getting-started.html) to pin Tangi for this project and [Bun](https://bun.sh/) to run the example. The pin lets teammates rebuild the same JavaScript even when a newer compiler is available. You can also [download the compiler and checksums](https://github.com/cowgoesmeow/tangi/releases/tag/v0.48.0) for Linux x64 and ARM64 (glibc) or Windows x64.
+Use [mise](https://mise.jdx.dev/getting-started.html) to pin Tangi for this project and [Bun](https://bun.sh/) to run the example. The pin lets teammates rebuild the same JavaScript even when a newer compiler is available. You can also [download the compiler and checksums](https://github.com/cowgoesmeow/tangi/releases/tag/v0.49.0) for Linux x64 and ARM64 (glibc) or Windows x64.
 
 ```sh
-mise exec github:cowgoesmeow/tangi@0.48.0 -- tangi init ice-log
+mise exec github:cowgoesmeow/tangi@0.49.0 -- tangi init ice-log
 cd ice-log
-mise use github:cowgoesmeow/tangi@0.48.0
+mise use github:cowgoesmeow/tangi@0.49.0
 mise exec -- tangi --version
 bun install
 ```
 
-Expect `tangi 0.48.0`. If you installed the standalone binary, run `tangi init ice-log`, enter `ice-log` and run `bun install`. Use `tangi` directly instead of `mise exec -- tangi`.
+Expect `tangi 0.49.0`. If you installed the standalone binary, run `tangi init ice-log`, enter `ice-log` and run `bun install`. Use `tangi` directly instead of `mise exec -- tangi`.
 
 Commit `mise.toml` so teammates can run `mise install`. With mise activated you can omit `mise exec --`. If a published pin is missing from mise’s mirror, use `MISE_USE_VERSIONS_HOST=false mise install` to query GitHub directly. Do not bypass checksums or switch to `latest`. In PowerShell, set `$env:MISE_USE_VERSIONS_HOST = 'false'` first.
 Run `tangi upgrade --check` (or `:TangiCheckUpdates` in Neovim) to compare your compiler with the signed stable release. With Node 22+ and system tar, `tangi upgrade` installs a newer version side by side and prints its path. Try that executable before updating a team pin. The command doesn’t replace your shell’s compiler, edit mise settings or upgrade the editor extension.
@@ -48,7 +48,7 @@ Run `tangi run reading.tg` with Bun, or `tangi run reading.tg --host node` with 
 
 ### Use from source
 
-To work on the compiler itself, check out [the 0.48.0 source](https://github.com/cowgoesmeow/tangi/tree/v0.48.0). Run `bun install --frozen-lockfile` and `cargo build --locked --release -p tangi`. Add `target/release` to `PATH` or select its executable in your editor.
+To work on the compiler itself, check out [the 0.49.0 source](https://github.com/cowgoesmeow/tangi/tree/v0.49.0). Run `bun install --frozen-lockfile` and `cargo build --locked --release -p tangi`. Add `target/release` to `PATH` or select its executable in your editor.
 
 ## Package imports
 
