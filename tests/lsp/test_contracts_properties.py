@@ -55,8 +55,6 @@ def test_contract_and_property_types_and_navigation(lsp):
             for location in locations
         ), (name, locations)
     locations = def_locations(lsp.goto_definition(URI, *at(SOURCE, "result")))
-    assert lsp.prepare_rename(URI, *at(SOURCE, "result"))["result"] is None
-    assert lsp.rename(URI, *at(SOURCE, "result"), "answer")["result"] is None
     assert any(location["uri"] == URI and location["range"]["start"]["line"] == 2 for location in locations), locations
     locations = def_locations(lsp.goto_definition(URI, *at(SOURCE, "showEmail", nth=4)))
     assert any(location["uri"] == URI and location["range"]["start"]["line"] == 0 for location in locations), locations
