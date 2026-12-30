@@ -3,9 +3,9 @@
 //! `tangi verify` separately reasons about symbolic paths.
 use std::collections::HashMap;
 
-use crate::hir::{Argument, CallableId, Resolution};
+use crate::hir::{Argument, CallableId, Module, Resolution};
 use crate::parser::ast::{
-    Arg, BinOp, Contract, ContractKind, Expr, ExprKind, ItemKind, Param, Program, UnaryOp,
+    Arg, BinOp, Contract, ContractKind, Expr, ExprKind, ForBlock, ItemKind, Param, Program, UnaryOp,
 };
 use crate::walk::walk_program;
 
@@ -92,26 +92,21 @@ fn entry_contracts<'a>(
                     },
                 );
             }
-            ItemKind::ForBlock(block) => {
-                for function in &block.functions {
-                    if has_entry(&function.contracts)
-                        && let Some(owner) = block.type_name.base_name()
-                        && let Some(id) = hir.method(&owner, &function.name)
-                    {
-                        contracts.insert(
-                            id,
-                            Inputs {
-                                parameters: &function.params,
-                                clauses: &function.contracts,
-                            },
-                        );
-                    }
-                }
-            }
+            ItemKind::ForBlock(block) => index_methods(hir, block, &Module::Local, &mut contracts),
             ItemKind::Import(import) => {
                 let Some(source) = imports.get(&import.source) else {
                     continue;
                 };
+                for block in &source.for_blocks {
+                    let Some(owner) = block.type_name.base_name() else {
+                        continue;
+                    };
+                    let path = source
+                        .origins
+                        .get(&owner)
+                        .map_or_else(|| import.source.clone().into(), |(path, _)| path.clone());
+                    index_methods(hir, block, &Module::Source(path), &mut contracts);
+                }
                 for function in &source.function_decls {
                     if !has_entry(&function.contracts) {
                         continue;
@@ -133,6 +128,32 @@ fn entry_contracts<'a>(
         }
     }
     contracts
+}
+
+fn index_methods<'a>(
+    hir: &Resolution,
+    block: &'a ForBlock,
+    module: &Module,
+    contracts: &mut HashMap<CallableId, Inputs<'a>>,
+) {
+    let Some(owner) = block.type_name.base_name() else {
+        return;
+    };
+    for function in &block.functions {
+        if has_entry(&function.contracts)
+            && let Some(id) = hir.method(&owner, &function.name)
+            && &hir.declaration(id.0).module == module
+            && hir.declaration(id.0).span == Some(block.span)
+        {
+            contracts.insert(
+                id,
+                Inputs {
+                    parameters: &function.params,
+                    clauses: &function.contracts,
+                },
+            );
+        }
+    }
 }
 
 fn has_entry(contracts: &[Contract]) -> bool {

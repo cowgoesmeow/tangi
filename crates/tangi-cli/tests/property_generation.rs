@@ -24,6 +24,7 @@ fn structural_properties_cover_aliases_generic_records_and_payload_enums() {
 struct Box<T> { value: T }
 enum Flag { Off, On(boolean) }
 type Label = string
+property "nested boxes" (x: Box<Box<number>>) { assert x.value.value == x.value.value }
 property "preserve representations" (box: Box<Option<boolean>>, flags: Array<Flag>, label: Label, n: number, nullable: boolean | null, optionalNullable: Option<boolean | null>,) {
     assert match box.value { None -> true, Some(v) -> Some(v) == box.value }
     assert nullable == null || nullable == true || nullable == false

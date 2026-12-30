@@ -3,8 +3,44 @@ use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
 #[test]
+fn native_contracts_check_imported_methods() {
+    let module = Parser::new(
+        "export struct Counter { value: number }
+impl Counter { export fn add(self, n: number): number requires n > 0 { self.value + n } }",
+    )
+    .parse_program()
+    .unwrap();
+    let mut resolved = ResolvedImports::default();
+    for item in module.items {
+        match item.kind {
+            ItemKind::TypeDecl(decl) => resolved.type_decls.push(decl),
+            ItemKind::ForBlock(block) => resolved.for_blocks.push(block),
+            _ => panic!("expected a type or implementation"),
+        }
+    }
+    let program = Parser::new(
+        r#"import { Counter } from "./counter"
+        export fn bad(counter: Counter) { counter.add(0) }
+        export fn good(counter: Counter) { counter.add(1) }"#,
+    )
+    .parse_program()
+    .unwrap();
+    let diagnostics =
+        Checker::with_imports(HashMap::from([("./counter".into(), resolved)])).check(&program);
+    assert!(
+        has_error(&diagnostics, ErrorCode::ContractViolation),
+        "{diagnostics:?}"
+    );
+    assert_eq!(error_messages(&diagnostics).len(), 1, "{diagnostics:?}");
+}
+
+#[test]
 fn native_contracts_scope_results_and_require_boolean_conditions() {
     for (source, message) in [
+        (
+            r#"property "empty" (x: OneOf) { assert true }"#,
+            "cannot generate",
+        ),
         ("fn f(x: number) requires x { x }", "must be boolean"),
         (
             "fn f(x: number) ensures result + 1 { x }",
