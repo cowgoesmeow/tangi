@@ -317,6 +317,17 @@ fn native_record_counterexample_contains_typed_fields() {
 #[test]
 #[ignore = "requires Z3 on PATH"]
 fn caller_requires_are_path_sensitive_and_not_assumed() {
+    let entry = native(
+        "fn positive(x: number): number requires x > 0 { x }
+fn caller(x: number): number requires positive(x) > 0 { x }
+fn other(): boolean ensures result { true }",
+        "verify",
+        None,
+    );
+    assert_eq!(entry["outcome"]["status"], "unproved", "{entry}");
+    let failed = &entry["outcome"]["results"][0]["outcome"];
+    assert_eq!(failed["status"], "counterexample", "{entry}");
+    assert!(failed["inputs"]["x"].as_i64().unwrap() <= 0);
     let source = r#"
 fn positive(x: number): number requires x > 0 ensures result == x { x }
 fn guarded(x: number): number ensures result >= 0 {
