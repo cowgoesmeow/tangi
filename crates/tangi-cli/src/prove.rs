@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use tangi_core::checker::Checker;
 use tangi_core::diagnostic::Severity;
 use tangi_core::parser::Parser;
-use tangi_core::parser::ast::*;
+use tangi_core::parser::ast::{FunctionDecl, ItemKind, Program};
 
 #[derive(clap::Args)]
 pub struct Options {
@@ -61,7 +61,9 @@ fn load(path: &Path) -> Result<(String, Program)> {
 impl Options {
     pub fn run(self) -> Result<()> {
         let mut context = Vec::new();
-        let outcome = self.prepare(&mut context).unwrap_or_else(unsupported);
+        let outcome = self
+            .prepare(&mut context)
+            .unwrap_or_else(|error| unsupported(&error));
         if self.json {
             println!(
                 "{}",
@@ -210,7 +212,7 @@ impl VerifyOptions {
                 {
                     json!({"status":"not_applicable","reason":"no verification obligations"})
                 }
-                Err(error) => unsupported(error),
+                Err(error) => unsupported(&error),
             };
             results.push(json!({"name":name,"outcome":outcome}));
         }
@@ -227,7 +229,7 @@ impl VerifyOptions {
     }
 }
 
-fn unsupported(error: anyhow::Error) -> Value {
+fn unsupported(error: &anyhow::Error) -> Value {
     json!({"status":"unsupported","reason":format!("{error:#}")})
 }
 fn print_outcome(name: &str, outcome: &Value) {
@@ -341,17 +343,17 @@ fn specification(
             referenced(&value, &mut pending);
             constants.insert(name.clone(), value);
         }
-        if !engine.functions.contains_key(&name) {
-            if let Some((_, method)) = name.rsplit_once('.') {
-                let suffix = format!(".{method}");
-                pending.extend(
-                    engine
-                        .functions
-                        .keys()
-                        .filter(|candidate| candidate.ends_with(&suffix))
-                        .cloned(),
-                );
-            }
+        if !engine.functions.contains_key(&name)
+            && let Some((_, method)) = name.rsplit_once('.')
+        {
+            let suffix = format!(".{method}");
+            pending.extend(
+                engine
+                    .functions
+                    .keys()
+                    .filter(|candidate| candidate.ends_with(&suffix))
+                    .cloned(),
+            );
         }
         if let Some(predicate) = engine.functions.get(&name) {
             let body = canonical(serde_json::to_value(&predicate.body)?);

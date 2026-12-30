@@ -4,7 +4,11 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use tangi_core::parser::ast::*;
+use tangi_core::parser::ast::{
+    Arg, BinOp, ConstBinding, ConstDecl, ContractKind, Expr, ExprKind, FunctionDecl, IfBranch,
+    Item, ItemKind, LiteralPattern, MatchArm, Param, Pattern, PatternKind, Program, TestBlock,
+    TestStatement, TypeDef, UnaryOp, VariantPatternFields,
+};
 
 #[derive(Clone)]
 pub(super) struct Term {
@@ -378,7 +382,7 @@ impl<'a> Engine<'a> {
                     env.insert(name.clone(), selected);
                 }
             }
-            _ => bail!("unsupported binding destructuring"),
+            ConstBinding::Tuple(_) => bail!("unsupported binding destructuring"),
         }
         Ok(())
     }
@@ -434,33 +438,7 @@ impl<'a> Engine<'a> {
             }
             ExprKind::Identifier(name) => self.construct(name, &[], None, expected, env, path)?,
             ExprKind::Grouped(inner) => self.eval(inner, env, expected, path)?,
-            ExprKind::Block(items) => {
-                let mut scope = env.clone();
-                let mut result = None;
-                for (index, item) in items.iter().enumerate() {
-                    match &item.kind {
-                        ItemKind::Const(binding) => self.binding(binding, &mut scope, path)?,
-                        ItemKind::Expr(inner) => {
-                            result = Some(self.eval(
-                                inner,
-                                &scope,
-                                if index + 1 == items.len() {
-                                    expected
-                                } else {
-                                    None
-                                },
-                                path,
-                            )?);
-                        }
-                        _ => bail!("unsupported statement in a pure proof function"),
-                    }
-                }
-                ensure!(
-                    matches!(items.last().map(|item| &item.kind), Some(ItemKind::Expr(_))),
-                    "proof block must end with an expression"
-                );
-                result.context("empty proof block")?
-            }
+            ExprKind::Block(items) => self.eval_block(items, env, expected, path)?,
             ExprKind::Unary { op, operand } => {
                 let ty = if *op == UnaryOp::Not {
                     Ty::Bool
@@ -477,86 +455,11 @@ impl<'a> Engine<'a> {
                     ty,
                 }
             }
-            ExprKind::Binary { left, op, right } => {
-                let operand_ty = match op {
-                    BinOp::And | BinOp::Or => Some(Ty::Bool),
-                    BinOp::Add
-                    | BinOp::Sub
-                    | BinOp::Mul
-                    | BinOp::Lt
-                    | BinOp::Gt
-                    | BinOp::LtEq
-                    | BinOp::GtEq => Some(Ty::Int),
-                    _ => None,
-                };
-                let (left, right) =
-                    if operand_ty.is_none() && needs_context(left) && !needs_context(right) {
-                        let right = self.eval(right, env, None, path)?;
-                        let left = self.eval(left, env, Some(&right.ty), path)?;
-                        (left, right)
-                    } else {
-                        let left = self.eval(left, env, operand_ty.as_ref(), path)?;
-                        let right_path = match op {
-                            BinOp::And => format!("(and {path} {})", left.text),
-                            BinOp::Or => format!("(and {path} (not {}))", left.text),
-                            _ => path.to_owned(),
-                        };
-                        let right = self.eval(right, env, Some(&left.ty), &right_path)?;
-                        (left, right)
-                    };
-                ensure!(left.ty == right.ty, "binary operand types differ");
-                let operator = match op {
-                    BinOp::Add => "+",
-                    BinOp::Sub => "-",
-                    BinOp::Eq => "=",
-                    BinOp::NotEq => "distinct",
-                    BinOp::Lt => "<",
-                    BinOp::Gt => ">",
-                    BinOp::LtEq => "<=",
-                    BinOp::GtEq => ">=",
-                    BinOp::And => "and",
-                    BinOp::Or => "or",
-                    _ => bail!("unsupported arithmetic operator"),
-                };
-                let text = format!("({operator} {} {})", left.text, right.text);
-                let ty = if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul) {
-                    Ty::Int
-                } else {
-                    Ty::Bool
-                };
-                if ty == Ty::Int {
-                    self.obligation(
-                        path,
-                        &format!(
-                            "(and (<= (- 9007199254740991) {text}) (<= {text} 9007199254740991))"
-                        ),
-                    );
-                }
-                Term { text, ty }
-            }
+            ExprKind::Binary { left, op, right } => self.eval_binary(left, op, right, env, path)?,
             ExprKind::If {
                 branches,
                 otherwise,
-            } => {
-                let mut branch_path = path.to_owned();
-                let mut values = Vec::new();
-                let mut inferred = expected.cloned();
-                for branch in branches {
-                    let condition =
-                        self.eval(&branch.condition, env, Some(&Ty::Bool), &branch_path)?;
-                    let selected_path = format!("(and {branch_path} {})", condition.text);
-                    let value = self.eval(&branch.body, env, inferred.as_ref(), &selected_path)?;
-                    inferred = Some(value.ty.clone());
-                    values.push((condition.text.clone(), value));
-                    branch_path = format!("(and {branch_path} (not {}))", condition.text);
-                }
-                let mut result = self.eval(otherwise, env, inferred.as_ref(), &branch_path)?;
-                for (condition, branch) in values.into_iter().rev() {
-                    ensure!(branch.ty == result.ty, "conditional branch type mismatch");
-                    result.text = format!("(ite {condition} {} {})", branch.text, result.text);
-                }
-                result
-            }
+            } => self.eval_branches(branches, otherwise, env, expected, path)?,
             ExprKind::Member { object, field } => {
                 if let Some(name) = qualified(expression) {
                     if !root_bound(object, env) {
@@ -576,126 +479,17 @@ impl<'a> Engine<'a> {
                 spread,
                 ..
             } => self.construct(type_name, args, spread.as_deref(), expected, env, path)?,
-            ExprKind::Object(fields) => {
-                let ty = expected.context("record literals require an expected record type")?;
-                let expected_fields = ty.fields()?;
-                ensure!(
-                    fields.len() == expected_fields.len(),
-                    "record literal field count mismatch"
-                );
-                let mut values = Vec::new();
-                for (name, field_ty) in expected_fields {
-                    let expression = fields
-                        .iter()
-                        .find(|(field, _)| field == name)
-                        .context("missing record field")?;
-                    values.push(self.eval(&expression.1, env, Some(field_ty), path)?.text);
-                }
-                Term {
-                    text: self.smt.constructor(ty, 0, &values),
-                    ty: ty.clone(),
-                }
-            }
+            ExprKind::Object(fields) => self.eval_object(fields, env, expected, path)?,
             ExprKind::Call {
                 callee,
                 type_args,
                 args,
             } => {
                 ensure!(type_args.is_empty(), "generic calls are unsupported");
-                let receiver = match &callee.kind {
-                    ExprKind::Member { object, field }
-                        if root_bound(object, env) || qualified(object).is_none() =>
-                    {
-                        Some((self.eval(object, env, None, path)?, field))
-                    }
-                    _ => None,
-                };
-                if let Some((receiver, method)) = receiver {
-                    let suffix = format!(".{method}");
-                    let candidates = self
-                        .functions
-                        .iter()
-                        .filter_map(|(name, function)| {
-                            let first = function.params.first()?;
-                            (name.ends_with(&suffix)
-                                && first.name == "self"
-                                && self.param_ty(first, function).ok().as_ref()
-                                    == Some(&receiver.ty))
-                            .then(|| name.clone())
-                        })
-                        .collect::<Vec<_>>();
-                    ensure!(
-                        candidates.len() == 1,
-                        "ambiguous or unsupported instance method {method}"
-                    );
-                    let name = &candidates[0];
-                    let function = self.function(name)?;
-                    let fields = function.params[1..]
-                        .iter()
-                        .map(|param| Ok((param.name.clone(), self.param_ty(param, function)?)))
-                        .collect::<Result<Vec<_>>>()?;
-                    let mut arguments = vec![receiver];
-                    arguments.extend(self.arguments(args, &fields, env, path)?);
-                    self.invoke(name, &arguments, path)?
-                } else {
-                    let name =
-                        qualified(callee).context("only direct local calls are supported")?;
-                    ensure!(
-                        !root_bound(callee, env),
-                        "higher-order calls are unsupported"
-                    );
-                    if self.functions.contains_key(&name) {
-                        let function = self.function(&name)?;
-                        let arguments = self.arguments(
-                            args,
-                            &function
-                                .params
-                                .iter()
-                                .map(|param| {
-                                    Ok((param.name.clone(), self.param_ty(param, function)?))
-                                })
-                                .collect::<Result<Vec<_>>>()?,
-                            env,
-                            path,
-                        )?;
-                        self.invoke(&name, &arguments, path)?
-                    } else {
-                        self.construct(&name, args, None, expected, env, path)?
-                    }
-                }
+                self.eval_call(callee, args, env, expected, path)?
             }
             ExprKind::Match { subject, arms } => {
-                let subject = self.eval(subject, env, None, path)?;
-                let mut remaining = path.to_owned();
-                let mut covered = Vec::new();
-                let mut values = Vec::new();
-                let mut inferred = expected.cloned();
-                for arm in arms {
-                    let mut scope = env.clone();
-                    let pattern = self.pattern(&arm.pattern, &subject, &mut scope)?;
-                    let pattern_path = format!("(and {remaining} {pattern})");
-                    let guard = if let Some(guard) = &arm.guard {
-                        self.eval(guard, &scope, Some(&Ty::Bool), &pattern_path)?
-                            .text
-                    } else {
-                        "true".into()
-                    };
-                    let condition = format!("(and {pattern} {guard})");
-                    let selected = format!("(and {remaining} {condition})");
-                    let value = self.eval(&arm.body, &scope, inferred.as_ref(), &selected)?;
-                    inferred = Some(value.ty.clone());
-                    values.push((condition.clone(), value));
-                    covered.push(condition.clone());
-                    remaining = format!("(and {remaining} (not {condition}))");
-                }
-                ensure!(!values.is_empty(), "empty match");
-                self.obligation(path, &format!("(or {})", covered.join(" ")));
-                let (_, mut result) = values.pop().unwrap();
-                for (condition, branch) in values.into_iter().rev() {
-                    ensure!(result.ty == branch.ty, "match branch type mismatch");
-                    result.text = format!("(ite {condition} {} {})", branch.text, result.text);
-                }
-                result
+                self.eval_arms(subject, arms, env, expected, path)?
             }
             _ => bail!(
                 "unsupported expression at line {}: proofs require pure, finite expressions",
@@ -710,6 +504,264 @@ impl<'a> Engine<'a> {
             );
         }
         Ok(value)
+    }
+    fn eval_block(
+        &mut self,
+        items: &[Item],
+        env: &Env,
+        expected: Option<&Ty>,
+        path: &str,
+    ) -> Result<Term> {
+        let mut scope = env.clone();
+        let mut result = None;
+        for (index, item) in items.iter().enumerate() {
+            match &item.kind {
+                ItemKind::Const(binding) => self.binding(binding, &mut scope, path)?,
+                ItemKind::Expr(inner) => {
+                    result = Some(self.eval(
+                        inner,
+                        &scope,
+                        if index + 1 == items.len() {
+                            expected
+                        } else {
+                            None
+                        },
+                        path,
+                    )?);
+                }
+                _ => bail!("unsupported statement in a pure proof function"),
+            }
+        }
+        ensure!(
+            matches!(items.last().map(|item| &item.kind), Some(ItemKind::Expr(_))),
+            "proof block must end with an expression"
+        );
+        result.context("empty proof block")
+    }
+
+    fn eval_binary(
+        &mut self,
+        left: &Expr,
+        op: &BinOp,
+        right: &Expr,
+        env: &Env,
+        path: &str,
+    ) -> Result<Term> {
+        let operand_ty = match op {
+            BinOp::And | BinOp::Or => Some(Ty::Bool),
+            BinOp::Add
+            | BinOp::Sub
+            | BinOp::Mul
+            | BinOp::Lt
+            | BinOp::Gt
+            | BinOp::LtEq
+            | BinOp::GtEq => Some(Ty::Int),
+            _ => None,
+        };
+        let (left, right) = if operand_ty.is_none() && needs_context(left) && !needs_context(right)
+        {
+            let right = self.eval(right, env, None, path)?;
+            let left = self.eval(left, env, Some(&right.ty), path)?;
+            (left, right)
+        } else {
+            let left = self.eval(left, env, operand_ty.as_ref(), path)?;
+            let right_path = match op {
+                BinOp::And => format!("(and {path} {})", left.text),
+                BinOp::Or => format!("(and {path} (not {}))", left.text),
+                _ => path.to_owned(),
+            };
+            let right = self.eval(right, env, Some(&left.ty), &right_path)?;
+            (left, right)
+        };
+        ensure!(left.ty == right.ty, "binary operand types differ");
+        let operator = match op {
+            BinOp::Add => "+",
+            BinOp::Sub => "-",
+            BinOp::Eq => "=",
+            BinOp::NotEq => "distinct",
+            BinOp::Lt => "<",
+            BinOp::Gt => ">",
+            BinOp::LtEq => "<=",
+            BinOp::GtEq => ">=",
+            BinOp::And => "and",
+            BinOp::Or => "or",
+            _ => bail!("unsupported arithmetic operator"),
+        };
+        let text = format!("({operator} {} {})", left.text, right.text);
+        let ty = if matches!(op, BinOp::Add | BinOp::Sub) {
+            Ty::Int
+        } else {
+            Ty::Bool
+        };
+        if ty == Ty::Int {
+            self.obligation(
+                path,
+                &format!("(and (<= (- 9007199254740991) {text}) (<= {text} 9007199254740991))"),
+            );
+        }
+        Ok(Term { text, ty })
+    }
+
+    fn eval_branches(
+        &mut self,
+        branches: &[IfBranch],
+        otherwise: &Expr,
+        env: &Env,
+        expected: Option<&Ty>,
+        path: &str,
+    ) -> Result<Term> {
+        let mut branch_path = path.to_owned();
+        let mut values = Vec::new();
+        let mut inferred = expected.cloned();
+        for branch in branches {
+            let condition = self.eval(&branch.condition, env, Some(&Ty::Bool), &branch_path)?;
+            let selected_path = format!("(and {branch_path} {})", condition.text);
+            let value = self.eval(&branch.body, env, inferred.as_ref(), &selected_path)?;
+            inferred = Some(value.ty.clone());
+            values.push((condition.text.clone(), value));
+            branch_path = format!("(and {branch_path} (not {}))", condition.text);
+        }
+        let mut result = self.eval(otherwise, env, inferred.as_ref(), &branch_path)?;
+        for (condition, branch) in values.into_iter().rev() {
+            ensure!(branch.ty == result.ty, "conditional branch type mismatch");
+            result.text = format!("(ite {condition} {} {})", branch.text, result.text);
+        }
+        Ok(result)
+    }
+
+    fn eval_object(
+        &mut self,
+        fields: &[(String, Expr)],
+        env: &Env,
+        expected: Option<&Ty>,
+        path: &str,
+    ) -> Result<Term> {
+        let ty = expected.context("record literals require an expected record type")?;
+        let expected_fields = ty.fields()?;
+        ensure!(
+            fields.len() == expected_fields.len(),
+            "record literal field count mismatch"
+        );
+        let mut values = Vec::new();
+        for (name, field_ty) in expected_fields {
+            let expression = fields
+                .iter()
+                .find(|(field, _)| field == name)
+                .context("missing record field")?;
+            values.push(self.eval(&expression.1, env, Some(field_ty), path)?.text);
+        }
+        Ok(Term {
+            text: self.smt.constructor(ty, 0, &values),
+            ty: ty.clone(),
+        })
+    }
+
+    fn eval_call(
+        &mut self,
+        callee: &Expr,
+        args: &[Arg],
+        env: &Env,
+        expected: Option<&Ty>,
+        path: &str,
+    ) -> Result<Term> {
+        let receiver = match &callee.kind {
+            ExprKind::Member { object, field }
+                if root_bound(object, env) || qualified(object).is_none() =>
+            {
+                Some((self.eval(object, env, None, path)?, field))
+            }
+            _ => None,
+        };
+        if let Some((receiver, method)) = receiver {
+            let suffix = format!(".{method}");
+            let candidates = self
+                .functions
+                .iter()
+                .filter_map(|(name, function)| {
+                    let first = function.params.first()?;
+                    (name.ends_with(&suffix)
+                        && first.name == "self"
+                        && self.param_ty(first, function).ok().as_ref() == Some(&receiver.ty))
+                    .then(|| name.clone())
+                })
+                .collect::<Vec<_>>();
+            ensure!(
+                candidates.len() == 1,
+                "ambiguous or unsupported instance method {method}"
+            );
+            let name = &candidates[0];
+            let function = self.function(name)?;
+            let fields = function.params[1..]
+                .iter()
+                .map(|param| Ok((param.name.clone(), self.param_ty(param, function)?)))
+                .collect::<Result<Vec<_>>>()?;
+            let mut arguments = vec![receiver];
+            arguments.extend(self.arguments(args, &fields, env, path)?);
+            self.invoke(name, &arguments, path)
+        } else {
+            let name = qualified(callee).context("only direct local calls are supported")?;
+            ensure!(
+                !root_bound(callee, env),
+                "higher-order calls are unsupported"
+            );
+            if self.functions.contains_key(&name) {
+                let function = self.function(&name)?;
+                let arguments = self.arguments(
+                    args,
+                    &function
+                        .params
+                        .iter()
+                        .map(|param| Ok((param.name.clone(), self.param_ty(param, function)?)))
+                        .collect::<Result<Vec<_>>>()?,
+                    env,
+                    path,
+                )?;
+                self.invoke(&name, &arguments, path)
+            } else {
+                self.construct(&name, args, None, expected, env, path)
+            }
+        }
+    }
+
+    fn eval_arms(
+        &mut self,
+        subject: &Expr,
+        arms: &[MatchArm],
+        env: &Env,
+        expected: Option<&Ty>,
+        path: &str,
+    ) -> Result<Term> {
+        let subject = self.eval(subject, env, None, path)?;
+        let mut remaining = path.to_owned();
+        let mut covered = Vec::new();
+        let mut values = Vec::new();
+        let mut inferred = expected.cloned();
+        for arm in arms {
+            let mut scope = env.clone();
+            let pattern = self.pattern(&arm.pattern, &subject, &mut scope)?;
+            let pattern_path = format!("(and {remaining} {pattern})");
+            let guard = if let Some(guard) = &arm.guard {
+                self.eval(guard, &scope, Some(&Ty::Bool), &pattern_path)?
+                    .text
+            } else {
+                "true".into()
+            };
+            let condition = format!("(and {pattern} {guard})");
+            let selected = format!("(and {remaining} {condition})");
+            let value = self.eval(&arm.body, &scope, inferred.as_ref(), &selected)?;
+            inferred = Some(value.ty.clone());
+            values.push((condition.clone(), value));
+            covered.push(condition.clone());
+            remaining = format!("(and {remaining} (not {condition}))");
+        }
+        ensure!(!values.is_empty(), "empty match");
+        self.obligation(path, &format!("(or {})", covered.join(" ")));
+        let (_, mut result) = values.pop().context("empty match")?;
+        for (condition, branch) in values.into_iter().rev() {
+            ensure!(result.ty == branch.ty, "match branch type mismatch");
+            result.text = format!("(ite {condition} {} {})", branch.text, result.text);
+        }
+        Ok(result)
     }
     fn arguments(
         &mut self,
@@ -730,7 +782,7 @@ impl<'a> Engine<'a> {
             {
                 match &arguments[index] {
                     Arg::Positional(expression) => expression,
-                    _ => unreachable!(),
+                    Arg::Named { .. } => unreachable!(),
                 }
             } else {
                 ensure!(
@@ -775,7 +827,7 @@ impl<'a> Engine<'a> {
                 ensure!(
                     args.iter().all(|argument| match argument {
                         Arg::Named { label, .. } => fields.iter().any(|(name, _)| name == label),
-                        _ => false,
+                        Arg::Positional(_) => false,
                     }),
                     "unknown record field"
                 );
@@ -801,15 +853,15 @@ impl<'a> Engine<'a> {
         ensure!(spread.is_none(), "enum spread is unsupported");
         let variant_name = name.rsplit('.').next().unwrap_or(name);
         let mut candidates = Vec::new();
-        if let Some(ty) = expected {
-            if matches!(ty, Ty::Enum(_, _)) {
-                candidates.push(ty.clone());
-            }
+        if let Some(ty) = expected
+            && matches!(ty, Ty::Enum(_, _))
+        {
+            candidates.push(ty.clone());
         }
-        if let Some((owner, _)) = name.rsplit_once('.') {
-            if self.types.declarations.contains_key(owner) {
-                candidates.push(self.types.named(owner)?);
-            }
+        if let Some((owner, _)) = name.rsplit_once('.')
+            && self.types.declarations.contains_key(owner)
+        {
+            candidates.push(self.types.named(owner)?);
         }
         if candidates.is_empty() && variant_name == "Some" && args.len() == 1 {
             let expression = match &args[0] {
@@ -831,10 +883,10 @@ impl<'a> Engine<'a> {
         }
         if candidates.is_empty() {
             for declaration in self.types.declarations.values() {
-                if let TypeDef::Union(variants) = &declaration.def {
-                    if variants.iter().any(|variant| variant.name == variant_name) {
-                        candidates.push(self.types.named(&declaration.name)?);
-                    }
+                if let TypeDef::Union(variants) = &declaration.def
+                    && variants.iter().any(|variant| variant.name == variant_name)
+                {
+                    candidates.push(self.types.named(&declaration.name)?);
                 }
             }
         }
@@ -864,14 +916,13 @@ impl<'a> Engine<'a> {
         Ok(match &pattern.kind {
             PatternKind::Wildcard => "true".into(),
             PatternKind::Binding(name) => {
-                if let Ty::Enum(_, variants) = &value.ty {
-                    if let Some((index, _)) = variants
+                if let Ty::Enum(_, variants) = &value.ty
+                    && let Some((index, _)) = variants
                         .iter()
                         .enumerate()
                         .find(|(_, (variant, fields))| variant == name && fields.is_empty())
-                    {
-                        return Ok(self.smt.is_variant(&value.ty, index, &value.text));
-                    }
+                {
+                    return Ok(self.smt.is_variant(&value.ty, index, &value.text));
                 }
                 env.insert(name.clone(), value.clone());
                 "true".into()

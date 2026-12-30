@@ -210,13 +210,13 @@ impl Sexp {
     pub fn atom(&self) -> Option<&str> {
         match self {
             Self::Atom(atom) => Some(atom),
-            _ => None,
+            Self::List(_) => None,
         }
     }
     pub fn list(&self) -> Option<&[Sexp]> {
         match self {
             Self::List(parts) => Some(parts),
-            _ => None,
+            Self::Atom(_) => None,
         }
     }
 }
