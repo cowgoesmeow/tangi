@@ -20,6 +20,7 @@ pub(super) fn finish(
             !name.contains("::")
                 && !is_scoped_alias(&decl.def)
                 && (decl.opaque
+                    || decl.attrs.brand
                     || matches!(decl.def, TypeDef::Union(_))
                     || (matches!(decl.def, TypeDef::Record(_)) && recursive.contains(*name)))
         })
@@ -31,6 +32,17 @@ pub(super) fn finish(
             (name.clone(), format!("{}::{name}", origin.display()))
         })
         .collect();
+    let validator_types = std::mem::take(&mut imports.brand_validator_types);
+    for (name, mut signatures) in validator_types {
+        let parameters = types
+            .get(&name)
+            .map_or(&[][..], |decl| decl.type_params.as_slice());
+        for signature in &mut signatures {
+            rewrite_expr(signature, &identities, parameters);
+        }
+        let identity = identities.get(&name).cloned().unwrap_or(name);
+        imports.brand_validator_types.insert(identity, signatures);
+    }
     capture_bindings(imports, types, declarations, &identities);
     if identities.is_empty() {
         return;
