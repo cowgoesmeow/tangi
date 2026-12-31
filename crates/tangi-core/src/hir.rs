@@ -71,6 +71,8 @@ pub struct ResolvedCall {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Resolution {
     pub(crate) unstable_bindings: std::collections::HashSet<Span>,
+    /// Presentation-only sensitivity retained when marked fields are stored in locals.
+    pub(crate) sensitive_exprs: std::collections::HashSet<ExprId>,
     /// Validated generator shapes, including imported aliases, keyed by parameter span.
     pub(crate) property_schemas: HashMap<Span, String>,
     pub references: HashMap<ExprId, SymbolId>,
@@ -102,6 +104,7 @@ pub struct Resolution {
     variants: HashMap<TypeId, Vec<(String, Span)>>,
     methods: HashMap<String, HashMap<String, CallableId>>,
     pub(crate) factory_names: HashMap<String, String>,
+    pub(crate) constructor_factories: std::collections::HashSet<String>,
     pub(crate) variadic: std::collections::HashSet<Span>,
     pub(crate) imports: HashMap<Span, Boundary>,
     pub(crate) aliases: HashMap<Span, CallableId>,
@@ -176,6 +179,15 @@ impl Resolution {
     fn register_type(&mut self, decl: &TypeDecl, module: Module, span: Option<Span>) {
         let id = TypeId(self.intern(module, &decl.name, span));
         self.types.insert(decl.name.clone(), id);
+        if matches!(decl.def, TypeDef::Record(_)) {
+            let factory = if decl.opaque {
+                format!("__tangi_construct${}", decl.name)
+            } else {
+                decl.name.clone()
+            };
+            self.constructor_factories.insert(factory.clone());
+            self.factory_names.insert(decl.name.clone(), factory);
+        }
         if let TypeDef::Union(variants) = &decl.def {
             self.variants
                 .entry(id)
@@ -189,7 +201,8 @@ impl Resolution {
         };
         if block.trait_name.is_some() && matches!(module, Module::Local) {
             self.factory_names
-                .insert(receiver.clone(), format!("{receiver}__make"));
+                .entry(receiver.clone())
+                .or_insert_with(|| format!("{receiver}__make"));
         }
         for f in &block.functions {
             let id = CallableId(self.intern(module.clone(), &f.name, Some(block.span)));
@@ -249,6 +262,13 @@ impl Resolution {
             }
             if let Some(source) = source {
                 for spec in &import.specifiers {
+                    if source.struct_constructors.contains(&spec.name) {
+                        let local = spec.alias.as_ref().unwrap_or(&spec.name);
+                        let factory = format!("__tangi_constructor${local}");
+                        self.constructor_factories.insert(factory.clone());
+                        self.factory_names.insert(local.clone(), factory);
+                        continue;
+                    }
                     if source.record_factories.contains_key(&spec.name) {
                         let local = spec.alias.as_ref().unwrap_or(&spec.name);
                         self.factory_names

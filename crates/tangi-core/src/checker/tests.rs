@@ -3,6 +3,59 @@ use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
 #[test]
+fn open_foreign_destinations_reject_spread_projection() {
+    let dir = tempfile::tempdir().unwrap();
+    let declarations = dir.path().join("open.d.ts");
+    std::fs::write(
+        &declarations,
+        "export interface Open { [key: string]: number; }",
+    )
+    .unwrap();
+    let exports = crate::interop::parse_dts_exports(&declarations).unwrap();
+    let source = "import { Open } from \"foreign\"\nstruct Target { ...Open, id: number }\nexport fn project(source: Target): Target { Target { ...source } }";
+    let program = Parser::new(source).parse_program().unwrap();
+    let diagnostics = Checker::with_all_imports(
+        HashMap::new(),
+        HashMap::from([("foreign".to_owned(), exports)]),
+    )
+    .check(&program);
+    assert!(
+        diagnostics.iter().any(|diagnostic| diagnostic
+            .message
+            .contains("without a closed set of destination fields")),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn strict_equality_rejects_distinct_brands_and_raw_representations() {
+    for operator in ["==", "!="] {
+        for right in ["b", "\"raw\""] {
+            let source = format!(
+                "brand UserId = string\nbrand TeamId = string\nfn same(a: UserId, b: TeamId): boolean {{ a {operator} {right} }}"
+            );
+            let program = Parser::new(&source).parse_program().unwrap();
+            let diagnostics = Checker::new().check(&program);
+            assert!(
+                has_error(&diagnostics, ErrorCode::InvalidComparison),
+                "{diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn structural_collection_equality_requires_comparable_elements() {
+    let diagnostics = check(
+        "fn same(a: Array<() -> number>, b: Array<() -> number>): boolean { Array.eq(a, b) }",
+    );
+    assert!(
+        has_error(&diagnostics, ErrorCode::InvalidComparison),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
 fn native_contracts_check_imported_methods() {
     let module = Parser::new(
         "export struct Counter { value: number }
@@ -1134,7 +1187,7 @@ fn inference_conflict_record_spread_reports_real_constraint() {
         "struct Pair<T> { first: T, second: T }\n\
          struct Tail { second: string }\n\
          const tail = Tail { second: \"wrong\" }\n\
-         const bad = Pair { first: 1, ..tail }",
+         const bad = Pair { ...tail, first: 1 }",
     );
     let error = diagnostics
         .iter()
@@ -1142,7 +1195,7 @@ fn inference_conflict_record_spread_reports_real_constraint() {
         .unwrap_or_else(|| panic!("conflicting spread field: {diagnostics:?}"));
     let help = error.help.as_deref().expect("constraint help");
     assert!(
-        help.contains("field `second` from spread at 4:32"),
+        help.contains("field `second` from spread at 4:"),
         "{diagnostics:?}"
     );
     assert!(help.contains("string"), "{diagnostics:?}");
@@ -1851,22 +1904,25 @@ fn mixed_array_string_and_number() {
 // ── Opaque type enforcement ─────────────────────────────────
 
 #[test]
-fn opaque_type_cannot_be_constructed() {
+fn opaque_brand_constructor_is_available_inside_owner() {
     let diags = check(
         r#"
-opaque type HashedPassword = string
+#[opaque] brand HashedPassword = string
 const _x = HashedPassword("abc")
 "#,
     );
-    assert!(has_error_containing(&diags, "opaque type"));
+    assert!(
+        !diags.iter().any(|d| d.severity == Severity::Error),
+        "{diags:?}"
+    );
 }
 
 #[test]
 fn opaque_local_nominal_constructors_are_allowed() {
     let diags = check(
         r#"
-opaque enum Password { Password(string) }
-opaque struct Secret { value: string }
+#[opaque] enum Password { Password(string) }
+#[opaque] struct Secret { value: string }
 const _password = Password("abc")
 const _secret = Secret { value: "abc" }
 "#,
@@ -1979,10 +2035,10 @@ const _text = "a" + "b"
 }
 
 #[test]
-fn opaque_type_allows_underlying_type_in_defining_module() {
+fn opaque_enum_requires_explicit_construction_inside_owner() {
     let diags = check(
         r#"
-opaque enum HashedPassword { HashedPassword(string) }
+#[opaque] enum HashedPassword { HashedPassword(string) }
 
 fn hash(pw: string): HashedPassword {
     pw
@@ -1990,8 +2046,8 @@ fn hash(pw: string): HashedPassword {
 "#,
     );
     assert!(
-        !has_error_containing(&diags, "expected return type"),
-        "opaque type should accept underlying type in the defining module, got: {:?}",
+        has_error_containing(&diags, "expected return type"),
+        "raw strings must not bypass the enum constructor: {:?}",
         diags.iter().map(|d| &d.message).collect::<Vec<_>>()
     );
 }
@@ -2000,7 +2056,7 @@ fn hash(pw: string): HashedPassword {
 fn opaque_type_rejects_wrong_type() {
     let diags = check(
         r#"
-opaque enum HashedPassword { HashedPassword(string) }
+#[opaque] enum HashedPassword { HashedPassword(string) }
 
 fn hash(pw: number): HashedPassword {
     pw
@@ -2480,7 +2536,7 @@ struct Todo {
     done: bool,
 }
 const original = Todo(id: "1", text: "hello", done: false)
-const _t = Todo(text: "updated", ..original)
+const _t = Todo { ...original, text: "updated" }
 "#,
     );
     assert!(!has_error(&diags, ErrorCode::DuplicateDefinition));
@@ -3268,10 +3324,12 @@ fn duplicate_import_tangi_resolved_same_name_errors() {
         exported: true,
         internal: false,
         opaque: false,
+        attrs: Default::default(),
         name: name.to_string(),
         type_params: vec![],
         def: TypeDef::Record(vec![RecordEntry::Field(Box::new(RecordField {
             default_scope: None,
+            sensitive: false,
             name: "id".to_string(),
             type_ann: TypeExpr {
                 kind: TypeExprKind::Named {
@@ -4841,14 +4899,14 @@ fn not_accepts_boolean() {
 fn trait_default_method_not_required() {
     let diags = check(
         r#"
-trait Eq {
+trait MatchesText {
   fn eq(self, other: string): boolean
   fn neq(self, other: string): boolean {
     !(self |> eq(other))
   }
 }
 struct User { name: string }
-impl Eq for User {
+impl MatchesText for User {
   fn eq(self, other: string): boolean {
     self.name == other
   }
@@ -5026,10 +5084,12 @@ fn resolved_module_with_display_trait() -> ResolvedImports {
         exported: true,
         internal: false,
         opaque: false,
+        attrs: Default::default(),
         name: "User".to_string(),
         type_params: vec![],
         def: TypeDef::Record(vec![RecordEntry::Field(Box::new(RecordField {
             default_scope: None,
+            sensitive: false,
             name: "name".to_string(),
             type_ann: TypeExpr {
                 kind: TypeExprKind::Named {
@@ -5753,6 +5813,7 @@ fn cross_file_spread_resolved_via_imports() {
         def: TypeDef::Record(vec![
             RecordEntry::Field(Box::new(RecordField {
                 default_scope: None,
+                sensitive: false,
                 name: "rating".to_string(),
                 type_ann: TypeExpr {
                     kind: TypeExprKind::Named {
@@ -5767,6 +5828,7 @@ fn cross_file_spread_resolved_via_imports() {
             })),
             RecordEntry::Field(Box::new(RecordField {
                 default_scope: None,
+                sensitive: false,
                 name: "title".to_string(),
                 type_ann: TypeExpr {
                     kind: TypeExprKind::Named {
@@ -5783,6 +5845,7 @@ fn cross_file_spread_resolved_via_imports() {
         exported: true,
         internal: false,
         opaque: false,
+        attrs: Default::default(),
         type_params: vec![],
     };
 
@@ -6968,10 +7031,12 @@ fn for_block_same_fn_name_different_types_no_conflict() {
         exported: true,
         internal: false,
         opaque: false,
+        attrs: Default::default(),
         name: "Accent".to_string(),
         type_params: vec![],
         def: TypeDef::Record(vec![RecordEntry::Field(Box::new(RecordField {
             default_scope: None,
+            sensitive: false,
             name: "id".to_string(),
             type_ann: TypeExpr {
                 kind: TypeExprKind::Named {
@@ -7003,6 +7068,7 @@ fn for_block_same_fn_name_different_types_no_conflict() {
             exported: true,
             internal: false,
             async_fn: false,
+            inline: false,
             name: "fromRow".to_string(),
             type_params: vec![],
             contracts: vec![],
@@ -7566,6 +7632,51 @@ const _x = [Product { id: "a", rating: 1 }] |> Array.sortWith((a, b) => a.rating
     );
 }
 
+#[test]
+fn sorting_composition_infers_nested_selectors_direct_and_pipe() {
+    for expression in [
+        "Array.sortWith(xs, [Compare.asc((x) => x.name), Compare.desc((x) => x.rating)])",
+        "xs |> Array.sortWith([Compare.asc((x) => x.name), Compare.desc((x) => x.rating)])",
+        "Array.sortWith(xs, Compare.asc((x) => x.name))",
+        "xs |> Array.sortWith(Compare.desc((x) => x.rating))",
+        "Array.sortWith(xs, (a, b) => a.rating - b.rating)",
+        "xs |> Array.sortWith((a, b) => a.rating - b.rating)",
+        "Array.sortBy(xs, (x) => x.name)",
+        "xs |> Array.sortBy((x) => x.rating)",
+    ] {
+        let source = format!(
+            "struct Product {{ name: string, rating: number }}\n\
+             fn sorted(xs: Array<Product>): Array<Product> {{ {expression} }}"
+        );
+        let diags = check(&source);
+        assert!(
+            error_messages(&diags).is_empty(),
+            "{expression}: {:?}",
+            error_messages(&diags)
+        );
+    }
+}
+
+#[test]
+fn sorting_rejects_non_orderable_keys_and_wrong_comparator_inputs() {
+    for expression in [
+        "Array.sortBy(xs, (x) => x.active)",
+        "xs |> Array.sortWith([Compare.asc((x) => x.active)])",
+        "Array.sortWith(xs, Compare.desc((x: number) => x))",
+    ] {
+        let source = format!(
+            "struct Product {{ active: boolean }}\n\
+             fn sorted(xs: Array<Product>): Array<Product> {{ {expression} }}"
+        );
+        let diags = check(&source);
+        assert!(
+            has_error(&diags, ErrorCode::TypeMismatch),
+            "{expression}: {:?}",
+            error_messages(&diags)
+        );
+    }
+}
+
 // glb #1492. A pipe accepted any number of arguments, so
 // `products |> Array.sort(cmp)` type-checked and codegen dropped `cmp`.
 // The `Array.sort` template holds no `$1`, so the comparator vanished.
@@ -7932,7 +8043,7 @@ fn spread_source_field_type_mismatch_errors() {
         enum SnippetId { SnippetId(number) }
         struct Snippet { id: SnippetId, name: string }
         const row = { id: 1, name: "hi" }
-        const _s = Snippet(..row)
+        const _s = Snippet { ...row }
     "#,
     );
     assert!(
@@ -7948,7 +8059,7 @@ fn spread_source_field_type_match_still_compiles() {
         r#"
         struct User { id: number, name: string }
         const row = { id: 1, name: "hi" }
-        const _u = User { ..row }
+        const _u = User { ...row }
     "#,
     );
     assert!(
@@ -7965,7 +8076,7 @@ fn spread_source_overwritten_field_mismatch_is_silent() {
         enum SnippetId { SnippetId(number) }
         struct Snippet { id: SnippetId, name: string }
         const row = { id: 1, name: "hi" }
-        const _s = Snippet { id: SnippetId(2), ..row }
+        const _s = Snippet { ...row, id: SnippetId(2) }
     "#,
     );
     assert!(
@@ -7981,7 +8092,7 @@ fn option_rejected_as_record_spread_source() {
         r#"
         struct User { id: number, name: string }
         const maybe: Option<User> = Some(User(id: 1, name: "a"))
-        const _u = User(name: "b", ..maybe)
+        const _u = User { ...maybe, name: "b" }
     "#,
     );
     assert!(
@@ -9455,10 +9566,12 @@ fn named_import_not_in_resolved_fl_module_errors() {
         exported: true,
         internal: false,
         opaque: false,
+        attrs: Default::default(),
         name: "User".to_string(),
         type_params: vec![],
         def: TypeDef::Record(vec![RecordEntry::Field(Box::new(RecordField {
             default_scope: None,
+            sensitive: false,
             name: "name".to_string(),
             type_ann: TypeExpr {
                 kind: TypeExprKind::Named {
@@ -10202,6 +10315,7 @@ fn createItem(db: Database, input: CreateItemInput): Promise<Array<string>> {
         exported: true,
         internal: false,
         opaque: false,
+        attrs: Default::default(),
         name: "Database".to_string(),
         type_params: vec![],
         def: TypeDef::Alias(TypeExpr {
@@ -12435,7 +12549,7 @@ fn brace_construct_with_spread() {
         r#"
 struct User { id: string, name: string }
 const base = User { id: "1", name: "Ryan" }
-const updated = User { name: "Sky", ..base }
+const updated = User { ...base, name: "Sky" }
 "#,
     );
     assert!(

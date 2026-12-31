@@ -929,7 +929,7 @@ export fn inverse(kind: string): string {
 }
 export struct Edit { label: Settable<string> = Unchanged }
 export fn edit(next: Settable<string>): Edit { Edit { label: next } }
-export fn revise(old: Edit, next: Settable<string>): Edit { Edit { label: next, ..old } }
+export fn revise(old: Edit, next: Settable<string>): Edit { Edit { ...old, label: next } }
 "#,
         ),
         (

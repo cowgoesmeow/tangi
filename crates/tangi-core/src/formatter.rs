@@ -225,7 +225,10 @@ impl<'src> Formatter<'src> {
     #[allow(clippy::unused_self)]
     fn inner_decl_kind(&self, node: &SyntaxNode) -> Option<SyntaxKind> {
         match node.kind() {
-            SyntaxKind::ITEM => node.children().next().map(|c| c.kind()),
+            SyntaxKind::ITEM => node
+                .children()
+                .find(|c| c.kind() != SyntaxKind::ATTRIBUTE)
+                .map(|c| c.kind()),
             SyntaxKind::EXPR_ITEM => Some(SyntaxKind::EXPR_ITEM),
             other => Some(other),
         }

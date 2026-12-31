@@ -41,7 +41,7 @@ export impl Array<CartItem> {
         existing |> match {
             None -> self |> Array.append(CartItem { product, quantity: qty }),
             Some(_) -> self |> Array.map((item) => if item.product.id == product.id {
-                    CartItem { quantity: item.quantity + qty, ..item }
+                    CartItem { ...item, quantity: item.quantity + qty }
                 } else {
                     item
                 }),
@@ -60,7 +60,7 @@ export impl Array<CartItem> {
             self |> removeItem(productId)
         } else {
             self |> Array.map((item) => if item.product.id == productId {
-                    CartItem { quantity: qty, ..item }
+                    CartItem { ...item, quantity: qty }
                 } else {
                     item
                 })
@@ -109,15 +109,11 @@ export fn sortProducts(products: Array<Product>, order: SortOrder): Array<Produc
 export fn matchesPrice(product: Product, range: PriceRange): boolean {
     const price = product |> effectivePrice
 
-    price |> match {
-        _ when range == Any -> true,
-        p when range == Under(25) -> p < 25,
-        p -> match range {
-            Any -> true,
-            Under { max } -> p < max,
-            Between { min, max } -> p >= min && p < max,
-            Over { min } -> p >= min,
-        },
+    match range {
+        Any -> true,
+        Under { max } -> price < max,
+        Between { min, max } -> price >= min && price < max,
+        Over { min } -> price >= min,
     }
 }
 
@@ -148,6 +144,9 @@ test "a discount changes the price band and the cart total" {
 
     assert matchesPrice(product, Under(9))
     assert !matchesPrice(product, Under(8))
-    assert (cart |> totals) == (30, 6, 24)
+    const (subtotal, discount, total) = cart |> totals
+    assert subtotal == 30
+    assert discount == 6
+    assert total == 24
     assert (cart |> updateQuantity(product.id, 0) |> itemCount) == 0
 }

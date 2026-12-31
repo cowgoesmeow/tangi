@@ -1,3 +1,4 @@
+#[derive(Eq, Patch)]
 export struct Visibility {
     showEmail: boolean,
     showPhone: boolean,
@@ -36,5 +37,7 @@ property "updating settings twice is idempotent" (current: Visibility, patch: Vi
     const once = updateVisibility(current, patch)
     const twice = updateVisibility(once, patch)
 
-    assert once == twice
+    assert once.showEmail == twice.showEmail
+    assert once.showPhone == twice.showPhone
+    assert once.showLocation == twice.showLocation
 }

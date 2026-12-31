@@ -585,6 +585,22 @@ impl<'a> Engine<'a> {
             (left, right)
         };
         ensure!(left.ty == right.ty, "binary operand types differ");
+        if matches!(op, BinOp::Eq | BinOp::NotEq) {
+            // SMT datatype equality compares fields; JS compares object references.
+            let scalar = match &left.ty {
+                Ty::Bool | Ty::Int => true,
+                Ty::Enum(name, variants) if name == "Option" => {
+                    variants.iter().any(|(tag, fields)| {
+                        tag == "Some" && matches!(fields.as_slice(), [(_, Ty::Bool | Ty::Int)])
+                    })
+                }
+                _ => false,
+            };
+            ensure!(
+                scalar,
+                "object identity is unsupported in proofs; compare scalar fields explicitly"
+            );
+        }
         let operator = match op {
             BinOp::Add => "+",
             BinOp::Sub => "-",

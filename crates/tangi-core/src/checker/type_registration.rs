@@ -364,6 +364,7 @@ impl Checker {
         let flattened_def = self.flatten_record_spreads(&decl.def, &decl.name);
 
         let info = TypeInfo {
+            attrs: decl.attrs.clone(),
             def: flattened_def.clone(),
             opaque: decl.opaque,
             complete_record_fields: matches!(&decl.def, TypeDef::Record(entries)
@@ -458,6 +459,15 @@ impl Checker {
                     ty = existing.clone();
                 }
                 self.env.define(&decl.name, ty);
+            }
+        }
+        if decl.attrs.brand {
+            self.register_brand_constructor(decl);
+            if span.end > span.start
+                && let Some(signature) = self.env.lookup(&decl.name).cloned()
+            {
+                self.env.define_with_span(&decl.name, signature, span);
+                self.references.register_binding(&decl.name, span);
             }
         }
         self.active_type_params = previous_type_params;
@@ -635,6 +645,33 @@ impl Checker {
 
     /// Second-pass validation of type annotations within type declarations.
     /// The first pass (register_type_decl) skips unknown type errors for forward references.
+    pub(super) fn validate_struct_default(&mut self, ty: &Type, span: Span) {
+        let ty = ty.deep_resolved();
+        let name = match &ty {
+            Type::Named(name) | Type::Applied { name, .. } => Some(name.as_str()),
+            _ => None,
+        };
+        let eligible = name.is_some_and(|name| {
+            self.env
+                .lookup_type(name)
+                .is_some_and(|info| !info.opaque && !info.attrs.brand)
+                && crate::record_resolution::fields(name, |name| {
+                    self.env
+                        .lookup_type(name)
+                        .map(|info| (info.type_params.clone(), info.def.clone()))
+                })
+                .is_some_and(|fields| fields.iter().all(|field| field.default.is_some()))
+        });
+        if !eligible {
+            self.emit_error(
+                format!("`{ty}` has no accessible zero-argument struct constructor"),
+                span,
+                ErrorCode::TypeMismatch,
+                "use unwrapOr or unwrapOrElse with an explicit fallback",
+            );
+        }
+    }
+
     pub(crate) fn validate_type_decl_annotations(&mut self, decl: &TypeDecl) {
         if !self.validate_record_initializers(decl) {
             return;
@@ -646,38 +683,51 @@ impl Checker {
         }
         match &decl.def {
             TypeDef::Record(entries) => {
-                let mut seen_default = false;
-                for entry in entries {
-                    if let RecordEntry::Field(field) = entry {
-                        let field_ty = self.resolve_type(&field.type_ann);
-                        if let Some(ref default_expr) = field.default {
-                            seen_default = true;
-                            let default_ty = self.check_expr(default_expr);
-                            if !self.types_compatible(&field_ty, &default_ty) {
-                                self.emit_error(
-                                    format!(
-                                        "default value for `{}`: expected `{}`, found `{}`",
-                                        field.name, field_ty, default_ty
-                                    ),
-                                    field.span,
-                                    ErrorCode::TypeMismatch,
-                                    format!("expected `{field_ty}`"),
-                                );
-                            }
-                        } else if seen_default {
+                let expanded = if entries
+                    .iter()
+                    .any(|entry| matches!(entry, RecordEntry::Spread(_)))
+                {
+                    crate::record_resolution::fields(&decl.name, |name| {
+                        self.env
+                            .lookup_type(name)
+                            .map(|info| (info.type_params.clone(), info.def.clone()))
+                    })
+                } else {
+                    None
+                };
+                let fields: Vec<_> = if let Some(fields) = &expanded {
+                    fields.iter().collect()
+                } else {
+                    entries
+                        .iter()
+                        .filter_map(|entry| match entry {
+                            RecordEntry::Field(field) => Some(field.as_ref()),
+                            RecordEntry::Spread(_) => None,
+                        })
+                        .collect()
+                };
+                self.env.push_scope();
+                let mut earlier = Vec::new();
+                for field in fields {
+                    let field_ty = self.resolve_type(&field.type_ann);
+                    if let Some(ref default_expr) = field.default {
+                        self.env.define("self", Type::Record(earlier.clone()));
+                        let default_ty = self.check_expr(default_expr);
+                        if !self.types_compatible(&field_ty, &default_ty) {
                             self.emit_error(
                                 format!(
-                                    "required field `{}` must come before fields with defaults",
-                                    field.name
+                                    "default value for `{}`: expected `{}`, found `{}`",
+                                    field.name, field_ty, default_ty
                                 ),
                                 field.span,
                                 ErrorCode::TypeMismatch,
-                                "move this field before defaulted fields",
+                                format!("expected `{field_ty}`"),
                             );
                         }
                     }
-                    // Spreads are validated during register_type_decl
+                    earlier.push((field.name.clone(), field_ty));
                 }
+                self.env.pop_scope();
             }
             TypeDef::Union(variants) => {
                 for variant in variants {

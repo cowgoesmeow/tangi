@@ -291,6 +291,12 @@ impl Checker {
             self.check_expr(value)
         };
         self.ctx.expected_type = prev;
+        if self.sensitive_expr(value) {
+            self.sensitive_bindings
+                .entry(def)
+                .or_default()
+                .insert(name.to_owned());
+        }
         self.resolve_const_type(actual, Some(&expected), &None, value, target);
     }
 
@@ -392,6 +398,28 @@ impl Checker {
             final_type = self.normalize_value_evidence(&decl.value, final_type);
         }
 
+        if self.sensitive_expr(&decl.value) {
+            match &decl.binding {
+                ConstBinding::Name(name) => {
+                    self.sensitive_bindings
+                        .entry(span)
+                        .or_default()
+                        .insert(name.clone());
+                }
+                ConstBinding::Tuple(names) => {
+                    self.sensitive_bindings
+                        .entry(span)
+                        .or_default()
+                        .extend(names.iter().cloned());
+                }
+                ConstBinding::Object(fields) => {
+                    self.sensitive_bindings
+                        .entry(span)
+                        .or_default()
+                        .extend(fields.iter().map(|field| field.bound_name().to_owned()));
+                }
+            }
+        }
         match &decl.binding {
             ConstBinding::Name(name) => {
                 if !decl.mutable {
@@ -648,6 +676,12 @@ impl Checker {
         }
 
         for f in fields {
+            if self.sensitive_field(final_type, &f.field, &mut std::collections::HashSet::new()) {
+                self.sensitive_bindings
+                    .entry(span)
+                    .or_default()
+                    .insert(f.bound_name().to_owned());
+            }
             // Look up by the original field name in the source type
             let field_ty = field_map
                 .as_ref()
@@ -691,9 +725,59 @@ impl Checker {
             .filter(|item| matches!(item.kind, ItemKind::Const(_)))
             .peekable();
         let mut headers = super::HashMap::new();
+        // Validators form part of a brand's callable signature. Resolve their
+        // named dependencies before checking any ordinary constructor caller.
+        let mut pending = Vec::new();
+        for item in &program.items {
+            if let ItemKind::TypeDecl(decl) = &item.kind {
+                for validator in &decl.attrs.validators {
+                    crate::walk::walk_expr(&validator.predicate, &mut |expr| {
+                        if let ExprKind::Identifier(name) = &expr.kind
+                            && let Some(function) = functions.get(name.as_str())
+                        {
+                            pending.push(*function);
+                        }
+                    });
+                }
+            }
+        }
+        let mut validator_dependencies = super::HashSet::new();
+        let mut inferred_validators = Vec::new();
+        while let Some(item) = pending.pop() {
+            if !validator_dependencies.insert(item.span) {
+                continue;
+            }
+            crate::walk::walk_item(item, &mut |expr| {
+                if let ExprKind::Identifier(name) = &expr.kind
+                    && let Some(function) = functions.get(name.as_str())
+                {
+                    pending.push(*function);
+                }
+            });
+            let ItemKind::Function(function) = &item.kind else {
+                continue;
+            };
+            if function.return_type.is_some()
+                && function.params.iter().all(|param| param.type_ann.is_some())
+            {
+                let header = self.declare_function(function, item.span);
+                headers.insert(item.span, header);
+                functions.remove(function.name.as_str());
+            } else {
+                inferred_validators.push(item);
+            }
+        }
+        let preparation_count = inferred_validators.len();
         let mut visited = super::HashSet::new();
         let mut stack = Vec::new();
-        for item_origin in &program.items {
+        for (index, item_origin) in inferred_validators
+            .into_iter()
+            .chain(program.items.iter())
+            .enumerate()
+        {
+            if index == preparation_count {
+                self.prepare_brand_constructors(program);
+            }
             stack.push(Work::Visit(item_origin));
             while let Some(work) = stack.pop() {
                 let item = match work {

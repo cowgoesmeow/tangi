@@ -5,12 +5,14 @@ mod doctor;
 mod emit;
 mod env;
 mod execute;
+mod expand;
 mod fixes;
 mod helpers;
 mod impact;
 mod inspect;
 mod migrate;
 mod migrate_035;
+mod migrate_050;
 mod navigate;
 mod neovim;
 mod project;
@@ -103,6 +105,12 @@ enum Command {
     },
     /// Query checked source and preview local repairs without executing it
     Inspect(inspect::Options),
+    /// Show generated declarations for a Tangi source file.
+    Expand {
+        file: PathBuf,
+        #[arg(long)]
+        symbol: Option<String>,
+    },
     /// Search this compiler’s signatures and examples offline
     Docs(docs::Options),
     /// Trace dependencies, affected tests and exports before changing a package
@@ -129,6 +137,15 @@ enum Command {
     Serve,
     /// Compile .tg files to TypeScript or deployable ESM
     Build {
+        /// Disable discretionary typed passes, never required lowering
+        #[arg(long)]
+        no_optimize: bool,
+        /// Explain applied and skipped compiler decisions, not measured speedups
+        #[arg(long, conflicts_with = "module_session")]
+        explain_optimizations: bool,
+        /// Print a versioned optimization report on stdout
+        #[arg(long, requires = "explain_optimizations", conflicts_with_all = ["emit_stdout", "module_json"])]
+        json: bool,
         /// Report phase times on stderr (use --timings=json for tooling)
         #[arg(long, value_enum, num_args=0..=1, require_equals=true, default_missing_value="text", conflicts_with="module_session")]
         timings: Option<TimingFormat>,
@@ -414,6 +431,7 @@ fn run(command: Command) -> Result<()> {
         Command::Verify(options) => options.run(),
         Command::Explain { code, json } => explain(&code, json),
         Command::Inspect(options) => options.run(),
+        Command::Expand { file, symbol } => expand::run(&file, symbol.as_deref()),
         Command::Docs(options) => options.run(),
         Command::Impact(options) => options.run(),
         Command::Serve => service::serve(),
@@ -430,17 +448,52 @@ fn run(command: Command) -> Result<()> {
             platform,
             environment,
             emit,
+            no_optimize,
+            explain_optimizations,
+            json,
             ..
         } => {
-            if !module_json {
-                return build_output(path, out_dir, root_dir, emit, emit_stdout);
+            anyhow::ensure!(
+                !json || path.as_deref() != Some(Path::new("-")),
+                "--json optimization reports require a filesystem input"
+            );
+            let (result, report) = tangi_core::optimizer::with_options(
+                tangi_core::optimizer::Options {
+                    enabled: !no_optimize,
+                    explain: explain_optimizations,
+                },
+                || {
+                    if !module_json {
+                        return build_output(path, out_dir, root_dir, emit, emit_stdout);
+                    }
+                    let env = environment.as_deref();
+                    if module_session {
+                        return cmd_module_session(resolve_imports, platform, env);
+                    }
+                    let file = path.as_deref().context("--module-json requires a file")?;
+                    cmd_module(file, resolve_imports, platform, env)
+                },
+            );
+            if explain_optimizations {
+                if json {
+                    serde_json::to_writer(std::io::stdout().lock(), &report)?;
+                    println!();
+                } else {
+                    for decision in &report.decisions {
+                        eprintln!(
+                            "{}:{}:{}: {} {} [{}]: {}",
+                            decision.file.display(),
+                            decision.line,
+                            decision.column,
+                            decision.optimization,
+                            decision.decision,
+                            decision.reason,
+                            decision.explanation
+                        );
+                    }
+                }
             }
-            let env = environment.as_deref();
-            if module_session {
-                return cmd_module_session(resolve_imports, platform, env);
-            }
-            let file = path.as_deref().context("--module-json requires a file")?;
-            cmd_module(file, resolve_imports, platform, env)
+            result
         }
         Command::Check {
             path,
@@ -657,13 +710,8 @@ fn module_result(
         .extend(tangi_core::resolve::project_inputs(
             path.parent().context("missing source directory")?,
         ));
-    let resolutions = emit::bundler_imports(
-        &path,
-        &mut module.code,
-        &compiler,
-        &conditions,
-        resolve_imports,
-    )?;
+    let resolutions =
+        emit::bundler_imports(&path, &mut module, &compiler, &conditions, resolve_imports)?;
     let mut dependencies: Vec<_> = module.dependencies.into_iter().collect();
     dependencies.sort_unstable();
     Ok(serde_json::json!({
@@ -759,7 +807,9 @@ fn compile_project_inputs(
 ) -> Result<Vec<CompiledFile>> {
     let mut compilers = Compilers::default();
     let _inputs = tangi_core::timings::INPUTS.start();
-    let mut service = service::Client::connect(inputs.is_none());
+    let mut service = service::Client::connect(
+        inputs.is_none() && !tangi_core::optimizer::requires_fresh_build(),
+    );
     // Validate the entire input before publishing even the first module.
     let mut pending = Vec::with_capacity(files.len());
     let mut errors = 0;
@@ -790,7 +840,9 @@ fn compile_project_inputs(
             continue;
         }
         tangi_core::timings::record_path("requested", &canonical);
-        let output = match service::request(&mut service, file, true, &mut compilers.warned_configs)
+        let output = match (!tangi_core::optimizer::requires_fresh_build())
+            .then(|| service::request(&mut service, file, true, &mut compilers.warned_configs))
+            .flatten()
         {
             Some(output) => output,
             None => package(&mut compilers, &canonical, &mut inputs, false)?.compile_file(
@@ -861,9 +913,10 @@ fn build_project(
     if project.implicit && files.is_empty() && inputs.is_none() {
         bail!("{}", no_sources_message(path, project.implicit));
     }
-    let mut standalone = (allow_standalone && inputs.is_none())
-        .then(|| build_cache::Standalone::new(project, &files))
-        .flatten();
+    let mut standalone =
+        (allow_standalone && inputs.is_none() && !tangi_core::optimizer::requires_fresh_build())
+            .then(|| build_cache::Standalone::new(project, &files))
+            .flatten();
     if let Some(cache) = standalone.as_ref().filter(|cache| cache.unchanged()) {
         cache.republish_if_needed(project, &skipped)?;
         println!("\n{} file(s) compiled successfully", files.len());
@@ -950,7 +1003,9 @@ fn build_project(
     if let Some(cache) = standalone {
         cache.save(project);
     }
-    println!("\n{compiled} file(s) compiled successfully");
+    if !tangi_core::optimizer::options().explain {
+        println!("\n{compiled} file(s) compiled successfully");
+    }
     Ok(())
 }
 

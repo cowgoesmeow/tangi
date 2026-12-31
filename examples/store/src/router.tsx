@@ -10,7 +10,7 @@ import { StoreProvider, useStore } from "./store-context";
 import { CatalogPage } from "./pages/catalog";
 import { ProductDetailPage } from "./pages/product-detail";
 import { CartPage } from "./pages/cart";
-import type { ProductId } from "./types";
+import { ProductId } from "./types";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -87,7 +87,7 @@ const productRoute = createRoute({
   component: () => {
     const { productId } = productRoute.useParams();
     const { addToCart } = useStore();
-    const pid: ProductId = { __tag: "ProductId" as const, value: Number(productId) };
+    const pid = ProductId(Number(productId));
     return (
       <ProductDetailPage
         productId={pid}

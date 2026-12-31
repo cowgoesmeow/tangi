@@ -1,13 +1,75 @@
 ---
-source: tests/snapshot_codegen.rs
+source: crates/tangi-core/tests/snapshot_codegen.rs
 expression: output
 ---
 type BaseProps = { className: string; disabled: boolean };
+function BaseProps($input: BaseProps.Input): BaseProps {
+const self = {} as BaseProps;
+self["className"] = $input["className"];
+self["disabled"] = $input["disabled"];
+return self;
+}
+namespace BaseProps {
+export type Input = {
+"className": string;
+"disabled": boolean;
+};
+}
 
 type ButtonProps = BaseProps & { onClick: () => void; label: string };
+function ButtonProps($input: ButtonProps.Input): ButtonProps {
+const self = {} as ButtonProps;
+self["className"] = $input["className"];
+self["disabled"] = $input["disabled"];
+self["onClick"] = $input["onClick"];
+self["label"] = $input["label"];
+return self;
+}
+namespace ButtonProps {
+export type Input = {
+"className": string;
+"disabled": boolean;
+"onClick": () => void;
+"label": string;
+};
+}
 
 type A = { x: number };
+function A($input: A.Input): A {
+const self = {} as A;
+self["x"] = $input["x"];
+return self;
+}
+namespace A {
+export type Input = {
+"x": number;
+};
+}
 
 type B = { y: string };
+function B($input: B.Input): B {
+const self = {} as B;
+self["y"] = $input["y"];
+return self;
+}
+namespace B {
+export type Input = {
+"y": string;
+};
+}
 
 type C = A & B & { z: boolean };
+function C($input: C.Input): C {
+const self = {} as C;
+self["x"] = $input["x"];
+self["y"] = $input["y"];
+self["z"] = $input["z"];
+return self;
+}
+namespace C {
+export type Input = {
+"x": number;
+"y": string;
+"z": boolean;
+};
+}

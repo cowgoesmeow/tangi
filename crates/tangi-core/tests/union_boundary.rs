@@ -81,7 +81,7 @@ fn tangi(root: &Path, source: &str, accepted: bool) {
                 d.severity == Severity::Error
                     && matches!(
                         d.code.as_deref(),
-                        Some("TS2345" | "TS2741" | "E001" | "E008")
+                        Some("TS2345" | "TS2741" | "E001" | "E008" | "E021")
                     )
                     && d.span.start < d.span.end
                     && (d.span.start as usize) >= start

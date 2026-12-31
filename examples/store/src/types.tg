@@ -1,12 +1,8 @@
-// ── Newtype wrappers ───────────────────────────────────
-// Single-variant sums carry nominal identity (Gleam/Rust style).
-
-export enum ProductId { ProductId(number) }
+// Keep product IDs distinct from ordinary quantities without wrapping API values.
+export brand ProductId = number
 
 export fn productIdValue(id: ProductId): number {
-    match id {
-        ProductId(n) -> n,
-    }
+    id
 }
 
 export enum OrderId { OrderId(number) }
@@ -88,6 +84,7 @@ export enum OrderStatus {
 
 // ── Checkout validation ────────────────────────────────
 
+#[derive(Eq)]
 export enum CheckoutError {
     EmptyCart,
     InvalidEmail { email: string },
@@ -158,9 +155,7 @@ impl Display for ApiError {
             Network(DnsFailure { host }) -> `Cannot resolve ${host}`,
             Network(ConnectionRefused) -> "Server is not responding",
             Network(RequestFailed { message }) -> message,
-            NotFound { id } -> match id {
-                ProductId(n) -> `Product ${n} not found`,
-            },
+            NotFound { id } -> `Product ${id} not found`,
             BadResponse { status, body } -> `HTTP ${status}: ${body}`,
             ParseError { message } -> `Parse error: ${message}`,
         }

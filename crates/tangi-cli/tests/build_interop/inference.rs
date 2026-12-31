@@ -26,7 +26,7 @@ struct Board { rule: Rule, enabled: boolean }
 export fn run(): number {
     const rule = Rule { label: "score", score: ({ points }) => points }
     const board = Board { rule, enabled: true }
-    const next = Board { rule: Rule { score: ({ points }) => points + 2, ..board.rule }, ..board }
+    const next = Board { ...board, rule: Rule { ...board.rule, score: ({ points }) => points + 2 } }
     const row = Row { name: "Ada", points: 3 }
     next.rule.score(row) + board.rule.score(row)
 }
@@ -53,7 +53,7 @@ export fn run(): number {
         "field `missing` does not exist",
     );
     assert_record_rejected(
-        "struct Row { name: string, points: number }\nexport fn bad() { Row { ..{ name: \"Ada\" } } }",
+        "struct Row { name: string, points: number }\nexport fn bad() { Row { ...{ name: \"Ada\" } } }",
         "missing required field `points`",
     );
 }
@@ -100,7 +100,7 @@ export fn imported(): ImportedUpdate {
 }
 export fn spread(): Update {
     const original = Update { optional: Value("before"), required: Value("before"), middle: 2, id: 1 }
-    Update { optional: Unchanged, required: Unchanged, ..original }
+    Update { ...original, optional: Unchanged, required: Unchanged }
 }
 "#,
         ),
@@ -166,7 +166,7 @@ fn correctness_settable_required_keys_survive_nested_generic_inference() {
             source.push_str(&format!(
                 "export fn {name}(): Envelope<{ty}> {{\n\
                  const slot = identity(Slot {{ {fields} }})\n\
-                 Envelope {{ slot, history: [Slot {{ value: Unchanged, ..slot }}] }}\n}}\n"
+                 Envelope {{ slot, history: [Slot {{ ...slot, value: Unchanged }}] }}\n}}\n"
             ));
             consumer.push_str(&format!(
                 "const {name}: api.Envelope<{ty}> = api.{name}();\n\
@@ -218,7 +218,7 @@ export fn box(): Box<number> { Box { value: 42 } }
 export fn nested(): Box<Array<number>> { Box { value: [1, 2, 3] } }
 export fn spread(): Box<number> {
     const original = Box { value: 4 }
-    Box { value: 5, ..original }
+    Box { ...original, value: 5 }
 }
 export fn pair(): number {
     const both = Pair { first: 20, second: 22 }
@@ -378,7 +378,7 @@ fn correctness_record_constraints_preserve_rigid_caller_generics_and_spreads() {
 struct Pair<T> {{ first: T, second: T }}
 export fn bad<U>(x: U): number {{
     const original = Pair {{ first: x, second: x }}
-    const p = Pair {{ {replacement}, ..original }}
+    const p = Pair {{ ...original, {replacement} }}
     0
 }}
 "#
@@ -393,7 +393,7 @@ export fn bad<U>(x: U): number {{
 struct Group<T> {{ items: Array<T>, first: T, second: T }}
 export fn bad(): number {{
     const missing = {{ items: [] }}
-    const p = Group {{ {explicit}, ..missing }}
+    const p = Group {{ ...missing, {explicit} }}
     0
 }}
 "#
@@ -405,11 +405,11 @@ export fn bad(): number {{
 export struct Group<T> { items: Array<T>, first: T, second: T }
 export fn copy<U>(x: U): Group<U> {
     const original = Group { items: [], first: x, second: x }
-    Group { second: x, ..original }
+    Group { ...original, second: x }
 }
 export fn reverse<U>(x: U): Group<U> {
     const original = Group { second: x, first: x, items: [] }
-    Group { first: x, ..original }
+    Group { ...original, first: x }
 }
 "#;
     let dir = fixture(&[("main.tg", source)]);
@@ -497,7 +497,7 @@ struct Pair<T> {{ first: T, second: T }}
 {helper}
 export fn bad(): number {{
     const head = {source}
-    const pair = Pair {{ {explicit}, ..head }}
+    const pair = Pair {{ ...head, {explicit} }}
     0
 }}
 "#
@@ -519,7 +519,7 @@ struct Head {{ first: {field_type} }}
 struct Pair {{ first: {expected}, second: number }}
 export fn bad(x: {field_type}): number {{
     const head = Head {{ first: x }}
-    const pair = Pair {{ second: 1, ..head }}
+    const pair = Pair {{ ...head, second: 1 }}
     0
 }}
 "#
@@ -535,7 +535,7 @@ struct Head {{ first: {field_type} }}
 struct Pair<T> {{ first: T, second: T }}
 export fn bad(x: {field_type}): number {{
     const head = Head {{ first: x }}
-    const pair = Pair {{ second: {value}, ..head }}
+    const pair = Pair {{ ...head, second: {value} }}
     0
 }}
 "#
@@ -550,8 +550,8 @@ struct Pair<T> { first: T, second: T }
 fn head(): Alias { Head { first: 20 } }
 export fn run(): number {
     const original = head()
-    const pair = Pair { second: 22, ..original }
-    const updated = Pair { first: 1, ..pair }
+    const pair = Pair { ...original, second: 22 }
+    const updated = Pair { ...pair, first: 1 }
     pair.first + pair.second + updated.first
 }
 "#;
@@ -704,8 +704,8 @@ export struct Row {
     callback: (number) -> Promise<number>,
 }
 type Alias = Row
-export fn copy(row: Row): Row { Row { ..row } }
-export fn copyAlias(row: Alias): Row { Row { ..row } }
+export fn copy(row: Row): Row { Row { ...row } }
+export fn copyAlias(row: Alias): Row { Row { ...row } }
 "#;
     let dir = fixture(&[("main.tg", source)]);
     compile(dir.path(), "main.tg");
@@ -735,7 +735,7 @@ Promise.all([direct.value, direct.values[0], direct.nested, direct.callback(5), 
 struct Row { value: Promise<number> }
 struct Other { value: Promise<string> }
 export fn bad(row: Other): number {
-    const copy = Row { ..row }
+    const copy = Row { ...row }
     0
 }
 "#,
@@ -824,10 +824,10 @@ type Shape = {
     children: Array<Child>,
     pending: Promise<Child>,
 }
-export fn copy(row: Row): Row { Row { ..row } }
-export fn copyAlias(row: Alias): Row { Row { ..row } }
-export fn copyChain(row: Chain): Row { Row { ..row } }
-export fn copyShape(row: Shape): Row { Row { ..row } }
+export fn copy(row: Row): Row { Row { ...row } }
+export fn copyAlias(row: Alias): Row { Row { ...row } }
+export fn copyChain(row: Chain): Row { Row { ...row } }
+export fn copyShape(row: Shape): Row { Row { ...row } }
 "#;
     let dir = fixture(&[("main.tg", source)]);
     compile(dir.path(), "main.tg");
@@ -855,7 +855,7 @@ struct Row { child: Child }
 struct OtherRow { child: OtherChild }
 type Alias = OtherRow
 export fn bad(row: Alias): number {
-    const copy = Row { ..row }
+    const copy = Row { ...row }
     0
 }
 "#,

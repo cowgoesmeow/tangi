@@ -3,9 +3,25 @@ source: crates/tangi-core/tests/snapshot_codegen.rs
 expression: output
 ---
 type Payload = { for: string; class: string; function: string; if: string };
+function Payload($input: Payload.Input): Payload {
+const self = {} as Payload;
+self["for"] = $input["for"];
+self["class"] = $input["class"];
+self["function"] = $input["function"];
+self["if"] = $input["if"];
+return self;
+}
+namespace Payload {
+export type Input = {
+"for": string;
+"class": string;
+"function": string;
+"if": string;
+};
+}
 
 function make(): Payload {
-  return { for: "name", class: "row", function: "submit", if: "always" };
+  return Payload({ for: "name", class: "row", function: "submit", if: "always" });
 }
 
 function target(p: Payload): string {
@@ -17,6 +33,18 @@ function style(p: Payload): string {
 }
 
 type Widget = { match: string; self: string };
+function Widget($input: Widget.Input): Widget {
+const self = {} as Widget;
+self["match"] = $input["match"];
+self["self"] = $input["self"];
+return self;
+}
+namespace Widget {
+export type Input = {
+"match": string;
+"self": string;
+};
+}
 
 function pick(w: Widget): string {
   return w.match;

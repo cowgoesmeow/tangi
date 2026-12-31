@@ -116,6 +116,8 @@ fn convert(source: &str) -> Result<String> {
         cursor = end;
     }
     result.push_str(&source[cursor..]);
+    // The declaration rewrite produces 0.49 syntax, including opaque enums.
+    let mut result = crate::migrate_050::convert_reviewed(&result, false)?;
     let mut program = Parser::new(&result).parse_program().map_err(|errors| {
         anyhow::anyhow!("migration did not parse; no files changed: {errors:?}")
     })?;
@@ -591,7 +593,7 @@ impl Display for User"#;
             r#"import { for User } from "./ext"
 type Input = { name: string }
 export struct User { name: string }
-opaque enum Id { Id(string) }
+#[opaque] enum Id { Id(string) }
 enum Event<T> { First(T), // note
     Last { value: number | null } }
 impl User { fn text(self): string { "for User" } }

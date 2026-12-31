@@ -183,11 +183,14 @@ fn recursive_and_opaque_generic_constructors_preserve_arguments() {
     let source = r#"
 export enum Tree<T> { Leaf(T), Branch(Tree<T>), }
 export enum Reply<T> { Ready(T), Missing, }
-export opaque enum Secret<T> { SecretValue(T), NoSecret, }
+#[opaque] export enum Secret<T> { SecretValue(T), NoSecret, }
 export fn branch(): Tree<string> { Branch(Branch(Leaf("leaf"))) }
 export fn nested(): Reply<Tree<string>> { Ready(Branch(Leaf("nested"))) }
 export fn secret(): Secret<string> { SecretValue("secret") }
 export fn emptySecret(): Secret<string> { NoSecret }
+export fn isEmpty(value: Secret<string>): boolean {
+    match value { NoSecret -> true, SecretValue(_) -> false }
+}
 export fn nestedSecret(): Reply<Secret<string>> { Ready(SecretValue("nested secret")) }
 export fn echoSecret(value: Secret<string>): Secret<string> { value }
 export fn leafValue(value: Tree<string>): string {
@@ -208,13 +211,14 @@ export fn optionValue(value: Tree<Option<string>>): string {
     std::fs::write(root.path().join("producer.ts"), output.code).unwrap();
     std::fs::write(root.path().join("driver.ts"), r#"
 import { branch, nested, secret, emptySecret, nestedSecret, echoSecret, leafValue, nestedOption, optionValue, type Tree, type Secret } from './producer.ts';
+import { isEmpty } from './producer.ts';
 const tree: Tree<string> = branch();
 if (leafValue(tree) !== 'leaf') throw Error('recursive payload');
 const result = nested();
 if (result.__tag !== 'Ready' || leafValue(result.value) !== 'nested') throw Error('nested branch');
 const opaque: Secret<string> = secret();
 if (echoSecret(opaque) !== opaque) throw Error('opaque identity');
-if (emptySecret().__tag !== 'NoSecret' || nestedSecret().__tag !== 'Ready') throw Error('opaque constructor');
+if (!isEmpty(emptySecret()) || isEmpty(opaque) || nestedSecret().__tag !== 'Ready') throw Error('opaque constructor');
 if (optionValue(nestedOption()) !== 'option') throw Error('nested builtin layout');
 "#).unwrap();
     check_strict_consumer(root.path());
@@ -271,7 +275,7 @@ fn recursive_and_opaque_generic_boundaries_reject_changed_arguments() {
         ),
     ] {
         let source = format!(
-            "enum Tree<T> {{ Leaf(T), Branch(Tree<T>), }}\nenum Reply<T> {{ Ready(T), Missing, }}\nopaque enum Secret<T> {{ SecretValue(T), NoSecret, }}\n{body}"
+            "enum Tree<T> {{ Leaf(T), Branch(Tree<T>), }}\nenum Reply<T> {{ Ready(T), Missing, }}\n#[opaque] enum Secret<T> {{ SecretValue(T), NoSecret, }}\n{body}"
         );
         let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
         let output = compiler.compile_file(&root.path().join(format!("{name}.tg")), source);
@@ -285,7 +289,7 @@ fn opaque_generic_union_cannot_be_opened_in_another_module() {
     std::fs::write(
         root.path().join("secret.tg"),
         r#"
-export opaque enum Secret<T> { SecretValue(T), NoSecret, }
+#[opaque] export enum Secret<T> { SecretValue(T), NoSecret, }
 export fn secret(): Secret<string> { SecretValue("secret") }
 "#,
     )
@@ -487,12 +491,15 @@ export fn convert(): Reply<string> {
 }
 export fn guarded(): Reply<string> {
     match Ready(42) {
-        Ready(_) when Ready(true) != Missing -> Ready("guard"),
+        Ready(_) when isReady(Ready(true)) -> Ready("guard"),
         _ -> Missing,
     }
 }
 export fn conditional(): Reply<string> {
-    if Ready(true) != Missing { Ready("condition") } else { Missing }
+    if isReady(Ready(true)) { Ready("condition") } else { Missing }
+}
+fn isReady(value: Reply<boolean>): boolean {
+    match value { Ready(flag) -> flag, Missing -> false }
 }
 export fn statement(): Reply<string> { Ready(42)
     Ready("statement") }

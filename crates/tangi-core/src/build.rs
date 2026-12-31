@@ -48,11 +48,13 @@ pub fn watch_program_signature(program: &crate::parser::ast::Program) -> Option<
         let value = match &item.kind {
             ItemKind::Function(function)
                 if function.return_type.is_some()
+                    && !function.inline
                     && function.params.iter().all(|param| param.type_ann.is_some()) =>
             {
                 // Exhaustive destructuring makes new declaration fields a
                 // compile error here instead of silently omitting invalidation.
                 let crate::parser::ast::FunctionDecl {
+                    inline: _,
                     exported,
                     internal,
                     async_fn,

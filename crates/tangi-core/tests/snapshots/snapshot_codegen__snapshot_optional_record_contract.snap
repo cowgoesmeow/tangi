@@ -2,44 +2,22 @@
 source: crates/tangi-core/tests/snapshot_codegen.rs
 expression: output
 ---
-function __tangiEq(a: unknown, b: unknown): boolean {
-  if (a === null || b === null) return a === b;
-  if (typeof a !== "object" || typeof b !== "object") return a === b;
-  if (Array.isArray(a) || Array.isArray(b)) {
-    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
-  }
-  if (a instanceof globalThis.Map || b instanceof globalThis.Map) {
-    if (!(a instanceof globalThis.Map && b instanceof globalThis.Map) || a.size !== b.size) return false;
-    for (const [key, value] of a) {
-      if (!b.has(key) || !__tangiEq(value, b.get(key))) return false;
-    }
-    return true;
-  }
-  if (a instanceof globalThis.Set || b instanceof globalThis.Set) {
-    if (!(a instanceof globalThis.Set && b instanceof globalThis.Set) || a.size !== b.size) return false;
-    for (const value of a) if (!b.has(value)) return false;
-    return true;
-  }
-  const keys = Object.keys(a);
-  if (keys.length !== Object.keys(b).length) return false;
-  return keys.every(k => {
-    if (!Object.prototype.hasOwnProperty.call(b, k)) return false;
-    const left = (a as Record<string, unknown>)[k];
-    const right = (b as Record<string, unknown>)[k];
-    if (typeof left === "function" && typeof right === "function") {
-      const marker = globalThis.Symbol.for("tangi.traitMethod");
-      const x = globalThis.Reflect.get(left, marker);
-      const y = globalThis.Reflect.get(right, marker);
-      if (x?.[0] === a && y?.[0] === b && x[1] === k && y[1] === k && x[2] === y[2]) return true;
-    }
-    return __tangiEq(left, right);
-  });
+type Row = { id: number | undefined; name: string };
+function Row($input: Row.Input): Row {
+const self = {} as Row;
+self["id"] = $input["id"];
+self["name"] = $input["name"];
+return self;
+}
+namespace Row {
+export type Input = {
+"id": number | undefined;
+"name": string;
+};
 }
 
-type Row = { id: number | undefined; name: string };
-
 export function same(x: Row, y: Row): boolean {
-  return __tangiEq(x, y);
+  return ((x) === (y));
 }
 
 export function decode(raw: unknown): { ok: true; value: Row } | { ok: false; error: Error } {

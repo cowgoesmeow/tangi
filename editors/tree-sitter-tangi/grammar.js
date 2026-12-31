@@ -95,12 +95,14 @@ module.exports = grammar({
 
     _item: ($) =>
       choice(
+        $.attributed_declaration,
         $.import_declaration,
         $.export_declaration,
         $.internal_declaration,
         $.default_export_declaration,
         $.function_declaration,
         $.type_declaration,
+        $.brand_declaration,
         $.struct_declaration,
         $.enum_declaration,
         $.const_declaration,
@@ -111,6 +113,23 @@ module.exports = grammar({
         $.use_declaration,
         $.expression_statement,
       ),
+
+    attributed_declaration: ($) => seq(
+      repeat1($.attribute),
+      choice($.export_declaration, $.internal_declaration, $.function_declaration,
+        $.type_declaration, $.brand_declaration, $.struct_declaration, $.enum_declaration),
+    ),
+
+    attribute: ($) => seq(
+      "#[", field("name", $.identifier),
+      optional(seq("(", commaSep($.attribute_argument), optional(","), ")")),
+      "]",
+    ),
+
+    attribute_argument: ($) => choice(
+      $._expression,
+      seq(field("label", $.identifier), ":", field("value", $._expression)),
+    ),
 
     // ── Imports ──────────────────────────────────────────────
 
@@ -140,12 +159,12 @@ module.exports = grammar({
             field("trait", $.type_identifier),
             "for",
             field("type", $._type_expression),
-            optional(seq("{", repeat(seq(optional(choice("export", "internal")), $.function_declaration)), "}")),
+            optional(seq("{", repeat(seq(repeat($.attribute), optional(choice("export", "internal")), $.function_declaration)), "}")),
           ),
           seq(
             field("type", $._type_expression),
             "{",
-            repeat(seq(optional(choice("export", "internal")), $.function_declaration)),
+            repeat(seq(repeat($.attribute), optional(choice("export", "internal")), $.function_declaration)),
             "}",
           ),
         ),
@@ -202,10 +221,10 @@ module.exports = grammar({
     // ── Exports ─────────────────────────────────────────────
 
     export_declaration: ($) =>
-      seq("export", choice($.function_declaration, $.const_declaration, $.impl_block, $.type_declaration, $.struct_declaration, $.enum_declaration)),
+      seq("export", choice($.function_declaration, $.const_declaration, $.impl_block, $.type_declaration, $.brand_declaration, $.struct_declaration, $.enum_declaration)),
 
     internal_declaration: ($) =>
-      seq("internal", choice($.function_declaration, $.const_declaration, $.type_declaration, $.struct_declaration, $.enum_declaration)),
+      seq("internal", choice($.function_declaration, $.const_declaration, $.type_declaration, $.brand_declaration, $.struct_declaration, $.enum_declaration)),
 
     // `export default foo` — promote a named binding to the default export.
     // Tangi deliberately rejects the anonymous TS forms (`export default <expr>`,
@@ -247,7 +266,6 @@ module.exports = grammar({
 
     type_declaration: ($) =>
       seq(
-        optional("opaque"),
         "type",
         field("name", $.type_identifier),
         optional($.type_parameters),
@@ -256,12 +274,16 @@ module.exports = grammar({
         optional($.deriving_clause),
       ),
 
+    brand_declaration: ($) => seq(
+      "brand", field("name", $.type_identifier), optional($.type_parameters),
+      "=", field("definition", $._type_expression),
+    ),
+
     deriving_clause: ($) =>
       seq("deriving", "(", commaSep1($.type_identifier), ")"),
 
     struct_declaration: ($) =>
       seq(
-        optional("opaque"),
         "struct",
         field("name", $.type_identifier),
         optional($.type_parameters),
@@ -271,7 +293,6 @@ module.exports = grammar({
 
     enum_declaration: ($) =>
       seq(
-        optional("opaque"),
         "enum",
         field("name", $.type_identifier),
         optional($.type_parameters),
@@ -308,6 +329,7 @@ module.exports = grammar({
 
     record_field: ($) =>
       seq(
+        repeat($.attribute),
         field("name", $._field_name),
         ":",
         field("type", $._type_expression),
@@ -366,6 +388,7 @@ module.exports = grammar({
         // Tangi reads these as identifiers outside their own position.
         // `IdentRole::Binding`.
         "type",
+        "brand",
         "opaque",
         "trusted",
         "collect",
@@ -409,7 +432,7 @@ module.exports = grammar({
       seq($.type_identifier, ".", $.type_identifier),
 
     primitive_type: ($) =>
-      choice("number", "string", "boolean", "unknown", "null"),
+      choice("number", "string", "bool", "boolean", "unknown", "null"),
 
     type_identifier: ($) => /[A-Z][a-zA-Z0-9]*/,
 
@@ -611,6 +634,7 @@ module.exports = grammar({
 
     object_literal: ($) => seq("{", commaSep1(choice(
       $.brace_construct_field,
+      $.spread,
       seq(field("name", $.string), ":", field("value", $._expression)),
     )), optional(","), "}"),
 
@@ -838,9 +862,7 @@ module.exports = grammar({
         field("type", $.type_identifier),
         optional(seq(".", field("variant_name", $.type_identifier))),
         "(",
-        optional(seq("..", field("spread", $._expression))),
-        optional(","),
-        commaSep($.construct_field),
+        commaSep(choice($.construct_field, $.spread)),
         optional(","),
         ")",
       )),
@@ -851,7 +873,7 @@ module.exports = grammar({
         seq(field("name", choice($.type_identifier, $.keyword_property)), ":", field("value", $._expression)),
       ),
 
-    // Brace-form record construction: `User { id: "1", name, ..base }`
+    // Brace-form record construction: `User { id: "1", name, ...base }`
     brace_construct_expression: ($) =>
       prec("construct", seq(
         field("type", $.type_identifier),
@@ -886,9 +908,7 @@ module.exports = grammar({
       prec.right(
         "pipe",
         seq(
-          "(",
-          commaSep($.lambda_parameter),
-          ")",
+          choice($.identifier, seq("(", commaSep($.lambda_parameter), ")")),
           "=>",
           field("body", $._expression),
         ),
@@ -990,7 +1010,7 @@ module.exports = grammar({
 
     // ── Spread operator ─────────────────────────────────────
 
-    spread: ($) => seq("..", $._expression),
+    spread: ($) => seq("...", $._expression),
   },
 });
 

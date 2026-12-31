@@ -314,8 +314,9 @@ impl LanguageServer for TangiLsp {
                 symbol.start == def_span.start
                     && symbol.end == def_span.end
                     && (symbol.owner_type.is_some()
-                        || symbol.detail.starts_with("export ")
-                        || symbol.detail.starts_with("internal ")
+                        || symbol.detail.lines().any(|line| {
+                            line.starts_with("export ") || line.starts_with("internal ")
+                        })
                         || symbol.import_source.is_some())
             });
         let open_docs = if local {

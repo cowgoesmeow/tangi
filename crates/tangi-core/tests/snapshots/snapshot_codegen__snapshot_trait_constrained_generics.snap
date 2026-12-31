@@ -9,6 +9,16 @@ interface Repo {
 
 
 type DrizzleRepo = { db: string };
+function DrizzleRepo($input: DrizzleRepo.Input) {
+const self = {} as DrizzleRepo;
+self["db"] = $input["db"];
+return DrizzleRepo__make(self);
+}
+namespace DrizzleRepo {
+export type Input = {
+"db": string;
+};
+}
 
 export function DrizzleRepo__create(self: DrizzleRepo, input: string): string {
   return input;

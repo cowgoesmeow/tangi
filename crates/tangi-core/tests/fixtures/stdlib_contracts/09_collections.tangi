@@ -1,5 +1,5 @@
 export fn mapFrom(xs: Array<(number, string)>) { Map.fromArray(xs) }
 export fn setFrom(xs: Array<number>) { Set.fromArray(xs) }
-export fn sameMap(a: Map<number, string>, b: Map<number, string>) { a == b }
-export fn sameSet(a: Set<number>, b: Set<number>) { a == b }
+export fn sameMap(a: Map<number, string>, b: Map<number, string>) { Map.eq(a, b) }
+export fn sameSet(a: Set<number>, b: Set<number>) { Set.eq(a, b) }
 export fn has(xs: Map<string, Option<number>>, key: string) { Map.has(xs, key) }

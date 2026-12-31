@@ -1,0 +1,200 @@
+===
+Attributes before visibility, defaults, brands and ordered spreads
+===
+#[opaque]
+export brand UserId = string
+#[validate(n => n > 0, message: "Positive", code: "positive")]
+#[validate(isFinite)]
+internal brand Positive = number
+#[derive(Eq, Patch)]
+#[patch(only: [name, settings], nested: [settings])]
+export struct User {
+    #[sensitive] token: string,
+    name: string = "",
+    settings: Settings = Settings {},
+}
+#[sensitive]
+enum Secret { Hidden(string), Empty }
+#[inline]
+export fn identity(value: number): number { value }
+impl User {
+    #[inline] export fn get(self): string { self.name }
+}
+const brand = 1
+const opaque = brand
+const user = User { ...first, name: "", ...second }
+const object = { ...first, name: "", ...second }
+struct Combined { ...Base, active: bool = true }
+
+---
+
+(source_file
+  (attributed_declaration
+    (attribute
+      (identifier))
+    (export_declaration
+      (brand_declaration
+        (type_identifier)
+        (primitive_type))))
+  (attributed_declaration
+    (attribute
+      (identifier)
+      (attribute_argument
+        (arrow_closure
+          (identifier)
+          (binary_expression
+            (primary_expression
+              (identifier))
+            (operator)
+            (primary_expression
+              (number)))))
+      (attribute_argument
+        (identifier)
+        (primary_expression
+          (string
+            (string_content))))
+      (attribute_argument
+        (identifier)
+        (primary_expression
+          (string
+            (string_content)))))
+    (attribute
+      (identifier)
+      (attribute_argument
+        (primary_expression
+          (identifier))))
+    (internal_declaration
+      (brand_declaration
+        (type_identifier)
+        (primitive_type))))
+  (attributed_declaration
+    (attribute
+      (identifier)
+      (attribute_argument
+        (primary_expression
+          (type_identifier)))
+      (attribute_argument
+        (primary_expression
+          (type_identifier))))
+    (attribute
+      (identifier)
+      (attribute_argument
+        (identifier)
+        (primary_expression
+          (array_literal
+            (primary_expression
+              (identifier))
+            (primary_expression
+              (identifier)))))
+      (attribute_argument
+        (identifier)
+        (primary_expression
+          (array_literal
+            (primary_expression
+              (identifier))))))
+    (export_declaration
+      (struct_declaration
+        (type_identifier)
+        (record_type
+          (record_field
+            (attribute
+              (identifier))
+            (identifier)
+            (primitive_type))
+          (record_field
+            (identifier)
+            (primitive_type)
+            (primary_expression
+              (string)))
+          (record_field
+            (identifier)
+            (type_identifier)
+            (brace_construct_expression
+              (type_identifier)))))))
+  (attributed_declaration
+    (attribute
+      (identifier))
+    (enum_declaration
+      (type_identifier)
+      (variant
+        (type_identifier)
+        (primitive_type))
+      (variant
+        (type_identifier))))
+  (attributed_declaration
+    (attribute
+      (identifier))
+    (export_declaration
+      (function_declaration
+        (identifier)
+        (parameter_list
+          (parameter
+            (identifier)
+            (primitive_type)))
+        (primitive_type)
+        (block
+          (expression_statement
+            (primary_expression
+              (identifier)))))))
+  (impl_block
+    (type_identifier)
+    (attribute
+      (identifier))
+    (function_declaration
+      (identifier)
+      (parameter_list
+        (parameter
+          (self)))
+      (primitive_type)
+      (block
+        (expression_statement
+          (member_expression
+            (primary_expression
+              (self))
+            (identifier))))))
+  (const_declaration
+    (identifier)
+    (primary_expression
+      (number)))
+  (const_declaration
+    (identifier)
+    (primary_expression
+      (identifier)))
+  (const_declaration
+    (identifier)
+    (brace_construct_expression
+      (type_identifier)
+      (spread
+        (primary_expression
+          (identifier)))
+      (brace_construct_field
+        (identifier)
+        (primary_expression
+          (string)))
+      (spread
+        (primary_expression
+          (identifier)))))
+  (const_declaration
+    (identifier)
+    (primary_expression
+      (object_literal
+        (spread
+          (primary_expression
+            (identifier)))
+        (brace_construct_field
+          (identifier)
+          (primary_expression
+            (string)))
+        (spread
+          (primary_expression
+            (identifier))))))
+  (struct_declaration
+    (type_identifier)
+    (record_type
+      (record_type_spread
+        (type_identifier))
+      (record_field
+        (identifier)
+        (primitive_type)
+        (primary_expression
+          (boolean))))))

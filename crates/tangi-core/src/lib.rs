@@ -15,6 +15,7 @@ pub mod lexer;
 pub mod line_numbers;
 pub mod lower;
 pub(crate) mod lowering;
+pub mod optimizer;
 pub mod parse;
 pub(crate) mod parse_validation;
 pub mod parser;

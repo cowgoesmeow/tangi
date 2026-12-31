@@ -29,13 +29,18 @@ for (const example of examples) {
     .outputText.replace(/^\/\/[#@]\s*sourceMappingURL=.*$/gm, "")
     .trimEnd();
   const logs: string[] = [];
-  const capture = (...values: unknown[]) => logs.push(values.map(String).join(" "));
+  const capture = (...values: unknown[]) =>
+    logs.push(
+      values
+        .map((value) => (typeof value === "object" ? JSON.stringify(value) : String(value)))
+        .join(" "),
+    );
   const exports: Record<string, (fixture?: unknown) => unknown> = {};
   runInNewContext(
     javascript,
     {
       exports,
-      console: { log: capture },
+      console: { log: capture, debug: capture },
       Response,
       URL,
       URLSearchParams,
@@ -53,6 +58,10 @@ for (const example of examples) {
         : undefined;
   const result = await exports.sample(fixture);
   assert.equal(String(result), example.expected, `${example.module} result`);
+  if (example.module === "Debug") {
+    assert.match(logs.join(""), /REDACTED/);
+    assert.doesNotMatch(logs.join(""), /hidden-token/);
+  }
   verified.push({ ...example, typescript, javascript, logs, compiler: version() });
 }
 writeFileSync(

@@ -2,7 +2,8 @@
 source: crates/tangi-core/tests/snapshot_codegen.rs
 expression: output
 ---
-import { type Product, Product__effectivePrice, Product__make } from "./types";
+import { Product, Product__effectivePrice, Product__make } from "./types";
+import { Product as __tangi_constructor$Product } from "./types";
 
 export function saving(p: Product): number {
   return p.price - (Product__effectivePrice(p));

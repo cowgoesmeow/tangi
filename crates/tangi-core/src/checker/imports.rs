@@ -273,7 +273,7 @@ impl Checker {
                             TypeExprKind::Named { name, .. } => name.clone(),
                             _ => continue,
                         };
-                        if base_type_name == spec.name {
+                        if base_type_name == spec.name && block.trait_name.is_none() {
                             self.check_for_block_imported_with_source(block, &decl.source);
                         }
                     }

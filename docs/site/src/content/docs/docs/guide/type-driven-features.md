@@ -58,7 +58,7 @@ The compiler validates the type it resolved, not the name you wrote. A
 | `OneOf<"GET", "POST">` | Exact literal membership |
 | `Option<T>` | Accept undefined as None; otherwise validate `T`, including null only when `T` permits it |
 | `type X = ...` | Resolve the alias first, then validate the target |
-| `opaque type X = ...` | Validate the type the opaque type wraps |
+| `brand X = ...` | Construct from the checked representation; never bypass a validator |
 | `unknown` | No check. Nothing is known about the shape |
 
 ### `parse<T>` needs a concrete type

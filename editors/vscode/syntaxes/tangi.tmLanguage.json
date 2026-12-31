@@ -4,6 +4,7 @@
   "scopeName": "source.tangi",
   "patterns": [
     { "include": "#comments" },
+    { "include": "#attributes" },
     { "include": "#strings" },
     { "include": "#template-literals" },
     { "include": "#jsx" },
@@ -23,6 +24,25 @@
     { "include": "#identifiers" }
   ],
   "repository": {
+    "attributes": {
+      "name": "meta.attribute.tangi",
+      "begin": "(#\\[)([a-zA-Z_][a-zA-Z0-9_]*)",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.attribute.tangi" },
+        "2": { "name": "entity.name.function.attribute.tangi" }
+      },
+      "end": "\\]",
+      "endCaptures": { "0": { "name": "punctuation.definition.attribute.tangi" } },
+      "patterns": [
+        { "include": "#attribute-arrays" },
+        { "include": "$self" }
+      ]
+    },
+    "attribute-arrays": {
+      "begin": "\\[",
+      "end": "\\]",
+      "patterns": [{ "include": "$self" }]
+    },
     "pipe-projections": {
       "patterns": [
         {
@@ -31,7 +51,7 @@
           "match": "\\b_\\b(?=\\s*\\.)"
         },
         {
-          "match": "(\\.)([a-zA-Z_][a-zA-Z0-9_]*)(?![a-zA-Z0-9_]|\\s*\\()",
+          "match": "(\\.)([a-zA-Z_][a-zA-Z0-9_]*)(?![a-zA-Z0-9_]|\\s*[<(])",
           "captures": {
             "1": { "name": "punctuation.accessor.tangi" },
             "2": { "name": "variable.other.property.tangi" }
@@ -168,8 +188,8 @@
           "match": "\\b(import|from|export|internal|trusted|as|default)\\b"
         },
         {
-          "name": "keyword.other.tangi",
-          "match": "\\b(opaque)\\b"
+          "name": "storage.type.tangi",
+          "match": "\\bbrand\\b(?=\\s+[A-Z][A-Za-z0-9_]*(?:\\s*<[^>]*>)?\\s*=)"
         },
         {
           "name": "variable.language.tangi",
@@ -209,7 +229,7 @@
       "patterns": [
         {
           "name": "support.type.primitive.tangi",
-          "match": "\\b(number|string|boolean|void|unknown)\\b"
+          "match": "\\b(number|string|bool|boolean|void|unknown)\\b"
         },
         {
           "name": "support.type.builtin.tangi",
@@ -256,7 +276,7 @@
         },
         {
           "name": "keyword.operator.spread.tangi",
-          "match": "\\.\\.\\.?"
+          "match": "(?<!\\.)\\.\\.\\.(?!\\.)"
         },
         {
           "name": "keyword.operator.comparison.tangi",

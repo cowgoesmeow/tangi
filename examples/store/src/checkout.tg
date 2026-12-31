@@ -53,7 +53,7 @@ export fn validateCheckout(
             const phone = shipping.phone |> validatePhone?
             const _stock = cart |> validateStock?
 
-            ShippingInfo { email, phone, ..shipping }
+            ShippingInfo { ...shipping, email, phone }
         },
     }
 }
@@ -84,7 +84,10 @@ test "empty cart fails validation" {
         phone: "1234567",
         address: "Bay",
     }
-    assert validateCheckout([], shipping) == Err([EmptyCart])
+    assert match validateCheckout([], shipping) {
+        Err(errors) -> errors.eq([EmptyCart]),
+        Ok(_) -> false,
+    }
 }
 
 test "collect reports contact and stock errors in validation order" {
@@ -104,7 +107,10 @@ test "collect reports contact and stock errors in validation order" {
     }
     const cart = [CartItem { product, quantity: 1 }]
     const shipping = ShippingInfo { name: "Ada", email: " bad ", phone: " 12 ", address: "Bay" }
-    assert validateCheckout(cart, shipping) == Err(
-        [InvalidEmail("bad"), InvalidPhone("12"), OutOfStock(ProductId(1))],
-    )
+    assert match validateCheckout(cart, shipping) {
+        Err(errors) -> errors.eq(
+            [InvalidEmail("bad"), InvalidPhone("12"), OutOfStock(ProductId(1))],
+        ),
+        Ok(_) -> false,
+    }
 }

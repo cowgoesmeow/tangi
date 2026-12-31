@@ -6,19 +6,35 @@ use super::Formatter;
 impl Formatter<'_> {
     pub(crate) fn fmt_item(&mut self, node: &SyntaxNode) -> Document {
         let mut parts = Vec::new();
-        for token in node
-            .children_with_tokens()
-            .filter_map(rowan::NodeOrToken::into_token)
-        {
-            match token.kind() {
+        for element in node.children_with_tokens() {
+            match element.kind() {
                 SyntaxKind::KW_EXPORT => parts.push(pretty::str("export ")),
                 SyntaxKind::KW_INTERNAL => parts.push(pretty::str("internal ")),
-                _ => {}
+                SyntaxKind::ATTRIBUTE => {
+                    if let Some(attr) = element.as_node() {
+                        parts.push(self.fmt_attribute(attr));
+                        parts.push(pretty::line());
+                    }
+                }
+                _ => {
+                    if let Some(child) = element.as_node() {
+                        parts.push(self.fmt_node(child));
+                    }
+                }
             }
         }
-        for child in node.children() {
-            parts.push(self.fmt_node(&child));
+        pretty::concat(parts)
+    }
+
+    fn fmt_attribute(&mut self, node: &SyntaxNode) -> Document {
+        let mut parts = vec![
+            pretty::str("#["),
+            pretty::str(self.first_ident(node).unwrap_or_default()),
+        ];
+        if self.has_token(node, SyntaxKind::L_PAREN) {
+            parts.push(self.fmt_list(node, "(", ")", false));
         }
+        parts.push(pretty::str("]"));
         pretty::concat(parts)
     }
 
@@ -408,9 +424,6 @@ impl Formatter<'_> {
     pub(crate) fn fmt_type_decl(&mut self, node: &SyntaxNode) -> Document {
         let mut parts = Vec::new();
 
-        if self.has_token(node, SyntaxKind::KW_OPAQUE) {
-            parts.push(pretty::str("opaque "));
-        }
         let nominal = self.has_token(node, SyntaxKind::KW_STRUCT)
             || self.has_token(node, SyntaxKind::KW_ENUM);
         parts.push(pretty::str(
@@ -418,6 +431,8 @@ impl Formatter<'_> {
                 "struct "
             } else if self.has_token(node, SyntaxKind::KW_ENUM) {
                 "enum "
+            } else if self.has_token(node, SyntaxKind::KW_BRAND) {
+                "brand "
             } else {
                 "type "
             },
@@ -497,6 +512,13 @@ impl Formatter<'_> {
 
     pub(crate) fn fmt_record_field(&mut self, node: &SyntaxNode) -> Document {
         let mut parts = Vec::new();
+        for attr in node
+            .children()
+            .filter(|n| n.kind() == SyntaxKind::ATTRIBUTE)
+        {
+            parts.push(self.fmt_attribute(&attr));
+            parts.push(pretty::str(" "));
+        }
         if let Some(name) = self.first_ident(node) {
             parts.push(pretty::str(name));
         }

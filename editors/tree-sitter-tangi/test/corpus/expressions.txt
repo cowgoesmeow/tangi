@@ -349,7 +349,7 @@ fn foo(): number {
 Spread in constructor
 ===
 
-const t = Todo(..old, done: true)
+const t = Todo(...old, done: true)
 
 ---
 
@@ -358,8 +358,9 @@ const t = Todo(..old, done: true)
     (identifier)
     (construct_expression
       type: (type_identifier)
-      spread: (primary_expression
-        (identifier))
+      (spread
+        (primary_expression
+          (identifier)))
       (construct_field
         name: (identifier)
         value: (primary_expression

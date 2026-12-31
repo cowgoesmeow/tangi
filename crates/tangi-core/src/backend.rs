@@ -26,7 +26,9 @@ pub(crate) fn generate(
     path: &Path,
     source: &str,
 ) -> CodegenOutput {
-    codegen::Codegen::with_imports(imports).generate_mapped(program, path, source)
+    crate::optimizer::with_source(path, || {
+        codegen::Codegen::with_imports(imports).generate_mapped(program, path, source)
+    })
 }
 
 // A template can expand one expression into several target nodes. Scope

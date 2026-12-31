@@ -144,6 +144,7 @@ impl Lowerer<'_> {
         let default = self.lower_expr_after_eq(node);
 
         Some(RecordField {
+            sensitive: self.marker(node, "sensitive"),
             default_scope: None,
             name,
             type_ann: type_ann?,

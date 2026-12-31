@@ -17,6 +17,7 @@ pub(crate) struct Lowering {
     pub matches: matches::Matches,
     pub returns: returns::Returns,
     pub calls: HashMap<ExprId, Invocation>,
+    pub optimizations: crate::optimizer::Plan,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +69,7 @@ impl Lowering {
             matches: matches::Matches::new(program),
             returns: returns::Returns::new(program),
             calls,
+            optimizations: crate::optimizer::Plan::new(program),
         }
     }
 }

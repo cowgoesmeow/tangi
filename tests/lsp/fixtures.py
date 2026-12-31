@@ -315,7 +315,7 @@ struct User {
 }
 
 fn updateName(user: User, newName: string): User {
-    User { name: newName, ..user }
+    User { ...user, name: newName }
 }
 """
 
@@ -649,10 +649,10 @@ const id = ProductId(42)
 """
 
 OPAQUE_TYPE = """\
-opaque type HashedPassword = string
+#[opaque] brand HashedPassword = string
 
 fn hash(pw: string): HashedPassword {
-    pw
+    HashedPassword(pw)
 }
 """
 

@@ -921,9 +921,7 @@ impl Formatter<'_> {
         pretty::concat(parts)
     }
 
-    /// Format brace-form record construction `Foo { field: ..., ..base }`.
-    /// Mirrors `fmt_construct`'s layout policy but uses braces and named
-    /// fields only.
+    /// Format brace construction, retaining the order of fields and spreads.
     pub(crate) fn fmt_brace_construct(&mut self, node: &SyntaxNode) -> Document {
         let mut parts = Vec::new();
 
@@ -994,14 +992,14 @@ impl Formatter<'_> {
     }
 
     fn fmt_spread(&mut self, spread: &SyntaxNode) -> Document {
-        let mut parts = vec![pretty::str("..")];
+        let mut parts = vec![pretty::str("...")];
         if let Some(child) = spread.children().next() {
             parts.push(self.fmt_node(&child));
         } else {
             let mut past_dots = false;
             for t in spread.children_with_tokens() {
                 if let Some(tok) = t.as_token() {
-                    if tok.kind() == SyntaxKind::DOT_DOT {
+                    if matches!(tok.kind(), SyntaxKind::DOT_DOT | SyntaxKind::DOT_DOT_DOT) {
                         past_dots = true;
                         continue;
                     }

@@ -18,7 +18,11 @@
 "for" @keyword
 "impl" @keyword
 "trait" @keyword
-"opaque" @keyword
+(brand_declaration "brand" @keyword)
+(brand_declaration name: (type_identifier) @type.definition)
+(attribute name: (identifier) @attribute)
+(attribute "#[" @punctuation.special "]" @punctuation.special)
+(attribute_argument label: (identifier) @property)
 "test" @keyword
 "assert" @keyword
 "when" @keyword

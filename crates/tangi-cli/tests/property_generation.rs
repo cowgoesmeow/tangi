@@ -22,6 +22,7 @@ fn run(source: &str) -> std::process::Output {
 fn structural_properties_cover_aliases_generic_records_and_payload_enums() {
     let output = run(r#"
 struct Box<T> { value: T }
+#[derive(Eq)]
 enum Flag { Off, On(boolean) }
 type Label = string
 property "nested boxes" (x: Box<Box<number>>) { assert x.value.value == x.value.value }
@@ -29,7 +30,7 @@ property "preserve representations" (box: Box<Option<boolean>>, flags: Array<Fla
     assert match box.value { None -> true, Some(v) -> Some(v) == box.value }
     assert nullable == null || nullable == true || nullable == false
     assert match optionalNullable { None -> true, Some(v) -> v == null || v == true || v == false }
-    assert Array.all(flags, (flag) => match flag { Off -> flag == Off, On(on) -> flag == On(on) })
+    assert Array.all(flags, (flag) => match flag { Off -> flag.eq(Off), On(on) -> flag.eq(On(on)) })
     assert String.length(label) >= 0
     assert n >= -9007199254740991 && n <= 9007199254740991
 }

@@ -158,6 +158,7 @@ impl Checker {
         }
         self.expr_types
             .insert(expr.id, std::sync::Arc::new(ty.clone()));
+        self.check_sensitive_logging(expr);
         if let Some(offset) = self.query_offset
             && (expr.span.start..expr.span.end).contains(&offset)
         {
@@ -397,10 +398,10 @@ impl Checker {
                 Type::Settable(Arc::new(inner_ty))
             }
             ExprKind::Clear => self
-                .resolve_shadowed_keyword(expr.id, "clear", expr.span)
+                .resolve_shadowed_keyword(expr.id, "Clear", expr.span)
                 .unwrap_or_else(|| Type::Settable(Arc::new(Type::Unknown))),
             ExprKind::Unchanged => self
-                .resolve_shadowed_keyword(expr.id, "unchanged", expr.span)
+                .resolve_shadowed_keyword(expr.id, "Unchanged", expr.span)
                 .unwrap_or_else(|| Type::Settable(Arc::new(Type::Unknown))),
             ExprKind::Todo => {
                 if let Some(ty) = self.resolve_shadowed_keyword(expr.id, "todo", expr.span) {
@@ -464,20 +465,45 @@ impl Checker {
             }
             ExprKind::Object(fields) => {
                 let expected = self.ctx.expected_type.clone();
-                let field_types = fields
-                    .iter()
-                    .map(|(key, value)| {
-                        let expected = match &expected {
-                            Some(Type::Record(fields)) => fields
-                                .iter()
-                                .find(|(name, _)| name == key)
-                                .map(|(_, ty)| ty.clone()),
-                            Some(Type::RecordMap { value, .. }) => Some((**value).clone()),
-                            _ => None,
-                        };
-                        (key.clone(), self.check_expr_with_expected(value, expected))
-                    })
-                    .collect();
+                let mut field_types = Vec::new();
+                let mut explicit = std::collections::HashSet::new();
+                for (key, value) in fields {
+                    if let ExprKind::Spread(inner) = &value.kind {
+                        let ty = self.check_expr(inner);
+                        self.expr_types.insert(value.id, Arc::new(ty.clone()));
+                        let ty = self.resolve_record_spread(ty);
+                        if let Type::Record(spread_fields) = ty {
+                            for (name, ty) in spread_fields {
+                                if explicit.contains(&name) {
+                                    self.emit_error(
+                                        format!("initializer for `{name}` is overwritten by a later spread"),
+                                        value.span, ErrorCode::DuplicateDefinition,
+                                        "move the explicit initializer after this spread",
+                                    );
+                                }
+                                field_types.retain(|(field, _)| field != &name);
+                                field_types.push((name, ty));
+                            }
+                        } else if !matches!(ty, Type::Error) {
+                            self.emit_error("value spreads require a concrete record", value.span,
+                                ErrorCode::InvalidSpreadType, "unwrap or narrow the value first");
+                        }
+                        continue;
+                    }
+                    if !explicit.insert(key.clone()) {
+                        self.emit_error(format!("duplicate explicit field `{key}`"), value.span,
+                            ErrorCode::DuplicateDefinition, "each explicit field may be initialized only once");
+                    }
+                    let expected = match &expected {
+                        Some(Type::Record(fields)) => fields.iter()
+                            .find(|(name, _)| name == key).map(|(_, ty)| ty.clone()),
+                        Some(Type::RecordMap { value, .. }) => Some((**value).clone()),
+                        _ => None,
+                    };
+                    let ty = self.check_expr_with_expected(value, expected);
+                    field_types.retain(|(field, _)| field != key);
+                    field_types.push((key.clone(), ty));
+                }
                 Type::Record(field_types)
             }
             ExprKind::DotShorthand { predicate, .. } => {
@@ -553,12 +579,30 @@ impl Checker {
         // Type declarations (records, unions, aliases, string literal unions) are
         // never runtime values. Union variants are in the value scope but not
         // type_defs, so they are correctly allowed through.
-        if self.env.lookup_type(name).is_some() {
+        if self
+            .env
+            .lookup_type(name)
+            .is_some_and(|info| !info.attrs.brand)
+        {
             self.emit_error(
                 format!("`{name}` is a type, not a value"),
                 span,
                 ErrorCode::TypeUsedAsValue,
                 "type name used as value",
+            );
+            return Type::Error;
+        }
+        if self
+            .env
+            .lookup_type(name)
+            .is_some_and(|info| info.attrs.brand && info.opaque)
+            && !self.local_type_names.contains(name)
+        {
+            self.emit_error(
+                "opaque brand constructors are private",
+                span,
+                ErrorCode::OpaqueConstruction,
+                "use an exported factory",
             );
             return Type::Error;
         }
@@ -1913,12 +1957,32 @@ impl Checker {
         pipe_array_literal: bool,
     ) -> Type {
         let span = call.span;
+        if let ExprKind::Member { object, field } = &callee.kind
+            && field == "literal"
+            && let ExprKind::Identifier(name) = &object.kind
+            && self
+                .env
+                .lookup_type(name)
+                .is_some_and(|info| info.attrs.brand)
+        {
+            if !type_args.is_empty() {
+                self.emit_error(
+                    "brand literal does not accept explicit type arguments",
+                    span,
+                    ErrorCode::TypeMismatch,
+                    "infer the representation from the constant",
+                );
+            }
+            return self.check_brand_literal(name, args, span);
+        }
         // Select an inherent method only after resolving the nominal owner. A
         // callable field takes precedence; extension and native calls stay ordinary.
         let mut receiver = None;
         let mut selected = None;
         if let ExprKind::Member { object, field } = &callee.kind
-            && (self.struct_methods.contains_key(field) || Lift::supports("Result", field))
+            && (field == "eq"
+                || self.struct_methods.contains_key(field)
+                || Lift::supports("Result", field))
             && !matches!(&object.kind, ExprKind::Identifier(name) if self.is_trait(name) || (self.stdlib.lookup(name, field).is_some() && !self.has_owner_method(name, field)))
         {
             if let ExprKind::Identifier(owner) = &object.kind
@@ -1937,7 +2001,12 @@ impl Checker {
             } else {
                 let obj_ty = super::type_var::resolve(&self.check_expr_with_expected(object, None));
                 if self.ctx.pipe_input_type.is_none()
-                    && let Some(module) = Lift::receiver(&obj_ty, field)
+                    && let Some(module) = match (&obj_ty, field.as_str()) {
+                        (Type::Array(_), "eq") => Some("Array"),
+                        (Type::Set { .. }, "eq") => Some("Set"),
+                        (Type::Map { .. }, "eq") => Some("Map"),
+                        _ => Lift::receiver(&obj_ty, field),
+                    }
                     && let Some(function) = self.stdlib.lookup(module, field).cloned()
                 {
                     self.record_dispatch(callee.id, module, field, callee.span, true, None);
@@ -1965,6 +2034,9 @@ impl Checker {
                 }
                 if let Type::Named(owner)
                 | Type::Applied { name: owner, .. }
+                // A trusted generic JS API can return the caller's Tangi type
+                // under its written name (for example React's useState<T>).
+                | Type::Foreign { name: owner, untrusted: false, .. }
                 | Type::Union { name: owner, .. } = &obj_ty
                     && let Some(methods) = self.struct_methods.get(field)
                     && let Some((owner, method)) = methods
@@ -2077,6 +2149,13 @@ impl Checker {
                 &mut self.next_var,
             );
             self.specialize_stdlib_type_args(&display, type_args, &inst_ret, span);
+            // Comparator factories receive their input from the surrounding
+            // sort/composition before their nested selector lambdas are checked.
+            if module == "Compare"
+                && let Some(expected) = self.ctx.expected_type.clone()
+            {
+                self.unify_stdlib_argument(&inst_ret, &expected);
+            }
 
             // Two-pass argument checking: first check non-arrow args (they
             // carry concrete types that unify into the fresh vars), then
@@ -2141,6 +2220,9 @@ impl Checker {
                     } else {
                         actual_ty
                     };
+                    if module == "Compare" {
+                        self.expr_types.resolution_mut().callback_hints.insert(e.id);
+                    }
                     if partial {
                         self.expr_types.resolution_mut().callback_hints.insert(e.id);
                         if let Type::Function { params, .. } = &actual_ty
@@ -2188,6 +2270,19 @@ impl Checker {
                 "wrong number of arguments",
             );
 
+            if field == "eq" && matches!(module.as_str(), "Array" | "Map" | "Set") {
+                self.expr_types.insert(
+                    callee.id,
+                    Arc::new(Type::Function {
+                        required_params: inst_params.len(),
+                        params: inst_params.clone(),
+                        return_type: Arc::new(Type::Bool),
+                    }),
+                );
+            }
+            if module == "Option" && field == "unwrapOrDefault" {
+                self.validate_struct_default(&inst_ret.deep_resolved(), span);
+            }
             if partial {
                 let params: Vec<_> = args
                     .iter()
@@ -3274,8 +3369,14 @@ impl Checker {
         };
         let valid = match op {
             BinOp::Eq | BinOp::NotEq => {
-                self.types_compatible(&left, &right)
-                    || (matches!(left, Type::Null) && self.types_compatible(&right, &left))
+                let is_brand = |ty: &Type| {
+                    matches!(ty,
+                    Type::Named(name) | Type::Applied { name, .. }
+                        if self.env.lookup_type(name).is_some_and(|info| info.attrs.brand))
+                };
+                (!(is_brand(&left) || is_brand(&right)) || left == right)
+                    && (self.types_compatible(&left, &right)
+                        || self.types_compatible(&right, &left))
             }
             BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq => {
                 (left.is_numeric() && right.is_numeric()) || (is_string(&left) && is_string(&right))
@@ -3300,7 +3401,7 @@ impl Checker {
                     span,
                     ErrorCode::InvalidComparison,
                     "mismatched types",
-                    "both sides of `==` must have the same type",
+                    "use compatible operands for `==` and `!=`; brands must have the same declared type. Objects and arrays compare by identity; use `.eq(...)` for explicit structural equality",
                 );
             } else {
                 self.emit_error(
@@ -3313,8 +3414,19 @@ impl Checker {
         }
     }
 
-    /// Solve all record inputs together, then validate each against the final
-    /// solution. Named and spread fields must obey exactly the same constraints.
+    /// Projection is shallow: nested fields retain their original object identity.
+    fn spread_record_compatible(&self, expected: &Type, actual: &Type) -> bool {
+        let (Type::Record(fields), Type::Record(source)) = (expected, actual) else {
+            return false;
+        };
+        fields.iter().all(|(name, ty)| {
+            source.iter().find(|(key, _)| key == name).map_or_else(
+                || ty.is_option() || ty.is_settable(),
+                |(_, found)| self.record_types_compatible(ty, found),
+            )
+        })
+    }
+
     fn check_record_fields(
         &mut self,
         owner: &str,
@@ -3398,7 +3510,8 @@ impl Checker {
             });
             if conflicts[index]
                 || !consistent_evidence
-                || !self.record_types_compatible(expected, &actual)
+                || !(self.record_types_compatible(expected, &actual)
+                    || (input.expr.is_none() && self.spread_record_compatible(expected, &actual)))
             {
                 let origin = if input.expr.is_none() {
                     " from spread"
@@ -3740,6 +3853,14 @@ impl Checker {
     fn resolve_record_spread(&mut self, mut ty: Type) -> Type {
         let mut aliases = std::collections::HashSet::new();
         loop {
+            if let Type::Named(name) | Type::Applied { name, .. } = &ty
+                && self
+                    .env
+                    .lookup_type(name)
+                    .is_some_and(|info| info.opaque && !self.local_type_names.contains(name))
+            {
+                return ty;
+            }
             if matches!(ty, Type::Applied { .. }) {
                 return self.resolve_type_to_concrete(&ty);
             }
@@ -3775,8 +3896,36 @@ impl Checker {
         span: Span,
         syntax: ConstructSyntax,
     ) -> Type {
+        let variant = type_name.contains('.')
+            || self
+                .env
+                .lookup(type_name)
+                .is_some_and(|ty| matches!(ty, Type::Union { .. }));
+        if variant {
+            let mut invalid_spread = false;
+            for arg in args {
+                if let Arg::Positional(value) = arg
+                    && let ExprKind::Spread(inner) = &value.kind
+                {
+                    self.check_expr(inner);
+                    self.emit_error(
+                        "enum variant constructors do not support spread arguments",
+                        value.span,
+                        ErrorCode::InvalidEnumSpread,
+                        "supply the variant's declared fields explicitly",
+                    );
+                    invalid_spread = true;
+                }
+            }
+            if invalid_spread {
+                return Type::Error;
+            }
+        }
         if let Some((owner, variant)) = type_name.split_once('.') {
             self.unused.used_names.insert(owner.to_owned());
+            if self.reject_opaque_variant(owner, span) {
+                return Type::Error;
+            }
             let union = self.resolve_type_to_concrete(&Type::Named(owner.to_owned()));
             let owner = match &union {
                 Type::Union { name, variants }
@@ -3863,6 +4012,9 @@ impl Checker {
         self.unused.used_names.insert(type_name.to_string());
 
         let mut type_info = self.env.lookup_type(type_name).cloned();
+        if type_info.as_ref().is_some_and(|info| info.attrs.brand) {
+            return self.check_brand_construct(type_name, spread, args, syntax, span);
+        }
         if matches!(
             type_info.as_ref().map(|info| &info.def),
             Some(TypeDef::Alias(_))
@@ -3898,6 +4050,26 @@ impl Checker {
             }
         }
         let is_record = matches!(type_info.as_ref().map(|i| &i.def), Some(TypeDef::Record(_)));
+        if is_record
+            && (spread.is_some() || args.iter().any(|arg|
+                matches!(arg, Arg::Positional(value) if matches!(value.kind, ExprKind::Spread(_)))))
+        {
+            match crate::record_resolution::try_fields(type_name, |name| {
+                self.env.lookup_type(name).map(|info| (info.type_params.clone(), info.def.clone()))
+            }) {
+                Ok(None) => self.emit_error_with_help(
+                    format!("cannot project value spreads into `{type_name}` without a closed set of destination fields"),
+                    span,
+                    ErrorCode::InvalidSpreadType,
+                    "the destination includes an unresolved foreign record shape",
+                    "declare the destination fields explicitly before using value spreads",
+                ),
+                Err(crate::record_resolution::FieldError::Limit) => {
+                    return self.report_type_expansion_error(span);
+                }
+                _ => {}
+            }
+        }
 
         // Records and non-records take opposite construction operators:
         // records require brace form so they can resolve via the type
@@ -4019,10 +4191,98 @@ impl Checker {
                 })
         };
 
-        let spread_type = spread.map(|expr| {
+        let legacy_spread_type = spread.map(|expr| {
             let ty = self.check_expr(expr);
             self.resolve_record_spread(ty)
         });
+        let mut composed_fields = match &legacy_spread_type {
+            Some(Type::Record(fields)) => fields.clone(),
+            _ => Vec::new(),
+        };
+        let mut ordered_spreads = HashMap::new();
+        let mut explicit_fields = std::collections::HashSet::new();
+        for arg in args {
+            match arg {
+                Arg::Named { label, value } => {
+                    if !explicit_fields.insert(label.as_str()) {
+                        self.emit_error(
+                            format!("duplicate explicit field `{label}`"),
+                            value.span,
+                            ErrorCode::DuplicateDefinition,
+                            "each explicit field may be initialized only once",
+                        );
+                    }
+                }
+                Arg::Positional(value) if matches!(value.kind, ExprKind::Spread(_)) => {
+                    let ExprKind::Spread(inner) = &value.kind else {
+                        unreachable!()
+                    };
+                    let ty = self.check_expr(inner);
+                    self.expr_types.insert(value.id, Arc::new(ty.clone()));
+                    let opaque = match &ty {
+                        Type::Named(name) | Type::Applied { name, .. } => {
+                            self.env.lookup_type(name).is_some_and(|info| {
+                                info.opaque && !self.local_type_names.contains(name)
+                            })
+                        }
+                        _ => false,
+                    };
+                    let resolved = if opaque {
+                        Type::Error
+                    } else {
+                        self.resolve_record_spread(ty)
+                    };
+                    if let Type::Record(fields) = &resolved {
+                        for (name, ty) in fields {
+                            if explicit_fields.contains(name.as_str()) {
+                                self.emit_error(
+                                    format!(
+                                        "initializer for `{name}` is overwritten by a later spread"
+                                    ),
+                                    value.span,
+                                    ErrorCode::DuplicateDefinition,
+                                    "move the explicit initializer after this spread",
+                                );
+                            }
+                            composed_fields.retain(|(field, _)| field != name);
+                            composed_fields.push((name.clone(), ty.clone()));
+                        }
+                    } else if resolved.is_result() {
+                        self.emit_error_with_help(
+                            format!("cannot spread `Result` value into `{type_name}` — unwrap the Result first"),
+                            value.span, ErrorCode::FieldAccessOnResult,
+                            "`Result` must be narrowed first",
+                            "use `match result { Ok(v) -> ..., Err(e) -> ... }` or `?` to unwrap",
+                        );
+                    } else if resolved.is_option() {
+                        self.emit_error_with_help(
+                            format!("cannot spread `Option` value into `{type_name}` — unwrap the Option first"),
+                            value.span, ErrorCode::InvalidSpreadType,
+                            "`Option` must be narrowed first",
+                            "use `match opt { Some(v) -> ..., None -> ... }` to unwrap",
+                        );
+                    } else if opaque || !matches!(resolved, Type::Error) {
+                        self.emit_error(
+                            if opaque {
+                                "cannot spread an opaque value".to_owned()
+                            } else {
+                                "value spreads require a concrete record".to_owned()
+                            },
+                            value.span,
+                            ErrorCode::InvalidSpreadType,
+                            "unwrap or narrow the value before spreading it",
+                        );
+                    }
+                    ordered_spreads.insert(value.id, resolved);
+                }
+                _ => {}
+            }
+        }
+        let spread_type = if ordered_spreads.is_empty() {
+            legacy_spread_type.clone()
+        } else {
+            Some(Type::Record(composed_fields))
+        };
 
         // Validate named arguments against known fields
         if let Some(ref fields) = valid_fields {
@@ -4039,7 +4299,9 @@ impl Checker {
 
             let positional_count = args
                 .iter()
-                .filter(|a| matches!(a, Arg::Positional(_)))
+                .filter(
+                    |a| matches!(a, Arg::Positional(e) if !matches!(e.kind, ExprKind::Spread(_))),
+                )
                 .count();
 
             for label in &named_labels {
@@ -4177,6 +4439,41 @@ impl Checker {
             .filter(|info| matches!(info.def, TypeDef::Record(_)))
             .map(|info| info.type_params.as_slice())
             .unwrap_or_default();
+        let input_spreads: std::collections::HashSet<_> = args
+            .iter()
+            .filter_map(|arg| {
+                let Arg::Positional(expr) = arg else {
+                    return None;
+                };
+                let ExprKind::Spread(inner) = &expr.kind else {
+                    return None;
+                };
+                self.expr_types
+                    .get(&inner.id)
+                    .filter(|ty| self.input_fields(ty).is_some())
+                    .map(|_| expr.id)
+            })
+            .collect();
+        let legacy_input = spread.is_some_and(|expr| {
+            self.expr_types
+                .get(&expr.id)
+                .is_some_and(|ty| self.input_fields(ty).is_some())
+        });
+        let spread_field_type = |input_source: bool, name: &str, ty: Type| {
+            let defaulted = type_info.as_ref().is_some_and(|info| {
+                matches!(&info.def, TypeDef::Record(entries) if entries.iter().filter_map(super::RecordEntry::as_field).any(|field| field.name == name && field.default.is_some()))
+            });
+            let required_payload = field_type_map.as_ref().is_some_and(|fields| {
+                fields
+                    .iter()
+                    .any(|(field, expected)| field == name && !expected.is_option())
+            });
+            if input_source && defaulted && required_payload && ty.is_option() {
+                ty.option_inner().expect("checked Option").clone()
+            } else {
+                ty
+            }
+        };
         let mut record_inputs = Vec::new();
 
         if let (Some(spread_expr), Some(spread_type)) = (spread, spread_type) {
@@ -4217,8 +4514,8 @@ impl Checker {
                             && field_types.iter().any(|(field, _)| field == &name)
                         {
                             record_inputs.push(RecordFieldInput {
+                                ty: spread_field_type(legacy_input, &name, ty),
                                 name,
-                                ty,
                                 span: spread_expr.span,
                                 expr: None,
                             });
@@ -4266,6 +4563,7 @@ impl Checker {
                     }
                     let arg_ty = self.check_expr_with_expected(e, None);
                     if expected.is_some() {
+                        record_inputs.retain(|input: &RecordFieldInput<'_>| input.name != *label);
                         record_inputs.push(RecordFieldInput {
                             name: label.clone(),
                             ty: arg_ty,
@@ -4275,6 +4573,28 @@ impl Checker {
                     }
                 }
                 Arg::Positional(e) => {
+                    if let Some(spread_ty) = ordered_spreads.get(&e.id) {
+                        if let Type::Record(fields) = spread_ty {
+                            for (name, ty) in fields {
+                                if field_type_map.as_ref().is_some_and(|declared| {
+                                    declared.iter().any(|(field, _)| field == name)
+                                }) {
+                                    record_inputs.retain(|input| input.name != *name);
+                                    record_inputs.push(RecordFieldInput {
+                                        name: name.clone(),
+                                        ty: spread_field_type(
+                                            input_spreads.contains(&e.id),
+                                            name,
+                                            ty.clone(),
+                                        ),
+                                        span: e.span,
+                                        expr: None,
+                                    });
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     let payload_context = if builtin {
                         self.ctx.expected_type.as_ref().and_then(|expected| {
                             match (builtin_owner.as_deref(), type_name) {
@@ -4968,7 +5288,11 @@ impl Checker {
                 true,
                 None,
             );
-            return self.validate_stdlib_pipe_call(&stdlib_fn, &display, left_ty, right);
+            let result = self.validate_stdlib_pipe_call(&stdlib_fn, &display, left_ty, right);
+            if module == "Option" && func_name == "unwrapOrDefault" {
+                self.validate_struct_default(&result, right.span);
+            }
+            return result;
         }
 
         let method_owner = match &dispatch_expr.kind {
@@ -5297,6 +5621,31 @@ impl Checker {
         for (return_type, span) in returns {
             self.check_applied_erased_payloads(&return_type, span);
         }
+        let comparisons: Vec<_> = self
+            .expr_types
+            .resolution()
+            .dispatch
+            .iter()
+            .filter(|(_, d)| {
+                d.stdlib
+                    && d.method == "eq"
+                    && matches!(d.receiver.as_str(), "Array" | "Map" | "Set")
+            })
+            .filter_map(|(id, d)| {
+                let Type::Function { params, .. } = self.expr_types.get(id)?.as_ref() else {
+                    return None;
+                };
+                Some((params.first()?.deep_resolved(), d.span))
+            })
+            .collect();
+        for (ty, span) in comparisons {
+            if !self.derived_eq_comparable(&ty) {
+                self.emit_error_with_help(
+                    format!("cannot structurally compare `{ty}`"), span,
+                    ErrorCode::InvalidComparison, "collection elements must support Eq",
+                    "derive Eq or implement Eq for the element type; use `==` for identity comparison");
+            }
+        }
     }
 
     fn specialize_stdlib_type_args(
@@ -5323,6 +5672,32 @@ impl Checker {
     // A shorthand needs the callback's input type. A stdlib member passed as
     // a value denotes the function, not the result of invoking it.
     fn check_stdlib_value(&mut self, expr: &Expr, expected: Option<&Type>) -> Type {
+        // Select the applicable sortWith overload before propagating context
+        // into a comparator list or a traditional two-argument lambda.
+        let selected = expected.and_then(|ty| {
+            let Type::TsUnion(parts) = ty else {
+                return None;
+            };
+            if !matches!(parts.as_slice(), [Type::Function { .. }, Type::Array(_)]) {
+                return None;
+            }
+            parts.iter().find(|part| {
+                matches!(
+                    (&expr.kind, part),
+                    (ExprKind::Array(_), Type::Array(_))
+                        | (
+                            ExprKind::Arrow { .. } | ExprKind::Call { .. },
+                            Type::Function { .. }
+                        )
+                )
+            })
+        });
+        let expected = selected.or(expected);
+        if matches!(expr.kind, ExprKind::Arrow { .. })
+            && let Some(Type::Function { params, .. }) = expected.map(Type::resolved)
+        {
+            self.ctx.lambda_param_hints = params.iter().map(Type::resolved).collect();
+        }
         let actual = self.check_expr_with_expected(expr, expected.cloned());
         let actual = if expected.is_some_and(|ty| {
             self.resolve_type_to_concrete(&ty.deep_resolved())
@@ -5787,6 +6162,20 @@ impl Checker {
         let null_only = matches!(self.normalize_nullable_type(left_ty, 0), Type::Null);
         let resolved_ret =
             self.resolve_stdlib_return(display_name, &inst_ret, null_only, right.span);
+        if stdlib_fn.name == "eq" && matches!(stdlib_fn.module, "Array" | "Map" | "Set") {
+            let id = match &right.kind {
+                ExprKind::Call { callee, .. } => callee.id,
+                _ => right.id,
+            };
+            self.expr_types.insert(
+                id,
+                Arc::new(Type::Function {
+                    required_params: inst_params.len(),
+                    params: inst_params,
+                    return_type: Arc::new(Type::Bool),
+                }),
+            );
+        }
         if lift.input || lift.callback {
             let id = match &right.kind {
                 ExprKind::Call { callee, .. } => callee.id,
@@ -6592,6 +6981,13 @@ impl Checker {
             ParamDestructure::Object(fields) => {
                 if let Type::Record(ref rec_fields) = concrete_ty {
                     for f in fields {
+                        if self.sensitive_field(ty, &f.field, &mut std::collections::HashSet::new())
+                        {
+                            self.sensitive_bindings
+                                .entry(f.binding_span)
+                                .or_default()
+                                .insert(f.bound_name().to_owned());
+                        }
                         let field_ty = rec_fields
                             .iter()
                             .find(|(n, _)| n == &f.field)
@@ -6651,6 +7047,15 @@ impl Checker {
 
     /// Resolve a type to its concrete definition, following Named type lookups.
     pub(crate) fn resolve_type_to_concrete(&mut self, ty: &Type) -> Type {
+        if let Some(input) = self.input_concrete(ty) {
+            return input;
+        }
+        if let Type::Named(name) | Type::Applied { name, .. } = ty
+            && self.env.lookup_type(name).is_some_and(|info| info.opaque)
+            && !self.local_type_names.contains(name)
+        {
+            return ty.clone();
+        }
         if let Type::Applied { name, args } = ty
             && let Some(info) = self.env.lookup_type(name).cloned()
         {

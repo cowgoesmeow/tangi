@@ -79,9 +79,9 @@ export fn parseTodos(data: unknown): Result<Array<Todo>, Error> {
 }
 
 test "validate trims and checks length" {
-    assert "" |> validate == Empty
-    assert "a" |> validate == TooShort
-    assert "hello" |> validate == Valid("hello")
+    assert validate("").eq(Empty)
+    assert validate("a").eq(TooShort)
+    assert validate("hello").eq(Valid("hello"))
 }
 
 test "validation reports text and ID errors in input order" {
@@ -89,5 +89,5 @@ test "validation reports text and ID errors in input order" {
         Err(errors) -> errors,
         Ok(_) -> [],
     }
-    assert messages == ["Text is empty", "ID is empty"]
+    assert messages.eq(["Text is empty", "ID is empty"])
 }

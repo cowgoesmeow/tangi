@@ -56,7 +56,9 @@ property "updating settings twice is idempotent" (
     const once = updateVisibility(current, patch)
     const twice = updateVisibility(once, patch)
 
-    assert once == twice
+    assert once.showEmail == twice.showEmail
+    assert once.showPhone == twice.showPhone
+    assert once.showLocation == twice.showLocation
 }
 ```
 
@@ -93,7 +95,7 @@ A volunteer must keep email visible. The server needs to tell the form whether i
 enum Decision { Denied, Saved(boolean) }
 
 fn decide(volunteer: boolean, requested: boolean): Decision
-    ensures (volunteer && !requested) implies result == Denied
+    ensures (volunteer && !requested) implies match result { Denied -> true, Saved(_) -> false }
 {
     if volunteer && !requested { Denied } else { Saved(requested) }
 }

@@ -9,5 +9,5 @@ expression: output
  [38;5;240m  │[0m            [31m─[0m[31m─[0m[31m─[0m[31m─[0m[31m─[0m[31m─[0m[31m┬[0m[31m─[0m[31m─[0m[31m─[0m[31m─[0m[31m─[0m  
  [38;5;240m  │[0m                  [31m╰[0m[31m─[0m[31m─[0m[31m─[0m[31m─[0m[31m─[0m[31m─[0m[31m─[0m mismatched types
  [38;5;240m  │[0m 
- [38;5;240m  │[0m [38;5;115mHelp[0m: both sides of `==` must have the same type
+ [38;5;240m  │[0m [38;5;115mHelp[0m: use compatible operands for `==` and `!=`; brands must have the same declared type. Objects and arrays compare by identity; use `.eq(...)` for explicit structural equality
 [38;5;246m───╯[0m

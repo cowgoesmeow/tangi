@@ -844,6 +844,72 @@ mod tests {
     }
 
     #[test]
+    fn unsupported_attributes_preserve_declarations_and_arguments_for_the_editor() {
+        let source = "#[custom(Eq, Patch)]\n#[options(only: [name])]\nexport struct User { #[secret] name: string }\nconst after = 1";
+        let parse = cst_parse(source);
+        let tree = parse.syntax();
+        assert_eq!(tree.text().to_string(), source);
+        let names: Vec<_> = parse
+            .errors
+            .iter()
+            .map(|error| {
+                assert!(error.message.contains("unsupported attribute"));
+                &source[error.span.start..error.span.end]
+            })
+            .collect();
+        assert_eq!(names, ["custom", "options", "secret"]);
+        let parents: Vec<_> = tree
+            .descendants()
+            .filter(|node| node.kind() == SyntaxKind::ATTRIBUTE)
+            .map(|node| node.parent().unwrap().kind())
+            .collect();
+        assert_eq!(
+            parents,
+            [SyntaxKind::ITEM, SyntaxKind::ITEM, SyntaxKind::RECORD_FIELD]
+        );
+        assert!(
+            tree.descendants()
+                .any(|node| node.kind() == SyntaxKind::CONST_DECL)
+        );
+    }
+
+    #[test]
+    fn attribute_recovery_keeps_enum_payload_fields_distinct() {
+        let source =
+            "enum Event { #[tag] Sent(#[key] string), Failed { #[reason] message: string } }";
+        let parse = cst_parse(source);
+        assert!(
+            parse
+                .errors
+                .iter()
+                .any(|e| e.message.contains("enum variants"))
+        );
+        let tree = parse.syntax();
+        assert_eq!(tree.text().to_string(), source);
+        let fields: Vec<_> = tree
+            .descendants()
+            .filter(|node| node.kind() == SyntaxKind::VARIANT_FIELD)
+            .map(|field| field.text().to_string())
+            .collect();
+        assert_eq!(fields, ["#[key] string", "#[reason] message: string "]);
+    }
+
+    #[test]
+    fn malformed_attribute_does_not_consume_the_next_declaration() {
+        for prefix in ["#[]", "#[custom", "#[custom(x]"] {
+            let source = format!("{prefix}\nstruct User {{ id: string }}");
+            let parse = cst_parse(&source);
+            assert!(!parse.errors.is_empty());
+            let tree = parse.syntax();
+            assert_eq!(tree.text().to_string(), source);
+            assert!(
+                tree.descendants()
+                    .any(|node| node.kind() == SyntaxKind::TYPE_DECL)
+            );
+        }
+    }
+
+    #[test]
     fn named_functions_mutability_and_function_values() {
         let source = "export async fn identity<T>(x: T): T {\nlet result = x\nresult = x\nconst callback: (T) -> T = (value) => value\ncallback(result)\n}\ntrait Mapper { fn map<T>(self, x: T): T }\nimpl Item { fn map<T>(self, x: T): T { x } }\nimpl Mapper for Item { fn map<T>(self, x: T): T { x } }";
         let parse = assert_no_errors(source);
@@ -1093,7 +1159,7 @@ mod tests {
 
     #[test]
     fn type_opaque() {
-        assert_no_errors("opaque enum Id { Id(string) }");
+        assert_no_errors("#[opaque] enum Id { Id(string) }");
     }
 
     #[test]

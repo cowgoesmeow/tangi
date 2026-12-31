@@ -1,4 +1,4 @@
-local M = { version = "0.49.0", compatibility = "tangi-0.49" }
+local M = { version = "0.50.0", compatibility = "tangi-0.50" }
 
 -- Exercise the loaded language, not a sidecar beside a possibly shadowed parser.
 M.samples = {
@@ -9,7 +9,7 @@ M.samples = {
   { "struct", "struct Point { x: number }" },
   { "enum", "enum Id { Id(string), }" },
   { "impl", "impl string { fn identity(self): string { self } }" },
-  { "opaque", "opaque type Id = string" },
+  { "brand", "#[opaque] brand Id = string" },
   { "assert", "test \"health\" { assert true }" },
   { "fn", "fn identity<T>(value: T): T { value }" },
   { "const", "const identity = (value) => value" },

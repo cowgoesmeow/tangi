@@ -17,7 +17,7 @@ export fn orderedPipe(get: () -> TraceCall, tick: (number) -> number) {
     tick(1) |> get()(tick(2), _)
 }
 export fn orderedUpdate(base: () -> TraceRecord, tick: (number) -> number) {
-    TraceRecord { x: tick(1), y: tick(2), ..base() }
+    TraceRecord { ...base(), x: tick(1), y: tick(2) }
 }
 export fn orderedSubject(subject: () -> TraceRecord, guard: (number) -> boolean) {
     match subject() {

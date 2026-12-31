@@ -178,6 +178,14 @@ fn producer_fields(
     })
 }
 
+pub(crate) fn default_uses_self<T>(value: &crate::parser::ast::Expr<T>) -> bool {
+    let mut found = false;
+    walk::walk_expr(value, &mut |expr| {
+        found |= matches!(&expr.kind, ExprKind::Identifier(name) if name == "self");
+    });
+    found
+}
+
 pub(crate) fn imported_defaults(
     decl: &crate::parser::ast::TypeDecl,
     local: &str,
@@ -194,6 +202,14 @@ pub(crate) fn imported_defaults(
             continue;
         }
         let span = value.span;
+        let args = if default_uses_self(value) {
+            vec![Arg::Positional(Expr::synthetic(
+                ExprKind::Identifier("self".into()),
+                span,
+            ))]
+        } else {
+            vec![]
+        };
         *value = Expr::synthetic(
             ExprKind::Call {
                 callee: Box::new(Expr::synthetic(
@@ -207,7 +223,7 @@ pub(crate) fn imported_defaults(
                     span,
                 )),
                 type_args: vec![],
-                args: vec![],
+                args,
             },
             span,
         );
@@ -346,6 +362,11 @@ fn expand_construct_defaults(
     type_defs: &HashMap<String, (Vec<String>, TypeDef)>,
     resolution: &crate::hir::Resolution,
 ) {
+    if matches!(resolution.constructors.get(&expr.id),
+        Some(crate::hir::Constructor::Record { factory: Some(factory), .. }) if resolution.constructor_factories.contains(factory))
+    {
+        return;
+    }
     let ExprKind::Construct {
         type_name,
         spread,
@@ -529,11 +550,11 @@ export fn g(): Cfg { Cfg { a: 9 } }
         // A synthetic id here would emit `null` for a name the user
         // wrote, so `Clear` keeps its id.
         let out = emit_with_dep(
-            "export fn f(): number { const clear = 7  Clear }",
+            "export fn f(): number { const Clear = 7  Clear }",
             "export struct Unused { a: number = 1 }",
         );
         assert!(
-            out.contains("return clear;"),
+            out.contains("return Clear;"),
             "expected the shadowed binding, got:\n{out}"
         );
     }

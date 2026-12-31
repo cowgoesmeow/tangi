@@ -6,8 +6,10 @@
 
 mod array;
 mod bool;
+mod compare;
 mod console;
 mod date;
+mod debug;
 mod http;
 mod json;
 mod map;
@@ -319,12 +321,14 @@ fn collect_declared_types(functions: &[StdlibFn]) -> HashSet<String> {
 fn build_stdlib() -> Vec<StdlibFn> {
     let mut fns = Vec::new();
     array::register(&mut fns);
+    compare::register(&mut fns);
     option::register(&mut fns);
     result::register(&mut fns);
     string::register(&mut fns);
     number::register(&mut fns);
     verification::register(&mut fns);
     console::register(&mut fns);
+    debug::register(&mut fns);
     math::register(&mut fns);
     map::register(&mut fns);
     record::register(&mut fns);
@@ -1427,7 +1431,6 @@ mod tests {
         let reg = StdlibRegistry::new();
         let f = reg.lookup("Array", "sortBy").unwrap();
         assert!(f.codegen.contains("sort"));
-        assert!(f.codegen.contains("($1)"));
     }
 
     #[test]
@@ -1968,10 +1971,11 @@ mod tests {
     }
 
     #[test]
-    fn lookup_array_sort_with_passes_the_comparator_through() {
+    fn lookup_array_sort_with_accepts_comparator_composition() {
         let reg = StdlibRegistry::new();
         let f = reg.lookup("Array", "sortWith").unwrap();
         assert_eq!(f.params.len(), 2);
-        assert_eq!(f.codegen, "[...$0].sort($1)");
+        assert!(matches!(&f.params[1], Type::TsUnion(parts)
+            if matches!(parts.as_slice(), [Type::Function { .. }, Type::Array(_)])));
     }
 }

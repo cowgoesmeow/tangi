@@ -20,6 +20,22 @@ impl<'a> TypeScriptGenerator<'a> {
         subject: &TypedExpr,
         arms: &[TypedMatchArm],
     ) -> Document {
+        if subject.id != crate::parser::ast::ExprId::SYNTHETIC
+            && self
+                .opaque_representation_name(subject.ty.as_ref())
+                .is_some()
+        {
+            let name = self.fresh_capture_name();
+            self.opaque_projection_bindings.insert(name.clone());
+            let value = self.emit_projection_string(subject);
+            let reference = TypedExpr::synthetic_with_type(
+                ExprKind::Identifier(name.clone()),
+                subject.ty.clone(),
+                subject.span,
+            );
+            let body = self.emit_return_match(&reference, arms);
+            return pretty::concat([pretty::str(format!("const {name} = {value}; ")), body]);
+        }
         // A switch preserves strict equality and order only for unguarded
         // literals, optionally followed by an irrefutable default.
         let switch = !arms.is_empty()
@@ -66,7 +82,7 @@ impl<'a> TypeScriptGenerator<'a> {
                     &mut captures,
                 );
                 collect_bindings_inner(
-                    &self.emit_expr_string(subject),
+                    &self.emit_projection_string(subject),
                     &subject.ty,
                     &arm.pattern,
                     self.ctx,
@@ -88,6 +104,14 @@ impl<'a> TypeScriptGenerator<'a> {
                     docs.push(pretty::str("{ "));
                 } else {
                     docs.extend([pretty::str("if ("), condition, pretty::str(") { ")]);
+                }
+                // A direct return of one string capture needs no other bindings.
+                // Do not elide record/array reads: those may invoke user getters.
+                if arm.guard.is_none()
+                    && matches!(arm.pattern.kind, PatternKind::StringPattern { .. })
+                    && let ExprKind::Identifier(result) = &arm.body.kind
+                {
+                    bindings.retain(|(name, _)| name == result);
                 }
                 for (name, access) in bindings {
                     docs.push(pretty::str(format!("const {name} = {access}; ")));
@@ -174,6 +198,24 @@ impl<'a> TypeScriptGenerator<'a> {
         arms: &[TypedMatchArm],
         jsx_root: bool,
     ) -> Document {
+        if subject.id != crate::parser::ast::ExprId::SYNTHETIC
+            && self
+                .opaque_representation_name(subject.ty.as_ref())
+                .is_some()
+        {
+            let name = self.fresh_capture_name();
+            self.opaque_projection_bindings.insert(name.clone());
+            let value = pretty::str(self.emit_projection_string(subject));
+            let reference = TypedExpr::synthetic_with_type(
+                ExprKind::Identifier(name.clone()),
+                subject.ty.clone(),
+                subject.span,
+            );
+            let body = self.emit_expression_capture(&name, value, |this| {
+                this.emit_match(&reference, arms, jsx_root)
+            });
+            return Self::capture_at(body, jsx_root);
+        }
         // Projection lowering creates one synthetic irrefutable binding. Keep
         // its value and all stage arguments in the enclosing await context:
         // an async IIFE would assimilate a promise returned by the stage.
@@ -238,7 +280,7 @@ impl<'a> TypeScriptGenerator<'a> {
         }
         let body = self.emit_match_arms(reference, arms, 0);
         let name = self.emit_expr_string(reference);
-        let value = self.emit_expr_string(subject);
+        let value = self.emit_projection_string(subject);
         let body = Self::doc_to_string(&body);
         let prefix = if expr_contains_await(subject) || arms_contain_await(arms) {
             "await (async () => {"
@@ -299,7 +341,7 @@ impl<'a> TypeScriptGenerator<'a> {
             "(() => { "
         };
         let mut out = String::from(prefix);
-        let subject_str = self.emit_expr_string(subject);
+        let subject_str = self.emit_projection_string(subject);
         if capture_subject {
             out.push_str(&format!(
                 "const {subject_str} = {}; ",
@@ -382,7 +424,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 .map(|name| format!("{name}: string[] | null")),
         );
         collect_bindings_inner(
-            &self.emit_expr_string(subject),
+            &self.emit_projection_string(subject),
             &subject.ty,
             pattern,
             self.ctx,
@@ -431,7 +473,7 @@ impl<'a> TypeScriptGenerator<'a> {
             PatternKind::Variant { name, fields } => {
                 let qualified_name = name;
                 let name = name.rsplit('.').next().unwrap_or(name);
-                let subj_str = self.emit_expr_string(subject);
+                let subj_str = self.emit_projection_string(subject);
                 let mut docs = vec![pretty::str(type_layout::variant_discriminant_for(
                     &subject.ty,
                     name,
@@ -480,7 +522,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 pretty::concat(docs)
             }
             PatternKind::Record { fields } => {
-                let subj_str = self.emit_expr_string(subject);
+                let subj_str = self.emit_projection_string(subject);
                 let ctx = self.ctx;
                 let items = fields.iter().map(|(name, pat)| {
                     (
@@ -492,7 +534,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 self.emit_field_pattern_conditions(subject.span, items, bindings, captures)
             }
             PatternKind::Tuple(patterns) => {
-                let subj_str = self.emit_expr_string(subject);
+                let subj_str = self.emit_projection_string(subject);
                 let ctx = self.ctx;
                 let items = patterns.iter().enumerate().map(|(i, pat)| {
                     (
@@ -507,7 +549,10 @@ impl<'a> TypeScriptGenerator<'a> {
                 // Capture on the short-circuited condition path, before any guard.
                 let name = self.fresh_capture_name();
                 captures.push(name.clone());
-                let mut s = format!("({name} = {}.match(/^", self.emit_expr_string(subject));
+                let mut s = format!(
+                    "({name} = {}.match(/^",
+                    self.emit_projection_string(subject)
+                );
                 append_string_pattern_regex_body(&mut s, segments);
                 s.push_str("$/))");
                 let mut index = 0;
@@ -520,7 +565,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 pretty::str(s)
             }
             PatternKind::Array { elements, rest } => {
-                let subj_str = self.emit_expr_string(subject);
+                let subj_str = self.emit_projection_string(subject);
                 let mut docs = Vec::new();
 
                 if elements.is_empty() && rest.is_none() {

@@ -371,24 +371,7 @@ pub(super) fn resolve_def_span(doc: &Document, offset: usize, word: &str) -> Opt
 }
 
 fn name_range_in_def(source: &str, def_span: Span, name: &str) -> Option<(usize, usize)> {
-    let text = source.get(def_span.start..def_span.end.min(source.len()))?;
-    let tokens = tangi_core::lexer::Lexer::new(text).tokenize();
-    if let Some(pair) = tokens.windows(2).find(|pair| {
-        pair[0].kind == tangi_core::lexer::token::TokenKind::Fn
-            && text.get(pair[1].span.start..pair[1].span.end) == Some(name)
-    }) {
-        return Some((
-            def_span.start + pair[1].span.start,
-            def_span.start + pair[1].span.end,
-        ));
-    }
-    let token = tokens
-        .iter()
-        .find(|token| text.get(token.span.start..token.span.end) == Some(name))?;
-    Some((
-        def_span.start + token.span.start,
-        def_span.start + token.span.end,
-    ))
+    super::attributes::name_range(source, def_span.start, def_span.end, name)
 }
 
 fn import_at(doc: &Document, span: Span) -> Option<&super::index::Symbol> {
@@ -507,7 +490,10 @@ fn is_export(doc: &Document, span: Span) -> bool {
         sym.start == span.start
             && sym.end == span.end
             && sym.import_source.is_none()
-            && (sym.detail.starts_with("export ") || sym.detail.starts_with("internal "))
+            && sym
+                .detail
+                .lines()
+                .any(|line| line.starts_with("export ") || line.starts_with("internal "))
     })
 }
 
@@ -698,6 +684,13 @@ fn is_safe_rename_origin(
     offset: usize,
     word: &str,
 ) -> bool {
+    if doc.associated_type_at_offset(offset).is_some()
+        || doc
+            .method_at_offset(offset)
+            .is_some_and(|symbol| symbol.detail.ends_with("[generated]"))
+    {
+        return false;
+    }
     let Some(span) = resolve_def_span(doc, offset, word) else {
         return false;
     };

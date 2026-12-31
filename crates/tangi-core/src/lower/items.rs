@@ -294,7 +294,11 @@ impl Lowerer<'_> {
         // Collect type parameters: idents between < and >
         let type_params = self.collect_type_params(node);
 
-        let mut params = Vec::new();
+        let mut params = Vec::with_capacity(
+            node.children()
+                .filter(|child| child.kind() == SyntaxKind::PARAM)
+                .count(),
+        );
         let mut return_type = None;
         let mut body = None;
         let mut contracts = Vec::new();
@@ -336,6 +340,7 @@ impl Lowerer<'_> {
         }
 
         Some(FunctionDecl {
+            inline: self.marker(item_node, "inline"),
             internal: self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
             exported: exported || self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
             async_fn: self.has_keyword(node, SyntaxKind::KW_ASYNC),
@@ -389,7 +394,7 @@ impl Lowerer<'_> {
         }
 
         // Default value: find expression after `=`
-        let default = self.lower_expr_after_eq(node);
+        let default = self.lower_expr_after_eq(node).map(Box::new);
 
         Some(Param {
             name,
@@ -402,7 +407,12 @@ impl Lowerer<'_> {
 
     fn lower_type_decl(&mut self, node: &SyntaxNode, item_node: &SyntaxNode) -> Option<TypeDecl> {
         let exported = self.has_keyword(item_node, SyntaxKind::KW_EXPORT);
-        let opaque = self.has_keyword(node, SyntaxKind::KW_OPAQUE);
+        let brand = self.has_keyword(node, SyntaxKind::KW_BRAND);
+        let (attrs, opaque) = self.type_attributes(
+            item_node,
+            brand,
+            self.has_keyword(node, SyntaxKind::KW_STRUCT),
+        );
         let structural = self.has_keyword(node, SyntaxKind::KW_TYPE);
 
         // Collect idents: first is name, rest are type params
@@ -435,6 +445,7 @@ impl Lowerer<'_> {
         }
 
         Some(TypeDecl {
+            attrs,
             internal: self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
             exported: exported || self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
             opaque,

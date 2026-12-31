@@ -4,7 +4,8 @@ expression: output
 ---
 import "./label";
 
-import { type Tag, Tag__label, Tag__make } from "./tag";
+import { Tag, Tag__label, Tag__make } from "./tag";
+import { Tag as __tangi_constructor$Tag } from "./tag";
 
 export function render(t: Tag): string {
   return Tag__label(t);

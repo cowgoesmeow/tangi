@@ -36,7 +36,7 @@ run(root, join(repo, "scripts/verify-refresh.ts"), apps);
 run(root, join(repo, "scripts/verify-adoption-debug.ts"));
 const previous = process.env.TANGI_PREVIOUS_BIN;
 const staged = process.env.TANGI_STAGED_INSTALL;
-assert(previous, "Set TANGI_PREVIOUS_BIN to the verified Tangi 0.48.0 compiler");
+assert(previous, "Set TANGI_PREVIOUS_BIN to the verified Tangi 0.49.0 compiler");
 assert(staged, "Set TANGI_STAGED_INSTALL to the candidate native installation for isolated mise rehearsal");
 run(root, join(repo, "scripts/verify-adoption-mise.ts"), version, resolve(staged));
 run(root, join(repo, "scripts/verify-adoption-rollback.ts"), resolve(previous), join(bin, "tangi"));

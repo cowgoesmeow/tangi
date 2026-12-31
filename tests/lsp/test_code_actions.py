@@ -239,7 +239,7 @@ def test_match_fix_preserves_trailing_comments(lsp, tail):
     r'"\u{8}"', r'"\u{c}"', r'"\\b"', r'"\\f"',
 ])
 def test_match_fix_escapes_string_union_values(lsp, literal):
-    source = f'opaque type Choice = "covered" | {literal}\nfn choose(value: Choice): number {{ match value {{ "covered" -> 1 }} }}\n'
+    source = f'type Choice = OneOf<"covered", {literal}>\nfn choose(value: Choice): number {{ match value {{ "covered" -> 1 }} }}\n'
     diagnostic = next(d for d in open_doc(lsp, URI, source).all if "non-exhaustive" in d["message"])
     fixed = apply_action(source, URI, actions_for(lsp, URI, diagnostic)[0])
     assert f"{literal} -> todo" in fixed

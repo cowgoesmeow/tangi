@@ -207,6 +207,23 @@ impl TangiLsp {
         method: &super::index::Symbol,
         word: &str,
     ) -> Option<Location> {
+        if method.detail.ends_with("[generated]") {
+            if let Some(source) = &method.import_source {
+                let path = Self::method_source_path(docs, uri, source)?;
+                let target_uri = Url::from_file_path(&path).ok()?;
+                let disk;
+                let content = if let Some(target) = docs.get(&target_uri) {
+                    target.content.as_ref()
+                } else {
+                    disk = std::fs::read_to_string(path).ok()?;
+                    &disk
+                };
+                return Some(Location::new(
+                    target_uri,
+                    offset_to_range(content, method.start, method.end),
+                ));
+            }
+        }
         if let Some(source) = &method.import_source {
             return Self::imported_method_location(docs, uri, source, method.start, word);
         }
@@ -246,6 +263,11 @@ impl TangiLsp {
         if word.is_empty() {
             return Ok(None);
         }
+        if let Some(symbol) = doc.associated_type_at_offset(offset) {
+            return Ok(Self::method_definition(&docs, &uri, doc, symbol, word)
+                .map(GotoDefinitionResponse::Scalar));
+        }
+
         if let Some(method) = doc.method_at_offset(offset) {
             return Ok(Self::method_definition(&docs, &uri, doc, method, word)
                 .map(GotoDefinitionResponse::Scalar));

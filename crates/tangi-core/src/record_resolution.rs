@@ -216,6 +216,34 @@ pub(crate) fn nominal_binding(
         target = alias;
     }
 }
+pub(crate) fn has_struct_constructor_or<'a, T: 'a>(
+    name: &'a str,
+    lookup: impl Fn(&str) -> Option<&'a TypeDecl<T>>,
+    known: impl Fn(&str) -> bool,
+) -> bool {
+    let mut name = name;
+    let mut active = HashSet::new();
+    while active.len() < 128 && active.insert(name) {
+        if known(name) {
+            return true;
+        }
+        let Some(decl) = lookup(name) else {
+            return false;
+        };
+        if decl.opaque || decl.attrs.brand {
+            return false;
+        }
+        match &decl.def {
+            TypeDef::Record(_) => return true,
+            TypeDef::Alias(TypeExpr {
+                kind: TypeExprKind::Named { name: target, .. },
+                ..
+            }) => name = target,
+            _ => return false,
+        }
+    }
+    false
+}
 
 pub(crate) fn owner(name: &str, lookup: impl Fn(&str) -> Option<TypeDef>) -> Option<String> {
     let mut name = name.to_owned();

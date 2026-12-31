@@ -18,7 +18,7 @@ fn run_driver(root: &std::path::Path, driver: &str) {
 }
 
 #[test]
-fn structural_equality_compares_data_and_callbacks_not_fresh_trait_wrappers() {
+fn strict_equality_compares_identity_without_trait_wrapper_effects() {
     let dir = tempfile::tempdir().unwrap();
     let source = r#"
 struct Row { id: number, read: () -> number }
@@ -40,10 +40,10 @@ export fn same(a: () -> number, b: () -> number, id: number): boolean {
         r#"
 import { same, Row__make } from './main.ts';
 const read = () => 1;
-if (!same(read,read,1) || same(read,read,2) || same(read,()=>1,1)) throw Error('structural comparison');
+if (same(read,read,1) || same(read,read,2) || same(read,()=>1,1)) throw Error('distinct record identity');
 const first = Row__make({ id: 1, read }).key;
 const second = Row__make({ id: 2, read }).key;
-if (first() === second() || same(first,second,1) || !same(first,first,1)) throw Error('extracted callback identity');
+if (first() === second() || same(first,second,1) || same(first,first,1)) throw Error('distinct records with callbacks');
 "#,
     );
 }
@@ -496,7 +496,7 @@ fn importing_an_opaque_enum_does_not_expose_its_factory() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
         dir.path().join("secret.tg"),
-        "export opaque enum Secret<T> { SecretValue(T), NoSecret }",
+        "#[opaque] export enum Secret<T> { SecretValue(T), NoSecret }",
     )
     .unwrap();
     let output = PackageCompiler::new(dir.path().to_owned())
@@ -597,7 +597,7 @@ fn qualified_enum_spreads_are_checked_and_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let source = r#"
 enum Status { Pending, Failed(string), }
-fn invalid(): Status { Status.Pending(..missing) }
+fn invalid(): Status { Status.Pending(...missing) }
 "#;
     let output = PackageCompiler::new(dir.path().to_owned())
         .in_revision()

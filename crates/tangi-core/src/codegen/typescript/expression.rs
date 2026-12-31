@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use crate::checker::Type;
 use crate::lexer::span::Span;
 use crate::parser::ast::{
     Arg, BinOp, ConstBinding, ExprKind, ItemKind, TemplatePart, TypedArg, TypedExpr, TypedItem,
@@ -64,16 +65,125 @@ impl<'a> TypeScriptGenerator<'a> {
     }
 
     pub(super) fn emit_expr(&mut self, expr: &TypedExpr) -> Document {
-        self.emit_expr_at(expr, false)
+        let value = self.emit_expr_at(expr, false);
+        if let Some(public_type) = self.opaque_public_name(expr.ty.as_ref()) {
+            pretty::concat([
+                pretty::str("("),
+                value,
+                pretty::str(format!(" as unknown as {public_type})")),
+            ])
+        } else {
+            value
+        }
     }
 
     pub(super) fn emit_jsx_expr(&mut self, expr: &TypedExpr) -> Document {
         self.emit_expr_at(expr, true)
     }
 
+    /// Only primitive, capture-free bodies admitted by the typed optimizer reach here.
+    fn emit_optimized_body(
+        &mut self,
+        body: &TypedExpr,
+        args: &[TypedArg],
+        params: &[String],
+    ) -> Document {
+        let value = match &body.kind {
+            ExprKind::Grouped(inner) => self.emit_optimized_body(inner, args, params),
+            ExprKind::Identifier(name) => {
+                let index = params
+                    .iter()
+                    .position(|param| param == name)
+                    .expect("checked inline parameter");
+                self.emit_expr(crate::lowering::value(&args[index]))
+            }
+            ExprKind::Binary { left, op, right } => {
+                let a = self.emit_optimized_body(left, args, params);
+                let b = self.emit_optimized_body(right, args, params);
+                self.binary(*op, left, right, a, b)
+            }
+            ExprKind::Unary { op, operand } => {
+                let value = self.emit_optimized_body(operand, args, params);
+                pretty::concat([pretty::str(unaryop_str(*op)), value])
+            }
+            _ => self.emit_expr(body),
+        };
+        pretty::concat([
+            Document::Origin(Some(body.span)),
+            pretty::str("("),
+            value,
+            pretty::str(")"),
+            Document::Origin(None),
+        ])
+    }
+
+    fn emit_fused_maps(&mut self, expr: &TypedExpr) -> Document {
+        let (inner, second, _) = crate::optimizer::fusion::inputs(expr).expect("checked outer map");
+        let (source, first, _) =
+            crate::optimizer::fusion::inputs(inner).expect("checked inner map");
+        let (first_param, first_body) =
+            crate::optimizer::fusion::callback(first).expect("checked first callback");
+        let (second_param, second_body) =
+            crate::optimizer::fusion::callback(second).expect("checked second callback");
+        let argument = |name: &str| {
+            Arg::Positional(TypedExpr {
+                id: crate::parser::ast::ExprId::SYNTHETIC,
+                kind: ExprKind::Identifier(name.to_owned()),
+                ty: first_body.ty.clone(),
+                span: expr.span,
+            })
+        };
+        let first = self.emit_optimized_body(
+            first_body,
+            &[argument("$tangiItem")],
+            &[first_param.name.clone()],
+        );
+        let second = self.emit_optimized_body(
+            second_body,
+            &[argument("$tangiMapped")],
+            &[second_param.name.clone()],
+        );
+        let source = self.emit_expr(source);
+        pretty::concat([
+            pretty::str("("),
+            source,
+            pretty::str(").map(($tangiItem: number): number => { const $tangiMapped = "),
+            first,
+            pretty::str("; return "),
+            second,
+            pretty::str("; })"),
+        ])
+    }
+
     #[allow(clippy::too_many_lines)]
     #[allow(clippy::cognitive_complexity)]
     fn emit_expr_at(&mut self, expr: &TypedExpr, jsx_root: bool) -> Document {
+        let ctx = self.ctx;
+        if let Some(replacement) = ctx.lowering.optimizations.replacements.get(&expr.id) {
+            let value = match replacement {
+                crate::optimizer::Replacement::FusedMaps => self.emit_fused_maps(expr),
+                crate::optimizer::Replacement::Literal(value) => self.emit_expr(value),
+                crate::optimizer::Replacement::Argument => {
+                    let ExprKind::Call { args, .. } = &expr.kind else {
+                        unreachable!()
+                    };
+                    self.emit_expr(crate::lowering::value(&args[0]))
+                }
+                crate::optimizer::Replacement::PrimitiveBody { body, params } => {
+                    let ExprKind::Call { args, .. } = &expr.kind else {
+                        unreachable!()
+                    };
+                    self.emit_optimized_body(body, args, params)
+                }
+            };
+            return pretty::concat([
+                Document::Origin(Some(expr.span)),
+                pretty::str("("),
+                value,
+                pretty::str(")"),
+                Document::Origin(None),
+            ]);
+        }
         // A checked stdlib callback is an unbound, data-first adapter, not
         // a property on the native JavaScript constructor.
         if matches!(expr.kind, ExprKind::Member { .. })
@@ -86,6 +196,12 @@ impl<'a> TypeScriptGenerator<'a> {
             && dispatch.stdlib
             && let Some(function) = self.ctx.stdlib.lookup(&dispatch.receiver, &dispatch.method)
         {
+            if function.module == "Debug" && function.name == "inspect" {
+                return pretty::str(self.inspection_adapter(
+                    params.first().unwrap_or(&crate::checker::Type::Unknown),
+                    expr.span,
+                ));
+            }
             let template = function.codegen;
             let names: Vec<_> = (0..params.len()).map(|i| format!("$tangiArg{i}")).collect();
             let declarations: Vec<_> = params
@@ -98,7 +214,15 @@ impl<'a> TypeScriptGenerator<'a> {
                     format!("{name}: {ty}")
                 })
                 .collect();
-            let body = self.apply_stdlib_template(template, &names);
+            let body = if dispatch.method == "eq"
+                && matches!(dispatch.receiver.as_str(), "Array" | "Map" | "Set")
+                && let Some(ty) = params.first()
+                && names.len() == 2
+            {
+                self.derived_compare(ty, &names[0], &names[1], true)
+            } else {
+                self.apply_stdlib_template(template, &names)
+            };
             let result = self
                 .callback_input(return_type)
                 .unwrap_or_else(|| super::pipes::intrinsic_parameter(&return_type.deep_resolved()));
@@ -198,6 +322,30 @@ impl<'a> TypeScriptGenerator<'a> {
                 unreachable!("function-local unwrap must pass through return lowering")
             }
 
+            ExprKind::Call { callee, args, .. }
+                if matches!(&callee.kind, ExprKind::Member { object, field }
+                    if field == "literal" && matches!(&object.kind, ExprKind::Identifier(name)
+                        if self.ctx.type_attrs.get(name).is_some_and(|attrs| attrs.brand))) =>
+            {
+                let value = crate::lowering::value(&args[0]);
+                let ty = match expr.ty.as_ref() {
+                    Type::Named(name) => crate::record_resolution::display_name(name).to_owned(),
+                    Type::Applied { name, args } => format!(
+                        "{}<{}>",
+                        crate::record_resolution::display_name(name),
+                        args.iter()
+                            .map(super::pipes::intrinsic_parameter)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                    _ => unreachable!("checked brand literal has a nominal type"),
+                };
+                pretty::concat([
+                    pretty::str("("),
+                    self.emit_expr(value),
+                    pretty::str(format!(" as unknown as {ty})")),
+                ])
+            }
             ExprKind::Call { .. } => self.emit_invocation(expr, None),
 
             ExprKind::Construct {
@@ -413,7 +561,11 @@ impl<'a> TypeScriptGenerator<'a> {
                     if i > 0 {
                         docs.push(pretty::str(", "));
                     }
-                    docs.push(self.emit_property(key, value));
+                    if matches!(value.kind, ExprKind::Spread(_)) {
+                        docs.push(self.emit_expr(value));
+                    } else {
+                        docs.push(self.emit_property(key, value));
+                    }
                 }
                 docs.push(pretty::str(" }"));
                 pretty::concat(docs)
@@ -479,6 +631,21 @@ impl<'a> TypeScriptGenerator<'a> {
         id: crate::parser::ast::ExprId,
     ) -> Document {
         let ctx = self.ctx;
+        if ctx
+            .type_attrs
+            .get(type_name)
+            .is_some_and(|attrs| attrs.brand)
+        {
+            return pretty::concat([
+                pretty::str(if ctx.local_opaque_types.contains(type_name) {
+                    format!("${type_name}Construct(")
+                } else {
+                    format!("{type_name}(")
+                }),
+                self.emit_args(args),
+                pretty::str(")"),
+            ]);
+        }
         if args.is_empty()
             && spread.is_none()
             && let Some((owner, name)) = type_name.split_once('.')
@@ -541,21 +708,7 @@ impl<'a> TypeScriptGenerator<'a> {
                     return pretty::concat(docs);
                 }
                 Constructor::Record { factory, .. } => {
-                    let mut docs = vec![pretty::str(if let Some(factory) = factory {
-                        format!("{factory}({{ ")
-                    } else {
-                        "{ ".to_string()
-                    })];
-                    if let Some(value) = spread {
-                        docs.push(pretty::str("..."));
-                        docs.push(self.emit_expr(value));
-                        if !args.is_empty() {
-                            docs.push(pretty::str(", "));
-                        }
-                    }
-                    docs.push(self.emit_named_fields(args, type_name));
-                    docs.push(pretty::str(if factory.is_some() { " })" } else { " }" }));
-                    return pretty::concat(docs);
+                    return self.emit_record(type_name, factory.as_deref(), spread, args);
                 }
                 Constructor::Foreign { construct } => {
                     let prefix = if *construct { "new " } else { "" };
@@ -568,6 +721,94 @@ impl<'a> TypeScriptGenerator<'a> {
             }
         }
         self.emit_unresolved_construct(type_name, spread, args)
+    }
+
+    fn emit_record(
+        &mut self,
+        name: &str,
+        factory: Option<&str>,
+        spread: Option<&TypedExpr>,
+        args: &[TypedArg],
+    ) -> Document {
+        use crate::parser::ast::{RecordEntry, TypeDef};
+
+        let Some(factory) = factory else {
+            return self.record_input(name, spread, args);
+        };
+
+        // Inline small, plain local projections. Materialize the spread first:
+        // even overwritten and discarded getters must run in source order.
+        if crate::optimizer::options().enabled
+            && factory == name
+            && self.ctx.local_type_declarations.contains(name)
+            && !self.ctx.trait_impl_blocks.contains_key(name)
+            && let Some(TypeDef::Record(fields)) = self.ctx.type_defs.get(name)
+            && fields.len() <= 4
+            && fields.iter().all(|entry| {
+                matches!(entry, RecordEntry::Field(f)
+                if f.default.is_none() && f.name != "__proto__")
+            })
+            && (spread.is_some()
+                || args.iter().any(|arg| {
+                    matches!(arg,
+                Arg::Positional(value) if matches!(value.kind, ExprKind::Spread(_)))
+                }))
+        {
+            // A final override of the first declared field can go directly
+            // into the result. Still snapshot every spread before evaluating it.
+            let (prefix, first) = match (fields.first(), args.split_last()) {
+                (Some(RecordEntry::Field(f)), Some((Arg::Named { label, value }, prefix)))
+                    if label == &f.name =>
+                {
+                    (prefix, Some(value))
+                }
+                _ => (args, None),
+            };
+            let temp = self.fresh_capture_name();
+            let mut projection = Vec::new();
+            for entry in fields.iter().skip(usize::from(first.is_some())) {
+                if let RecordEntry::Field(field) = entry {
+                    let key = serde_json::to_string(&field.name).expect("field name");
+                    projection.push(format!("{key}: {temp}[{key}]"));
+                }
+            }
+            let open = pretty::str(format!("({temp} = "));
+            self.projection_bindings.push(temp);
+            let input = self.record_input(name, spread, prefix);
+            let mut docs = vec![open, input, pretty::str(", { ")];
+            if let Some(value) = first
+                && let Some(RecordEntry::Field(field)) = fields.first()
+            {
+                docs.push(self.emit_property(&field.name, value));
+                if !projection.is_empty() {
+                    docs.push(pretty::str(", "));
+                }
+            }
+            docs.push(pretty::str(projection.join(", ")));
+            docs.push(pretty::str(" })"));
+            return pretty::concat(docs);
+        }
+        let input = self.record_input(name, spread, args);
+        pretty::concat([pretty::str(format!("{factory}(")), input, pretty::str(")")])
+    }
+
+    fn record_input(
+        &mut self,
+        name: &str,
+        spread: Option<&TypedExpr>,
+        args: &[TypedArg],
+    ) -> Document {
+        let mut docs = vec![pretty::str("{ ")];
+        if let Some(value) = spread {
+            docs.push(pretty::str("..."));
+            docs.push(self.emit_expr(value));
+            if !args.is_empty() {
+                docs.push(pretty::str(", "));
+            }
+        }
+        docs.push(self.emit_named_fields(args, name));
+        docs.push(pretty::str(" }"));
+        pretty::concat(docs)
     }
 
     // Imported defaults have synthetic IDs, not this module's resolution keys.
@@ -623,7 +864,10 @@ impl<'a> TypeScriptGenerator<'a> {
         let is_variant = variant_field_names.is_some();
 
         // npm constructor: positional args, unknown type → new Name(args)
-        let has_named_args = args.iter().any(|a| matches!(a, Arg::Named { .. }));
+        let has_named_args = args.iter().any(|a| {
+            matches!(a, Arg::Named { .. })
+                || matches!(a, Arg::Positional(e) if matches!(e.kind, ExprKind::Spread(_)))
+        });
         let is_known_type = self.ctx.type_defs.contains_key(type_name);
         if !is_variant && !has_named_args && !is_known_type && spread.is_none() {
             let mut docs = vec![
@@ -747,6 +991,13 @@ impl<'a> TypeScriptGenerator<'a> {
             && checker_agrees(ty, &GlobalName::Variant { union: type_name })
         {
             return pretty::str(format!("{{ {TAG_FIELD}: \"{field}\" as const }}"));
+        }
+        if let Some(representation) = self.opaque_representation_name(object.ty.as_ref()) {
+            return pretty::concat([
+                pretty::str("("),
+                self.emit_expr(object),
+                pretty::str(format!(" as unknown as {representation}).{field}")),
+            ]);
         }
         // Tuple index: pair.0 → pair[0]
         if field.chars().all(|c| c.is_ascii_digit()) {

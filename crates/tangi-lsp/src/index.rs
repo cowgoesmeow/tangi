@@ -13,6 +13,7 @@ use tower_lsp::lsp_types::{CompletionItemKind, SymbolKind};
 
 use tangi_core::checker::{Type, simple_resolve_type_expr};
 use tangi_core::formatter;
+pub(super) use tangi_core::parser::ast::type_expr_to_string;
 use tangi_core::parser::ast::{
     Arg, ConstBinding, ContractKind, ExprKind, FunctionDecl, ItemKind, JsxChild, JsxElementKind,
     JsxProp, LiteralPattern, PatternKind, RecordEntry, TypeDef, TypeExpr, TypeExprKind, TypedArg,
@@ -171,6 +172,35 @@ impl SymbolIndex {
             let Some(resolved) = resolved_imports.get(source) else {
                 continue;
             };
+            for decl in &resolved.type_decls {
+                let Some(spec) = import.specifiers.iter().find(|spec| spec.name == decl.name)
+                else {
+                    continue;
+                };
+                let owner = spec.alias.as_deref().unwrap_or(&decl.name);
+                let Some((origin, span)) = resolved.origins.get(&decl.name) else {
+                    continue;
+                };
+                let representation = match &decl.def {
+                    TypeDef::Alias(ty) if decl.attrs.brand && !decl.opaque => {
+                        Some(type_expr_to_string(ty))
+                    }
+                    _ => None,
+                };
+                let mut generated = generated_symbols(
+                    owner,
+                    !decl.opaque && matches!(decl.def, TypeDef::Record(_)),
+                    decl.attrs.eq,
+                    decl.attrs.patch.is_some(),
+                    representation.as_deref(),
+                    span.start,
+                    span.end,
+                );
+                for symbol in &mut generated {
+                    symbol.import_source = Some(origin.to_string_lossy().into_owned());
+                }
+                self.symbols.extend(generated);
+            }
             for block in &resolved.for_blocks {
                 if block.trait_name.is_none() {
                     let Some(owner) = block.type_name.base_name() else {
@@ -257,6 +287,7 @@ impl SymbolIndex {
         let owners: std::collections::HashSet<_> = local.chain(imported).collect();
         for symbol in &mut self.symbols {
             if symbol.kind == SymbolKind::FUNCTION
+                && !symbol.detail.ends_with("[generated]")
                 && symbol
                     .owner_type
                     .as_deref()
@@ -276,9 +307,9 @@ impl SymbolIndex {
     /// name) and need to follow through to the source file instead of
     /// landing on the local rebinding.
     pub(super) fn covers_import(&self, start: usize, end: usize) -> bool {
-        self.symbols
-            .iter()
-            .any(|s| s.import_source.is_some() && s.start <= start && s.end >= end)
+        self.symbols.iter().any(|s| {
+            s.owner_type.is_none() && s.import_source.is_some() && s.start <= start && s.end >= end
+        })
     }
 
     pub(super) fn completions_at(&self, offset: usize) -> Vec<&Symbol> {
@@ -561,7 +592,21 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                 } else {
                     ""
                 };
-                let opaque = if decl.opaque { "opaque " } else { "" };
+                let opaque = format!(
+                    "{}{}{}",
+                    if decl.opaque { "#[opaque]\n" } else { "" },
+                    if decl.attrs.sensitive {
+                        "#[sensitive]\n"
+                    } else {
+                        ""
+                    },
+                    match (decl.attrs.eq, decl.attrs.patch.is_some()) {
+                        (true, true) => "#[derive(Eq, Patch)]\n",
+                        (true, false) => "#[derive(Eq)]\n",
+                        (false, true) => "#[derive(Patch)]\n",
+                        (false, false) => "",
+                    }
+                );
                 let type_params = if decl.type_params.is_empty() {
                     String::new()
                 } else {
@@ -574,7 +619,18 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                             .iter()
                             .map(|e| match e {
                                 RecordEntry::Field(f) => {
-                                    format!("    {}: {}", f.name, type_expr_to_string(&f.type_ann))
+                                    let default = f
+                                        .default
+                                        .as_ref()
+                                        .filter(|_| !f.sensitive)
+                                        .map(|value| format!(" = {}", expr_to_short_string(value)))
+                                        .unwrap_or_default();
+                                    let sensitive = if f.sensitive { "#[sensitive] " } else { "" };
+                                    format!(
+                                        "    {sensitive}{}: {}{default}",
+                                        f.name,
+                                        type_expr_to_string(&f.type_ann)
+                                    )
                                 }
                                 RecordEntry::Spread(s) => {
                                     if let Some(ref type_expr) = s.type_expr {
@@ -643,7 +699,14 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                     }
                     TypeDef::Alias(ty) => {
                         let body = format!(" = {}", type_expr_to_string(ty));
-                        (body, alias_kind_tag(ty))
+                        (
+                            body,
+                            if decl.attrs.brand {
+                                "[brand — nominal]".to_string()
+                            } else {
+                                alias_kind_tag(ty)
+                            },
+                        )
                     }
                     TypeDef::StringLiteralUnion(variants) => {
                         let vs: Vec<String> = variants.iter().map(|v| format!("\"{v}\"")).collect();
@@ -654,6 +717,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                 let keyword = match &decl.def {
                     TypeDef::Record(_) => "struct",
                     TypeDef::Union(_) => "enum",
+                    TypeDef::Alias(_) if decl.attrs.brand => "brand",
                     TypeDef::Alias(_) | TypeDef::StringLiteralUnion(_) => "type",
                 };
 
@@ -664,7 +728,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                     end: item.span.end,
                     import_source: None,
                     detail: format!(
-                        "{vis}{opaque}{keyword} {}{type_params}{body}\n{kind_tag}",
+                        "{opaque}{vis}{keyword} {}{type_params}{body}\n{kind_tag}",
                         decl.name
                     ),
                     first_param_type: None,
@@ -694,7 +758,26 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                         variant_shape: None,
                         infer_return: false,
                     });
+                    if let Some(default) = &field.default {
+                        collect_expr(default, symbols);
+                    }
                 }
+                for validator in &decl.attrs.validators {
+                    collect_expr(&validator.predicate, symbols);
+                }
+                let representation = match &decl.def {
+                    TypeDef::Alias(ty) if decl.attrs.brand => Some(type_expr_to_string(ty)),
+                    _ => None,
+                };
+                symbols.extend(generated_symbols(
+                    &decl.name,
+                    !decl.opaque && matches!(decl.def, TypeDef::Record(_)),
+                    decl.attrs.eq,
+                    decl.attrs.patch.is_some(),
+                    representation.as_deref(),
+                    item.span.start,
+                    item.span.end,
+                ));
 
                 // Index union variants
                 if let TypeDef::Union(variants) = &decl.def {
@@ -1170,56 +1253,6 @@ pub(super) fn alias_kind_tag<T>(ty: &TypeExpr<T>) -> String {
     }
 }
 
-pub(super) fn type_expr_to_string<T>(ty: &TypeExpr<T>) -> String {
-    match &ty.kind {
-        TypeExprKind::Named {
-            name, type_args, ..
-        } => {
-            if type_args.is_empty() {
-                name.clone()
-            } else {
-                let args: Vec<String> = type_args.iter().map(type_expr_to_string).collect();
-                format!("{}<{}>", name, args.join(", "))
-            }
-        }
-        TypeExprKind::Record(fields) => {
-            let fs: Vec<String> = fields
-                .iter()
-                .map(|f| format!("{}: {}", f.name, type_expr_to_string(&f.type_ann)))
-                .collect();
-            format!("{{ {} }}", fs.join(", "))
-        }
-        TypeExprKind::Function {
-            params,
-            return_type,
-        } => {
-            let ps: Vec<String> = params
-                .iter()
-                .map(|p| match &p.label {
-                    Some(label) => format!("{label}: {}", type_expr_to_string(&p.type_ann)),
-                    None => type_expr_to_string(&p.type_ann),
-                })
-                .collect();
-            format!(
-                "({}) -> {}",
-                ps.join(", "),
-                type_expr_to_string(return_type)
-            )
-        }
-        TypeExprKind::Array(inner) => format!("Array<{}>", type_expr_to_string(inner)),
-        TypeExprKind::Tuple(parts) => {
-            let ps: Vec<String> = parts.iter().map(type_expr_to_string).collect();
-            format!("({})", ps.join(", "))
-        }
-        TypeExprKind::TypeOf(name) => format!("typeof {name}"),
-        TypeExprKind::Intersection(types) => {
-            let parts: Vec<String> = types.iter().map(type_expr_to_string).collect();
-            parts.join(" & ")
-        }
-        TypeExprKind::StringLiteral(value) => format!("\"{value}\""),
-    }
-}
-
 /// Build the function symbol for a for-block entry. Used both when
 /// walking an in-file `impl Type { ... }` block and when injecting
 /// cross-file for-blocks via `add_imported_for_blocks` — both paths share
@@ -1386,4 +1419,76 @@ mod tests {
             );
         }
     }
+}
+
+fn generated_symbols(
+    owner: &str,
+    input: bool,
+    eq: bool,
+    patch: bool,
+    brand: Option<&str>,
+    start: usize,
+    end: usize,
+) -> Vec<Symbol> {
+    let mut generated = Vec::new();
+    if let Some(representation) = brand {
+        generated.push((
+            "literal",
+            SymbolKind::FUNCTION,
+            format!("fn {owner}.literal(value: {representation}): {owner}"),
+            false,
+        ));
+    }
+    if input {
+        generated.push((
+            "Input",
+            SymbolKind::TYPE_PARAMETER,
+            format!("type {owner}.Input — constructor input; defaulted fields may be omitted"),
+            false,
+        ));
+    }
+    if eq {
+        generated.push((
+            "eq",
+            SymbolKind::FUNCTION,
+            format!("fn {owner}.eq(self: {owner}, other: {owner}): bool"),
+            true,
+        ));
+    }
+    if patch {
+        generated.push((
+            "Patch",
+            SymbolKind::TYPE_PARAMETER,
+            format!("type {owner}.Patch — omitted fields remain unchanged"),
+            false,
+        ));
+        generated.push((
+            "diff",
+            SymbolKind::FUNCTION,
+            format!("fn {owner}.diff(self: {owner}, other: {owner}): {owner}.Patch"),
+            true,
+        ));
+        generated.push((
+            "patch",
+            SymbolKind::FUNCTION,
+            format!("fn {owner}.patch(self: {owner}, changes: {owner}.Patch): {owner}"),
+            true,
+        ));
+    }
+    generated
+        .into_iter()
+        .map(|(name, kind, detail, has_receiver)| Symbol {
+            name: name.to_string(),
+            kind,
+            start,
+            end,
+            import_source: None,
+            detail: format!("{detail}\n[generated]"),
+            first_param_type: None,
+            owner_type: Some(owner.to_owned()),
+            has_receiver,
+            variant_shape: None,
+            infer_return: false,
+        })
+        .collect()
 }

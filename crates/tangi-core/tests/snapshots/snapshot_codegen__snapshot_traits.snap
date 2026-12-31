@@ -7,6 +7,18 @@ expression: output
 
 
 type User = { name: string; age: number };
+function User($input: User.Input) {
+const self = {} as User;
+self["name"] = $input["name"];
+self["age"] = $input["age"];
+return User__make(self);
+}
+namespace User {
+export type Input = {
+"name": string;
+"age": number;
+};
+}
 
 export function User__display(self: User): string {
   return `${self.name} (${self.age})`;

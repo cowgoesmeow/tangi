@@ -28,6 +28,21 @@ fn text(output: &Output) -> String {
 }
 
 #[test]
+fn generic_sort_helpers_are_parsed_as_typescript_in_non_jsx_suites() {
+    let root = fixture(&[(
+        "queue.tg",
+        r#"
+test "urgent first" {
+    const sorted = Array.sortWith([1, 3, 2], [Compare.desc((n) => n)])
+    assert sorted.eq([3, 2, 1])
+}
+"#,
+    )]);
+    let result = command(root.path()).output().unwrap();
+    assert!(result.status.success(), "{}", text(&result));
+}
+
+#[test]
 fn property_and_contract_failures_reach_the_json_report() {
     let root = fixture(&[(
         "suite.tg",

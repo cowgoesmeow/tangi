@@ -67,10 +67,14 @@ pub fn walk_item_mut<T, R: WalkDecision>(
                 }
             }
         }
+        ItemKind::TypeDecl(decl) => {
+            for validator in &mut decl.attrs.validators {
+                walk_expr_mut(&mut validator.predicate, f);
+            }
+        }
         ItemKind::Import(_)
         | ItemKind::ReExport(_)
         | ItemKind::DefaultExport(_)
-        | ItemKind::TypeDecl(_)
         | ItemKind::TraitDecl(_) => {}
     }
 }
@@ -380,6 +384,11 @@ pub fn walk_item<'a, T, R: WalkDecision>(item: &'a Item<T>, f: &mut impl FnMut(&
                     }
                     TestStatement::Let(decl, _) => walk_expr(&decl.value, f),
                 }
+            }
+        }
+        ItemKind::TypeDecl(decl) => {
+            for validator in &decl.attrs.validators {
+                walk_expr(&validator.predicate, f);
             }
         }
         ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => {

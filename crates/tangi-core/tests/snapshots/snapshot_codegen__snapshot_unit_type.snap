@@ -1,5 +1,5 @@
 ---
-source: tests/snapshot_codegen.rs
+source: crates/tangi-core/tests/snapshot_codegen.rs
 expression: output
 ---
 function log(msg: string): void {
@@ -11,3 +11,13 @@ function deleteUser(id: string): { ok: true; value: void } | { ok: false; error:
 }
 
 type ButtonProps = { onClick: () => void };
+function ButtonProps($input: ButtonProps.Input): ButtonProps {
+const self = {} as ButtonProps;
+self["onClick"] = $input["onClick"];
+return self;
+}
+namespace ButtonProps {
+export type Input = {
+"onClick": () => void;
+};
+}
