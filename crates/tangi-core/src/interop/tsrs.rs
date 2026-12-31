@@ -777,7 +777,10 @@ fn test() {
                     },
                     span: s,
                 }),
-                default: Some(Expr::synthetic(ExprKind::String("".to_string()), s)),
+                default: Some(Box::new(Expr::synthetic(
+                    ExprKind::String("".to_string()),
+                    s,
+                ))),
                 destructure: None,
                 span: s,
             }],

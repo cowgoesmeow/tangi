@@ -390,7 +390,7 @@ impl Lowerer<'_> {
         }
 
         // Default value: find expression after `=`
-        let default = self.lower_expr_after_eq(node);
+        let default = self.lower_expr_after_eq(node).map(Box::new);
 
         Some(Param {
             name,

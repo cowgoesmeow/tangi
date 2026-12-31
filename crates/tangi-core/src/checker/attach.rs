@@ -218,7 +218,7 @@ impl Attacher<'_> {
                         .cloned()
                 })
                 .map(|t| self.type_expr(t)),
-            default: param.default.map(|e| self.expr(e)),
+            default: param.default.map(|e| Box::new(self.expr(*e))),
             destructure: param.destructure,
             span: param.span,
         }

@@ -344,7 +344,7 @@ pub struct FunctionDecl<T = ()> {
 pub struct Param<T = ()> {
     pub name: String,
     pub type_ann: Option<TypeExpr<T>>,
-    pub default: Option<Expr<T>>,
+    pub default: Option<Box<Expr<T>>>,
     /// Destructuring pattern for this parameter: `|{ x, y }| ...`
     /// When present, `name` is a generated identifier and this holds the field names.
     pub destructure: Option<ParamDestructure>,
