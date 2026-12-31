@@ -179,13 +179,25 @@ export async function workloads(binary, root) {
   execFileSync(resolve(binary), ['build', inputFile, '--emit', 'js', '--out-dir', 'workload-lib'],
     { cwd: root, encoding: 'utf8' });
   writeFileSync(join(root, 'handwritten.ts'), handwritten);
-  const variants = [];
-  const builds = [['compiled', 'workload-lib/workloads.js'], ['handwritten', 'handwritten.ts']];
+  const calls = positiveInteger('TANGI_BENCH_CALLS', 8192);
+  const rounds = positiveInteger('TANGI_BENCH_ROUNDS', 7);
+  // Measure the same pair first on every compiler. Loading and timing a
+  // third build changes GC cadence even for byte-identical async functions.
+  const variants = await measurePair(root, 'compiled', 'workload-lib/workloads.js', calls, rounds);
   if (minor >= 50) {
     execFileSync(resolve(binary), ['build', inputFile, '--no-optimize', '--emit', 'js', '--out-dir', 'plain-lib'],
       { cwd: root, encoding: 'utf8' });
-    builds.push(['unoptimized', 'plain-lib/workloads.js']);
+    const [plain] = await measurePair(root, 'unoptimized', 'plain-lib/workloads.js', calls, rounds);
+    variants.push(plain);
   }
+  return { compiler: version, calls, rounds,
+    allocation_note: 'V8 statistical samples include shared harness overhead; zero samples are valid, not exact allocation counts.',
+    variants };
+}
+
+async function measurePair(root, implementation, file, calls, rounds) {
+  const variants = [];
+  const builds = [[implementation, file], ['handwritten', 'handwritten.ts']];
   for (const [label, filename] of builds) {
     const size = bundle(root, filename, label);
     const api = await import(pathToFileURL(size.path));
@@ -193,10 +205,6 @@ export async function workloads(binary, root) {
     const { path: _, ...metrics } = size;
     variants.push({ label, api, ...metrics, cases: [] });
   }
-  const calls = positiveInteger('TANGI_BENCH_CALLS', 8192);
-  const rounds = positiveInteger('TANGI_BENCH_ROUNDS', 7);
-  // A pre-0.50 compiler has no --no-optimize build. Without isolated call
-  // sites V8 sees two targets for the control and three for the candidate.
   // Keep the shared-dispatch measurements too, including allocation samples.
   for (const name of names) {
     const shared = batchFor(name, calls);
@@ -240,7 +248,5 @@ export async function workloads(binary, root) {
       }
     }
   }
-  return { compiler: version,
-    calls, rounds, allocation_note: 'V8 statistical samples include shared harness overhead; zero samples are valid, not exact allocation counts.',
-    variants: variants.map(({ api, batch, ...result }) => result) };
+  return variants.map(({ api, batch, ...result }) => result);
 }

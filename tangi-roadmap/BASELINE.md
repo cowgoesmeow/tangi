@@ -50,7 +50,7 @@ bun run qualify:performance compare PREVIOUS CANDIDATE controls.json > qualifica
 
 Six alternating pairs cover the first and repeat builds of 1,000 files, a shared dependency watch edit, editor latency and peak RSS with many open documents and dependency churn, and eight generated workloads plus bundle size. Each workload uses the median candidate/control ratio. Its limit is the largest symmetric variation in the control pairs, capped at 1.20. Missing observations or an obsolete calibration fail the run.
 
-Schema 3 keeps 15 rounds of 32,768 calls per generated workload. Each implementation gets a separate caller module, so adding an unoptimized build to a candidate cannot change the number of targets at the measured V8 call site. `bench:generated` also reports mixed-dispatch timings and allocation samples: these include switching among the compiled and handwritten implementations and, since 0.50, the unoptimized implementation. Do not compare a schema 2 calibration with isolated callers.
+Schema 3 keeps 15 rounds of 32,768 calls per generated workload. Each implementation gets a separate caller module. Every compiler runs the compiled/handwritten pair first, so an additional unoptimized build cannot change V8 feedback or garbage collection during the comparison. `bench:generated` also reports mixed-dispatch timings and allocation samples for each pair. Do not compare a schema 2 calibration with isolated callers.
 
 ## Archived Floe benchmarks
 
