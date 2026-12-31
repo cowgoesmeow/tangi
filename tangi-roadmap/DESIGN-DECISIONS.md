@@ -18,7 +18,7 @@ Use compiler-controlled Rust-style `#[...]` attributes on declarations and field
 ```tangi
 brand WorkspaceId = string
 
-#[validate(n => n > 0, message: "Expected a positive value")]
+#[validate((n) => n > 0, message: "Expected a positive value")]
 brand Positive = number
 
 #[derive(Eq, Patch)]

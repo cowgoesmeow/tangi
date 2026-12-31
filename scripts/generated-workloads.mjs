@@ -36,7 +36,7 @@ export fn collections(xs: Array<number>): Array<number> {
 }
 export struct Row { value: number, label: string }
 export fn records(row: Row, next: () -> number): Row {
-    Row { value: next(), ..row }
+    Row { ...row, value: next() }
 }
 export async fn propagation(source: () -> Promise<Result<number, string>>): Result<number, string> {
     const n = (source() |> await)?
@@ -168,15 +168,24 @@ function positiveInteger(name, fallback) {
 export async function workloads(binary, root) {
   const version = execFileSync(resolve(binary), ['--version'], { encoding: 'utf8' }).trim();
   // Row is nominal in both releases; 0.35 typealias would change the workload.
-  const fixture = Number(version.match(/\b0\.(\d+)\./)?.[1]) < 36
-    ? tangi.replace('export struct Row {', 'export type Row = {') : tangi;
+  const minor = Number(version.match(/\b0\.(\d+)\./)?.[1]);
+  const records = minor < 50
+    ? tangi.replace('...row, value: next()', 'value: next(), ..row') : tangi;
+  const fixture = minor < 36
+    ? records.replace('export struct Row {', 'export type Row = {') : records;
   const inputFile = version.startsWith('floe ') ? 'workloads.fl' : 'workloads.tg';
   writeFileSync(join(root, inputFile), fixture);
   execFileSync(resolve(binary), ['build', inputFile, '--emit', 'js', '--out-dir', 'workload-lib'],
     { cwd: root, encoding: 'utf8' });
   writeFileSync(join(root, 'handwritten.ts'), handwritten);
   const variants = [];
-  for (const [label, filename] of [['compiled', 'workload-lib/workloads.js'], ['handwritten', 'handwritten.ts']]) {
+  const builds = [['compiled', 'workload-lib/workloads.js'], ['handwritten', 'handwritten.ts']];
+  if (minor >= 50) {
+    execFileSync(resolve(binary), ['build', inputFile, '--no-optimize', '--emit', 'js', '--out-dir', 'plain-lib'],
+      { cwd: root, encoding: 'utf8' });
+    builds.push(['unoptimized', 'plain-lib/workloads.js']);
+  }
+  for (const [label, filename] of builds) {
     const size = bundle(root, filename, label);
     const api = await import(pathToFileURL(size.path));
     await parity(api);

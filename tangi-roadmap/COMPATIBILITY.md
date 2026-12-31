@@ -2,6 +2,8 @@
 
 ## Upgrade and rollback
 
+In 0.50, an exported non-opaque struct adds a callable value and an `Input` type to the TypeScript API. Existing consumers can upgrade without calling them. Once a client uses `Greeting(input)` or `Greeting.Input`, roll that client back with its package and compiler: 0.49 exports only the `Greeting` type. The Wavelength rehearsal checks that exact reverse-API difference, then restores the old declarations and runs the original consumer.
+
 Tangi 0.39 uses the same language syntax as [Floe 0.38](https://github.com/cowgoesmeow/floe-releases/releases/tag/v0.38.0-privfloe.1), with new project and tool identities. Migrate a clean copy. Keep the original checkout, lockfile, compiler and built application together until the new build passes.
 
 1. Rename source and test files from `.fl` to `.tg`, including `floe.config.fl` → `tangi.config.tg`. Update explicit imports, globs and fixtures. Leave extensionless imports alone.
