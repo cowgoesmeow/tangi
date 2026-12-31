@@ -43,6 +43,19 @@ fn run(source: &str, driver: &str) -> String {
 }
 
 #[test]
+fn filter_map_does_not_shadow_user_bindings() {
+    let output = run(
+        r#"
+export fn twice(xs: Array<number>): Array<number> {
+    xs |> Array.filterMap(($mapped: number) => if $mapped > 0 { Some($mapped * 2) } else { None })
+}
+"#,
+        "console.log(JSON.stringify(twice([-1, 0, 3])));",
+    );
+    assert_eq!(output, "[6]\n");
+}
+
+#[test]
 fn narrow_updates_read_discarded_getters_before_overrides_and_keep_only_declared_keys() {
     let output = run(
         r#"
@@ -62,6 +75,11 @@ const result = update({
     get extra() { log.push("extra"); return "secret"; },
     get value() { log.push("value"); return 0; },
 }, () => { log.push("next"); return 1; });
+const untouched = { value: 0, label: "old" };
+const edited = update(untouched, () => { untouched.label = "new"; return 2; });
+if (edited.label !== "old" || edited.value !== 2) throw Error("snapshot order");
+const numbers = even([0, -2, 1, 4]);
+if (numbers.join() !== "0,-6,12") throw Error("numeric filter dropped zero");
 console.log(JSON.stringify([log, result, even([0,1,2]), user("/ann/7"), user("/ann")]));
 "#,
     );

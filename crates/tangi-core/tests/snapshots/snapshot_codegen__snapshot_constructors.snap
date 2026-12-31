@@ -22,7 +22,7 @@ export type Input = {
 
 const origin = Point({ x: 0, y: 0 });
 
-const moved = ($projection0 = { ...origin, x: 10 }, { "x": $projection0["x"], "y": $projection0["y"] });
+const moved = ($projection0 = { ...origin }, { x: 10, "y": $projection0["y"] });
 
 const x = 5;
 

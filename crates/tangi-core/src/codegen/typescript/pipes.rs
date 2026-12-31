@@ -771,6 +771,9 @@ impl TypeScriptGenerator<'_> {
             || param.destructure.is_some()
             || matches!(body.kind, ExprKind::Block(_))
             || crate::lowering::returns::needs_plan(body)
+            || ["$mapped", "$result", "$array"]
+                .iter()
+                .any(|name| self.reserved_capture_names.contains(*name))
         {
             return None;
         }
@@ -796,14 +799,14 @@ impl TypeScriptGenerator<'_> {
             && matches!(mapped.kind, ExprKind::Binary { .. })
         {
             return pretty::concat([
-                pretty::str("if ("),
+                pretty::str("const $mapped = ("),
                 self.emit_to(
                     &branch.condition,
                     super::control_flow::Destination::Condition,
                 ),
-                pretty::str(") $result.push("),
+                pretty::str(") && ("),
                 self.emit_expr(mapped),
-                pretty::str(");"),
+                pretty::str("); if ($mapped !== false) $result.push($mapped);"),
             ]);
         }
         pretty::concat([

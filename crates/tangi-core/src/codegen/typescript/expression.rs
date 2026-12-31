@@ -732,18 +732,9 @@ impl<'a> TypeScriptGenerator<'a> {
     ) -> Document {
         use crate::parser::ast::{RecordEntry, TypeDef};
 
-        let mut docs = vec![pretty::str("{ ")];
-        if let Some(value) = spread {
-            docs.push(pretty::str("..."));
-            docs.push(self.emit_expr(value));
-            if !args.is_empty() {
-                docs.push(pretty::str(", "));
-            }
-        }
-        docs.push(self.emit_named_fields(args, name));
-        docs.push(pretty::str(" }"));
-        let input = pretty::concat(docs);
-        let Some(factory) = factory else { return input };
+        let Some(factory) = factory else {
+            return self.record_input(name, spread, args);
+        };
 
         // Inline small, plain local projections. Materialize the spread first:
         // even overwritten and discarded getters must run in source order.
@@ -763,9 +754,19 @@ impl<'a> TypeScriptGenerator<'a> {
                 Arg::Positional(value) if matches!(value.kind, ExprKind::Spread(_)))
                 }))
         {
+            // A final override of the first declared field can go directly
+            // into the result. Still snapshot every spread before evaluating it.
+            let (prefix, first) = match (fields.first(), args.split_last()) {
+                (Some(RecordEntry::Field(f)), Some((Arg::Named { label, value }, prefix)))
+                    if label == &f.name =>
+                {
+                    (prefix, Some(value))
+                }
+                _ => (args, None),
+            };
             let temp = self.fresh_capture_name();
             let mut projection = Vec::new();
-            for entry in fields {
+            for entry in fields.iter().skip(usize::from(first.is_some())) {
                 if let RecordEntry::Field(field) = entry {
                     let key = serde_json::to_string(&field.name).expect("field name");
                     projection.push(format!("{key}: {temp}[{key}]"));
@@ -773,13 +774,41 @@ impl<'a> TypeScriptGenerator<'a> {
             }
             let open = pretty::str(format!("({temp} = "));
             self.projection_bindings.push(temp);
-            return pretty::concat([
-                open,
-                input,
-                pretty::str(format!(", {{ {} }})", projection.join(", "))),
-            ]);
+            let input = self.record_input(name, spread, prefix);
+            let mut docs = vec![open, input, pretty::str(", { ")];
+            if let Some(value) = first
+                && let Some(RecordEntry::Field(field)) = fields.first()
+            {
+                docs.push(self.emit_property(&field.name, value));
+                if !projection.is_empty() {
+                    docs.push(pretty::str(", "));
+                }
+            }
+            docs.push(pretty::str(projection.join(", ")));
+            docs.push(pretty::str(" })"));
+            return pretty::concat(docs);
         }
+        let input = self.record_input(name, spread, args);
         pretty::concat([pretty::str(format!("{factory}(")), input, pretty::str(")")])
+    }
+
+    fn record_input(
+        &mut self,
+        name: &str,
+        spread: Option<&TypedExpr>,
+        args: &[TypedArg],
+    ) -> Document {
+        let mut docs = vec![pretty::str("{ ")];
+        if let Some(value) = spread {
+            docs.push(pretty::str("..."));
+            docs.push(self.emit_expr(value));
+            if !args.is_empty() {
+                docs.push(pretty::str(", "));
+            }
+        }
+        docs.push(self.emit_named_fields(args, name));
+        docs.push(pretty::str(" }"));
+        pretty::concat(docs)
     }
 
     // Imported defaults have synthetic IDs, not this module's resolution keys.
