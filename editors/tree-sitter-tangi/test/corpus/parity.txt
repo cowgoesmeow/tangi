@@ -142,7 +142,7 @@ test "collect values" {
     const result = collect {
         const name = parse<string>(input)?
         /* Named fields and keyword properties remain contextual. */
-        Row { type: name, match: 1, ..base }
+        Row { type: name, match: 1, ...base }
     }
     assert result.type == "a\"b"
     assert value /* explanation */ <
@@ -175,19 +175,22 @@ test "collect values" {
                       (identifier)))))))
           (comment)
           (expression_statement
-            (brace_construct_expression
-              (type_identifier)
-              (brace_construct_field
-                (keyword_property)
-                (primary_expression
-                  (identifier)))
-              (brace_construct_field
-                (keyword_property)
-                (primary_expression
-                  (number)))
-              (spread
-                (primary_expression
-                  (identifier))))))))
+            (primary_expression
+              (type_identifier)))
+          (expression_statement
+            (primary_expression
+              (object_literal
+                (brace_construct_field
+                  (keyword_property)
+                  (primary_expression
+                    (identifier)))
+                (brace_construct_field
+                  (keyword_property)
+                  (primary_expression
+                    (number)))
+                (spread
+                  (primary_expression
+                    (identifier)))))))))
     (assert_statement
       (binary_expression
         (member_expression

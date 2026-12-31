@@ -588,29 +588,38 @@ type State = "ready" | "done"
 Opaque nominal declarations and single variant wrapper
 ===
 
-opaque struct Box<T> { value: T, }
-opaque enum Id { Id(string), }
-opaque type RawId = string
+#[opaque] struct Box<T> { value: T, }
+#[opaque] enum Id { Id(string), }
+#[opaque] brand RawId = string
 
 ---
 
 (source_file
-  (struct_declaration
-    (type_identifier)
-    (type_parameters
-      (type_identifier))
-    (record_type
-      (record_field
-        (identifier)
-        (type_identifier))))
-  (enum_declaration
-    (type_identifier)
-    (variant
+  (attributed_declaration
+    (attribute
+      (identifier))
+    (struct_declaration
       (type_identifier)
-      (primitive_type)))
-  (type_declaration
-    (type_identifier)
-    (primitive_type)))
+      (type_parameters
+        (type_identifier))
+      (record_type
+        (record_field
+          (identifier)
+          (type_identifier)))))
+  (attributed_declaration
+    (attribute
+      (identifier))
+    (enum_declaration
+      (type_identifier)
+      (variant
+        (type_identifier)
+        (primitive_type))))
+  (attributed_declaration
+    (attribute
+      (identifier))
+    (brand_declaration
+      (type_identifier)
+      (primitive_type))))
 
 ===
 Generic and primitive inherent implementations

@@ -1,4 +1,44 @@
 {
+  "Brand": {
+    "prefix": "brand",
+    "body": ["brand ${1:UserId} = ${0:string}"],
+    "description": "Nominal value with an explicit constructor"
+  },
+  "Opaque Brand": {
+    "prefix": "obrand",
+    "body": ["#[opaque]", "export brand ${1:UserId} = ${0:string}"],
+    "description": "Export a brand whose representation remains private"
+  },
+  "Validated Brand": {
+    "prefix": "vbrand",
+    "body": ["#[validate(${1:value} => ${2:value > 0}, message: \"${3:Expected a positive value}\", code: \"${4:positive}\")]", "brand ${5:Positive} = ${0:number}"],
+    "description": "Brand with checked construction"
+  },
+  "Derived Record": {
+    "prefix": "derive",
+    "body": ["#[derive(Eq, Patch)]", "export struct ${1:Settings} {", "\t${2:enabled}: bool = true,", "\t$0", "}"],
+    "description": "Record with structural equality and immutable patches"
+  },
+  "Patch Selection": {
+    "prefix": "patch",
+    "body": ["#[patch(${1|only,skip,nested|}: [${0:field}])]"],
+    "description": "Select fields for derived patches"
+  },
+  "Sensitive Field": {
+    "prefix": "sensitive",
+    "body": ["#[sensitive]", "${1:token}: ${0:string},"],
+    "description": "Redact a field in diagnostic inspection"
+  },
+  "Inline Function": {
+    "prefix": "inline",
+    "body": ["#[inline]", "fn ${1:name}(${2:params}): ${3:ReturnType} {", "\t$0", "}"],
+    "description": "Request safe call-site inlining"
+  },
+  "Record Spread": {
+    "prefix": "spread",
+    "body": ["${1:PublicUser} { ...${2:user}, ${0:field}: value }"],
+    "description": "Construct a record with a projected value spread"
+  },
   "Check a property": {
     "prefix": "property",
     "body": ["property \"${1:name}\" (${2:value}: ${3:number},) {", "\tassert ${0:value == value}", "}"],
@@ -155,9 +195,9 @@
   "Record Spread Update": {
     "prefix": "recspread",
     "body": [
-      "${1:TypeName} { ${2:field}: ${3:newValue}, ..${0:base} }"
+      "${1:TypeName} { ...${2:base}, ${3:field}: ${0:newValue} }"
     ],
-    "description": "Record update with spread — explicit field wins, `..base` provides the rest"
+    "description": "Record update with left-to-right spreads and an explicit override"
   },
   "React Component": {
     "prefix": "comp",
@@ -212,12 +252,13 @@
     ],
     "description": "Newtype wrapper"
   },
-  "Opaque Type": {
+  "Opaque Struct": {
     "prefix": "opaque",
     "body": [
-      "opaque type ${1:Name} = ${2:string}"
+      "#[opaque]",
+      "export struct ${1:Name} { ${2:field}: ${0:string} }"
     ],
-    "description": "Opaque type"
+    "description": "Struct with module-private construction and representation"
   },
   "Import For Type": {
     "prefix": "impfor",

@@ -85,7 +85,7 @@ const increment = (value: number) => value + 1
 //                                ^^ keyword.operator.arrow.tangi
 
 type Callback = (number) -> number
-//                            ^^ keyword.operator.arrow.tangi
+//                       ^^ keyword.operator.arrow.tangi
 
 fn counter() {
     let count = 0
@@ -100,7 +100,7 @@ const empty = null
 //            ^^^^ constant.language.null.tangi
 
 const nullable: string | null = null
-//                      ^^^^ constant.language.null.tangi
+//                       ^^^^ constant.language.null.tangi
 
 internal fn identity<T>(value: T): T { value }
 // <-- keyword.control.import.tangi
@@ -128,3 +128,22 @@ const hidden = box.internal
 
 struct Keywords { internal: string }
 //                ^^^^^^^^ variable.other.property.tangi
+
+#[derive(Eq, Patch)]
+//^^^^^^^^^^^^^^^^^^ meta.attribute.tangi
+#[patch(only: [name], nested: [settings])]
+export struct Profile {
+    #[sensitive]
+    token: string,
+    name: string = "",
+}
+
+#[validate(n => n > 0, message: "Positive", code: "positive")]
+export brand Positive = number
+//     ^^^^^ storage.type.tangi
+const brand = 1
+//    ^^^^^ variable.other.tangi
+const opaque = brand
+//    ^^^^^^ variable.other.tangi
+const projected = Profile { ...source, name: "" }
+//                          ^^^ keyword.operator.spread.tangi
