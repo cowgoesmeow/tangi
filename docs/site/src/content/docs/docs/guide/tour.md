@@ -54,7 +54,7 @@ struct User { id: string, name: string, email: string }
 enum Shape { Circle { radius: number }, Rectangle { width: number, height: number }, }
 
 const u = User { id: "1", name: "Alice", email: "a@t.com" }
-const updated = User { name: "Bob", ..u }
+const updated = User { ...u, name: "Bob" }
 enum UserId { UserId(string), }   // newtype
 ```
 

@@ -396,7 +396,7 @@ Suppose `validateRow` returns a typed result and `recordOutcome` writes an audit
 ## Keep deployment mistakes visible
 
 ```tangi
-#[validate(value => value > 0)]
+#[validate((value) => value > 0)]
 brand Positive = number
 
 struct DatabaseConfig {

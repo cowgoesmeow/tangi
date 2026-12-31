@@ -17,7 +17,7 @@ Tangi separates structural aliases from nominal data:
 - `type Name = RHS` names an existing **structural** type: record shapes, function types, generic applications, intersections, `typeof`, nullable types and `OneOf<"a", "b">` string unions.
 - `struct Name<T> { field: T }` declares a **nominal record**, constructed with `Name { field: value }`. There is no `=`.
 - `enum Name<T> { A, B(T), C { value: T }, }` declares **nominal variants**, separated by commas. A single-variant wrapper is `enum Id { Id(string), }`.
-- `opaque type Name = string` brands a structural representation; `opaque struct` and `opaque enum` hide nominal fields and constructors outside the defining module.
+- `brand Name = string` gives a string its own identity. Place `#[opaque]` before a brand, struct or enum to restrict construction and representation access to its module.
 
 **Upgrading from 0.35:** old `type` records and tagged sums must become `struct` and `enum`, not structural aliases. Rename old `typealias` to `type`, and inherent `for Foo` blocks to `impl Foo`. Trait implementations (`impl Trait for Foo`) and imports (`import { for Foo }`) do not change. There are no legacy syntax aliases.
 
@@ -57,10 +57,10 @@ const age = 30
 const user = User { name, email, age }
 ```
 
-Update with spread — explicit fields first, `..base` last, explicit wins:
+Spread first, then override the fields you want to change:
 
 ```tangi
-const updated = User { age: 31, ..user }
+const updated = User { ...user, age: 31 }
 ```
 
 A spread can supply part of a record. Give the remaining required fields
@@ -71,7 +71,7 @@ unchanged. A callback field also supplies the types for destructured parameters:
 struct Row { points: number }
 struct Rule { label: string, score: (Row) -> number }
 const base = Rule { label: "score", score: ({ points }) => points }
-const bonus = Rule { score: ({ points }) => points + 2, ..base }
+const bonus = Rule { ...base, score: ({ points }) => points + 2 }
 ```
 
 Two types with identical fields are NOT interchangeable. `User` is not `Product` even if both have `name: string`.
@@ -322,7 +322,8 @@ The constructor name typically matches the type name — that is the idiomatic f
 Types where only the defining module can see the internal structure:
 
 ```tangi
-opaque enum Email { Email(string), }
+#[opaque]
+enum Email { Email(string), }
 
 // Only this module can construct/destructure Email values
 ```

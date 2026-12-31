@@ -76,6 +76,29 @@ try {
   }
   for (const page of globSync("src/content/docs/**/*.md")) {
     const text = readFileSync(page, "utf8");
+    if (page.endsWith("/language/data.md")) {
+      const cwd = mkdtempSync(join(suite, "cart-"));
+      const snippets = [...text.matchAll(/^```tg\n([\s\S]*?)^```/gm)];
+      const source = snippets.map(([, code]) => code).join("\n");
+      const run = build(cwd, "cart.tg", source);
+      run(
+        "bun",
+        "--eval",
+        `
+        import { ProductId, Quantity, Line, Receipt, packetSizes } from "./.tangi/cart.ts";
+        import assert from "node:assert/strict";
+        assert.equal(Quantity(0).ok, false);
+        const line = Line({ id: ProductId(42), quantity: Quantity(3).value });
+        const draft = Line({ ...line, id: ProductId(43), quantity: Quantity(4).value });
+        const saved = Line.patch(line, Line.diff(line, draft));
+        assert.deepEqual(saved, { id: 42, quantity: 4, gift: false });
+        assert.equal(Line.eq(saved, draft), false);
+        assert.deepEqual(Receipt({ buyer: "a", copies: 0 }), { buyer: "a", recipient: "a", copies: 0 });
+        assert.deepEqual(packetSizes([0, 3]), [0, 24]);
+      `,
+      );
+      count += snippets.length;
+    }
     if (page.includes("/correctness/") && !page.endsWith("/index.md")) {
       const cwd = mkdtempSync(join(suite, "correctness-"));
       const files = [...text.matchAll(/^```tg title="([\w.-]+\.tg)"\n([\s\S]*?)^```/gm)];

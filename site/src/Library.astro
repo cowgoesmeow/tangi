@@ -8,8 +8,12 @@ const summaries: Record<string, string> = {
   Array:
     "Transform collections without mutating your inputs. Safe lookups return Option, not a sentinel index.",
   Bool: "Branch with a value and a lazy callback.",
+  Compare:
+    "Build a list of sort keys. A later key breaks ties without changing the order of earlier groups.",
   Console: "The host console, with variadic logging and labeled timers.",
   Date: "JavaScript Date values. Calendar accessors use local time; ISO formatting uses UTC.",
+  Debug:
+    "Inspect an intermediate value without changing it. Fields marked #[sensitive] are hidden in the log.",
   Http: "Fetch and read responses with Promise<Result<…>>. Network failures are values; HTTP status codes still need checking.",
   JSON: "JSON serialization and parsing. Parsing catches syntax errors, not mismatches with an inferred type.",
   Map: "Typed key–value collections. Updates return new maps; keys use JavaScript Map equality.",

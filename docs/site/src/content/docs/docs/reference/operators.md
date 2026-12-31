@@ -14,12 +14,12 @@ title: Operators Reference
 
 ## Comparison
 
-Compare values of compatible types. Equality checks array elements in order and record fields by name. Null is present and differs from `None` (undefined). Clearing a `Settable` field also differs from leaving it unchanged.
+Compare values of compatible types. Equality compares objects by identity. Use `.eq()` for structural comparison. Null is present and differs from `None` (undefined). Clearing a `Settable` field also differs from leaving it unchanged.
 
 | Operator | Description | Compiles to |
 |----------|-------------|-------------|
-| `==` | Equal | Structural equality |
-| `!=` | Not equal | Negated structural equality |
+| `==` | Equal | `===` |
+| `!=` | Not equal | `!==` |
 | `<` | Less than | `<` |
 | `>` | Greater than | `>` |
 | `<=` | Less or equal | `<=` |
@@ -77,7 +77,7 @@ The `?` operator unwraps `Ok(value)` or `Some(value)`, and returns early with `E
 
 | Operator | Context | Example |
 |----------|---------|---------|
-| `..` | Record spread in brace construction (must be last) | `User { name: "New", ..existing }` |
+| `...` | Record spread in source order | `User { ...existing, name: "New" }` |
 | `..` | Array rest in match patterns | `[first, ..rest]` |
 | `...` | Type spread in record definitions | `struct B { ...A, extra: string }` |
 | `1..10` | Range pattern in match | `match n { 1..10 -> "small" }` |

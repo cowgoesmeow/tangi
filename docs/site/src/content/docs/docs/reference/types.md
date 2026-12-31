@@ -35,13 +35,41 @@ Tangi separates structural aliases from nominal data:
 - `type Name = RHS` names an existing **structural** type: record shapes, function types, generic applications, intersections, `typeof`, nullable types and `OneOf<"a", "b">` string unions.
 - `struct Name<T> { field: T }` declares a **nominal record**, constructed with `Name { field: value }`. There is no `=`.
 - `enum Name<T> { A, B(T), C { value: T }, }` declares **nominal variants**, separated by commas. A single-variant wrapper is `enum Id { Id(string), }`.
-- `opaque type Name = string` brands a structural representation; `opaque struct` and `opaque enum` hide nominal fields and constructors outside the defining module.
+- `brand Name = string` gives a string its own identity. Place `#[opaque]` before a brand, struct or enum to restrict construction and representation access to its module.
 
 **Upgrading from 0.35:** old `type` records and tagged sums must become `struct` and `enum`, not structural aliases. Rename old `typealias` to `type`, and inherent `for Foo` blocks to `impl Foo`. Trait implementations (`impl Trait for Foo`) and imports (`import { for Foo }`) do not change. There are no legacy syntax aliases.
 
 Preview the explicit one-time source migration with `tangi migrate --from-035 --dry-run <path>`, then run `tangi migrate --from-035 <path>`. Review the changes before formatting. Run this once, only on original 0.35 `.tg` files: `type A = { ... }` is valid in both versions and the migration treats it as an old nominal record.
 
 Aliases must expand to a finite type. For recursive records, use a nominal definition such as `struct Tree { children: Array<Tree> }`.
+
+## Brands, inputs and updates
+
+Give each ID its own type so a call cannot mistake an order number for a customer number. Check raw values once, before placing them in a record.
+
+```tangi
+export brand OrderId = number
+#[validate((n) => n > 0, message: "Expected a positive quantity")]
+export brand Quantity = number
+
+#[derive(Eq, Patch)]
+#[patch(only: [quantity])]
+export struct Order {
+    id: OrderId,
+    quantity: Quantity,
+    rush: boolean = false,
+}
+```
+
+`OrderId(7)` returns an ID directly. `Quantity(3)` returns a `Result`. Use a named predicate for a shared rule, `Result<(), E>` for a typed error or an async check for a remote decision. Repeated checks run in order and stop at the first rejection. To test a validator, generate primitive inputs in a property and assert what the real constructor returns.
+
+Use `Order.Input` before construction and `Order` afterwards. An input may omit `rush`; an initialized order always has it. A default may refer to earlier fields through `self`. To use an all-default struct as a fallback, call `Option.unwrapOrDefault` so defaults run only for `None`.
+
+`saved == edited` tests identity; `saved.eq(edited)` tests contents. `saved.diff(edited)` computes an `Order.Patch`. `saved.patch(changes)` changes only selected fields, leaving the original untouched. Omission and `Unchanged` preserve values. `Clear` is for clearable fields only. Use `#[patch(nested: [address])]` to update a required record with its own patch instead of replacing it.
+
+Use `Debug.inspect(order)` in a pipeline to see the value and source location. Mark sensitive fields with `#[sensitive]`. This controls presentation, not updates or serialization. Project a public record with `PublicOrder { ...order }` before returning data to a client.
+
+Run `tangi expand src/orders.tg --symbol Order` to see the generated declarations. Use `#[inline]` on a small helper only as a hint: `tangi build --explain-optimizations` explains which calls changed and why; add `--json` for machine-readable decisions. Compare with `--no-optimize` before drawing conclusions about performance.
 
 ## Records
 
@@ -169,7 +197,8 @@ enum PostId { PostId(string), }
 Types where internals are hidden from other modules:
 
 ```tangi
-opaque enum Email { Email(string), }
+#[opaque]
+enum Email { Email(string), }
 ```
 
 Only code in the module that defines `Email` can construct or destructure it. Other modules see it as an opaque blob.
