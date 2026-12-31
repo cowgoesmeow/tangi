@@ -6,6 +6,7 @@ pub fn register(fns: &mut Vec<StdlibFn>) {
     let u = tv(1);
 
     fns.extend([
+        stdlib_fn!("Map", "eq", [map_of(t.clone(), u.clone()), map_of(t.clone(), u.clone())], Type::Bool, "__tangiEq($0, $1)"),
         stdlib_fn!("Map", "empty", [], map_of(t.clone(), u.clone()), "new Map()"),
         stdlib_fn!("Map", "fromArray", [array_of(Type::Tuple(vec![t.clone(), u.clone()]))], map_of(t.clone(), u.clone()), "new Map($0)"),
         stdlib_fn!("Map", "get", [map_of(t.clone(), u.clone()), t.clone()], option_of(u.clone()), "$0.has($1) ? $0.get($1) : undefined"),

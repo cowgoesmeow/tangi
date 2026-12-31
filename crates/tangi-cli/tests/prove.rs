@@ -275,7 +275,9 @@ fn updateVisibility(current: Visibility, patch: VisibilityPatch): Visibility
 property "updating settings twice is idempotent" (current: Visibility, patch: VisibilityPatch,) {
     const once = updateVisibility(current, patch)
     const twice = updateVisibility(once, patch)
-    assert once == twice
+    assert once.showEmail == twice.showEmail
+    assert once.showPhone == twice.showPhone
+    assert once.showLocation == twice.showLocation
 }
 "#;
 
@@ -499,6 +501,16 @@ fn read(counter: Counter): number ensures result >= 0 {
 }
 
 #[test]
+fn proofs_never_treat_equal_fields_as_reference_identity() {
+    let report = native(
+        "struct Row { flag: boolean }\nfn copy(row: Row): Row ensures result == row { Row { flag: row.flag } }",
+        "prove",
+        Some("copy"),
+    );
+    assert_eq!(report["outcome"]["status"], "unsupported", "{report}");
+}
+
+#[test]
 fn native_baselines_preserve_clauses_helpers_and_nested_shapes() {
     let direct = "fn rule(x: number): boolean { x >= 0 }\nfn charge(x: number): number ensures rule(result) { if x >= 0 { x } else { 0 } }";
     let changed = native_against(direct, &direct.replace("x >= 0 }", "true }"), "charge");
@@ -506,7 +518,7 @@ fn native_baselines_preserve_clauses_helpers_and_nested_shapes() {
         changed["outcome"]["status"], "specification_changed",
         "{changed}"
     );
-    let record = "struct Inner { flag: boolean }\nstruct Outer { inner: Inner }\nfn charge(value: Outer): Outer ensures result == value { value }";
+    let record = "struct Inner { flag: boolean }\nstruct Outer { inner: Inner }\nfn charge(value: Outer): Outer ensures result.inner.flag == value.inner.flag { value }";
     let changed = native_against(
         record,
         &record.replace("flag: boolean", "flag: number"),
@@ -516,7 +528,7 @@ fn native_baselines_preserve_clauses_helpers_and_nested_shapes() {
         changed["outcome"]["status"], "specification_changed",
         "{changed}"
     );
-    let property = "struct Inner { flag: boolean }\nproperty \"identity\" (value: Inner) { assert value == value }";
+    let property = "struct Inner { flag: boolean }\nproperty \"identity\" (value: Inner) { assert value.flag == value.flag }";
     let changed = native_against(
         property,
         &property.replace("flag: boolean", "flag: number"),

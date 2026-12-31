@@ -108,7 +108,8 @@ impl Checker {
             let ty = self.resolve_type(annotation);
             match crate::property::schema(annotation, &|name| {
                 let info = self.env.lookup_type(name)?;
-                (!info.opaque).then_some((info.type_params.as_slice(), &info.def))
+                (!info.opaque && !info.attrs.brand)
+                    .then_some((info.type_params.as_slice(), &info.def))
             }) {
                 Ok(schema) => {
                     self.expr_types
@@ -120,7 +121,7 @@ impl Checker {
                     format!("cannot generate `{}`: {reason}", param.name),
                     annotation.span,
                     ErrorCode::UnsupportedGenerator,
-                    "unsupported property input",
+                    "generate ordinary inputs, then construct branded values through their constructor or a public factory inside the property",
                 ),
             }
             self.env
