@@ -9,7 +9,7 @@ M.samples = {
   { "struct", "struct Point { x: number }" },
   { "enum", "enum Id { Id(string), }" },
   { "impl", "impl string { fn identity(self): string { self } }" },
-  { "opaque", "opaque type Id = string" },
+  { "brand", "#[opaque] brand Id = string" },
   { "assert", "test \"health\" { assert true }" },
   { "fn", "fn identity<T>(value: T): T { value }" },
   { "const", "const identity = (value) => value" },
