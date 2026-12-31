@@ -10,6 +10,39 @@ Use `User.Input` for constructor input and `User` after applying defaults. `User
 
 Inspect with `tangi expand src/models.tg --symbol User`. `tangi build --explain-optimizations --json` reports decisions, not timings. `--no-optimize` disables optional optimizations. Preview upgrades with `tangi migrate src --from-049 --dry-run`; review comparisons before acknowledging `--accept-identity-equality`.
 
+### 0.50 implementation checklist
+
+[End-to-end source and TypeScript driver](https://tangi.cowgoesmoo.org/language/dispatch/) · [Defaults and sorting](https://tangi.cowgoesmoo.org/language/data/) · [Upgrade order](https://tangi.cowgoesmoo.org/language/dispatch/#upgrade-a-form-from-049)
+
+```tg title="settings.tg"
+export brand AccountId = number
+#[validate((n) => n >= 1, code: "minimum", message: "Choose at least one day")]
+export brand Days = number
+
+#[derive(Eq, Patch)]
+export struct Alerts { enabled: boolean = true, interval: Days = Days.literal(7) }
+
+#[derive(Eq, Patch)]
+#[patch(skip: [id, token], nested: [alerts])]
+export struct Settings {
+    id: AccountId,
+    #[sensitive] token: string,
+    alerts: Alerts,
+    note: Option<string>,
+}
+
+export fn merge(base: Settings, draft: Settings, latest: Settings): Settings {
+    latest.patch(base.diff(draft))
+}
+```
+
+- Validate raw values **before** constructing records. `Days(0)` fails with `error.code == "minimum"`; `Days.literal(0)` must fail at compile time. Never coerce a dynamic number to a validated brand. Multiple validators run in declaration order. Only use `.literal` for supported constant expressions, not async checks.
+- `Settings.Patch` is a change set, not `Partial<Settings>`. Choose `#[patch(only: [...])]` or `skip:`. Explicit `nested:` recurses into patchable children. An omitted or `Unchanged` field preserves the prior value; `Clear` removes an optional field. Do not send internal change sets as JSON without defining the wire representation. A function-valued field compares by reference.
+- Compare `base` to `draft`, not `latest` to `draft`. Test that updating `alerts.enabled` preserves a simultaneous `alerts.interval` edit and keeps the latest `id` and `token`. Reapplying the same change must return the same reference. A same-field conflict needs a separate revision check.
+- `a |> Settings.eq(b)` compares values. `a == b` compares identity for objects, including arrays. For custom semantics use `impl Eq for T`. Sort with `Array.sortWith(rows, [Compare.desc((r) => r.priority), Compare.asc((r) => r.arrival)])`. Verify tie order and the unchanged source array.
+- For an exported DTO, construct a named projection and assert its actual keys, not only its TypeScript type. `Debug.inspect(x)` returns `x`, including sensitive values. A field marker does not sanitize arbitrary logging, anonymous spreads, serialization or network output.
+- Rebuild consumers after changing attributes, exports or defaults. Compare optimized output against `tangi build src --no-optimize --out-dir baseline` using the same inputs. Assert callback order, errors, side effects and reference equality, not just serialized output. Use `tangi expand` for generated declarations and `--explain-optimizations --json` for decisions.
+
 ## Executable correctness checks
 
 [Runnable correctness cases](https://tangi.cowgoesmoo.org/correctness/): wallet contracts, seeded refund histories, webhook traces, escrow proofs, trusted pricing comparisons and the combined reservation example.

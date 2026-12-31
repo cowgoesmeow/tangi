@@ -1,6 +1,8 @@
 # Changelog
 
-## Tangi 0.50.0 — Unreleased
+## [Tangi 0.50.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.50.0)
+
+[Build a dispatch queue](https://tangi.cowgoesmoo.org/language/dispatch/) to see these features work together, or [review the upgrade steps](https://tangi.cowgoesmoo.org/language/dispatch/#upgrade-a-form-from-049) before migrating a project.
 
 - Give otherwise interchangeable IDs distinct types with `brand`. Add `#[validate]` to check values at construction and `#[opaque]` to keep construction inside the defining module.
 - Construct exported structs from TypeScript with the same defaults as Tangi. Use `User.Input` for inputs, `User` for initialized values and named spreads to project only declared fields.

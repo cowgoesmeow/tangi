@@ -74,8 +74,39 @@ try {
     const main = `import { ${demo.name} } from "#tangi/${demo.file}"; console.log(${demo.call})`;
     compare(demo.source, demo.file, demo.typescript, main, String(demo.result));
   }
+  const reference = readFileSync("src/agent-reference.md", "utf8");
+  const settings = reference.match(/^```tg title="settings.tg"\n([\s\S]*?)^```/m)?.[1];
+  assert.ok(settings);
+  const settingsRun = build(mkdtempSync(join(suite, "settings-")), "settings.tg", settings);
+  settingsRun(
+    "bun",
+    "--eval",
+    `
+    import { Settings, Alerts, AccountId, Days, merge } from "./.tangi/settings.ts";
+    import assert from "node:assert/strict";
+    assert.equal(Days(0).error.code, "minimum");
+    const base = Settings({ id: AccountId(1), token: "old", alerts: Alerts(), note: "keep" });
+    const draft = Settings({ ...base, id: AccountId(2), alerts: Alerts({ enabled: false }) });
+    const latest = Settings({ ...base, token: "new", alerts: Alerts({ interval: Days(3).value }) });
+    const saved = merge(base, draft, latest);
+    assert.deepEqual(saved, { ...latest, alerts: { enabled: false, interval: 3 } });
+    assert.equal(merge(base, draft, saved), saved);
+  `,
+  );
+  count++;
   for (const page of globSync("src/content/docs/**/*.md")) {
     const text = readFileSync(page, "utf8");
+    if (page.endsWith("/language/dispatch.md")) {
+      const cwd = mkdtempSync(join(suite, "dispatch-"));
+      const snippets = [...text.matchAll(/^```tg\n([\s\S]*?)^```/gm)];
+      const run = build(cwd, "dispatch.tg", snippets.map(([, code]) => code).join("\n"));
+      const caller = text.match(/^```ts\n([\s\S]*?)^```/m)?.[1];
+      assert.ok(caller);
+      writeFileSync(join(cwd, "try.ts"), caller);
+      run("tangi", "expand", "dispatch.tg", "--symbol", "Delivery");
+      assert.match(run("bun", "try.ts"), /Three parcels, route 12, no address on the board/);
+      count += snippets.length;
+    }
     if (page.endsWith("/language/data.md")) {
       const cwd = mkdtempSync(join(suite, "cart-"));
       const snippets = [...text.matchAll(/^```tg\n([\s\S]*?)^```/gm)];

@@ -6,6 +6,8 @@ Want to try one file? [Install the Tangi extension](/projects/editor/), open a `
 
 For a complete project, follow the steps below to count warm readings in a Tangi module and call it from TypeScript. You’ll use Bun to run the example.
 
+Already using Tangi? [See what's new in 0.50](/releases/#v0.50.0) or [upgrade a form from 0.49](/language/dispatch/#upgrade-a-form-from-049).
+
 ## Install the compiler
 
 Use [mise](https://mise.jdx.dev/getting-started.html) to pin Tangi for this project and [Bun](https://bun.sh/) to run the example. The pin lets teammates rebuild the same JavaScript even when a newer compiler is available. You can also [download the compiler and checksums](https://github.com/cowgoesmeow/tangi/releases/tag/v0.50.0) for Linux x64 and ARM64 (glibc) or Windows x64.
