@@ -987,7 +987,7 @@ impl Lowerer<'_> {
         children: &[SyntaxNode],
         block_span: Span,
     ) -> Vec<Item> {
-        let mut items = Vec::new();
+        let mut items = Vec::with_capacity(children.len());
         let mut i = 0;
 
         while i < children.len() {

@@ -294,7 +294,11 @@ impl Lowerer<'_> {
         // Collect type parameters: idents between < and >
         let type_params = self.collect_type_params(node);
 
-        let mut params = Vec::new();
+        let mut params = Vec::with_capacity(
+            node.children()
+                .filter(|child| child.kind() == SyntaxKind::PARAM)
+                .count(),
+        );
         let mut return_type = None;
         let mut body = None;
         let mut contracts = Vec::new();

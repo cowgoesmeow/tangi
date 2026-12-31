@@ -246,12 +246,6 @@ impl Checker {
     }
 
     pub(crate) fn prepare_brand_constructors(&mut self, program: &Program) {
-        self.brand_constants.collect(program);
-        for module in self.resolved_imports.values() {
-            for (name, program) in &module.brand_literal_scopes {
-                self.brand_constants.collect_producer(name, program);
-            }
-        }
         let imported: Vec<_> = self
             .resolved_imports
             .values()
@@ -273,13 +267,24 @@ impl Checker {
             .iter()
             .filter_map(|item| {
                 if let ItemKind::TypeDecl(decl) = &item.kind {
-                    Some(decl.clone())
+                    Some(decl)
                 } else {
                     None
                 }
             })
             .filter(|decl| decl.attrs.brand)
             .collect();
+        // Literal evaluation owns a copy of module constants and functions.
+        // Ordinary modules have no brand constructor that could use it.
+        if local.is_empty() && imported.is_empty() {
+            return;
+        }
+        self.brand_constants.collect(program);
+        for module in self.resolved_imports.values() {
+            for (name, program) in &module.brand_literal_scopes {
+                self.brand_constants.collect_producer(name, program);
+            }
+        }
         let saved_types = std::mem::take(&mut self.expr_types);
         for (decl, signatures) in &imported {
             if !crate::record_resolution::is_scoped_alias(&decl.def) {
@@ -292,7 +297,7 @@ impl Checker {
                 self.register_brand_constructor(decl);
             }
         }
-        for decl in &local {
+        for decl in local {
             self.prepare_brand_constructor(decl, None);
         }
         let bindings: Vec<_> = program
