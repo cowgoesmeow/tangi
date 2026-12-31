@@ -88,7 +88,20 @@ pub(super) fn run(
         return diagnostic_cases::run(project, &options.expect_error);
     }
     let mut state = Run::default();
-    let result = run_inner(project, inputs, filter, jobs, options, &mut state);
+    let run = || run_inner(project, inputs, filter, jobs, options, &mut state);
+    // Coverage probes live at function entry. An inlined call bypasses them.
+    let result = if options.reporting.coverage {
+        tangi_core::optimizer::with_options(
+            tangi_core::optimizer::Options {
+                enabled: false,
+                explain: false,
+            },
+            run,
+        )
+        .0
+    } else {
+        run()
+    };
     let result = state.report.save(&project.root).and(result);
     state.report.print(&options.reporting, &result);
     result
