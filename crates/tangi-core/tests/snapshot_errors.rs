@@ -217,7 +217,7 @@ fn snapshot_error_trait_unknown() {
 fn snapshot_error_trait_default_method_not_required() {
     // Default methods should not be required in implementations
     let source = r#"
-trait Eq {
+trait MatchesText {
   fn eq(self, other: string): boolean
   fn neq(self, other: string): boolean {
     !(self |> eq(other))
@@ -226,7 +226,7 @@ trait Eq {
 
 struct User { name: string }
 
-impl Eq for User {
+impl MatchesText for User {
   fn eq(self, other: string): boolean {
     self.name == other
   }

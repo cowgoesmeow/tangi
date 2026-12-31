@@ -3,16 +3,26 @@ source: crates/tangi-core/tests/collect_boundaries.rs
 expression: emitted.code
 ---
 type Row = { value: { ok: true; value: number } | { ok: false; error: Array<string> } };
+function Row($input: Row.Input): Row {
+const self = {} as Row;
+self["value"] = $input["value"];
+return self;
+}
+namespace Row {
+export type Input = {
+"value": { ok: true; value: number } | { ok: false; error: Array<string> };
+};
+}
 
 export function synchronous(next: () => { ok: true; value: number } | { ok: false; error: string }) {
   {
     const $errors: Array<any> = [];
-    const row = { value: (() => {
+    const row = Row({ value: (() => {
       const $errors: Array<any> = [];
       const $projection4 = next(); if (!$projection4.ok) $errors.push($projection4.error);
       if ($errors.length) return { ok: false as const, error: $errors };
       return { ok: true as const, value: $projection4.ok ? $projection4.value : undefined as never };
-    })() };
+    })() });
     
     if ($errors.length) return { ok: false as const, error: $errors };
     return { ok: true as const, value: row };
@@ -22,12 +32,12 @@ export function synchronous(next: () => { ok: true; value: number } | { ok: fals
 export async function asynchronous(next: () => Promise<{ ok: true; value: number } | { ok: false; error: string }>) {
   {
     const $errors: Array<any> = [];
-    const row = { value: (await (async () => {
+    const row = Row({ value: (await (async () => {
       const $errors: Array<any> = [];
       const $projection9 = ((await next())); if (!$projection9.ok) $errors.push($projection9.error);
       if ($errors.length) return { ok: false as const, error: $errors };
       return { ok: true as const, value: $projection9.ok ? $projection9.value : undefined as never };
-    })()) };
+    })()) });
     
     if ($errors.length) return { ok: false as const, error: $errors };
     return { ok: true as const, value: row };
@@ -37,12 +47,12 @@ export async function asynchronous(next: () => Promise<{ ok: true; value: number
 export async function spread(next: () => Promise<{ ok: true; value: number } | { ok: false; error: string }>) {
   {
     const $errors: Array<any> = [];
-    const row = { ...{ value: (await (async () => {
+    const row = Row({ ...{ value: (await (async () => {
       const $errors: Array<any> = [];
       const $projection14 = ((await next())); if (!$projection14.ok) $errors.push($projection14.error);
       if ($errors.length) return { ok: false as const, error: $errors };
       return { ok: true as const, value: $projection14.ok ? $projection14.value : undefined as never };
-    })()) } };
+    })()) } });
     
     if ($errors.length) return { ok: false as const, error: $errors };
     return { ok: true as const, value: row };

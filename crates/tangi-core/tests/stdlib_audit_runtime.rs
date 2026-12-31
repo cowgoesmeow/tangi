@@ -1532,12 +1532,33 @@ fn fallible_collection_ergonomics_reject_incompatible_payloads() {
 }
 
 #[test]
+fn strict_equality_preserves_identity_and_operand_evaluation() {
+    strict_run(
+        r#"
+export fn identical(a: Array<number>, b: Array<number>): boolean { a == b }
+export fn different(a: Array<number>, b: Array<number>): boolean { a != b }
+export fn evaluated(left: () -> Array<number>, right: () -> Array<number>): boolean { left() == right() }
+export fn structural(a: Array<number>, b: Array<number>): boolean { Array.eq(a, b) }
+"#,
+        r#"
+const a = [1], b = [1];
+assert(identical(a, a) && !identical(a, b));
+assert(!different(a, a) && different(a, b));
+assert(structural(a, b));
+const order: number[] = [];
+assert(evaluated(() => { order.push(1); return a; }, () => { order.push(2); return a; }));
+equal(order, [1, 2]);
+"#,
+    );
+}
+
+#[test]
 fn collection_equality_checks_contents_and_array_length() {
     strict_run(
         r#"
-export fn sameMap(a: Map<string, Array<number>>, b: Map<string, Array<number>>): boolean { a == b }
-export fn sameSet(a: Set<number>, b: Set<number>): boolean { a == b }
-export fn sameArray(a: Array<number>, b: Array<number>): boolean { a == b }
+export fn sameMap(a: Map<string, Array<number>>, b: Map<string, Array<number>>): boolean { Map.eq(a, b) }
+export fn sameSet(a: Set<number>, b: Set<number>): boolean { Set.eq(a, b) }
+export fn sameArray(a: Array<number>, b: Array<number>): boolean { Array.eq(a, b) }
 "#,
         r#"
 const a = new Map([["a", [1]], ["b", [2]]]);
@@ -1772,8 +1793,8 @@ export fn mapHas(xs: Map<string, number>, key: string): boolean { Map.has(xs, ke
 export fn member(xs: Array<Option<number | null>>, value: Option<number | null>): boolean { Array.contains(xs, value) }
 export fn position(xs: Array<Option<number | null>>, value: Option<number | null>): Option<number> { Array.indexOf(xs, value) }
 export fn at(xs: Array<number>, index: number): Option<number> { Array.at(xs, index) }
-export fn sameArray(left: Array<Option<number | null>>, right: Array<Option<number | null>>): boolean { left == right }
-export fn sameMap(left: Map<string, Option<number | null>>, right: Map<string, Option<number | null>>): boolean { left == right }
+export fn sameArray(left: Array<Option<number | null>>, right: Array<Option<number | null>>): boolean { Array.eq(left, right) }
+export fn sameMap(left: Map<string, Option<number | null>>, right: Map<string, Option<number | null>>): boolean { Map.eq(left, right) }
 "#,
         r#"
 type Value = number | null | undefined;

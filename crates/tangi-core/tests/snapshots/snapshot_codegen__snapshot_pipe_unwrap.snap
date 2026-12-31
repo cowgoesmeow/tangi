@@ -61,6 +61,18 @@ function _testPipeUnwrapOpOption(): number | undefined {
 }
 
 type Post = { id: number; title: string };
+function Post($input: Post.Input): Post {
+const self = {} as Post;
+self["id"] = $input["id"];
+self["title"] = $input["title"];
+return self;
+}
+namespace Post {
+export type Input = {
+"id": number;
+"title": string;
+};
+}
 
 async function _testAwaitChainTail(url: string): Promise<{ ok: true; value: Post } | { ok: false; error: Error }> {
   const $return8$result = (await ((async () => { try { const _r = await fetch(url); return { ok: true as const, value: _r }; } catch (_e) { return { ok: false as const, error: _e instanceof Error ? _e : new Error(String(_e)) }; } })()));

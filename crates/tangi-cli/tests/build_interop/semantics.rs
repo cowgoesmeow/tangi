@@ -309,11 +309,11 @@ console.log(same(null, undefined), same(null, 0), same(0, 0),
 }
 
 #[test]
-fn equal_values_ignore_identity_but_not_order_or_numeric_edges() {
+fn explicit_array_equality_preserves_order_and_numeric_edges() {
     let dir = fixture(&[(
         "main.tg",
         r#"
-export fn same(a: Array<number>, b: Array<number>): boolean { a == b }
+export fn same(a: Array<number>, b: Array<number>): boolean { a.eq(b) }
 export fn different(a: number, b: number): boolean { a != b }
 export fn divide(a: number, b: number): number { a / b }
 "#,
@@ -583,7 +583,7 @@ fn integrated_semantics(browser: bool) {
         ("counter.ts", RECORDER),
         (
             "model.tg",
-            r#"export opaque enum Token { Token(number), }
+            r#"#[opaque] export enum Token { Token(number), }
 export fn token(value: number): Token { Token(value) }
 export fn read(value: Token): number { match value { Token(n) -> n } }
 export enum Chain<T> { End, Link(T, Chain<T>), }
@@ -606,7 +606,7 @@ fn positive(value: number): Result<number, string> {
 export async fn run(value: number): Result<number, string> {
     const checked = positive(value)?
     const original = Row { value: read(token(checked)), label: "original" }
-    const changed = Row { value: original.value + 1, ..original }
+    const changed = Row { ...original, value: original.value + 1 }
     let total = 0
     const add = (n: number) => { total = total + n }
     add(first(Link(changed.value, End), 0))
@@ -778,7 +778,7 @@ fn opaque_construction_stays_private_across_modules() {
         let dir = fixture(&[
             (
                 "model.tg",
-                "export opaque enum Token { Token(number), }\nexport fn token(n: number): Token { Token(n) }\n",
+                "#[opaque] export enum Token { Token(number), }\nexport fn token(n: number): Token { Token(n) }\n",
             ),
             ("main.tg", &source),
         ]);

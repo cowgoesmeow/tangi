@@ -1,8 +1,22 @@
 ---
-source: tests/snapshot_codegen.rs
+source: crates/tangi-core/tests/snapshot_codegen.rs
 expression: output
 ---
 type User = { name: string; age: number; active: boolean };
+function User($input: User.Input): User {
+const self = {} as User;
+self["name"] = $input["name"];
+self["age"] = $input["age"];
+self["active"] = $input["active"];
+return self;
+}
+namespace User {
+export type Input = {
+"name": string;
+"age": number;
+"active": boolean;
+};
+}
 
 function User__display(self: User): string {
   return `${self.name} (${self.age})`;
@@ -18,7 +32,7 @@ function Array_User__adults(self: Array<User>): Array<User> {
   return self.filter(($projection0) => $projection0.age >= 18);
 }
 
-const _filtered = [{ name: "Ryan", age: 25, active: true }].filter(($projection1) => $projection1.active);
+const _filtered = [User({ name: "Ryan", age: 25, active: true })].filter(($projection1) => $projection1.active);
 
 const _arrLen = [1, 2, 3].length;
 

@@ -123,14 +123,10 @@ impl TypeScriptGenerator<'_> {
                 }
             }
             Type::Named(name) if name == "ParseError" => Some("{ message: string }".into()),
-            Type::Named(_) => Some(intrinsic_parameter(ty)),
+            Type::Named(name) => Some(self.ctx.type_binding(name).to_owned()),
             Type::Applied { name, args } if self.ctx.type_defs.contains_key(name) => {
                 let params = self.callback_type_list(args)?;
-                Some(format!(
-                    "{}<{}>",
-                    crate::record_resolution::display_name(name),
-                    params
-                ))
+                Some(format!("{}<{}>", self.ctx.type_binding(name), params))
             }
             Type::String | Type::Number | Type::Bool | Type::Null => Some(intrinsic_parameter(ty)),
             Type::Settable(inner) => Some(format!(
@@ -353,6 +349,15 @@ impl TypeScriptGenerator<'_> {
                 .expect("checked intrinsic")
         });
         let partial = plan.slots.iter().any(|slot| matches!(slot, Input::Hole(_)));
+        if !partial
+            && intrinsic
+                .is_some_and(|function| function.module == "Debug" && function.name == "inspect")
+        {
+            let input = pipe
+                .or_else(|| args.first().map(value))
+                .expect("checked inspect input");
+            return self.emit_inspect(input, stage.span);
+        }
         let json_parse_template = intrinsic
             .filter(|function| function.module == "JSON" && function.name == "parse")
             .map(|function| {
@@ -368,8 +373,44 @@ impl TypeScriptGenerator<'_> {
                     1,
                 )
             });
+        let struct_default_template = intrinsic
+            .filter(|function| function.module == "Option" && function.name == "unwrapOrDefault")
+            .map(|function| {
+                let input = pipe.or_else(|| args.first().map(value));
+                let result = input.and_then(|input| input.ty.option_inner()).map_or_else(
+                    || stage.ty.deep_resolved(),
+                    crate::checker::Type::deep_resolved,
+                );
+                let result = match &result {
+                    crate::checker::Type::Function { return_type, .. } => return_type.as_ref(),
+                    result => result,
+                };
+                let name = match result {
+                    crate::checker::Type::Named(name)
+                    | crate::checker::Type::Applied { name, .. } => name,
+                    _ => unreachable!("checked zero-argument struct constructor"),
+                };
+                let constructor = ctx.resolution.factory_names.get(name).unwrap_or(name);
+                function.codegen.replace("$default", constructor)
+            });
+        let inspection_template = intrinsic
+            .filter(|function| function.module == "Debug" && function.name == "inspect")
+            .map(|_| {
+                let adapter = if let Some(input) = pipe.or_else(|| args.first().map(value)) {
+                    self.inspection_expr_adapter(input, stage.span)
+                } else {
+                    let ty = match stage.ty.as_ref() {
+                        Type::Function { params, .. } => params.first().unwrap_or(&Type::Unknown),
+                        ty => ty,
+                    };
+                    self.inspection_adapter(ty, stage.span)
+                };
+                format!("{adapter}($0)")
+            });
         let mut template = json_parse_template
             .as_deref()
+            .or(struct_default_template.as_deref())
+            .or(inspection_template.as_deref())
             .or_else(|| intrinsic.map(|function| function.codegen));
         let stable = |input: Input| match input {
             Input::Pipe => {
@@ -595,7 +636,27 @@ impl TypeScriptGenerator<'_> {
             let values = slots
                 .map(|s| Self::doc_to_string(&operand(s, false)))
                 .collect::<Vec<_>>();
-            let code = self.emit_intrinsic_template(dispatch, template, &values);
+            let code = if dispatch.is_some_and(|d| {
+                d.stdlib
+                    && d.method == "eq"
+                    && matches!(d.receiver.as_str(), "Array" | "Map" | "Set")
+            }) && let Type::Function { params, .. } = callee.ty.as_ref()
+                && let Some(ty) = params.first()
+                && values.len() == 2
+            {
+                let left = self.fresh_capture_name();
+                let right = self.fresh_capture_name();
+                let annotation = self
+                    .callback_input(ty)
+                    .unwrap_or_else(|| intrinsic_parameter(ty));
+                let body = self.derived_compare(ty, &left, &right, true);
+                format!(
+                    "(({left}: {annotation}, {right}: {annotation}) => {body})({}, {})",
+                    values[0], values[1]
+                )
+            } else {
+                self.emit_intrinsic_template(dispatch, template, &values)
+            };
             docs.push(pretty::str(code));
         } else {
             if plan.target == Target::Trait {

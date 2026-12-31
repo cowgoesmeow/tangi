@@ -38,7 +38,7 @@ function __tangiEq(a: unknown, b: unknown): boolean {
 
 const _sorted = [...[3, 1, 2]].sort((a, b) => a - b);
 
-const _sorted_by = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[3, 1, 2]], ($arg0) => ([...$arg0].sort((a, b) => ((n) => n)(a) - ((n) => n)(b))));
+const _sorted_by = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[3, 1, 2]], ($arg0) => ((<$T extends unknown>($array: $T[], $key: ($item: $T) => number | string): $T[] => [...$array].sort(($a, $b) => { const $left = $key($a); const $right = $key($b); return $left < $right ? -1 : $left > $right ? 1 : 0; }))($arg0, (n) => n)));
 
 const _mapped = [1, 2, 3].map((n) => n * 2);
 

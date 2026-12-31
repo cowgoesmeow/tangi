@@ -177,6 +177,7 @@ impl Attacher<'_> {
             decl.type_params.extend(params.iter().cloned());
         }
         FunctionDecl {
+            inline: decl.inline,
             exported: decl.exported,
             internal: decl.internal,
             async_fn: decl.async_fn || self.types.resolution.implicit_async.contains(&decl.body.id),
@@ -225,6 +226,23 @@ impl Attacher<'_> {
 
     fn type_decl(&self, decl: TypeDecl<()>) -> TypeDecl<Arc<Type>> {
         TypeDecl {
+            attrs: crate::parser::ast::TypeAttributes {
+                brand: decl.attrs.brand,
+                sensitive: decl.attrs.sensitive,
+                eq: decl.attrs.eq,
+                patch: decl.attrs.patch,
+                validators: decl
+                    .attrs
+                    .validators
+                    .into_iter()
+                    .map(|v| crate::parser::ast::Validator {
+                        predicate: self.expr(v.predicate),
+                        message: v.message,
+                        code: v.code,
+                        span: v.span,
+                    })
+                    .collect(),
+            },
             exported: decl.exported,
             internal: decl.internal,
             opaque: decl.opaque,
@@ -256,6 +274,7 @@ impl Attacher<'_> {
 
     fn record_field(&self, field: RecordField<()>) -> RecordField<Arc<Type>> {
         RecordField {
+            sensitive: field.sensitive,
             name: field.name,
             type_ann: self.type_expr(field.type_ann),
             default: field.default.map(|e| self.expr(e)),
@@ -776,10 +795,12 @@ mod tests {
             exported: true,
             internal: false,
             opaque: false,
+            attrs: Default::default(),
             name: "Point".to_string(),
             type_params: vec![],
             def: TypeDef::Record(vec![RecordEntry::Field(Box::new(RecordField {
                 default_scope: None,
+                sensitive: false,
                 name: "x".to_string(),
                 type_ann: TypeExpr {
                     kind: TypeExprKind::Named {

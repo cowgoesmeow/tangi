@@ -8,6 +8,16 @@ import type { JSX } from "react";
 import { useState } from "react";
 
 type CardProps = { title: string };
+function CardProps($input: CardProps.Input): CardProps {
+const self = {} as CardProps;
+self["title"] = $input["title"];
+return self;
+}
+namespace CardProps {
+export type Input = {
+"title": string;
+};
+}
 
 function Badge(): JSX.Element {
   return <span>New</span>;
@@ -23,5 +33,11 @@ import type { JSX } from "react";
 type CardProps = {
     title: string;
 };
+declare function CardProps($input: CardProps.Input): CardProps;
+declare namespace CardProps {
+    type Input = {
+        "title": string;
+    };
+}
 export declare function Card(props: CardProps): JSX.Element;
 export {};

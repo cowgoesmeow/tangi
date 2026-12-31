@@ -37,10 +37,21 @@ impl<'a> TypeScriptGenerator<'a> {
                 if decl.exported
                     && let Some(factory) = self.ctx.resolution.factory_names.get(&decl.name)
                     && *factory != format!("{}__make", decl.name)
+                    && *factory != decl.name
+                    && (!self.ctx.resolution.constructor_factories.contains(factory)
+                        || self.ctx.trait_impl_blocks.contains_key(factory))
                 {
                     pretty::concat([
                         emitted,
-                        pretty::str(format!("\nexport {{ {factory} as {}__make }};", decl.name)),
+                        pretty::str(format!(
+                            "\nexport {{ {} as {}__make }};",
+                            if self.ctx.resolution.constructor_factories.contains(factory) {
+                                format!("{factory}__make")
+                            } else {
+                                factory.clone()
+                            },
+                            decl.name
+                        )),
                     ])
                 } else {
                     emitted
@@ -65,7 +76,9 @@ impl<'a> TypeScriptGenerator<'a> {
                 let Some(receiver) = for_block_base_type_name(&block.type_name) else {
                     continue;
                 };
-                if block.trait_name.is_some() || !module.method_namespaces.contains(receiver) {
+                if block.trait_name.as_deref().is_some_and(|name| name != "Eq")
+                    || !module.method_namespaces.contains(receiver)
+                {
                     continue;
                 }
                 if !bare
@@ -96,6 +109,13 @@ impl<'a> TypeScriptGenerator<'a> {
         let Some(module) = self.ctx.resolved_imports.get(&decl.source) else {
             return source;
         };
+        helpers.extend(decl.specifiers.iter().filter_map(|spec| {
+            if !module.struct_constructors.contains(&spec.name) {
+                return None;
+            }
+            let local = spec.alias.as_ref().unwrap_or(&spec.name);
+            Some(format!("{} as __tangi_constructor${local}", spec.name))
+        }));
         helpers.extend(decl.specifiers.iter().filter_map(|spec| {
             let local = spec.alias.as_ref().unwrap_or(&spec.name);
             let helper = crate::desugar::defaults_name(local);
@@ -215,7 +235,20 @@ impl<'a> TypeScriptGenerator<'a> {
                 decl.specifiers
                     .iter()
                     .filter(|spec| {
+                        if resolved.struct_constructors.contains(&spec.name)
+                            && self
+                                .ctx
+                                .local_value_declarations
+                                .contains(spec.alias.as_ref().unwrap_or(&spec.name))
+                        {
+                            return true;
+                        }
                         resolved.type_decls.iter().any(|t| t.name == spec.name)
+                            && !resolved.struct_constructors.contains(&spec.name)
+                            && !resolved
+                                .type_decls
+                                .iter()
+                                .any(|ty| ty.name == spec.name && !ty.opaque && ty.attrs.brand)
                             && !resolved.method_namespaces.contains(&spec.name)
                             && !self
                                 .ctx
@@ -351,6 +384,11 @@ impl<'a> TypeScriptGenerator<'a> {
                             .any(|declaration| declaration.name == spec.name)
                         && !module.const_names.contains(&spec.name)
                         && crate::resolve::runtime::enum_variants(module, &spec.name).is_none()
+                        && !module
+                            .type_decls
+                            .iter()
+                            .any(|ty| ty.name == spec.name && ty.attrs.brand && !ty.opaque)
+                        && !module.struct_constructors.contains(&spec.name)
                         && !module.for_blocks.iter().any(|block| {
                             block.trait_name.is_none()
                                 && for_block_base_type_name(&block.type_name)
@@ -898,7 +936,7 @@ impl<'a> TypeScriptGenerator<'a> {
             }
             docs.push(self.emit_for_block_function(block, func));
         }
-        if block.trait_name.is_some()
+        if block.trait_name.as_deref().is_some_and(|name| name != "Eq")
             && let Some(name) = for_block_base_type_name(&block.type_name)
             && !self.emitted_factories.contains(name)
         {
@@ -1158,8 +1196,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 TestStatement::Assert(expr, span) => {
                     let expr_doc = self.emit_expr(expr);
                     let expr_str = Self::doc_to_string(&expr_doc);
-                    let escaped = escape_string(&expr_str);
-                    let message = format!("assertion failed at byte {}: {escaped}", span.start);
+                    let message = format!("assertion failed at byte {}", span.start);
                     let comparison = match &expr.kind {
                         ExprKind::Binary {
                             left,
@@ -1181,8 +1218,19 @@ impl<'a> TypeScriptGenerator<'a> {
                                 pretty::str("__tangi_actual"),
                                 pretty::str("__tangi_expected"),
                             ));
+                            let sensitive = self.ctx.resolution.sensitive_exprs.contains(&expr.id);
+                            let actual_view = if sensitive {
+                                "\"[REDACTED]\"".into()
+                            } else {
+                                self.inspection_expr_view("__tangi_actual", left)
+                            };
+                            let expected_view = if sensitive {
+                                "\"[REDACTED]\"".into()
+                            } else {
+                                self.inspection_expr_view("__tangi_expected", right)
+                            };
                             format!(
-                                "((__tangi_actual, __tangi_expected) => {{ if (!({condition})) {{ throw Object.assign(new Error(\"{message}\" + \"; actual=\" + String(__tangi_actual) + \"; expected=\" + String(__tangi_expected)), {{ actual: __tangi_actual, expected: __tangi_expected }}); }} }})({actual}, {expected});"
+                                "((__tangi_actual, __tangi_expected) => {{ if (!({condition})) {{ const actual = {actual_view}; const expected = {expected_view}; throw Object.assign(new Error(\"{message}\" + \"; actual=\" + JSON.stringify(actual) + \"; expected=\" + JSON.stringify(expected)), {{ actual, expected }}); }} }})({actual}, {expected});"
                             )
                         }
                         _ => format!("if (!({expr_str})) {{ throw new Error(\"{message}\"); }}"),
@@ -1267,6 +1315,7 @@ impl<'a> TypeScriptGenerator<'a> {
             })
             .collect::<Vec<_>>()
             .join(", ");
+        let presentation = self.inspection_parameters_view("values", &block.params);
         let helper = self
             .generated_property_helper
             .as_deref()
@@ -1275,7 +1324,7 @@ impl<'a> TypeScriptGenerator<'a> {
             pretty::str(format!("{helper}([{schemas}], async ({params}) => {{")),
             pretty::nest(2, inner),
             pretty::line(),
-            pretty::str("})"),
+            pretty::str(format!("}}, (values: unknown[]) => {presentation})")),
         ])
     }
 
@@ -1328,6 +1377,39 @@ impl<'a> TypeScriptGenerator<'a> {
     }
 
     fn emit_type_decl(&mut self, decl: &TypedTypeDecl) -> Document {
+        let mut docs = vec![if decl.attrs.brand {
+            self.emit_brand_decl(decl)
+        } else if decl.opaque && decl.exported {
+            self.emit_opaque_decl(decl)
+        } else {
+            self.emit_type_definition(decl)
+        }];
+        if matches!(decl.def, TypeDef::Record(_))
+            || (!decl.opaque
+                && !decl.attrs.brand
+                && matches!(decl.def, TypeDef::Alias(_))
+                && self
+                    .ctx
+                    .resolution
+                    .factory_names
+                    .get(&decl.name)
+                    .is_some_and(|factory| {
+                        self.ctx.resolution.constructor_factories.contains(factory)
+                            && !factory.starts_with("__tangi_construct$")
+                    }))
+        {
+            docs.push(pretty::line());
+            docs.push(self.emit_struct_constructor(decl));
+        }
+        self.emit_type_members(decl, &mut docs);
+        if decl.attrs.eq || decl.attrs.patch.is_some() {
+            docs.push(pretty::line());
+            docs.push(self.emit_derived_decl(decl));
+        }
+        pretty::concat(docs)
+    }
+
+    fn emit_type_definition(&mut self, decl: &TypedTypeDecl) -> Document {
         let mut docs = Vec::new();
         if decl.exported {
             docs.push(pretty::str("export "));
@@ -1352,28 +1434,41 @@ impl<'a> TypeScriptGenerator<'a> {
         }
 
         docs.push(pretty::str(";"));
+        pretty::concat(docs)
+    }
+
+    fn emit_type_members(&mut self, decl: &TypedTypeDecl, docs: &mut Vec<Document>) {
         let ctx = self.ctx;
-        if decl.exported
-            && (matches!(decl.def, TypeDef::Record(_)) || decl.opaque)
-            && let Some(methods) = ctx.public_methods.get(&decl.name)
-        {
-            docs.push(pretty::str(format!("\nexport const {}: {{", decl.name)));
-            for (method, implementation) in methods {
+        if decl.exported && matches!(decl.def, TypeDef::Record(_)) && !decl.opaque {
+            if let Some(methods) = ctx.public_methods.get(&decl.name) {
+                // A namespace binding cannot be named `new`. Export aliases
+                // for the static surface and assign the same methods at runtime.
                 docs.push(pretty::str(format!(
-                    " readonly {method}: typeof {implementation};"
+                    "\nexport declare namespace {} {{",
+                    decl.name
                 )));
+                for (method, implementation) in methods {
+                    docs.push(pretty::str(format!("\n  const ${method}: typeof {implementation}; export {{ ${method} as {method} }};")));
+                }
+                docs.push(pretty::str(format!(
+                    "\n}}\nglobalThis.Object.assign({}, {{",
+                    decl.name
+                )));
+                for (method, implementation) in methods {
+                    docs.push(pretty::str(format!("\n  {method}: {implementation},")));
+                }
+                docs.push(pretty::str("\n});"));
             }
-            docs.push(pretty::str(" } = {"));
-            for (method, implementation) in methods {
-                docs.push(pretty::str(format!(" {method}: {implementation},")));
-            }
-            docs.push(pretty::str(" };"));
         }
-        if decl.exported
+        if (decl.exported || decl.attrs.eq)
             && !decl.opaque
             && let TypeDef::Union(variants) = &decl.def
         {
-            docs.push(pretty::str(format!("\nexport const {} = {{", decl.name)));
+            let export = if decl.exported { "export " } else { "" };
+            docs.push(pretty::str(format!("\n{export}const {} = {{", decl.name)));
+            if decl.attrs.eq {
+                docs.push(self.emit_enum_eq(decl));
+            }
             for variant in variants {
                 docs.push(pretty::str(format!("\n  {}: ", variant.name)));
                 if variant.fields.is_empty() {
@@ -1404,8 +1499,18 @@ impl<'a> TypeScriptGenerator<'a> {
                 };
                 let (declarations, body) =
                     self.in_projection_scope(|generator| generator.emit_expr(value));
+                let parameters = if crate::desugar::default_uses_self(value) {
+                    let generics = if decl.type_params.is_empty() {
+                        String::new()
+                    } else {
+                        format!("<{}>", decl.type_params.join(", "))
+                    };
+                    format!("{generics}(self: {}{generics})", decl.name)
+                } else {
+                    "()".to_owned()
+                };
                 docs.push(pretty::str(format!(
-                    "\n  {}: () => {{ ",
+                    "\n  {}: {parameters} => {{ ",
                     super::expression::property_key(&field.name)
                 )));
                 if let Some(declarations) = declarations {
@@ -1417,8 +1522,6 @@ impl<'a> TypeScriptGenerator<'a> {
             }
             docs.push(pretty::str("\n};"));
         }
-
-        pretty::concat(docs)
     }
 
     pub(super) fn emit_record_type_entries(&mut self, entries: &[TypedRecordEntry]) -> Document {
@@ -1452,7 +1555,11 @@ impl<'a> TypeScriptGenerator<'a> {
                 docs.push(pretty::str("; "));
             }
             docs.push(pretty::str(&field.name));
-            if field.default.is_some() {
+            if field
+                .default
+                .as_ref()
+                .is_some_and(|default| matches!(default.kind, ExprKind::Unchanged))
+            {
                 docs.push(pretty::str("?"));
             }
             docs.push(pretty::str(": "));

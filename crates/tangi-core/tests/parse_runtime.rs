@@ -112,7 +112,7 @@ fn parse_accepts_a_valid_value_through_an_alias_chain() {
 #[test]
 fn parse_accepts_a_valid_value_through_an_opaque_type() {
     let output = compile_and_run(
-        "opaque type HashedPw = string\n\
+        "#[opaque] brand HashedPw = string\n\
          \n\
          export fn parsePw(raw: unknown): Result<HashedPw, Error> { parse<HashedPw>(raw) }\n",
         "console.log(parsePw(\"hunter2\").ok);\n\

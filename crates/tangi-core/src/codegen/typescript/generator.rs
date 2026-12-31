@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::checker::Type;
 use crate::parser::ast::{
-    ExprId, ForBlock, ItemKind, TypeDef, TypeExprKind, TypedForBlock, TypedProgram, TypedTraitDecl,
-    TypedTypeDecl, TypedTypeDef, TypedTypeExpr, file_scope_names,
+    ExprId, ExprKind, ForBlock, ItemKind, TypeDef, TypeExprKind, TypedForBlock, TypedProgram,
+    TypedTraitDecl, TypedTypeDecl, TypedTypeDef, TypedTypeExpr, file_scope_names,
 };
 use crate::pretty::{self, Document};
 use crate::resolve::ResolvedImports;
@@ -80,9 +80,14 @@ pub(crate) struct TypeContext {
     /// names). An empty field list marks a unit variant.
     pub variant_info: HashMap<String, (String, Vec<String>)>,
     pub type_defs: HashMap<String, TypedTypeDef>,
+    pub type_attrs: HashMap<String, crate::parser::ast::TypeAttributes<std::sync::Arc<Type>>>,
+    imported_type_names: HashMap<String, String>,
+    pub local_opaque_types: HashSet<String>,
     pub decl_params: HashMap<String, Vec<String>>,
     pub record_default_helpers: HashMap<String, Vec<crate::parser::ast::TypedRecordField>>,
     pub local_names: HashSet<String>,
+    pub local_value_declarations: HashSet<String>,
+    pub local_type_declarations: HashSet<String>,
     /// True when the file's own imports bind the name `JSX`. Codegen
     /// writes `type_layout::JSX_TYPE_IMPORT` only when they do not.
     pub imports_jsx: bool,
@@ -122,9 +127,32 @@ impl TypeContext {
             stdlib: StdlibRegistry::new(),
             variant_info: HashMap::new(),
             type_defs: HashMap::new(),
+            type_attrs: HashMap::new(),
+            imported_type_names: HashMap::new(),
+            local_opaque_types: HashSet::new(),
             decl_params: HashMap::new(),
             record_default_helpers: HashMap::new(),
             local_names: HashSet::new(),
+            local_value_declarations: program
+                .items
+                .iter()
+                .filter_map(|item| match &item.kind {
+                    ItemKind::Function(decl) => Some(decl.name.clone()),
+                    ItemKind::Const(decl) => match &decl.binding {
+                        crate::parser::ast::ConstBinding::Name(name) => Some(name.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect(),
+            local_type_declarations: program
+                .items
+                .iter()
+                .filter_map(|item| match &item.kind {
+                    ItemKind::TypeDecl(decl) => Some(decl.name.clone()),
+                    _ => None,
+                })
+                .collect(),
             imports_jsx: source_imports_jsx(program),
             resolved_imports: resolved_imports.clone(),
             test_mode,
@@ -140,6 +168,38 @@ impl TypeContext {
             trait_impl_blocks: HashMap::new(),
             local_for_block_fn_names: HashSet::new(),
         };
+        crate::walk::walk_program(program, &mut |expr| {
+            let (callee, input) = match &expr.kind {
+                ExprKind::Call { callee, args, .. } => {
+                    (callee.as_ref(), args.first().map(crate::lowering::value))
+                }
+                ExprKind::Pipe { left, right } => {
+                    let callee = match &right.kind {
+                        ExprKind::Call { callee, .. } => callee.as_ref(),
+                        _ => right.as_ref(),
+                    };
+                    (callee, Some(left.as_ref()))
+                }
+                _ => return,
+            };
+            if ctx
+                .resolution
+                .dispatch
+                .get(&callee.id)
+                .is_some_and(|dispatch| {
+                    dispatch.receiver == "Option" && dispatch.method == "unwrapOrDefault"
+                })
+                && let Some(input) = input
+                && let Some(inner) = input.ty.option_inner()
+            {
+                match inner.deep_resolved() {
+                    Type::Named(name) | Type::Applied { name, .. } => {
+                        ctx.value_used_names.insert(name);
+                    }
+                    _ => {}
+                }
+            }
+        });
 
         // Pre-register union variant info and type defs from imported types.
         for imports in resolved_imports.values() {
@@ -147,6 +207,7 @@ impl TypeContext {
                 let typed = crate::checker::attach_type_decl_shallow(decl);
                 ctx.register_union_variants(&typed);
                 ctx.type_defs.insert(typed.name.clone(), typed.def.clone());
+                ctx.type_attrs.insert(typed.name, typed.attrs);
             }
         }
 
@@ -188,6 +249,11 @@ impl TypeContext {
                 ItemKind::TypeDecl(decl) => {
                     self.register_union_variants(decl);
                     self.type_defs.insert(decl.name.clone(), decl.def.clone());
+                    self.type_attrs
+                        .insert(decl.name.clone(), decl.attrs.clone());
+                    if decl.opaque && decl.exported {
+                        self.local_opaque_types.insert(decl.name.clone());
+                    }
                 }
                 ItemKind::Function(decl) => {
                     for tp in &decl.type_params {
@@ -216,6 +282,12 @@ impl TypeContext {
                                 let binding = spec.alias.as_ref().unwrap_or(&spec.name);
                                 self.register_decl_params(binding, &typed);
                                 self.type_defs.insert(binding.clone(), typed.def);
+                                self.type_attrs.insert(binding.clone(), typed.attrs);
+                                let identity = resolved.receiver_identity(&spec.name);
+                                if identity != binding {
+                                    self.imported_type_names
+                                        .insert(identity.to_owned(), binding.clone());
+                                }
                             }
                         }
                         self.register_imported_traits(resolved);
@@ -226,9 +298,9 @@ impl TypeContext {
                     for func in &block.functions {
                         self.local_for_block_fn_names
                             .insert(for_block_fn_name(&block.type_name, &func.name));
-                        if func.exported
-                            && !func.internal
-                            && block.trait_name.is_none()
+                        if ((func.exported && !func.internal)
+                            || block.trait_name.as_deref() == Some("Eq"))
+                            && block.trait_name.as_deref().is_none_or(|name| name == "Eq")
                             && let Some(owner) = for_block_base_type_name(&block.type_name)
                         {
                             self.public_methods
@@ -241,6 +313,7 @@ impl TypeContext {
                         }
                     }
                     if let Some(trait_name) = &block.trait_name
+                        && trait_name != "Eq"
                         && let Some(name) = for_block_base_type_name(&block.type_name)
                     {
                         self.type_trait_impls
@@ -266,22 +339,10 @@ impl TypeContext {
             let ItemKind::TypeDecl(decl) = &item.kind else {
                 continue;
             };
-            if !decl.exported {
-                continue;
-            }
             if let Some(fields) =
                 crate::record_resolution::fields_for_emission(&decl.name, |name| {
                     let def = self.type_defs.get(name)?;
-                    let params = program
-                        .items
-                        .iter()
-                        .find_map(|item| match &item.kind {
-                            ItemKind::TypeDecl(decl) if decl.name == name => {
-                                Some(decl.type_params.clone())
-                            }
-                            _ => None,
-                        })
-                        .unwrap_or_default();
+                    let params = self.decl_params.get(name).cloned().unwrap_or_default();
                     Some((params, def.clone()))
                 })
             {
@@ -305,7 +366,7 @@ impl TypeContext {
                         );
                     }
                 }
-                if !defaults.is_empty() {
+                if decl.exported && !decl.opaque && !defaults.is_empty() {
                     self.record_default_helpers
                         .insert(decl.name.clone(), defaults);
                 }
@@ -332,6 +393,7 @@ impl TypeContext {
                 }
             }
             if let Some(trait_name) = &block.trait_name
+                && trait_name != "Eq"
                 && let Some(name) = for_block_base_type_name(&block.type_name)
             {
                 self.type_trait_impls
@@ -346,6 +408,13 @@ impl TypeContext {
         }
     }
 
+    pub(super) fn type_binding<'a>(&'a self, name: &'a str) -> &'a str {
+        self.imported_type_names.get(name).map_or_else(
+            || crate::record_resolution::display_name(name),
+            String::as_str,
+        )
+    }
+
     fn register_decl_params(&mut self, name: &str, decl: &TypedTypeDecl) {
         if !decl.type_params.is_empty() {
             self.decl_params
@@ -357,6 +426,34 @@ impl TypeContext {
 
     fn register_union_variants(&mut self, decl: &TypedTypeDecl) {
         self.register_decl_params(&decl.name, decl);
+        for operation in ["eq", "diff", "patch"] {
+            if (operation == "eq" && !decl.attrs.eq)
+                || (operation != "eq" && decl.attrs.patch.is_none())
+            {
+                continue;
+            }
+            self.for_block_fns.insert(
+                (decl.name.clone(), operation.to_owned()),
+                ForBlockFn {
+                    mangled: format!("{}.{}", decl.name, operation),
+                    shape: FnShape {
+                        params: vec![
+                            Some(decl.name.clone()),
+                            if operation == "patch" {
+                                None
+                            } else {
+                                Some(decl.name.clone())
+                            },
+                        ],
+                        ret: match operation {
+                            "eq" => Some("boolean".to_owned()),
+                            "patch" => Some(decl.name.clone()),
+                            _ => None,
+                        },
+                    },
+                },
+            );
+        }
         if let TypeDef::Union(variants) = &decl.def {
             for variant in variants {
                 let field_names: Vec<String> = variant
@@ -542,6 +639,7 @@ pub(crate) struct TypeScriptGenerator<'a> {
     pub(super) projection_aliases: HashMap<String, String>,
     pub(super) next_projection_binding: usize,
     pub(super) reserved_capture_names: HashSet<String>,
+    pub(super) opaque_projection_bindings: HashSet<String>,
     /// Control-flow captures need to retain their checked contextual shape.
     pub(super) capture_context: CaptureContext,
     /// Checked reads of collect-local bindings, keyed by lexical definition.
@@ -573,6 +671,7 @@ impl<'a> TypeScriptGenerator<'a> {
             projection_aliases: HashMap::new(),
             next_projection_binding: 0,
             reserved_capture_names: HashSet::new(),
+            opaque_projection_bindings: HashSet::new(),
             capture_context: CaptureContext::Expression,
             collect_reads: HashMap::new(),
             collect_scopes: Vec::new(),
@@ -916,7 +1015,7 @@ fn source_imports_jsx(program: &TypedProgram) -> bool {
     })
 }
 
-/// The deep-equality helper function, prepended when `==` or `!=` is used.
+/// Structural equality for explicit collection operations.
 fn deep_equal_doc() -> Document {
     pretty::str(format!(
         r#"function {DEEP_EQUAL_FN}(a: unknown, b: unknown): boolean {{

@@ -86,26 +86,47 @@ impl Checker {
     /// alias). Nominal defs (record / union / newtype / opaque) and names that
     /// don't refer to a user-declared type return `None`.
     pub(crate) fn unfold_structural_alias(&self, ty: &Type) -> Option<Type> {
-        let Type::Named(name) = ty else {
+        let (Type::Named(name) | Type::Applied { name, .. }) = ty else {
             return None;
         };
         let info = self.env.lookup_type(name)?;
-        if info.opaque {
+        if (info.opaque || info.attrs.brand)
+            && !crate::record_resolution::is_scoped_alias(&info.def)
+        {
             return None;
+        }
+        if crate::record_resolution::is_scoped_alias(&info.def)
+            && let crate::parser::ast::TypeDef::Alias(alias) = &info.def
+        {
+            let target = expr::simple_resolve_type_expr(alias);
+            return Some(match ty {
+                Type::Applied { args, .. } => {
+                    super::type_var::substitute_params(&target, &info.type_params, args)
+                }
+                _ => target,
+            });
         }
         if !matches!(info.def, crate::parser::ast::TypeDef::Alias(_)) {
             return None;
         }
-        Some(
-            self.env
-                .resolve_to_concrete(ty, &expr::simple_resolve_type_expr),
-        )
+        let resolved = self
+            .env
+            .resolve_to_concrete(ty, &expr::simple_resolve_type_expr);
+        (resolved != *ty).then_some(resolved)
     }
 
     /// Project a nominal type to its concrete definition for structural consumers.
     /// Applied struct arguments are substituted while projecting their fields.
     pub(crate) fn resolve_named_to_concrete(&self, ty: &Type) -> Option<Type> {
+        if let Some(input) = self.input_concrete(ty) {
+            return Some(input);
+        }
         if let Type::Named(name) | Type::Applied { name, .. } = ty {
+            if self.env.lookup_type(name).is_some_and(|info| info.opaque)
+                && !self.local_type_names.contains(name)
+            {
+                return None;
+            }
             let resolved = self
                 .env
                 .resolve_to_concrete(ty, &expr::simple_resolve_type_expr);
@@ -530,6 +551,31 @@ impl Checker {
             return matches!(actual, Type::Never);
         }
 
+        if let Some(fields) = self.input_fields(expected) {
+            if let Some(source) = self.input_fields(actual) {
+                return fields.iter().all(|(name, ty, optional)| {
+                    source.iter().find(|(key, _, _)| key == name).map_or(
+                        *optional,
+                        |(_, actual, source_optional)| {
+                            (*optional || !source_optional)
+                                && self.types_compatible_inner(ty, actual, unknown_is_absence)
+                        },
+                    )
+                });
+            }
+            let concrete = self.resolve_named_to_concrete(actual);
+            let Type::Record(source) = concrete.as_ref().unwrap_or(actual) else {
+                return false;
+            };
+            return fields.iter().all(|(name, ty, optional)| {
+                source
+                    .iter()
+                    .find(|(key, _)| key == name)
+                    .map_or(*optional, |(_, actual)| {
+                        self.types_compatible_inner(ty, actual, unknown_is_absence)
+                    })
+            });
+        }
         // Structural alias unfolding: `type F = () -> string` names a
         // structural shape, so `Named("F")` must unfold to its RHS before
         // comparison. Nominal types (record defs, tagged unions, newtypes,
@@ -554,6 +600,15 @@ impl Checker {
             return false;
         }
 
+        if matches!(actual, Type::Foreign { .. })
+            && let Type::Named(name) | Type::Applied { name, .. } = expected
+            && self
+                .env
+                .lookup_type(name)
+                .is_some_and(|info| info.attrs.brand)
+        {
+            return false;
+        }
         // Foreign types: reject primitives, permissive otherwise.
         // Foreign-vs-Foreign is permissive because npm types often have subtype
         // relationships (e.g. SQLiteColumn extends SQLWrapper) that Tangi can't verify —
@@ -601,35 +656,31 @@ impl Checker {
             return !expected.is_primitive();
         }
 
-        // Opaque type: within the defining module, the underlying type
-        // is assignable to the opaque type (e.g. returning `string` as `HashedPassword`).
-        // Currently all code lives in a single file, so same-file = defining module.
-        // Supports both `opaque type X { T }` (newtype) and `opaque type X = T` (alias).
-        if let Type::Named(name) = expected
+        // Brands are nominal at their input boundary, even in their defining
+        // module. Only ordinary brands may widen to their representation.
+        if let Type::Named(name) | Type::Applied { name, .. } = actual
             && let Some(info) = self.env.lookup_type(name)
-            && info.opaque
-            && !name.contains("::")
+            && info.attrs.brand
+            && (!info.opaque || self.local_type_names.contains(name))
+            && let crate::parser::ast::TypeDef::Alias(alias) = &info.def
         {
-            let underlying = match &info.def {
-                crate::parser::ast::TypeDef::Alias(type_expr) => {
-                    Some(expr::simple_resolve_type_expr(type_expr))
-                }
-                crate::parser::ast::TypeDef::Union(variants)
-                    if variants.len() == 1
-                        && variants[0].fields.len() == 1
-                        && variants[0].fields[0].name.is_none() =>
-                {
-                    Some(expr::simple_resolve_type_expr(
-                        &variants[0].fields[0].type_ann,
-                    ))
-                }
-                _ => None,
-            };
-            if let Some(underlying) = underlying
-                && self.types_compatible_inner(&underlying, actual, unknown_is_absence)
-            {
+            if expected == actual {
                 return true;
             }
+            if let Type::Named(target) | Type::Applied { name: target, .. } = expected
+                && self
+                    .env
+                    .lookup_type(target)
+                    .is_some_and(|target| target.attrs.brand)
+            {
+                return false;
+            }
+            let mut representation = expr::simple_resolve_type_expr(alias);
+            if let Type::Applied { args, .. } = actual {
+                representation =
+                    super::type_var::substitute_params(&representation, &info.type_params, args);
+            }
+            return self.types_compatible_inner(expected, &representation, unknown_is_absence);
         }
 
         // Nominal: a Tangi Named type is only compatible with the same Named type.

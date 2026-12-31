@@ -160,6 +160,8 @@ pub enum ErrorCode {
     UnnecessaryMutability,
     /// A promise in statement position is neither awaited nor retained.
     DiscardedPromise,
+    /// Sensitive data is passed to a statically recognized logging sink.
+    SensitiveLogging,
 }
 
 // The forward mapping stays exhaustive; adding a variant requires an explanation.
@@ -247,6 +249,7 @@ diagnostics! {
     InvalidAssignment => "E060", "Assign only to mutable bindings; create a new binding for a derived value.";
     UnnecessaryMutability => "W008", "Use an immutable binding when the value is never reassigned.";
     DiscardedPromise => "W009", "Await or return the promise, or retain it in a binding. Use const _ignored = expression to intentionally discard it; this does not catch rejection or wait for completion.";
+    SensitiveLogging => "W010", "Use Debug.inspect for redacted presentation or explicitly project public fields.";
 }
 
 impl fmt::Display for ErrorCode {

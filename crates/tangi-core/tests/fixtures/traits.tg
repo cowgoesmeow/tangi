@@ -4,7 +4,7 @@ trait Display {
 }
 
 // Trait with multiple methods and a default implementation
-trait Eq {
+trait MatchesText {
   fn eq(self, other: string): boolean
   fn neq(self, other: string): boolean {
     !(self |> eq(other))
@@ -25,7 +25,7 @@ impl Display for User {
 }
 
 // Implementing another trait
-impl Eq for User {
+impl MatchesText for User {
   fn eq(self, other: string): boolean {
     self.name == other
   }

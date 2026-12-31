@@ -149,29 +149,29 @@ fn opaque_alias_representations_cannot_hide_erased_collisions() {
     ] {
         assert_checked(
             &format!(
-                "opaque type Hidden = {base}\nexport fn pass(x: {wrapper}<Hidden>): {wrapper}<Hidden> {{ x }}"
+                "#[opaque] brand Hidden = {base}\nexport fn pass(x: {wrapper}<Hidden>): {wrapper}<Hidden> {{ x }}"
             ),
             true,
         );
     }
     assert_checked(
-        "opaque type Empty = null\nconst empty: Empty = null\nexport const bad = Value(empty)",
+        "#[opaque] brand Empty = null\nconst empty: Empty = Empty(null)\nexport const bad = Value(empty)",
         true,
     );
     assert_checked(
-        "opaque type Missing = ()\nconst missing: Missing = ()\nexport const bad = Some(missing)",
+        "#[opaque] brand Missing = ()\nconst missing: Missing = ()\nexport const bad = Some(missing)",
         true,
     );
     assert_checked(
-        "opaque type Hidden<T> = T\nexport fn pass(x: Settable<Hidden<null>>): Settable<Hidden<null>> { x }",
+        "#[opaque] brand Hidden<T> = T\nexport fn pass(x: Settable<Hidden<null>>): Settable<Hidden<null>> { x }",
         true,
     );
     assert_checked(
-        "opaque type Hidden<T> = T\nexport fn pass(x: Option<Hidden<()>>): Option<Hidden<()>> { x }",
+        "#[opaque] brand Hidden<T> = T\nexport fn pass(x: Option<Hidden<()>>): Option<Hidden<()>> { x }",
         true,
     );
     assert_checked(
-        "opaque type Empty = null\nopaque type Hidden = Empty\nenum Patch<T> { Change(Settable<T>), Skip, }\nexport fn pass(x: Patch<Hidden>): Patch<Hidden> { x }",
+        "#[opaque] brand Empty = null\n#[opaque] brand Hidden = Empty\nenum Patch<T> { Change(Settable<T>), Skip, }\nexport fn pass(x: Patch<Hidden>): Patch<Hidden> { x }",
         true,
     );
 }
@@ -187,21 +187,21 @@ fn opaque_aliases_preserve_safe_erased_payloads() {
     ] {
         assert_checked(
             &format!(
-                "opaque type Hidden = {base}\nexport fn pass(x: {wrapper}<Hidden>): {wrapper}<Hidden> {{ x }}"
+                "#[opaque] brand Hidden = {base}\nexport fn pass(x: {wrapper}<Hidden>): {wrapper}<Hidden> {{ x }}"
             ),
             false,
         );
     }
     assert_checked(
-        "opaque type Hidden<T> = T\nexport fn pass(x: Option<Hidden<null>>): Option<Hidden<null>> { x }",
+        "#[opaque] brand Hidden<T> = T\nexport fn pass(x: Option<Hidden<null>>): Option<Hidden<null>> { x }",
         false,
     );
     assert_checked(
-        "opaque struct Hidden<T> { value: T }\nexport fn pass(x: Settable<Hidden<null>>): Settable<Hidden<null>> { x }",
+        "#[opaque] struct Hidden<T> { value: T }\nexport fn pass(x: Settable<Hidden<null>>): Settable<Hidden<null>> { x }",
         false,
     );
     assert_checked(
-        "opaque type Empty = null\nconst empty: Empty = null\nexport const present = Some(empty)",
+        "#[opaque] brand Empty = null\nconst empty: Empty = Empty(null)\nexport const present = Some(empty)",
         false,
     );
 }
@@ -234,7 +234,7 @@ fn opaque_generic_alias_applications_validate_their_erased_fields() {
     ] {
         assert_checked(
             &format!(
-                "opaque type Hidden<T> = {wrapper}<T>\nexport fn pass(x: Hidden<{argument}>): Hidden<{argument}> {{ x }}"
+                "#[opaque] brand Hidden<T> = {wrapper}<T>\nexport fn pass(x: Hidden<{argument}>): Hidden<{argument}> {{ x }}"
             ),
             collision,
         );
@@ -251,13 +251,13 @@ fn repeated_alias_applications_are_not_recursive_back_edges() {
     ] {
         assert_checked(
             &format!(
-                "opaque type Hidden<T> = T\nexport fn pass(x: {wrapper}<Hidden<Hidden<{argument}>>>): {wrapper}<Hidden<Hidden<{argument}>>> {{ x }}"
+                "#[opaque] brand Hidden<T> = T\nexport fn pass(x: {wrapper}<Hidden<Hidden<{argument}>>>): {wrapper}<Hidden<Hidden<{argument}>>> {{ x }}"
             ),
             collision,
         );
         assert_checked(
             &format!(
-                "opaque type Hidden<T> = T\nenum Patch<T> {{ Change({wrapper}<T>), Skip, }}\nexport fn pass(x: Patch<Hidden<Hidden<{argument}>>>): Patch<Hidden<Hidden<{argument}>>> {{ x }}"
+                "#[opaque] brand Hidden<T> = T\nenum Patch<T> {{ Change({wrapper}<T>), Skip, }}\nexport fn pass(x: Patch<Hidden<Hidden<{argument}>>>): Patch<Hidden<Hidden<{argument}>>> {{ x }}"
             ),
             collision,
         );
@@ -285,7 +285,7 @@ fn inferred_union_constructors_validate_every_specialized_variant() {
         );
     }
     assert_checked(
-        "opaque type Empty = null\nconst empty: Empty = null\nenum Patch<T> { Raw(T), Change(Settable<T>), }\nexport const inferred = Raw(empty)",
+        "#[opaque] brand Empty = null\nconst empty: Empty = Empty(null)\nenum Patch<T> { Raw(T), Change(Settable<T>), }\nexport const inferred = Raw(empty)",
         true,
     );
 }
@@ -311,7 +311,7 @@ fn recursive_erasure_validation_tracks_representation_not_argument_growth() {
         "enum Node<T> { Leaf(Option<number>), Next(Node<Array<T>>), }\nexport fn pass<T>(x: Node<T>): Node<T> { x }",
         "enum Node<T> { Leaf(Option<T>), Next(Node<Array<T>>), }\nexport fn pass(x: Node<null>): Node<null> { x }",
         "enum Node<A, B> { Leaf(Option<A>), Next(Node<A, Array<B>>), }\nexport fn pass(x: Node<number, null>): Node<number, null> { x }",
-        "opaque struct Hidden<T> { value: T }\nenum Node<T> { Leaf(Settable<Hidden<T>>), Next(Node<Array<T>>), }\nexport fn pass(x: Node<number>): Node<number> { x }",
+        "#[opaque] struct Hidden<T> { value: T }\nenum Node<T> { Leaf(Settable<Hidden<T>>), Next(Node<Array<T>>), }\nexport fn pass(x: Node<number>): Node<number> { x }",
     ] {
         assert_checked(source, false);
     }

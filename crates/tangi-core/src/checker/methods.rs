@@ -16,7 +16,7 @@ impl StructMethod {
 }
 
 impl Checker {
-    fn method_param(&mut self, name: &str) -> Type {
+    pub(super) fn method_param(&mut self, name: &str) -> Type {
         let id = self.next_var;
         self.next_var += 1;
         self.expr_types
@@ -28,7 +28,7 @@ impl Checker {
         ty
     }
 
-    fn method_owner_info(&mut self, name: &str) -> Option<super::TypeInfo> {
+    pub(super) fn method_owner_info(&mut self, name: &str) -> Option<super::TypeInfo> {
         let info = self.env.lookup_type(name)?;
         if let TypeDef::Alias(alias) = &info.def
             && crate::record_resolution::is_scoped_alias(&info.def)
@@ -53,7 +53,8 @@ impl Checker {
         let Some(info) = self.method_owner_info(name) else {
             return false;
         };
-        if block.trait_name.is_some() || !matches!(info.def, TypeDef::Record(_) | TypeDef::Union(_))
+        if block.trait_name.as_deref().is_some_and(|name| name != "Eq")
+            || !matches!(info.def, TypeDef::Record(_) | TypeDef::Union(_))
         {
             return false;
         }
@@ -110,6 +111,20 @@ impl Checker {
                 }
             }
             let signature = self.struct_method_signature(func, &receiver, imported, block.span);
+            if block.trait_name.as_deref() == Some("Eq")
+                && (func.name != "eq"
+                    || func.async_fn
+                    || !func.type_params.is_empty()
+                    || !matches!(&signature, Type::Function { params, required_params: 2, return_type } if params.len() == 2 && params.iter().all(|ty| self.types_compatible(&receiver, ty)) && matches!(return_type.as_ref(), Type::Bool)))
+            {
+                self.emit_error(
+                    "Eq requires fn eq(self, other: Self): boolean",
+                    block.span,
+                    ErrorCode::TypeMismatch,
+                    "provide exactly the synchronous equality signature",
+                );
+                continue;
+            }
             // Explicit call arguments specialize the method first (map<U>);
             // trailing owner parameters are inferred from self or factory inputs.
             generics.rotate_left(owner_params.len());
@@ -200,7 +215,7 @@ impl Checker {
         else {
             return false;
         };
-        if block.trait_name.is_some()
+        if block.trait_name.as_deref().is_some_and(|name| name != "Eq")
             || !self
                 .env
                 .lookup_type(name)

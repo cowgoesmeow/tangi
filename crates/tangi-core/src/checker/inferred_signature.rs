@@ -298,7 +298,11 @@ impl Checker {
     }
 }
 
-fn annotation(ty: &Type, span: Span, generic: &mut impl FnMut(u64) -> String) -> Option<TypeExpr> {
+pub(crate) fn annotation(
+    ty: &Type,
+    span: Span,
+    generic: &mut impl FnMut(u64) -> String,
+) -> Option<TypeExpr> {
     let mut named = |name: &str, args: &[&Type]| -> Option<TypeExprKind> {
         Some(TypeExprKind::Named {
             name: name.into(),
@@ -364,6 +368,7 @@ fn annotation(ty: &Type, span: Span, generic: &mut impl FnMut(u64) -> String) ->
                 .iter()
                 .map(|(name, ty)| {
                     Some(RecordField {
+                        sensitive: false,
                         name: name.clone(),
                         type_ann: annotation(ty, span, generic)?,
                         default: None,

@@ -3,13 +3,25 @@ source: crates/tangi-core/tests/snapshot_codegen.rs
 expression: output
 ---
 type Point = { x: number; y: number };
+function Point($input: Point.Input): Point {
+const self = {} as Point;
+self["x"] = $input["x"];
+self["y"] = $input["y"];
+return self;
+}
+namespace Point {
+export type Input = {
+"x": number;
+"y": number;
+};
+}
 
-const origin = { x: 0, y: 0 };
+const origin = Point({ x: 0, y: 0 });
 
-const moved = { ...origin, x: 10 };
+const moved = Point({ ...origin, x: 10 });
 
 const x = 5;
 
 const y = 10;
 
-const punned = { x, y };
+const punned = Point({ x, y });

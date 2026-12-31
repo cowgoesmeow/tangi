@@ -1,14 +1,17 @@
 mod attach;
+mod brands;
 mod contracts;
 mod dispatch;
 mod resolution;
 pub use dispatch::Dispatch;
+mod derives;
 mod environment;
 pub mod error_codes;
 mod expr;
 mod hydrator;
 mod imports;
 mod inferred_signature;
+mod inspection;
 mod items;
 mod match_check;
 mod methods;
@@ -31,6 +34,7 @@ pub use attach::{
 };
 pub use error_codes::ErrorCode;
 pub use expr::simple_resolve_type_expr;
+pub(crate) use inferred_signature::annotation as inferred_type_annotation;
 pub use prelude::UNKNOWN;
 pub use printer::TypeDisplay;
 pub use problems::Problems;
@@ -270,8 +274,10 @@ pub struct Checker {
     /// Expressions that produced a type error — `attach_types` converts
     /// them to `ExprKind::Invalid` so codegen skips broken subtrees.
     invalid_exprs: HashSet<ExprId>,
+    sensitive_bindings: HashMap<Span, HashSet<String>>,
     next_var: u64,
     inferred_input_requirements: Vec<inferred_signature::InputRequirement>,
+    brand_constants: brands::BrandConstants,
     /// Standard library function registry.
     stdlib: StdlibRegistry,
     /// Maps expression IDs to their resolved types.
@@ -607,8 +613,10 @@ impl Checker {
             env,
             problems: Problems::new(),
             invalid_exprs: HashSet::new(),
+            sensitive_bindings: HashMap::new(),
             next_var: 0,
             inferred_input_requirements: Vec::new(),
+            brand_constants: Default::default(),
             stdlib: StdlibRegistry::new(),
             expr_types: ExprTypeMap::new(),
             argument_slots: HashMap::new(),
@@ -1266,7 +1274,9 @@ impl Checker {
             }
         }
 
+        self.register_derived_declarations(program);
         self.check_module_items(program);
+        self.check_derived_patch_inputs(program);
         self.complete_type_arguments();
         self.check_call_contracts(program);
         self.check_stdlib_callback_returns();

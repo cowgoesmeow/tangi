@@ -900,6 +900,12 @@ impl<'a> Plan<'a> {
                 let ExprKind::Object(values) = &arg.kind else {
                     continue;
                 };
+                if values
+                    .iter()
+                    .any(|(_, value)| matches!(value.kind, ExprKind::Spread(_)))
+                {
+                    continue;
+                }
                 let (params, _) = snapshot
                     .project_signature(call.end, call.args.iter(), Some(index))
                     .ok()?;
@@ -941,6 +947,9 @@ impl<'a> Plan<'a> {
             }
             (ExprKind::Object(values), TsType::Object(fields)) => {
                 for (key, value) in values {
+                    if matches!(value.kind, ExprKind::Spread(_)) {
+                        continue;
+                    }
                     let Some(field) = fields.iter().find(|field| field.name == *key) else {
                         continue;
                     };

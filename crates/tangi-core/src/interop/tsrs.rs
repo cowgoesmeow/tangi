@@ -760,6 +760,7 @@ fn test() {
         // Build resolved imports with a mock fetchProducts function
         let mut resolved = HashMap::new();
         let fetch_fn = FunctionDecl {
+            inline: false,
             exported: true,
             internal: false,
             async_fn: false,
