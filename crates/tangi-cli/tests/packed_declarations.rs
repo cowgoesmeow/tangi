@@ -33,13 +33,13 @@ import { User, identity, type PublicUser } from '@app/domain';
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends
   (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;
-type PublicValues = Assert<Equal<keyof typeof domain, 'User' | 'identity'>>;
+type PublicValues = Assert<Equal<keyof typeof domain, 'User' | 'PublicUser' | 'identity'>>;
 type ConstructorInput = Assert<Equal<Parameters<typeof User.new>, [name: string]>>;
 type MethodOutput = Assert<Equal<ReturnType<typeof User.greeting>, string>>;
 type IdentityOutput = Assert<Equal<ReturnType<typeof identity>, PublicUser>>;
 const value: PublicUser = identity(User.new('Ada'));
 if (User.greeting(value) !== 'Ada') throw Error('named public declarations');
-if (Object.keys(domain).sort().join(',') !== 'User,identity') throw Error('implementation exports leaked');
+if (Object.keys(domain).sort().join(',') !== 'PublicUser,User,identity') throw Error('implementation exports leaked');
 if (Object.keys(User).sort().join(',') !== 'greeting,new') throw Error('hidden companion method leaked');
 if (false) {
   // @ts-expect-error a private method must not appear on the public companion

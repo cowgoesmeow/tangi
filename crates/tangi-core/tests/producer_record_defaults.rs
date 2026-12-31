@@ -54,7 +54,7 @@ export fn forwarded() { Local { input: record(9) } }
 export fn explicit() { RenamedAgain { input: record(10), delay: record(11), retries: record(12), optional: Unchanged } }
 export fn spread() {
     const seed = Renamed { input: record(20), delay: 21, retries: 22 }
-    RenamedAgain { input: record(23), ..seed }
+    RenamedAgain { ...seed, input: record(23) }
 }
 export fn consumer(): number { next() }
 "#,

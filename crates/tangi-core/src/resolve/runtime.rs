@@ -9,7 +9,7 @@ use super::{
 };
 use crate::environment::{Config, Environment};
 use crate::lexer::span::Span;
-use crate::parser::ast::{ImportDecl, Program};
+use crate::parser::ast::{ImportDecl, Program, TypeDef};
 
 /// Check a configured runtime closure, reusing parsed dependency syntax and overlays.
 pub fn diagnostics<'a>(
@@ -45,7 +45,6 @@ pub(crate) fn enum_variants<'a>(
     resolved: &'a ResolvedImports,
     name: &str,
 ) -> Option<&'a [crate::parser::ast::Variant]> {
-    use crate::parser::ast::TypeDef;
     let lookup = |name: &str| resolved.type_decls.iter().find(|ty| ty.name == name);
     let mut decl = lookup(name)?;
     if decl.opaque {
@@ -87,6 +86,21 @@ pub(crate) fn import_erased(
         && decl.specifiers.iter().all(|spec| {
             if let Some(resolved) = resolved {
                 !uses_enum_factory(spec, resolved, value_names)
+                    // Collection comparison can call an imported enum's Eq
+                    // even when the source mentions only its variants.
+                    && !resolved.type_decls.iter().any(|decl| {
+                        decl.name == spec.name && decl.attrs.eq
+                            && matches!(decl.def, TypeDef::Union(_))
+                    })
+                    && !(resolved.struct_constructors.contains(&spec.name)
+                        && value_names.contains(spec.alias.as_ref().unwrap_or(&spec.name)))
+                    && !(value_names.contains(spec.alias.as_ref().unwrap_or(&spec.name))
+                        && resolved.type_decls.iter().any(|ty| {
+                            ty.name == spec.name
+                                && !ty.opaque
+                                && (ty.attrs.brand
+                                    || matches!(ty.def, TypeDef::Record(_)))
+                        }))
                     && !value_names.contains(&crate::desugar::defaults_name(
                         spec.alias.as_ref().unwrap_or(&spec.name),
                     ))

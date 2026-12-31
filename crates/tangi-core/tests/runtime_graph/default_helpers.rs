@@ -1,7 +1,7 @@
 use super::{check, fixture};
 
 #[test]
-fn omitted_imported_defaults_reach_the_producer_runtime_dependencies() {
+fn imported_constructors_reach_the_producer_even_when_no_default_runs() {
     let dir = fixture(&[
         ("only.node.tg", "export const seed = 7\n"),
         (
@@ -11,6 +11,9 @@ fn omitted_imported_defaults_reach_the_producer_runtime_dependencies() {
     ]);
     for construction in [
         "export const actual = Config {}",
+        "export const actual = Config { value: 3 }",
+        "export fn copied(value: Config): Config { Config { ...value } }",
+        "struct Unused { config: Config = Config {} }",
         "struct Envelope { config: Config = Config {} }\nexport const actual = Envelope {}",
         "export struct Envelope { config: Config = Config {} }",
         "struct Node { child: Option<Node> = Some(Node { child: None }), config: Config = Config {} }\nexport const actual = Node { config: Config { value: 3 } }",
@@ -28,7 +31,7 @@ fn omitted_imported_defaults_reach_the_producer_runtime_dependencies() {
 }
 
 #[test]
-fn explicit_fields_spreads_and_annotations_do_not_activate_imported_defaults() {
+fn annotations_alone_do_not_import_the_constructor() {
     let dir = fixture(&[
         ("only.node.tg", "export const seed = 7\n"),
         (
@@ -36,16 +39,9 @@ fn explicit_fields_spreads_and_annotations_do_not_activate_imported_defaults() {
             "import { seed } from \"./only.node\"\nexport struct Config { value: number = seed }\n",
         ),
     ]);
-    for usage in [
-        "export const actual = Config { value: 3 }",
-        "export fn copied(value: Config): Config { Config { ..value } }",
-        "export fn identity(value: Config): Config { value }",
-        "struct Unused { config: Config = Config {} }",
-    ] {
-        let source = format!("import {{ Config }} from \"./settings\"\n{usage}\n");
-        let errors = check(dir.path(), &source);
-        assert!(errors.is_empty(), "{source}\n{errors:?}");
-    }
+    let source = "import { Config } from \"./settings\"\nexport fn identity(value: Config): Config { value }\n";
+    let errors = check(dir.path(), source);
+    assert!(errors.is_empty(), "{source}\n{errors:?}");
 }
 
 #[test]
