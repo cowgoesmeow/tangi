@@ -10,6 +10,18 @@ fn assert_fmt(input: &str, expected: &str) {
 }
 
 #[test]
+fn attributes_keep_visibility_and_field_ownership() {
+    assert_fmt(
+        "#[derive(Eq,Patch)]export struct User{#[sensitive] token:string,}",
+        "#[derive(Eq, Patch)]\nexport struct User {\n    #[sensitive] token: string,\n}",
+    );
+    assert_fmt(
+        "#[validate(check,code:\"invalid\")]brand Id=string",
+        "#[validate(check, code: \"invalid\")]\nbrand Id = string",
+    );
+}
+
+#[test]
 fn correctness_syntax_formats_and_roundtrips() {
     for (input, expected) in [
         (
@@ -176,7 +188,7 @@ fn comments_stay_in_their_container_and_on_their_line() {
         "<Box\n    // attribute\n    id=\"x\"\n />",
         "import {\n    // member\n    thing,\n} from \"./things\"",
         "enum R {\n    Home,\n    // away\n    Away,\n}",
-        "export opaque enum Choice<T> {\n    // first\n    Some(T),\n    None,\n    // end\n}",
+        "#[opaque]\nexport enum Choice<T> {\n    // first\n    Some(T),\n    None,\n    // end\n}",
         "enum Entry {\n    Record {\n        // field\n        value: string,\n    },\n    // end\n}",
         "const x = data\n    // map\n    |> process",
         "type Values = Array<\n    // element\n    string,\n>",
@@ -413,11 +425,14 @@ fn format_enum_over_boundary_splits() {
 fn format_declaration_keywords_generics_and_empty_bodies() {
     for (input, expected) in [
         (
-            "export opaque struct Box<T>{value:T,}",
-            "export opaque struct Box<T> {\n    value: T,\n}",
+            "#[opaque]\nexport struct Box<T>{value:T,}",
+            "#[opaque]\nexport struct Box<T> {\n    value: T,\n}",
         ),
-        ("opaque enum Id<T>{Id(T),}", "opaque enum Id<T> { Id(T) }"),
-        ("opaque type Id=string", "opaque type Id = string"),
+        (
+            "#[opaque]\nenum Id<T>{Id(T),}",
+            "#[opaque]\nenum Id<T> { Id(T) }",
+        ),
+        ("#[opaque]\nbrand Id=string", "#[opaque]\nbrand Id = string"),
         ("struct Empty<T>{}", "struct Empty<T> {}"),
         (
             "enum Payload{Tuple(),Record{}}",
@@ -863,8 +878,8 @@ fn format_record_spread() {
 #[test]
 fn format_spread_in_construct() {
     assert_fmt(
-        "const x = Todo(done: true, ..t)",
-        "const x = Todo(done: true, ..t)",
+        "const x = Todo(...t, done: true)",
+        "const x = Todo(...t, done: true)",
     );
 }
 

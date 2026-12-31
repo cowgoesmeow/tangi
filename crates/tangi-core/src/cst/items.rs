@@ -7,6 +7,10 @@ impl<'src> CstParser<'src> {
     #[allow(clippy::too_many_lines)]
     pub(super) fn parse_item(&mut self) {
         let checkpoint = self.builder.checkpoint();
+        let attributed = self.at(&TokenKind::AttributeStart);
+        if attributed {
+            self.parse_attributes();
+        }
 
         // Contextual so existing bindings and property names remain valid.
         let exported = self.at(&TokenKind::Export);
@@ -14,7 +18,7 @@ impl<'src> CstParser<'src> {
             self.bump();
             self.eat_trivia();
         } else if self.at_identifier("internal")
-            && matches!(
+            && (matches!(
                 self.peek_nth_non_trivia_kind(1),
                 Some(
                     TokenKind::Const
@@ -28,12 +32,24 @@ impl<'src> CstParser<'src> {
                         | TokenKind::Impl
                         | TokenKind::Trait
                 )
-            )
+            ) || matches!(self.peek_nth_non_trivia_kind(1), Some(TokenKind::Identifier(name)) if name == "brand"))
         {
             self.bump_remap(SyntaxKind::KW_INTERNAL);
             self.eat_trivia();
         }
 
+        let brand = self.at_identifier("brand") && self.peek_is_ident();
+        if attributed
+            && !brand
+            && !self.at_any(&[
+                TokenKind::Struct,
+                TokenKind::Enum,
+                TokenKind::Fn,
+                TokenKind::Async,
+            ])
+        {
+            self.error("expected a brand, struct, enum or function after attributes");
+        }
         match self.current_kind() {
             Some(TokenKind::Import) if !exported => {
                 self.builder
@@ -109,7 +125,14 @@ impl<'src> CstParser<'src> {
                 self.parse_function_decl(false);
                 self.builder.finish_node();
             }
-            Some(TokenKind::Opaque | TokenKind::Type | TokenKind::Struct | TokenKind::Enum) => {
+            _ if brand
+                || self.at_any(&[TokenKind::Type, TokenKind::Struct, TokenKind::Enum])
+                || (self.at(&TokenKind::Opaque)
+                    && matches!(
+                        self.peek_nth_non_trivia_kind(1),
+                        Some(TokenKind::Type | TokenKind::Struct | TokenKind::Enum)
+                    )) =>
+            {
                 self.builder
                     .start_node_at(checkpoint, SyntaxKind::ITEM.into());
                 self.parse_type_decl();
@@ -168,6 +191,36 @@ impl<'src> CstParser<'src> {
                 self.parse_expr();
                 self.builder.finish_node();
             }
+        }
+    }
+
+    fn parse_attributes(&mut self) {
+        while self.at(&TokenKind::AttributeStart) {
+            self.builder.start_node(SyntaxKind::ATTRIBUTE.into());
+            self.bump();
+            self.eat_trivia();
+            if self.at_property_name() {
+                if !matches!(
+                    self.current_text(),
+                    "opaque" | "validate" | "derive" | "patch" | "sensitive" | "inline"
+                ) {
+                    self.error(&format!("unsupported attribute `{}`", self.current_text()));
+                }
+                self.bump_remap(SyntaxKind::IDENT);
+            } else {
+                self.error("expected an attribute name after `#[`");
+            }
+            self.eat_trivia();
+            if self.at(&TokenKind::LeftParen) {
+                self.bump();
+                self.eat_trivia();
+                self.parse_comma_separated(Self::parse_call_arg, &TokenKind::RightParen);
+                self.expect(&TokenKind::RightParen);
+                self.eat_trivia();
+            }
+            self.expect(&TokenKind::RightBracket);
+            self.builder.finish_node();
+            self.eat_trivia();
         }
     }
 
@@ -609,15 +662,18 @@ impl<'src> CstParser<'src> {
     fn parse_type_decl(&mut self) {
         self.builder.start_node(SyntaxKind::TYPE_DECL.into());
 
-        let is_opaque = self.at(&TokenKind::Opaque);
-        if is_opaque {
+        if self.at(&TokenKind::Opaque) {
+            self.error("replace `opaque type` with `#[opaque] brand`, or put `#[opaque]` before the struct or enum declaration");
             self.bump();
             self.eat_trivia();
         }
 
         let is_struct = self.at(&TokenKind::Struct);
         let is_enum = self.at(&TokenKind::Enum);
-        if is_struct || is_enum {
+        let brand = self.at_identifier("brand");
+        if brand {
+            self.bump_remap(SyntaxKind::KW_BRAND);
+        } else if is_struct || is_enum {
             self.bump();
         } else {
             self.expect(&TokenKind::Type);
@@ -652,7 +708,13 @@ impl<'src> CstParser<'src> {
         } else {
             self.expect(&TokenKind::Equal);
             self.eat_trivia();
-            self.parse_alias_body();
+            if brand {
+                self.builder.start_node(SyntaxKind::TYPE_DEF_ALIAS.into());
+                self.parse_type_expr();
+                self.builder.finish_node();
+            } else {
+                self.parse_alias_body();
+            }
         }
 
         self.builder.finish_node();
@@ -694,8 +756,16 @@ impl<'src> CstParser<'src> {
         }
     }
 
+    fn reject_variant_attributes(&mut self) {
+        if self.at(&TokenKind::AttributeStart) {
+            self.error("attributes are not supported on enum variants or their payloads");
+            self.parse_attributes();
+        }
+    }
+
     fn parse_variant(&mut self) {
         self.builder.start_node(SyntaxKind::VARIANT.into());
+        self.reject_variant_attributes();
         self.expect_ident();
         self.eat_trivia();
 
@@ -751,6 +821,7 @@ impl<'src> CstParser<'src> {
     /// tokens so downstream lowering stays valid.
     fn parse_positional_variant_field(&mut self) {
         self.builder.start_node(SyntaxKind::VARIANT_FIELD.into());
+        self.reject_variant_attributes();
 
         if self.at_property_name() && self.peek_is(&TokenKind::Colon) {
             self.error(
@@ -772,6 +843,7 @@ impl<'src> CstParser<'src> {
     /// positional variant, so emit a targeted error.
     fn parse_named_variant_field(&mut self) {
         self.builder.start_node(SyntaxKind::VARIANT_FIELD.into());
+        self.reject_variant_attributes();
 
         if self.at_property_name() && self.peek_is(&TokenKind::Colon) {
             self.expect_property_name();
@@ -865,6 +937,7 @@ impl<'src> CstParser<'src> {
 
     fn parse_record_field(&mut self) {
         self.builder.start_node(SyntaxKind::RECORD_FIELD.into());
+        self.parse_attributes();
         self.expect_property_name();
         self.eat_trivia();
         self.expect(&TokenKind::Colon);

@@ -336,6 +336,7 @@ impl Lowerer<'_> {
         }
 
         Some(FunctionDecl {
+            inline: self.marker(item_node, "inline"),
             internal: self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
             exported: exported || self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
             async_fn: self.has_keyword(node, SyntaxKind::KW_ASYNC),
@@ -402,7 +403,12 @@ impl Lowerer<'_> {
 
     fn lower_type_decl(&mut self, node: &SyntaxNode, item_node: &SyntaxNode) -> Option<TypeDecl> {
         let exported = self.has_keyword(item_node, SyntaxKind::KW_EXPORT);
-        let opaque = self.has_keyword(node, SyntaxKind::KW_OPAQUE);
+        let brand = self.has_keyword(node, SyntaxKind::KW_BRAND);
+        let (attrs, opaque) = self.type_attributes(
+            item_node,
+            brand,
+            self.has_keyword(node, SyntaxKind::KW_STRUCT),
+        );
         let structural = self.has_keyword(node, SyntaxKind::KW_TYPE);
 
         // Collect idents: first is name, rest are type params
@@ -435,6 +441,7 @@ impl Lowerer<'_> {
         }
 
         Some(TypeDecl {
+            attrs,
             internal: self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
             exported: exported || self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
             opaque,

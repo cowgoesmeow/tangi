@@ -748,25 +748,28 @@ fn constructor() {
 
 #[test]
 fn constructor_with_spread() {
-    let expr = first_expr(r#"User(name: "New", ..user)"#);
+    let expr = first_expr(r#"User(...user, name: "New")"#);
     match expr {
         ExprKind::Construct { spread, args, .. } => {
-            assert!(spread.is_some());
-            assert_eq!(args.len(), 1);
+            assert!(spread.is_none());
+            assert!(
+                matches!(&args[0], Arg::Positional(e) if matches!(e.kind, ExprKind::Spread(_)))
+            );
+            assert_eq!(args.len(), 2);
         }
         _ => panic!("expected construct"),
     }
 }
 
 #[test]
-fn constructor_with_spread_first_errors() {
+fn legacy_constructor_spread_is_diagnosed() {
     let diags = crate::parser::Parser::new(r#"const _ = User(..user, name: "New")"#)
         .parse_program()
         .err()
         .unwrap_or_default();
     assert!(
-        diags.iter().any(|d| d.message.contains("must come last")),
-        "spread-first should produce 'must come last' diagnostic, got: {:?}",
+        diags.iter().any(|d| d.message.contains("legacy `..`")),
+        "expected the legacy syntax diagnostic, got: {:?}",
         diags.iter().map(|d| &d.message).collect::<Vec<_>>()
     );
 }
@@ -823,7 +826,7 @@ fn brace_construct_empty() {
 
 #[test]
 fn brace_construct_with_spread() {
-    let expr = first_expr(r#"User { id: "new", ..base }"#);
+    let expr = first_expr(r#"User { ...base, id: "new" }"#);
     match expr {
         ExprKind::Construct {
             spread,
@@ -832,8 +835,11 @@ fn brace_construct_with_spread() {
             ..
         } => {
             assert_eq!(syntax, ConstructSyntax::Brace);
-            assert!(spread.is_some());
-            assert_eq!(args.len(), 1);
+            assert!(spread.is_none());
+            assert!(
+                matches!(&args[0], Arg::Positional(e) if matches!(e.kind, ExprKind::Spread(_)))
+            );
+            assert_eq!(args.len(), 2);
         }
         other => panic!("expected brace Construct, got {other:?}"),
     }
@@ -864,14 +870,14 @@ fn brace_construct_with_punning() {
 }
 
 #[test]
-fn brace_construct_spread_first_errors() {
+fn legacy_brace_spread_is_diagnosed() {
     let diags = crate::parser::Parser::new(r#"const _ = User { ..base, id: "x" }"#)
         .parse_program()
         .err()
         .unwrap_or_default();
     assert!(
-        diags.iter().any(|d| d.message.contains("must come last")),
-        "spread-first should produce 'must come last' diagnostic, got: {:?}",
+        diags.iter().any(|d| d.message.contains("legacy `..`")),
+        "expected the legacy syntax diagnostic, got: {:?}",
         diags.iter().map(|d| &d.message).collect::<Vec<_>>()
     );
 }
@@ -1717,8 +1723,53 @@ fn type_union_positional_fields() {
 }
 
 #[test]
+fn attributes_keep_validators_in_source_order_and_fields_separate() {
+    let ItemKind::TypeDecl(brand) = first_item(
+        "#[validate(valid, code: \"format\")] #[validate(allowed)] export brand Email = string",
+    ) else {
+        panic!("expected brand")
+    };
+    assert!(brand.attrs.brand && brand.exported);
+    assert_eq!(brand.attrs.validators[0].code.as_deref(), Some("format"));
+    assert!(
+        matches!(&brand.attrs.validators[1].predicate.kind, ExprKind::Identifier(name) if name == "allowed")
+    );
+    let ItemKind::TypeDecl(user) = first_item(
+        "#[patch(skip: [secret])] #[derive(Eq, Patch)] struct User { #[sensitive] secret: string, name: string }",
+    ) else {
+        panic!("expected struct")
+    };
+    assert!(user.attrs.eq);
+    assert_eq!(user.attrs.patch.unwrap().skip.unwrap(), ["secret"]);
+    let TypeDef::Record(fields) = user.def else {
+        panic!("expected record")
+    };
+    assert!(fields[0].as_field().unwrap().sensitive);
+    assert!(!fields[1].as_field().unwrap().sensitive);
+}
+
+#[test]
+fn attributes_reject_incompatible_or_ambiguous_generation() {
+    for source in [
+        "opaque type Old = string",
+        "#[opaque] #[opaque] brand Id = string",
+        "#[derive(Eq, Eq)] struct A { x: number }",
+        "#[derive(Builder)] struct A { x: number }",
+        "#[derive(Patch)] #[patch(only: [x], skip: [y])] struct A { x: number, y: string }",
+        "#[patch(skip: [x])] struct A { x: string }",
+        "#[inline(always)] fn f() { 1 }",
+        "#[validate(test)] struct A { x: string }",
+        "struct A { #[validate(test)] x: string }",
+        "#[validate(check, message: 3)] brand A = string",
+        "#[opaque] #[derive(Patch)] struct A { x: string }",
+    ] {
+        assert!(parse(source).is_err(), "{source}");
+    }
+}
+
+#[test]
 fn opaque_type() {
-    match first_item("opaque type HashedPassword = string") {
+    match first_item("#[opaque] brand HashedPassword = string") {
         ItemKind::TypeDecl(decl) => {
             assert!(decl.opaque);
             assert_eq!(decl.name, "HashedPassword");
