@@ -202,6 +202,14 @@ impl TangiLsp {
             return Ok(Some(CompletionResponse::Array(Vec::new())));
         }
 
+        if let Some(items) = super::attributes::patch_completions(doc, offset, &prefix) {
+            return Ok(Some(CompletionResponse::Array(items)));
+        }
+
+        if let Some(items) = super::attributes::completions(&doc.content, offset, &prefix) {
+            return Ok(Some(CompletionResponse::Array(items)));
+        }
+
         if let Some(items) = super::completion::records::completions(
             &doc.content,
             offset,
@@ -281,8 +289,19 @@ impl TangiLsp {
             })
         };
         if let Some(mut items) = members {
-            let receiver_type = member
-                .map(|member| super::completion::type_base_name(&member.receiver_type).to_owned())
+            let receiver_type = receiver
+                .filter(|name| {
+                    doc.index
+                        .symbols
+                        .iter()
+                        .any(|symbol| symbol.owner_type.as_deref() == Some(*name))
+                })
+                .map(str::to_owned)
+                .or_else(|| {
+                    member.map(|member| {
+                        super::completion::type_base_name(&member.receiver_type).to_owned()
+                    })
+                })
                 .or_else(|| {
                     receiver.and_then(|name| {
                         doc.type_map
@@ -309,8 +328,10 @@ impl TangiLsp {
                 );
                 items.extend(builtin_member(&receiver_type, &prefix));
                 for symbol in &doc.index.symbols {
-                    if symbol.kind != SymbolKind::FUNCTION
-                        || symbol.owner_type.as_deref() != Some(receiver_type.as_str())
+                    if !matches!(
+                        symbol.kind,
+                        SymbolKind::FUNCTION | SymbolKind::TYPE_PARAMETER
+                    ) || symbol.owner_type.as_deref() != Some(receiver_type.as_str())
                         || !symbol.name.starts_with(prefix.as_str())
                         || (receiver != symbol.owner_type.as_deref() && !symbol.has_receiver)
                         || items.iter().any(|item| item.label == symbol.name)
@@ -319,7 +340,11 @@ impl TangiLsp {
                     }
                     items.push(CompletionItem {
                         label: symbol.name.clone(),
-                        kind: Some(CompletionItemKind::METHOD),
+                        kind: Some(if symbol.kind == SymbolKind::TYPE_PARAMETER {
+                            CompletionItemKind::CLASS
+                        } else {
+                            CompletionItemKind::METHOD
+                        }),
                         detail: Some(symbol.detail.clone()),
                         ..Default::default()
                     });

@@ -58,6 +58,30 @@ impl TangiLsp {
             return Ok(Some(markdown_hover(format!("**`{word}`** — {help}"))));
         }
 
+        if let Some(help) = super::attributes::help(&doc.content, offset, word) {
+            return Ok(Some(markdown_hover(format!("**`#[{word}]`** — {help}"))));
+        }
+
+        if let Some(symbol) = doc.associated_type_at_offset(offset) {
+            return Ok(Some(markdown_hover(format!(
+                "```tangi\n{}\n```",
+                symbol.detail
+            ))));
+        }
+
+        if let Some(definition) = doc.references.definition_at_offset(offset)
+            && let Some(field) = doc.index.symbols.iter().find(|symbol| {
+                symbol.kind == tower_lsp::lsp_types::SymbolKind::PROPERTY
+                    && symbol.start == definition.start
+                    && symbol.end == definition.end
+            })
+        {
+            return Ok(Some(markdown_hover(format!(
+                "```tangi\n{}\n```",
+                field.detail
+            ))));
+        }
+
         if word.is_empty() {
             return Ok(None);
         }
@@ -170,6 +194,19 @@ impl TangiLsp {
             return Ok(Some(markdown_hover(format!(
                 "```tangi\n{}\n```",
                 binding.detail
+            ))));
+        }
+
+        if !is_member_access
+            && let Some(declaration) = doc.index.completions_at(offset).into_iter().find(|symbol| {
+                symbol.name == word
+                    && symbol.kind == tower_lsp::lsp_types::SymbolKind::TYPE_PARAMETER
+                    && symbol.import_source.is_none()
+            })
+        {
+            return Ok(Some(markdown_hover(format!(
+                "```tangi\n{}\n```",
+                declaration.detail
             ))));
         }
 
@@ -354,7 +391,13 @@ impl TangiLsp {
             Some(method.detail.clone())
         } else if local {
             symbol
-                .map(|symbol| symbol.detail.clone())
+                .and_then(|symbol| {
+                    if symbol.kind == tower_lsp::lsp_types::SymbolKind::TYPE_PARAMETER {
+                        doc.type_map.get(name).cloned()
+                    } else {
+                        Some(symbol.detail.clone())
+                    }
+                })
                 .or_else(|| doc.type_map.get(name).cloned())
         } else if let Some(foreign) = doc.foreign.get(name) {
             let docs = Documentation::MarkupContent(MarkupContent {
