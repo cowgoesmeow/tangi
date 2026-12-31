@@ -777,6 +777,42 @@ impl TypeScriptGenerator<'_> {
         Some((array, param, body))
     }
 
+    fn filter_map_step(&mut self, body: &TypedExpr) -> Document {
+        use crate::optimizer::leaf;
+        // Arithmetic results are present even when zero or NaN. Generic and
+        // optional payloads still need the undefined check.
+        if crate::optimizer::options().enabled
+            && let ExprKind::If {
+                branches,
+                otherwise,
+            } = &body.kind
+            && let [branch] = branches.as_slice()
+            && matches!(
+                self.ctx.resolution.constructors.get(&leaf(otherwise).id),
+                Some(crate::hir::Constructor::None)
+            )
+            && let mapped = leaf(&branch.body)
+            && matches!(mapped.ty.as_ref(), Type::Number)
+            && matches!(mapped.kind, ExprKind::Binary { .. })
+        {
+            return pretty::concat([
+                pretty::str("if ("),
+                self.emit_to(
+                    &branch.condition,
+                    super::control_flow::Destination::Condition,
+                ),
+                pretty::str(") $result.push("),
+                self.emit_expr(mapped),
+                pretty::str(");"),
+            ]);
+        }
+        pretty::concat([
+            pretty::str("const $mapped: (typeof $result)[number] | undefined = "),
+            self.emit_expr(body),
+            pretty::str("; if ($mapped !== undefined) $result.push($mapped);"),
+        ])
+    }
+
     fn emit_filter_map_statement(
         &mut self,
         array: &TypedExpr,
@@ -786,12 +822,20 @@ impl TypeScriptGenerator<'_> {
     ) -> Document {
         let result_type = self.emit_type_expr(return_type);
         let input_annotation = param.type_ann.as_ref().map(|ty| self.emit_type_expr(ty));
-        let inline = input_annotation.is_none()
-            && matches!(&array.kind, ExprKind::Identifier(name) if name != &param.name);
+        let inline = matches!(&array.kind, ExprKind::Identifier(name) if name != &param.name);
         let (declarations, contents) = self.in_projection_scope(|this| {
             let array = this.emit_expr(array);
             let (setup, iterable) = if inline {
-                (pretty::nil(), array)
+                let iterable = match input_annotation {
+                    Some(ty) => pretty::concat([
+                        array,
+                        pretty::str(" satisfies Array<"),
+                        ty,
+                        pretty::str(">"),
+                    ]),
+                    None => array,
+                };
+                (pretty::nil(), iterable)
             } else {
                 let (annotation, context) = input_annotation.map_or_else(
                     || (pretty::nil(), pretty::str(" satisfies unknown[]")),
@@ -820,11 +864,9 @@ impl TypeScriptGenerator<'_> {
                 result_type,
                 pretty::str(format!(" = []; for (const {} of ", param.name)),
                 iterable,
-                pretty::str(") { const $mapped: (typeof $result)[number] | undefined = "),
-                this.emit_expr(body),
-                pretty::str(
-                    "; if ($mapped !== undefined) $result.push($mapped); } return $result;",
-                ),
+                pretty::str(") { "),
+                this.filter_map_step(body),
+                pretty::str(" } return $result;"),
             ])
         });
         Self::function_block(declarations, contents)

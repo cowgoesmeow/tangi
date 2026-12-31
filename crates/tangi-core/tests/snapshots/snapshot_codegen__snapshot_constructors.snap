@@ -2,6 +2,10 @@
 source: crates/tangi-core/tests/snapshot_codegen.rs
 expression: output
 ---
+export {};
+
+let $projection0;
+
 type Point = { x: number; y: number };
 function Point($input: Point.Input): Point {
 const self = {} as Point;
@@ -18,7 +22,7 @@ export type Input = {
 
 const origin = Point({ x: 0, y: 0 });
 
-const moved = Point({ ...origin, x: 10 });
+const moved = ($projection0 = { ...origin, x: 10 }, { "x": $projection0["x"], "y": $projection0["y"] });
 
 const x = 5;
 

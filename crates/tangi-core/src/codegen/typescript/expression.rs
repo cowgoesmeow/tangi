@@ -708,21 +708,7 @@ impl<'a> TypeScriptGenerator<'a> {
                     return pretty::concat(docs);
                 }
                 Constructor::Record { factory, .. } => {
-                    let mut docs = vec![pretty::str(if let Some(factory) = factory {
-                        format!("{factory}({{ ")
-                    } else {
-                        "{ ".to_string()
-                    })];
-                    if let Some(value) = spread {
-                        docs.push(pretty::str("..."));
-                        docs.push(self.emit_expr(value));
-                        if !args.is_empty() {
-                            docs.push(pretty::str(", "));
-                        }
-                    }
-                    docs.push(self.emit_named_fields(args, type_name));
-                    docs.push(pretty::str(if factory.is_some() { " })" } else { " }" }));
-                    return pretty::concat(docs);
+                    return self.emit_record(type_name, factory.as_deref(), spread, args);
                 }
                 Constructor::Foreign { construct } => {
                     let prefix = if *construct { "new " } else { "" };
@@ -735,6 +721,65 @@ impl<'a> TypeScriptGenerator<'a> {
             }
         }
         self.emit_unresolved_construct(type_name, spread, args)
+    }
+
+    fn emit_record(
+        &mut self,
+        name: &str,
+        factory: Option<&str>,
+        spread: Option<&TypedExpr>,
+        args: &[TypedArg],
+    ) -> Document {
+        use crate::parser::ast::{RecordEntry, TypeDef};
+
+        let mut docs = vec![pretty::str("{ ")];
+        if let Some(value) = spread {
+            docs.push(pretty::str("..."));
+            docs.push(self.emit_expr(value));
+            if !args.is_empty() {
+                docs.push(pretty::str(", "));
+            }
+        }
+        docs.push(self.emit_named_fields(args, name));
+        docs.push(pretty::str(" }"));
+        let input = pretty::concat(docs);
+        let Some(factory) = factory else { return input };
+
+        // Inline small, plain local projections. Materialize the spread first:
+        // even overwritten and discarded getters must run in source order.
+        if crate::optimizer::options().enabled
+            && factory == name
+            && self.ctx.local_type_declarations.contains(name)
+            && !self.ctx.trait_impl_blocks.contains_key(name)
+            && let Some(TypeDef::Record(fields)) = self.ctx.type_defs.get(name)
+            && fields.len() <= 4
+            && fields.iter().all(|entry| {
+                matches!(entry, RecordEntry::Field(f)
+                if f.default.is_none() && f.name != "__proto__")
+            })
+            && (spread.is_some()
+                || args.iter().any(|arg| {
+                    matches!(arg,
+                Arg::Positional(value) if matches!(value.kind, ExprKind::Spread(_)))
+                }))
+        {
+            let temp = self.fresh_capture_name();
+            let mut projection = Vec::new();
+            for entry in fields {
+                if let RecordEntry::Field(field) = entry {
+                    let key = serde_json::to_string(&field.name).expect("field name");
+                    projection.push(format!("{key}: {temp}[{key}]"));
+                }
+            }
+            let open = pretty::str(format!("({temp} = "));
+            self.projection_bindings.push(temp);
+            return pretty::concat([
+                open,
+                input,
+                pretty::str(format!(", {{ {} }})", projection.join(", "))),
+            ]);
+        }
+        pretty::concat([pretty::str(format!("{factory}(")), input, pretty::str(")")])
     }
 
     // Imported defaults have synthetic IDs, not this module's resolution keys.

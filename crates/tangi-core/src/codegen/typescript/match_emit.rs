@@ -105,6 +105,14 @@ impl<'a> TypeScriptGenerator<'a> {
                 } else {
                     docs.extend([pretty::str("if ("), condition, pretty::str(") { ")]);
                 }
+                // A direct return of one string capture needs no other bindings.
+                // Do not elide record/array reads: those may invoke user getters.
+                if arm.guard.is_none()
+                    && matches!(arm.pattern.kind, PatternKind::StringPattern { .. })
+                    && let ExprKind::Identifier(result) = &arm.body.kind
+                {
+                    bindings.retain(|(name, _)| name == result);
+                }
                 for (name, access) in bindings {
                     docs.push(pretty::str(format!("const {name} = {access}; ")));
                 }

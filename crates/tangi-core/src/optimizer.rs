@@ -171,7 +171,7 @@ pub(crate) struct Plan {
 fn primitive(ty: &Type) -> bool {
     matches!(ty, Type::Number | Type::String | Type::Bool | Type::Null)
 }
-fn leaf(expr: &TypedExpr) -> &TypedExpr {
+pub(crate) fn leaf(expr: &TypedExpr) -> &TypedExpr {
     if let ExprKind::Block(items) = &expr.kind
         && let [item] = items.as_slice()
         && let ItemKind::Expr(value) = &item.kind

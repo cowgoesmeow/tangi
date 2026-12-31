@@ -43,6 +43,35 @@ fn run(source: &str, driver: &str) -> String {
 }
 
 #[test]
+fn narrow_updates_read_discarded_getters_before_overrides_and_keep_only_declared_keys() {
+    let output = run(
+        r#"
+export struct Row { value: number, label: string }
+export fn update(row: Row, next: () -> number): Row { Row { ...row, value: next() } }
+export fn even(xs: Array<number>): Array<number> {
+    xs |> Array.filterMap((n: number) => if n % 2 == 0 { Some(n * 3) } else { None })
+}
+export fn user(path: string): string {
+    match path { "/{user}/{post}" -> user, _ -> "missing" }
+}
+"#,
+        r#"
+const log = [];
+const result = update({
+    get label() { log.push("label"); return "ok"; },
+    get extra() { log.push("extra"); return "secret"; },
+    get value() { log.push("value"); return 0; },
+}, () => { log.push("next"); return 1; });
+console.log(JSON.stringify([log, result, even([0,1,2]), user("/ann/7"), user("/ann")]));
+"#,
+    );
+    assert_eq!(
+        output,
+        "[[\"label\",\"extra\",\"value\",\"next\"],{\"value\":1,\"label\":\"ok\"},[0,6],\"ann\",\"missing\"]\n"
+    );
+}
+
+#[test]
 fn multiple_spreads_project_shallowly_in_order_and_evaluate_sources_once() {
     let source = r#"
 export struct Wide { id: number, name: string, secret: string, nested: { visible: number, hidden: number } }

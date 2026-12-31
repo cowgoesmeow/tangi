@@ -45,14 +45,15 @@ export async function asynchronous(next: () => Promise<{ ok: true; value: number
 }
 
 export async function spread(next: () => Promise<{ ok: true; value: number } | { ok: false; error: string }>) {
+  let $projection15;
   {
     const $errors: Array<any> = [];
-    const row = Row({ ...{ value: (await (async () => {
+    const row = ($projection15 = { ...{ value: (await (async () => {
       const $errors: Array<any> = [];
       const $projection14 = ((await next())); if (!$projection14.ok) $errors.push($projection14.error);
       if ($errors.length) return { ok: false as const, error: $errors };
       return { ok: true as const, value: $projection14.ok ? $projection14.value : undefined as never };
-    })()) } });
+    })()) } }, { "value": $projection15["value"] });
     
     if ($errors.length) return { ok: false as const, error: $errors };
     return { ok: true as const, value: row };
