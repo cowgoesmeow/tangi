@@ -1,3 +1,4 @@
+mod attributes;
 mod expr;
 mod items;
 mod jsx;

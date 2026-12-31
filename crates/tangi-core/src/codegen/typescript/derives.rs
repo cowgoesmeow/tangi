@@ -1,0 +1,427 @@
+use super::generator::TypeScriptGenerator;
+use crate::checker::Type;
+use crate::parser::ast::{TypeDef, TypedTypeDecl};
+use crate::pretty::{self, Document};
+use std::collections::HashMap;
+
+impl TypeScriptGenerator<'_> {
+    pub(super) fn emit_enum_eq(&mut self, decl: &TypedTypeDecl) -> Document {
+        if !decl.attrs.eq {
+            return pretty::nil();
+        }
+        let params = if decl.type_params.is_empty() {
+            String::new()
+        } else {
+            format!("<{}>", decl.type_params.join(", "))
+        };
+        let owner = format!("{}{params}", decl.name);
+        let body = self.compare_definition(
+            &Type::Named(decl.name.clone()),
+            &decl.def,
+            "a",
+            "b",
+            true,
+            &mut HashMap::new(),
+        );
+        pretty::str(format!(
+            "eq: function{params}(a: {owner}, b: {owner}): boolean {{ return {body}; }},"
+        ))
+    }
+
+    pub(super) fn emit_derived_decl(&mut self, decl: &TypedTypeDecl) -> Document {
+        if (!decl.attrs.eq && decl.attrs.patch.is_none())
+            || (!decl.opaque && matches!(decl.def, TypeDef::Union(_)))
+        {
+            return pretty::nil();
+        }
+        let name = &decl.name;
+        let params = if decl.type_params.is_empty() {
+            String::new()
+        } else {
+            format!("<{}>", decl.type_params.join(", "))
+        };
+        let owner = format!("{name}{params}");
+        let export = if decl.exported || decl.internal {
+            "export "
+        } else {
+            ""
+        };
+        let mut out = String::new();
+        let ty_owner = Type::Named(name.clone());
+        if decl.attrs.eq {
+            // Compare this declaration's data, but honor Eq on each child.
+            let body =
+                self.compare_definition(&ty_owner, &decl.def, "a", "b", true, &mut HashMap::new());
+            if decl.opaque {
+                let cast = if decl.exported {
+                    format!(" as unknown as ${name}Representation{params}")
+                } else {
+                    String::new()
+                };
+                out.push_str(&format!("{export}namespace {name} {{ export function eq{params}(left: {owner}, right: {owner}): boolean {{ const a = left{cast}; const b = right{cast}; return {body}; }} }}\n"));
+            } else {
+                out.push_str(&format!("{name}.eq = function{params}(a: {owner}, b: {owner}): boolean {{ return {body}; }};\n"));
+            }
+        }
+        if let Some(options) = &decl.attrs.patch {
+            let all_fields = crate::record_resolution::fields_for_emission(name, |owner| {
+                self.ctx.type_defs.get(owner).map(|def| {
+                    (
+                        self.ctx.decl_params.get(owner).cloned().unwrap_or_default(),
+                        def.clone(),
+                    )
+                })
+            })
+            .expect("checked record shape");
+            let fields: Vec<_> = all_fields
+                .iter()
+                .filter(|f| {
+                    !options
+                        .only
+                        .as_ref()
+                        .is_some_and(|only| !only.contains(&f.name))
+                        && !options
+                            .skip
+                            .as_ref()
+                            .is_some_and(|skip| skip.contains(&f.name))
+                })
+                .collect();
+            out.push_str(&format!(
+                "{export}namespace {name} {{\n  export type Patch{params} = {{\n"
+            ));
+            for field in &fields {
+                let key = serde_json::to_string(&field.name).expect("field string");
+                let nested = options.nested.contains(&field.name);
+                let field_ty = self.emit_type_expr(&field.type_ann);
+                let mut ty = Self::doc_to_string(&field_ty);
+                if nested {
+                    if let crate::parser::ast::TypeExprKind::Named {
+                        name, type_args, ..
+                    } = &field.type_ann.kind
+                    {
+                        ty = format!(
+                            "{name}.Patch{}",
+                            Self::doc_to_string(&self.emit_type_args(type_args))
+                        );
+                    }
+                }
+                // undefined is the unchanged sentinel; null is Clear only where
+                // the stored field can actually be cleared.
+                let resolved = self.ctx.pattern_field_type(&ty_owner, &field.type_ann);
+                let clear = resolved.is_option()
+                    || matches!(resolved, Type::Settable(_) | Type::Null)
+                    || matches!(&resolved, Type::TsUnion(parts) if parts.iter().any(|part| matches!(part, Type::Null)));
+                out.push_str(&format!(
+                    "    {key}?: ({ty}){} | undefined;\n",
+                    if clear { " | null" } else { "" }
+                ));
+            }
+            out.push_str("  };\n}\n");
+            out.push_str(&format!("{name}.diff = function{params}(a: {owner}, b: {owner}): {name}.Patch{params} {{\n    const changes: {name}.Patch{params} = globalThis.Object.create(null);\n"));
+            for field in &fields {
+                let key = serde_json::to_string(&field.name).expect("field string");
+                let left = format!("a[{key}]");
+                let right = format!("b[{key}]");
+                let ty = self.ctx.pattern_field_type(&ty_owner, &field.type_ann);
+                if options.nested.contains(&field.name) {
+                    if let Some(nested) = field.type_ann.base_name() {
+                        out.push_str(&format!("    {{ const child = {nested}.diff({left}, {right}); if (globalThis.Object.keys(child).length !== 0) changes[{key}] = child; }}\n"));
+                    }
+                } else {
+                    let same = self.derived_compare(&ty, &left, &right, false);
+                    out.push_str(&format!(
+                        "    if (!({same})) changes[{key}] = {right}{};\n",
+                        if ty.is_option() {
+                            " === undefined ? null : ".to_owned() + &right
+                        } else {
+                            String::new()
+                        }
+                    ));
+                }
+            }
+            out.push_str("    return changes;\n};\n");
+            out.push_str(&format!("{name}.patch = function{params}(a: {owner}, changes: {name}.Patch{params}): {owner} {{\n    let result = a;\n"));
+            for (index, field) in fields.iter().enumerate() {
+                let key = serde_json::to_string(&field.name).expect("field string");
+                let ty = self.ctx.pattern_field_type(&ty_owner, &field.type_ann);
+                out.push_str(&format!("    const change{index} = globalThis.Object.prototype.hasOwnProperty.call(changes, {key}) ? changes[{key}] : undefined;\n    if (change{index} !== undefined) {{\n"));
+                let replacement = if options.nested.contains(&field.name) {
+                    format!(
+                        "{}.patch(a[{key}], change{index})",
+                        field.type_ann.base_name().expect("checked nested record")
+                    )
+                } else if ty.is_option() {
+                    format!("change{index} === null ? undefined : change{index}")
+                } else {
+                    format!("change{index}")
+                };
+                out.push_str(&format!("      const value{index} = {replacement};\n"));
+                let same = self.derived_compare(
+                    &ty,
+                    &format!("a[{key}]"),
+                    &format!("value{index}"),
+                    false,
+                );
+                out.push_str(&format!("      if (!({same})) {{ if (result === a) result = {{ ...a }}; result[{key}] = value{index}; }}\n    }}\n"));
+            }
+            out.push_str("    return result;\n};\n");
+        }
+        pretty::str(out)
+    }
+
+    pub(super) fn derived_compare(
+        &mut self,
+        ty: &Type,
+        left: &str,
+        right: &str,
+        custom: bool,
+    ) -> String {
+        self.compare_typed(ty, left, right, custom, &mut HashMap::new())
+    }
+
+    fn compare_typed(
+        &mut self,
+        ty: &Type,
+        left: &str,
+        right: &str,
+        custom: bool,
+        active: &mut HashMap<String, String>,
+    ) -> String {
+        let ty = ty.resolved();
+        if let Some(inner) = ty.option_inner() {
+            let body = self.compare_typed(inner, left, right, custom, active);
+            return format!(
+                "({left} === {right} || ({left} !== undefined && {right} !== undefined && {body}))"
+            );
+        }
+        match &ty {
+            Type::Named(name) | Type::Applied { name, .. } | Type::Opaque { name, .. } => {
+                if custom
+                    && (self.ctx.type_attrs.get(name).is_some_and(|attrs| attrs.eq)
+                        || self
+                            .ctx
+                            .for_block_fns
+                            .contains_key(&(name.clone(), "eq".to_owned())))
+                {
+                    let binding = self.ctx.type_binding(name);
+                    return format!("{binding}.eq({left}, {right})");
+                }
+                if let Some(function) = active.get(name) {
+                    return format!("{function}({left}, {right})");
+                }
+                if let Some(def) = self.ctx.type_defs.get(name).cloned() {
+                    let function = format!("$eq{}", active.len());
+                    active.insert(name.clone(), function.clone());
+                    let parameter_a = format!("$a{}", active.len());
+                    let parameter_b = format!("$b{}", active.len());
+                    let body = self.compare_definition(
+                        &ty,
+                        &def,
+                        &parameter_a,
+                        &parameter_b,
+                        custom,
+                        active,
+                    );
+                    active.remove(name);
+                    // The operands provide the exact specialization, including
+                    // imported aliases and recursive generic arguments.
+                    return format!(
+                        "(function {function}({parameter_a}: typeof {left}, {parameter_b}: typeof {left}): boolean {{ return {body}; }})({left}, {right})"
+                    );
+                }
+                format!("{left} === {right}")
+            }
+            Type::Array(inner) => {
+                let item = self.fresh_capture_name();
+                let index = self.fresh_capture_name();
+                let body =
+                    self.compare_typed(inner, &item, &format!("{right}[{index}]"), custom, active);
+                format!(
+                    "({left} === {right} || ({left}.length === {right}.length && {left}.every(({item}, {index}) => ({index} in {right}) && {body}) && {right}.every((_, {index}) => {index} in {left})))"
+                )
+            }
+            Type::Map { value, .. } => {
+                let key = self.fresh_capture_name();
+                let value_name = self.fresh_capture_name();
+                let other = self.fresh_capture_name();
+                let body = self.compare_typed(value, &value_name, &other, custom, active);
+                format!(
+                    "({left} === {right} || ({left}.size === {right}.size && Array.from({left}).every(([{key}, {value_name}]) => {{ if (!{right}.has({key})) return false; const {other} = {right}.get({key})!; return {body}; }})))"
+                )
+            }
+            Type::Set { .. } => format!(
+                "({left} === {right} || ({left}.size === {right}.size && Array.from({left}).every($v => {right}.has($v))))"
+            ),
+            Type::Record(fields) => {
+                let parts: Vec<_> = fields
+                    .iter()
+                    .map(|(key, ty)| {
+                        let key = serde_json::to_string(key).expect("field string");
+                        self.compare_typed(
+                            ty,
+                            &format!("{left}[{key}]"),
+                            &format!("{right}[{key}]"),
+                            custom,
+                            active,
+                        )
+                    })
+                    .collect();
+                format!(
+                    "({})",
+                    if parts.is_empty() {
+                        "true".to_owned()
+                    } else {
+                        parts.join(" && ")
+                    }
+                )
+            }
+            Type::Tuple(parts) => {
+                let parts: Vec<_> = parts
+                    .iter()
+                    .enumerate()
+                    .map(|(index, ty)| {
+                        self.compare_typed(
+                            ty,
+                            &format!("{left}[{index}]"),
+                            &format!("{right}[{index}]"),
+                            custom,
+                            active,
+                        )
+                    })
+                    .collect();
+                format!(
+                    "({})",
+                    if parts.is_empty() {
+                        "true".to_owned()
+                    } else {
+                        parts.join(" && ")
+                    }
+                )
+            }
+            Type::Union { .. } if ty.is_result() => {
+                let ok = self.compare_typed(
+                    ty.result_ok().expect("Result payload"),
+                    &format!("{left}.value"),
+                    &format!("{right}.value"),
+                    custom,
+                    active,
+                );
+                let err = self.compare_typed(
+                    ty.result_err().expect("Result error"),
+                    &format!("{left}.error"),
+                    &format!("{right}.error"),
+                    custom,
+                    active,
+                );
+                format!(
+                    "({left} === {right} || ({left}.ok ? ({right}.ok && {ok}) : (!{right}.ok && {err})))"
+                )
+            }
+            Type::Union { name, .. } => {
+                if let Some(def) = self.ctx.type_defs.get(name).cloned() {
+                    self.compare_definition(&ty, &def, left, right, custom, active)
+                } else {
+                    format!("{left} === {right}")
+                }
+            }
+            Type::Settable(inner) => {
+                let body = self.compare_typed(inner, left, right, custom, active);
+                format!("({left} === {right} || ({left} != null && {right} != null && {body}))")
+            }
+            _ => format!("{left} === {right}"),
+        }
+    }
+
+    fn compare_definition(
+        &mut self,
+        owner: &Type,
+        def: &crate::parser::ast::TypedTypeDef,
+        left: &str,
+        right: &str,
+        custom: bool,
+        active: &mut HashMap<String, String>,
+    ) -> String {
+        match def {
+            TypeDef::Record(_) => {
+                let fields = match owner {
+                    Type::Named(name) | Type::Applied { name, .. } | Type::Opaque { name, .. } => {
+                        crate::record_resolution::fields_for_emission(name, |owner| {
+                            self.ctx.type_defs.get(owner).map(|def| {
+                                (
+                                    self.ctx.decl_params.get(owner).cloned().unwrap_or_default(),
+                                    def.clone(),
+                                )
+                            })
+                        })
+                        .expect("checked record shape")
+                    }
+                    _ => def.record_fields().cloned().collect(),
+                };
+                let parts: Vec<_> = fields
+                    .iter()
+                    .map(|field| {
+                        let key = serde_json::to_string(&field.name).expect("field string");
+                        let ty = self.ctx.pattern_field_type(owner, &field.type_ann);
+                        self.compare_typed(
+                            &ty,
+                            &format!("{left}[{key}]"),
+                            &format!("{right}[{key}]"),
+                            custom,
+                            active,
+                        )
+                    })
+                    .collect();
+                format!(
+                    "({left} === {right} || ({}))",
+                    if parts.is_empty() {
+                        "true".to_owned()
+                    } else {
+                        parts.join(" && ")
+                    }
+                )
+            }
+            TypeDef::Alias(target) => {
+                let ty = self.ctx.pattern_field_type(owner, target);
+                self.compare_typed(&ty, left, right, custom, active)
+            }
+            TypeDef::Union(variants) => {
+                let mut cases = String::new();
+                for variant in variants {
+                    let tag = serde_json::to_string(&variant.name).expect("variant string");
+                    let parts: Vec<_> = variant
+                        .fields
+                        .iter()
+                        .enumerate()
+                        .map(|(index, field)| {
+                            let key = field.name.clone().unwrap_or_else(|| {
+                                crate::type_layout::positional_field_name(
+                                    index,
+                                    variant.fields.len(),
+                                )
+                            });
+                            let key = serde_json::to_string(&key).expect("field string");
+                            let ty = self.ctx.pattern_field_type(owner, &field.type_ann);
+                            self.compare_typed(
+                                &ty,
+                                &format!("{left}[{key}]"),
+                                &format!("{right}[{key}]"),
+                                custom,
+                                active,
+                            )
+                        })
+                        .collect();
+                    cases.push_str(&format!(
+                        "if ({left}.__tag === {tag} && {right}.__tag === {tag}) return {};",
+                        if parts.is_empty() {
+                            "true".to_owned()
+                        } else {
+                            parts.join(" && ")
+                        }
+                    ));
+                }
+                format!("({left} === {right} || (() => {{ {cases} return false; }})())")
+            }
+            TypeDef::StringLiteralUnion(_) => format!("{left} === {right}"),
+        }
+    }
+}

@@ -38,6 +38,94 @@ fn emit_typed(input: &str) -> String {
 }
 
 #[test]
+fn sorting_composition_preserves_ties_inputs_and_short_circuiting() {
+    let output = emit_typed(
+        r#"
+struct Product { id: string, group: string, rating: number }
+export fn direct(xs: Array<Product>): Array<Product> {
+    Array.sortWith(xs, [Compare.asc((x) => x.group), Compare.desc((x) => x.rating)])
+}
+export fn piped(xs: Array<Product>): Array<Product> {
+    xs |> Array.sortWith([Compare.asc((x) => x.group), Compare.desc((x) => x.rating)])
+}
+export fn named(xs: Array<Product>): Array<Product> {
+    const key = (x: Product) => x.group
+    xs |> Array.sortBy(key)
+}
+export fn legacy(xs: Array<Product>): Array<Product> {
+    Array.sortWith(xs, (a, b) => a.rating - b.rating)
+}
+export fn custom(xs: Array<Product>, first: (Product, Product) -> number, next: (Product, Product) -> number): Array<Product> {
+    xs |> Array.sortWith([first, next])
+}
+export fn empty(xs: Array<Product>): Array<Product> { Array.sortWith(xs, []) }
+"#,
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("sorting.ts");
+    std::fs::write(
+        &file,
+        format!(
+            r#"{output}
+const xs = [
+    {{ id: 'a', group: 'b', rating: 1 }},
+    {{ id: 'b', group: 'a', rating: 2 }},
+    {{ id: 'c', group: 'a', rating: 3 }},
+    {{ id: 'd', group: 'a', rating: 3 }},
+];
+const ids = (items: typeof xs) => items.map(item => item.id).join('');
+for (const sort of [direct, piped]) {{
+    const sorted = sort(xs);
+    if (ids(sorted) !== 'cdba' || sorted === xs) throw Error('mixed keys or ties');
+    if (sorted[0] !== xs[2]) throw Error('element identity');
+}}
+if (ids(named(xs)) !== 'bcda') throw Error('named string key');
+if (ids(legacy(xs)) !== 'abcd') throw Error('legacy comparator');
+if (ids(xs) !== 'abcd') throw Error('mutated input');
+let calls = 0;
+const sorted = custom(xs, (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+    () => {{ calls++; throw Error('must short circuit'); }});
+if (calls !== 0 || ids(sorted) !== 'abcd') throw Error('comparator evaluation');
+const unchanged = empty(xs);
+if (ids(unchanged) !== 'abcd' || unchanged === xs) throw Error('empty comparison');
+"#
+        ),
+    )
+    .unwrap();
+    let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../node_modules/typescript/bin/tsc");
+    let checked = std::process::Command::new("bun")
+        .arg(tsc)
+        .args([
+            "--noEmit",
+            "--strict",
+            "--skipLibCheck",
+            "--target",
+            "es2022",
+            "--module",
+            "esnext",
+        ])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(
+        checked.status.success(),
+        "{output}\n{}\n{}",
+        String::from_utf8_lossy(&checked.stdout),
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    let result = std::process::Command::new("bun")
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{output}\n{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[test]
 fn record_destructuring_function_parameters_run_with_aliases() {
     let output = emit_typed(
         "type User = { name: string, age: number }
@@ -828,7 +916,7 @@ const _r = Router(path: "/") |> get("/hello")
 "#;
     let out = emit_typed(src);
     assert!(
-        out.contains("get({"),
+        out.contains("get(Router({"),
         "expected local `get` call, got:\n{out}"
     );
     assert!(
@@ -925,64 +1013,32 @@ fn constructor_named() {
 #[test]
 fn constructor_with_spread() {
     assert_eq!(
-        emit(r#"User(name: "New", ..user)"#),
+        emit(r#"User(...user, name: "New")"#),
         r#"({ ...user, name: "New" });"#
     );
-}
-
-#[test]
-fn constructor_with_defaults_omitted() {
-    let result = emit(
-        r#"
-        struct Config { baseUrl: string, timeout: number = 5000, retries: number = 3 }
-        const c = Config(baseUrl: "https://api.com")
-        "#,
-    );
-    assert!(result.contains(r#"baseUrl: "https://api.com", timeout: 5000, retries: 3"#));
-}
-
-#[test]
-fn constructor_with_defaults_overridden() {
-    let result = emit(
-        r#"
-        struct Config { baseUrl: string, timeout: number = 5000, retries: number = 3 }
-        const c = Config(baseUrl: "https://api.com", timeout: 10000)
-        "#,
-    );
-    assert!(result.contains(r#"baseUrl: "https://api.com", timeout: 10000, retries: 3"#));
-}
-
-#[test]
-fn constructor_all_defaults() {
-    let result = emit(
-        r#"
-        struct Options { timeout: number = 5000, retries: number = 3 }
-        const o = Options()
-        "#,
-    );
-    assert!(result.contains("timeout: 5000, retries: 3"));
 }
 
 // ── Default field optionality in type definitions ───────────
 
 #[test]
-fn record_type_default_fields_are_optional() {
+fn record_defaults_are_optional_only_in_constructor_inputs() {
     let result = emit(
         r#"
         struct Config { baseUrl: string, timeout: number = 5000, retries: number = 3 }
         const c = Config(baseUrl: "https://api.com")
         "#,
     );
-    // Fields with defaults should be optional in the type definition
     assert!(
-        result.contains("timeout?:") && result.contains("retries?:"),
-        "default fields should be optional in type, got: {result}"
+        result.contains("baseUrl: string; timeout: number; retries: number"),
+        "{result}"
     );
-    // Fields without defaults should remain required
-    assert!(
-        !result.contains("baseUrl?:"),
-        "required field should not be optional, got: {result}"
-    );
+    assert!(result.contains(r#""baseUrl": string"#), "{result}");
+    for field in ["timeout", "retries"] {
+        assert!(
+            result.contains(&format!("\"{field}\"?: number")),
+            "{result}"
+        );
+    }
 }
 
 // ── Settable ────────────────────────────────────────────────
@@ -1107,7 +1163,7 @@ fn match_guard_with_binding() {
 #[test]
 fn type_record() {
     let result = emit("struct User { id: string, name: string }");
-    assert_eq!(result, "type User = { id: string; name: string };");
+    assert!(result.contains("type User = { id: string; name: string };"));
 }
 
 #[test]
@@ -1124,11 +1180,10 @@ fn type_alias() {
 }
 
 #[test]
-fn opaque_type_erased() {
-    assert_eq!(
-        emit("opaque type HashedPassword = string"),
-        "type HashedPassword = string;"
-    );
+fn opaque_brand_has_no_public_representation() {
+    let result = emit("#[opaque] export brand HashedPassword = string");
+    assert!(result.contains("unique symbol") && !result.contains("export function HashedPassword"));
+    assert!(!result.contains("export type HashedPassword = string"));
 }
 
 #[test]
@@ -1386,24 +1441,20 @@ fn lambda_multi_arg() {
     assert_eq!(emit("(a, b) => a + b"), "(a, b) => a + b;");
 }
 
-// ── Equality -> structural equality ──────────────────────────
+// ── Equality -> strict JavaScript identity ───────────────────
 
 #[test]
-fn equality_becomes_structural() {
+fn equality_becomes_strict() {
     let result = emit("a == b");
-    assert!(result.contains("__tangiEq(a, b)"));
+    assert!(result.contains("(a) === (b)"));
     let result = emit("a != b");
-    assert!(result.contains("!__tangiEq(a, b)"));
+    assert!(result.contains("(a) !== (b)"));
 }
 
 #[test]
-fn tangi_eq_helper_emitted_when_needed() {
-    // File that uses == should have the __tangiEq helper definition
+fn equality_does_not_emit_structural_helper() {
     let result = emit("a == b");
-    assert!(
-        result.contains("function __tangiEq("),
-        "expected __tangiEq helper to be emitted, got:\n{result}"
-    );
+    assert!(!result.contains("function __tangiEq("));
 }
 
 #[test]
@@ -1417,13 +1468,10 @@ fn tangi_eq_helper_not_emitted_when_not_needed() {
 }
 
 #[test]
-fn tangi_eq_helper_emitted_for_dot_shorthand_eq() {
-    // Dot shorthand with == should emit the helper
+fn dot_shorthand_equality_is_strict() {
     let result = emit("const active = todos |> Array.filter(.done == false)");
-    assert!(
-        result.contains("function __tangiEq("),
-        "expected __tangiEq helper for dot shorthand ==, got:\n{result}"
-    );
+    assert!(!result.contains("function __tangiEq("));
+    assert!(result.contains("=== (false)"));
 }
 
 #[test]
@@ -1607,14 +1655,6 @@ fn array_literal() {
 fn stdlib_array_sort() {
     assert_eq!(
         emit("Array.sort([3, 1, 2])"),
-        "[...[3, 1, 2]].sort((a, b) => a - b);"
-    );
-}
-
-#[test]
-fn stdlib_array_sort_with_calls_the_comparator() {
-    assert_eq!(
-        emit("Array.sortWith([3, 1, 2], (a, b) => a - b)"),
         "[...[3, 1, 2]].sort((a, b) => a - b);"
     );
 }
@@ -2025,16 +2065,6 @@ fn stdlib_pipe_bare() {
     assert_eq!(
         emit("[3, 1, 2] |> Array.sort"),
         "[...[3, 1, 2]].sort((a, b) => a - b);"
-    );
-}
-
-// glb #1492. The pipe form is what the store example uses, and it is the
-// form that dropped the comparator. Pin it so the argument reaches `sort`.
-#[test]
-fn stdlib_pipe_array_sort_with_keeps_the_comparator() {
-    assert_eq!(
-        emit("[3, 1, 2] |> Array.sortWith((a, b) => b - a)"),
-        "[...[3, 1, 2]].sort((a, b) => b - a);"
     );
 }
 
@@ -3494,7 +3524,7 @@ fn brace_construct_with_spread_emits_object_spread() {
         r#"
 struct User { id: string, name: string }
 const base = User { id: "1", name: "Ryan" }
-const updated = User { name: "Sky", ..base }
+const updated = User { ...base, name: "Sky" }
 "#,
     );
     assert!(
@@ -3514,7 +3544,7 @@ const u = User { id, name }
 "#,
     );
     assert!(
-        output.contains("const u = { id, name }"),
+        output.contains("const u = User({ id, name })"),
         "expected shorthand record fields, got:\n{output}"
     );
 }

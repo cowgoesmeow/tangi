@@ -23,7 +23,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   function addToCart(product: Product) {
     setCart((prev) => {
       const idx = prev.findIndex(
-        (item) => item.product.id.value === product.id.value,
+        (item) => item.product.id === product.id,
       );
       if (idx === -1) return [...prev, { product, quantity: 1 }];
       return prev.map((item, i) =>
@@ -35,9 +35,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   function updateQty(productId: ProductId, qty: number) {
     setCart((prev) =>
       qty <= 0
-        ? prev.filter((item) => item.product.id.value !== productId.value)
+        ? prev.filter((item) => item.product.id !== productId)
         : prev.map((item) =>
-            item.product.id.value === productId.value
+            item.product.id === productId
               ? { ...item, quantity: qty }
               : item,
           ),
@@ -46,7 +46,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   function removeFromCart(productId: ProductId) {
     setCart((prev) =>
-      prev.filter((item) => item.product.id.value !== productId.value),
+      prev.filter((item) => item.product.id !== productId),
     );
   }
 

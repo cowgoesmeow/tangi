@@ -113,7 +113,8 @@ type Name = string
 enum UserId { UserId(string), }
 
 // Opaque
-opaque enum Email { Email(string), }
+#[opaque]
+enum Email { Email(string), }
 
 // Deriving traits
 struct Point {
@@ -387,7 +388,7 @@ etc.). Outside those positions they parse as ordinary identifiers.
 
 | Keyword | Acts as keyword when… |
 |---|---|
-| `type` | Starts an item (`type X = ...`, including `opaque type`) |
+| `type` | Starts an item (`type X = ...`) |
 | `opaque` | Precedes `type` |
 | `trusted` | Modifies an `import` (`import trusted { ... }`) |
 | `deriving` | Tails a record type (`... deriving (Display)`) |

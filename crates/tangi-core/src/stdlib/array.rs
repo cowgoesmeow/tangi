@@ -9,9 +9,10 @@ pub fn register(fns: &mut Vec<StdlibFn>) {
     let u = tv(1);
 
     fns.extend([
+        stdlib_fn!("Array", "eq", [array_of(t.clone()), array_of(t.clone())], Type::Bool, "__tangiEq($0, $1)"),
         stdlib_fn!("Array", "sort", [array_of(Type::Number)], array_of(Type::Number), "[...$0].sort((a, b) => a - b)"),
-        stdlib_fn!("Array", "sortBy", [array_of(t.clone()), fun(vec![t.clone()], Type::Number)], array_of(t.clone()), "[...$0].sort((a, b) => ($1)(a) - ($1)(b))"),
-        stdlib_fn!("Array", "sortWith", [array_of(t.clone()), fun(vec![t.clone(), t.clone()], Type::Number)], array_of(t.clone()), "[...$0].sort($1)"),
+        stdlib_fn!("Array", "sortBy", [array_of(t.clone()), fun(vec![t.clone()], Type::TsUnion(vec![Type::Number, Type::String]))], array_of(t.clone()), "(<$T extends unknown>($array: $T[], $key: ($item: $T) => number | string): $T[] => [...$array].sort(($a, $b) => { const $left = $key($a); const $right = $key($b); return $left < $right ? -1 : $left > $right ? 1 : 0; }))($0, $1)"),
+        stdlib_fn!("Array", "sortWith", [array_of(t.clone()), Type::TsUnion(vec![fun(vec![t.clone(), t.clone()], Type::Number), array_of(fun(vec![t.clone(), t.clone()], Type::Number))])], array_of(t.clone()), "(<$T extends unknown>($array: $T[], $compare: (($a: $T, $b: $T) => number) | Array<($a: $T, $b: $T) => number>): $T[] => [...$array].sort(($a, $b) => { if (!Array.isArray($compare)) return $compare($a, $b); for (const $key of $compare) { const $order = $key($a, $b); if ($order !== 0) return $order; } return 0; }))($0, $1)"),
         stdlib_fn!("Array", "map", [array_of(t.clone()), fun(vec![t.clone()], u.clone())], array_of(u.clone()), "$0.map($1)"),
         stdlib_fn!("Array", "filter", [array_of(t.clone()), fun(vec![t.clone()], Type::Bool)], array_of(t.clone()), "$0.filter($1)"),
         stdlib_fn!("Array", "count", [array_of(t.clone()), fun(vec![t.clone()], Type::Bool)], Type::Number, "(<$T extends unknown>($array: $T[], $test: ($item: $T) => boolean) => $array.reduce<number>(($total, $item) => $test($item) ? $total + 1 : $total, 0))($0, $1)"),

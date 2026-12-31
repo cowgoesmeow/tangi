@@ -526,7 +526,7 @@ pub struct ImportedFunction {
     pub name: String,
     pub type_params: Vec<crate::parser::ast::TypeParam>,
     pub params: Vec<crate::parser::ast::Param>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub contracts: Vec<crate::parser::ast::Contract>,
     pub return_type: Option<TypeExpr>,
 }
@@ -570,8 +570,17 @@ pub struct ResolvedImports {
     /// Exported record binding -> exported runtime factory in this module.
     #[serde(default)]
     pub record_factories: HashMap<String, String>,
+    #[serde(default)]
+    pub struct_constructors: std::collections::BTreeSet<String>,
     /// Exported callable contracts, without implementation bodies.
     pub function_decls: Vec<ImportedFunction>,
+    /// Checked predicate signatures retain private validator contracts without
+    /// exporting their implementation bindings.
+    #[serde(default)]
+    pub brand_validator_types: HashMap<String, Vec<TypeExpr>>,
+    /// Only source dependencies used by bounded branded-literal evaluation.
+    #[serde(default)]
+    pub brand_literal_scopes: HashMap<String, Program>,
     #[serde(default)]
     pub value_type_scopes: HashMap<String, PathBuf>,
     #[serde(default)]
@@ -581,7 +590,7 @@ pub struct ResolvedImports {
     /// Receivers whose inherent methods are exported through a public namespace,
     /// rather than as implementation helper bindings.
     #[serde(default)]
-    pub method_namespaces: HashSet<String>,
+    pub method_namespaces: std::collections::BTreeSet<String>,
     /// Trait coherence sees the entire graph, but a bare import can only
     /// emit methods actually exported by its immediate target.
     pub(crate) inherited_impls: Vec<ForBlock>,
@@ -630,6 +639,8 @@ impl ResolvedImports {
         self.trait_decls.retain(|d| !d.internal);
         self.record_bindings.retain(|_, d| !d.internal);
         self.record_factories.retain(|n, _| !names.contains(n));
+        self.struct_constructors
+            .retain(|name| !names.contains(name));
         self.function_decls.retain(|d| !names.contains(&d.name));
         self.const_names.retain(|n| !names.contains(n));
         self.const_annotations.retain(|n, _| !names.contains(n));
@@ -1263,6 +1274,22 @@ fn resolve_from_source<'a>(
         return imports;
     }
     imports.probe_module = resolved_path.to_owned();
+    let imported_constructor_names: HashSet<_> = program
+        .items
+        .iter()
+        .filter_map(|item| {
+            let ItemKind::Import(decl) = &item.kind else {
+                return None;
+            };
+            Some(decl.specifiers.iter().filter_map(|spec| {
+                transitive
+                    .get(&decl.source)
+                    .filter(|module| module.struct_constructors.contains(&spec.name))
+                    .map(|_| spec.alias.as_ref().unwrap_or(&spec.name).clone())
+            }))
+        })
+        .flatten()
+        .collect();
     for module in transitive.values() {
         imports.probe_scopes.extend(module.probe_scopes.clone());
     }
@@ -1327,7 +1354,9 @@ fn resolve_from_source<'a>(
     let mut factories = HashMap::new();
     for item in &program.items {
         match &item.kind {
-            ItemKind::ForBlock(block) if block.trait_name.is_some() => {
+            ItemKind::ForBlock(block)
+                if block.trait_name.as_deref().is_some_and(|name| name != "Eq") =>
+            {
                 if let Some(name) = block.type_name.base_name() {
                     factories.insert(name.clone(), format!("{name}__make"));
                 }
@@ -1368,6 +1397,9 @@ fn resolve_from_source<'a>(
                     .find(|ty| ty.exported && ty.name == spec.name)
             }) {
                 // A re-export renames the nominal declaration itself. Turning a
+                if module.struct_constructors.contains(&spec.name) {
+                    imports.struct_constructors.insert(name.clone());
+                }
                 // struct into a structural alias here discards its impl owner.
                 let exported = if matches!(declaration.def, TypeDef::Record(_)) {
                     let mut exported = declaration.clone();
@@ -1387,9 +1419,12 @@ fn resolve_from_source<'a>(
                 if let Some(origin) = module.origins.get(&spec.name) {
                     imports.origins.insert(name.clone(), origin.clone());
                 }
+                if module.method_namespaces.contains(&spec.name) {
+                    imports.method_namespaces.insert(name.clone());
+                }
                 imports.type_decls.push(exported);
                 for block in &module.for_blocks {
-                    if block.trait_name.is_some()
+                    if block.trait_name.as_deref().is_some_and(|name| name != "Eq")
                         || block.type_name.base_name().as_deref() != Some(spec.name.as_str())
                     {
                         continue;
@@ -1486,6 +1521,7 @@ fn resolve_from_source<'a>(
     // Capture producer evidence before merging consumes dependency bindings.
     // Cache within this graph only: editor overlays/config changes start a new graph.
     let needs_literal_evidence = program.items.iter().any(|item| match &item.kind {
+        ItemKind::TypeDecl(decl) => decl.attrs.brand && !decl.attrs.validators.is_empty(),
         ItemKind::Function(decl) => {
             decl.exported
                 && ((decl.return_type.is_none()
@@ -1563,6 +1599,22 @@ fn resolve_from_source<'a>(
                 }
                 _ => None,
             })
+            .chain(
+                program
+                    .items
+                    .iter()
+                    .flat_map(|item| {
+                        let ItemKind::TypeDecl(decl) = &item.kind else {
+                            return &[][..];
+                        };
+                        decl.attrs.validators.as_slice()
+                    })
+                    .filter_map(|validator| {
+                        types
+                            .get(&validator.predicate.id)
+                            .map(|ty| (validator.predicate.id, ty.clone()))
+                    }),
+            )
             .collect();
         graph
             .literal_evidence
@@ -1598,6 +1650,12 @@ fn resolve_from_source<'a>(
         }
         imports.origins.extend(resolved.origins);
         imports.type_scopes.extend(resolved.type_scopes);
+        imports
+            .brand_validator_types
+            .extend(resolved.brand_validator_types);
+        imports
+            .brand_literal_scopes
+            .extend(resolved.brand_literal_scopes);
         imports
             .inherited_impls
             .append(&mut resolved.inherited_impls);
@@ -1761,6 +1819,13 @@ fn resolve_from_source<'a>(
         match &item.kind {
             ItemKind::TypeDecl(decl) if decl.exported => {
                 exported_type_names.insert(decl.name.clone());
+                if crate::record_resolution::has_struct_constructor_or(
+                    &decl.name,
+                    |name| type_map.get(name),
+                    |name| imported_constructor_names.contains(name),
+                ) {
+                    imports.struct_constructors.insert(decl.name.clone());
+                }
                 // Use the flattened version if available
                 if let Some(flattened) = flattened_map.get(&decl.name) {
                     imports.type_decls.push(flattened.clone());
@@ -1846,6 +1911,29 @@ fn resolve_from_source<'a>(
     }
 
     imports.for_blocks.extend(exported_for_blocks);
+    for declaration in &imports.type_decls {
+        if declaration.exported
+            && exported_type_names.contains(&declaration.name)
+            && ((!declaration.opaque && matches!(declaration.def, TypeDef::Record(_)))
+                || declaration.attrs.eq
+                || declaration.attrs.patch.is_some())
+        {
+            imports.method_namespaces.insert(declaration.name.clone());
+        }
+    }
+    for block in &imports.for_blocks {
+        if block.trait_name.as_deref().is_none_or(|name| name == "Eq")
+            && let Some(owner) = block.type_name.base_name()
+            && exported_type_names.contains(&owner)
+            && imports.type_decls.iter().any(|decl| {
+                decl.exported
+                    && decl.name == owner
+                    && matches!(decl.def, TypeDef::Record(_) | TypeDef::Union(_))
+            })
+        {
+            imports.method_namespaces.insert(owner);
+        }
+    }
 
     // Exported signatures can reach private declarations through other private
     // declarations. Walk each name once so recursive records stay bounded.
@@ -1934,6 +2022,94 @@ fn resolve_from_source<'a>(
                 format!("{}__make", declaration.name),
             );
         }
+    }
+    if let Some(types) = inferred_types {
+        for decl in &all_type_decls {
+            if !decl.attrs.brand || decl.attrs.validators.is_empty() {
+                continue;
+            }
+            let mut generics = HashMap::new();
+            let mut parameters = decl.type_params.iter();
+            let signatures: Option<Vec<_>> = decl
+                .attrs
+                .validators
+                .iter()
+                .map(|validator| {
+                    crate::checker::inferred_type_annotation(
+                        types.get(&validator.predicate.id)?,
+                        validator.span,
+                        &mut |id| {
+                            generics
+                                .entry(id)
+                                .or_insert_with(|| {
+                                    parameters
+                                        .next()
+                                        .cloned()
+                                        .unwrap_or_else(|| format!("T{id}"))
+                                })
+                                .clone()
+                        },
+                    )
+                })
+                .collect();
+            if let Some(signatures) = signatures {
+                imports
+                    .brand_validator_types
+                    .insert(decl.name.clone(), signatures);
+            }
+        }
+    }
+    if all_type_decls
+        .iter()
+        .any(|decl| decl.attrs.brand && !decl.attrs.validators.is_empty())
+    {
+        let bindings: HashMap<_, _> = program
+            .items
+            .iter()
+            .filter_map(|item| match &item.kind {
+                ItemKind::Function(function) => Some((function.name.as_str(), item)),
+                ItemKind::Const(decl) if !decl.mutable => match &decl.binding {
+                    crate::parser::ast::ConstBinding::Name(name) => Some((name.as_str(), item)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        let mut pending = Vec::new();
+        for decl in &all_type_decls {
+            for validator in &decl.attrs.validators {
+                crate::walk::walk_expr(&validator.predicate, &mut |expr| {
+                    if let crate::parser::ast::ExprKind::Identifier(name) = &expr.kind {
+                        pending.push(name.clone());
+                    }
+                });
+            }
+        }
+        let mut seen = HashSet::new();
+        let mut items = Vec::new();
+        while let Some(name) = pending.pop() {
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            let Some(item) = bindings.get(name.as_str()) else {
+                continue;
+            };
+            crate::walk::walk_item(item, &mut |expr| {
+                if let crate::parser::ast::ExprKind::Identifier(name) = &expr.kind {
+                    pending.push(name.clone());
+                }
+            });
+            items.push((*item).clone());
+        }
+        imports.brand_literal_scopes.insert(
+            resolved_path.display().to_string(),
+            Program {
+                items,
+                span: program.span,
+                resolution: Default::default(),
+                recovery: Vec::new(),
+            },
+        );
     }
     nominal_scope::finish(&mut imports, &type_map, &all_type_decls, resolved_path);
 

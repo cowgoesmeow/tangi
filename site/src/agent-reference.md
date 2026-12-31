@@ -1,6 +1,47 @@
-# Tangi 0.49 — compiler and interop contracts
+# Tangi 0.50 — compiler and interop contracts
 
-Compiler `0.49.0`, extension `cowgoesmoo.tangi@0.49.0`, sources `.tg`. Pin with `mise use github:cowgoesmeow/tangi@0.49.0`. [Runnable propagation and chaining cases](https://tangi.cowgoesmoo.org/language/chains/) · [Examples and command reference](https://tangi.cowgoesmoo.org/llms-full.txt)
+Compiler `0.50.0`, extension `cowgoesmoo.tangi@0.50.0`, sources `.tg`. Pin with `mise use github:cowgoesmeow/tangi@0.50.0`. [Runnable propagation and chaining cases](https://tangi.cowgoesmoo.org/language/chains/) · [Examples and command reference](https://tangi.cowgoesmoo.org/llms-full.txt)
+
+## Domain types
+
+Put `#[...]` before visibility. `brand UserId = string` has a direct constructor; `#[opaque]` forbids construction and representation access outside the module. Repeated `#[validate(predicate)]` checks run in order, short-circuit and return the original representation on success. A fallible check returns `Result<(), E>`; Boolean checks allow `message:` and `code:`. An async check makes construction async.
+
+Use `User.Input` for constructor input and `User` after applying defaults. `User { ...other }` projects declared fields. `==` and `!=` compare object identity. Require `#[derive(Eq)]` for generated structural comparison. `#[derive(Patch)]` produces `.diff`, `.patch` and `User.Patch`; `#[sensitive]` does not exclude fields from patching or serialization.
+
+Inspect with `tangi expand src/models.tg --symbol User`. `tangi build --explain-optimizations --json` reports decisions, not timings. `--no-optimize` disables optional optimizations. Preview upgrades with `tangi migrate src --from-049 --dry-run`; review comparisons before acknowledging `--accept-identity-equality`.
+
+### 0.50 implementation checklist
+
+[End-to-end source and TypeScript driver](https://tangi.cowgoesmoo.org/language/dispatch/) · [Defaults and sorting](https://tangi.cowgoesmoo.org/language/data/) · [Upgrade order](https://tangi.cowgoesmoo.org/language/dispatch/#upgrade-a-form-from-049)
+
+```tg title="settings.tg"
+export brand AccountId = number
+#[validate((n) => n >= 1, code: "minimum", message: "Choose at least one day")]
+export brand Days = number
+
+#[derive(Eq, Patch)]
+export struct Alerts { enabled: boolean = true, interval: Days = Days.literal(7) }
+
+#[derive(Eq, Patch)]
+#[patch(skip: [id, token], nested: [alerts])]
+export struct Settings {
+    id: AccountId,
+    #[sensitive] token: string,
+    alerts: Alerts,
+    note: Option<string>,
+}
+
+export fn merge(base: Settings, draft: Settings, latest: Settings): Settings {
+    latest.patch(base.diff(draft))
+}
+```
+
+- Validate raw values **before** constructing records. `Days(0)` fails with `error.code == "minimum"`; `Days.literal(0)` must fail at compile time. Never coerce a dynamic number to a validated brand. Multiple validators run in declaration order. Only use `.literal` for supported constant expressions, not async checks.
+- `Settings.Patch` is a change set, not `Partial<Settings>`. Choose `#[patch(only: [...])]` or `skip:`. Explicit `nested:` recurses into patchable children. An omitted or `Unchanged` field preserves the prior value; `Clear` removes an optional field. Do not send internal change sets as JSON without defining the wire representation. A function-valued field compares by reference.
+- Compare `base` to `draft`, not `latest` to `draft`. Test that updating `alerts.enabled` preserves a simultaneous `alerts.interval` edit and keeps the latest `id` and `token`. Reapplying the same change must return the same reference. A same-field conflict needs a separate revision check.
+- `a |> Settings.eq(b)` compares values. `a == b` compares identity for objects, including arrays. For custom semantics use `impl Eq for T`. Sort with `Array.sortWith(rows, [Compare.desc((r) => r.priority), Compare.asc((r) => r.arrival)])`. Verify tie order and the unchanged source array.
+- For an exported DTO, construct a named projection and assert its actual keys, not only its TypeScript type. `Debug.inspect(x)` returns `x`, including sensitive values. A field marker does not sanitize arbitrary logging, anonymous spreads, serialization or network output.
+- Rebuild consumers after changing attributes, exports or defaults. Compare optimized output against `tangi build src --no-optimize --out-dir baseline` using the same inputs. Assert callback order, errors, side effects and reference equality, not just serialized output. Use `tangi expand` for generated declarations and `--explain-optimizations --json` for decisions.
 
 ## Executable correctness checks
 
@@ -24,7 +65,7 @@ property "an explicit no always wins" (saved: boolean) {
 - Function/method signature before body: zero or more `requires BOOL` (entry), `ensures BOOL` (normal return, including propagation), `invariant BOOL` (both). Guards are active in production. `result` binds only inside ensures, resolved for async functions; no implicit deep copy of inputs, rollback or exceptional-exit guarantee. Use pure expressions; no await or propagating `?` in guards. `a implies b` = `!a || b`, short-circuit, right associative below ||. E034: non-Boolean condition/assertion. E061: statically false entry clause at a resolved call. Dynamic arguments still need runtime checks or proof.
 - `property "name" (param: Type, ...) { ... assert BOOL }`: at least one typed named input and one assertion; no defaults. Generated only in tests. `tangi test file.tg --seed 73 --runs 200`: uint32 seed (default 0x74616e67), runs 1..100000 per property (default 100). Supports Booleans, finite numbers including fractions, strings, literals, nullable values, arrays, tuples, Option, Result and finite structural records/enums/aliases. E062 rejects unsupported generators (e.g. recursive types and callbacks). Keep the body deterministic and inputs immutable. Replay with identical compiler, source, seed and runs. Diagnostic: 1-based case, original and minimal argument lists (`{"$undefined":true}` means undefined), up to 1000 shrink attempts. Not a global minimum or proof.
 - `tangi prove file.tg functionName --json` or quote the property name. `tangi verify file.tg --json` checks targets together, including caller obligations at local calls on reachable paths. Schema 1: inspect `results[].name` and `results[].outcome.status`; require `proved` for each intended target. A target with no obligations is not proof. For a trusted function baseline use `tangi prove file.tg name --against trusted.tg --json`. Proving a callee assumes its entry conditions; prove its callers separately.
-- Proof: local Z3, standalone checked source, pure synchronous explicitly typed nonrecursive functions, Boolean and signed 32-bit integer inputs, safe exact sums/differences, comparisons, conditionals, local bindings, direct calls, concrete records, enums, Option, structural equality and supported match patterns. No general JS/float reasoning, network, mutation or imports. Inspect `outcome.status`: only `proved` certifies the selected obligations. Counterexamples include `inputs` and `result`; unsupported, unknown, missing solver or timeout are not success.
+- Proof: local Z3, standalone checked source, pure synchronous explicitly typed nonrecursive functions, Boolean and signed 32-bit integer inputs, safe exact sums/differences, comparisons, conditionals, local bindings, direct calls, concrete records, enums, Option, scalar equality and supported match patterns. No general JS/float reasoning, network, mutation or imports. Inspect `outcome.status`: only `proved` certifies the selected obligations. Counterexamples include `inputs` and `result`; unsupported, unknown, missing solver or timeout are not success.
 
 ### Explicit library checks and separate predicates
 
@@ -119,4 +160,4 @@ export fn load(read: (AbortSignal) -> Promise<string>): Promise<string> {
 - [Editor](https://tangi.cowgoesmoo.org/projects/editor/#check-and-test-while-editing): restart the matching language server after upgrading. Run `tangi check --watch` and `tangi test --watch` in separate terminals. The test watcher does not check every module. In trusted folders, `tangi.compiler.autoInstall` defaults to `always` (verified managed compiler on supported platforms); use `prompt` or `never` in user settings. Explicit paths and project pins take precedence.
 - Execute: `tangi run FILE [--host bun|node] [-- ARGS...]` compiles the saved runtime graph in a temporary directory, forwards arguments and status, defaults to Bun, and never installs a host. Do not execute untrusted code. `tangi preview FILE` reads unsaved source on stdin, resolves imports relative to FILE, and writes checked TypeScript to stdout without replacing artifacts.
 - Editor: VS Code family (Open VSX or VSIX), Neovim, Zed and Helix. Single-file VS Code Restricted Mode is isolated; full projects require trust. LSP: `textDocument/inlayHint` and operator hover report pipeline input and propagation types. Version pins take precedence over managed patch updates.
-- [Release and checksums](https://github.com/cowgoesmeow/tangi/releases/tag/v0.49.0): if mise has not indexed the tag, use `MISE_USE_VERSIONS_HOST=false mise install github:cowgoesmeow/tangi@0.49.0`. Verify `mise exec -- tangi --version` prints `tangi 0.49.0`.
+- [Release and checksums](https://github.com/cowgoesmeow/tangi/releases/tag/v0.50.0): if mise has not indexed the tag, use `MISE_USE_VERSIONS_HOST=false mise install github:cowgoesmeow/tangi@0.50.0`. Verify `mise exec -- tangi --version` prints `tangi 0.50.0`.

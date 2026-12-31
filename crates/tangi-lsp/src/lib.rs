@@ -1,3 +1,4 @@
+mod attributes;
 mod code_actions;
 mod completion;
 mod completions;
@@ -244,20 +245,8 @@ fn is_word_char(b: u8) -> bool {
 /// cursor is literally on the name token at the definition site, not when
 /// it's on a usage of that name inside the declaration body.
 fn is_cursor_on_def_name(source: &str, cursor_offset: usize, sym: &index::Symbol) -> bool {
-    // The name must appear somewhere near the start of the declaration.
-    // Search for the first occurrence of the name within the item span.
-    let end = sym.end.min(source.len());
-    if sym.start >= end {
-        return false;
-    }
-    let span_slice = &source[sym.start..end];
-    if let Some(rel_pos) = span_slice.find(&sym.name) {
-        let name_start = sym.start + rel_pos;
-        let name_end = name_start + sym.name.len();
-        cursor_offset >= name_start && cursor_offset < name_end
-    } else {
-        false
-    }
+    attributes::name_range(source, sym.start, sym.end, &sym.name)
+        .is_some_and(|(start, end)| start <= cursor_offset && cursor_offset < end)
 }
 
 use tangi_core::find_project_dir;
@@ -312,11 +301,30 @@ impl Document {
             .min_by_key(|member| member.span.len())
     }
 
+    fn associated_type_at_offset(&self, offset: usize) -> Option<&index::Symbol> {
+        let word = word_at_offset(&self.content, offset);
+        let owner = completion::identifier_before_dot(&self.content, offset)?;
+        self.index.symbols.iter().find(|symbol| {
+            symbol.kind == SymbolKind::TYPE_PARAMETER
+                && symbol.owner_type.as_deref() == Some(owner)
+                && symbol.name == word
+        })
+    }
+
     fn method_at_offset(&self, offset: usize) -> Option<&index::Symbol> {
         let word = word_at_offset(&self.content, offset);
         let pipe = completion::is_pipe_context(&self.content, offset);
         let receiver;
-        let owner = if let Some(member) = self.member_at_offset(offset) {
+        let associated_owner =
+            completion::identifier_before_dot(&self.content, offset).filter(|name| {
+                self.index
+                    .symbols
+                    .iter()
+                    .any(|symbol| symbol.owner_type.as_deref() == Some(*name))
+            });
+        let owner = if let Some(owner) = associated_owner {
+            owner
+        } else if let Some(member) = self.member_at_offset(offset) {
             completion::type_base_name(&member.receiver_type)
         } else if pipe {
             receiver = completion::pipe_receiver_type(self, offset)?;
@@ -438,7 +446,7 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("enum", "enum ${1:Name} {\n\t${0:Variant},\n}"),
     ("todo", "todo"),
     ("unreachable", "unreachable"),
-    ("opaque", "opaque type ${1:Name} = ${0:BaseType}"),
+    ("brand", "brand ${1:Name} = ${0:BaseType}"),
 ];
 
 const BUILTINS: &[(&str, &str, &str)] = &[
@@ -1044,7 +1052,25 @@ impl TangiLsp {
         drop(combined);
         let action_diagnostics = code_actions::diagnostic_keys(&diagnostics);
         let type_map = analysed.name_types;
-        let references = analysed.references;
+        let mut references = analysed.references;
+        for (site, definition) in attributes::patch_sites(source, &index) {
+            if let Some(field) = index
+                .symbols
+                .iter()
+                .find(|symbol| symbol.start == definition.start && symbol.end == definition.end)
+            {
+                let definition = references
+                    .definitions()
+                    .find_map(|(_, span)| {
+                        (span.start == definition.start && span.end == definition.end)
+                            .then_some(span)
+                    })
+                    .unwrap_or(definition);
+                references.register_binding(&field.name, definition);
+                references.record(definition, site);
+            }
+        }
+        attributes::record_default_references(source, &typed_program, &mut references);
         let linked_roots = watch::linked_package_roots(uri, &typed_program);
         let typed_program = Some(typed_program);
 

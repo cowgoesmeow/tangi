@@ -5,8 +5,8 @@ script_root=$(cd "$(dirname "$0")" && pwd)
 source_root=$(realpath -e "${1:?pass the wavelength-floe workspace}")
 [[ $source_root == "$(realpath -e "$HOME/hobby/wavelength-floe")" ]]
 previous=$(realpath -e "${2:?pass the previous compiler}")
-[[ $("$previous" --version) == "tangi 0.48.0" ]] || {
-  echo 'The control must be the published Tangi 0.48.0 compiler' >&2
+[[ $("$previous" --version) == "tangi 0.49.0" ]] || {
+  echo 'The control must be the published Tangi 0.49.0 compiler' >&2
   exit 1
 }
 stages=(install)
@@ -15,8 +15,8 @@ if [[ -n ${3:-} ]]; then
   candidate=$(realpath -e "$3")
   previous_version=$("$previous" --version)
   candidate_version=$("$candidate" --version)
-  if [[ $candidate_version != "tangi 0.49.0" ]]; then
-    echo 'Pass the Tangi 0.49.0 candidate for the upgrade rehearsal' >&2
+  if [[ $candidate_version != "tangi 0.50.0" ]]; then
+    echo 'Pass the Tangi 0.50.0 candidate for the upgrade rehearsal' >&2
     exit 1
   fi
   stages+=(upgrade mixed rollback)
@@ -45,10 +45,13 @@ if [[ -n $candidate ]]; then
     "$candidate" verify visibility.tg
     "$candidate" test visibility.tg --seed 73
     "$candidate" build .
+    "$candidate" build . --no-optimize --out-dir plain
     bun --eval '
       import assert from "node:assert/strict";
       import { planVisibility } from "./.tangi/privacy.ts";
-      import { updateVisibility } from "./.tangi/visibility.ts";
+      import { Visibility, updateVisibility } from "./.tangi/visibility.ts";
+      import { Visibility as Plain, updateVisibility as plainUpdate } from "./plain/visibility.ts";
+      import { planVisibility as plainPlan } from "./plain/privacy.ts";
       const records = values => values.flatMap(showEmail => values.flatMap(showPhone =>
         values.map(showLocation => ({ showEmail, showPhone, showLocation }))));
       for (const current of records([false, true])) for (const patch of records([undefined, false, true])) {
@@ -57,6 +60,17 @@ if [[ -n $candidate ]]; then
         const response = planVisibility(current, settings, "org", false);
         assert.equal(response.ok, true);
         assert.deepEqual(response.value, updateVisibility(current, patch));
+        assert.deepEqual(plainPlan(current, settings, "org", false), response);
+        assert.deepEqual(plainUpdate(current, patch), response.value);
+        for (const model of [Visibility, Plain]) {
+          const before = model(current);
+          const delta = model.diff(before, response.value);
+          const after = model.patch(before, delta);
+          assert.deepEqual(after, response.value);
+          assert.equal(model.eq(before, after), before === after);
+          assert.equal(model.patch(after, delta), after);
+          assert.deepEqual(before, current);
+        }
         assert.equal(planVisibility(current, settings, "org", true).ok, patch.showEmail !== false);
       }
       console.log("Wavelength: all 216 visibility pairs agree; volunteer restriction checked separately");'
@@ -179,6 +193,32 @@ for stage in "${stages[@]}"; do
     --module NodeNext --target ES2022 --declaration --emitDeclarationOnly \
     --outDir internal packages/core/src/generated/experience.ts
   sha256sum internal/experience.d.ts >> "$work/$stage.types"
+  # Private structs used in exported signatures acquire non-exported constructor
+  # declarations. Compare every other declaration byte for byte.
+  for file in packages/core/dist/generated/confirmation.d.ts internal/experience.d.ts; do
+    if [[ $stage == install ]]; then
+      cp "$file" "$work/$(basename "$file")"
+    else
+      node --input-type=module - "$file" "$work/$(basename "$file")" <<'JS'
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const [file, original] = process.argv.slice(2);
+const owner = file.endsWith('experience.d.ts') ? 'Experience' : 'Request';
+import { createRequire } from 'node:module';
+const ts = createRequire(`${process.cwd()}/packages/testcore/package.json`)('typescript');
+const text = readFileSync(file, 'utf8');
+const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
+let remaining = text;
+for (const node of [...source.statements].reverse()) {
+  if ((ts.isFunctionDeclaration(node) || ts.isModuleDeclaration(node)) &&
+      node.name?.text === owner && !node.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) {
+    remaining = remaining.slice(0, node.pos) + remaining.slice(node.end);
+  }
+}
+assert.equal(remaining, readFileSync(original, 'utf8'));
+JS
+    fi
+  done
   (cd packages/testcore && bun run test)
   # Resolve the built TypeScript surface explicitly: the package also advertises Tangi source.
   if [[ -n $candidate ]]; then
@@ -188,7 +228,30 @@ for stage in "${stages[@]}"; do
       if [[ $stage == install ]]; then
         "$previous" api snapshot "${api[@]}" --output "$work/installed.json"
       else
-        "$candidate" api check "$work/installed.json" "${api[@]}" --rollback --json
+        "$candidate" api check "$work/installed.json" "${api[@]}" --json
+        if [[ $stage == rollback ]]; then
+          "$candidate" api check "$work/installed.json" "${api[@]}" --rollback --json
+        else
+          # 0.49 has the Greeting type, but no callable Greeting or Greeting.Input.
+          report="$work/$stage.rollback.json"
+          if "$candidate" api check "$work/installed.json" "${api[@]}" --rollback --json > "$report"; then
+            echo 'Expected the new Greeting constructor to require a coordinated rollback' >&2
+            exit 1
+          fi
+          node --input-type=module - "$report" <<'JS'
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const report = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+assert.equal(report.compatible, false);
+assert.deepEqual(report.changes.map(c => [c.direction, c.path, c.export, c.reason]), [
+  ['rollback', '.', 'Greeting', 'value is not compatible'],
+  ['rollback', '.', 'Greeting', 'namespace is not compatible'],
+]);
+assert.equal(report.changes[0].after, '<removed>');
+assert.match(report.changes[1].before, /type Input =/);
+console.log('Rollback requires removing uses of Greeting(input) and Greeting.Input.');
+JS
+        fi
       fi
     )
   fi
@@ -208,8 +271,16 @@ for stage in "${stages[@]}"; do
   if [[ $stage == install ]]; then
     cp -R packages/core/src/generated original
   else
-    diff -u install.types "$stage.types"
-    if [[ $stage == rollback ]]; then diff -r original packages/core/src/generated; fi
+    if [[ $stage == rollback ]]; then
+      diff -u install.types rollback.types
+      diff -r original packages/core/src/generated
+    else
+      stable='packages/testcore/dist/| dist/generated/confirmation\.d\.ts$| internal/experience\.d\.ts$'
+      diff -u <(grep -Ev "$stable" install.types) <(grep -Ev "$stable" "$stage.types")
+      if [[ $stage == mixed ]]; then
+        diff -u <(grep 'packages/testcore/dist/' upgrade.types) <(grep 'packages/testcore/dist/' mixed.types)
+      fi
+    fi
   fi
   if [[ $stage == mixed ]]; then
     mv packages/core/src/generated "$work/mixed-output"

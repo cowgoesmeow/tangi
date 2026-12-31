@@ -87,6 +87,54 @@ pub(super) fn charge_substituted_type_structure(
 }
 
 impl Checker {
+    pub(super) fn input_fields(&self, ty: &Type) -> Option<Vec<(String, Type, bool)>> {
+        let unfolded;
+        let ty = match ty {
+            Type::Named(name) | Type::Applied { name, .. }
+                if !name.ends_with(".Input")
+                    && self.env.lookup_type(name).is_some_and(|info| {
+                        !info.opaque && matches!(info.def, super::TypeDef::Alias(_))
+                    }) =>
+            {
+                unfolded = self
+                    .env
+                    .resolve_to_concrete(ty, &expr::simple_resolve_type_expr);
+                &unfolded
+            }
+            _ => ty,
+        };
+        let Type::Applied { name, args } = ty else {
+            return None;
+        };
+        let owner = name.strip_suffix(".Input")?;
+        let info = self.env.lookup_type(owner)?;
+        let fields = crate::record_resolution::fields(owner, |name| {
+            self.env
+                .lookup_type(name)
+                .filter(|info| !info.opaque)
+                .map(|info| (info.type_params.clone(), info.def.clone()))
+        })?;
+        Some(
+            fields
+                .into_iter()
+                .map(|field| {
+                    let ty = expr::simple_resolve_type_expr(&field.type_ann);
+                    let ty = super::type_var::substitute_params(&ty, &info.type_params, args);
+                    (field.name, ty, field.default.is_some())
+                })
+                .collect(),
+        )
+    }
+
+    pub(super) fn input_concrete(&self, ty: &Type) -> Option<Type> {
+        Some(Type::Record(
+            self.input_fields(ty)?
+                .into_iter()
+                .map(|(name, ty, optional)| (name, if optional { Type::option_of(ty) } else { ty }))
+                .collect(),
+        ))
+    }
+
     pub(crate) fn resolve_type(&mut self, type_expr: &TypeExpr) -> Type {
         if self.type_resolution_depth == 0 {
             self.type_resolution_budget = Some(TYPE_STRUCTURE_BUDGET);
@@ -190,6 +238,9 @@ impl Checker {
                 type_args,
                 bounds,
             } => {
+                if let Some(owner) = name.strip_suffix(".Patch") {
+                    return self.derived_patch_type(owner, type_args, type_expr.span);
+                }
                 if name == "OneOf" {
                     return Type::TsUnion(
                         type_args.iter().map(|arg| self.resolve_type(arg)).collect(),
@@ -655,7 +706,12 @@ impl Checker {
     fn should_expand_named_type(&self, name: &str, info: &super::TypeInfo) -> bool {
         if self.registering_types
             || self.expanding_types.iter().any(|active| active == name)
+            || (info.attrs.brand && !crate::record_resolution::is_scoped_alias(&info.def))
             || (info.opaque && !crate::record_resolution::is_scoped_alias(&info.def))
+            // Sensitive field metadata belongs to the declaration, not its
+            // structural expansion. Keep that identity for presentation while
+            // compatibility still resolves the ordinary structural shape.
+            || self.sensitive_type(&Type::Named(name.to_owned()))
         {
             return false;
         }
@@ -881,6 +937,50 @@ impl Checker {
         span: Span,
     ) -> Type {
         self.mark_type_used(name);
+        if let Some(owner) = name.strip_suffix(".Input") {
+            self.mark_type_used(owner);
+            let Some(info) = self.env.lookup_type(owner).cloned() else {
+                self.emit_error(
+                    format!("unknown input type `{name}`"),
+                    span,
+                    ErrorCode::UndefinedName,
+                    "unknown record",
+                );
+                return Type::Error;
+            };
+            if info.opaque {
+                self.emit_error(
+                    format!("opaque type `{owner}` has no public Input"),
+                    span,
+                    ErrorCode::TypeMismatch,
+                    "use an explicit factory",
+                );
+                return Type::Error;
+            }
+            let Some(_) = crate::record_resolution::fields(owner, |name| {
+                self.env
+                    .lookup_type(name)
+                    .filter(|info| !info.opaque)
+                    .map(|info| (info.type_params.clone(), info.def.clone()))
+            }) else {
+                self.emit_error(
+                    format!("`{owner}` is not a record"),
+                    span,
+                    ErrorCode::TypeMismatch,
+                    "Input requires a record",
+                );
+                return Type::Error;
+            };
+            self.check_type_arg_arity(owner, info.type_params.len(), type_args.len(), span);
+            let args = type_args
+                .iter()
+                .map(|arg| self.resolve_type(arg))
+                .collect::<Vec<_>>();
+            return Type::Applied {
+                name: name.to_owned(),
+                args: args.into(),
+            };
+        }
 
         // A user-declared generic type parameter (`T`, `U`, …) resolves to
         // its hydrated `Generic` variable — each occurrence of the same name
@@ -978,7 +1078,9 @@ impl Checker {
                     self.specialize_type_definition(name, info, args)
                 } else if !type_args.is_empty()
                     && let Some(info) = self.env.lookup_type(name)
-                    && info.opaque
+                    && (info.opaque
+                        || info.attrs.brand
+                        || self.sensitive_type(&Type::Named(name.to_owned())))
                     && matches!(info.def, super::TypeDef::Alias(_))
                 {
                     let expected = info.type_params.len();

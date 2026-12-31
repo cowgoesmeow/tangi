@@ -325,6 +325,8 @@ pub struct Contract<T = ()> {
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FunctionDecl<T = ()> {
+    #[serde(default)]
+    pub inline: bool,
     pub exported: bool,
     /// Package-visible bindings are emitted between modules but are not public API.
     pub internal: bool,
@@ -333,7 +335,7 @@ pub struct FunctionDecl<T = ()> {
     pub type_params: Vec<TypeParam>,
     pub params: Vec<Param<T>>,
     pub return_type: Option<TypeExpr<T>>,
-    #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
+    #[serde(default = "Vec::new")]
     pub contracts: Vec<Contract<T>>,
     pub body: Box<Expr<T>>,
 }
@@ -342,7 +344,7 @@ pub struct FunctionDecl<T = ()> {
 pub struct Param<T = ()> {
     pub name: String,
     pub type_ann: Option<TypeExpr<T>>,
-    pub default: Option<Expr<T>>,
+    pub default: Option<Box<Expr<T>>>,
     /// Destructuring pattern for this parameter: `|{ x, y }| ...`
     /// When present, `name` is a generated identifier and this holds the field names.
     pub destructure: Option<ParamDestructure>,
@@ -365,8 +367,45 @@ pub enum ParamDestructure {
 
 // ── Type Declarations ────────────────────────────────────────────
 
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+pub struct PatchOptions {
+    pub only: Option<Vec<String>>,
+    pub skip: Option<Vec<String>>,
+    pub nested: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Validator<T = ()> {
+    pub predicate: Expr<T>,
+    pub message: Option<String>,
+    pub code: Option<String>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TypeAttributes<T = ()> {
+    pub brand: bool,
+    pub sensitive: bool,
+    pub eq: bool,
+    pub patch: Option<PatchOptions>,
+    pub validators: Vec<Validator<T>>,
+}
+
+impl<T> Default for TypeAttributes<T> {
+    fn default() -> Self {
+        Self {
+            brand: false,
+            sensitive: false,
+            eq: false,
+            patch: None,
+            validators: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TypeDecl<T = ()> {
+    pub attrs: TypeAttributes<T>,
     pub exported: bool,
     /// Package-visible bindings are emitted between modules but are not public API.
     pub internal: bool,
@@ -400,6 +439,8 @@ pub enum RecordEntry<T = ()> {
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RecordField<T = ()> {
+    #[serde(default)]
+    pub sensitive: bool,
     pub name: String,
     pub type_ann: TypeExpr<T>,
     pub default: Option<Expr<T>>,
@@ -545,7 +586,7 @@ impl<T> ForBlock<T> {
 pub struct TestBlock<T = ()> {
     pub name: String,
     /// A property binds generated arguments; an ordinary test has none.
-    #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
+    #[serde(default = "Vec::new")]
     pub params: Vec<Param<T>>,
     pub body: Vec<TestStatement<T>>,
     pub span: Span,
@@ -581,6 +622,57 @@ impl<T> TypeExpr<T> {
             TypeExprKind::Array(_) => Some("Array".to_string()),
             _ => None,
         }
+    }
+}
+
+/// Render source-level types for hover and generated declaration previews.
+pub fn type_expr_to_string<T>(ty: &TypeExpr<T>) -> String {
+    match &ty.kind {
+        TypeExprKind::Named {
+            name, type_args, ..
+        } => {
+            if type_args.is_empty() {
+                name.clone()
+            } else {
+                let args: Vec<String> = type_args.iter().map(type_expr_to_string).collect();
+                format!("{}<{}>", name, args.join(", "))
+            }
+        }
+        TypeExprKind::Record(fields) => {
+            let fs: Vec<String> = fields
+                .iter()
+                .map(|f| format!("{}: {}", f.name, type_expr_to_string(&f.type_ann)))
+                .collect();
+            format!("{{ {} }}", fs.join(", "))
+        }
+        TypeExprKind::Function {
+            params,
+            return_type,
+        } => {
+            let ps: Vec<String> = params
+                .iter()
+                .map(|p| match &p.label {
+                    Some(label) => format!("{label}: {}", type_expr_to_string(&p.type_ann)),
+                    None => type_expr_to_string(&p.type_ann),
+                })
+                .collect();
+            format!(
+                "({}) -> {}",
+                ps.join(", "),
+                type_expr_to_string(return_type)
+            )
+        }
+        TypeExprKind::Array(inner) => format!("Array<{}>", type_expr_to_string(inner)),
+        TypeExprKind::Tuple(parts) => {
+            let ps: Vec<String> = parts.iter().map(type_expr_to_string).collect();
+            format!("({})", ps.join(", "))
+        }
+        TypeExprKind::TypeOf(name) => format!("typeof {name}"),
+        TypeExprKind::Intersection(types) => {
+            let parts: Vec<String> = types.iter().map(type_expr_to_string).collect();
+            parts.join(" & ")
+        }
+        TypeExprKind::StringLiteral(value) => format!("\"{value}\""),
     }
 }
 
@@ -744,6 +836,7 @@ pub enum ExprKind<T = ()> {
     Construct {
         type_name: String,
         spread: Option<Box<Expr<T>>>,
+        /// Ordered fields; positional `Spread` expressions represent value spreads.
         args: Vec<Arg<T>>,
         syntax: ConstructSyntax,
     },
@@ -819,6 +912,7 @@ pub enum ExprKind<T = ()> {
 
     /// Object literal: `{ name: "Alice", age: 30 }`
     /// Fields are (key, value) pairs. Shorthand `{ name }` desugars to `{ name: name }`.
+    /// Spread values have an empty key and `ExprKind::Spread`; their key is ignored.
     Object(Vec<(String, Expr<T>)>),
 
     /// Tuple literal: `(1, 2)`, `("key", 42, true)`

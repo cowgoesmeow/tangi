@@ -31,6 +31,7 @@ pub enum SyntaxKind {
     KW_IF,
     KW_ELSE,
     KW_TYPE,
+    KW_BRAND,
     KW_STRUCT,
     KW_ENUM,
     KW_OPAQUE,
@@ -96,6 +97,8 @@ pub enum SyntaxKind {
     L_BRACKET, // [
     R_BRACKET, // ]
 
+    ATTRIBUTE_START, // #[
+
     // Punctuation
     COMMA,     // ,
     DOT,       // .
@@ -113,6 +116,7 @@ pub enum SyntaxKind {
 
     // ── Composite nodes (grammar productions) ───────────────────
     PROGRAM,
+    ATTRIBUTE,
     IMPORT_DECL,
     IMPORT_SPECIFIER,
     IMPORT_FOR_SPECIFIER,
@@ -164,7 +168,7 @@ pub enum SyntaxKind {
     CALL_EXPR,
     TAGGED_TEMPLATE_EXPR,
     CONSTRUCT_EXPR,
-    /// Brace-form record construction: `Foo { field: expr, ..base }`.
+    /// Brace-form record construction: `Foo { ...base, field: expr }`.
     /// Resolves the type name via the type namespace only; the value
     /// namespace is reserved for `Foo(...)` calls.
     BRACE_CONSTRUCT_EXPR,
@@ -377,6 +381,7 @@ pub fn token_kind_to_syntax(kind: &TokenKind) -> SyntaxKind {
         TokenKind::RightParen => SyntaxKind::R_PAREN,
         TokenKind::LeftBrace => SyntaxKind::L_BRACE,
         TokenKind::RightBrace => SyntaxKind::R_BRACE,
+        TokenKind::AttributeStart => SyntaxKind::ATTRIBUTE_START,
         TokenKind::LeftBracket => SyntaxKind::L_BRACKET,
         TokenKind::RightBracket => SyntaxKind::R_BRACKET,
         TokenKind::Comma => SyntaxKind::COMMA,

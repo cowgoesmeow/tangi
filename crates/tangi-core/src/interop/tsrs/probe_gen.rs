@@ -2573,7 +2573,10 @@ fn expr_to_ts_approx(expr: &Expr) -> String {
         ExprKind::Object(fields) => {
             let fs: Vec<String> = fields
                 .iter()
-                .map(|(key, value)| format!("{key}: {}", expr_to_ts_approx(value)))
+                .map(|(key, value)| match &value.kind {
+                    ExprKind::Spread(inner) => format!("...{}", expr_to_ts_approx(inner)),
+                    _ => format!("{key}: {}", expr_to_ts_approx(value)),
+                })
                 .collect();
             format!("{{ {} }}", fs.join(", "))
         }

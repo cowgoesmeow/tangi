@@ -1,5 +1,15 @@
 # Changelog
 
+## [Tangi 0.50.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.50.0)
+
+[Build a dispatch queue](https://tangi.cowgoesmoo.org/language/dispatch/) to see these features work together, or [review the upgrade steps](https://tangi.cowgoesmoo.org/language/dispatch/#upgrade-a-form-from-049) before migrating a project.
+
+- Give otherwise interchangeable IDs distinct types with `brand`. Add `#[validate]` to check values at construction and `#[opaque]` to keep construction inside the defining module.
+- Construct exported structs from TypeScript with the same defaults as Tangi. Use `User.Input` for inputs, `User` for initialized values and named spreads to project only declared fields.
+- **Breaking:** `==` and `!=` use strict JavaScript equality. Use `#[derive(Eq)]` and `.eq()` for structural comparisons. Review old comparisons before running `tangi migrate src --from-049`; the migration also updates opaque declarations and record spreads.
+- Use `#[derive(Patch)]` to calculate and apply immutable changes, `#[sensitive]` with `Debug.inspect` to hide private values during inspection, and `Compare.asc` and `Compare.desc` for mixed sort directions.
+- Inspect generated declarations with `tangi expand` and call-site optimization decisions with `tangi build --explain-optimizations`.
+
 ## [Tangi 0.49.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.49.0)
 
 - Write `requires`, `ensures` and `invariant` on a function. Refer to its returned value as `result` and express conditional guarantees with `implies`. Calls check these clauses at runtime; the checker also diagnoses known bad arguments.

@@ -198,7 +198,9 @@ property "updating settings twice is idempotent" (
     const once = updateVisibility(current, patch)
     const twice = updateVisibility(once, patch)
 
-    assert once == twice
+    assert once.showEmail == twice.showEmail
+    assert once.showPhone == twice.showPhone
+    assert once.showLocation == twice.showLocation
 }`,
     typescript: `interface Visibility { showEmail: boolean; showPhone: boolean; showLocation: boolean }
 export function updateVisibility(current: Visibility, patch: Partial<Visibility>): Visibility {

@@ -504,10 +504,7 @@ impl<'src> CstParser<'src> {
         self.builder.finish_node();
     }
 
-    /// Parse brace-form record construction: `Foo { field: expr, ..base }`.
-    /// Fields are named-only (no positional args), with optional shorthand
-    /// punning (`{ name }` → `{ name: name }`) and at most one trailing
-    /// `..base` spread.
+    /// Parse ordered record fields and value spreads.
     fn parse_brace_construct_expr(&mut self) {
         self.builder
             .start_node(SyntaxKind::BRACE_CONSTRUCT_EXPR.into());
@@ -516,31 +513,9 @@ impl<'src> CstParser<'src> {
         self.expect(&TokenKind::LeftBrace);
         self.eat_trivia();
 
-        let mut saw_spread = false;
         while !self.at(&TokenKind::RightBrace) && !self.at_end() {
-            if self.at(&TokenKind::DotDot) {
-                if saw_spread {
-                    self.builder.start_node(SyntaxKind::ERROR.into());
-                    self.error("only one spread `..base` is allowed per record construction");
-                    self.bump();
-                    self.eat_trivia();
-                    self.parse_expr();
-                    self.builder.finish_node();
-                } else {
-                    self.builder.start_node(SyntaxKind::SPREAD_EXPR.into());
-                    self.bump(); // ..
-                    self.eat_trivia();
-                    self.parse_expr();
-                    self.builder.finish_node();
-                    saw_spread = true;
-                }
-            } else if saw_spread {
-                self.builder.start_node(SyntaxKind::ERROR.into());
-                self.error(
-                    "spread `..base` must come last — write explicit fields first, then `..base`",
-                );
-                self.parse_brace_construct_field();
-                self.builder.finish_node();
+            if self.at(&TokenKind::DotDotDot) || self.at(&TokenKind::DotDot) {
+                self.parse_value_spread();
             } else {
                 self.parse_brace_construct_field();
             }
@@ -593,41 +568,13 @@ impl<'src> CstParser<'src> {
         self.builder.finish_node();
     }
 
-    /// Parse a comma-separated list of constructor arguments. Accepts named
-    /// fields interspersed with at most one trailing `..base` spread. A
-    /// spread that appears before an explicit field is rejected with a
-    /// diagnostic pointing at the bad position.
+    /// Parse constructor arguments, retaining source order.
     fn parse_constructor_args(&mut self) {
-        let mut saw_spread = false;
         while !self.at(&TokenKind::RightParen) && !self.at_end() {
-            if self.at(&TokenKind::DotDot) {
-                if saw_spread {
-                    self.builder.start_node(SyntaxKind::ERROR.into());
-                    self.error("only one spread `..base` is allowed per constructor");
-                    self.bump();
-                    self.eat_trivia();
-                    self.parse_expr();
-                    self.builder.finish_node();
-                } else {
-                    self.builder.start_node(SyntaxKind::SPREAD_EXPR.into());
-                    self.bump();
-                    self.eat_trivia();
-                    self.parse_expr();
-                    self.builder.finish_node();
-                    saw_spread = true;
-                }
+            if self.at(&TokenKind::DotDotDot) || self.at(&TokenKind::DotDot) {
+                self.parse_value_spread();
             } else {
-                if saw_spread {
-                    // Explicit arg after spread — the old spread-first syntax.
-                    self.builder.start_node(SyntaxKind::ERROR.into());
-                    self.error(
-                        "spread `..base` must come last — write explicit fields first, then `..base`",
-                    );
-                    self.parse_call_arg();
-                    self.builder.finish_node();
-                } else {
-                    self.parse_call_arg();
-                }
+                self.parse_call_arg();
             }
             self.eat_trivia();
             if self.at(&TokenKind::Comma) {
@@ -639,9 +586,20 @@ impl<'src> CstParser<'src> {
         }
     }
 
+    fn parse_value_spread(&mut self) {
+        self.builder.start_node(SyntaxKind::SPREAD_EXPR.into());
+        if self.at(&TokenKind::DotDot) {
+            self.error("legacy `..` record updates were removed; use `...` spreads in source order (put the base first to preserve explicit overrides)");
+        }
+        self.bump();
+        self.eat_trivia();
+        self.parse_expr();
+        self.builder.finish_node();
+    }
+
     // ── Call Arguments ───────────────────────────────────────────
 
-    fn parse_call_arg(&mut self) {
+    pub(super) fn parse_call_arg(&mut self) {
         self.builder.start_node(SyntaxKind::ARG.into());
 
         // Named arg: `label: expr` or punned `label:`.
@@ -1042,6 +1000,9 @@ impl<'src> CstParser<'src> {
             return false;
         }
         let first = &self.tokens[i].kind;
+        if matches!(first, TokenKind::DotDotDot) {
+            return true;
+        }
         if !first.can_name_property() && !matches!(first, TokenKind::String(_)) {
             return false;
         }
@@ -1073,6 +1034,10 @@ impl<'src> CstParser<'src> {
     }
 
     fn parse_object_field(&mut self) {
+        if self.at(&TokenKind::DotDotDot) {
+            self.parse_value_spread();
+            return;
+        }
         self.builder.start_node(SyntaxKind::OBJECT_FIELD.into());
         if self.peek_is(&TokenKind::Colon) {
             if matches!(self.current_kind(), Some(TokenKind::String(_))) {

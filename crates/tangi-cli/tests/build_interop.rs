@@ -819,7 +819,7 @@ fn tangi_barrel_consumers_keep_public_inherent_methods() {
     fs::write(root.join("package.json"), r#"{"type":"commonjs"}"#).unwrap();
     fs::write(
         root.join("owner.tg"),
-        r#"export opaque enum Secret<T> { SecretValue(T), NoSecret }
+        r#"#[opaque] export enum Secret<T> { SecretValue(T), NoSecret }
 export struct User { name: string }
 impl User {
     export fn label(self): string { self.name }

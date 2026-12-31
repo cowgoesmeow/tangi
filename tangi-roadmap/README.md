@@ -1,6 +1,6 @@
 # Tangi roadmap
 
-[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility and rollback](COMPATIBILITY.md) · [Previous release](https://github.com/cowgoesmeow/tangi/releases/tag/v0.48.0)
+[Current tasks](TASKS.md) · [Frozen proposals](PROPOSALS.md) · [Measurements](BASELINE.md) · [Compatibility and rollback](COMPATIBILITY.md) · [Previous release](https://github.com/cowgoesmeow/tangi/releases/tag/v0.49.0)
 
 **Goal:** A TypeScript team can move a domain module to Tangi, use it from an unchanged application, debug it in its normal editor, and ship or roll it back without maintaining a second implementation. Tangi should earn its place through precise types, readable data transformations, exhaustive matching and explicit failure handling. Keep JavaScript's ecosystem, framework tooling and deployment model.
 
@@ -18,7 +18,7 @@ These are related failures, not proof of a single implementation defect. Plan th
 
 ## Sequence and status
 
-**0.49: Write the guarantee beside the function.** Check the same clauses on execution and through local proofs. Require the complete visibility example, including generated properties and negative controls.
+**0.50: Derives and branded values.** Use explicit attributes and direct constructors to express domain constraints in Tangi and TypeScript. The [frozen design](DESIGN-DECISIONS.md) governs implementation; earlier milestones below describe historical goals.
 
 | ID | Proposed slot | Outcome | Depends on | Status |
 |---|---|---|---|---|
@@ -41,7 +41,7 @@ These are related failures, not proof of a single implementation defect. Plan th
 | C4 | 0.46 | Restricted proofs with explicit numeric semantics, assumptions and unknown outcomes | C3 | [Released](https://github.com/cowgoesmeow/tangi/releases/tag/v0.46.0) |
 | A3 | 0.47 | Protected specifications, semantic context and checked agent refactors | C4 | [Released](https://github.com/cowgoesmeow/tangi/releases/tag/v0.47.0) |
 | A4 | 0.48 | Validate mixed TypeScript adoption and rollback on a real application slice | A3 | [Released](https://github.com/cowgoesmeow/tangi/releases/tag/v0.48.0) |
-| C5 | 0.49 | First-class contracts, generated properties, structural proofs and caller obligations | C2–C4, A3 | [Current](TASKS.md) |
+| C5 | 0.49 | First-class contracts, generated properties, structural proofs and caller obligations | C2–C4, A3 | [Shipped 0.49](https://github.com/cowgoesmeow/tangi/tree/v0.49.0/tangi-roadmap); see V00 for suspension |
 
 
 ## 0.41 — Make intent checkable, including for agents

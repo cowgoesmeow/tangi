@@ -28,7 +28,7 @@ export fn HomePage(): JSX.Element {
 
     fn handleToggle(id: string) {
         setTodos(todos |> map((t) => match t.id == id {
-                    true -> Todo { done: !t.done, ..t },
+                    true -> t.patch({ done: !t.done }),
                     false -> t,
                 }))
     }

@@ -161,6 +161,8 @@ pub enum TokenKind {
     LeftBrace,
     /// `}`
     RightBrace,
+    /// `#[`
+    AttributeStart,
     /// `[`
     LeftBracket,
     /// `]`

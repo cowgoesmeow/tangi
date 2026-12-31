@@ -46,7 +46,10 @@ test "a paid transfer books the fee separately" {
     assert paid.receiver == 900
     assert paid.sender == 299
     assert paid.fees == 10
-    assert transfer(book, 1000, 1) == Err("insufficient funds")
+    assert match transfer(book, 1000, 1) {
+        Err(message) -> message == "insufficient funds",
+        Ok(_) -> false,
+    }
 }
 ```
 

@@ -22,6 +22,23 @@ use crate::resolve::ResolvedImports;
 
 use typescript::generator::{TypeContext, TypeScriptGenerator};
 
+/// Resolve inherited fields in the same scope as generated constructor inputs.
+pub fn record_expander(
+    module: &crate::analyse::AnalysedModule,
+) -> impl Fn(&str) -> Option<Vec<crate::parser::ast::TypedRecordField>> {
+    let ctx = TypeContext::from_program(&module.program, &module.resolved_imports, false);
+    move |name| {
+        crate::record_resolution::fields_for_emission(name, |owner| {
+            ctx.type_defs.get(owner).map(|def| {
+                (
+                    ctx.decl_params.get(owner).cloned().unwrap_or_default(),
+                    def.clone(),
+                )
+            })
+        })
+    }
+}
+
 /// Runtime deep-equality helper function name.
 pub(crate) const DEEP_EQUAL_FN: &str = "__tangiEq";
 
@@ -647,7 +664,8 @@ fn collect_value_names_from_item<T>(
     names: &mut HashSet<String>,
 ) {
     match &item.kind {
-        ItemKind::TypeDecl(decl) if decl.exported => {
+        // Private constructors also emit their initializer bodies.
+        ItemKind::TypeDecl(decl) => {
             if let crate::parser::ast::TypeDef::Record(entries) = &decl.def {
                 for entry in entries {
                     if let crate::parser::ast::RecordEntry::Field(field) = entry

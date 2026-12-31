@@ -5,6 +5,7 @@ pub fn register(fns: &mut Vec<StdlibFn>) {
     let t = tv(0);
 
     fns.extend([
+        stdlib_fn!("Set", "eq", [set_of(t.clone()), set_of(t.clone())], Type::Bool, "__tangiEq($0, $1)"),
         stdlib_fn!("Set", "empty", [], set_of(t.clone()), "new Set()"),
         stdlib_fn!("Set", "fromArray", [array_of(t.clone())], set_of(t.clone()), "new Set($0)"),
         stdlib_fn!("Set", "toArray", [set_of(t.clone())], array_of(t.clone()), "[...$0]"),

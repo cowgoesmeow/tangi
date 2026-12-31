@@ -1,11 +1,14 @@
+#[derive(Eq, Patch)]
+#[patch(only: [text, done])]
 export struct Todo {
     id: string,
     text: string,
-    done: boolean,
+    done: boolean = false,
 }
 
 export enum Filter { All, Active, Completed }
 
+#[derive(Eq)]
 export enum Validation { Valid { text: string }, TooShort, TooLong, Empty }
 
 export struct Timestamped {

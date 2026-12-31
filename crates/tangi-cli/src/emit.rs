@@ -593,6 +593,7 @@ fn source_graph<'a>(
             commonjs_dependencies(&file, code, &mut targets, false, Some(&root))?;
             let map = rewrite_inner(
                 &file,
+                path.extension().is_some_and(|ext| ext == "tsx"),
                 code,
                 requests,
                 |name| {
@@ -791,6 +792,7 @@ fn pin_portable_imports(
             .context("missing generated module directory")?;
         let rewrite = rewrite_inner(
             &original,
+            path.extension().is_some_and(|ext| ext == "tsx"),
             code,
             Requests::Runtime,
             |name| {
@@ -1345,7 +1347,7 @@ pub(super) fn module_target<'a>(
 // Bun only dispatches extension-bearing requests to runtime plugin hooks.
 pub(super) fn bundler_imports(
     file: &Path,
-    code: &mut String,
+    module: &mut tangi_core::build::package_compiler::CompiledFile,
     compiler: &PackageCompiler,
     conditions: &[String],
     resolve_imports: bool,
@@ -1353,35 +1355,42 @@ pub(super) fn bundler_imports(
     use tangi_core::resolve::{ImportSource, classify_import, classify_source_for};
     let mut resolutions = BTreeMap::new();
     let dir = file.parent().context("missing module directory")?;
-    rewrite(file, code, Requests::All, |name| {
-        if !name.starts_with('.') {
-            if let Some(target) =
-                classify_source_for(dir, name, compiler.paths(), conditions, Path::is_file)
-                    .map_err(anyhow::Error::msg)?
-                && !target.to_string_lossy().ends_with(".d.ts")
-            {
-                let target = target.canonicalize()?;
-                if resolve_imports {
-                    return Ok(Some(
-                        target.to_str().context("non-UTF-8 import path")?.to_owned(),
-                    ));
+    rewrite_inner(
+        file,
+        module.has_jsx,
+        &mut module.code,
+        Requests::All,
+        |name| {
+            if !name.starts_with('.') {
+                if let Some(target) =
+                    classify_source_for(dir, name, compiler.paths(), conditions, Path::is_file)
+                        .map_err(anyhow::Error::msg)?
+                    && !target.to_string_lossy().ends_with(".d.ts")
+                {
+                    let target = target.canonicalize()?;
+                    if resolve_imports {
+                        return Ok(Some(
+                            target.to_str().context("non-UTF-8 import path")?.to_owned(),
+                        ));
+                    }
+                    resolutions.insert(name.to_owned(), target);
                 }
-                resolutions.insert(name.to_owned(), target);
+                return Ok(None);
             }
-            return Ok(None);
-        }
-        if !name.ends_with(".tg")
-            && let ImportSource::Tangi(path) = classify_import(dir, name, compiler.paths())
-        {
-            let suffix = if path == dir.join(name).with_added_extension("tg") {
-                ".tg"
-            } else {
-                "/index.tg"
-            };
-            return Ok(Some(format!("{name}{suffix}")));
-        }
-        Ok(None)
-    })?;
+            if !name.ends_with(".tg")
+                && let ImportSource::Tangi(path) = classify_import(dir, name, compiler.paths())
+            {
+                let suffix = if path == dir.join(name).with_added_extension("tg") {
+                    ".tg"
+                } else {
+                    "/index.tg"
+                };
+                return Ok(Some(format!("{name}{suffix}")));
+            }
+            Ok(None)
+        },
+        false,
+    )?;
     Ok(resolutions)
 }
 
@@ -1393,7 +1402,10 @@ fn rewrite(
     requests: Requests,
     target: impl FnMut(&str) -> Result<Option<String>>,
 ) -> Result<()> {
-    rewrite_inner(file, code, requests, target, false)?;
+    let jsx = file
+        .extension()
+        .is_some_and(|ext| ext == "tsx" || ext == "jsx");
+    rewrite_inner(file, jsx, code, requests, target, false)?;
     Ok(())
 }
 
@@ -1415,17 +1427,16 @@ impl ModuleCode for Cow<'_, str> {
 
 fn rewrite_inner(
     file: &Path,
+    jsx: bool,
     code: &mut impl ModuleCode,
     requests: Requests,
     mut target: impl FnMut(&str) -> Result<Option<String>>,
     mapped: bool,
 ) -> Result<Option<SourceMap>> {
     let arena = Allocator::default();
-    let kind = if file.extension().is_some_and(|ext| ext == "ts") {
-        SourceType::ts()
-    } else {
-        SourceType::tsx()
-    };
+    // The source is still named .tg, but the formatter may have removed
+    // generic-arrow trailing commas in non-JSX TypeScript.
+    let kind = SourceType::ts().with_jsx(jsx);
     let parsed = Parser::new(&arena, code.as_ref(), kind).parse();
     if let Some(error) = parsed.errors.first() {
         bail!("{}: {error}", file.display());

@@ -42,6 +42,7 @@ pub(crate) struct TypeInfo {
     #[allow(dead_code)]
     pub(crate) def: TypeDef,
     pub(crate) opaque: bool,
+    pub(crate) attrs: crate::parser::ast::TypeAttributes,
     /// Explicit field set before spread flattening; safe for spelling choices.
     pub(crate) complete_record_fields: bool,
     #[allow(dead_code)]
@@ -268,6 +269,14 @@ impl TypeEnv {
                     return self.resolve_to_concrete(&resolved.clone(), resolve_type_fn);
                 }
                 let resolved = resolve_type_fn(type_expr);
+                if let Type::Named(target) | Type::Applied { name: target, .. } = &resolved
+                    && self.lookup_type(target).is_some_and(|target| {
+                        target.attrs.brand
+                            && !crate::record_resolution::is_scoped_alias(&target.def)
+                    })
+                {
+                    return resolved;
+                }
                 self.resolve_to_concrete(&resolved, resolve_type_fn)
             }
         }

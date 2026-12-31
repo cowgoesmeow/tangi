@@ -188,6 +188,36 @@ fn compile_fixture(files: &[(&str, &str)], driver: &str) -> tempfile::TempDir {
 }
 
 #[test]
+fn aliases_export_callable_inputs_and_keep_earlier_field_defaults_across_imports() {
+    compile_fixture(
+        &[
+            (
+                "types",
+                "export struct Entry<T> { value: T, base: number = 3, next: number = self.base + 1 }\nexport type Alias<T> = Entry<T>",
+            ),
+            (
+                "middle",
+                "import { Alias as Imported } from \"./types\"\nexport type Forward<T> = Imported<T>",
+            ),
+            (
+                "main",
+                "import { Forward as Renamed } from \"./middle\"\nexport fn make(input: Renamed.Input<string>): Renamed<string> { Renamed { ...input } }",
+            ),
+        ],
+        r#"import { Alias } from './types.ts';
+import { Forward } from './middle.ts';
+import { make } from './main.ts';
+const input: Alias.Input<string> = { value: 'ok', base: 0 };
+const forwarded: Forward.Input<string> = input;
+const direct = Alias(input);
+const through = Forward(forwarded);
+const tangi = make(forwarded);
+if ([direct, through, tangi].some(value => value.next !== 1 || value.base !== 0 || value.value !== 'ok')) throw Error('alias defaults and inputs');
+"#,
+    );
+}
+
+#[test]
 fn renamed_records_keep_each_producers_shape_defaults_and_exported_signatures() {
     let a = "export struct Update<T> { text: T, left: number = 11, optional: Settable<string> = Unchanged }";
     let b = "export struct Update<T> { count: T, right: number = 22, optional: Settable<string> = Unchanged }";
@@ -412,7 +442,7 @@ if (direct.list[0] !== 2 || remote.box.value !== true) throw Error('nested gener
 
 #[test]
 fn captured_aliases_cannot_cross_opaque_record_boundaries() {
-    let secret = "opaque struct Secret { value: string }\nexport type Public = Secret\ntype Identity<T> = T\nexport type Generic = Identity<Secret>";
+    let secret = "#[opaque] struct Secret { value: string }\nexport type Public = Secret\ntype Identity<T> = T\nexport type Generic = Identity<Secret>";
     let dir = compile_fixture(
         &[
             ("secret", secret),
@@ -492,12 +522,12 @@ if (read(value) !== 3 || read(forwarded) !== 4) throw Error('union alias identit
 #[test]
 fn nested_opaque_inputs_keep_their_producer_identity() {
     let producer = r#"
-opaque struct Secret { value: string }
-opaque type Token = string
+#[opaque] struct Secret { value: string }
+#[opaque] brand Token = string
 export type PublicSecret = Secret
 export type PublicToken = Token
 export struct Envelope { secret: Secret, token: Token }
-export fn token(value: string): Token { value }
+export fn token(value: string): Token { Token(value) }
 export fn carry(secret: Secret, token: Token): Envelope { Envelope { secret, token } }
 "#;
     let main = r#"
@@ -516,7 +546,7 @@ export fn returned(secret: Proof): Remote { carry(secret, token("carried")) }
             ("producer", producer),
             (
                 "other",
-                "opaque type Token = string\nexport fn issue(): Token { \"other\" }",
+                "#[opaque] brand Token = string\nexport fn issue(): Token { Token(\"other\") }",
             ),
             (
                 "barrel",
@@ -526,12 +556,13 @@ export fn returned(secret: Proof): Remote { carry(secret, token("carried")) }
         ],
         r#"
 import { rebuild, forwarded, typed, returned } from './main.ts';
+import { token } from './producer.ts';
 const secret = { value: 'authentic' } as Parameters<typeof rebuild>[0];
-const ticket = 'ticket' as Parameters<typeof typed>[1];
+const ticket: Parameters<typeof typed>[1] = token('ticket');
 for (const value of [rebuild(secret), forwarded(secret), typed(secret, ticket), returned(secret)]) {
   if (value.secret !== secret) throw Error('opaque input identity');
 }
-if (rebuild(secret).token !== 'issued' || forwarded(secret).token !== 'forwarded' || typed(secret, ticket).token !== 'ticket' || returned(secret).token !== 'carried') throw Error('opaque producer values');
+if (rebuild(secret).token !== token('issued') || forwarded(secret).token !== token('forwarded') || typed(secret, ticket).token !== ticket || returned(secret).token !== token('carried')) throw Error('opaque producer values');
 "#,
     );
     let compiler = PackageCompiler::new(dir.path().to_owned()).in_revision();

@@ -14,11 +14,115 @@ Tangi separates structural aliases from nominal data:
 - `type Name = RHS` names an existing **structural** type: record shapes, function types, generic applications, intersections, `typeof`, nullable types and `OneOf<"a", "b">` string unions.
 - `struct Name<T> { field: T }` declares a **nominal record**, constructed with `Name { field: value }`. There is no `=`.
 - `enum Name<T> { A, B(T), C { value: T }, }` declares **nominal variants**, separated by commas. A single-variant wrapper is `enum Id { Id(string), }`.
-- `opaque type Name = string` brands a structural representation; `opaque struct` and `opaque enum` hide nominal fields and constructors outside the defining module.
+- `brand ProductId = number` prevents an ordinary quantity from turning into a product ID. Use `#[opaque]` when only the module that defines a type should construct it.
 
 Call a method as `user.display()` or `User.display(user)`. If a standalone function has the same name, `user |> display` calls that function. Qualifying the method makes the choice explicit.
 
 Aliases must expand to a finite type. For recursive records, use a nominal definition such as `struct Tree { children: Array<Tree> }`.
+
+## Keep a cart edit from changing the product
+
+A product ID and the quantity in a cart both arrive as numbers. Mixing up the two can update the wrong line, and a negative quantity should never reach checkout. Give the ID its own type, and put the quantity check where every caller has to pass it.
+
+```tg
+export brand ProductId = number
+
+#[validate((n) => n > 0, message: "Choose at least one item", code: "quantity")]
+export brand Quantity = number
+
+#[derive(Eq, Patch)]
+#[patch(only: [quantity])]
+export struct Line {
+    id: ProductId,
+    quantity: Quantity,
+    gift: boolean = false,
+}
+```
+
+`ProductId(42)` is still the number `42` at runtime. `Quantity(3)` returns a `Result`: the UI can display the issue without updating the cart. Inside a function that already returns a compatible `Result`, `const qty = Quantity(raw)?` exits on failure. If a second check needs to consult a warehouse, add another `#[validate(checkStock)]` after the cheap check. An async validator makes construction async; await the result before propagating it.
+
+```tg
+fn revise(saved: Line, qty: Quantity): Line {
+    const edited = Line { ...saved, quantity: qty }
+    const changes = saved.diff(edited)
+    saved.patch(changes)
+}
+```
+
+For a local edit, `saved.patch({ quantity: qty })` is enough. Computing the diff separately helps when the form holds a whole draft but the server accepts only changed fields. Even a modified draft ID cannot enter this patch. Omitting a field leaves it alone: a gift does not lose its wrapping just because someone changed the count.
+
+In TypeScript, type your form as `Line.Input`, then call `Line(input)` to fill in `gift`. In Tangi, use the same defaults in `Line { id, quantity }`. When sharing a record with another team, project into a smaller type instead of copying the entire object:
+
+```tg
+struct PickListEntry { id: ProductId, quantity: Quantity }
+
+fn forWarehouse(line: Line): PickListEntry {
+    PickListEntry { ...line }
+}
+```
+
+Only the two declared fields cross that boundary. This matters even if you marked another field `#[sensitive]`: the marker hides values in `Debug.inspect`, not in a JSON response.
+
+## Let the buyer override a sensible default
+
+Most receipts go to the buyer. Asking everyone for a second address adds friction, but a gift order needs an override. Declare the fallback next to the field rather than repeating it in every checkout form.
+
+```tg
+export struct Receipt {
+    buyer: string,
+    recipient: string = self.buyer,
+    copies: number = 1,
+}
+
+fn emailOnly(address: string): Receipt {
+    Receipt { buyer: address, copies: 0 }
+}
+```
+
+Defaults run once, in field order. `self.buyer` is available because it comes first. The explicit `0` survives. If the buyer changes later, the recipient stays as chosen at checkout. Use a method instead if the recipient should always follow the buyer.
+
+```ts
+import { Receipt } from "./receipt";
+
+const gift: Receipt.Input = { buyer: "a@example.org", recipient: "b@example.org" };
+const receipt = Receipt(gift);
+console.log(receipt.copies); // 1
+```
+
+## Check what a hot loop actually emits
+
+Suppose a dashboard converts thousands of packet sizes to bits. Keep the units visible in the source, then ask the compiler whether the conversion still needs a function call.
+
+```tg
+#[inline]
+fn bits(bytes: number): number { bytes * 8 }
+
+export fn packetSizes(bytes: Array<number>): Array<number> {
+    bytes |> Array.map((size) => bits(size))
+}
+```
+
+Run `tangi build src --explain-optimizations` to see which calls changed and why others stayed. `#[inline]` is a request. Combining two array passes, for example, could change which callback throws first. The compiler keeps separate passes when it cannot preserve the order of effects.
+
+For a comparison, build again with `tangi build src --no-optimize --out-dir baseline`. Run both outputs on the same input before timing them. An explanation records a compiler decision, not a speedup. Add `--json` to the explanation command for machine-readable locations and reasons.
+
+## Is the draft still clean?
+
+`saved == edited` asks whether two objects are the **same JavaScript object**. A freshly rebuilt line fails that test even if nothing changed. Use `saved.eq(edited)` or `saved |> Line.eq(edited)` for the values. `#[derive(Eq)]` supplies that comparison; `#[derive(Patch)]` works independently.
+
+When upgrading, run `tangi migrate src --from-049 --dry-run` first. Review each old comparison that needs `.eq()` before passing `--accept-identity-equality`. To see what the compiler generated, run `tangi expand src/cart.tg --symbol Line`.
+
+## Put urgent orders first
+
+Sort the queue by priority descending, then by arrival ascending. The second key breaks ties without reversing the order of every group. Equal pairs keep their original order and the original array stays available for the chronological view.
+
+```tg
+struct Ticket { priority: number, arrival: number }
+
+fn urgentFirst(rows: Array<Ticket>): Array<Ticket> {
+    Array.sortWith(rows, [Compare.desc((t) => t.priority), Compare.asc((t) => t.arrival)])
+}
+```
 
 ## Inherent methods: dot and pipe
 

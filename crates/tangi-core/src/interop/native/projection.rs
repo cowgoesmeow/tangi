@@ -299,6 +299,9 @@ impl<'a> ForeignType<'a> {
         }
         if self.flags == 134_217_728
             && let ExprKind::Object(fields) = &expr.kind
+            && fields
+                .iter()
+                .all(|(_, value)| !matches!(value.kind, ExprKind::Spread(_)))
             && let Some(projected) = self.project_object_union(fields)?
         {
             *optional = false;
@@ -332,6 +335,9 @@ impl<'a> ForeignType<'a> {
             return self.project_callback(params.len());
         }
         if let ExprKind::Object(fields) = &expr.kind
+            && fields
+                .iter()
+                .all(|(_, value)| !matches!(value.kind, ExprKind::Spread(_)))
             && self.can_select_fields()
         {
             if let Some(projected) = self.project_object_literal(fields)? {
@@ -353,7 +359,11 @@ impl<'a> ForeignType<'a> {
                     }
                 }
             }
-            if let TsType::Object(formals) = &mut ty {
+            if let TsType::Object(formals) = &mut ty
+                && fields
+                    .iter()
+                    .all(|(_, value)| !matches!(value.kind, ExprKind::Spread(_)))
+            {
                 formals.retain(|p| fields.iter().any(|(key, _)| key == &p.name));
             }
         }

@@ -10,8 +10,14 @@ use tangi_core::build::{CompiledFile, PackageCompiler};
 pub(super) struct Options {
     path: PathBuf,
     /// Treat all .tg inputs as 0.35 sources (old record declarations become structs)
-    #[arg(long = "from-035", conflicts_with_all = ["analyze", "interactive", "json"])]
+    #[arg(long = "from-035", conflicts_with_all = ["from_049", "analyze", "interactive", "json"])]
     from_035: bool,
+    /// Upgrade 0.49 .tg syntax; comparisons require explicit structural-equality review
+    #[arg(long = "from-049", conflicts_with_all = ["from_035", "analyze", "interactive", "json"])]
+    from_049: bool,
+    /// Confirm every ==/!= comparison was reviewed for 0.50 identity semantics
+    #[arg(long, requires = "from_049")]
+    accept_identity_equality: bool,
     /// Preview the validated conversion without writing files
     #[arg(long)]
     dry_run: bool,
@@ -36,6 +42,8 @@ impl Options {
     pub(super) fn run(self) -> Result<()> {
         if self.from_035 {
             crate::migrate_035::run(&self.path, self.dry_run)
+        } else if self.from_049 {
+            crate::migrate_050::run(&self.path, self.dry_run, self.accept_identity_equality)
         } else if self.analysis.json {
             report_json(&self.path, &mut std::io::stdout().lock())
         } else {

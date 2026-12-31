@@ -10,6 +10,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Session } from 'node:inspector/promises';
 import { buildSync, transformSync } from 'esbuild';
+import { batchFor } from './generated-batch.mjs';
 
 const tangi = `
 fn add(a: number, b: number): number { a + b }
@@ -36,7 +37,7 @@ export fn collections(xs: Array<number>): Array<number> {
 }
 export struct Row { value: number, label: string }
 export fn records(row: Row, next: () -> number): Row {
-    Row { value: next(), ..row }
+    Row { ...row, value: next() }
 }
 export async fn propagation(source: () -> Promise<Result<number, string>>): Result<number, string> {
     const n = (source() |> await)?
@@ -168,88 +169,84 @@ function positiveInteger(name, fallback) {
 export async function workloads(binary, root) {
   const version = execFileSync(resolve(binary), ['--version'], { encoding: 'utf8' }).trim();
   // Row is nominal in both releases; 0.35 typealias would change the workload.
-  const fixture = Number(version.match(/\b0\.(\d+)\./)?.[1]) < 36
-    ? tangi.replace('export struct Row {', 'export type Row = {') : tangi;
+  const minor = Number(version.match(/\b0\.(\d+)\./)?.[1]);
+  const records = minor < 50
+    ? tangi.replace('...row, value: next()', 'value: next(), ..row') : tangi;
+  const fixture = minor < 36
+    ? records.replace('export struct Row {', 'export type Row = {') : records;
   const inputFile = version.startsWith('floe ') ? 'workloads.fl' : 'workloads.tg';
   writeFileSync(join(root, inputFile), fixture);
   execFileSync(resolve(binary), ['build', inputFile, '--emit', 'js', '--out-dir', 'workload-lib'],
     { cwd: root, encoding: 'utf8' });
   writeFileSync(join(root, 'handwritten.ts'), handwritten);
+  const calls = positiveInteger('TANGI_BENCH_CALLS', 8192);
+  const rounds = positiveInteger('TANGI_BENCH_ROUNDS', 7);
+  // Measure the same pair first on every compiler. Loading and timing a
+  // third build changes GC cadence even for byte-identical async functions.
+  const variants = await measurePair(root, 'compiled', 'workload-lib/workloads.js', calls, rounds);
+  if (minor >= 50) {
+    execFileSync(resolve(binary), ['build', inputFile, '--no-optimize', '--emit', 'js', '--out-dir', 'plain-lib'],
+      { cwd: root, encoding: 'utf8' });
+    const [plain] = await measurePair(root, 'unoptimized', 'plain-lib/workloads.js', calls, rounds);
+    variants.push(plain);
+  }
+  return { compiler: version, calls, rounds,
+    allocation_note: 'V8 statistical samples include shared harness overhead; zero samples are valid, not exact allocation counts.',
+    variants };
+}
+
+async function measurePair(root, implementation, file, calls, rounds) {
   const variants = [];
-  for (const [label, filename] of [['compiled', 'workload-lib/workloads.js'], ['handwritten', 'handwritten.ts']]) {
+  const builds = [[implementation, file], ['handwritten', 'handwritten.ts']];
+  for (const [label, filename] of builds) {
     const size = bundle(root, filename, label);
     const api = await import(pathToFileURL(size.path));
     await parity(api);
     const { path: _, ...metrics } = size;
     variants.push({ label, api, ...metrics, cases: [] });
   }
-  const calls = positiveInteger('TANGI_BENCH_CALLS', 8192);
-  const rounds = positiveInteger('TANGI_BENCH_ROUNDS', 7);
-  const xs = Array.from({ length: 64 }, (_, i) => i);
-  const row = { value: 1, label: 'kept' };
-  let current = 0;
-  const source = () => current;
-  const matchSource = () => current % 3;
-  const resultSource = () => Promise.resolve(current % 2 === 0
-    ? { ok: true, value: current } : { ok: false, error: 'stop' });
-  const invoke = (api, name, i) => {
-    current = i;
-    switch (name) {
-      case 'matching': return api.matching(matchSource);
-      case 'nested': return api.nested(i % 20 - 10);
-      case 'pipes': return api.pipes(source);
-      case 'partials': return api.partials(i);
-      case 'collections': return api.collections(xs).length;
-      case 'records': return api.records(row, source).value;
-      case 'strings': return api.strings(i % 2 ? '/users/alice/posts/42' : '/missing').length;
-      case 'propagation': return api.propagation(resultSource);
-      default: throw new Error(name);
-    }
-  };
+  // Keep the shared-dispatch measurements too, including allocation samples.
   for (const name of names) {
-    const batch = name === 'propagation' ? async api => {
-      let sum = 0;
-      for (let i = 0; i < calls; i++) {
-        const result = await invoke(api, name, i);
-        sum += result.ok ? result.value : -1;
-      }
-      return sum;
-    } : api => {
-      let sum = 0;
-      for (let i = 0; i < calls; i++) sum += invoke(api, name, i);
-      return sum;
-    };
-    const checksum = await batch(variants[1].api);
+    const shared = batchFor(name, calls);
+    const checksum = await shared(variants[1].api);
     for (const variant of variants) {
-      assert.equal(await batch(variant.api), checksum);
-      variant.cases.push({ name, calls, checksum, ms: [] });
+      const { batchFor: isolated } = await import(`./generated-batch.mjs?${encodeURIComponent(root)}-${variant.label}-${name}`);
+      variant.batch = isolated(name, calls);
+      assert.equal(await variant.batch(variant.api), checksum);
+      assert.equal(await shared(variant.api), checksum);
+      variant.cases.push({ name, calls, checksum, ms: [], mixed_ms: [] });
     }
-    for (let round = 0; round < rounds; round++) {
-      const order = round % 2 === 0 ? variants : [...variants].reverse();
-      for (const variant of order) {
-        const start = performance.now();
-        const sum = await batch(variant.api);
-        variant.cases.at(-1).ms.push(performance.now() - start);
-        assert.equal(sum, checksum);
+    for (const mixed of [false, true]) {
+      for (let round = 0; round < rounds; round++) {
+        const order = round % 2 === 0 ? variants : [...variants].reverse();
+        for (const variant of order) {
+          const batch = mixed ? shared : variant.batch;
+          const start = performance.now();
+          const sum = await batch(variant.api);
+          const elapsed = performance.now() - start;
+          const sample = variant.cases.at(-1);
+          (mixed ? sample.mixed_ms : sample.ms).push(elapsed);
+          assert.equal(sum, checksum);
+        }
       }
-    }
-    for (const variant of variants) {
-      const sample = variant.cases.at(-1);
-      const sorted = [...sample.ms].sort((a, b) => a - b);
-      const mid = Math.floor(sorted.length / 2);
-      sample.median_ms = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-      const session = new Session();
-      session.connect();
-      try {
-        await session.post('HeapProfiler.startSampling', { samplingInterval: 1024,
-          includeObjectsCollectedByMinorGC: true, includeObjectsCollectedByMajorGC: true });
-        assert.equal(await batch(variant.api), checksum);
-        const { profile } = await session.post('HeapProfiler.stopSampling');
-        sample.sampled_bytes_per_call = profile.samples.reduce((sum, item) => sum + item.size, 0) / calls;
-      } finally { session.disconnect(); }
+      for (const variant of variants) {
+        const sample = variant.cases.at(-1);
+        const sorted = [...(mixed ? sample.mixed_ms : sample.ms)].sort((a, b) => a - b);
+        const mid = Math.floor(sorted.length / 2);
+        sample[mixed ? 'mixed_median_ms' : 'median_ms'] = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+        const batch = mixed ? shared : variant.batch;
+        const session = new Session();
+        session.connect();
+        try {
+          await session.post('HeapProfiler.startSampling', { samplingInterval: 1024,
+            includeObjectsCollectedByMinorGC: true, includeObjectsCollectedByMajorGC: true });
+          assert.equal(await batch(variant.api), checksum);
+          const { profile } = await session.post('HeapProfiler.stopSampling');
+          sample[mixed ? 'mixed_sampled_bytes_per_call' : 'sampled_bytes_per_call'] =
+            profile.samples.reduce((sum, item) => sum + item.size, 0) / calls;
+        } finally { session.disconnect(); }
+      }
     }
   }
-  return { compiler: version,
-    calls, rounds, allocation_note: 'V8 statistical samples include shared harness overhead; zero samples are valid, not exact allocation counts.',
-    variants: variants.map(({ api, ...result }) => result) };
+  return variants.map(({ api, batch, ...result }) => result);
 }

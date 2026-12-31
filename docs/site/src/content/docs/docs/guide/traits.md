@@ -95,7 +95,7 @@ impl Eq for User {
 Tangi has no built-in `deriving` syntax. Derives will arrive via the macro system as `@derive(Trait)` attributes on type declarations, expanding at compile time into generated `impl Trait for Type { ... }` blocks. Until macros land, write the impl by hand — three lines for `Display` is a small price for a simpler surface.
 
 :::note
-`Eq` is special — it's never derivable and never needs a hand-written impl, because structural equality is built-in for all types via `==`.
+Use `#[derive(Eq)]` for structural comparison or implement `eq` yourself. `==` always uses strict JavaScript equality.
 :::
 
 ## What It Compiles To

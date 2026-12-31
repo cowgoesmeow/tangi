@@ -281,8 +281,21 @@ fn render_object(
     out.push('{');
     for (key, e) in fields {
         let start = out.len();
-        write!(out, "{}:", serde_json::to_string(key).ok()?).ok()?;
-        render_variants(out, e, scope, nested, regions, unit_variants, bound_args)?;
+        if let ExprKind::Spread(inner) = &e.kind {
+            out.push_str("...");
+            render_variants(
+                out,
+                inner,
+                scope,
+                nested,
+                regions,
+                unit_variants,
+                bound_args,
+            )?;
+        } else {
+            write!(out, "{}:", serde_json::to_string(key).ok()?).ok()?;
+            render_variants(out, e, scope, nested, regions, unit_variants, bound_args)?;
+        }
         // Only None needs a second range for optional-key omission.
         // Other key diagnostics belong to the object, not its value.
         let e = ungrouped(e);

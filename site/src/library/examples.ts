@@ -38,6 +38,27 @@ export fn sample(): Promise<string> {
     expected: "open",
   },
   {
+    module: "Compare",
+    title: "Handle urgent requests first, oldest first on ties",
+    source: `struct Ticket { priority: number, arrival: number }
+export fn sample(): number {
+    const queue = [Ticket { priority: 1, arrival: 1 }, Ticket { priority: 2, arrival: 4 }, Ticket { priority: 2, arrival: 3 }]
+    const sorted = Array.sortWith(queue, [Compare.desc((t) => t.priority), Compare.asc((t) => t.arrival)])
+    match sorted[0] { Some(ticket) -> ticket.arrival, None -> 0 }
+}`,
+    expected: "3",
+  },
+  {
+    module: "Debug",
+    title: "Trace a payment without printing its token",
+    source: `struct Payment { amount: number, #[sensitive] token: string }
+export fn sample(): number {
+    const payment = Payment { amount: 24, token: "hidden-token" }
+    Debug.inspect(payment).amount
+}`,
+    expected: "24",
+  },
+  {
     module: "Console",
     title: "Print a diagnostic",
     source: `export fn sample(): string {
@@ -68,7 +89,7 @@ export fn sample(): Promise<string> {
     module: "Property",
     title: "Check that reversing twice restores the list",
     source: `export fn sample(): string {
-    Property.arrays(17, 100, (xs) => Array.reverse(Array.reverse(xs)) == xs)
+    Property.arrays(17, 100, (xs) => Array.reverse(Array.reverse(xs)).eq(xs))
     "100 samples passed"
 }`,
     expected: "100 samples passed",

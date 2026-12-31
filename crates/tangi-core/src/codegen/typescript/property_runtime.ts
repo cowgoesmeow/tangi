@@ -5,7 +5,7 @@
     | ["array" | "option", $pSchema]
     | ["choice" | "tuple", $pSchema[]]
     | ["record", [string, $pSchema][]];
-  return <T extends unknown[]>($pSchemas: $pSchema[], $pBody: (...args: T) => Promise<void>) =>
+  return <T extends unknown[]>($pSchemas: $pSchema[], $pBody: (...args: T) => Promise<void>, $pPresentation: (values: unknown[]) => unknown) =>
     async ($pSeed: number, $pRuns: number) => {
       // The runner validates seed and run count before building the test entry.
       let $pState = $pSeed;
@@ -191,7 +191,7 @@
         }
       }
       const $pShow = (v: unknown) =>
-        globalThis.JSON.stringify(v, (_k, x: unknown) =>
+        globalThis.JSON.stringify($pPresentation(v as unknown[]), (_k, x: unknown) =>
           x === undefined ? { $undefined: true } : x,
         );
 
@@ -243,7 +243,7 @@
               $pError.message,
             { cause: $pError },
           ),
-          { seed: $pSeed, case: $pCase, inputs: $pValues },
+          { seed: $pSeed, case: $pCase, inputs: $pPresentation($pValues) },
         );
       }
     };

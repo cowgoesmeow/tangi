@@ -357,14 +357,16 @@ impl Lowerer<'_> {
                 let idents = self.collect_idents_before_lparen(node);
                 let type_name = idents.join(".");
 
-                let mut spread = None;
+                let spread = None;
                 let mut args = Vec::new();
 
                 for child in node.children() {
                     match child.kind() {
                         SyntaxKind::SPREAD_EXPR => {
                             let inner = self.lower_child_exprs(&child).into_iter().next()?;
-                            spread = Some(Box::new(inner));
+                            let spread = self
+                                .expr(ExprKind::Spread(Box::new(inner)), self.node_span(&child));
+                            args.push(Arg::Positional(spread));
                         }
                         SyntaxKind::ARG => {
                             if let Some(arg) = self.lower_arg(&child) {
@@ -399,14 +401,16 @@ impl Lowerer<'_> {
                     }
                 }
 
-                let mut spread = None;
+                let spread = None;
                 let mut args = Vec::new();
 
                 for child in node.children() {
                     match child.kind() {
                         SyntaxKind::SPREAD_EXPR => {
                             let inner = self.lower_child_exprs(&child).into_iter().next()?;
-                            spread = Some(Box::new(inner));
+                            let spread = self
+                                .expr(ExprKind::Spread(Box::new(inner)), self.node_span(&child));
+                            args.push(Arg::Positional(spread));
                         }
                         SyntaxKind::BRACE_CONSTRUCT_FIELD => {
                             if let Some(arg) = self.lower_brace_construct_field(&child) {
@@ -646,6 +650,10 @@ impl Lowerer<'_> {
                                     )
                                 });
                             fields.push((key, value));
+                        }
+                    } else if child.kind() == SyntaxKind::SPREAD_EXPR {
+                        if let Some(value) = self.lower_expr_node(&child) {
+                            fields.push((String::new(), value));
                         }
                     }
                 }
@@ -979,7 +987,7 @@ impl Lowerer<'_> {
         children: &[SyntaxNode],
         block_span: Span,
     ) -> Vec<Item> {
-        let mut items = Vec::new();
+        let mut items = Vec::with_capacity(children.len());
         let mut i = 0;
 
         while i < children.len() {

@@ -229,7 +229,7 @@ export async fn asynchronous(next: () -> Promise<Result<number, string>>) {
 }
 export async fn spread(next: () -> Promise<Result<number, string>>) {
     collect {
-        const row = Row { ..{ value: collect { (next() |> Promise.await)? } } }
+        const row = Row { ...{ value: collect { (next() |> Promise.await)? } } }
         row
     }
 }

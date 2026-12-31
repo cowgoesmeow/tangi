@@ -123,6 +123,10 @@ impl<'src> Lexer<'src> {
             b')' => TokenKind::RightParen,
             b'{' => TokenKind::LeftBrace,
             b'}' => TokenKind::RightBrace,
+            b'#' if self.peek() == Some(b'[') => {
+                self.advance();
+                TokenKind::AttributeStart
+            }
             b'[' => TokenKind::LeftBracket,
             b']' => TokenKind::RightBracket,
             b',' => TokenKind::Comma,
@@ -621,6 +625,21 @@ mod tests {
             .into_iter()
             .map(|t| t.kind)
             .collect()
+    }
+
+    #[test]
+    fn attribute_start_requires_adjacent_delimiters() {
+        assert_eq!(
+            lex("#[x] # ["),
+            vec![
+                TokenKind::AttributeStart,
+                TokenKind::Identifier("x".into()),
+                TokenKind::RightBracket,
+                TokenKind::Identifier("#".into()),
+                TokenKind::LeftBracket,
+                TokenKind::Eof,
+            ]
+        );
     }
 
     #[test]

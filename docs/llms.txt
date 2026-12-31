@@ -4,11 +4,21 @@
 
 Tangi is a programming language that compiles to TypeScript. It targets TypeScript/React developers who want stronger guarantees. The syntax is familiar but stricter: no any, no classes, no exceptions. Nullable data uses `T | null`; only undefined denotes absence. Output is clean, readable .ts/.tsx files with zero runtime dependencies.
 
-## Tangi 0.49
+## Tangi 0.50
 
 Source: `.tg`. Project: `tangi.jsonc`. Build output: `.tangi/`. Declarations: `.d.tg.ts`. Package export condition: `tangi`. Integrations: `@tangilang/*`. Editor: `cowgoesmoo.tangi`.
 
 [Agent reference](https://tangi.cowgoesmoo.org/reference.md) · [Runnable comparisons](https://tangi.cowgoesmoo.org/llms-full.txt)
+
+## Domain types and generated operations (0.50)
+
+- Use `brand UserId = string` and `UserId(raw)`. An ordinary brand widens to its underlying type; raw and unrelated branded arguments cannot substitute for it. `#[opaque]` before visibility restricts construction and representation access to the defining module (brand, struct, enum).
+- `#[validate(check, code: "invalid", message: "Invalid ID")]` on a brand: unary Boolean predicate or `Result<(), E>` check, synchronous or async. Message and code only for Boolean predicates. Repeat to run checks sequentially; first failure wins. Success retains input. Generate primitive property inputs and invoke the constructor inside the property; assert unexpected rejections.
+- `export struct User { name: string, active: boolean = true }` generates a TypeScript `User(input)` and type-only `User.Input` in both languages. Defaulted inputs can be omitted. Defaults run once per construction in declaration order, may read earlier fields as `self.name`, and never replace explicit falsy values. `Option.unwrapOrDefault` requires an accessible zero-argument struct.
+- `PublicUser { ...stored, name: display }` projects onto the destination's declared fields. Evaluate sources once left to right. Anonymous objects retain JS spread behavior. No repeated explicit keys.
+- `#[derive(Eq, Patch)]` before `export struct`. `a.eq(b)`, `User.eq(a, b)` and `a |> User.eq(b)` share one implementation. Patch alone supplies `User.Patch`, `a.diff(b)` and `a.patch(changes)`. Configure with `#[patch(only: [name], nested: [preferences])]` (include nested fields in the selection), or `skip:` instead of `only:`. Omission and `Unchanged` preserve old values. `Clear` only for clearable fields. New references are replacements. No defaults on patch.
+- `#[sensitive]` redacts supported diagnostics and `Debug.inspect`, which returns its input. Not a serialization or patch exclusion. `Array.sortWith(rows, [Compare.desc((r) => r.score), Compare.asc((r) => r.name)])` orders by the first non-tied selector.
+- `tangi expand file.tg [--symbol User]` for generated declarations. `#[inline]` is advisory; use `tangi build --explain-optimizations --json` for decisions, not timings. `--no-optimize` disables optional passes. `tangi migrate src --from-049 --dry-run` previews syntax upgrades. Review every equality before using `--accept-identity-equality`.
 
 ## Executable correctness checks
 
@@ -30,7 +40,7 @@ property "an explicit no always wins" (saved: boolean) {
 - Function/method signature before body: zero or more `requires BOOL` (entry), `ensures BOOL` (normal return, including propagation), `invariant BOOL` (both). Guards are active in production. `result` binds only inside ensures, resolved for async functions; no implicit deep copy of inputs, rollback or exceptional-exit guarantee. Use pure expressions; no await or propagating `?` in guards. `a implies b` = `!a || b`, short-circuit, right associative below ||. E034: non-Boolean condition/assertion. E061: statically false entry clause at a resolved call. Dynamic arguments still need runtime checks or proof.
 - `property "name" (param: Type, ...) { ... assert BOOL }`: at least one typed named input and one assertion; no defaults. Generated only in tests. `tangi test file.tg --seed 73 --runs 200`: uint32 seed (default 0x74616e67), runs 1..100000 per property (default 100). Supports Booleans, finite numbers including fractions, strings, literals, nullable values, arrays, tuples, Option, Result and finite structural records/enums/aliases. E062 rejects unsupported generators (e.g. recursive types and callbacks). Keep the body deterministic and inputs immutable. Replay with identical compiler, source, seed and runs. Diagnostic: 1-based case, original and minimal argument lists (`{"$undefined":true}` means undefined), up to 1000 shrink attempts. Not a global minimum or proof.
 - `tangi prove file.tg functionName --json` or quote the property name. `tangi verify file.tg --json` checks targets together, including caller obligations at local calls on reachable paths. Schema 1: inspect `results[].name` and `results[].outcome.status`; require `proved` for each intended target. A target with no obligations is not proof. For a trusted function baseline use `tangi prove file.tg name --against trusted.tg --json`. Proving a callee assumes its entry conditions; prove its callers separately.
-- Proof: local Z3, standalone checked source, pure synchronous explicitly typed nonrecursive functions, Boolean and signed 32-bit integer inputs, safe exact sums/differences, comparisons, conditionals, local bindings, direct calls, concrete records, enums, Option, structural equality and supported match patterns. No general JS/float reasoning, network, mutation or imports. Inspect `outcome.status`: only `proved` certifies the selected obligations. Counterexamples include `inputs` and `result`; unsupported, unknown, missing solver or timeout are not success.
+- Proof: local Z3, standalone checked source, pure synchronous explicitly typed nonrecursive functions, Boolean and signed 32-bit integer inputs, safe exact sums/differences, comparisons, conditionals, local bindings, direct calls, concrete records, enums, Option, scalar equality and supported match patterns. No general JS/float reasoning, network, mutation or imports. Inspect `outcome.status`: only `proved` certifies the selected obligations. Counterexamples include `inputs` and `result`; unsupported, unknown, missing solver or timeout are not success.
 
 ### Explicit library checks and separate predicates
 
@@ -268,7 +278,7 @@ Tangi separates structural aliases from nominal data:
 - `type Name = RHS` names an existing **structural** type: record shapes, function types, generic applications, intersections, `typeof`, nullable types and `OneOf<"a", "b">` string unions.
 - `struct Name<T> { field: T }` declares a **nominal record**, constructed with `Name { field: value }`. There is no `=`.
 - `enum Name<T> { A, B(T), C { value: T }, }` declares **nominal variants**, separated by commas. A single-variant wrapper is `enum Id { Id(string), }`.
-- `opaque type Name = string` brands a structural representation; `opaque struct` and `opaque enum` hide nominal fields and constructors outside the defining module.
+- `brand Name = string` tags a representation without a wrapper. Use `#[opaque]` before the declaration to hide its representation.
 
 **Upgrading from 0.35:** old `type` records and tagged sums must become `struct` and `enum`, not structural aliases. Rename old `typealias` to `type`, and inherent `for Foo` blocks to `impl Foo`. Keep `impl Trait for Foo` and extension imports (`import { for Foo }`). Remove per-method `export` in trait implementations: visibility comes from the trait. The migrator handles redundant modifiers and unambiguous calls to local nominal methods; review imported calls separately. There are no legacy syntax aliases.
 
@@ -358,7 +368,8 @@ type Handler = (req: Request) -> Promise<Response>
 type Predicate<T> = (T) -> boolean
 
 // Opaque types (only defining module can create/read)
-opaque enum HashedPassword { HashedPassword(string), }
+#[opaque]
+enum HashedPassword { HashedPassword(string), }
 
 // ── Structural string-literal unions / intersections ──
 
@@ -418,8 +429,8 @@ const user = User { id: "1", name: "Ryan", email: "r@test.com" }
 // Field punning: `{ name }` and `{ name: }` both desugar to `{ name: name }`
 const user = User { id, name, email }
 
-// Record spread with `..` — explicit fields first, spread last
-const updated = User { name: "New Name", ..user }
+// Spread the base first, then apply overrides
+const updated = User { ...user, name: "New Name" }
 
 // Empty record
 const nothing = Empty {}
@@ -798,7 +809,7 @@ const user = json |> parse<User>?
 const items = data |> parse<Array<Product>>?
 const point = raw |> parse<{ x: number, y: number }>?
 // parse<T> returns Result<T, Error> — validates unknown data matches the type
-// parse<T> resolves a `type` and an `opaque type` before it checks, so
+// parse<T> resolves a structural alias before it checks, so
 // `type Id = string` validates as a string, not as an object
 // Records (including nominal): validate own fields recursively; extra fields allowed.
 // An absent Option field is None. OneOf checks exact membership. No coercion.
@@ -1150,10 +1161,10 @@ impl Display for User {
 // Import { Display } to use the contract. Trait methods inherit its visibility;
 // do not add per-method visibility modifiers in an implementation.
 
-// Empty impl — legal only if every method has a default. For `Eq` above,
-// `eq` is covered by the compiler's built-in structural equality and
-// `neq` has a default, so the body can be omitted.
-impl Eq for User
+// When only an ID defines equality, write the comparison explicitly.
+impl Eq for User {
+    fn eq(self, other: User): boolean { self.id == other.id }
+}
 
 // Orphan rule: `impl Trait for Type` is legal iff at least one of Trait
 // or Type is declared in the current module. `impl StdTrait for StdType`
@@ -1206,7 +1217,7 @@ export fn App(): JSX.Element {
                     </span>
                     <button onClick={() => setTodos(todos |> map((t) =>
                         match t.id == item.id {
-                            true -> Todo(done: !t.done, ..t),
+                            true -> Todo { ...t, done: !t.done },
                             false -> t,
                         }
                     ))}>
@@ -1380,7 +1391,7 @@ blocks, not object literals.
 | `Some(value)` | `value` |
 | `None` | `undefined` |
 | `User { name: "Ry" }` | `{ name: "Ry" }` |
-| `User { name: "New", ..u }` | `{ ...u, name: "New" }` |
+| `User { ...u, name: "New" }` | `{ ...u, name: "New" }` |
 | `User { name }` (punning) | `{ name: name }` |
 | `f(name: "x", limit: 10)` | `f("x", 10)` (labels erased, reordered to declared param order) |
 | `Console.log(x)` | `console.log(x)` |
@@ -1543,7 +1554,7 @@ export fn load(read: (AbortSignal) -> Promise<string>): Promise<string> {
 
 `tangi build`, `check` and `test` accept `--timings` or `--timings=json` for one run. Read the JSON line from stderr (`command`, `success`, `total_ms`, `phases_ms`); inclusive phase times can overlap.
 
-Build from source with `cargo install --locked --path crates/tangi-cli`. Pin `mise use github:cowgoesmeow/tangi@0.49.0` and verify `mise exec -- tangi --version`. Targets: Linux x64/ARM64 glibc and Windows x64. In trusted folders, `tangi.compiler.autoInstall` defaults to `always` (verified managed compiler on supported platforms); use `prompt` or `never` in user settings. Explicit paths and project pins take precedence.
+Build from source with `cargo install --locked --path crates/tangi-cli`. Pin `mise use github:cowgoesmeow/tangi@0.50.0` and verify `mise exec -- tangi --version`. Targets: Linux x64/ARM64 glibc and Windows x64. In trusted folders, `tangi.compiler.autoInstall` defaults to `always` (verified managed compiler on supported platforms); use `prompt` or `never` in user settings. Explicit paths and project pins take precedence.
 `tangi upgrade --check` queries the signed stable feed. `tangi upgrade` downloads a newer verified compiler to a versioned directory under ~/.local/share/tangi/compilers and prints its path. Requires Node 22+, and system tar for extraction. Does not update PATH or project pins.
 
 `tangi run FILE [--host bun|node] [-- ARGS...]` checks and executes a saved graph with an installed host (default Bun), propagating the exit code. `tangi preview FILE` reads unsaved source on stdin and writes checked TypeScript on stdout, resolving relative to FILE. `tangi explain E005 --json` returns {schema:1,code,help} offline. Unknown or retired codes fail without a JSON success record. Do not execute code to get diagnostics. In Restricted Mode the VS Code extension uses an isolated WASM checker, local completions and formatting. Trust is required for project resolution and executable commands.
@@ -1714,7 +1725,7 @@ Mappings do not bypass runtime checks. Shared declarations must agree across tar
 2. **Return types can be inferred**, including on exports. Use `: T` to fix a public result type. Each generic call infers its own type arguments; repeated occurrences of a type parameter must agree. Imported signatures retain the producer's type bindings.
 3. **match is exhaustive** — all variants must be handled
 4. **`?` only works** inside functions returning `Result` or `Option`; **`|> await` requires** return type `Promise<T>` (or `async fn`)
-5. **`==` is structural equality** — only between compatible types. Null is present and differs from None. Arrays compare lengths and entries. Maps use native keys and structural values; sets use native membership. Insertion order is irrelevant.
+5. **`==` and `!=` follow JavaScript strict equality** — only between compatible types. Objects and arrays compare by identity. Request structural comparisons explicitly with `.eq()`.
 6. **Bracket indexing** — `xs[i]` on `Array<T>` returns `Option<T>` like `Array.at(xs, i)`. Use a record around optional elements to distinguish a missing index from a present `None`. Fixed tuples require an in-range integer literal and return the element itself. Use `Map.get(map, key)` or `Record.get(obj, key)` for dynamic keys.
 7. **npm imports are untrusted by default** — calls auto-wrap in `Result<T, Error>`. `import trusted` changes error handling, not type checking. Missing package: **E013**. Native direct calls require declarations (including `@types/node` for Node); overloads and generic results are resolved per call. Validate `any` or `unknown` in a typed wrapper (**E059**). Compatibility-only calls may still warn **W004**. A destructured `error` field is not necessarily an `Error`; validate unknown values with `parse<{ message: string }>` before reading `.message`.
    For a TypeScript result like `[string, ...number[]]`, expose `{ name: string, values: number[] }` in an adapter. The rest can be empty, so never claim a second element is required.
