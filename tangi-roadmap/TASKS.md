@@ -1,13 +1,18 @@
-# 0.49.0 · First-class correctness
+# 0.50.0 · Derives and branded values
 
-[Previous plan](https://github.com/cowgoesmeow/tangi/blob/v0.48.0/tangi-roadmap/TASKS.md) · [Baseline](BASELINE.md) · [Roadmap](README.md)
+[Previous plan](https://github.com/cowgoesmeow/tangi/blob/v0.49.0/tangi-roadmap/TASKS.md) · [Baseline](BASELINE.md) · [Frozen contracts](PROPOSALS.md) · [Roadmap](README.md)
 
-1. Parse, format, type-check and emit native requires, ensures, invariant, implies and the scoped result binding. Cover early returns, async completion and name collisions.
-2. Generate, replay and shrink typed property inputs. Run generated tests on every test target and strip them from production.
-3. Execute and prove the same clauses. Reject inconsistent assumptions and changed trusted specifications. Never convert an unsupported expression or solver failure into success.
-4. Verify records, payload and unit variants, options and matches, including failing paths and concrete witnesses.
-5. Diagnose statically invalid arguments and prove path-sensitive obligations in callers. Keep runtime checks for dynamic and foreign calls.
-6. Require the original three-clause Wavelength visibility rule, the idempotence property, a broken patch and a weakened guarantee as acceptance cases.
-7. Exercise both documentation audiences, examples, browser playground, formatter, language server, diagnostics, all editor grammars and installed parsing.
+The D01–D14 decisions, including subentries, govern scope. Keep and Change are accepted; Skip and Defer are excluded. Reopen decisions only for concrete blockers. Preserve cross-release contracts without introducing later APIs early.
 
-Promotion requires integrated review, local verification, measured archives, rollback checks and explicit approval of the tested head on [PR 27](https://github.com/cowgoesmeow/tangi/pull/27).
+1. Declaration and field attributes, diagnostics, generated capabilities and expansion (D01, SR06).
+2. Direct brand constructors, nominal identity across packages, opacity and migration (D02, [#29](https://github.com/cowgoesmeow/tangi/issues/29)).
+3. Struct constructors, input types, inline defaults and explicit fallbacks (D03–D04, D11).
+4. Brand validation, repeated checks, typed failures and property testing through underlying values (D05–D06, SR01).
+5. Strict equality migration and explicit structural equality (D07).
+6. Sorting and composable comparisons (D08).
+7. Spreads, typed projection, patch generation, diff and structural sharing (D12–D14, SR06–SR07).
+8. Sensitive data and inspection (D10).
+9. Inlining, safe fusion, direct lowering, opt-out and explanations (D01d–D01g, SR07).
+10. Integrated migration, differential tests, disposable Wavelength exercises, performance and release qualification (Q01–Q02, SR08).
+
+Complete each feature across compiler, TypeScript consumers, diagnostics, formatter, editor tooling, examples, human tutorials and agent references. Preserve property testing through verification suspension (V00). Promotion requires explicit approval of the tested candidate.
