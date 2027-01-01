@@ -108,13 +108,13 @@ fn cache_attribution_distinguishes_standalone_hits_from_configured_builds() {
     let first = build_profile(root);
     assert_eq!(first["counters"]["standalone_hits"], 0);
     assert!(first["phases_ms"]["native_full_emit"].as_f64().unwrap() > 0.0);
-    assert_eq!(first["counters"]["written_files"], 3);
+    assert_eq!(first["counters"]["written_files"], 4);
     assert_eq!(
         first["paths"]["ownership_checked"]
             .as_array()
             .unwrap()
             .len(),
-        3
+        4
     );
     let hit = build_profile(root);
     assert_eq!(hit["counters"]["standalone_hits"], 1);
@@ -122,7 +122,7 @@ fn cache_attribution_distinguishes_standalone_hits_from_configured_builds() {
     assert_eq!(hit["counters"]["written_files"], 0);
     assert_eq!(
         hit["paths"]["ownership_checked"].as_array().unwrap().len(),
-        3
+        4
     );
     assert!(hit["paths"].get("checked").is_none());
     assert!(hit["paths"].get("emitted").is_none());
@@ -164,7 +164,7 @@ fn preserving_host_imports_checks_the_graph_but_emits_only_tangi_roots() {
     ] {
         assert!(profile["phases_ms"][phase].as_f64().unwrap() > 0.0);
     }
-    assert_eq!(profile["counters"]["written_files"], 3);
+    assert_eq!(profile["counters"]["written_files"], 4);
     assert!(!root.join("dist/host.js").exists());
     assert!(!root.join("dist/host.d.ts").exists());
 }
@@ -265,7 +265,12 @@ fn private_body_and_public_signature_edits_report_distinct_work_sets() {
     )
     .unwrap();
     build_profile(root);
-    let consumer_files = ["consumer.js", "consumer.d.ts", "consumer.js.map"];
+    let consumer_files = [
+        "consumer.js",
+        "consumer.d.ts",
+        "consumer.js.map",
+        "consumer.d.ts.map",
+    ];
     let before = output_snapshot(&root.join("dist"), &consumer_files);
     let paths = |profile: &serde_json::Value, work| -> BTreeSet<PathBuf> {
         profile["paths"][work]

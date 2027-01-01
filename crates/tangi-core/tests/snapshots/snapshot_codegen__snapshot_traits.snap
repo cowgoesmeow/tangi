@@ -15,8 +15,8 @@ return User__make(self);
 }
 namespace User {
 export type Input = {
-"name": string;
-"age": number;
+name: string;
+age: number;
 };
 }
 

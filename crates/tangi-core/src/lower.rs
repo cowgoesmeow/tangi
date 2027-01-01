@@ -500,58 +500,57 @@ impl Lowerer<'_> {
         idents
     }
 
-    /// Collect type parameters from `<T, R: Trait>` in function declarations.
-    /// Supports optional trait bounds after `:`.
-    #[allow(clippy::unused_self)]
-    pub(super) fn collect_type_params(&self, node: &SyntaxNode) -> Vec<TypeParam> {
+    /// Collect function generic parameters, including bounds and defaults.
+    pub(super) fn collect_type_params(&mut self, node: &SyntaxNode) -> Vec<TypeParam> {
         let mut params = Vec::new();
         let mut in_angle = false;
-        let mut current_name: Option<String> = None;
+        let mut current: Option<TypeParam> = None;
         let mut after_colon = false;
-
-        for token in node.children_with_tokens() {
-            if let Some(token) = token.as_token() {
+        let mut after_equal = false;
+        for element in node.children_with_tokens() {
+            if let Some(token) = element.as_token() {
                 match token.kind() {
                     SyntaxKind::LESS_THAN => in_angle = true,
-                    SyntaxKind::GREATER_THAN => {
-                        if let Some(name) = current_name.take() {
-                            params.push(TypeParam {
-                                name,
-                                bounds: Vec::new(),
-                            });
+                    SyntaxKind::GREATER_THAN if in_angle => {
+                        if let Some(param) = current.take() {
+                            params.push(param);
                         }
                         break;
                     }
                     SyntaxKind::COMMA if in_angle => {
-                        if let Some(name) = current_name.take() {
-                            params.push(TypeParam {
-                                name,
-                                bounds: Vec::new(),
-                            });
+                        if let Some(param) = current.take() {
+                            params.push(param);
                         }
                         after_colon = false;
+                        after_equal = false;
                     }
-                    SyntaxKind::COLON if in_angle && current_name.is_some() => {
-                        after_colon = true;
-                    }
-                    SyntaxKind::IDENT if in_angle => {
+                    SyntaxKind::COLON if in_angle => after_colon = true,
+                    SyntaxKind::EQUAL if in_angle => after_equal = true,
+                    SyntaxKind::IDENT if in_angle && !after_equal => {
+                        let name = Self::ident_text(token.text()).to_string();
                         if after_colon {
-                            // This ident is a bound — attach to the last param being built
-                            // (current_name is already set, we need to store the bound separately)
-                            // Rebuild: push param with bound
-                            if let Some(name) = current_name.take() {
-                                params.push(TypeParam {
-                                    name,
-                                    bounds: vec![Self::ident_text(token.text()).to_string()],
-                                });
-                                after_colon = false;
+                            if let Some(param) = &mut current {
+                                param.bounds.push(name);
                             }
                         } else {
-                            current_name = Some(Self::ident_text(token.text()).to_string());
+                            current = Some(TypeParam {
+                                name,
+                                bounds: Vec::new(),
+                                default: None,
+                            });
                         }
                     }
                     _ => {}
                 }
+            } else if in_angle
+                && after_equal
+                && let Some(child) = element.as_node()
+                && let Some(param) = &mut current
+            {
+                param.default = child
+                    .children()
+                    .find(|node| node.kind() == SyntaxKind::TYPE_EXPR)
+                    .and_then(|node| self.lower_type_expr(&node));
             }
         }
         params
@@ -711,7 +710,11 @@ impl Lowerer<'_> {
 
     #[allow(clippy::unused_self)]
     pub(super) fn find_binary_op(&self, node: &SyntaxNode) -> Option<BinOp> {
+        let mut has_operand = false;
         for token in node.children_with_tokens() {
+            if token.as_node().is_some() {
+                has_operand = true;
+            }
             if let Some(token) = token.as_token() {
                 let op = match token.kind() {
                     SyntaxKind::PLUS => Some(BinOp::Add),
@@ -721,6 +724,7 @@ impl Lowerer<'_> {
                     SyntaxKind::PERCENT => Some(BinOp::Mod),
                     SyntaxKind::EQUAL_EQUAL => Some(BinOp::Eq),
                     SyntaxKind::BANG_EQUAL => Some(BinOp::NotEq),
+                    SyntaxKind::IDENT if has_operand && token.text() == "is" => Some(BinOp::Is),
                     SyntaxKind::LESS_THAN => Some(BinOp::Lt),
                     SyntaxKind::GREATER_THAN => Some(BinOp::Gt),
                     SyntaxKind::LESS_EQUAL => Some(BinOp::LtEq),
@@ -732,6 +736,14 @@ impl Lowerer<'_> {
                 if op.is_some() {
                     return op;
                 }
+                has_operand |= matches!(
+                    token.kind(),
+                    SyntaxKind::IDENT
+                        | SyntaxKind::NUMBER
+                        | SyntaxKind::STRING
+                        | SyntaxKind::BOOL
+                        | SyntaxKind::NULL
+                );
             }
         }
         None

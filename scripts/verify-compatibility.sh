@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(bun -p 'require("./integrations/core/package.json").version')
-previous=0.50.0
+previous=0.51.0
 if [[ $previous == "$version" ]]; then
   echo 'The control and candidate need distinct mise versions' >&2
   exit 1
@@ -34,9 +34,9 @@ SUMS
     curl -fsSL "https://github.com/cowgoesmeow/tangi/releases/download/v$previous/$archive" -o "$archive"
   done
   cat > SHA256SUMS <<'SUMS'
-80a77b905a4d2ccbdc658be4565f0742fdd711072ed573d076a1f99987d0796b  tangi-linux-arm64.tar.gz
-c80a3cf3ca95924e3c564b77773a0cc86ee3aeb0916ac2fb18e2ef7098c32e34  tangi-linux-x64.tar.gz
-ba0e5b609385deb485660e29df4f208c29707a8d3074145e87be124185deb056  tangi-windows-x64.zip
+09c22eb255ad8dd6e83b8dc1f530e8e7b9e7e75bdcfdcb9e7e374122c994d4c3  tangi-linux-arm64.tar.gz
+e85adfb29ad22558699e5b375f73d0edb64a9000b9f5abb8d409d1ed9953d9d4  tangi-linux-x64.tar.gz
+b23697f5920ecdc90c92545c4b8a356438c24dbaafc99464be4d68749a3ddf7e  tangi-windows-x64.zip
 SUMS
   sha256sum -c SHA256SUMS
 )

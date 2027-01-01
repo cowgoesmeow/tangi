@@ -20,6 +20,18 @@ impl<'a> TypeScriptGenerator<'a> {
         subject: &TypedExpr,
         arms: &[TypedMatchArm],
     ) -> Document {
+        let name = runtime_subject_name(subject, arms);
+        let inserted = name
+            .as_ref()
+            .is_some_and(|name| self.runtime_match_subjects.insert(name.clone()));
+        let result = self.emit_return_match_inner(subject, arms);
+        if inserted {
+            self.runtime_match_subjects.remove(name.as_ref().unwrap());
+        }
+        result
+    }
+
+    fn emit_return_match_inner(&mut self, subject: &TypedExpr, arms: &[TypedMatchArm]) -> Document {
         if subject.id != crate::parser::ast::ExprId::SYNTHETIC
             && self
                 .opaque_representation_name(subject.ty.as_ref())
@@ -194,6 +206,23 @@ impl<'a> TypeScriptGenerator<'a> {
     }
 
     pub(super) fn emit_match(
+        &mut self,
+        subject: &TypedExpr,
+        arms: &[TypedMatchArm],
+        jsx_root: bool,
+    ) -> Document {
+        let name = runtime_subject_name(subject, arms);
+        let inserted = name
+            .as_ref()
+            .is_some_and(|name| self.runtime_match_subjects.insert(name.clone()));
+        let result = self.emit_match_inner(subject, arms, jsx_root);
+        if inserted {
+            self.runtime_match_subjects.remove(name.as_ref().unwrap());
+        }
+        result
+    }
+
+    fn emit_match_inner(
         &mut self,
         subject: &TypedExpr,
         arms: &[TypedMatchArm],
@@ -905,4 +934,15 @@ fn escape_regex(s: &str) -> String {
         }
     }
     result
+}
+
+fn runtime_subject_name(subject: &TypedExpr, arms: &[TypedMatchArm]) -> Option<String> {
+    if arms.iter().any(
+        |arm| matches!(&arm.pattern.kind, PatternKind::Binding(name) if name.starts_with("$is")),
+    ) && let ExprKind::Identifier(name) = &subject.kind
+    {
+        Some(name.clone())
+    } else {
+        None
+    }
 }

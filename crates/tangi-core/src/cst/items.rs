@@ -40,6 +40,7 @@ impl<'src> CstParser<'src> {
 
         let brand = self.at_identifier("brand") && self.peek_is_ident();
         if attributed
+            && !self.at(&TokenKind::Const)
             && !brand
             && !self.at_any(&[
                 TokenKind::Struct,
@@ -48,7 +49,7 @@ impl<'src> CstParser<'src> {
                 TokenKind::Async,
             ])
         {
-            self.error("expected a brand, struct, enum or function after attributes");
+            self.error("expected a brand, struct, enum, const or function after attributes");
         }
         match self.current_kind() {
             Some(TokenKind::Import) if !exported => {
@@ -138,13 +139,6 @@ impl<'src> CstParser<'src> {
                 self.parse_type_decl();
                 self.builder.finish_node();
             }
-            Some(TokenKind::For) => {
-                self.error("use `impl Type { ... }` for inherent methods");
-                self.builder
-                    .start_node_at(checkpoint, SyntaxKind::ERROR.into());
-                self.bump();
-                self.builder.finish_node();
-            }
             _ if self.at_identifier("typealias") && self.peek_is_ident() => {
                 self.error("use `type Name = ...` for structural aliases");
                 self.builder
@@ -212,7 +206,15 @@ impl<'src> CstParser<'src> {
             if self.at_property_name() {
                 if !matches!(
                     self.current_text(),
-                    "opaque" | "validate" | "derive" | "patch" | "sensitive" | "inline"
+                    "opaque"
+                        | "validate"
+                        | "derive"
+                        | "patch"
+                        | "sensitive"
+                        | "inline"
+                        | "overload"
+                        | "class"
+                        | "satisfies"
                 ) {
                     self.error(&format!("unsupported attribute `{}`", self.current_text()));
                 }
@@ -929,7 +931,9 @@ impl<'src> CstParser<'src> {
     fn parse_record_field(&mut self) {
         self.builder.start_node(SyntaxKind::RECORD_FIELD.into());
         self.parse_attributes();
-        if self.at_identifier("readonly") && !self.peek_is(&TokenKind::Colon) {
+        while (self.at_identifier("readonly") || self.at_identifier("private"))
+            && !self.peek_is(&TokenKind::Colon)
+        {
             self.bump();
             self.eat_trivia();
         }

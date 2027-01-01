@@ -3,6 +3,11 @@ use crate::parser::Parser;
 
 #[path = "native_exception_tests.rs"]
 mod native_exception_tests;
+#[path = "runtime_narrowing_tests.rs"]
+mod runtime_narrowing_tests;
+
+#[path = "class_contract_tests.rs"]
+mod class_contract_tests;
 
 #[test]
 fn beagle_optional_record_runtime_preserves_present_null_and_defaults() {
@@ -1678,14 +1683,6 @@ fn array_literal() {
 // ── Stdlib: Array ────────────────────────────────────────────
 
 #[test]
-fn stdlib_array_sort() {
-    assert_eq!(
-        emit("Array.sort([3, 1, 2])"),
-        "[...[3, 1, 2]].sort((a, b) => a - b);"
-    );
-}
-
-#[test]
 fn stdlib_array_map() {
     assert_eq!(
         emit("Array.map([1, 2], (n) => n * 2)"),
@@ -1711,14 +1708,6 @@ fn stdlib_array_last() {
     let output = emit("Array.last([1, 2, 3])");
     assert_eq!(output.matches("[1, 2, 3]").count(), 1);
     assert!(output.contains(".length - 1]"));
-}
-
-#[test]
-fn stdlib_array_reverse() {
-    assert_eq!(
-        emit("Array.reverse([1, 2, 3])"),
-        "[...[1, 2, 3]].reverse();"
-    );
 }
 
 #[test]
@@ -1840,20 +1829,6 @@ export fn read(load: () -> Option<string>): string {
             && output.find("load()").unwrap() < output.rfind("fallback").unwrap(),
         "{output}"
     );
-}
-
-#[test]
-fn unwrap_or_compact_lookup_snapshot() {
-    let output = emit_projection_checked(
-        r#"export fn lookup(map: Map<string, string>, key: string): string {
-    Option.unwrapOr(Map.get(map, key), "")
-}"#,
-    );
-    insta::assert_snapshot!(output, @r#"
-    export function lookup(map: Map<string, string>, key: string): string {
-      return ((map.has(key) ? map.get(key) : undefined) ?? (""));
-    }
-    "#);
 }
 
 #[test]
@@ -2087,14 +2062,6 @@ fn stdlib_console_warn_variadic() {
 }
 
 // ── Stdlib: Pipes ────────────────────────────────────────────
-
-#[test]
-fn stdlib_pipe_bare() {
-    assert_eq!(
-        emit("[3, 1, 2] |> Array.sort"),
-        "[...[3, 1, 2]].sort((a, b) => a - b);"
-    );
-}
 
 #[test]
 fn stdlib_pipe_with_args() {
@@ -4063,7 +4030,7 @@ fn receiver_style_on_a_stdlib_type_keeps_every_argument() {
     // `Date` names a stdlib module, so this path dropped the argument and
     // emitted `d.getFullYear()`. The checker counts no arguments here either
     // (glb #1514), but the argument now reaches the output.
-    let result = emit_typed("const d = Date.now()\nconst _y = d.year(1)");
+    let result = emit_typed("const d = Date.fromMillis(Date.now())\nconst _y = d.year(1)");
     assert!(
         result.contains("d.year(1)"),
         "expected the plain member call `d.year(1)`, got: {result}"

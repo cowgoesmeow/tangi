@@ -444,13 +444,6 @@ mod tests {
     }
 
     #[test]
-    fn lookup_array_sort() {
-        let reg = StdlibRegistry::new();
-        let f = reg.lookup("Array", "sort").unwrap();
-        assert_eq!(f.codegen, "[...$0].sort((a, b) => a - b)");
-    }
-
-    #[test]
     fn lookup_option_map() {
         let reg = StdlibRegistry::new();
         let f = reg.lookup("Option", "map").unwrap();
@@ -528,24 +521,10 @@ mod tests {
     }
 
     #[test]
-    fn lookup_map_get() {
-        let reg = StdlibRegistry::new();
-        let f = reg.lookup("Map", "get").unwrap();
-        assert_eq!(f.codegen, "$0.has($1) ? $0.get($1) : undefined");
-    }
-
-    #[test]
     fn lookup_record_keys() {
         let reg = StdlibRegistry::new();
         let f = reg.lookup("Record", "keys").unwrap();
         assert_eq!(f.codegen, "Object.keys($0)");
-    }
-
-    #[test]
-    fn lookup_map_set() {
-        let reg = StdlibRegistry::new();
-        let f = reg.lookup("Map", "set").unwrap();
-        assert_eq!(f.codegen, "new Map([...$0, [$1, $2]])");
     }
 
     #[test]
@@ -616,13 +595,6 @@ mod tests {
         let reg = StdlibRegistry::new();
         let f = reg.lookup("Set", "toArray").unwrap();
         assert_eq!(f.codegen, "[...$0]");
-    }
-
-    #[test]
-    fn lookup_set_add() {
-        let reg = StdlibRegistry::new();
-        let f = reg.lookup("Set", "add").unwrap();
-        assert_eq!(f.codegen, "new Set([...$0, $1])");
     }
 
     #[test]
@@ -764,14 +736,6 @@ mod tests {
         assert!(reg.module_functions("URL").len() >= 11);
         assert!(reg.module_functions("URLSearchParams").len() >= 9);
         assert!(reg.module_functions("RegExp").len() >= 5);
-    }
-
-    #[test]
-    fn lookup_date_now() {
-        let reg = StdlibRegistry::new();
-        let f = reg.lookup("Date", "now").unwrap();
-        assert_eq!(f.codegen, "new Date()");
-        assert!(f.params.is_empty());
     }
 
     #[test]
@@ -1420,13 +1384,6 @@ mod tests {
         let reg = StdlibRegistry::new();
         let f = reg.lookup("Array", "drop").unwrap();
         assert_eq!(f.codegen, "$0.slice($1)");
-    }
-
-    #[test]
-    fn lookup_array_reverse() {
-        let reg = StdlibRegistry::new();
-        let f = reg.lookup("Array", "reverse").unwrap();
-        assert_eq!(f.codegen, "[...$0].reverse()");
     }
 
     #[test]

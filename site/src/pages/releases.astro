@@ -33,6 +33,51 @@ const current = existsSync(feed) ? authenticate(readFileSync(feed, "utf8")) : un
         <a href="/releases/stable.json">Signed checksums</a>
       </section>
     )}
+    <section id="v0.52.0">
+      <h2>0.52.0 · One roster, two very different screens</h2>
+      <a href="https://github.com/cowgoesmeow/tangi/releases/tag/v0.52.0">Release assets</a>
+      <p>
+        A mobile crew needs travel time. A fixed post needs capacity.{" "}
+        <a href="/tutorials/roster/">Build one lookup</a> that tells each caller exactly what it can
+        display.
+      </p>
+      <ul>
+        <li>
+          <a href="/tutorials/roster/#give-each-screen-the-result-it-asked-for">
+            Checked overloads
+          </a>{" "}
+          keep literal choices precise alongside generic defaults, NoInfer and foreign callback
+          types.
+        </li>
+        <li>
+          <a href="/tutorials/roster/#when-a-record-needs-a-prototype">
+            Class-backed structs and contracts
+          </a>{" "}
+          make methods available to JavaScript.{" "}
+          <a href="/tutorials/roster/#keep-a-token-out-of-the-roster">Private storage and Secret</a>{" "}
+          help keep credentials off the board.
+        </li>
+        <li>
+          <a href="/tutorials/roster/#recover-from-one-failure-not-every-failure">
+            Selective catches and runtime tests
+          </a>{" "}
+          let a missing seat and a network outage take different paths.
+        </li>
+        <li>
+          <strong>Breaking:</strong>{" "}
+          <a href="/tutorials/updates/#preview-a-change-without-committing-it">
+            native collection operations mutate
+          </a>
+          . Use <code>with</code> and <code>without</code> for copies.{" "}
+          <a href="/tutorials/updates/#choose-a-clock">Date.now()</a> now returns milliseconds.
+        </li>
+        <li>
+          <a href="/tutorials/updates/#publish-one-source-of-truth">Build and watch a workspace</a>,
+          inspect reuse, emit declarations, navigate from TypeScript and preview public return
+          fixes.
+        </li>
+      </ul>
+    </section>
     <section id="v0.51.0">
       <h2>0.51.0 · Put the boundary where it belongs</h2>
       <p>

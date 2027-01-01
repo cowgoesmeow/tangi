@@ -1,5 +1,7 @@
 mod attach;
+pub(crate) use attach::typed_annotation;
 mod brands;
+mod classes;
 mod codec;
 mod collections;
 mod contracts;
@@ -10,17 +12,21 @@ mod derives;
 mod environment;
 pub mod error_codes;
 mod expr;
+mod generic_parameters;
 mod hydrator;
 mod imports;
 mod inferred_signature;
 mod inspection;
 mod items;
+mod known_exceptions;
 mod match_check;
 mod methods;
+pub(crate) mod overload;
 pub mod prelude;
 mod printer;
 pub mod problems;
 mod reflection;
+mod runtime_narrowing;
 #[cfg(test)]
 mod tests;
 mod traits;
@@ -38,6 +44,7 @@ pub use attach::{
 pub use error_codes::ErrorCode;
 pub use expr::simple_resolve_type_expr;
 pub(crate) use inferred_signature::annotation as inferred_type_annotation;
+pub use inferred_signature::return_fix_semantics;
 pub use prelude::UNKNOWN;
 pub use printer::TypeDisplay;
 pub use problems::Problems;
@@ -132,6 +139,7 @@ pub(crate) fn body_has_promise_await<T>(expr: &Expr<T>) -> bool {
         }
         match &node.kind {
             ExprKind::Arrow { .. } => return false,
+            ExprKind::For { is_async: true, .. } => found = true,
             ExprKind::Block(items) | ExprKind::Collect(items) => {
                 for item in items {
                     match &item.kind {
@@ -304,6 +312,7 @@ pub struct Checker {
     /// stdlib only when this set does not hold it, which is the rule
     /// codegen applies in `try_emit_bare_stdlib_pipe` (glb #1492).
     local_names: HashSet<String>,
+    checked_predicates: HashMap<String, (Span, usize, String, crate::parser::ast::TypeExpr)>,
     /// Names from npm imports.
     npm_imports: HashSet<String>,
     /// Whether we are in the type registration pass (suppress unknown type errors).
@@ -345,6 +354,9 @@ pub struct Checker {
     /// Functions not in this map require all parameters.
     fn_required_params: HashMap<String, usize>,
     imported_fn_type_params: HashMap<String, Vec<Type>>,
+    fn_generic_defaults: HashMap<String, Vec<Option<Type>>>,
+    fn_inference_params: HashMap<String, Vec<Option<Type>>>,
+    generic_constraints: HashMap<u64, Vec<Type>>,
     imported_const_types: HashMap<String, HashMap<String, Type>>,
     /// Maps function names to their parameter names (for validating named arguments).
     fn_param_names: HashMap<String, Vec<String>>,
@@ -352,9 +364,13 @@ pub struct Checker {
     /// Used to resolve the correct overload when multiple for-blocks define the same function name,
     /// and to detect redefinition conflicts (same name on same type).
     for_block_overloads: HashMap<String, Vec<(String, Type)>>,
+    dispatch_matches: HashSet<Span>,
+    dispatch_functions: HashMap<Span, ExprId>,
+    imported_dispatch: HashMap<Span, overload::DispatchSignature>,
     /// Inherent struct functions by method name and nominal receiver, never lexical bindings.
     struct_methods: HashMap<String, HashMap<String, Arc<methods::StructMethod>>>,
     method_owners: HashMap<String, String>,
+    lexical_class: Option<String>,
     /// Maps component_name -> prop_name -> resolved callback parameter type.
     /// Populated from tsrs probe results for JSX props with arrow function values.
     jsx_callback_hints: HashMap<String, HashMap<String, Type>>,
@@ -635,6 +651,7 @@ impl Checker {
             unused: UnusedTracker::default(),
             traits: TraitRegistry::default(),
             local_names: HashSet::new(),
+            checked_predicates: HashMap::new(),
             npm_imports: HashSet::new(),
             registering_types: false,
             resolved_imports: Arc::default(),
@@ -650,11 +667,18 @@ impl Checker {
             ambiguous_variants: HashMap::new(),
             fn_required_params: HashMap::new(),
             imported_fn_type_params: HashMap::new(),
+            fn_generic_defaults: HashMap::new(),
+            fn_inference_params: HashMap::new(),
+            generic_constraints: HashMap::new(),
             imported_const_types: HashMap::new(),
             fn_param_names: HashMap::new(),
             for_block_overloads: HashMap::new(),
+            dispatch_matches: HashSet::new(),
+            dispatch_functions: HashMap::new(),
+            imported_dispatch: HashMap::new(),
             struct_methods: HashMap::new(),
             method_owners: HashMap::new(),
+            lexical_class: None,
             jsx_callback_hints: HashMap::new(),
             jsx_children_hints: HashMap::new(),
             ambient_types: HashMap::new(),
@@ -764,6 +788,7 @@ impl Checker {
             // of the type in `resolve_named_type`, and `type X = URL` would
             // then report "`URL` is a value, not a type".
             if self.stdlib.declares_type(&name) {
+                self.ambient_constructors.insert(name, ty);
                 continue;
             }
             // A constructor and its instance interface share a spelling, but
@@ -903,6 +928,17 @@ impl Checker {
         // Codegen reads the same set, so both passes agree on whether a bare
         // name in a pipe means the user's function or a stdlib template.
         self.local_names = crate::parser::ast::file_scope_names(&program.items);
+        for item in &program.items {
+            if let ItemKind::Function(function) = &item.kind
+                && let Some((parameter, target)) = function.predicate.as_deref()
+                && let Some(index) = function.params.iter().position(|p| &p.name == parameter)
+            {
+                self.checked_predicates.insert(
+                    function.name.clone(),
+                    (item.span, index, parameter.clone(), target.clone()),
+                );
+            }
+        }
         self.expr_types
             .resolution_mut()
             .index(program, &self.resolved_imports);
@@ -1098,6 +1134,12 @@ impl Checker {
                     .collect();
                 self.imported_fn_type_params
                     .insert(func.name.clone(), type_params);
+                self.register_generic_metadata(
+                    &func.name,
+                    &func.type_params,
+                    &func.params,
+                    Span::new(0, 0, 0, 0),
+                );
                 let return_type = func
                     .return_type
                     .as_ref()
@@ -1283,6 +1325,7 @@ impl Checker {
 
         self.register_derived_declarations(program);
         self.check_module_items(program);
+        self.check_shape_contracts(program);
         self.check_derived_patch_inputs(program);
         self.complete_type_arguments();
         self.check_call_contracts(program);
@@ -1334,6 +1377,8 @@ impl Checker {
             }
         }
         self.complete_query(program);
+        self.check_declared_predicates(program);
+        self.check_known_exceptions(program);
 
         self.check_visibility(program);
         self.problems.sort();

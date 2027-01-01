@@ -107,6 +107,7 @@ pub(crate) struct TypeContext {
     /// wires up every trait method, rather than one factory per for-block
     /// (which would collide when a type has multiple trait impls).
     pub trait_impl_blocks: HashMap<String, Vec<TypedForBlock>>,
+    pub class_impl_blocks: HashMap<String, Vec<TypedForBlock>>,
     /// Mangled names of every for-block method this file declares itself.
     /// An import must not bring in a name the file already declares, or
     /// TypeScript reports a duplicate identifier.
@@ -166,6 +167,7 @@ impl TypeContext {
             type_trait_impls: HashMap::new(),
             traits_needing_interface: HashSet::new(),
             trait_impl_blocks: HashMap::new(),
+            class_impl_blocks: HashMap::new(),
             local_for_block_fn_names: HashSet::new(),
         };
         crate::walk::walk_program(program, &mut |expr| {
@@ -295,6 +297,14 @@ impl TypeContext {
                 }
                 ItemKind::ForBlock(block) => {
                     self.register_for_block_fns(block);
+                    if block.trait_name.is_none()
+                        && let Some(owner) = for_block_base_type_name(&block.type_name)
+                    {
+                        self.class_impl_blocks
+                            .entry(owner.to_owned())
+                            .or_default()
+                            .push(block.clone());
+                    }
                     for func in &block.functions {
                         self.local_for_block_fn_names
                             .insert(for_block_fn_name(&block.type_name, &func.name));
@@ -612,6 +622,7 @@ pub(crate) struct TypeScriptGenerator<'a> {
     pub(super) ctx: &'a TypeContext,
     pub(super) import_aliases: HashMap<String, String>,
     pub(super) current_type_param_bounds: HashMap<String, Vec<String>>,
+    pub(super) lexical_class: Option<String>,
     pub(super) needs_deep_equal: bool,
     /// One module-local helper, named against bindings in every nested scope.
     pub(super) filter_map_helper: Option<String>,
@@ -637,6 +648,7 @@ pub(crate) struct TypeScriptGenerator<'a> {
     /// owns its declarations, so concurrent calls cannot overwrite one another.
     pub(super) projection_bindings: Vec<String>,
     pub(super) projection_aliases: HashMap<String, String>,
+    pub(super) runtime_match_subjects: HashSet<String>,
     pub(super) next_projection_binding: usize,
     pub(super) reserved_capture_names: HashSet<String>,
     pub(super) opaque_projection_bindings: HashSet<String>,
@@ -654,6 +666,7 @@ impl<'a> TypeScriptGenerator<'a> {
             ctx,
             import_aliases: HashMap::new(),
             current_type_param_bounds: HashMap::new(),
+            lexical_class: None,
             needs_deep_equal: false,
             filter_map_helper: None,
             property_helper: None,
@@ -669,6 +682,7 @@ impl<'a> TypeScriptGenerator<'a> {
             reported_unemittable: HashSet::new(),
             projection_bindings: Vec::new(),
             projection_aliases: HashMap::new(),
+            runtime_match_subjects: HashSet::new(),
             next_projection_binding: 0,
             reserved_capture_names: HashSet::new(),
             opaque_projection_bindings: HashSet::new(),

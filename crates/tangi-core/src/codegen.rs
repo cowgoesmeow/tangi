@@ -320,6 +320,7 @@ pub(crate) fn binop_str(op: BinOp) -> &'static str {
         BinOp::Mod => "%",
         BinOp::Eq => "===",
         BinOp::NotEq => "!==",
+        BinOp::Is => "instanceof",
         BinOp::Lt => "<",
         BinOp::Gt => ">",
         BinOp::LtEq => "<=",
@@ -359,6 +360,10 @@ pub(crate) fn collect_constructor_names(program: &TypedProgram) -> HashSet<Strin
 
 fn collect_constructors_from_expr(expr: &TypedExpr, names: &mut HashSet<String>) {
     match &expr.kind {
+        ExprKind::For { iterable, body, .. } => {
+            collect_constructors_from_expr(iterable, names);
+            collect_constructors_from_expr(body, names);
+        }
         ExprKind::Construct {
             type_name,
             args,
@@ -491,6 +496,11 @@ pub(crate) fn collect_value_used_names<T>(
 ) -> HashSet<String> {
     let mut names = HashSet::new();
     for item in &program.items {
+        if let ItemKind::TypeDecl(decl) = &item.kind
+            && let Some(base) = decl.attrs.class.as_deref().filter(|base| !base.is_empty())
+        {
+            names.insert(base.split('.').next().unwrap_or(base).to_owned());
+        }
         collect_value_names_from_item(item, &mut names);
     }
     names
@@ -546,6 +556,10 @@ pub(crate) fn collect_value_names_from_expr<T>(
                     }
                 }
             }
+        }
+        ExprKind::For { iterable, body, .. } => {
+            collect_value_names_from_expr(iterable, names);
+            collect_value_names_from_expr(body, names);
         }
         ExprKind::Block(items) | ExprKind::Collect(items) => {
             for item in items {

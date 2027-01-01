@@ -768,6 +768,14 @@ impl<'src> CstParser<'src> {
             self.expect_ident(); // trait name
             self.eat_trivia();
         }
+        if self.at(&TokenKind::Equal) {
+            self.bump();
+            self.eat_trivia();
+            self.builder
+                .start_node(SyntaxKind::TYPE_PARAM_DEFAULT.into());
+            self.parse_type_expr();
+            self.builder.finish_node();
+        }
     }
 
     /// Parse a destructuring field: `name` or `field: name` (with rename).

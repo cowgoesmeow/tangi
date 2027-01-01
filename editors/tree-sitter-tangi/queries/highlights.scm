@@ -20,6 +20,10 @@
 "finally" @keyword
 "readonly" @keyword
 "typeof" @keyword
+"is" @keyword
+"private" @keyword
+"in" @keyword
+"await" @keyword
 "new" @keyword
 "for" @keyword
 "impl" @keyword

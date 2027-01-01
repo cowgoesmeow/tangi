@@ -948,7 +948,7 @@ fn repeated_mixed_builds_follow_transitive_peers_and_resolution_changes() {
     assert_eq!(fs::read(stamp).unwrap(), intact);
     let artifacts: Vec<_> = ["main", "peer", "leaf"]
         .into_iter()
-        .flat_map(|stem| ["js", "js.map", "d.ts"].map(|ext| format!("{stem}.{ext}")))
+        .flat_map(|stem| ["js", "js.map", "d.ts", "d.ts.map"].map(|ext| format!("{stem}.{ext}")))
         .collect();
     let snapshot = || {
         artifacts

@@ -908,6 +908,7 @@ fn compile(
             source_path: file.to_owned(),
             dependencies: pass.dep_paths,
             code: output.code,
+            declaration_code: None,
             has_jsx: output.has_jsx,
             diagnostics: analysed
                 .diagnostics

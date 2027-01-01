@@ -434,14 +434,16 @@ impl LanguageServer for TangiLsp {
         self.await_document(&params.text_document.uri).await;
         if params.context.only.as_ref().is_some_and(|kinds| {
             kinds.iter().any(|kind| {
-                CodeActionKind::SOURCE_ORGANIZE_IMPORTS
-                    .as_str()
-                    .starts_with(kind.as_str())
+                kind.as_str()
+                    .starts_with(CodeActionKind::SOURCE_ORGANIZE_IMPORTS.as_str())
             })
         }) {
             return self.organize_imports(&params).await;
         }
-        self.handle_code_action(params).await
+        let builds = super::build_actions::actions(&params);
+        let mut actions = self.handle_code_action(params).await?.unwrap_or_default();
+        actions.extend(builds);
+        Ok(Some(actions))
     }
 
     // ── Formatting ───────────────────────────────────────────────

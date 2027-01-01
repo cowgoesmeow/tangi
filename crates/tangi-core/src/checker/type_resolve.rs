@@ -426,6 +426,11 @@ impl Checker {
         ) {
             return self.resolve_union_utility(name, type_args, span);
         }
+        if name == "NoInfer"
+            && let [inner] = type_args
+        {
+            return self.resolve_type(inner);
+        }
         // Store bounds information for later trait bound checking
         if !bounds.is_empty() {
             self.env.define_type_param_bounds(name, bounds.to_vec());
@@ -1326,6 +1331,13 @@ impl Checker {
             self.check_applied_erased_payloads(&applied, span);
             return applied;
         }
+        if name == type_layout::TYPE_SECRET && self.env.lookup_type(name).is_none() {
+            self.check_type_arg_arity(name, 1, type_args.len(), span);
+            return Type::Applied {
+                name: name.into(),
+                args: type_args.iter().map(|arg| self.resolve_type(arg)).collect(),
+            };
+        }
         if let Some(builtin) = super::types::BuiltinGeneric::named(name) {
             self.check_type_arg_arity(name, builtin.arity(), type_args.len(), span);
             return builtin.resolve(|index| {
@@ -1477,6 +1489,8 @@ impl Checker {
             Type::Error
         } else if matches!(ty, Type::Union { .. } | Type::Record(_) | Type::Named(_)) {
             Type::Named(name.to_string())
+        } else if self.is_imported_name(name) && self.dts_generic_params.contains_key(name) {
+            ty.clone()
         } else if matches!(ty, Type::Function { .. } | Type::TsUnion(_))
             && self.is_imported_name(name)
         {

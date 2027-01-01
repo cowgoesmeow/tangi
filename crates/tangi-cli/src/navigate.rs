@@ -366,11 +366,15 @@ fn generated_targets(
                     .is_none(),
                 "Ambiguous generated source"
             );
-            // Declarations have no source map of their own; only pair them with a
-            // manifest-verified implementation whose source map was validated.
-            let declaration = implementation.with_extension("d.ts");
-            if artifacts.contains(&declaration) {
-                targets.insert(declaration, target.clone());
+            // Both deployment and TypeScript companion declarations are
+            // manifest-verified and have their maps validated independently.
+            for declaration in [
+                implementation.with_extension("d.ts"),
+                implementation.with_extension("d.tg.ts"),
+            ] {
+                if artifacts.contains(&declaration) {
+                    targets.insert(declaration, target.clone());
+                }
             }
         }
     }
@@ -518,7 +522,8 @@ fn validate_build(
                 "Stale build for {}; run tangi build",
                 original.display()
             );
-            if is_tangi {
+            let name = artifact.to_string_lossy();
+            if is_tangi && !name.ends_with(".d.ts") && !name.ends_with(".d.tg.ts") {
                 built.entry(original).or_default().push(artifact.clone());
             }
         }

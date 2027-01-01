@@ -23,6 +23,28 @@ fn compile(root: &Path, source: &str) -> CompiledFile {
 }
 
 #[test]
+fn sensitive_payloads_warn_at_native_sinks_but_not_shadowed_bindings() {
+    let dir = fixture();
+    let output = compile(
+        dir.path(),
+        r#"
+type User = { #[sensitive] token: string }
+type Local = { json: (User) -> number }
+export fn response(user: User): Response { Response.json({ person: user }) }
+export fn shadow(Response: Local, user: User): number { Response.json(user) }
+"#,
+    );
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let warnings: Vec<_> = output
+        .diagnostics
+        .iter()
+        .filter(|d| d.code.as_deref() == Some("W010"))
+        .collect();
+    assert_eq!(warnings.len(), 1, "{:?}", output.diagnostics);
+    assert_eq!(warnings[0].span.line, 4);
+}
+
+#[test]
 fn response_json_accepts_quoted_headers_without_adapters() {
     let dir = fixture();
     let root = dir.path();

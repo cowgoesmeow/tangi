@@ -49,12 +49,15 @@ pub fn watch_program_signature(program: &crate::parser::ast::Program) -> Option<
             ItemKind::Function(function)
                 if function.return_type.is_some()
                     && !function.inline
+                    && !function.overload
                     && function.params.iter().all(|param| param.type_ann.is_some()) =>
             {
                 // Exhaustive destructuring makes new declaration fields a
                 // compile error here instead of silently omitting invalidation.
                 let crate::parser::ast::FunctionDecl {
                     inline: _,
+                    overload: _,
+                    satisfies,
                     exported,
                     internal,
                     async_fn,
@@ -62,11 +65,13 @@ pub fn watch_program_signature(program: &crate::parser::ast::Program) -> Option<
                     type_params,
                     params,
                     return_type,
+                    predicate,
                     contracts,
                     body: _,
                 } = function;
                 serde_json::json!({
                     "kind": { "Function": {
+                        "satisfies": satisfies,
                         "exported": exported,
                         "internal": internal,
                         "async_fn": async_fn,
@@ -74,6 +79,7 @@ pub fn watch_program_signature(program: &crate::parser::ast::Program) -> Option<
                         "type_params": type_params,
                         "params": params,
                         "return_type": return_type,
+                        "predicate": predicate,
                         "contracts": contracts,
                     }}
                 })

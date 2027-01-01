@@ -92,14 +92,14 @@ function build(compiler, success) {
 }
 const receiptLayouts = new Set();
 try {
-function checkStandalone(compiler, legacy, tracksDependencies) {
+function checkStandalone(compiler, legacy, layout) {
   // No tsconfig, environment config or installed TypeScript: keep this graph cacheable.
   const invoke = (...args) => execFileSync(compiler, args, { cwd: cached });
   const floe = execFileSync(compiler, ['--version'], { encoding: 'utf8' }).startsWith('floe ');
   const ext = floe ? 'fl' : 'tg';
-  // 0.51 adds dependency mode to the receipt slot. Preserve the old slot
-  // across upgrade and require rollback to reuse it, not allocate a third.
-  if (!floe) receiptLayouts.add(tracksDependencies ? 'dependency-aware' : 'legacy');
+  // Dependency tracking (0.51) and the emit-mode key (0.52) each changed
+  // the slot. Rollback must reuse the old slot, not allocate a third.
+  if (!floe) receiptLayouts.add(layout);
   for (const suffix of ['fl', 'tg']) rmSync(join(cached, `src/index.${suffix}`), { force: true });
   rmSync(join(cached, 'out'), { recursive: true, force: true });
   for (const factor of [2, 2, 3, 2]) {
@@ -224,7 +224,9 @@ if (!isNone(undefined) || isSome(undefined) || unwrapOr(undefined, 3) !== 3
     }
     run(process.execPath, tsc, '--strict', '--module', 'nodenext', '--target', 'es2022', '--exactOptionalPropertyTypes', '--noUncheckedIndexedAccess', `${client}.mts`);
     run(process.execPath, `${client}.mjs`);
-    checkStandalone(compiler, legacy, major > 0 || minor >= 51);
+    const layout = major > 0 || minor >= 52 ? 'emit-mode'
+      : minor >= 51 ? 'dependency-aware' : 'legacy';
+    checkStandalone(compiler, legacy, layout);
     // The configured package also needs to replace its implementation through public exports.
     write(`lib/index.${extension}`, entry.replace('scale(_, 2)', 'scale(_, 3)'));
     build(compiler, true);

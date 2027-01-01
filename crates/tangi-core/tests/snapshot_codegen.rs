@@ -190,7 +190,8 @@ if (arrayPerson !== undefined && indexPerson !== undefined) {
 
 #[cfg(feature = "native")]
 fn declarations(code: String) -> String {
-    let dir = tempfile::tempdir().unwrap();
+    // Resolve React from the same workspace dependencies as a real TSX consumer.
+    let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
     tangi_core::interop::native::Project::open(dir.path())
         .unwrap()
         .emit(

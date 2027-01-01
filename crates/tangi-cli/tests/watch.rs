@@ -19,12 +19,23 @@ impl Watch {
     }
 
     fn with_args(root: &Path, args: &[&str]) -> Self {
+        let watch = Self::start_with_diagnostics(root, args);
+        watch.stderr.as_file().set_len(0).unwrap();
+        watch
+    }
+
+    fn start_with_diagnostics(root: &Path, args: &[&str]) -> Self {
         let stderr = tempfile::NamedTempFile::new().unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_tangi"))
             .current_dir(root)
             .args(args)
             .stdout(Stdio::piped())
-            .stderr(stderr.reopen().unwrap())
+            .stderr(
+                std::fs::OpenOptions::new()
+                    .append(true)
+                    .open(stderr.path())
+                    .unwrap(),
+            )
             .spawn()
             .unwrap();
         let stdout = child.stdout.take().unwrap();
@@ -908,7 +919,7 @@ fn cached_build_and_check_modules_repeat_their_warnings() {
         .unwrap();
         let other = root.join("src/other.tg");
         std::fs::write(&other, "export const other = 1\n").unwrap();
-        let watch = Watch::with_args(root, &args);
+        let watch = Watch::start_with_diagnostics(root, &args);
         let initial = std::fs::read_to_string(watch.stderr.path()).unwrap();
         assert!(!initial.is_empty(), "fixture must produce a warning");
         std::fs::write(&other, "export const other = 2\n").unwrap();

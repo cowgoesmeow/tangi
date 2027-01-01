@@ -7,8 +7,8 @@ use tangi_core::suggestions::{self, relative_import_path};
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::{
     CodeAction, CodeActionKind, CodeActionOrCommand, CodeActionParams, CodeActionResponse,
-    Diagnostic, DocumentChanges, OneOf, OptionalVersionedTextDocumentIdentifier, TextDocumentEdit,
-    TextEdit, Url, WorkspaceEdit,
+    Diagnostic, DocumentChanges, NumberOrString, OneOf, OptionalVersionedTextDocumentIdentifier,
+    TextDocumentEdit, TextEdit, Url, WorkspaceEdit,
 };
 
 use super::{Document, TangiLsp, offset_to_range, position_to_offset};
@@ -706,12 +706,17 @@ fn validated_actions(
     else {
         return Vec::new();
     };
-    actions.retain(|candidate| {
+    actions.retain_mut(|candidate| {
         let CodeActionOrCommand::CodeAction(candidate) = candidate else {
             return false;
         };
         let annotation = candidate.kind == Some(CodeActionKind::REFACTOR_REWRITE)
             && candidate.diagnostics.is_none();
+        let public_return = candidate.diagnostics.as_ref().is_some_and(|targets| {
+            targets
+                .iter()
+                .any(|target| target.code == Some(NumberOrString::String("W012".into())))
+        });
         if !annotation
             && !candidate.diagnostics.as_ref().is_some_and(|targets| {
                 !targets.is_empty()
@@ -733,6 +738,22 @@ fn validated_actions(
         let Some(edits) = action_edits(candidate, source) else {
             return false;
         };
+        // Rechecking alone can accept a specialization of an empty collection.
+        // Validate only the annotation the checker actually inferred.
+        if public_return && !candidate.diagnostics.iter().flatten().any(|target| {
+            let start = position_to_offset(source, target.range.start);
+            let end = position_to_offset(source, target.range.end);
+            let span = tangi_core::lexer::span::Span::new(start, end, 1, 1);
+            suggestions::suggest(source, span, &target.message, &[])
+                .and_then(|suggestion| suggestion.edit)
+                .is_some_and(|expected| edits.as_slice() == [expected])
+        }) {
+            candidate.edit = None;
+            candidate.disabled = Some(tower_lsp::lsp_types::CodeActionDisabled {
+                reason: "The proposed edit differs from the inferred annotation and potentially changes checked expression types or public overloads.".into(),
+            });
+            return true;
+        }
         if annotation
             && checked_doc.typed_program.as_ref().is_none_or(|program| {
                 !program.items.iter().any(|item| {
@@ -763,7 +784,71 @@ fn validated_actions(
             version,
             || false,
         )
-        .is_some_and(|(_, diagnostics)| {
+        .is_some_and(|(proposed_doc, diagnostics)| {
+            if public_return {
+                let mut unchanged = checked_doc
+                    .typed_program
+                    .as_ref()
+                    .zip(proposed_doc.typed_program.as_ref())
+                    .is_some_and(|(before, after)| {
+                        tangi_core::checker::return_fix_semantics(before)
+                            == tangi_core::checker::return_fix_semantics(after)
+                    });
+                if unchanged {
+                    let mut combined = overlays.clone();
+                    combined.insert(uri.clone(), std::sync::Arc::from(proposed.as_str()));
+                    for (other, content) in overlays {
+                        if other == uri {
+                            continue;
+                        }
+                        let before = TangiLsp::analyse_document(
+                            &mut compiler,
+                            overlays,
+                            other,
+                            content,
+                            0,
+                            || false,
+                        );
+                        let after = TangiLsp::analyse_document(
+                            &mut compiler,
+                            &combined,
+                            other,
+                            content,
+                            0,
+                            || false,
+                        );
+                        unchanged = before.zip(after).is_some_and(
+                            |((before, previous), (after, current))| {
+                                before
+                                    .typed_program
+                                    .as_ref()
+                                    .zip(after.typed_program.as_ref())
+                                    .is_some_and(|(before, after)| {
+                                        tangi_core::checker::return_fix_semantics(before)
+                                            == tangi_core::checker::return_fix_semantics(after)
+                                    })
+                                    && current.iter().all(|diagnostic| {
+                                        diagnostic.severity
+                                            != Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR)
+                                            || previous.contains(diagnostic)
+                                    })
+                            },
+                        );
+                        if !unchanged {
+                            break;
+                        }
+                    }
+                }
+                if !unchanged {
+                    candidate.edit = None;
+                    candidate.disabled = Some(tower_lsp::lsp_types::CodeActionDisabled {
+                        reason:
+                            "The annotation changes checked expression types or public overloads."
+                                .into(),
+                    });
+                    return true;
+                }
+            }
             diagnostics_improve(
                 candidate,
                 source,
@@ -1301,6 +1386,10 @@ fn match_insertion(source: &str) -> (usize, &'static str) {
         };
     }
 }
+
+#[cfg(test)]
+#[path = "public_return_tests.rs"]
+mod public_return_tests;
 #[cfg(test)]
 mod tests {
     #[test]

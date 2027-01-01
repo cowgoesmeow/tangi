@@ -84,6 +84,9 @@ pub(super) fn finish(
             if let Some(annotation) = &mut function.return_type {
                 rewrite_expr(annotation, &identities, &parameters);
             }
+            if let Some((_, annotation)) = function.predicate.as_deref_mut() {
+                rewrite_expr(annotation, &identities, &parameters);
+            }
         }
     }
     for (name, annotation) in &mut imports.const_annotations {

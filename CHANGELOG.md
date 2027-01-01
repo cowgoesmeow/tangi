@@ -1,5 +1,13 @@
 # Changelog
 
+## [Tangi 0.52.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.52.0)
+
+- [Return the right shape for each caller](https://tangi.cowgoesmoo.org/tutorials/roster/#give-each-screen-the-result-it-asked-for) with checked overloads, pattern alternatives, generic defaults and `NoInfer`. Keep foreign types intact across callbacks and builder chains.
+- [Meet a JavaScript contract](https://tangi.cowgoesmoo.org/tutorials/roster/#when-a-record-needs-a-prototype) with `#[satisfies]`, class-backed structs, native base constructors and private storage. [Keep credentials out of public views](https://tangi.cowgoesmoo.org/tutorials/roster/#keep-a-token-out-of-the-roster) with Secret and explicit projection.
+- [Recover only from expected failures](https://tangi.cowgoesmoo.org/tutorials/roster/#recover-from-one-failure-not-every-failure) using runtime narrowing, checked predicates and selective catches. Configure exception, sensitive-sink and public-return warnings.
+- **Breaking:** [collection updates](https://tangi.cowgoesmoo.org/tutorials/updates/#preview-a-change-without-committing-it) now follow native mutation and return semantics. Use `with`/`without` for copies. [`Date.now()`](https://tangi.cowgoesmoo.org/tutorials/updates/#choose-a-clock) returns milliseconds; use `new Date()` for an object.
+- [Publish a workspace](https://tangi.cowgoesmoo.org/tutorials/updates/#publish-one-source-of-truth) with package selection, build explanations, declaration-only output, source navigation and reviewed `check --fix` edits. [Compare concurrency policies](https://tangi.cowgoesmoo.org/tutorials/updates/#choose-what-a-second-request-means) before adding a queue.
+
 ## [Tangi 0.51.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.51.0)
 
 - **Breaking:** [JavaScript imports](https://tangi.cowgoesmoo.org/projects/interop/#capture-failure-at-the-boundary) now return their declared values and propagate exceptions. Remove `trusted`. Wrap just the operation you want to recover from with `Result.try`; use `Error.fromUnknown` when you need an `Error`.

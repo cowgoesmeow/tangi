@@ -52,6 +52,27 @@ impl<'a> TypeScriptGenerator<'a> {
         b: Document,
     ) -> Document {
         match op {
+            BinOp::Is => {
+                let name = crate::runtime_narrowing::target_name(right)
+                    .expect("checked runtime test target");
+                if let Some(kind) = crate::runtime_narrowing::primitive_typeof(&name) {
+                    pretty::concat([
+                        pretty::str("(typeof ("),
+                        a,
+                        pretty::str(format!(") === \"{kind}\")")),
+                    ])
+                } else if name == "null" {
+                    pretty::concat([pretty::str("(("), a, pretty::str(") === null)")])
+                } else {
+                    pretty::concat([
+                        pretty::str("(("),
+                        a,
+                        pretty::str(") instanceof "),
+                        b,
+                        pretty::str(")"),
+                    ])
+                }
+            }
             BinOp::Eq | BinOp::NotEq => {
                 use crate::checker::Type;
                 if matches!(left.ty.as_ref(), Type::Null) || matches!(right.ty.as_ref(), Type::Null)
@@ -195,6 +216,19 @@ impl<'a> TypeScriptGenerator<'a> {
                     pretty::str(")"),
                 ]);
             }
+            if let ExprKind::Call {
+                callee, type_args, ..
+            } = &expr.kind
+                && matches!(&callee.kind, ExprKind::Member { field, .. } if field == "values")
+                && let Some(target) = type_args.first()
+            {
+                let target = self.emit_type_expr(target);
+                return pretty::concat([
+                    pretty::str(format!("({source} as Array<")),
+                    target,
+                    pretty::str(">)"),
+                ]);
+            }
             return pretty::str(source.clone());
         }
         if let Some(replacement) = ctx.lowering.optimizations.replacements.get(&expr.id) {
@@ -307,6 +341,15 @@ impl<'a> TypeScriptGenerator<'a> {
             ExprKind::Bool(b) => pretty::str(if *b { "true" } else { "false" }),
             ExprKind::Identifier(name) => {
                 let mut value = self.emit_identifier(name, &expr.ty, expr.id);
+                if self.runtime_match_subjects.contains(name)
+                    && let Some(target) = self.callback_input(&expr.ty)
+                {
+                    value = pretty::concat([
+                        pretty::str("("),
+                        value,
+                        pretty::str(format!(" as {target})")),
+                    ]);
+                }
                 for (ready, reader) in self.collect_reference_reads(expr) {
                     value = pretty::concat([
                         pretty::str(format!("{reader}({ready}, () => ")),
@@ -461,6 +504,13 @@ impl<'a> TypeScriptGenerator<'a> {
                     docs.push(self.emit_params(params));
                 }
                 docs.push(pretty::str(")"));
+                if matches!(body.ty.as_ref(), Type::Bool | Type::BoolLiteral(_)) {
+                    docs.push(pretty::str(if *async_fn {
+                        ": Promise<boolean>"
+                    } else {
+                        ": boolean"
+                    }));
+                }
                 // Generic inference otherwise widens a tuple literal to an array
                 // before a dependent callback gets a chance to constrain it.
                 if !async_fn
@@ -566,6 +616,19 @@ impl<'a> TypeScriptGenerator<'a> {
             } => self.emit_mock(type_arg, overrides, &mut 0),
 
             ExprKind::Value(inner) => self.emit_expr(inner),
+            ExprKind::For { .. } => pretty::concat([
+                pretty::str(if expr_contains_await(expr) {
+                    "(await (async () => { "
+                } else {
+                    "(() => { "
+                }),
+                self.emit_to(expr, Destination::Discard),
+                pretty::str(if expr_contains_await(expr) {
+                    " })())"
+                } else {
+                    " })()"
+                }),
+            ]),
             ExprKind::Clear | ExprKind::Null => pretty::str("null"),
             ExprKind::Unchanged | ExprKind::Unit => pretty::str("undefined"),
             ExprKind::Todo => pretty::str(THROW_NOT_IMPLEMENTED),
@@ -814,6 +877,19 @@ impl<'a> TypeScriptGenerator<'a> {
         let Some(factory) = factory else {
             return self.record_input(name, spread, args);
         };
+        if self
+            .ctx
+            .type_attrs
+            .get(name)
+            .is_some_and(|attrs| attrs.class.is_some())
+        {
+            let input = self.record_input(name, spread, args);
+            return pretty::concat([
+                pretty::str(format!("new {factory}(")),
+                input,
+                pretty::str(")"),
+            ]);
+        }
 
         // Inline small, plain local projections. Materialize the spread first:
         // even overwritten and discarded getters must run in source order.
@@ -1052,6 +1128,25 @@ impl<'a> TypeScriptGenerator<'a> {
         field: &str,
         ty: &crate::checker::Type,
     ) -> Document {
+        if matches!(&object.kind, ExprKind::Identifier(name) if name == "self")
+            && self
+                .lexical_class
+                .as_ref()
+                .and_then(|owner| self.ctx.type_attrs.get(owner))
+                .is_some_and(|attrs| attrs.private_fields.iter().any(|name| name == field))
+        {
+            return pretty::concat([self.emit_operand(object), pretty::str(format!(".#{field}"))]);
+        }
+        if let crate::checker::Type::Named(owner)
+        | crate::checker::Type::Applied { name: owner, .. } = object.ty.as_ref()
+            && self
+                .ctx
+                .type_attrs
+                .get(owner)
+                .is_some_and(|attrs| attrs.private_fields.iter().any(|name| name == field))
+        {
+            return pretty::concat([self.emit_operand(object), pretty::str(format!(".#{field}"))]);
+        }
         // For-block function: Entry.toModel → Entry__toModel
         if let ExprKind::Identifier(type_name) = &object.kind
             && let Some(entry) = self
@@ -1106,11 +1201,15 @@ impl<'a> TypeScriptGenerator<'a> {
 
     fn native_map_method(&self, object: &TypedExpr, ty: &crate::checker::Type) -> bool {
         matches!(ty, crate::checker::Type::Function { .. })
-            && (matches!(object.ty.as_ref(), crate::checker::Type::Map { .. })
-                || matches!(
-                    self.ctx.resolution.foreign_types.get(&object.id),
-                    Some(crate::interop::TsType::StandardMap { .. })
-                ))
+            && (matches!(
+                object.ty.without_readonly(),
+                crate::checker::Type::Map { .. }
+                    | crate::checker::Type::Set { .. }
+                    | crate::checker::Type::Array(_)
+            ) || matches!(
+                self.ctx.resolution.foreign_types.get(&object.id),
+                Some(crate::interop::TsType::StandardMap { .. })
+            ))
     }
 
     pub(super) fn emit_bound_member(&mut self, object: &TypedExpr, field: &str) -> Document {

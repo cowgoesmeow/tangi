@@ -311,6 +311,13 @@ fn validate_plan(snapshots: &[Snapshot], plans: &[Plan<'_>]) -> Result<()> {
         .iter()
         .map(|(path, source, _, _)| (path.as_path(), source.as_str()))
         .collect();
+    let return_fix = snapshots.iter().any(|(path, _, _, diagnostics)| {
+        plans.iter().any(|(planned, _, _)| *planned == path)
+            && diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code.as_deref() == Some("W012"))
+    });
+    let originals = return_fix.then(|| overlays.clone());
     for (path, _, proposed) in plans {
         overlays.insert(path.as_path(), proposed);
     }
@@ -319,13 +326,36 @@ fn validate_plan(snapshots: &[Snapshot], plans: &[Plan<'_>]) -> Result<()> {
             continue;
         }
         let source = overlays[file.as_path()];
-        let checked = check_overlay(file, source, &overlays);
+        let analysed = check_overlay(file, source, &overlays);
+        let checked = &analysed.diagnostics;
         let planned = plans.iter().any(|(path, _, _)| *path == file);
         if checked.iter().any(|diagnostic| {
             diagnostic.severity == Severity::Error && (planned || !baseline.contains(diagnostic))
         }) {
             report_diagnostics(&file.to_string_lossy(), source, &checked);
             bail!("combined correction plan is invalid; no files were changed");
+        }
+        if return_fix
+            && !baseline.iter().any(|diagnostic| {
+                diagnostic.severity == Severity::Error
+                    && !diagnostic
+                        .code
+                        .as_deref()
+                        .is_some_and(|code| code.starts_with('W'))
+            })
+        {
+            let originals = originals
+                .as_ref()
+                .expect("return plan has original overlays");
+            let original = check_overlay(file, originals[file.as_path()], originals);
+            if tangi_core::checker::return_fix_semantics(&original.program)
+                != tangi_core::checker::return_fix_semantics(&analysed.program)
+            {
+                bail!(
+                    "{}: return annotations change checked expression types or overloads in the combined overlay; no files were changed",
+                    file.display()
+                );
+            }
         }
     }
     Ok(())
@@ -335,17 +365,16 @@ fn check_overlay(
     file: &Path,
     source: &str,
     overlays: &std::collections::HashMap<&Path, &str>,
-) -> Vec<Diagnostic> {
+) -> tangi_core::analyse::AnalysedModule {
     let program = match Parser::new(source).parse_program() {
         Ok(program) => program,
-        Err(errors) => return tangi_core::diagnostic::from_parse_errors(&errors),
+        Err(_) => return tangi_core::analyse::analyse_module(source, Default::default()),
     };
     let compiler = PackageCompiler::new(tangi_core::find_project_dir(file));
     compiler
         .analyse_editor(file, source, program, |path| overlays.get(path).copied())
         .0
         .analysed
-        .diagnostics
 }
 
 pub(super) fn replace(path: &Path, expected: &str, replacement: &str) -> Result<()> {

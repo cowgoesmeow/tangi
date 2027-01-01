@@ -30,7 +30,11 @@ verify() {
   "${tests[@]}" -p tangi-lsp --lib -E 'test(=tests::pattern_admissibility_editor_diagnostics_preserve_nested_ranges)'
   "${tests[@]}" -p tangi-core --test npm_call_resolution -E 'test(=private_record_intersections_preserve_every_parameter_field)'
   "${tests[@]}" -p tangi-lsp --lib -E 'test(=tests::imported_private_record_intersection_reports_missing_member_at_argument)'
+  "${tests[@]}" -p tangi-core --lib -E 'test(runtime_narrowing_tests) | test(class_contract_tests) | test(checker::inspection::tests)'
+  "${tests[@]}" -p tangi-lsp --lib -E 'test(public_return_tests) | test(class_contract_tests) | test(foreign_completion_tests)'
   for suite in snapshot_errors parse_runtime npm_exports_resolution concurrency_runtime \
+    checked_boundaries class_contracts native_collections_platform generic_parameter_fidelity \
+    foreign_type_fidelity public_contract_declarations public_return_fixes \
     pattern_admissibility array_pattern_coverage named_variant_pattern_labels \
     function_contract_codegen function_contract_runtime \
     propagation_receiver_runtime implicit_async_lifting lifted_option_payloads native_response_contract \

@@ -22,12 +22,15 @@ def lsp(request):
 
 
 class TestCodeActions:
-    def test_no_actions_when_return_type_missing(self, lsp):
-        """Return-type annotations are optional in Tangi — the old
-        "add inferred return type" quickfix is no longer offered."""
+    def test_public_return_quickfix_uses_checked_annotation(self, lsp):
         result = open_doc(lsp, URI, F.CODE_ACTION)
         actions = result_list(lsp.code_action(URI, 0, diagnostics=result.all))
-        assert actions == [], f"Expected no code actions, got {actions}"
+        [fix] = actions
+        assert fix["diagnostics"][0]["code"] == "W012"
+        [change] = fix["edit"]["documentChanges"]
+        assert change["textDocument"]["uri"] == URI
+        [edit] = change["edits"]
+        assert edit["newText"] == ": number"
 
     def test_valid_code_no_actions(self, lsp):
         open_doc(lsp, URI, F.SIMPLE)

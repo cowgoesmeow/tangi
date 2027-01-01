@@ -10,7 +10,7 @@ return self;
 }
 namespace Row {
 export type Input = {
-"value": { ok: true; value: number } | { ok: false; error: Array<string> };
+value: { ok: true; value: number } | { ok: false; error: Array<string> };
 };
 }
 

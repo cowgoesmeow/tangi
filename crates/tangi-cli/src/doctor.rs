@@ -58,6 +58,9 @@ pub(super) fn package() -> Result<()> {
 
 pub(super) fn run() -> Result<()> {
     println!("Tangi {}", env!("CARGO_PKG_VERSION"));
+    if crate::workspace::doctor()? {
+        return Ok(());
+    }
     let project = crate::project::Project::load().context(
         "cannot load project settings; fix the reported package.json or tsconfig before retrying `tangi doctor`",
     )?;
@@ -70,6 +73,7 @@ pub(super) fn run() -> Result<()> {
         match project.emit {
             crate::Emit::Js => "js",
             crate::Emit::Ts => "ts",
+            crate::Emit::Dts => "dts",
         }
     );
     if let Some(config) = &project.tsconfig {

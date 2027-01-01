@@ -292,6 +292,11 @@ impl Checker {
 
     #[allow(clippy::too_many_lines)]
     pub(crate) fn register_type_decl(&mut self, decl: &TypeDecl, span: Span) {
+        if let Some(base) = decl.attrs.class.as_deref().filter(|base| !base.is_empty()) {
+            self.unused
+                .used_names
+                .insert(base.split('.').next().unwrap_or(base).to_owned());
+        }
         // Enforce naming conventions
         if span.start != 0 || span.end != 0 {
             // Only check local declarations (not imports with dummy spans)

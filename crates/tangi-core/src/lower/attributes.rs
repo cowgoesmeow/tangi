@@ -21,14 +21,14 @@ impl Lowerer<'_> {
     pub(super) fn marker(&mut self, node: &SyntaxNode, expected: &str) -> bool {
         let mut found = false;
         for attr in attributes(node) {
-            if self
-                .collect_idents_direct(&attr)
-                .first()
-                .is_none_or(|name| name != expected)
-            {
-                self.invalid_attribute(&attr, format!("only `#[{expected}]` is supported here"));
-            } else {
+            let names = self.collect_idents_direct(&attr);
+            let Some(name) = names.first() else { continue };
+            if name == expected {
                 self.read_marker(&attr, expected, &mut found);
+            } else if expected == "sensitive"
+                || (expected == "inline" && !matches!(name.as_str(), "overload" | "satisfies"))
+            {
+                self.invalid_attribute(&attr, format!("unsupported attribute `#[{name}]` here"));
             }
         }
         found
@@ -43,6 +43,56 @@ impl Lowerer<'_> {
         *found = true;
     }
 
+    pub(super) fn validate_const_attributes(&mut self, node: &SyntaxNode) {
+        for attr in attributes(node) {
+            if let Some(name) = self.collect_idents_direct(&attr).first()
+                && name != "satisfies"
+            {
+                self.invalid_attribute(
+                    &attr,
+                    format!("unsupported attribute `#[{name}]` on a constant"),
+                );
+            }
+        }
+    }
+
+    pub(super) fn contract_names(&mut self, node: &SyntaxNode) -> Vec<String> {
+        let mut names = Vec::new();
+        for attr in attributes(node) {
+            if self
+                .collect_idents_direct(&attr)
+                .first()
+                .is_none_or(|name| name != "satisfies")
+            {
+                continue;
+            }
+            if attr.children().next().is_none() {
+                self.invalid_attribute(&attr, "`#[satisfies]` requires at least one contract");
+            }
+            for arg in attr.children() {
+                if let Some(Arg::Positional(expr)) = self.lower_arg(&arg) {
+                    if let Some(name) = Self::contract_name(&expr) {
+                        if !names.contains(&name) {
+                            names.push(name);
+                        }
+                        continue;
+                    }
+                }
+                self.invalid_attribute(&arg, "expected a named contract");
+            }
+        }
+        names
+    }
+
+    fn contract_name(expr: &crate::parser::ast::Expr) -> Option<String> {
+        match &expr.kind {
+            ExprKind::Identifier(name) => Some(name.clone()),
+            ExprKind::Member { object, field } => {
+                Some(format!("{}.{field}", Self::contract_name(object)?))
+            }
+            _ => None,
+        }
+    }
     pub(super) fn type_attributes(
         &mut self,
         node: &SyntaxNode,
@@ -53,6 +103,7 @@ impl Lowerer<'_> {
             brand,
             ..Default::default()
         };
+        attrs.satisfies = self.contract_names(node);
         let mut opaque = false;
         let mut config = None;
         let mut derive = None;
@@ -60,6 +111,27 @@ impl Lowerer<'_> {
             let names = self.collect_idents_direct(&attr);
             let Some(name) = names.first() else { continue };
             match name.as_str() {
+                "satisfies" => {}
+                "class" if record && attrs.class.is_none() => {
+                    let args: Vec<_> = attr.children().collect();
+                    let base = match args.as_slice() {
+                        [] => Some(String::new()),
+                        [arg] => self.lower_arg(arg).and_then(|arg| match arg {
+                            Arg::Positional(expr) => Self::contract_name(&expr),
+                            _ => None,
+                        }),
+                        _ => None,
+                    };
+                    if let Some(base) = base {
+                        attrs.class = Some(base);
+                    } else {
+                        self.invalid_attribute(&attr, "`#[class]` accepts at most one named base");
+                    }
+                }
+                "class" => self.invalid_attribute(
+                    &attr,
+                    "`#[class]` requires a struct and cannot be repeated",
+                ),
                 "opaque" => self.read_marker(&attr, name, &mut opaque),
                 "sensitive" => self.read_marker(&attr, name, &mut attrs.sensitive),
                 "validate" if brand => {
@@ -94,6 +166,12 @@ impl Lowerer<'_> {
             self.invalid_attribute(
                 &attr,
                 "Patch would expose the private representation of an opaque struct",
+            );
+        }
+        if opaque && attrs.class.is_some() {
+            self.invalid_attribute(
+                node,
+                "`#[opaque]` cannot hide a class identity; use private fields instead",
             );
         }
         (attrs, opaque)

@@ -1,0 +1,12 @@
+import { Todo } from "./types.tg"
+
+export type Report = "count" | "first" | "next"
+
+// A badge only needs the count. Keyboard navigation needs the task itself.
+#[overload]
+export fn report(todos: Array<Todo>, kind: Report) {
+    match kind {
+        "count" -> todos.length,
+        "first" | "next" -> Array.head(todos),
+    }
+}

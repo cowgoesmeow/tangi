@@ -19,6 +19,7 @@ pub(super) fn emission_input(
     tangi_core::build::CompiledFile {
         source_path: output.source_path.clone(),
         code: output.code.clone(),
+        declaration_code: output.declaration_code.clone(),
         has_jsx: output.has_jsx,
         dependencies: Default::default(),
         diagnostics: output.diagnostics.clone(),
@@ -315,6 +316,32 @@ impl Revision {
 }
 
 impl Inputs {
+    pub(super) fn workspace_session(
+        project: PathBuf,
+        tx: mpsc::Sender<notify::Result<notify::Event>>,
+    ) -> Result<Self> {
+        let watcher = notify::recommended_watcher(move |event| {
+            let _ = tx.send(event);
+        })?;
+        let mut inputs = Self {
+            watcher,
+            project,
+            peers: BTreeSet::new(),
+            revision: Revision::default(),
+        };
+        inputs.observe(&tangi_core::resolve::project_inputs(&inputs.project))?;
+        Ok(inputs)
+    }
+
+    pub(super) fn invalidate_workspace(&mut self, paths: &BTreeSet<PathBuf>, rescan: bool) {
+        // Workspace publication must also refresh implementation-sensitive
+        // codegen users (inline bodies, reflection and generated defaults).
+        self.revision.invalidate(paths, rescan);
+    }
+
+    pub(super) fn failed_workspace(&mut self) {
+        self.revision.clear();
+    }
     pub(super) fn remember_source(&mut self, file: &Path, source: &str) {
         let file = file.canonicalize().unwrap_or_else(|_| file.to_owned());
         if let Some(saved) = self.revision.modules.get_mut(&file) {
@@ -1660,9 +1687,9 @@ mod tests {
                 modules.extend(["bridge", "transitive", "independent-peer"]);
             }
             let extensions: &[&str] = if emit == crate::emit::Emit::Js {
-                &["js", "js.map", "d.ts"]
+                &["js", "js.map", "d.ts", "d.ts.map"]
             } else {
-                &["ts", "d.tg.ts"]
+                &["ts", "d.tg.ts", "d.tg.ts.map"]
             };
             for module in modules {
                 for extension in extensions {

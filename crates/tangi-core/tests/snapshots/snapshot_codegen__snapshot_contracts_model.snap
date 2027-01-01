@@ -1,6 +1,5 @@
 ---
 source: crates/tangi-core/tests/snapshot_codegen.rs
-assertion_line: 211
 expression: "compile_fixture(\"model\")"
 ---
 const $projection0 = ((states: number, actions: number, initial: number, step: (state: number, action: number) => number, valid: (state: number) => boolean, trace: number[] | null): number => {
@@ -62,9 +61,9 @@ const $projection0 = ((states: number, actions: number, initial: number, step: (
 });
 
 export function toggle(): number {
-  return $projection0(2, 1, 0, (s, a) => 1 - s, (s) => s <= 1, null);
+  return $projection0(2, 1, 0, (s, a) => 1 - s, (s): boolean => s <= 1, null);
 }
 
 export function repeat(): number {
-  return $projection0(2, 1, 0, (s, a) => 1 - s, (s) => s <= 1, [0, 0]);
+  return $projection0(2, 1, 0, (s, a) => 1 - s, (s): boolean => s <= 1, [0, 0]);
 }
