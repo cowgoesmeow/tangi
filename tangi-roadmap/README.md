@@ -1,6 +1,6 @@
 # Tangi roadmap
 
-[Current tasks](TASKS.md) · [Frozen proposals](PROPOSALS.md) · [Measurements](BASELINE.md) · [Compatibility and rollback](COMPATIBILITY.md) · [Previous release](https://github.com/cowgoesmeow/tangi/releases/tag/v0.50.0)
+[Current tasks](TASKS.md) · [Beagle decisions and simplification review](BEAGLE.md) · [0.50 proposals](PROPOSALS.md) · [Measurements](BASELINE.md) · [Compatibility and rollback](COMPATIBILITY.md) · [Previous release](https://github.com/cowgoesmeow/tangi/releases/tag/v0.51.0)
 
 **Goal:** A TypeScript team can move a domain module to Tangi, use it from an unchanged application, debug it in its normal editor, and ship or roll it back without maintaining a second implementation. Tangi should earn its place through precise types, readable data transformations, exhaustive matching and explicit failure handling. Keep JavaScript's ecosystem, framework tooling and deployment model.
 
@@ -42,6 +42,9 @@ These are related failures, not proof of a single implementation defect. Plan th
 | A3 | 0.47 | Protected specifications, semantic context and checked agent refactors | C4 | [Released](https://github.com/cowgoesmeow/tangi/releases/tag/v0.47.0) |
 | A4 | 0.48 | Validate mixed TypeScript adoption and rollback on a real application slice | A3 | [Released](https://github.com/cowgoesmeow/tangi/releases/tag/v0.48.0) |
 | C5 | 0.49 | First-class contracts, generated properties, structural proofs and caller obligations | C2–C4, A3 | [Shipped 0.49](https://github.com/cowgoesmeow/tangi/tree/v0.49.0/tangi-roadmap); see V00 for suspension |
+| D | 0.50 | [Derives and branded values](DESIGN-DECISIONS.md) | C5 suspension | [Shipped](https://github.com/cowgoesmeow/tangi/tree/v0.50.0/tangi-roadmap) |
+| J2 | 0.51 | JavaScript interop, mutations and predictable lowering | D | [Shipped](https://github.com/cowgoesmeow/tangi/tree/v0.51.0/tangi-roadmap) |
+| B | 0.52 | [Replace Beagle workarounds without changing consumer behavior](BEAGLE.md) | J2 | [Planned](TASKS.md) |
 
 
 ## 0.41 — Make intent checkable, including for agents
