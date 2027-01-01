@@ -11,7 +11,8 @@ test("temperature report keeps boundaries and rejects invalid batches", () => {
     [[], "Error: provide at least one reading"],
     [[""], 'Error: invalid number: ""'],
     [["broken", "90"], 'Error: invalid number: "broken"'],
-    [["Infinity"], 'Error: outside -50..60 C: "Infinity"'],
+    [["Infinity"], 'Error: invalid number: "Infinity"'],
+    [["61"], 'Error: outside -50..60 C: "61"'],
   ] as const) assert.equal(report([...inputs]), expected);
 });
 
