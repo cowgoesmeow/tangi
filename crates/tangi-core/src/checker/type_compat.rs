@@ -416,6 +416,16 @@ impl Checker {
         if native_verified && let Some(resolved @ Type::Foreign { .. }) = &concrete {
             return self.types_compatible(expected, resolved);
         }
+        if let Type::TsUnion(arms) = expected {
+            // TSRS checked each payload against its own arm. Keep that correlation:
+            // a single arm need not accept every variant of the source enum.
+            return native_verified
+                && self.native_tagged_argument_compatible(actual, argument, |variant| {
+                    arms.iter().any(|arm| {
+                        matches!(arm, Type::Record(fields) if self.accepts_variant(fields, variant))
+                    })
+                });
+        }
         let Type::Record(fields) = expected else {
             return false;
         };
@@ -449,21 +459,24 @@ impl Checker {
                         || is_implicit_object_method(name)
                 }));
         }
-        self.native_tagged_argument_compatible(fields, actual, argument)
+        self.native_tagged_argument_compatible(actual, argument, |variant| {
+            self.accepts_variant(fields, variant)
+        })
+    }
+
+    fn accepts_variant(&self, fields: &[(String, Type)], variant: &str) -> bool {
+        fields.iter().any(|(name, tag)| {
+            name == crate::type_layout::TAG_FIELD
+                && self.types_compatible(tag, &Type::StringLiteral(variant.to_owned()))
+        })
     }
 
     fn native_tagged_argument_compatible(
         &self,
-        fields: &[(String, Type)],
         actual: &Type,
         argument: Option<&crate::parser::ast::Expr>,
+        accepts: impl Fn(&str) -> bool,
     ) -> bool {
-        let Some((_, tag)) = fields
-            .iter()
-            .find(|(name, _)| name == crate::type_layout::TAG_FIELD)
-        else {
-            return false;
-        };
         let (Type::Named(name) | Type::Applied { name, .. } | Type::Union { name, .. }) = actual
         else {
             return false;
@@ -489,12 +502,9 @@ impl Checker {
                 .iter()
                 .any(|variant| variant.name == *type_name && variant.fields.is_empty())
         {
-            return self.types_compatible(tag, &Type::StringLiteral(type_name.clone()));
+            return accepts(type_name);
         }
-        !variants.is_empty()
-            && variants.iter().all(|variant| {
-                self.types_compatible(tag, &Type::StringLiteral(variant.name.clone()))
-            })
+        !variants.is_empty() && variants.iter().all(|variant| accepts(&variant.name))
     }
 
     pub(crate) fn types_compatible(&self, expected: &Type, actual: &Type) -> bool {

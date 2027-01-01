@@ -2892,9 +2892,9 @@ impl Checker {
                     let Some(expected) = param_at(index) else {
                         continue;
                     };
-                    if !self
-                        .resolve_type_to_concrete(expected)
-                        .has_string_literal_constraint()
+                    let expected = self.resolve_type_to_concrete(expected);
+                    if !expected.has_string_literal_constraint()
+                        && !matches!((&expected, &*actual), (Type::TsUnion(_), Type::Record(_)))
                     {
                         continue;
                     }
