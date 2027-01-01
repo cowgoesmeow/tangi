@@ -19,17 +19,17 @@ class TestHoverBasic:
     def test_const_number(self, lsp):
         open_doc(lsp, URI, F.SIMPLE)
         h = hover_text(lsp.hover(URI, *at(F.SIMPLE, "x")))
-        assert h is not None and "number" in h, f"Expected number type, got: {h}"
+        assert h is not None and "const x: 42" in h, f"Expected literal type, got: {h}"
 
     def test_const_string(self, lsp):
         open_doc(lsp, URI, F.SIMPLE)
         h = hover_text(lsp.hover(URI, *at(F.SIMPLE, "msg")))
-        assert h is not None and "string" in h, f"Expected string type, got: {h}"
+        assert h is not None and 'const msg: "hello"' in h, f"Expected literal type, got: {h}"
 
     def test_const_boolean(self, lsp):
         open_doc(lsp, URI, F.SIMPLE)
         h = hover_text(lsp.hover(URI, *at(F.SIMPLE, "flag")))
-        assert h is not None and ("boolean" in h or "bool" in h), f"Expected boolean type, got: {h}"
+        assert h is not None and "const flag: true" in h, f"Expected literal type, got: {h}"
 
     def test_fn_signature(self, lsp):
         open_doc(lsp, URI, F.SIMPLE)

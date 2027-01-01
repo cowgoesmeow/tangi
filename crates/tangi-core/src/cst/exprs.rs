@@ -114,6 +114,14 @@ impl<'src> CstParser<'src> {
     }
 
     fn parse_unary_expr(&mut self) {
+        if self.at_identifier("readonly") {
+            self.builder.start_node(SyntaxKind::UNARY_EXPR.into());
+            self.bump();
+            self.eat_trivia();
+            self.nested(Self::parse_unary_expr);
+            self.builder.finish_node();
+            return;
+        }
         match self.current_kind() {
             Some(TokenKind::Bang | TokenKind::Minus) => {
                 self.builder.start_node(SyntaxKind::UNARY_EXPR.into());
@@ -213,9 +221,58 @@ impl<'src> CstParser<'src> {
         self.builder.finish_node();
     }
 
+    fn parse_try_expr(&mut self) {
+        self.builder.start_node(SyntaxKind::TRY_EXPR.into());
+        self.bump();
+        self.eat_trivia();
+        self.parse_block_expr();
+        self.eat_trivia();
+        let mut handled = false;
+        if self.at(&TokenKind::Catch) {
+            handled = true;
+            self.builder.start_node(SyntaxKind::CATCH_CLAUSE.into());
+            self.bump();
+            self.eat_trivia();
+            if self.at(&TokenKind::LeftParen) {
+                self.bump();
+                self.eat_trivia();
+                self.expect_ident();
+                self.eat_trivia();
+                self.expect(&TokenKind::RightParen);
+                self.eat_trivia();
+            } else if !self.at(&TokenKind::LeftBrace) {
+                self.expect_ident();
+                self.eat_trivia();
+            }
+            self.parse_block_expr();
+            self.builder.finish_node();
+            self.eat_trivia();
+        }
+        if self.at(&TokenKind::Finally) {
+            handled = true;
+            self.builder.start_node(SyntaxKind::FINALLY_CLAUSE.into());
+            self.bump();
+            self.eat_trivia();
+            self.parse_block_expr();
+            self.builder.finish_node();
+        }
+        if !handled {
+            self.error("`try` requires `catch` or `finally`");
+        }
+        self.builder.finish_node();
+    }
+
     #[allow(clippy::too_many_lines)]
     fn parse_primary_expr(&mut self) {
         match self.current_kind() {
+            Some(TokenKind::Throw) => {
+                self.builder.start_node(SyntaxKind::THROW_EXPR.into());
+                self.bump();
+                self.eat_trivia();
+                self.parse_expr();
+                self.builder.finish_node();
+            }
+            Some(TokenKind::Try) => self.parse_try_expr(),
             Some(
                 TokenKind::Number(_)
                 | TokenKind::String(_)
@@ -387,11 +444,19 @@ impl<'src> CstParser<'src> {
                 | TokenKind::Mock
                 | TokenKind::Collect
                 | TokenKind::Type
-                | TokenKind::Opaque
-                | TokenKind::Trusted,
+                | TokenKind::Opaque,
             ) => self.bump_remap(SyntaxKind::IDENT),
 
             Some(TokenKind::Identifier(name)) => {
+                if name == "new"
+                    && matches!(
+                        self.peek_nth_non_trivia_kind(1),
+                        Some(TokenKind::Identifier(_))
+                    )
+                {
+                    self.parse_new_expr();
+                    return;
+                }
                 let name = name.clone();
 
                 // Uppercase + ( → constructor
@@ -413,6 +478,7 @@ impl<'src> CstParser<'src> {
 
                 // Qualified variant: `Filter.All` or `Route.Profile(id: "123")`
                 if name.starts_with(char::is_uppercase)
+                    && name != "Std"
                     && self.peek_is(&TokenKind::Dot)
                     && let Some(TokenKind::Identifier(variant_name)) =
                         self.peek_nth_non_trivia_kind(2)
@@ -490,6 +556,31 @@ impl<'src> CstParser<'src> {
     }
 
     // ── Constructors ─────────────────────────────────────────────
+
+    fn parse_new_expr(&mut self) {
+        self.builder.start_node(SyntaxKind::UNARY_EXPR.into());
+        self.bump(); // new
+        self.eat_trivia();
+        let checkpoint = self.builder.checkpoint();
+        self.expect_ident();
+        self.eat_trivia();
+        while self.at(&TokenKind::Dot) {
+            self.parse_member_expr_postfix(checkpoint);
+            self.eat_trivia();
+        }
+        if self.at(&TokenKind::LessThan) {
+            self.parse_generic_call_expr_postfix(checkpoint);
+        } else {
+            self.builder
+                .start_node_at(checkpoint, SyntaxKind::CALL_EXPR.into());
+            self.expect(&TokenKind::LeftParen);
+            self.eat_trivia();
+            self.parse_comma_separated(Self::parse_call_arg, &TokenKind::RightParen);
+            self.expect(&TokenKind::RightParen);
+            self.builder.finish_node();
+        }
+        self.builder.finish_node();
+    }
 
     fn parse_construct_expr(&mut self) {
         self.builder.start_node(SyntaxKind::CONSTRUCT_EXPR.into());

@@ -1,4 +1,4 @@
-import trusted { router, get, post, handle, Router } from "@tangilang/hono"
+import { router, get, post, handle, Router } from "@tangilang/hono"
 
 struct Env {
     greeting: string,

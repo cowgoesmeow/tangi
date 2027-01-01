@@ -1,0 +1,192 @@
+===
+Exceptions, literals, readonly values and indexed writes
+===
+type State = 1 | 2 | true
+type Pair = readonly (number, string)
+type View = { readonly value: string }
+type Source = typeof values
+fn fail(): never { throw "failed" }
+fn work() {
+  const r#class = readonly { value: 1 }
+  const tuple = readonly (1, "two")
+  values[0] = 2
+  values.field = 3
+  try { throw "failed" } catch (error) { error } finally { cleanup() }
+  try { action() } catch error { error }
+  try { action() } catch { recover() }
+  try { action() } finally { cleanup() }
+  typeof r#class
+  Std.Array.map(values, item => item)
+  Type.keys<View>()
+}
+
+---
+
+(source_file
+  (type_declaration
+    (type_identifier)
+    (literal_union_type
+      (literal_union_type
+        (number)
+        (number))
+      (boolean)))
+  (type_declaration
+    (type_identifier)
+    (readonly_type
+      (tuple_type
+        (primitive_type)
+        (primitive_type))))
+  (type_declaration
+    (type_identifier)
+    (record_type
+      (record_field
+        (identifier)
+        (primitive_type))))
+  (type_declaration
+    (type_identifier)
+    (typeof_type
+      (identifier)))
+  (function_declaration
+    (identifier)
+    (parameter_list)
+    (primitive_type)
+    (block
+      (expression_statement
+        (primary_expression
+          (throw_expression
+            (primary_expression
+              (string
+                (string_content))))))))
+  (function_declaration
+    (identifier)
+    (parameter_list)
+    (block
+      (const_declaration
+        (identifier)
+        (primary_expression
+          (readonly_expression
+            (primary_expression
+              (object_literal
+                (brace_construct_field
+                  (identifier)
+                  (primary_expression
+                    (number))))))))
+      (const_declaration
+        (identifier)
+        (primary_expression
+          (readonly_expression
+            (primary_expression
+              (tuple_expression
+                (primary_expression
+                  (number))
+                (primary_expression
+                  (string
+                    (string_content))))))))
+      (assignment_statement
+        (index_expression
+          (primary_expression
+            (identifier))
+          (primary_expression
+            (number)))
+        (primary_expression
+          (number)))
+      (assignment_statement
+        (member_expression
+          (primary_expression
+            (identifier))
+          (identifier))
+        (primary_expression
+          (number)))
+      (expression_statement
+        (primary_expression
+          (try_expression
+            (block
+              (expression_statement
+                (primary_expression
+                  (throw_expression
+                    (primary_expression
+                      (string
+                        (string_content)))))))
+            (identifier)
+            (block
+              (expression_statement
+                (primary_expression
+                  (identifier))))
+            (block
+              (expression_statement
+                (call_expression
+                  (primary_expression
+                    (identifier))
+                  (argument_list)))))))
+      (expression_statement
+        (primary_expression
+          (try_expression
+            (block
+              (expression_statement
+                (call_expression
+                  (primary_expression
+                    (identifier))
+                  (argument_list))))
+            (identifier)
+            (block
+              (expression_statement
+                (primary_expression
+                  (identifier)))))))
+      (expression_statement
+        (primary_expression
+          (try_expression
+            (block
+              (expression_statement
+                (call_expression
+                  (primary_expression
+                    (identifier))
+                  (argument_list))))
+            (block
+              (expression_statement
+                (call_expression
+                  (primary_expression
+                    (identifier))
+                  (argument_list)))))))
+      (expression_statement
+        (primary_expression
+          (try_expression
+            (block
+              (expression_statement
+                (call_expression
+                  (primary_expression
+                    (identifier))
+                  (argument_list))))
+            (block
+              (expression_statement
+                (call_expression
+                  (primary_expression
+                    (identifier))
+                  (argument_list)))))))
+      (expression_statement
+        (primary_expression
+          (typeof_expression
+            (primary_expression
+              (identifier)))))
+      (expression_statement
+        (call_expression
+          (member_expression
+            (variant_expression
+              (type_identifier)
+              (type_identifier))
+            (identifier))
+          (argument_list
+            (argument
+              (primary_expression
+                (identifier)))
+            (argument
+              (arrow_closure
+                (identifier)
+                (primary_expression
+                  (identifier)))))))
+      (expression_statement
+        (primary_expression
+          (reflection_expression
+            (identifier)
+            (type_arguments
+              (type_identifier))
+            (argument_list)))))))

@@ -7,23 +7,7 @@ Migrate one boundary at a time, not an entire application. Keep TypeScript trans
 
 ## npm calls and async failures
 
-Dependencies must be installed in the consuming package so Tangi can read their declarations. Untrusted imports represent thrown errors as `Result`; `import trusted` opts out and lets errors escape. Do not mark an import trusted just to silence an error.
-
-This complete example uses Node's built-in promise filesystem API (no additional npm dependency). Its overloaded path types exceed the foreign-type budget in 0.25, so keep a narrow typed adapter. Relative TypeScript imports are called directly, unlike untrusted npm imports: catch rejection explicitly in this adapter. Save this as `src/boundary.ts`:
-
-```ts title="boundary.ts"
-import { readFile as nodeReadFile } from "node:fs/promises";
-
-export async function readText(path: string): Promise<string> {
-  try {
-    return await nodeReadFile(path, "utf8");
-  } catch {
-    return "Unavailable";
-  }
-}
-```
-
-For installed npm APIs, handle untrusted calls with `Ok`/`Err` matching as described in [interop](https://tangi.cowgoesmoo.org/projects/interop/#trust-at-the-boundary). Here the local adapter owns failure translation. Save only `src/load.tg` for the domain implementation:
+Dependencies must be installed in the consuming package so Tangi can read their declarations. All imported calls are direct. This example catches only the operations whose failures should produce a fallback. No TypeScript exception adapter is needed.
 
 Install the pinned npm example dependency:
 
@@ -34,18 +18,18 @@ bun add --exact nanoid@5.1.6
 The compiler can report `W_RUNTIME` for Nano ID's runtime dependency graph. Do not suppress it or treat declarations as proof of deployment support: run the consumer in your target runtime and include the installed runtime dependency in the artifact. The example checks the generated and handwritten versions in Bun.
 
 ```tangi title="load.tg"
-import { readText } from "./boundary.ts"
+import { readFile } from "node:fs/promises"
 import { nanoid } from "nanoid"
 
 export fn tokenSize(): number {
-    match nanoid(8) {
+    match Result.try(() => nanoid(8)) {
         Ok(id) -> id |> String.length,
         Err(_) -> 0,
     }
 }
 
 export async fn load(path: string): string {
-    readText(path) |> await
+    Result.try(() => readFile(path, "utf8")).await |> Result.unwrapOr("Unavailable")
 }
 ```
 
@@ -70,7 +54,7 @@ export async function load(path: string): Promise<string> {
 }
 ```
 
-The `await` stays inside TypeScript's `try`: returning the promise without awaiting it would not catch a rejection. The local adapter handles async rejection before Tangi receives its value. This example deliberately maps all read failures to a public message; a real service should keep structured internal diagnostics without exposing paths or secrets.
+`Result.try` catches invocation throws and promise rejection. Await its Promise before handling the Result. This example deliberately maps read failures to a public message; production services should retain structured internal diagnostics without exposing paths or secrets.
 
 Build with `tangi fmt src/load.tg`, `tangi check src` and `bun run build`. Save this root-level consumer and run `bun main.ts`:
 
@@ -101,27 +85,30 @@ Ready
 Unavailable
 ```
 
-The consumer tests both success and rejection with an isolated temporary directory and cleans up even on failure. Swap `#tangi/load` for `./load.ts` to run the same contract against the handwritten TypeScript version. For an npm schema validator, keep its throwing parse call untrusted, match `Ok`/`Err`, and add malformed-input tests; declarations alone do not validate external JSON.
+The consumer tests both success and rejection with an isolated temporary directory and cleans up even on failure. Swap `#tangi/load` for `./load.ts` to run the same contract against the handwritten TypeScript version. For an npm schema validator, wrap its throwing parse call in `Result.try`, then match `Ok`/`Err`, and add malformed-input tests; declarations alone do not validate external JSON.
 
 ## Matching and tests
 
 Compare the exhaustive route match and TypeScript switch in the [backend tutorial](https://tangi.cowgoesmoo.org/tutorials/backend/). For payload-bearing states, use the [checkout state machine](https://tangi.cowgoesmoo.org/tutorials/checkout/). Keep a TypeScript `never` exhaustiveness check when a switch consumes an extensible union. Tangi checks match coverage directly. Neither check proves runtime input is valid: validate incoming data before constructing a domain value.
 
-## Preview a migration
+## Port a boundary manually
 
-For a complete incremental walkthrough, use [Migrate one TypeScript boundary](https://tangi.cowgoesmoo.org/tutorials/migration/). It keeps runnable TypeScript and Tangi implementations in parallel, checks a strict TypeScript caller, distinguishes required undefined properties from omission, explains fixed-tuple conversion in 0.29 and retains a rollback path.
-
-With Node and the consuming project's pinned TypeScript installed, run:
+There is no `tangi migrate` command in 0.51. Start with a public API snapshot,
+write the `.tg` implementation by hand, then compare the explicit candidate:
 
 ```sh
 tangi api snapshot --entry .=src/index.ts --output public-api.json
-tangi migrate src --analyze
-tangi migrate src --dry-run
+tangi check src/index.tg
+tangi api check public-api.json --entry .=src/index.tg
 ```
 
-Review every diagnostic before running `tangi migrate src` to create siblings. Originals are retained; existing siblings are never overwritten. During review import the explicit `.tg` candidate through a supported integration, not an ambiguous extensionless path. Do not emit both siblings to the same JavaScript destination. For this `src/index.ts` entry, run `tangi api check public-api.json --entry .=src/index.tg` and the same consumer tests before replacing the original. Select the candidate explicitly: checking the unchanged package entry could compare TypeScript to itself. For other public entry points, supply the matching `--entry public-path=source-path` mappings to both commands. Declaration compatibility is not behavioral equivalence.
-
-Automatic conversion is conservative: constraints/defaults on generics, default or namespace imports, side-effect imports, re-exports, classes and initialization with foreign calls need manual review. Preserve null as present data and undefined as absence; do not collapse distinct states to make conversion pass. Async nullable rewrites can require manual migration to preserve suspension timing. Keep unsupported framework code in TypeScript.
+Select the replacement entry explicitly so the check does not compare the old
+TypeScript implementation to itself. For other public subpaths, repeat matching
+`--entry` mappings. Keep the original in version control and use existing consumer
+tests for runtime behavior. Declaration compatibility is not behavioral equivalence.
+Preserve null as present data and None as absence, exception behavior, initialization
+order, async suspension, and deployment imports. Do not emit both siblings to the
+same JavaScript destination. Keep unsupported framework code in TypeScript.
 
 ## Debugging, deployment and recovery
 

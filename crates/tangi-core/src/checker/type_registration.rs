@@ -32,7 +32,7 @@ mod recursive_alias_tests {
             assert!(
                 diagnostics
                     .iter()
-                    .any(|d| d.message.contains("number") && d.message.contains("string")),
+                    .any(|d| d.message.contains("number") && d.message.contains("wrong")),
                 "{diagnostics:?}"
             );
         }
@@ -49,7 +49,7 @@ mod recursive_alias_tests {
         assert!(
             diagnostics
                 .iter()
-                .any(|d| d.message.contains("number") && d.message.contains("string")),
+                .any(|d| d.message.contains("number") && d.message.contains("wrong")),
             "{diagnostics:?}"
         );
     }
@@ -68,7 +68,7 @@ mod recursive_alias_tests {
         assert!(
             diagnostics
                 .iter()
-                .any(|d| d.message.contains("number") && d.message.contains("string"))
+                .any(|d| d.message.contains("number") && d.message.contains("wrong"))
         );
         assert!(
             !diagnostics
@@ -335,23 +335,6 @@ impl Checker {
             // `Intersect<A, B>`.
             if matches!(decl.def, TypeDef::Record(_) | TypeDef::Union(_)) {
                 self.check_no_intersection_in_type_def(&decl.def, span);
-            }
-
-            if let TypeDef::StringLiteralUnion(variants) = &decl.def
-                && !decl.opaque
-            {
-                let quoted: Vec<String> = variants.iter().map(|v| format!("\"{v}\"")).collect();
-                self.emit_error_with_help(
-                    "structural union declared with bare `|`",
-                    span,
-                    ErrorCode::BareStringLiteralUnion,
-                    "bare `|`",
-                    format!(
-                        "use `OneOf<>` for TS-style string-literal unions:\n    type {} = OneOf<{}>",
-                        decl.name,
-                        quoted.join(", ")
-                    ),
-                );
             }
         }
 

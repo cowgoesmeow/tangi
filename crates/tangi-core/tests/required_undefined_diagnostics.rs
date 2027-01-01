@@ -34,9 +34,8 @@ export function requiredNullable(value: { label?: string; required: string | nul
         ("requiredNullable({ label: None, required: 123 })", false),
     ] {
         let name = body.split('(').next().unwrap();
-        let source = format!(
-            "import trusted {{ {name} }} from \"./sdk\"\nexport fn run(): boolean {{ {body} }}"
-        );
+        let source =
+            format!("import {{ {name} }} from \"./sdk\"\nexport fn run(): boolean {{ {body} }}");
         let compiled = PackageCompiler::new(dir.path().to_owned())
             .in_revision()
             .compile_file(&dir.path().join("main.tg"), source);
@@ -87,7 +86,7 @@ fn explicit_null_is_present_while_optional_none_omits_the_key_at_runtime() {
 export function nested(value: string | null): string | null { return value; }"#,
     )
     .unwrap();
-    let source = r#"import trusted { inspect, nested } from "./sdk"
+    let source = r#"import { inspect, nested } from "./sdk"
 export fn run(): boolean { inspect({ omitted: None, present: nested(null) }) }"#;
     let compiled = PackageCompiler::new(dir.path().to_owned())
         .in_revision()

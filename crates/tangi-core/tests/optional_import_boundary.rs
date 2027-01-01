@@ -10,6 +10,7 @@ fn optional_import_properties_omit_option_absence_but_preserve_clear() {
     fs::write(root.join("foreign.ts"), r#"
 export function inspect(value: { label?: string; clear?: string | null }): string {
   if (Object.hasOwn(value, 'label') && typeof value.label !== 'string') throw Error('invalid optional label');
+  if (Object.hasOwn(value, 'clear') && value.clear === undefined) throw Error('undefined optional clear must be omitted');
   return JSON.stringify(value);
 }
 export function restStates(...values: { clear: string | null | undefined }[]): string {
@@ -44,7 +45,7 @@ export const nullableRecord: Record<string, number | boolean | string | null | u
   { absent: undefined, clear: null, enabled: false, count: 0, text: '' };
 "#).unwrap();
     let source = r#"
-import trusted { inspect, nested, read, required, restStates, prefixed, flags, readFlags, boundaryRecord, nullableRecord } from "./foreign"
+import { inspect, nested, read, required, restStates, prefixed, flags, readFlags, boundaryRecord, nullableRecord } from "./foreign"
 type Input = { label: Option<string>, clear: Settable<string> }
 struct Label { label: Option<string> }
 struct Required { clear: Settable<string> }
@@ -101,6 +102,12 @@ if (false) {
   relay({ label: null, clear: undefined });
 }
 equal(relay({ label: undefined, clear: null }), '{"clear":null}');
+if (false) {
+  // @ts-expect-error The Settable field still requires an explicit key.
+  relay({});
+  // @ts-expect-error A required nullable field must retain its own key.
+  roundTrip({});
+}
 equal(relay({ label: 'present', clear: 'set' }), '{"label":"present","clear":"set"}');
 const input = { label: undefined, clear: undefined };
 equal(relay(input), '{}');
@@ -112,13 +119,14 @@ for (const clear of [undefined, null, '', 'set']) {
   let reads = 0;
   const received = roundTrip({ get clear() { reads++; return clear; } });
   if (reads !== 1 || received !== clear) throw Error('required tri-state field changed');
+  if (legacy({}) !== undefined) throw Error('missing Option must be supplied as an own undefined');
   if (legacy({ clear }) !== clear) throw Error('Option payload changed');
 }
 const returned = readBack();
 if (returned.label !== undefined || returned.clear !== null) throw Error('inbound optional states');
 const missing: { label?: string | null | undefined; clear?: string | null | undefined } = readMissingBack();
 if (Object.hasOwn(missing, 'label') || Object.hasOwn(missing, 'clear') || missing.label !== undefined || missing.clear !== undefined) throw Error('missing optional fields must remain omitted');
-const required: { label: string | null | undefined; clear: string | null | undefined } = readRequiredBack();
+const required: { label?: string | undefined; clear?: string | null | undefined } = readRequiredBack();
 if (!Object.hasOwn(required, 'label') || !Object.hasOwn(required, 'clear') || required.label !== undefined || required.clear !== undefined) throw Error('explicit structural conversion must construct required fields');
 equal(relayNested([{ label: undefined }, { label: 'present' }]), '{}|{"label":"present"}');
 equal(relayFlags({ enabled: false, count: 0, text: '' }), 'enabled:false|count:0|text:');
@@ -128,7 +136,7 @@ for (const absent of [undefined]) {
 for (const mode of [0, 1, 2]) {
   const value = flagsBack(mode);
   for (const key of ['enabled', 'count', 'text'] as const) {
-    if (!Object.hasOwn(value, key)) throw Error('required converted key omitted');
+    if (Object.hasOwn(value, key) !== (mode === 2)) throw Error('constructor failed to omit absent options');
   }
   if (mode === 2) {
     if (value.enabled !== false || value.count !== 0 || value.text !== '') throw Error('falsy inbound payload lost');
@@ -153,8 +161,7 @@ if (nullablePresent('missing')) throw Error('absent nullable key');
 // Strict callers must retain nullable input and required structural keys.
 // @ts-expect-error Option<boolean> does not accept a string.
 relayFlags({ enabled: '', count: 0, text: '' });
-// @ts-expect-error Required Tangi fields cannot be omitted by a TS caller.
-relayFlags({});
+equal(relayFlags({}), 'enabled:omitted|count:omitted|text:omitted');
 "#).unwrap();
     let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../node_modules/typescript/bin/tsc");
@@ -208,7 +215,7 @@ export const numbers: Record<string, number> = { zero: 0 };
     )
     .unwrap();
     let source = r#"
-import trusted { read, numbers } from "./foreign"
+import { read, numbers } from "./foreign"
 struct Flags { enabled: Option<boolean> }
 export fn readBack(): Flags {
   const value = read()
@@ -221,4 +228,67 @@ export fn lookup(key: string) { Record.get(numbers, key) }
         .in_revision()
         .compile_file(&root.join("main.tg"), source.into());
     assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+}
+
+#[test]
+fn required_key_array_adaptation_preserves_foreign_mutations_and_access_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("foreign.ts"), r#"
+export function append(values: { value: number | null | undefined }[]): void {
+  for (let index = 0; index < values.length; index++) {
+    if (index in values && !Object.hasOwn(values[index], 'value')) throw Error('missing required key');
+  }
+  values.push({value: 2});
+}
+export function capture(values: { value: number | null | undefined }[]): { value: number | null | undefined }[] {
+  append(values);
+  return values;
+}
+"#).unwrap();
+    let source = r#"
+import { append, capture } from "./foreign"
+struct Entry { value: Option<number | null> }
+export fn mutate(values: Array<Entry>) { append(values) }
+export fn converted(values: Array<Entry>) { capture(values) }
+"#;
+    fs::write(root.join("main.tg"), source).unwrap();
+    let output = PackageCompiler::new(root.to_owned())
+        .in_revision()
+        .compile_file(&root.join("main.tg"), source.into());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    fs::write(root.join("main.ts"), output.code).unwrap();
+    fs::write(root.join("consumer.ts"), r#"
+import { mutate, converted } from './main.ts';
+for (const value of [undefined, null, 0]) {
+  const values = [{value}];
+  mutate(values);
+  if (values.length !== 2 || values[1]?.value !== 2 || values[0]?.value !== value) throw Error('foreign mutation lost');
+}
+const sparse = new Array(3);
+sparse[1] = {value: undefined};
+mutate(sparse);
+if (sparse.length !== 4 || 0 in sparse || 2 in sparse || sparse[3].value !== 2) throw Error('sparse identity');
+const events: string[] = [];
+const values = new Array(3);
+Object.defineProperty(values, 0, {get() {events.push('first'); return {get value() {events.push('value'); return undefined;}};}});
+Object.defineProperty(values, 1, {get() {events.push('second'); return {};}});
+const adapted = converted(values);
+if (events.join('|') !== 'first|second') throw Error('repeated or reordered element reads: '+events);
+if (adapted === values || values.length !== 3 || adapted.length !== 4 || !Object.hasOwn(adapted[1], 'value') || adapted[1].value !== undefined || 2 in adapted) throw Error('required adaptation or sparse semantics');
+const canonical = new Array(1);
+let reads = 0;
+Object.defineProperty(canonical, 0, {get() {reads++; return {value: null};}});
+if (converted(canonical) !== canonical || reads !== 2 || canonical.length !== 2) throw Error('accessor identity');
+"#).unwrap();
+    let run = Command::new("bun")
+        .arg("consumer.ts")
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
 }

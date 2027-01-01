@@ -8,7 +8,7 @@ def test_optional_nullable_arguments_accept_three_states_and_legacy_options(lsp,
     (tmp_path / "wire.ts").write_text(
         "export function inspect(flag?: boolean | null, count?: number | null): string { return ''; }\n"
     )
-    source = '''import trusted { inspect } from "./wire"
+    source = '''import { inspect } from "./wire"
 export fn patch(flag: Settable<boolean>, count: Settable<number>): string { inspect(flag, count) }
 export fn legacy(flag: Option<boolean>, count: Option<number>): string { inspect(flag, count) }
 export fn literal(): string { inspect(false, 0) }
@@ -25,7 +25,7 @@ def test_optional_nullable_arguments_reject_wrong_payload(lsp, tmp_path):
     (tmp_path / "wire.ts").write_text(
         "export function inspect(flag?: boolean | null): string { return ''; }\n"
     )
-    source = '''import trusted { inspect } from "./wire"
+    source = '''import { inspect } from "./wire"
 export fn wrong(flag: Settable<string>): string { inspect(flag) }
 '''
     assert open_and_diagnose(lsp, (tmp_path / "main.tg").as_uri(), source).errors
@@ -36,7 +36,7 @@ def test_required_nullable_argument_accepts_null(lsp, tmp_path):
     (tmp_path / "wire.ts").write_text(
         "export function inspect(value: string | null): string { return ''; }\n"
     )
-    source = '''import trusted { inspect } from "./wire"
+    source = '''import { inspect } from "./wire"
 export fn cleared(): string { inspect(null) }
 export fn literal(): string { inspect("value") }
 export fn nullable(value: string | null): string { inspect(value) }
@@ -51,7 +51,7 @@ def test_required_nullable_argument_rejects_absence(lsp, tmp_path, body):
     (tmp_path / "wire.ts").write_text(
         "export function inspect(value: string | null): string { return ''; }\n"
     )
-    source = f'''import trusted {{ inspect }} from "./wire"
+    source = f'''import {{ inspect }} from "./wire"
 export fn absent(value: Option<string>): string {{ {body} }}
 '''
     assert open_and_diagnose(lsp, (tmp_path / "main.tg").as_uri(), source).errors

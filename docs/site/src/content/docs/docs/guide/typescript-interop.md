@@ -6,10 +6,8 @@ Tangi compiles to TypeScript. You can import TypeScript modules and npm packages
 
 ## Relative TypeScript imports
 
-Relative imports (`"./person"` and `"../person"`) are **trusted by default**.
-Calls return the declared value directly; Tangi does not catch their exceptions
-or add `Result`. Adding `trusted` is unnecessary. npm imports, by contrast,
-auto-catch by default and return `Result<T, Error>`.
+Relative TypeScript and npm imports are direct calls. Their declared return
+type is preserved; exceptions and rejections propagate without wrapping.
 
 ```tangi
 import { getPerson } from "./person"
@@ -20,7 +18,7 @@ const name = person.name  // declared fields keep their types
 
 `match getPerson() { Ok(p) -> ..., Err(e) -> ... }` and `getPerson()?`
 are invalid unless the function actually returns a compatible `Result` (or
-`Option` for `?`). Trust is not runtime validation.
+`Option` for `?`). A declaration is not runtime validation.
 
 To validate local data, declare the shape and parse the returned value explicitly:
 
@@ -49,7 +47,7 @@ import { z } from "zod"
 import { clsx } from "clsx"
 ```
 
-Tangi checks direct named calls and namespace methods against TypeScript declarations. Overloads and generic results are resolved separately at each call. npm imports are **untrusted by default**: calls are wrapped in `Result<T, Error>`. `trusted` changes error handling, not argument checking.
+Tangi checks direct named calls and namespace methods against TypeScript declarations. Overloads and generic results are resolved separately at each call. All imported calls use native JavaScript exception behavior. Use `Result.try` explicitly to catch a chosen operation.
 
 Callbacks keep TypeScript's contextual parameter and return types during overload
 selection and generic inference. Unused trailing callback context parameters do
@@ -72,7 +70,7 @@ export function transform<T, U>(
 The Tangi caller does not need to annotate the callback parameter or its result:
 
 ```tangi
-import trusted { transform } from "@app/sdk"
+import { transform } from "@app/sdk"
 
 export fn lengths(values: Array<string>) {
   transform(values, { map: (value) => value.length })
@@ -95,14 +93,14 @@ they contain the native compiler's required default library; otherwise it uses
 its bundled libraries. A launcher-only TypeScript installation does not hide
 usable libraries in an ancestor package.
 
-A direct call can also initialize a module binding, such as `export const width = stringWidth("Tangi")` after `import trusted { stringWidth } from "bun"`. If a function returns `any` or `unknown`, validate the value in TypeScript before exporting it to Tangi. Adding `trusted` does not validate the return type.
+A direct call can also initialize a module binding, such as `export const width = stringWidth("Tangi")` after `import { stringWidth } from "bun"`. If a function returns `any` or `unknown`, validate the value in TypeScript before exporting it to Tangi. An import does not validate the return type.
 
 ## Fluent methods and schemas
 
 Run `bun add zod` in the consuming package. The checker and language server read its installed declarations directly. No generated binding files are needed.
 
 ```tangi
-import trusted { z } from "zod"
+import { z } from "zod"
 
 const userSchema = z.object({ label: z.string().trim().min(2), age: z.number() })
 
@@ -113,7 +111,7 @@ export fn userLabel(label: string, age: number): string {
 }
 ```
 
-Here `user.label` is a string. A wrong method argument such as `.min("two")` fails during checking. The schema can be a module binding or a local binding. `trusted` means invalid input **throws** at runtime; it does not make validation succeed.
+Here `user.label` is a string. A wrong method argument such as `.min("two")` fails during checking. The schema can be a module binding or a local binding. Invalid input **throws** at runtime; importing the function does not make validation succeed.
 
 For a nonthrowing check use `userSchema.safeParse({ label: label, age: age }).success`. If a builder depends on a shape Tangi cannot represent, keep that part in TypeScript and expose the data you need:
 
@@ -126,7 +124,7 @@ export function validCount(value: string) {
 ```
 
 ```tangi
-import trusted { validCount } from "./sdk"
+import { validCount } from "./sdk"
 
 export fn accepts(value: string): boolean { validCount(value) }
 ```
@@ -135,36 +133,22 @@ Here `safeParse` reports invalid input as data, so the adapter can return a bool
 
 ### Returning validation failures as Result
 
-Use ordinary (untrusted) imports for throwing validators. Both schema construction
-and validation then return `Result`; `?` propagates a failure without throwing:
+Schema builders are direct calls, not Results. Only wrap the operation whose
+failure should become data:
 
 ```tangi
 import { z } from "zod"
 
-type User = { name: string, age: number }
+const schema = z.object({ name: z.string(), age: z.number().min(0) })
 
-export fn validateUser(name: string, age: number): Result<User, Error> {
-    const schema = z.object({ name: z.string()?, age: z.number()?.min(0)? })?
-
-    schema.parse({ name: name, age: age })
+export fn validateUser(name: string, age: number) {
+  Result.try(() => schema.parse({ name: name, age: age }), mapErr: Error.fromUnknown)
 }
 ```
 
-The successful schema keeps its inferred methods and field types after `?`.
-Validation exceptions become `Err(Error)`; existing `Error` objects retain their
-identity. Argument evaluation happens before the catch: a throwing argument
-expression is not a validation failure.
-
-The same workflow works with ArkType's `type(...)?.assert(...)` (bind the
-unwrapped schema locally) and Valibot's untrusted `parse(schema, input)`.
-Valibot builders can be imported `trusted` separately, leaving only `parse`
-caught. `safeParse` returns the library's own success/failure data, not Tangi
-`Result`; do not treat it as `Ok`/`Err`. Use the throwing validation entry point
-with an untrusted import when you want Tangi's `match` and `?` workflow.
-
-Run the real-package regression with
-`TANGI=/absolute/path/to/tangi bun experiments/tsrs-interop/fixtures/schemas/verify.ts`
-from the checkout after the frozen interop dependency install.
+`safeParse` returns the library's own tagged data, not Tangi `Ok`/`Err`.
+Argument expressions inside the thunk are caught too. Do not put `?` on a
+builder or a direct parse call: neither returns a Tangi Result.
 
 ## A package that is not installed is an error
 
@@ -195,9 +179,9 @@ Boundary checks honor `exactOptionalPropertyTypes` and
 not the same as a present `undefined`, and unchecked array/dictionary reads
 may be absent. Keep these options enabled in TypeScript consumers too.
 
-Unsupported result types such as `bigint` and `unique symbol` are named in
+Unsupported result types such as `unique symbol` are named in
 the diagnostic. Expose a concrete supported value from a typed TypeScript
-adapter instead of casting the result or adding `trusted`. Overloaded
+adapter instead of casting the result or changing import syntax. Overloaded
 function values must be invoked before crossing the boundary; direct calls
 still select their overload normally.
 
@@ -246,51 +230,69 @@ E013 names a package to install, so Tangi stays quiet whenever the specifier is 
 
 A project that has simply not been installed yet still reports E013 on every npm import, because the package really is absent and `bun install` really is the fix.
 
-## Untrusted imports (default)
+## Explicit exception boundaries
 
-All npm imports are untrusted by default. The compiler auto-wraps calls in `Result<T, Error>`:
+All calls use native JavaScript behavior, including npm and relative TypeScript
+imports. A sync throw escapes; a rejected promise stays rejected. There are no
+trusted imports and no implicit Result wrappers. Argument checking still uses
+installed TypeScript declarations. `?` propagates an existing Option or Result;
+it does not catch exceptions or await promises.
+
+Use a thunk to choose exactly what gets caught:
 
 ```tangi
 import { parseYaml } from "yaml-lib"
 
-// parseYaml is auto-wrapped — returns Result<T, Error>
-const result = parseYaml(input)
-match result {
-  Ok(data) -> process(data),
-  Err(e) -> Console.error(e),
+fn decode(text: string) {
+  Result.try(() => parseYaml(text), mapErr: Error.fromUnknown)
 }
 ```
 
-Use `?` to unwrap the result concisely:
+Without `mapErr`, `Result.try(() => operation())` returns `Result<T, unknown>`.
+With `mapErr: Error.fromUnknown`, it returns `Result<T, Error>`. Only code executed
+inside the thunk is caught, including argument expressions placed there. A throw
+in the error mapper itself is not a successful recovery.
+
+For a promise-returning thunk, the result is `Promise<Result<T, E>>`; invocation
+throws and promise rejections become Err. Await before propagating:
 
 ```tangi
-const data = parseYaml(input)?  // unwraps or returns Err early
+import { readFile } from "node:fs/promises"
+
+export async fn loadText(path: string): Result<string, Error> {
+  const text = Result.try(() => readFile(path, "utf8"), mapErr: Error.fromUnknown).await?
+  Ok(text)
+}
 ```
 
-## `trusted` imports
+Do not start the operation before entering the thunk. `Result.try(() => pending)`
+cannot catch a throw that already happened while creating `pending`.
 
-For npm functions known to be safe (like React hooks, utility libraries), mark them with `trusted` so they can be called directly without Result wrapping:
+Native `throw`, `try`/`catch`/`finally` are also available. A catch value is
+`unknown`; normalize it before reading Error properties. A throw has type `never`.
+`finally` runs for normal completion and abrupt exits; its value is not the
+value of the try expression.
 
 ```tangi
-import trusted { useState, useEffect } from "react"
+fn fail(message: string): never { throw Error(message) }
 
-const (count, setCount) = useState(0)  // direct call, no wrapping
+fn message(): string {
+  try { fail("missing") } catch (cause) { Error.fromUnknown(cause).message }
+}
 ```
 
-You can mark individual functions as trusted from a module:
-
-```tangi
-import { trusted capitalize, fetchData } from "some-lib"
-
-capitalize("hello")             // direct call, no wrapping (trusted)
-const data = fetchData()        // Result<T, Error> — auto-wrapped (untrusted)
-```
+`Option.orThrow(option, () => Error("missing"))` calls its factory only for None.
+`Result.orThrow(result)` throws the original Err value;
+`Result.orThrow(result, (cause) => Error.fromUnknown(cause))` maps only Err.
+`Some(null)` is present and must not invoke an Option fallback. Normalization
+with `Error.fromUnknown` preserves an existing Error's identity; thrown values
+need not already be Errors.
 
 ## Bridging TypeScript types
 
 Use `type` to name an existing structural type. Two utilities bridge TypeScript operators:
 
-- `OneOf<A, B, ...>` compiles to `A | B | ...`
+- `A | B | ...` compiles to `A | B | ...`
 - `Intersect<A, B, ...>` compiles to `A & B & ...`
 
 Plain aliases and TS utility types (`Partial`, `Pick`, `ReturnType`, ...) work directly on the RHS.
@@ -320,10 +322,10 @@ type HTMLInputTypeAttribute = "text" | "password" | "email" | "number";
 type Method = "GET" | "POST" | "PUT" | "DELETE";
 ```
 
-In Tangi, wrap them in `OneOf<>`:
+In Tangi, write the union directly:
 
 ```tangi
-type HttpMethod = OneOf<"GET", "POST", "PUT", "DELETE">
+type HttpMethod = "GET" | "POST" | "PUT" | "DELETE"
 
 fn describe(method: HttpMethod): string {
     match method {
@@ -337,7 +339,7 @@ fn describe(method: HttpMethod): string {
 
 The match is exhaustive -- if you miss a variant, the compiler tells you. The type compiles directly to a TypeScript string union (no tags, no wrapping).
 
-Use `type M = OneOf<"a", "b">` for string values and `enum` for tagged constructors.
+Use `type M = "a" | "b"` for string values and `enum` for tagged constructors.
 
 ### Type aliases
 
@@ -348,7 +350,7 @@ import { ComponentProps } from "react"
 
 type DivProps = ComponentProps<"div">
 type PartialUser = Partial<User>
-type UserKeys = Pick<User, OneOf<"name", "email">>
+type UserKeys = Pick<User, "name" | "email">
 ```
 
 Record utilities retain known imported field types through generic aliases:
@@ -420,10 +422,10 @@ is a present value, not an alternative spelling of absence.
 | `any` | `unknown` |
 
 These conversions apply inside promises, callback results, arrays and tuples.
-They do not infer patch intent: choose `Settable<T>` explicitly for updates.
+They do not infer patch intent: use `Mutation<T>` for sparse updates.
 
 ```tangi
-import trusted { getElementById } from "some-dom-lib"
+import { getElementById } from "some-dom-lib"
 // .d.ts: getElementById(id: string): Element | null
 match getElementById("app") {
   null -> Console.error("element not found"),
@@ -444,8 +446,7 @@ Neither operation can recover a distinction already lost.
 Optional object properties follow the same rule: `label?: string | null`
 reads as `Option<string | null>`. A missing property reads as `None`; an
 explicit null remains present. On output, `None` omits an optional key while
-null writes the key with null. A required key must still exist even when its
-value is undefined. These rules preserve `exactOptionalPropertyTypes`; a read
+null writes the key with null. An Option record field is optional in Tangi; a nullable field is still required. These rules preserve `exactOptionalPropertyTypes`; a read
 alone does not tell you whether an undefined-valued key exists. Use membership
 when key presence matters.
 
@@ -454,11 +455,9 @@ the latter needs an undefined placeholder to keep later arguments in position.
 An explicit null is a supplied argument. Check `arguments.length` as well as
 values when migrating APIs that observe argument count.
 
-For patch contracts, `Unchanged`, `Clear` and `Value(x)` remain explicit
-`Settable<T>` operations. `Clear` sends null; `Unchanged` omits a defaulted
-field or trailing argument, but keeps a required field with undefined.
-`Value` cannot contain null or undefined-capable payloads: those would collide
-with its control states.
+For patch contracts, use `Mutation<T>`. Omit a key to preserve its value;
+an own None clears an optional field. Null assigns a nullable field. Use the
+mutation codec, not plain JSON, when serializing explicit clears.
 
 A required nullable read now preserves null without an adapter. Zod's
 `.nullable()` accepts null, not undefined; when deliberately converting an

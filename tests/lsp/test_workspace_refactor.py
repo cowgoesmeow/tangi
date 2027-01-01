@@ -208,7 +208,7 @@ def test_move_preserves_runtime_javascript_spelling_for_typescript_source(
     if stale_javascript:
         (tmp_path / "source.js").write_text('export const value = "stale";\n')
     main = tmp_path / "main.tg"
-    source = 'import trusted { value } from "./source.js"\nconst result: number = value\n'
+    source = 'import { value } from "./source.js"\nconst result: number = value\n'
     main.write_text(source)
     open_and_diagnose(lsp, main.as_uri(), source)
     response = lsp.wait_response(lsp.send("workspace/willRenameFiles", {"files": [
@@ -230,7 +230,7 @@ def test_directory_move_protects_stationary_foreign_target_from_tangi_shadowing(
     (folder / "index.tg").write_text('export const value = "shadow"\n')
     main = tmp_path / "main.tg"
     source = ('export { value } from "./dep"\n' if reexport else
-              'import trusted { value } from "./dep"\nconst result: number = value\n')
+              'import { value } from "./dep"\nconst result: number = value\n')
     main.write_text(source)
     open_and_diagnose(lsp, main.as_uri(), source)
     response = lsp.wait_response(lsp.send("workspace/willRenameFiles", {"files": [
@@ -246,7 +246,7 @@ def test_move_tracks_runtime_module_not_adjacent_declaration(lsp, tmp_path, move
     (tmp_path / "value.js").write_text("export const value = 42;\n")
     (tmp_path / "value.d.ts").write_text("export declare const value: number;\n")
     main = tmp_path / "main.tg"
-    source = 'import trusted { value } from "./value.js"\nconst result: number = value\n'
+    source = 'import { value } from "./value.js"\nconst result: number = value\n'
     main.write_text(source)
     open_and_diagnose(lsp, main.as_uri(), source)
     response = lsp.wait_response(lsp.send("workspace/willRenameFiles", {"files": [
@@ -284,7 +284,7 @@ def test_move_rejects_javascript_runtime_shadowing(lsp, tmp_path, reexport):
     other.write_text('export const value = "different runtime"\n')
     main = tmp_path / "main.tg"
     source = ('export { value } from "./dep.js"\n' if reexport else
-              'import trusted { value } from "./dep.js"\nconst result: number = value\n')
+              'import { value } from "./dep.js"\nconst result: number = value\n')
     main.write_text(source)
     open_and_diagnose(lsp, main.as_uri(), source)
     response = lsp.wait_response(lsp.send("workspace/willRenameFiles", {"files": [
@@ -326,7 +326,7 @@ def test_move_checks_runtime_target_without_editor_resolution(lsp, tmp_path, ree
     other.write_text('export const value = "different runtime"\n')
     main = tmp_path / "main.tg"
     source = ('export { value } from "./dep.js"\n' if reexport else
-              'import trusted { value } from "./dep.js"\nconst result = value\n')
+              'import { value } from "./dep.js"\nconst result = value\n')
     main.write_text(source)
     open_and_diagnose(lsp, main.as_uri(), source)
     response = lsp.wait_response(lsp.send("workspace/willRenameFiles", {"files": [

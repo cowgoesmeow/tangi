@@ -4,23 +4,23 @@ For a sibling named `@example/scale`, declare `"@example/scale": "workspace:*"` 
 
 Export `export function twice(n: number): number { return n * 2; }` from `src/index.ts`. Use `"type": "module"` and `"exports": { ".": { "tangi": "./src/index.ts", "types": "./dist/index.d.ts", "import": "./dist/index.js" } }`. Put `tangi` first. The same pattern works for TSX and public subpaths. Tangi checks linked sources before any build. For plain Node or tsc consumers, build the TypeScript package with `bun x tsc --ignoreConfig --strict --module NodeNext --target ES2022 --declaration --outDir dist src/index.ts`.
 
-Choose one form per module. For a non-throwing API, `trusted` keeps its return type and lets exceptions escape:
+An imported function keeps its JavaScript return type. Exceptions propagate to the caller:
 
 ```tangi
-import trusted { twice } from "@example/scale"
+import { twice } from "@example/scale"
 
 export fn double(n: number): number {
     twice(n)
 }
 ```
 
-For a call that can throw, omit `trusted` and handle or return the error:
+To return a failure as data, call the function inside `Result.try`. The mapper converts any thrown value to an `Error`:
 
 ```tangi
 import { twice } from "@example/scale"
 
 export fn tryDouble(n: number): Result<number, Error> {
-    twice(n)
+    Result.try(() => twice(n), mapErr: Error.fromUnknown)
 }
 ```
 

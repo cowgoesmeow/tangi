@@ -1,5 +1,5 @@
-for (const input of ['', ' ', '\n', '12px', 'NaN', '1e', '--1']) assert(!parse(input).ok);
-for (const [input, expected] of [['0', 0], [' 2 ', 2], ['0x10', 16], ['1e2', 100], ['Infinity', Infinity], ['-Infinity', -Infinity]] as const) {
+for (const input of ['', ' ', '\n', '12px', 'NaN', '1e', '--1', '0x10', 'Infinity', '-Infinity', '1e999']) assert(!parse(input).ok);
+for (const [input, expected] of [['0', 0], [' 2 ', 2], ['+1.5', 1.5], ['-.5', -.5], ['1e2', 100]] as const) {
     const value = parse(input); assert(value.ok && Object.is(value.value, expected));
 }
 const negativeZero = parse('-0'); assert(negativeZero.ok && Object.is(negativeZero.value, -0));

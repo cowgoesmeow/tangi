@@ -89,7 +89,7 @@ fn launcher_only_typescript_does_not_hide_bundled_libraries() {
     let file = root.join("main.tg");
     let diagnostics = compiler.check_file(
         &file,
-        "import trusted { data } from \"./sdk\"\nexport fn label(): string { data.name }",
+        "import { data } from \"./sdk\"\nexport fn label(): string { data.name }",
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let errors = compiler.check_file(&file, "export fn title(): string { document.title }");
@@ -150,7 +150,7 @@ fn reused_queries_match_clean_calls_across_success_error_and_recovery() {
     let path = root.join("main.tg");
     for arg in ["1", "\"bad\"", "2", "2"] {
         let source = format!(
-            "import trusted {{ twice }} from \"./lib\"\nexport fn go(): number {{ twice({arg}) }}\n"
+            "import {{ twice }} from \"./lib\"\nexport fn go(): number {{ twice({arg}) }}\n"
         );
         let actual = warm.compile_file(&path, source.clone());
         let clean = PackageCompiler::new(root.into()).compile_file(&path, source);
@@ -191,7 +191,7 @@ fn compare_mixed_graph(rounds: usize) {
     let sdk = "export function inc(x: number): number { return x + 1; }";
     fs::write(&foreign, sdk).unwrap();
     let mut imports =
-        String::from("import trusted { inc } from \"./sdk\"\nimport { value } from \"./dep\"\n");
+        String::from("import { inc } from \"./sdk\"\nimport { value } from \"./dep\"\n");
     let mut sum = String::from("value()");
     for i in 0..16 {
         fs::write(
@@ -302,7 +302,7 @@ fn profile_revision() {
     )
     .unwrap();
     let path = root.join("main.tg");
-    let native = "import trusted { twice } from \"./lib\"\nexport fn go(): number { twice(1) }\n";
+    let native = "import { twice } from \"./lib\"\nexport fn go(): number { twice(1) }\n";
     for (name, source, reuse) in [
         ("Tangi + local import", MAIN, true),
         ("TSRS new", native, false),

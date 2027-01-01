@@ -289,8 +289,8 @@ fn exported_structural_types_preserve_precedence() {
     let root = tempfile::tempdir().unwrap();
     let source = r#"
 export type OptionalCallback = Option<() -> string>
-export type CallbackUnion = OneOf<() -> string, number>
-export type Combined = Intersect<OneOf<{ left: string }, { right: number }>, { tag: boolean }>
+export type CallbackUnion = (() -> string) | number
+export type Combined = Intersect<{ left: string } | { right: number }, { tag: boolean }>
 export type NullableArray = Array<Option<string | null>>
 export type CallbackArray = Array<() -> string>
 "#;

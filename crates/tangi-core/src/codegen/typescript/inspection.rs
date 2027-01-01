@@ -168,6 +168,8 @@ impl Schemas<'_> {
             Type::Number
             | Type::String
             | Type::StringLiteral(_)
+            | Type::NumberLiteral(_)
+            | Type::BoolLiteral(_)
             | Type::Bool
             | Type::Null
             | Type::Undefined

@@ -1,6 +1,6 @@
 use super::{
     Arg, Expr, ExprKind, Item, ItemKind, Lowerer, Param, ParamDestructure, Span, SyntaxKind,
-    SyntaxNode, TangiLang, TypeExpr,
+    SyntaxNode, TangiLang, TypeExpr, UnaryOp,
 };
 
 impl Lowerer<'_> {
@@ -57,6 +57,47 @@ impl Lowerer<'_> {
         let span = self.node_span(node);
 
         match node.kind() {
+            SyntaxKind::THROW_EXPR => {
+                let value = self.lower_child_exprs(node).into_iter().next()?;
+                Some(self.expr(ExprKind::Throw(Box::new(value)), span))
+            }
+            SyntaxKind::TRY_EXPR => {
+                let block = node
+                    .children()
+                    .find(|c| c.kind() == SyntaxKind::BLOCK_EXPR)?;
+                let body = Box::new(self.lower_expr_node(&block)?);
+                let catch = if let Some(clause) = node
+                    .children()
+                    .find(|c| c.kind() == SyntaxKind::CATCH_CLAUSE)
+                {
+                    let name = self.collect_idents_direct(&clause).into_iter().next();
+                    let block = clause
+                        .children()
+                        .find(|c| c.kind() == SyntaxKind::BLOCK_EXPR)?;
+                    Some((name, Box::new(self.lower_expr_node(&block)?)))
+                } else {
+                    None
+                };
+                let finally = if let Some(clause) = node
+                    .children()
+                    .find(|c| c.kind() == SyntaxKind::FINALLY_CLAUSE)
+                {
+                    let block = clause
+                        .children()
+                        .find(|c| c.kind() == SyntaxKind::BLOCK_EXPR)?;
+                    Some(Box::new(self.lower_expr_node(&block)?))
+                } else {
+                    None
+                };
+                Some(self.expr(
+                    ExprKind::Try {
+                        body,
+                        catch,
+                        finally,
+                    },
+                    span,
+                ))
+            }
             SyntaxKind::PIPE_EXPR => {
                 // Check for pipe-into-match: `x |> match { ... }`
                 // If the last child node is a MATCH_EXPR without a subject, desugar
@@ -212,7 +253,19 @@ impl Lowerer<'_> {
 
             SyntaxKind::UNARY_EXPR => {
                 let op = self.find_unary_op(node)?;
-                let operand = self.lower_child_exprs(node).into_iter().next()?;
+                let operand = if op == UnaryOp::New {
+                    node.children()
+                        .find_map(|child| self.lower_expr_node(&child))?
+                } else if op == UnaryOp::Readonly {
+                    node.children_with_tokens()
+                        .skip(1)
+                        .find_map(|element| match element {
+                            rowan::NodeOrToken::Node(child) => self.lower_expr_node(&child),
+                            rowan::NodeOrToken::Token(token) => self.token_to_expr(&token),
+                        })?
+                } else {
+                    self.lower_child_exprs(node).into_iter().next()?
+                };
                 Some(self.expr(
                     ExprKind::Unary {
                         op,
@@ -241,11 +294,20 @@ impl Lowerer<'_> {
                         } else if found_dot
                             && !matches!(token.kind(), SyntaxKind::WHITESPACE | SyntaxKind::COMMENT)
                         {
-                            field = token.text().to_string();
+                            field = Self::ident_text(token.text()).to_string();
                             field_span = self.token_span(token);
                             break;
                         }
                     }
+                }
+                // `Std` is the explicit standard-library namespace. Keep its
+                // qualification in the name so local modules cannot capture it.
+                if matches!(&object.kind, ExprKind::Identifier(name) if name == "Std")
+                    && node
+                        .first_token()
+                        .is_some_and(|token| token.text() == "Std")
+                {
+                    return Some(self.expr(ExprKind::Identifier(format!("Std.{field}")), span));
                 }
                 // A called `.await()` is an ordinary JavaScript member call.
                 // Bare `.await` is the postfix spelling of the await pipe.
@@ -396,7 +458,7 @@ impl Lowerer<'_> {
                             break;
                         }
                         if tok.kind() == SyntaxKind::IDENT {
-                            type_name = tok.text().to_string();
+                            type_name = Self::ident_text(tok.text()).to_string();
                         }
                     }
                 }
@@ -540,17 +602,9 @@ impl Lowerer<'_> {
                     if child.kind() == SyntaxKind::BLOCK_EXPR {
                         for block_child in child.children() {
                             match block_child.kind() {
-                                SyntaxKind::ITEM => {
+                                SyntaxKind::ITEM | SyntaxKind::EXPR_ITEM => {
                                     if let Some(item) = self.lower_item(&block_child) {
                                         items.push(item);
-                                    }
-                                }
-                                SyntaxKind::EXPR_ITEM => {
-                                    if let Some(expr) = self.lower_first_expr(&block_child) {
-                                        items.push(Item {
-                                            kind: ItemKind::Expr(expr),
-                                            span: self.node_span(&block_child),
-                                        });
                                     }
                                 }
                                 _ => {}
@@ -873,7 +927,10 @@ impl Lowerer<'_> {
             }
             SyntaxKind::BOOL => Some(self.expr(ExprKind::Bool(text == "true"), span)),
             SyntaxKind::NULL => Some(self.expr(ExprKind::Null, span)),
-            SyntaxKind::IDENT => Some(self.expr(ExprKind::Identifier(text.to_string()), span)),
+            SyntaxKind::IDENT => Some(self.expr(
+                ExprKind::Identifier(Self::ident_text(text).to_string()),
+                span,
+            )),
             SyntaxKind::UNDERSCORE => Some(self.expr(ExprKind::Placeholder, span)),
             SyntaxKind::KW_CLEAR => Some(self.expr(ExprKind::Clear, span)),
             SyntaxKind::KW_UNCHANGED => Some(self.expr(ExprKind::Unchanged, span)),
@@ -1007,17 +1064,9 @@ impl Lowerer<'_> {
             }
 
             match child.kind() {
-                SyntaxKind::ITEM => {
+                SyntaxKind::ITEM | SyntaxKind::EXPR_ITEM => {
                     if let Some(item) = self.lower_item(child) {
                         items.push(item);
-                    }
-                }
-                SyntaxKind::EXPR_ITEM => {
-                    if let Some(expr) = self.lower_first_expr(child) {
-                        items.push(Item {
-                            kind: ItemKind::Expr(expr),
-                            span: self.node_span(child),
-                        });
                     }
                 }
                 _ => {}
@@ -1067,7 +1116,7 @@ impl Lowerer<'_> {
                 }
                 SyntaxKind::L_BRACE => has_lbrace = true,
                 SyntaxKind::IDENT if !has_lbrace => {
-                    bindings.push(token.text().to_string());
+                    bindings.push(Self::ident_text(token.text()).to_string());
                 }
                 _ => {}
             }

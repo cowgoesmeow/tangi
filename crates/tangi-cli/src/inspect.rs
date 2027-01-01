@@ -12,6 +12,12 @@ use tangi_core::suggestions::{self, Edit};
 
 #[derive(clap::Args)]
 pub(super) struct Options {
+    /// Show ordered lowering operations and source ranges without executing the module
+    #[arg(long, requires = "path", conflicts_with_all = ["apply", "at", "symbol"])]
+    mir: bool,
+    /// Restrict MIR inspection to one top-level function
+    #[arg(long, requires = "mir")]
+    function: Option<String>,
     /// A regular .tg file beneath the working directory
     #[arg(required_unless_present = "capabilities")]
     path: Option<PathBuf>,
@@ -43,7 +49,7 @@ impl Options {
         let Some(path) = self.path.as_deref() else {
             let capabilities = json!({"schema": 1, "compiler": env!("CARGO_PKG_VERSION"),
                 "offsets": "utf8-bytes-half-open", "revision": "xxh3-64",
-                "queries": ["declarations", "expression", "functions", "diagnostics", "edits"],
+                "queries": ["declarations", "expression", "functions", "diagnostics", "edits", "mir"],
                 "context": ["--symbol", "--at"], "offlineDocs": true, "impact": true,
                 "apply": "one-file-checked", "executesProject": false});
             println!("{capabilities}");
@@ -82,6 +88,27 @@ impl Options {
             .to_str()
             .context("path must be UTF-8")?
             .replace(std::path::MAIN_SEPARATOR, "/");
+        if self.mir {
+            let pass = compiler
+                .analyse_path(&file, &source)
+                .map_err(|_| anyhow::anyhow!("could not analyse {relative}; run tangi check"))?;
+            ensure!(
+                !pass
+                    .analysed
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.severity == Severity::Error),
+                "cannot lower an invalid module; run tangi check {relative}"
+            );
+            let body = tangi_core::mir::inspect(&pass.analysed.program, self.function.as_deref())
+                .context("no such top-level function")?;
+            if self.json {
+                println!("{body}");
+            } else {
+                println!("{}", serde_json::to_string_pretty(&body)?);
+            }
+            return Ok(());
+        }
         let mut report = Report::read(&compiler, &file, &source);
         if let Some(name) = self.symbol {
             return report.focus(&relative, &name);

@@ -86,16 +86,50 @@ try {
     import assert from "node:assert/strict";
     assert.equal(Days(0).error.code, "minimum");
     const base = Settings({ id: AccountId(1), token: "old", alerts: Alerts(), note: "keep" });
-    const draft = Settings({ ...base, id: AccountId(2), alerts: Alerts({ enabled: false }) });
+    const draft = Settings({ ...base, id: AccountId(2), note: undefined, alerts: Alerts({ enabled: false }) });
     const latest = Settings({ ...base, token: "new", alerts: Alerts({ interval: Days(3).value }) });
     const saved = merge(base, draft, latest);
-    assert.deepEqual(saved, { ...latest, alerts: { enabled: false, interval: 3 } });
+    const { note, ...withoutNote } = latest;
+    assert.equal(note, "keep");
+    assert.deepEqual(saved, withoutNote);
+    assert.equal(Object.hasOwn(saved, "note"), false);
     assert.equal(merge(base, draft, saved), saved);
   `,
   );
   count++;
   for (const page of globSync("src/content/docs/**/*.md")) {
     const text = readFileSync(page, "utf8");
+    if (page.endsWith("/tutorials/boundaries.md")) {
+      const cwd = mkdtempSync(join(suite, "boundaries-"));
+      const adapter = text.match(/^```ts title="boundary.ts"\n([\s\S]*?)^```/m)?.[1];
+      assert.ok(adapter);
+      writeFileSync(join(cwd, "boundary.ts"), adapter);
+      const snippets = [...text.matchAll(/^```tangi title="([\w.-]+\.tg)"\n([\s\S]*?)^```/gm)];
+      for (const [, file, source] of snippets) build(cwd, file, source);
+      writeFileSync(
+        join(cwd, "main.ts"),
+        `
+        import assert from "node:assert/strict";
+        import { copies, readDocument, loadDocument } from "./.tangi/settings.ts";
+        import { withCleanup } from "./.tangi/cleanup.ts";
+        assert.deepEqual(copies("2"), { ok: true, value: 2 });
+        assert.equal(copies("0").ok, false);
+        assert.equal(copies("2 boxes").ok, false);
+        assert.deepEqual(readDocument('{"copies":2}'), { ok: true, value: { copies: 2 } });
+        for (const invalid of ["{", "null", '{"copies":0}', '{"copies":"2"}', '{"copies":1.5}']) {
+          assert.deepEqual(readDocument(invalid), { ok: false, error: "Invalid settings" });
+        }
+        assert.deepEqual(await loadDocument("not a url"), { ok: false, error: "Could not load settings" });
+        let cleaned = 0;
+        assert.equal(withCleanup(() => "done", () => { cleaned++; }), "done");
+        assert.throws(() => withCleanup(() => { throw "failure"; }, () => { cleaned++; }), /failure/);
+        assert.equal(cleaned, 2);
+      `,
+      );
+      execFileSync("bun", ["main.ts"], { cwd, stdio: "inherit" });
+      count += snippets.length;
+      continue;
+    }
     if (page.endsWith("/language/dispatch.md")) {
       const cwd = mkdtempSync(join(suite, "dispatch-"));
       const snippets = [...text.matchAll(/^```tg\n([\s\S]*?)^```/gm)];
@@ -121,7 +155,7 @@ try {
         assert.equal(Quantity(0).ok, false);
         const line = Line({ id: ProductId(42), quantity: Quantity(3).value });
         const draft = Line({ ...line, id: ProductId(43), quantity: Quantity(4).value });
-        const saved = Line.patch(line, Line.diff(line, draft));
+        const saved = Line.patch(line, { quantity: draft.quantity });
         assert.deepEqual(saved, { id: 42, quantity: 4, gift: false });
         assert.equal(Line.eq(saved, draft), false);
         assert.deepEqual(Receipt({ buyer: "a", copies: 0 }), { buyer: "a", recipient: "a", copies: 0 });

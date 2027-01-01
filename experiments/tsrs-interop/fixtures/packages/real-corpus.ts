@@ -49,9 +49,9 @@ export async function cached(id: number): Promise<number> {
   } finally { client.clear(); }
 }
 `;
-const imports = `import trusted { z } from "zod"
-import trusted { tableName, predicate, render, queryKey, request, cached } from "./sdk"
-import trusted { queryOptions } from "@tanstack/react-query"
+const imports = `import { z } from "zod"
+import { tableName, predicate, render, queryKey, request, cached } from "./sdk"
+import { queryOptions } from "@tanstack/react-query"
 `;
 const source = imports + `
 export fn parsed(value: string) { z.string().trim().min(1).transform((text) => text.length).parse(value) }
@@ -112,16 +112,16 @@ const badDirect: string = api.directOptions()!({ id: 7, name: "Ada" });
     run(process.execPath, [join(dependencies, compiler, "bin/tsc"), "-p", "."]);
   }
   // Every invalid call is also independently rejected by the real TS declarations.
-  const negativeImports = imports + 'import trusted { getTableName } from "drizzle-orm"\n';
+  const negativeImports = imports + 'import { getTableName } from "drizzle-orm"\n';
   for (const call of [
     'z.string().min("one")', 'getTableName(42)', 'predicate("7")',
     'render(42)', 'queryKey("7")', 'request(42)', 'cached("7")',
     'queryOptions({ queryKey: ["person"], queryFn: () => ({ id: 7, name: "Ada" }), select: (person) => person.missing })',
   ]) {
-    const usedImports = negativeImports.replace(/import trusted \{ ([^}]+) \} from "([^"]+)"\n/g,
+    const usedImports = negativeImports.replace(/import \{ ([^}]+) \} from "([^"]+)"\n/g,
       (_, names: string, module: string) => {
         const used = names.split(", ").filter(name => new RegExp(`(?<![\\w.])${name}\\s*[.(]`).test(call));
-        return used.length ? `import trusted { ${used.join(", ")} } from "${module}"\n` : "";
+        return used.length ? `import { ${used.join(", ")} } from "${module}"\n` : "";
       });
     writeFileSync(join(workspace, "invalid.tg"), usedImports + `export fn invalid() { ${call} }\n`);
     const output = run(cli, ["check", "invalid.tg"], 1);
@@ -130,7 +130,7 @@ const badDirect: string = api.directOptions()!({ id: 7, name: "Ada" });
     if (call.includes("person.missing")) {
       assert(/\[TS2339\][^\n]*['"]missing['"][^\n]*does not exist/.test(output), output);
     }
-    const tsImports = usedImports.replaceAll("import trusted", "import").replace(/from "([^"]+)"\n/g, 'from "$1";\n');
+    const tsImports = usedImports.replaceAll("import", "import").replace(/from "([^"]+)"\n/g, 'from "$1";\n');
     writeFileSync(join(workspace, "invalid.ts"), tsImports + `export const invalid = ${call};\n`);
     writeFileSync(join(workspace, "negative.json"), JSON.stringify({ compilerOptions, files: ["invalid.ts", "sdk.ts"] }));
     for (const compiler of ["typescript-5-9", "typescript-6", "typescript"]) {

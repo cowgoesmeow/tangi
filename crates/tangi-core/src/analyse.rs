@@ -27,6 +27,7 @@ pub struct ExternTypes {
     pub dts_imports: HashMap<String, Vec<DtsExport>>,
     pub foreign_diagnostics: Vec<Diagnostic>,
     pub foreign_calls: HashMap<crate::parser::ast::ExprId, crate::interop::TsType>,
+    pub foreign_constructs: std::collections::HashSet<crate::parser::ast::ExprId>,
     /// Generic type parameter metadata (name + optional default) keyed
     /// by the generic's declaration name. Populated alongside
     /// `dts_imports` so the checker can pad partial type argument lists
@@ -123,7 +124,12 @@ pub(crate) fn analyse_at(
     }
     checker.set_missing_npm_packages(inputs.externs.missing_npm_packages);
     checker.foreign_calls = inputs.externs.foreign_calls;
-    checker.foreign_query_failed = !inputs.externs.foreign_diagnostics.is_empty();
+    checker.foreign_constructs = inputs.externs.foreign_constructs;
+    checker.foreign_query_failed = inputs
+        .externs
+        .foreign_diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.severity == crate::diagnostic::Severity::Error);
     checker.query_offset = offset;
     let (mut diagnostics, name_types, expr_types, invalid_exprs) = checker.check_all(&program);
     diagnostics.extend(inputs.externs.foreign_diagnostics);

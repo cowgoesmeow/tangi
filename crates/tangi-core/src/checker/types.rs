@@ -14,6 +14,9 @@ pub(crate) enum BuiltinGeneric {
     Map,
     Record,
     Set,
+    ReadonlyArray,
+    ReadonlyMap,
+    ReadonlySet,
     Promise,
     Awaited,
     Option,
@@ -29,6 +32,9 @@ impl BuiltinGeneric {
             type_layout::TYPE_MAP => Self::Map,
             type_layout::MOD_RECORD => Self::Record,
             type_layout::TYPE_SET => Self::Set,
+            "ReadonlyArray" => Self::ReadonlyArray,
+            "ReadonlyMap" => Self::ReadonlyMap,
+            "ReadonlySet" => Self::ReadonlySet,
             type_layout::TYPE_PROMISE => Self::Promise,
             type_layout::TYPE_AWAITED => Self::Awaited,
             type_layout::TYPE_OPTION => Self::Option,
@@ -40,7 +46,7 @@ impl BuiltinGeneric {
 
     pub(crate) fn arity(&self) -> usize {
         match self {
-            Self::Map | Self::Record | Self::Result => 2,
+            Self::Map | Self::ReadonlyMap | Self::Record | Self::Result => 2,
             _ => 1,
         }
     }
@@ -48,6 +54,14 @@ impl BuiltinGeneric {
     pub(crate) fn resolve(&self, mut arg: impl FnMut(usize) -> Type) -> Type {
         match self {
             Self::Array => Type::Array(Arc::new(arg(0))),
+            Self::ReadonlyArray => Type::readonly(Type::Array(Arc::new(arg(0)))),
+            Self::ReadonlyMap => Type::readonly(Type::Map {
+                key: Arc::new(arg(0)),
+                value: Arc::new(arg(1)),
+            }),
+            Self::ReadonlySet => Type::readonly(Type::Set {
+                element: Arc::new(arg(0)),
+            }),
             Self::Map => Type::Map {
                 key: Arc::new(arg(0)),
                 value: Arc::new(arg(1)),
@@ -94,15 +108,11 @@ pub enum Type {
         args: Arc<[Type]>,
     },
     /// A foreign type from npm imports — structure unknown to Tangi,
-    /// but TypeScript validated it at the source. `untrusted` is set for
-    /// imports from non-trusted packages: codegen wraps their calls in
-    /// try/catch and the checker tracks their Result propagation so that
-    /// callers are forced to handle thrown exceptions.
+    /// but TypeScript validated it at the source.
     Foreign {
         name: String,
         // Keep inference evidence even when the display name omits placeholders.
         args: Arc<[Type]>,
-        untrusted: bool,
     },
     /// Promise<T> — async return type, unwrapped by `Promise.await`
     Promise(Arc<Type>),
@@ -155,6 +165,9 @@ pub enum Type {
     TsUnion(Vec<Type>),
     /// String literal type: `"GET"`, `"POST"`, etc.
     StringLiteral(String),
+    /// Exact primitive values retained by immutable bindings and literal unions.
+    NumberLiteral(String),
+    BoolLiteral(bool),
     /// Type variable for Hindley-Milner inference. Unbound vars get Linked to
     /// concrete types by `unify`; Generic vars are polymorphic markers that
     /// `instantiate` replaces with fresh Unbound vars at each call site.
@@ -179,23 +192,11 @@ impl Type {
         Type::Var(type_var::unbound(id))
     }
 
-    /// Construct a trusted foreign type (npm imports from trusted packages).
+    /// Construct a foreign type from a JavaScript or TypeScript import.
     pub fn foreign(name: impl Into<String>) -> Type {
-        Self::foreign_with_trust(name, false)
-    }
-
-    /// Construct an untrusted foreign type (npm imports from non-trusted
-    /// packages whose calls must be wrapped in try/catch at the boundary).
-    pub fn untrusted_foreign(name: impl Into<String>) -> Type {
-        Self::foreign_with_trust(name, true)
-    }
-
-    /// Construct a foreign type preserving a dynamic trust flag.
-    pub fn foreign_with_trust(name: impl Into<String>, untrusted: bool) -> Type {
         Type::Foreign {
             name: name.into(),
             args: Arc::default(),
-            untrusted,
         }
     }
 
@@ -203,15 +204,69 @@ impl Type {
         Type::Foreign {
             name,
             args: args.into(),
-            untrusted: false,
         }
     }
 
     /// JavaScript members available without an import-name probe. These are
     /// distinct from the immutable Tangi Map and Number module operations.
     pub(super) fn native_member_type(&self, field: &str) -> Option<Type> {
+        if let Some(inner) = self.readonly_inner() {
+            if matches!(
+                field,
+                "push"
+                    | "pop"
+                    | "shift"
+                    | "unshift"
+                    | "splice"
+                    | "sort"
+                    | "reverse"
+                    | "fill"
+                    | "copyWithin"
+                    | "set"
+                    | "add"
+                    | "delete"
+                    | "clear"
+            ) {
+                return None;
+            }
+            return inner.native_member_type(field);
+        }
+        if let Type::Array(element) = self {
+            let (params, result) = match field {
+                "push" | "unshift" => (vec![(**element).clone()], Type::Number),
+                "pop" | "shift" => (vec![], Type::option_of((**element).clone())),
+                "reverse" => (vec![], self.clone()),
+                _ => return (field == "length").then_some(Type::Number),
+            };
+            return Some(Type::Function {
+                required_params: params.len(),
+                params,
+                return_type: Arc::new(result),
+            });
+        }
+        if let Type::Set { element } = self {
+            let (params, result) = match field {
+                "size" => return Some(Type::Number),
+                "has" | "delete" => (vec![(**element).clone()], Type::Bool),
+                "add" => (vec![(**element).clone()], self.clone()),
+                "clear" => (vec![], Type::Unit),
+                "values" | "keys" => (
+                    vec![],
+                    Type::foreign_application("SetIterator".into(), vec![(**element).clone()]),
+                ),
+                _ => return None,
+            };
+            return Some(Type::Function {
+                required_params: params.len(),
+                params,
+                return_type: Arc::new(result),
+            });
+        }
         if field == "length"
-            && matches!(self, Type::String | Type::StringLiteral(_) | Type::Array(_))
+            && matches!(
+                self,
+                Type::String | Type::StringLiteral(_) | Type::Array(_) | Type::Tuple(_)
+            )
         {
             return Some(Type::Number);
         }
@@ -222,6 +277,10 @@ impl Type {
                 return_type: Arc::new(Type::String),
             });
         }
+        self.native_map_member_type(field)
+    }
+
+    fn native_map_member_type(&self, field: &str) -> Option<Type> {
         let Type::Map { key, value } = self else {
             return None;
         };
@@ -262,20 +321,9 @@ impl Type {
         })
     }
 
-    /// True if this resolves to any foreign type (trusted or untrusted).
+    /// True if this resolves to any foreign type.
     pub fn is_foreign(&self) -> bool {
         matches!(self.resolved(), Type::Foreign { .. })
-    }
-
-    /// True if this resolves to an untrusted foreign type.
-    pub fn is_untrusted_foreign(&self) -> bool {
-        matches!(
-            self.resolved(),
-            Type::Foreign {
-                untrusted: true,
-                ..
-            }
-        )
     }
 
     /// The foreign type's name if this resolves to a `Type::Foreign`.
@@ -402,6 +450,9 @@ impl Type {
     }
 
     pub(crate) fn is_option(&self) -> bool {
+        if let Some(inner) = self.readonly_field_inner() {
+            return inner.is_option();
+        }
         matches!(
             self,
             Type::Union { name, .. } if name == crate::type_layout::TYPE_OPTION
@@ -409,11 +460,17 @@ impl Type {
     }
 
     pub(crate) fn is_settable(&self) -> bool {
+        if let Some(inner) = self.readonly_field_inner() {
+            return inner.is_settable();
+        }
         matches!(self, Type::Settable(_))
     }
 
     /// Extract T from Option<T> (the Union representation). Returns None if not an Option.
     pub fn option_inner(&self) -> Option<&Type> {
+        if let Some(inner) = self.readonly_field_inner() {
+            return inner.option_inner();
+        }
         if let Type::Union { name, variants } = self
             && name == crate::type_layout::TYPE_OPTION
         {
@@ -451,11 +508,15 @@ impl Type {
     }
 
     pub(crate) fn is_numeric(&self) -> bool {
-        matches!(self.resolved(), Type::Number)
+        match self.resolved() {
+            Type::Number | Type::NumberLiteral(_) => true,
+            Type::TsUnion(parts) => !parts.is_empty() && parts.iter().all(Type::is_numeric),
+            _ => false,
+        }
     }
 
     pub(crate) fn is_boolean(&self) -> bool {
-        matches!(self.resolved(), Type::Bool)
+        matches!(self.resolved(), Type::Bool | Type::BoolLiteral(_))
     }
 
     pub(crate) fn is_primitive(&self) -> bool {
@@ -473,6 +534,9 @@ impl Type {
 
     /// Check if this is a TsUnion of all StringLiterals (non-allocating).
     pub(crate) fn is_string_literal_union(&self) -> bool {
+        if let Some(inner) = self.readonly_field_inner() {
+            return inner.is_string_literal_union();
+        }
         if let Type::TsUnion(members) = self {
             !members.is_empty() && members.iter().all(|m| matches!(m, Type::StringLiteral(_)))
         } else {
@@ -481,6 +545,9 @@ impl Type {
     }
 
     pub(crate) fn has_string_literal_constraint(&self) -> bool {
+        if let Some(inner) = self.readonly_field_inner() {
+            return inner.has_string_literal_constraint();
+        }
         matches!(self, Type::StringLiteral(_)) || self.is_string_literal_union()
     }
 
@@ -529,7 +596,9 @@ impl PartialEq for Type {
             | (Type::Error, Type::Error)
             | (Type::Unit, Type::Unit)
             | (Type::Never, Type::Never) => true,
-            (Type::Named(a), Type::Named(b))
+            (Type::BoolLiteral(a), Type::BoolLiteral(b)) => a == b,
+            (Type::NumberLiteral(a), Type::NumberLiteral(b))
+            | (Type::Named(a), Type::Named(b))
             | (Type::Foreign { name: a, .. }, Type::Foreign { name: b, .. })
             | (Type::StringLiteral(a), Type::StringLiteral(b)) => a == b,
             (Type::Applied { name: a, args: xs }, Type::Applied { name: b, args: ys }) => {

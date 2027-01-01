@@ -1,8 +1,8 @@
-import trusted { type as arkType } from "arktype"
-import trusted { parseISO } from "date-fns/parseISO"
-import trusted { isValid } from "date-fns/isValid"
-import trusted { object, string as textSchema, safeParse } from "valibot"
-import trusted { greet, denied, forbiddenStatus } from "./sdk"
+import { type as arkType } from "arktype"
+import { parseISO } from "date-fns/parseISO"
+import { isValid } from "date-fns/isValid"
+import { object, string as textSchema, safeParse } from "valibot"
+import { greet, denied, forbiddenStatus } from "./sdk"
 import { z } from "zod"
 import { parse as parseValue } from "valibot"
 import { type as checkedType } from "arktype"
@@ -41,17 +41,17 @@ export async fn forbidden(): string {
 }
 
 export fn zodUser(name: string, age: number): Result<User, Error> {
-    const schema = z.object({ name: z.string()?, age: z.number()?.min(0)? })?
+    const schema = z.object({ name: z.string(), age: z.number().min(0) })
 
-    schema.parse({ name: name, age: age })
+    Result.try(() => schema.parse({ name: name, age: age }), mapErr: Error.fromUnknown)
 }
 
 export fn valibotEvent(title: string) {
-    parseValue(eventSchema, { title: title })
+    Result.try(() => parseValue(eventSchema, { title: title }), mapErr: Error.fromUnknown)
 }
 
 export fn arkUser(name: string, age: number): Result<User, Error> {
-    const schema = checkedType({ name: "string", age: "number >= 0" })?
+    const schema = checkedType({ name: "string", age: "number >= 0" })
 
-    schema.assert({ name: name, age: age })
+    Result.try(() => schema.assert({ name: name, age: age }), mapErr: Error.fromUnknown)
 }

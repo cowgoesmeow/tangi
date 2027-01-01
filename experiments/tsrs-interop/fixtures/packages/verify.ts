@@ -15,9 +15,9 @@ function run(exe: string, args: string[], status = 0) {
   assert.equal(result.status, status, `${exe} ${args.join(" ")}\n${output}`);
   return output;
 }
-const source = `import trusted { differenceInCalendarDays, parseISO } from "date-fns"
-import trusted { parse, string } from "valibot"
-import trusted { z } from "zod"
+const source = `import { differenceInCalendarDays, parseISO } from "date-fns"
+import { parse, string } from "valibot"
+import { z } from "zod"
 import { storeValue, effectValue, cachedReading } from "./sdk"
 
 export fn days(): number {

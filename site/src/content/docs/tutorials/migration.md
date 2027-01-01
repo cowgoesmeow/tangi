@@ -136,8 +136,8 @@ The pricing example uses three different contracts for nullable labels.
 The first function preserves present null, the second deliberately loses that
 distinction, and the third adapts absence to a null-only destination. Neither
 conversion recovers lost information. `Some(None)` remains invalid because its
-payload erases to undefined. For patch operations use explicit `Settable`:
-`Clear` writes null and `Unchanged` means no change. Do not turn every nullable
+payload erases to undefined. For derived-record patches use sparse `Mutation<T>`:
+an own `None` clears an optional field and an omitted key means no change. Null assigns only to a nullable field. Do not turn every nullable
 read into a patch or use truthiness to decide presence.
 
 ### Fixed tuples are not records

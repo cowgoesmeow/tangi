@@ -196,7 +196,7 @@ export function reset(): void { leading = 1; current = (left, right) => left + r
 export function replace(): number { current = (left, right) => left - right; leading = 2; return 3; }
 "#).unwrap();
     let source = r#"
-import trusted { leading, current, replace } from "./sdk"
+import { leading, current, replace } from "./sdk"
 fn pair(first: number, second: number): number { first * 10 + second }
 export fn partialImport(): number {
     const bound = current(_, 10)

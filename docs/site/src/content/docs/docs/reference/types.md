@@ -9,6 +9,8 @@ title: Types Reference
 | `string` | Text | `"hello"` |
 | `number` | Integer or float | `42`, `3.14` |
 | `boolean` | Boolean | `true`, `false` |
+| `bigint` | Arbitrary-precision integer | `BigInt.parse("9007199254740993")` returns a Result |
+| `never` | No normal completion | A throwing function |
 
 ## Built-in Generic Types
 
@@ -18,28 +20,24 @@ title: Types Reference
 | `Option<T>` | Present (`Some(T)`) or absent (`None`) |
 | `Settable<T>` | Three-state: `Value(T)`, `Clear`, or `Unchanged` (for partial updates) |
 | `Array<T>` | Ordered collection |
-| `Map<K, V>` | Immutable key-value map |
-| `Set<T>` | Immutable unique collection |
+| `Map<K, V>` | JavaScript map; `Map.*` helpers provide copy-on-update operations |
+| `Set<T>` | JavaScript set; `Set.*` helpers provide copy-on-update operations |
 | `Promise<T>` | Async value |
 | `JSX.Element` | React JSX element |
 
-For patch records, declare `label: Settable<string> = Unchanged` to omit the key
-when the value is `Unchanged`, including values supplied at runtime. In a spread
-update this preserves the previous label. `Clear` writes `null`, and `Value("")`
-writes an empty string. Without the default the key is required.
+Use `Mutation<T>` for sparse partial updates; see the examples below.
 
 ## Type Declarations
 
 Tangi separates structural aliases from nominal data:
 
-- `type Name = RHS` names an existing **structural** type: record shapes, function types, generic applications, intersections, `typeof`, nullable types and `OneOf<"a", "b">` string unions.
+- `type Name = RHS` names an existing **structural** type: record shapes, function types, generic applications, intersections, `typeof`, nullable types and `"a" | "b"` string unions.
 - `struct Name<T> { field: T }` declares a **nominal record**, constructed with `Name { field: value }`. There is no `=`.
 - `enum Name<T> { A, B(T), C { value: T }, }` declares **nominal variants**, separated by commas. A single-variant wrapper is `enum Id { Id(string), }`.
 - `brand Name = string` gives a string its own identity. Place `#[opaque]` before a brand, struct or enum to restrict construction and representation access to its module.
 
 **Upgrading from 0.35:** old `type` records and tagged sums must become `struct` and `enum`, not structural aliases. Rename old `typealias` to `type`, and inherent `for Foo` blocks to `impl Foo`. Trait implementations (`impl Trait for Foo`) and imports (`import { for Foo }`) do not change. There are no legacy syntax aliases.
 
-Preview the explicit one-time source migration with `tangi migrate --from-035 --dry-run <path>`, then run `tangi migrate --from-035 <path>`. Review the changes before formatting. Run this once, only on original 0.35 `.tg` files: `type A = { ... }` is valid in both versions and the migration treats it as an old nominal record.
 
 Aliases must expand to a finite type. For recursive records, use a nominal definition such as `struct Tree { children: Array<Tree> }`.
 
@@ -65,7 +63,7 @@ export struct Order {
 
 Use `Order.Input` before construction and `Order` afterwards. An input may omit `rush`; an initialized order always has it. A default may refer to earlier fields through `self`. To use an all-default struct as a fallback, call `Option.unwrapOrDefault` so defaults run only for `None`.
 
-`saved == edited` tests identity; `saved.eq(edited)` tests contents. `saved.diff(edited)` computes an `Order.Patch`. `saved.patch(changes)` changes only selected fields, leaving the original untouched. Omission and `Unchanged` preserve values. `Clear` is for clearable fields only. Use `#[patch(nested: [address])]` to update a required record with its own patch instead of replacing it.
+`saved == edited` tests identity; `saved.eq(edited)` tests contents. `saved.patch(mutation)` applies sparse changes without editing the original. `Order.diff(saved, edited)` returns before/after history, not mutation input.
 
 Use `Debug.inspect(order)` in a pipeline to see the value and source location. Mark sensitive fields with `#[sensitive]`. This controls presentation, not updates or serialization. Project a public record with `PublicOrder { ...order }` before returning data to a client.
 
@@ -215,12 +213,12 @@ type Reducer<S, A> = (state: S, action: A) -> S
 
 Labels never affect structural assignability — `(x: Int) -> Int` is interchangeable with `(y: Int) -> Int` and with the unlabelled `(Int) -> Int`. Use them when the name carries meaning (DDD-style workflow types, multi-param callbacks); skip them when the position is obvious. LSP hover surfaces whichever form you wrote.
 
-## Structural String-Literal Unions (`OneOf<>`)
+## Structural unions (`T | U`)
 
 For npm interop and config values:
 
 ```tangi
-type HttpMethod = OneOf<"GET", "POST", "PUT", "DELETE">
+type HttpMethod = "GET" | "POST" | "PUT" | "DELETE"
 ```
 
 Compiles to `type HttpMethod = "GET" | "POST" | "PUT" | "DELETE"`.
@@ -236,14 +234,14 @@ match method {
 }
 ```
 
-Exhaustiveness is checked. Use `OneOf` rather than a bare `|` between string literals.
+Exhaustiveness is checked. Write ordinary `T | U` unions, including string-literal unions.
 
 Literal return values are checked against the declared union, including match and
 if branches. Export the aliases from Tangi rather than maintaining a TypeScript copy:
 
 ```tangi
-export type CustomerImgField = OneOf<"img_url", "background_img_url">
-export type CustomerImgFieldCamelCase = OneOf<"imgUrl", "backgroundImgUrl">
+export type CustomerImgField = "img_url" | "background_img_url"
+export type CustomerImgFieldCamelCase = "imgUrl" | "backgroundImgUrl"
 
 export fn imageKey(field: CustomerImgField): CustomerImgFieldCamelCase {
     match field {
@@ -275,7 +273,7 @@ Compiles to `A & B`. For Tangi-native record composition, prefer `...Spread` in 
 ```tangi
 type DivProps = ComponentProps<"div">
 type PartialUser = Partial<User>
-type UserKeys = Pick<User, OneOf<"name", "email">>
+type UserKeys = Pick<User, "name" | "email">
 ```
 
 Recognized utilities pass through unchanged: `OneOf`, `Intersect`, `Partial`, `Required`, `Readonly`, `Pick`, `Omit`, `NonNullable`, `Record`, `Extract`, `Exclude`, `ReturnType`, `Parameters`, `ConstructorParameters`, `Awaited`, `InstanceType`, `Uppercase`, `Lowercase`, `Capitalize`, `Uncapitalize`.
@@ -320,5 +318,99 @@ Inline record types (`{ a: T }`) are allowed inside generics and value positions
 | `interface` | structural `type`, or nominal `struct` |
 | `void` | Unit type `()` |
 | `(x: T) => U` (in types) | `(T) -> U` |
-| `"a" \| "b"` (string literal union) | `OneOf<"a", "b">` |
+| `"a" \| "b"` (string literal union) | `"a" | "b"` |
 | `A & B` | `Intersect<A, B>` (or `...Spread` in record composition) |
+
+## Types, presence and reflection in 0.51
+
+Records and arrays are mutable by default. `const` prevents rebinding a name;
+it does not freeze the reachable object. Use a readonly literal when writes
+must be rejected: `readonly { name: "Ada" }` or `readonly [1, 2]`. Readonly checking is not runtime freezing, ownership transfer,
+or protection against mutation through a JavaScript alias.
+
+Write unions directly: `type Method = "GET" | "POST"` or
+`type Input = string | number`. `never` describes a computation that cannot
+return normally, including `throw`; it is not `()` or missing data.
+
+```tangi
+struct Profile {
+  name: string,
+  nickname: Option<string>,
+  note: string | null,
+}
+const profile = Profile { name: "Ada", note: null }
+```
+
+An Option record field may be omitted and then reads as None. Null never means
+absence: the required `note` field must be provided even when its value is null.
+`Some(null)` is present for `Option<T | null>`. An omitted optional construction
+field and an own None in a mutation have different meanings.
+
+```tangi
+type Method = "GET" | "POST"
+const keys = Type.keys<Profile>()
+const methods = Type.values<Method>()
+const fields = Type.fields<Profile>()
+const isText = Type.is<string>("Ada")
+```
+
+`keys` contains finite field-name literals; `values` enumerates a finite literal
+union. `fields` provides `name`, `optional`, `nullable`, `readonly`, and
+`hasDefault` metadata. `Type.is<T>(value)` checks supported primitive/literal
+types; it is not a record-schema validator. Use `parse<T>` or a codec for records.
+Reflection requires a supported statically known type, not arbitrary runtime
+objects or unconstrained generic parameters.
+
+## Strict primitive parsing
+
+`Number.parse(text)`, `Number.parseInteger(text)`, `BigInt.parse(text)`, and
+`Boolean.parse(text)` return Results. Match Ok/Err or use `?` in a compatible
+Result-returning function. They do not silently coerce invalid input or accept
+a valid prefix followed by garbage.
+
+```tangi
+const decimal = Number.parse("12.5")
+const integer = Number.parseInteger("12")
+const whole = BigInt.parse("9007199254740993")
+const enabled = Boolean.parse("true")
+const invalid = Number.parse("12oops") // Err, not Ok(12)
+```
+
+`Number.parseInteger` rejects fractional input; Boolean parsing is strict, not
+JavaScript truthiness. Avoid `parseInt`, `Number(text)`, or `Boolean(text)` when
+a malformed value must remain a visible failure.
+
+## Sparse mutations and change history
+
+`#[derive(Patch)]` generates operations for a struct. Use `Mutation<User>`
+(or the generated `User.Mutation`) for input, not a change-history object.
+
+```tangi
+#[derive(Patch)]
+struct User {
+  name: string,
+  nickname: Option<string>,
+  note: string | null,
+}
+
+const saved = User { name: "Grace", note: null }
+const mutation: Mutation<User> = { name: "Ada", nickname: None }
+const edited = saved.patch(mutation)
+const report = saved.patchWithChanges(mutation)
+const history = User.diff(saved, edited)
+const codec = Codec.derive<Mutation<User>>()
+```
+
+Omitted keys leave the original field unchanged. A supplied value assigns it,
+including `false`, `0`, and `""`. An own `None` clears an Option field; it is not
+an omitted mutation key. Null is an ordinary assignment only for a nullable
+field. Clearing a required field or assigning null to a non-nullable field is
+an error. A mutation does not rerun construction defaults.
+
+`patchWithChanges` returns `{ value, changes }`. `User.diff(before, after)` is
+sparse history: each changed field contains `{ before, after }`. History is not
+replayable mutation input. `FieldMutation.fromOption(value, onNone: FieldMutation.clear())`
+chooses clearing on absence; use `onNone: FieldMutation.unchanged()` to preserve it.
+Choose that policy explicitly rather than accidentally treating None as omission.
+Use `Codec.derive<Mutation<User>>()` for mutation serialization: JSON alone
+cannot preserve an own undefined clear operation.

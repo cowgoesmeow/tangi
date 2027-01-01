@@ -26,7 +26,7 @@ def test_rest_calls_are_independent_of_first_import_signature(lsp, tmp_path, cal
     (tmp_path / "foreign.ts").write_text(
         "export function sum(...values: number[]): number { return values.length; }\n"
     )
-    source = 'import trusted { sum } from "./foreign"\n' + calls
+    source = 'import { sum } from "./foreign"\n' + calls
     errors = open_doc(lsp, (tmp_path / "main.tg").as_uri(), source).errors
     assert errors == [], errors
 
@@ -34,7 +34,7 @@ def test_rest_calls_are_independent_of_first_import_signature(lsp, tmp_path, cal
 def test_production_import_cannot_reach_a_suite_through_typescript(lsp, tmp_path):
     (tmp_path / "secret.test.tg").write_text("export const secret = 42\n")
     (tmp_path / "bridge.ts").write_text("import './secret.test'; export const value = 42;\n")
-    source = 'import trusted { value } from "./bridge"\nexport const answer = value\n'
+    source = 'import { value } from "./bridge"\nexport const answer = value\n'
     errors = open_doc(lsp, (tmp_path / "main.tg").as_uri(), source).errors
     assert any("test-only module" in error["message"] for error in errors), errors
 
@@ -200,7 +200,7 @@ def _foreign_editor_answer(lsp, uri, source, argument):
 
 def test_export_star_and_alias_preserve_foreign_editor_information(lsp, tmp_path):
     target = _barrel(tmp_path)
-    source = 'import trusted { increment as local } from "./barrel"\nconst result = local(41)\n'
+    source = 'import { increment as local } from "./barrel"\nconst result = local(41)\n'
     uri = (tmp_path / "main.tg").as_uri()
     assert not open_doc(lsp, uri, source).errors
     locations, hover, signature = _foreign_editor_answer(lsp, uri, source, "41")
@@ -241,7 +241,7 @@ def test_foreign_editor_recovers_after_broken_edit_and_matches_clean_diagnostics
     _barrel(tmp_path)
     path = tmp_path / "main.tg"
     uri = path.as_uri()
-    valid = 'import trusted { increment as local } from "./barrel"\nconst result = local(41)\n'
+    valid = 'import { increment as local } from "./barrel"\nconst result = local(41)\n'
     path.write_text(valid)
     assert not open_doc(lsp, uri, valid).errors
     initial = _foreign_editor_answer(lsp, uri, valid, "41")
@@ -300,7 +300,7 @@ def test_plain_object_tuple_diagnostics_follow_member_demand(
         "rest: [string, ...number[]] };\n"
     )
     source = (
-        'import trusted { sdk } from "./foreign"\n'
+        'import { sdk } from "./foreign"\n'
         f"export const value = {expression}\n"
     )
     errors = open_doc(lsp, (tmp_path / "main.tg").as_uri(), source).errors

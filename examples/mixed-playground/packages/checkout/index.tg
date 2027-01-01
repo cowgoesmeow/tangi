@@ -1,4 +1,4 @@
-import trusted { unitPrice, shippingCents, discounts } from "../catalog/index"
+import { unitPrice, shippingCents, discounts } from "../catalog/index"
 
 export fn coupon(code: string): string {
     match Record.get(discounts, code) {

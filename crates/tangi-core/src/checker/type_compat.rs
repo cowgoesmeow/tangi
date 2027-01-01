@@ -150,6 +150,10 @@ impl Checker {
         match (a, b) {
             (Type::Never | Type::Null, _)
             | (_, Type::Never | Type::Null)
+            | (Type::NumberLiteral(_), Type::NumberLiteral(_) | Type::Number)
+            | (Type::Number, Type::NumberLiteral(_))
+            | (Type::BoolLiteral(_), Type::BoolLiteral(_) | Type::Bool)
+            | (Type::Bool, Type::BoolLiteral(_))
             | (Type::StringLiteral(_), Type::StringLiteral(_) | Type::String)
             | (Type::String, Type::StringLiteral(_)) => true,
             (a, b) if a.is_string_literal_union() && b.is_string_literal_union() => true,
@@ -177,6 +181,12 @@ impl Checker {
                         .iter()
                         .zip(ys.iter())
                         .all(|(x, y)| self.types_unifiable(x, y))
+            }
+            (Type::Record(xs), Type::Record(ys)) if xs.len() == ys.len() => {
+                xs.iter().all(|(key, x)| {
+                    ys.iter()
+                        .any(|(name, y)| key == name && self.types_unifiable(x, y))
+                })
             }
             (Type::Tuple(a), Type::Tuple(b)) => {
                 a.len() == b.len()
@@ -221,6 +231,14 @@ impl Checker {
             (Type::Null, other) | (other, Type::Null) if !matches!(other, Type::TsUnion(_)) => {
                 Type::TsUnion(vec![a.clone(), b.clone()])
             }
+            (Type::Number, Type::NumberLiteral(_)) | (Type::NumberLiteral(_), Type::Number) => {
+                Type::Number
+            }
+            (Type::Bool, Type::BoolLiteral(_)) | (Type::BoolLiteral(_), Type::Bool) => Type::Bool,
+            (Type::BoolLiteral(x), Type::BoolLiteral(y)) if x != y => Type::Bool,
+            (Type::NumberLiteral(x), Type::NumberLiteral(y)) if x != y => {
+                Type::TsUnion(vec![a.clone(), b.clone()])
+            }
             (Type::String, Type::StringLiteral(_)) | (Type::StringLiteral(_), Type::String) => {
                 Type::String
             }
@@ -236,15 +254,7 @@ impl Checker {
             (Type::String, union) | (union, Type::String) if union.is_string_literal_union() => {
                 Type::String
             }
-            (Type::TsUnion(left), Type::TsUnion(right)) => {
-                let mut merged = left.clone();
-                for member in right {
-                    if !merged.contains(member) {
-                        merged.push(member.clone());
-                    }
-                }
-                Type::TsUnion(merged)
-            }
+            (Type::TsUnion(left), Type::TsUnion(right)) => Self::merge_union_members(left, right),
             (Type::TsUnion(parts), other) => {
                 let mut merged = parts.clone();
                 if !merged.iter().any(|p| p == other) {
@@ -253,13 +263,7 @@ impl Checker {
                 Type::TsUnion(merged)
             }
             (other, Type::TsUnion(parts)) => {
-                let mut merged = vec![other.clone()];
-                for p in parts {
-                    if !merged.iter().any(|m| m == p) {
-                        merged.push(p.clone());
-                    }
-                }
-                Type::TsUnion(merged)
+                Self::merge_union_members(std::slice::from_ref(other), parts)
             }
             (a, b) if a.is_result() && b.is_result() => {
                 let ok = Self::merge_evidence::<INFERENCE>(
@@ -295,6 +299,16 @@ impl Checker {
                         .collect(),
                 }
             }
+            (Type::Record(left), Type::Record(right)) if left.len() == right.len() => {
+                let fields = left
+                    .iter()
+                    .map(|(key, x)| {
+                        let (_, y) = right.iter().find(|(name, _)| name == key)?;
+                        Some((key.clone(), Self::merge_evidence::<INFERENCE>(x, y)))
+                    })
+                    .collect::<Option<Vec<_>>>();
+                fields.map(Type::Record).unwrap_or_else(|| a.clone())
+            }
             (Type::Tuple(a_elems), Type::Tuple(b_elems)) if a_elems.len() == b_elems.len() => {
                 Type::Tuple(
                     a_elems
@@ -306,6 +320,16 @@ impl Checker {
             }
             _ => a.clone(),
         }
+    }
+
+    fn merge_union_members(left: &[Type], right: &[Type]) -> Type {
+        let mut merged = left.to_vec();
+        for member in right {
+            if !merged.contains(member) {
+                merged.push(member.clone());
+            }
+        }
+        Type::TsUnion(merged)
     }
 
     /// Check if an actual record is compatible with an expected record.
@@ -336,7 +360,7 @@ impl Checker {
                 // Object.prototype methods that the interop boundary injects on every
                 // Record. Every JS object inherits these, so a Tangi value lacking them
                 // explicitly is still assignable to a parameter shape that does.
-                ty.is_settable() || ty.is_option() || is_implicit_object_method(name)
+                ty.mutation_payload().is_some() || ty.is_settable() || ty.is_option() || is_implicit_object_method(name)
             }
         })
         // No extra fields in actual that aren't in expected — implicit Object methods
@@ -355,6 +379,15 @@ impl Checker {
         argument: Option<&crate::parser::ast::Expr>,
         native_verified: bool,
     ) -> bool {
+        if let Some(payload) = expected.option_inner()
+            && !actual.is_option()
+            && self.types_compatible(payload, actual)
+        {
+            return true;
+        }
+        if self.required_undefined_payload_compatible(expected, actual, true) {
+            return true;
+        }
         // Optional nullable foreign parameters add a third state without
         // invalidating callers that already supply Option<T> or a bare T.
         // This is boundary-only: ordinary Settable values still require Value.
@@ -382,6 +415,16 @@ impl Checker {
         }
         if native_verified && let Some(resolved @ Type::Foreign { .. }) = &concrete {
             return self.types_compatible(expected, resolved);
+        }
+        if let Type::TsUnion(arms) = expected {
+            // TSRS checked each payload against its own arm. Keep that correlation:
+            // a single arm need not accept every variant of the source enum.
+            return native_verified
+                && self.native_tagged_argument_compatible(actual, argument, |variant| {
+                    arms.iter().any(|arm| {
+                        matches!(arm, Type::Record(fields) if self.accepts_variant(fields, variant))
+                    })
+                });
         }
         let Type::Record(fields) = expected else {
             return false;
@@ -416,12 +459,24 @@ impl Checker {
                         || is_implicit_object_method(name)
                 }));
         }
-        let Some((_, tag)) = fields
-            .iter()
-            .find(|(name, _)| name == crate::type_layout::TAG_FIELD)
-        else {
-            return false;
-        };
+        self.native_tagged_argument_compatible(actual, argument, |variant| {
+            self.accepts_variant(fields, variant)
+        })
+    }
+
+    fn accepts_variant(&self, fields: &[(String, Type)], variant: &str) -> bool {
+        fields.iter().any(|(name, tag)| {
+            name == crate::type_layout::TAG_FIELD
+                && self.types_compatible(tag, &Type::StringLiteral(variant.to_owned()))
+        })
+    }
+
+    fn native_tagged_argument_compatible(
+        &self,
+        actual: &Type,
+        argument: Option<&crate::parser::ast::Expr>,
+        accepts: impl Fn(&str) -> bool,
+    ) -> bool {
         let (Type::Named(name) | Type::Applied { name, .. } | Type::Union { name, .. }) = actual
         else {
             return false;
@@ -447,12 +502,9 @@ impl Checker {
                 .iter()
                 .any(|variant| variant.name == *type_name && variant.fields.is_empty())
         {
-            return self.types_compatible(tag, &Type::StringLiteral(type_name.clone()));
+            return accepts(type_name);
         }
-        !variants.is_empty()
-            && variants.iter().all(|variant| {
-                self.types_compatible(tag, &Type::StringLiteral(variant.name.clone()))
-            })
+        !variants.is_empty() && variants.iter().all(|variant| accepts(&variant.name))
     }
 
     pub(crate) fn types_compatible(&self, expected: &Type, actual: &Type) -> bool {
@@ -465,6 +517,81 @@ impl Checker {
         self.types_compatible_inner(expected, actual, false)
     }
 
+    fn required_undefined_payload_compatible(
+        &self,
+        expected: &Type,
+        actual: &Type,
+        unknown_is_absence: bool,
+    ) -> bool {
+        let Type::TsUnion(parts) = expected else {
+            return false;
+        };
+        let Some(payload) = actual.option_inner() else {
+            return false;
+        };
+        parts.contains(&Type::Undefined)
+            && ((unknown_is_absence && matches!(payload, Type::Unknown | Type::Never))
+                || self.types_compatible_inner(expected, payload, unknown_is_absence))
+    }
+
+    /// Find the first failing structural member without erasing nominal boundaries.
+    pub(super) fn structural_mismatch_path(
+        &self,
+        expected: &Type,
+        actual: &Type,
+    ) -> Option<String> {
+        fn descend(
+            checker: &Checker,
+            expected: &Type,
+            actual: &Type,
+            depth: usize,
+        ) -> Option<String> {
+            if depth == 64 || checker.types_compatible(expected, actual) {
+                return None;
+            }
+            let expected_alias = checker.unfold_structural_alias(expected);
+            let actual_alias = checker.unfold_structural_alias(actual);
+            let expected = expected_alias.as_ref().unwrap_or(expected);
+            let actual = actual_alias.as_ref().unwrap_or(actual);
+            if let (Type::Array(expected), Type::Array(actual)) = (expected, actual) {
+                return Some(format!(
+                    "[]{}",
+                    descend(checker, expected, actual, depth + 1)
+                        .map(|path| format!(".{path}"))
+                        .unwrap_or_default()
+                ));
+            }
+            let (Type::Record(fields), Type::Record(source)) = (expected, actual) else {
+                return None;
+            };
+            for (name, ty) in fields {
+                match source.iter().find(|(key, _)| key == name) {
+                    Some((_, found)) if !checker.types_compatible(ty, found) => {
+                        return Some(match descend(checker, ty, found, depth + 1) {
+                            Some(path) => format!("{name}.{path}"),
+                            None => name.clone(),
+                        });
+                    }
+                    None if ty.mutation_payload().is_none()
+                        && !ty.is_option()
+                        && !ty.is_settable()
+                        && !is_implicit_object_method(name) =>
+                    {
+                        return Some(name.clone());
+                    }
+                    _ => {}
+                }
+            }
+            source
+                .iter()
+                .find(|(name, _)| {
+                    !fields.iter().any(|(key, _)| key == name) && !is_implicit_object_method(name)
+                })
+                .map(|(name, _)| name.clone())
+        }
+        descend(self, expected, actual, 0)
+    }
+
     #[allow(clippy::too_many_lines)]
     #[allow(clippy::cognitive_complexity)]
     fn types_compatible_inner(
@@ -473,6 +600,46 @@ impl Checker {
         actual: &Type,
         unknown_is_absence: bool,
     ) -> bool {
+        if let Some(payload) = expected.mutation_payload() {
+            return self.types_compatible_inner(
+                payload,
+                actual.mutation_payload().unwrap_or(actual),
+                unknown_is_absence,
+            );
+        }
+        if let Some(payload) = actual.mutation_payload() {
+            return expected.option_inner().is_some_and(|inner| {
+                self.types_compatible_inner(
+                    inner,
+                    payload.option_inner().unwrap_or(payload),
+                    unknown_is_absence,
+                )
+            });
+        }
+        if let Some(inner) = expected.readonly_field_inner() {
+            return self.types_compatible_inner(
+                inner,
+                actual.readonly_field_inner().unwrap_or(actual),
+                unknown_is_absence,
+            );
+        }
+        if let Some(inner) = actual.readonly_field_inner() {
+            return self.types_compatible_inner(expected, inner, unknown_is_absence);
+        }
+        if let Some(inner) = expected.readonly_inner() {
+            let actual = actual.without_readonly();
+            if let (Type::Array(element), Type::Tuple(items)) = (inner, actual) {
+                return items
+                    .iter()
+                    .all(|item| self.types_compatible_inner(element, item, unknown_is_absence));
+            }
+            return self.types_compatible_inner(inner, actual, unknown_is_absence);
+        }
+        if actual.readonly_inner().is_some()
+            && !matches!(expected, Type::Unknown | Type::Error | Type::Var(_))
+        {
+            return false;
+        }
         if !unknown_is_absence {
             use super::type_var::{self, TypeVar};
             if let Type::Var(var) = expected
@@ -585,6 +752,10 @@ impl Checker {
         }
         if let Some(unfolded) = self.unfold_structural_alias(actual) {
             return self.types_compatible_inner(expected, &unfolded, unknown_is_absence);
+        }
+
+        if self.required_undefined_payload_compatible(expected, actual, unknown_is_absence) {
+            return true;
         }
 
         // Result<T, E> is never compatible with a non-Result expected type.
@@ -712,13 +883,19 @@ impl Checker {
                 unreachable!("handled by early guards in types_compatible")
             }
 
-            Type::Number => matches!(actual, Type::Number),
+            Type::Number => matches!(actual, Type::Number | Type::NumberLiteral(_)),
             Type::String => matches!(actual, Type::String | Type::StringLiteral(_)),
-            Type::Bool => matches!(actual, Type::Bool),
+            Type::Bool => matches!(actual, Type::Bool | Type::BoolLiteral(_)),
             Type::Unit => matches!(actual, Type::Unit),
             Type::Undefined => matches!(actual, Type::Undefined),
             Type::Null => matches!(actual, Type::Null),
             Type::StringLiteral(s) => matches!(actual, Type::StringLiteral(t) if t == s),
+            Type::NumberLiteral(value) => {
+                matches!(actual, Type::NumberLiteral(other) if value == other)
+            }
+            Type::BoolLiteral(value) => {
+                matches!(actual, Type::BoolLiteral(other) if value == other)
+            }
 
             Type::Named(exp_name) => match actual {
                 Type::Named(act_name) => act_name == exp_name,

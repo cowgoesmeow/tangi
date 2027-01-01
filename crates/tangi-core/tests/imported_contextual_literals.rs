@@ -11,7 +11,7 @@ export interface Request { method: 'GET' | 'POST'; headers: { 'Content-Type': st
 export function request(value: Request): string { return value.method; }
 "#).unwrap();
     let source = format!(
-        "import trusted {{ request }} from \"./foreign\"\nexport fn send(): string {{ request({value}) }}"
+        "import {{ request }} from \"./foreign\"\nexport fn send(): string {{ request({value}) }}"
     );
     fs::write(root.join("main.tg"), &source).unwrap();
     PackageCompiler::new(root.to_owned())

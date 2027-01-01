@@ -359,6 +359,10 @@ impl Lowerer<'_> {
         (line as usize, column as usize)
     }
 
+    pub(super) fn ident_text(text: &str) -> &str {
+        text.strip_prefix("r#").unwrap_or(text)
+    }
+
     /// Collect ident tokens that appear before the `=` sign.
     #[allow(clippy::unused_self)]
     pub(super) fn collect_idents_before_eq(&self, node: &SyntaxNode) -> Vec<String> {
@@ -369,7 +373,7 @@ impl Lowerer<'_> {
                     break;
                 }
                 if token.kind() == SyntaxKind::IDENT {
-                    idents.push(token.text().to_string());
+                    idents.push(Self::ident_text(token.text()).to_string());
                 }
             }
         }
@@ -415,7 +419,7 @@ impl Lowerer<'_> {
                 SyntaxKind::IDENT if expect_alias => {
                     // This ident is the alias after `:`
                     if let Some(mut field) = pending_field.take() {
-                        field.alias = Some(token.text().to_owned());
+                        field.alias = Some(Self::ident_text(token.text()).to_owned());
                         field.binding_span = self.token_span(token);
                         fields.push(field);
                     }
@@ -427,7 +431,7 @@ impl Lowerer<'_> {
                         fields.push(field);
                     }
                     pending_field = Some(ObjectDestructureField {
-                        field: token.text().to_owned(),
+                        field: Self::ident_text(token.text()).to_owned(),
                         alias: None,
                         binding_span: self.token_span(token),
                     });
@@ -476,7 +480,7 @@ impl Lowerer<'_> {
             if let Some(token) = token.as_token()
                 && token.kind() == SyntaxKind::IDENT
             {
-                idents.push(token.text().to_string());
+                idents.push(Self::ident_text(token.text()).to_string());
             }
         }
         idents
@@ -490,7 +494,7 @@ impl Lowerer<'_> {
             if let Some(token) = token.as_token()
                 && token.kind() == SyntaxKind::IDENT
             {
-                idents.push(token.text().to_string());
+                idents.push(Self::ident_text(token.text()).to_string());
             }
         }
         idents
@@ -538,12 +542,12 @@ impl Lowerer<'_> {
                             if let Some(name) = current_name.take() {
                                 params.push(TypeParam {
                                     name,
-                                    bounds: vec![token.text().to_string()],
+                                    bounds: vec![Self::ident_text(token.text()).to_string()],
                                 });
                                 after_colon = false;
                             }
                         } else {
-                            current_name = Some(token.text().to_string());
+                            current_name = Some(Self::ident_text(token.text()).to_string());
                         }
                     }
                     _ => {}
@@ -564,7 +568,7 @@ impl Lowerer<'_> {
                     break;
                 }
                 if token.kind() == SyntaxKind::IDENT {
-                    idents.push(token.text().to_string());
+                    idents.push(Self::ident_text(token.text()).to_string());
                 }
             }
         }
@@ -740,6 +744,10 @@ impl Lowerer<'_> {
                 match token.kind() {
                     SyntaxKind::BANG => return Some(UnaryOp::Not),
                     SyntaxKind::MINUS => return Some(UnaryOp::Neg),
+                    SyntaxKind::IDENT if token.text() == "readonly" => {
+                        return Some(UnaryOp::Readonly);
+                    }
+                    SyntaxKind::IDENT if token.text() == "new" => return Some(UnaryOp::New),
                     _ => {}
                 }
             }

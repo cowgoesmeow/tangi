@@ -26,7 +26,7 @@ fn production_cannot_reach_an_external_suite_through_typescript() {
         ("package.json", "{\"type\":\"module\"}"),
         (
             "main.tg",
-            "import trusted { value } from \"./bridge\"\nexport const answer = value",
+            "import { value } from \"./bridge\"\nexport const answer = value",
         ),
         (
             "bridge.ts",
@@ -73,7 +73,7 @@ fn worker_application_messages_cannot_complete_a_suite() {
         ("announce.d.ts", "export function announce(): number;"),
         (
             "messages.test.tg",
-            "import trusted { announce } from \"./announce.js\"\ntest \"ordinary messages\" { assert announce() == 42 }",
+            "import { announce } from \"./announce.js\"\ntest \"ordinary messages\" { assert announce() == 42 }",
         ),
     ] {
         fs::write(root.path().join(name), body).unwrap();

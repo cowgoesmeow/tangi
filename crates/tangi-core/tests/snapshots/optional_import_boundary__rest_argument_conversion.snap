@@ -3,4 +3,23 @@ source: crates/tangi-core/tests/optional_import_boundary.rs
 expression: "mixed.split(\"\\n}\").next().unwrap()"
 ---
 (left: Legacy, right: Required): string {
-	return restStates(left, right);
+	return ((fn: (...args: [...Array<{
+		"clear": undefined | null | string;
+	}>]) => string) => (...args: [{
+		"clear"?: undefined | null | string;
+	}, {
+		"clear"?: undefined | null | string;
+	}]) => {
+		const wire: [...Array<{
+			"clear": undefined | null | string;
+		}>] = [(($object: {
+			"clear"?: undefined | null | string;
+		}) => Object.prototype.hasOwnProperty.call($object, "clear") ? $object as {
+			"clear": undefined | null | string;
+		} : $projection0($object, { ["clear"]: $object["clear"] }, "clear"))(args[0]), (($object: {
+			"clear"?: undefined | null | string;
+		}) => Object.prototype.hasOwnProperty.call($object, "clear") ? $object as {
+			"clear": undefined | null | string;
+		} : $projection0($object, { ["clear"]: $object["clear"] }, "clear"))(args[1])];
+		return fn(...wire);
+	})(restStates)(left, right);

@@ -35,7 +35,7 @@ def test_conditional_types_and_branch_navigation(lsp):
     assert result.errors == [], result.errors
     for name in ["label", "result"]:
         text = hover_text(lsp.hover(URI, *at(SOURCE, name)))
-        assert text is not None and "string" in text, text
+        assert text is not None and f'const {name}: "ready" | "later" | "waiting"' in text, text
     for target, occurrence, declaration in [
         ("ready", 1, 0),
         ("laterFlag", 1, 0),
@@ -56,7 +56,12 @@ def test_conditional_types_and_branch_navigation(lsp):
             for location in locations
         ), locations
         text = hover_text(lsp.hover(URI, *at(SOURCE, target, nth=occurrence)))
-        expected = "boolean" if target in {"ready", "laterFlag"} else "string"
+        expected = {
+            "ready": "true",
+            "laterFlag": "false",
+            "fallback": '"waiting"',
+            "local": '"ready"' if declaration == 0 else '"later"',
+        }[target]
         assert text is not None and expected in text, text
 
 

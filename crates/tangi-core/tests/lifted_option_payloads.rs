@@ -174,7 +174,7 @@ fn imported_promised_options_do_not_expose_assimilated_promises_to_propagation_c
     )
     .unwrap();
     let source = r#"
-import trusted { pending } from "./foreign"
+import { pending } from "./foreign"
 export fn rejected(h: (Promise<number>) -> string) { Some(h(pending().await?)) }
 "#;
     fs::write(tmp.path().join("main.tg"), source).unwrap();

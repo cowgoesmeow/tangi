@@ -21,8 +21,8 @@ try {
   writeFileSync(join(temp, 'package.json'), JSON.stringify({
     private: true, type: 'module', dependencies: { '@tangi-example/native': '0.0.0' },
   }));
-  writeFileSync(join(temp, 'consumer.tg'), `import trusted { classify, later } from "@tangi-example/native"
-import trusted { tagged, settled, Reply } from "@tangi-example/native/adapter"
+  writeFileSync(join(temp, 'consumer.tg'), `import { classify, later } from "@tangi-example/native"
+import { tagged, settled, Reply } from "@tangi-example/native/adapter"
 export fn checked(input: string): string {
     tagged(input).tag
 }

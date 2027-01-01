@@ -44,8 +44,8 @@ const x = use(promise)
 const y = foo.use
 //            ^^^ -keyword.control.use.tangi
 
-import trusted { use, get } from "@tangilang/hono"
-//               ^^^ -keyword.control.use.tangi
+import { use, get } from "@tangilang/hono"
+//       ^^^ -keyword.control.use.tangi
 
 fn f() {
     use db <- Option.guard(maybeDb, fallback)
@@ -147,3 +147,21 @@ const opaque = brand
 //    ^^^^^^ variable.other.tangi
 const projected = Profile { ...source, name: "" }
 //                          ^^^ keyword.operator.spread.tangi
+
+throw error
+// <-- keyword.control.tangi
+try { action() } catch (error) { recover() } finally { cleanup() }
+// <-- keyword.control.tangi
+type Bottom = never
+//            ^^^^^ support.type.primitive.tangi
+type Literal = 1 | true
+//               ^ keyword.operator.union.tangi
+const r#throw = readonly (1, 2)
+//    ^^^^^^^ variable.other.tangi
+//              ^^^^^^^^ keyword.control.tangi
+const reflected = Type.keys<User>()
+//                ^^^^ support.type.builtin.tangi
+const standard = Std.Array
+//               ^^^ support.type.builtin.tangi
+values[0] = 2
+//        ^ keyword.operator.assignment.tangi

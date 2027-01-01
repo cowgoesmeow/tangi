@@ -37,8 +37,6 @@ pub enum ErrorCode {
     ModuleNotFound,
     /// npm package not found.
     PackageNotFound,
-    /// Calling untrusted import requires `try`.
-    UntrustedImport,
     /// Named export not found in module.
     ExportNotFound,
 
@@ -131,8 +129,6 @@ pub enum ErrorCode {
     DotCallOnForBlockMethod,
     /// Trait imported without the `for` prefix — must be `import { for Trait }`.
     TraitImportWithoutFor,
-    /// Bare `|` with string literals — use `OneOf<...>` for TS-style unions.
-    BareStringLiteralUnion,
     /// Inline record type in function signature — declare a named type first.
     InlineRecordTypeInSignature,
     /// `export default <name>` references a name that isn't declared at the
@@ -158,10 +154,13 @@ pub enum ErrorCode {
     UnemittableExpression,
     InvalidAssignment,
     UnnecessaryMutability,
+    SparseArrayWrite,
     /// A promise in statement position is neither awaited nor retained.
     DiscardedPromise,
     /// Sensitive data is passed to a statically recognized logging sink.
     SensitiveLogging,
+    UnsafeFinallyExit,
+    ThrowBypassesResult,
 }
 
 // The forward mapping stays exhaustive; adding a variant requires an explanation.
@@ -197,7 +196,6 @@ diagnostics! {
     MissingReturnValue => "E011", "Return a value of the declared type on every path. Check the final expression and each match arm.";
     ModuleNotFound => "E012", "Check the relative path and filename case against the importing file, not your shell’s working directory.";
     PackageNotFound => "E013", "Check package.json in the importing package and restore its locked dependencies. Verify the package exports the requested subpath and declarations.";
-    UntrustedImport => "E014", "Handle the failure from the foreign call. Only mark an import trusted when you have checked its runtime contract.";
     UnknownField => "E015", "Check the declared field name. Narrow a union before reading a variant-specific field.";
     DuplicateDefinition => "E016", "Rename one binding or give the import a local alias.";
     AmbiguousVariant => "E017", "Qualify the constructor or provide the expected union type so only one variant matches.";
@@ -238,7 +236,6 @@ diagnostics! {
     TraitUsedAsType => "E049", "Use a concrete type and express the trait as a constraint.";
     DotCallOnForBlockMethod => "E050", "Pipe the receiver into the method rather than accessing it as a field.";
     TraitImportWithoutFor => "E053", "Use import { for Trait } to bring the implementation methods into scope.";
-    BareStringLiteralUnion => "E201", "Use OneOf for a set of literal string values.";
     InlineRecordTypeInSignature => "E202", "Give the record a name and use that name in the signature.";
     InvalidDefaultExport => "E054", "Declare the exported value at module scope and choose exactly one default export.";
     OrphanImpl => "E055", "Define the implementation in the module that owns the trait or type.";
@@ -248,8 +245,11 @@ diagnostics! {
     UnemittableExpression => "E059", "Fix the earlier source diagnostic before retrying emission.";
     InvalidAssignment => "E060", "Assign only to mutable bindings; create a new binding for a derived value.";
     UnnecessaryMutability => "W008", "Use an immutable binding when the value is never reassigned.";
+    SparseArrayWrite => "W020", "Write within the known length, append at length, or use push to keep arrays dense.";
     DiscardedPromise => "W009", "Await or return the promise, or retain it in a binding. Use const _ignored = expression to intentionally discard it; this does not catch rejection or wait for completion.";
     SensitiveLogging => "W010", "Use Debug.inspect for redacted presentation or explicitly project public fields.";
+    UnsafeFinallyExit => "E063", "Cleanup must not explicitly throw or propagate with ?. Such an exit replaces a pending return or exception. Move the fallible operation outside finally.";
+    ThrowBypassesResult => "W011", "A native throw does not become Err. Catch it explicitly or return Err to use the declared Result error channel.";
 }
 
 impl fmt::Display for ErrorCode {

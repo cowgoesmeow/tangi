@@ -171,6 +171,8 @@ pub(crate) fn fmt_type(
             Ok(())
         }
         Type::StringLiteral(s) => write!(f, "\"{s}\""),
+        Type::NumberLiteral(value) => f.write_str(value),
+        Type::BoolLiteral(value) => write!(f, "{value}"),
         Type::Var(var) => match type_var::snapshot(var) {
             TypeVar::Link { type_ } => fmt_type(&type_, style, f),
             TypeVar::Unbound { id } | TypeVar::Generic { id } => match style {

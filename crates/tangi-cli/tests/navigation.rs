@@ -530,7 +530,7 @@ fn navigation_follows_scaffolded_package_imports() {
     .unwrap();
     fs::write(
         root.join("src/other.tg"),
-        "import trusted { value } from \"./peer\"\nexport fn read(): number { value }\n",
+        "import { value } from \"./peer\"\nexport fn read(): number { value }\n",
     )
     .unwrap();
     let build = command(root, &["build"]);

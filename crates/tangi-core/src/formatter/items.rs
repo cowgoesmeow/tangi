@@ -53,14 +53,6 @@ impl Formatter<'_> {
     pub(crate) fn fmt_import(&mut self, node: &SyntaxNode) -> Document {
         let mut parts = vec![pretty::str("import ")];
 
-        let has_trusted = node.children_with_tokens().any(|t| {
-            t.as_token()
-                .is_some_and(|tok| tok.kind() == SyntaxKind::KW_TRUSTED)
-        });
-        if has_trusted {
-            parts.push(pretty::str("trusted "));
-        }
-
         if self.has_token(node, SyntaxKind::L_BRACE) {
             parts.push(self.fmt_list(node, "{", "}", false));
             parts.push(pretty::str(" "));
@@ -79,19 +71,15 @@ impl Formatter<'_> {
         pretty::concat(parts)
     }
 
-    pub(super) fn fmt_import_specifier(&self, node: &SyntaxNode) -> Document {
+    pub(super) fn fmt_import_specifier(node: &SyntaxNode) -> Document {
         let idents: Vec<_> = node
             .children_with_tokens()
             .filter_map(|t| t.into_token())
             .filter(|t| t.kind() == SyntaxKind::IDENT || t.kind() == SyntaxKind::BANNED)
             .collect();
 
-        let has_trusted = self.has_token(node, SyntaxKind::KW_TRUSTED);
         let mut parts = Vec::new();
 
-        if has_trusted {
-            parts.push(pretty::str("trusted "));
-        }
         if let Some(name) = idents.first() {
             parts.push(pretty::str(name.text()));
         }
@@ -210,7 +198,19 @@ impl Formatter<'_> {
 
     pub(crate) fn fmt_assignment(&mut self, node: &SyntaxNode) -> Document {
         pretty::concat(vec![
-            pretty::str(self.first_ident(node).unwrap_or_default()),
+            if let Some(place) = node
+                .children_with_tokens()
+                .take_while(|element| {
+                    element
+                        .as_token()
+                        .is_none_or(|token| token.kind() != SyntaxKind::EQUAL)
+                })
+                .find_map(|element| element.into_node())
+            {
+                self.fmt_node(&place)
+            } else {
+                pretty::str(self.first_ident(node).unwrap_or_default())
+            },
             pretty::str(" = "),
             self.fmt_expr_after_eq(node),
         ])
@@ -519,7 +519,16 @@ impl Formatter<'_> {
             parts.push(self.fmt_attribute(&attr));
             parts.push(pretty::str(" "));
         }
-        if let Some(name) = self.first_ident(node) {
+        let idents: Vec<_> = node
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .filter(|token| token.kind() == SyntaxKind::IDENT)
+            .collect();
+        let readonly = idents.len() > 1 && idents[0].text() == "readonly";
+        if readonly {
+            parts.push(pretty::str("readonly "));
+            parts.push(pretty::str(idents[1].text()));
+        } else if let Some(name) = self.first_ident(node) {
             parts.push(pretty::str(name));
         }
         parts.push(pretty::str(": "));
@@ -688,10 +697,51 @@ impl Formatter<'_> {
 
     #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
     pub(crate) fn fmt_type_expr(&mut self, node: &SyntaxNode) -> Document {
-        if self.has_token(node, SyntaxKind::VERT_BAR)
-            && let Some(payload) = node.children().find(|c| c.kind() == SyntaxKind::TYPE_EXPR)
+        if self.has_token(node, SyntaxKind::NUMBER) || self.has_token(node, SyntaxKind::BOOL) {
+            return pretty::str(
+                node.children_with_tokens()
+                    .filter_map(|element| {
+                        element.into_token().filter(|token| {
+                            matches!(
+                                token.kind(),
+                                SyntaxKind::NUMBER | SyntaxKind::BOOL | SyntaxKind::MINUS
+                            )
+                        })
+                    })
+                    .map(|token| token.text().to_string())
+                    .collect::<String>(),
+            );
+        }
+        if self.has_token(node, SyntaxKind::L_BRACKET)
+            && node
+                .children_with_tokens()
+                .next()
+                .is_some_and(|element| element.as_node().is_some())
         {
-            return pretty::concat(vec![self.fmt_type_expr(&payload), pretty::str(" | null")]);
+            let mut children = node
+                .children()
+                .filter(|child| child.kind() == SyntaxKind::TYPE_EXPR);
+            if let (Some(target), Some(index)) = (children.next(), children.next()) {
+                return pretty::concat([
+                    self.fmt_type_expr(&target),
+                    pretty::str("["),
+                    self.fmt_type_expr(&index),
+                    pretty::str("]"),
+                ]);
+            }
+        }
+        if self.has_token(node, SyntaxKind::VERT_BAR) {
+            let mut parts = Vec::new();
+            for child in node
+                .children()
+                .filter(|c| c.kind() == SyntaxKind::TYPE_EXPR)
+            {
+                if !parts.is_empty() {
+                    parts.push(pretty::str(" | "));
+                }
+                parts.push(self.fmt_type_expr(&child));
+            }
+            return pretty::concat(parts);
         }
         if self.has_token(node, SyntaxKind::AMP) {
             let mut parts = Vec::new();

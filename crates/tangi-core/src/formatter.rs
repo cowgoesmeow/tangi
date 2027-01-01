@@ -122,6 +122,10 @@ impl<'src> Formatter<'src> {
             SyntaxKind::PIPE_EXPR => self.fmt_pipe(node),
             SyntaxKind::MATCH_EXPR => self.fmt_match(node),
             SyntaxKind::IF_EXPR => self.fmt_if(node),
+            SyntaxKind::TRY_EXPR
+            | SyntaxKind::CATCH_CLAUSE
+            | SyntaxKind::FINALLY_CLAUSE
+            | SyntaxKind::THROW_EXPR => self.fmt_exception(node),
             SyntaxKind::BINARY_EXPR | SyntaxKind::IMPLIES_EXPR => self.fmt_binary(node),
             SyntaxKind::UNARY_EXPR => self.fmt_unary(node),
             SyntaxKind::CALL_EXPR => self.fmt_call(node),

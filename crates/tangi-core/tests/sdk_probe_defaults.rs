@@ -13,7 +13,7 @@ fn sdk_arguments_honor_local_defaults() {
     )
     .unwrap();
     let source = r#"
-import trusted { consume } from "./sdk"
+import { consume } from "./sdk"
 fn initial(value: string = "ready"): string { value }
 fn select(prefix: string = "prefix", value: string): string { value }
 export fn nested(): string { consume(initial()) }
@@ -26,7 +26,7 @@ export fn explicit(): string { consume(initial(value: "given")) }
         .compile_file(&root.join("main.tg"), source.into());
     assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
     assert!(compiled.code.contains("initial()"), "{}", compiled.code);
-    let invalid = "import trusted { consume } from \"./sdk\"\nfn initial(value: number = 1): number { value }\nexport fn nested(): string { consume(initial()) }\n";
+    let invalid = "import { consume } from \"./sdk\"\nfn initial(value: number = 1): number { value }\nexport fn nested(): string { consume(initial()) }\n";
     fs::write(root.join("main.tg"), invalid).unwrap();
     let rejected = PackageCompiler::new(root.to_owned())
         .in_revision()
@@ -52,7 +52,7 @@ fn nontrailing_callback_defaults_preserve_return_types() {
     )
     .unwrap();
     let source = r#"
-import trusted { consume } from "./sdk"
+import { consume } from "./sdk"
 fn select(callback: () -> string = () => "ready", suffix: string): string {
     callback() + suffix
 }

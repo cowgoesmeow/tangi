@@ -28,6 +28,36 @@ fn first_expr(input: &str) -> ExprKind {
 }
 
 #[test]
+fn raw_identifiers_are_canonical_names_with_original_spans() {
+    let program = parse_ok("const r#class = 1\nr#class");
+    let ItemKind::Const(decl) = &program.items[0].kind else {
+        panic!("expected const");
+    };
+    assert_eq!(decl.binding.binding_name(), "class");
+    let ItemKind::Expr(expr) = &program.items[1].kind else {
+        panic!("expected reference");
+    };
+    assert!(matches!(&expr.kind, ExprKind::Identifier(name) if name == "class"));
+    assert_eq!(expr.span.end - expr.span.start, 7);
+    assert!(matches!(first_expr("r#ordinary"), ExprKind::Identifier(name) if name == "ordinary"));
+    assert!(
+        matches!(first_expr("r#use(value)"), ExprKind::Call { callee, .. }
+        if matches!(&callee.kind, ExprKind::Identifier(name) if name == "use"))
+    );
+}
+
+#[test]
+fn keyword_members_and_explicit_standard_namespace_are_preserved() {
+    assert!(
+        matches!(first_expr("value.class"), ExprKind::Member { field, .. } if field == "class")
+    );
+    assert!(
+        matches!(first_expr("value.r#class"), ExprKind::Member { field, .. } if field == "class")
+    );
+    assert!(matches!(first_expr("Std.Array"), ExprKind::Identifier(name) if name == "Std.Array"));
+}
+
+#[test]
 fn record_destructuring_function_parameters_retain_aliases_and_types() {
     let ItemKind::Function(decl) = first_item(
         "fn greet({ name: display, age }: { name: string, age: number }): string { display }",
@@ -138,17 +168,14 @@ fn nullable_aliases_lower_to_oneof() {
 }
 
 #[test]
-fn nullable_grammar_rejects_nonnullable_unions_and_missing_operands() {
+fn union_grammar_rejects_missing_operands() {
     for source in [
-        "type Bad = string | number",
         "type Bad = string |",
-        "type Bad = string | null | null",
         "type Bad = | null",
         "type Bad = Array<string |>",
         "type Bad = null<string>",
         "const null = 1",
         "match x { -null -> 1 }",
-        "const value: string | undefined = 1",
     ] {
         assert!(parse(source).is_err(), "accepted {source}");
     }
@@ -1408,10 +1435,9 @@ fn import_named() {
 }
 
 #[test]
-fn import_trusted_all() {
-    match first_item(r#"import trusted { capitalize, slugify } from "string-utils""#) {
+fn import_foreign_functions() {
+    match first_item(r#"import { capitalize, slugify } from "string-utils""#) {
         ItemKind::Import(decl) => {
-            assert!(decl.trusted);
             assert_eq!(decl.specifiers.len(), 2);
             assert_eq!(decl.specifiers[0].name, "capitalize");
             assert_eq!(decl.specifiers[1].name, "slugify");
@@ -1421,14 +1447,11 @@ fn import_trusted_all() {
 }
 
 #[test]
-fn import_trusted_per_specifier() {
-    match first_item(r#"import { trusted capitalize, fetchUser } from "some-lib""#) {
+fn import_trusted_named_export() {
+    match first_item(r#"import { trusted, fetchUser } from "some-lib""#) {
         ItemKind::Import(decl) => {
-            assert!(!decl.trusted);
             assert_eq!(decl.specifiers.len(), 2);
-            assert!(decl.specifiers[0].trusted);
-            assert_eq!(decl.specifiers[0].name, "capitalize");
-            assert!(!decl.specifiers[1].trusted);
+            assert_eq!(decl.specifiers[0].name, "trusted");
             assert_eq!(decl.specifiers[1].name, "fetchUser");
         }
         other => panic!("expected import, got {other:?}"),
@@ -3087,12 +3110,12 @@ fn string_literal_union() {
     match first_item(input) {
         ItemKind::TypeDecl(decl) => {
             assert_eq!(decl.name, "HttpMethod");
-            match decl.def {
-                TypeDef::StringLiteralUnion(variants) => {
-                    assert_eq!(variants, vec!["GET", "POST", "PUT", "DELETE"]);
-                }
-                other => panic!("expected string literal union, got {other:?}"),
-            }
+            assert_eq!(
+                decl.def,
+                TypeDef::StringLiteralUnion(
+                    ["GET", "POST", "PUT", "DELETE"].map(String::from).to_vec()
+                )
+            );
         }
         other => panic!("expected type decl, got {other:?}"),
     }
@@ -3104,12 +3127,10 @@ fn string_literal_union_two_variants() {
     match first_item(input) {
         ItemKind::TypeDecl(decl) => {
             assert_eq!(decl.name, "Bool");
-            match decl.def {
-                TypeDef::StringLiteralUnion(variants) => {
-                    assert_eq!(variants, vec!["true", "false"]);
-                }
-                other => panic!("expected string literal union, got {other:?}"),
-            }
+            assert_eq!(
+                decl.def,
+                TypeDef::StringLiteralUnion(["true", "false"].map(String::from).to_vec())
+            );
         }
         other => panic!("expected type decl, got {other:?}"),
     }
@@ -3122,12 +3143,10 @@ fn string_literal_union_exported() {
         ItemKind::TypeDecl(decl) => {
             assert!(decl.exported);
             assert_eq!(decl.name, "Status");
-            match decl.def {
-                TypeDef::StringLiteralUnion(variants) => {
-                    assert_eq!(variants, vec!["ok", "error"]);
-                }
-                other => panic!("expected string literal union, got {other:?}"),
-            }
+            assert_eq!(
+                decl.def,
+                TypeDef::StringLiteralUnion(["ok", "error"].map(String::from).to_vec())
+            );
         }
         other => panic!("expected type decl, got {other:?}"),
     }

@@ -190,7 +190,7 @@ def test_imported_member_prefix_keeps_unused_siblings(lsp, tmp_path):
         "rest: [string, ...number[]] };\n"
     )
     uri = (tmp_path / "main.tg").as_uri()
-    source = 'import trusted { sdk } from "./foreign"\nexport const value = sdk.foo\n'
+    source = 'import { sdk } from "./foreign"\nexport const value = sdk.foo\n'
     assert not open_doc(lsp, uri, source).errors
     labels = completion_labels(lsp.completion(uri, 1, len("export const value = sdk.fo")))
     assert sorted(labels) == ["foo", "foobar"]

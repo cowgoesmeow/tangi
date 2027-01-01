@@ -173,7 +173,7 @@ impl Checker {
 }
 
 pub(super) fn receiver_name(receiver: &Type) -> std::borrow::Cow<'_, str> {
-    match receiver {
+    match receiver.without_readonly() {
         Type::Named(name)
         | Type::Applied { name, .. }
         | Type::Foreign { name, .. }

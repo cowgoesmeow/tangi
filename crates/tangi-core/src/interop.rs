@@ -17,7 +17,7 @@ pub mod package_exports;
 pub mod packages;
 mod required_presence;
 mod ts_types;
-pub(crate) use required_presence::missing_required_fields;
+pub(crate) use required_presence::{admits_undefined, missing_required_fields};
 pub mod tsrs;
 mod wrapper;
 

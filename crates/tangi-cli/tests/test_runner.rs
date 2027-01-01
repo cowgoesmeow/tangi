@@ -262,6 +262,16 @@ fn migration_ambiguity_in_typescript_helpers_explains_how_to_pin_source() {
         "import { value } from './value.tg';\nexport function read(): number { return value(); }",
     )
     .unwrap();
+    // Pinning the source resolves migration ambiguity, but cannot make the
+    // retained host and Tangi source share a virtual TypeScript identity.
+    let collision = command(root.path()).output().unwrap();
+    assert!(!collision.status.success(), "{}", text(&collision));
+    assert!(
+        text(&collision).contains("generated TypeScript module identities conflict"),
+        "{}",
+        text(&collision)
+    );
+    fs::remove_file(root.path().join("value.ts")).unwrap();
     for args in [vec![], vec!["--host", "node"], vec!["--emit-only"]] {
         let output = command(root.path()).args(args).output().unwrap();
         assert!(output.status.success(), "{}", text(&output));
@@ -524,7 +534,7 @@ fn preserves_import_graph_packages_and_same_named_suites_concurrently() {
     let root = fixture(&[
         (
             "a/same.tg",
-            "import { value } from \"./helper\"\nimport trusted { double } from \"./foreign\"\nimport trusted { increment } from \"fixture-package\"\ntest \"first\" { assert double(value()) == 42 assert increment(value()) == 22 }",
+            "import { value } from \"./helper\"\nimport { double } from \"./foreign\"\nimport { increment } from \"fixture-package\"\ntest \"first\" { assert double(value()) == 42 assert increment(value()) == 22 }",
         ),
         ("a/helper.tg", "export fn value(): number { 21 }"),
         (
@@ -533,7 +543,7 @@ fn preserves_import_graph_packages_and_same_named_suites_concurrently() {
         ),
         (
             "b/same.tg",
-            "import trusted { increment } from \"fixture-package\"\ntest \"second\" { assert increment(21) == 31 }",
+            "import { increment } from \"fixture-package\"\ntest \"second\" { assert increment(21) == 31 }",
         ),
         (
             "a/node_modules/fixture-package/package.json",
@@ -607,7 +617,7 @@ fn runtime_exceptions_fail_and_cleanup() {
     let root = fixture(&[
         (
             "suite.tg",
-            "import trusted { explode } from \"./foreign\"\ntest \"throws\" { explode() }",
+            "import { explode } from \"./foreign\"\ntest \"throws\" { explode() }",
         ),
         (
             "foreign.ts",
@@ -646,7 +656,7 @@ fn type_only_imports_do_not_enter_the_runtime_graph() {
     let root = fixture(&[
         (
             "suite.tg",
-            "import trusted { Shape } from \"./types\"\nfn identity(value: Shape): Shape { value }\ntest \"type-only\" { assert true }",
+            "import { Shape } from \"./types\"\nfn identity(value: Shape): Shape { value }\ntest \"type-only\" { assert true }",
         ),
         ("types.d.ts", "export interface Shape { value: number }"),
     ]);
@@ -684,7 +694,7 @@ fn package_links_accept_shell_metacharacters_as_literal_paths() {
     let root = fixture(&[
         (
             "nested %PATH% & (literal)/suite.tg",
-            "import trusted { value } from \"package-fixture\"\ntest \"literal paths\" { assert value() == 42 }",
+            "import { value } from \"package-fixture\"\ntest \"literal paths\" { assert value() == 42 }",
         ),
         (
             "nested %PATH% & (literal)/node_modules/package-fixture/package.json",
@@ -853,7 +863,7 @@ fn watch_recovers_when_an_external_typed_dependency_is_fixed() {
         ),
         (
             "project/suite.tg",
-            "import trusted { value } from \"shared\"\ntest \"external recovery\" { const result: number = value() assert result == 1 }",
+            "import { value } from \"shared\"\ntest \"external recovery\" { const result: number = value() assert result == 1 }",
         ),
         (
             "shared/value.ts",
@@ -1083,7 +1093,7 @@ fn node_async_rejection_preserves_source_and_assertion_values() {
         ("tangi.jsonc", r#"{"runtime":"node"}"#),
         (
             "async.test.tg",
-            "import trusted { reject } from \"./reject\"\ntest \"async rejected\" { reject() }\ntest \"values\" { assert 41 == 42 }",
+            "import { reject } from \"./reject\"\ntest \"async rejected\" { reject() }\ntest \"values\" { assert 41 == 42 }",
         ),
         (
             "reject.ts",
@@ -1198,11 +1208,11 @@ fn portable_suite_executes_on_all_four_real_hosts() {
         ("realm.d.ts", "export function realm(): string;"),
         (
             "realm.test.client.tg",
-            "import trusted { realm } from \"./realm.js\"\ntest \"real page\" { assert realm() == \"page\" }",
+            "import { realm } from \"./realm.js\"\ntest \"real page\" { assert realm() == \"page\" }",
         ),
         (
             "realm.test.background.tg",
-            "import trusted { realm } from \"./realm.js\"\ntest \"real worker\" { assert realm() == \"worker\" }",
+            "import { realm } from \"./realm.js\"\ntest \"real worker\" { assert realm() == \"worker\" }",
         ),
     ]);
     std::os::unix::fs::symlink(
@@ -1238,7 +1248,7 @@ fn portable_suite_executes_on_all_four_real_hosts() {
     fs::write(root.path().join("async.ts"), "export function reject(): Promise<void> { return Promise.reject(new Error('all-host async sentinel')); }").unwrap();
     fs::write(
         root.path().join("portable.test.tg"),
-        "import trusted { reject } from \"./async\"\ntest \"async failure\" { reject() }",
+        "import { reject } from \"./async\"\ntest \"async failure\" { reject() }",
     )
     .unwrap();
     let failed = command(root.path())
@@ -1318,7 +1328,7 @@ fn configured_conditions_reach_the_native_runner() {
         ),
         (
             "suite.test.tg",
-            "import trusted { value } from \"conditional-fixture\"\ntest \"checked condition\" { assert value == 42 }",
+            "import { value } from \"conditional-fixture\"\ntest \"checked condition\" { assert value == 42 }",
         ),
         (
             "node_modules/conditional-fixture/package.json",
@@ -1357,7 +1367,7 @@ fn node_graph_includes_javascript_and_prefers_typescript_source_over_stale_js() 
         ("tangi.jsonc", r#"{"runtime":"node"}"#),
         (
             "suite.test.tg",
-            "import trusted { jsValue } from \"./value.js\"\nimport trusted { tsValue } from \"./source.js\"\ntest \"mixed graph\" { assert jsValue == 21 assert tsValue == 42 }",
+            "import { jsValue } from \"./value.js\"\nimport { tsValue } from \"./source.js\"\ntest \"mixed graph\" { assert jsValue == 21 assert tsValue == 42 }",
         ),
         (
             "value.js",
@@ -1402,7 +1412,7 @@ fn early_successful_host_exit_cannot_hide_selected_cases() {
     let root = fixture(&[
         (
             "suite.test.tg",
-            "import trusted { stop } from \"./stop\"\ntest \"must execute\" { stop() }",
+            "import { stop } from \"./stop\"\ntest \"must execute\" { stop() }",
         ),
         (
             "stop.ts",
@@ -1513,7 +1523,7 @@ fn portable_export_keeps_the_installed_link_and_rejects_an_escaping_entry() {
     let root = fixture(&[
         (
             "suite.test.tg",
-            "import trusted { value } from \"./bridge\"\ntest \"linked export\" { assert value == 42 }",
+            "import { value } from \"./bridge\"\ntest \"linked export\" { assert value == 42 }",
         ),
         ("bridge.ts", "export { value } from 'linked-pkg';"),
         (
@@ -1556,7 +1566,7 @@ fn portable_hosts_use_checked_exports_without_reinterpreting_packages() {
     let root = fixture(&[
         (
             "suite.test.tg",
-            "import trusted { value } from \"./bridge\"\ntest \"portable conditions\" { assert value == 42 }",
+            "import { value } from \"./bridge\"\ntest \"portable conditions\" { assert value == 42 }",
         ),
         ("bridge.ts", "export { value } from 'conditional-runtime';"),
         (
@@ -1692,7 +1702,7 @@ fn explicit_mjs_and_cjs_requests_do_not_select_typescript_siblings() {
     let root = fixture(&[
         (
             "suite.test.tg",
-            "import trusted { value } from \"./bridge\"\ntest \"explicit modules\" { assert value == 42 }",
+            "import { value } from \"./bridge\"\ntest \"explicit modules\" { assert value == 42 }",
         ),
         (
             "bridge.ts",
@@ -1724,7 +1734,7 @@ fn async_failure_points_to_the_expression_not_the_test_declaration() {
     let root = fixture(&[
         (
             "suite.test.tg",
-            "import trusted { reject } from \"./reject\"\ntest \"statement location\" {\n  assert true\n\n  reject()\n}",
+            "import { reject } from \"./reject\"\ntest \"statement location\" {\n  assert true\n\n  reject()\n}",
         ),
         (
             "reject.ts",
@@ -1859,11 +1869,11 @@ fn serial_suites_observe_earlier_host_changes_to_typed_inputs() {
     let root = fixture(&[
         (
             "a.tg",
-            "import trusted { mutate } from \"./writer\"\ntest \"mutate\" { mutate() assert true }",
+            "import { mutate } from \"./writer\"\ntest \"mutate\" { mutate() assert true }",
         ),
         (
             "b.tg",
-            "import trusted { value } from \"./value\"\nconst actual: number = value()\ntest \"later\" { assert actual == 1 }",
+            "import { value } from \"./value\"\nconst actual: number = value()\ntest \"later\" { assert actual == 1 }",
         ),
         ("value.ts", "export function value(): number { return 1; }"),
         (
@@ -1974,7 +1984,7 @@ fn unknown_stack_paths_fall_back_to_the_real_test_statement() {
     let root = fixture(&[
         (
             "suite.test.tg",
-            "import trusted { fail } from \"./foreign\"\ntest \"unknown stack\" {\n    fail()\n}\n",
+            "import { fail } from \"./foreign\"\ntest \"unknown stack\" {\n    fail()\n}\n",
         ),
         (
             "foreign.ts",

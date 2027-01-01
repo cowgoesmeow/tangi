@@ -7,7 +7,7 @@ fn compile(declaration: &str, body: &str) -> CompiledFile {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     fs::write(root.join("foreign.ts"), declaration).unwrap();
-    let source = format!("import trusted {{ read }} from \"./foreign\"\n{body}");
+    let source = format!("import {{ read }} from \"./foreign\"\n{body}");
     fs::write(root.join("main.tg"), &source).unwrap();
     PackageCompiler::new(root.to_owned())
         .in_revision()

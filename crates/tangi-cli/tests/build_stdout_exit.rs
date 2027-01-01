@@ -233,7 +233,7 @@ fn type_mismatches_explain_arguments_returns_and_bindings() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{stderr}");
     for expected in [
-        "binding annotation: expected `number`, found `string`",
+        r#"binding annotation: expected `number`, found `"bad"`"#,
         "function `returned`: expected return type `number`, found `string`",
         "argument 1 to `take`: expected `number`, found `string`",
         "change the annotation",

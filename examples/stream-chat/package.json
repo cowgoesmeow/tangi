@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "check": "tangi check src/ && tangi build src/ && tsc --noEmit",
-    "build": "bun run check && tangi build src/ --emit js --out-dir dist && bun build src/chat.ts --no-bundle --target=node --outdir dist",
+    "build": "bun run check && tangi build src/ --emit js --dependencies emit --out-dir dist && bun build src/chat.ts --no-bundle --target=node --outdir dist",
     "start": "node dist/chat.js",
     "test": "bun run build && node --experimental-strip-types --test tests/*.test.ts"
   },

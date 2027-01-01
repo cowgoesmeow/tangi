@@ -14,9 +14,11 @@ mod http;
 mod json;
 mod map;
 mod math;
+mod mutation;
 mod number;
 mod option;
 mod pipe;
+mod primitive;
 mod promise;
 mod record;
 mod regex;
@@ -112,6 +114,7 @@ impl StdlibRegistry {
 
     /// Look up a stdlib function by module and name.
     pub fn lookup(&self, module: &str, name: &str) -> Option<&StdlibFn> {
+        let module = module.strip_prefix("Std.").unwrap_or(module);
         let index = self
             .functions
             .iter()
@@ -121,6 +124,7 @@ impl StdlibRegistry {
 
     /// Get all functions in a module (for autocomplete).
     pub fn module_functions(&self, module: &str) -> Vec<&StdlibFn> {
+        let module = module.strip_prefix("Std.").unwrap_or(module);
         self.functions
             .iter()
             .enumerate()
@@ -147,6 +151,7 @@ impl StdlibRegistry {
 
     /// Check if a name is a stdlib module.
     pub fn is_module(&self, name: &str) -> bool {
+        let name = name.strip_prefix("Std.").unwrap_or(name);
         self.functions.iter().any(|f| f.module == name)
     }
 
@@ -326,10 +331,12 @@ fn build_stdlib() -> Vec<StdlibFn> {
     result::register(&mut fns);
     string::register(&mut fns);
     number::register(&mut fns);
+    primitive::register(&mut fns);
     verification::register(&mut fns);
     console::register(&mut fns);
     debug::register(&mut fns);
     math::register(&mut fns);
+    mutation::register(&mut fns);
     map::register(&mut fns);
     record::register(&mut fns);
     set::register(&mut fns);
@@ -342,6 +349,20 @@ fn build_stdlib() -> Vec<StdlibFn> {
     url::register(&mut fns);
     url_search_params::register(&mut fns);
     regex::register(&mut fns);
+    for function in &mut fns {
+        for parameter in &mut function.params {
+            if matches!(
+                parameter,
+                Type::Array(_)
+                    | Type::Map { .. }
+                    | Type::Set { .. }
+                    | Type::Tuple(_)
+                    | Type::RecordMap { .. }
+            ) {
+                *parameter = Type::readonly(std::mem::replace(parameter, Type::Unknown));
+            }
+        }
+    }
     fns
 }
 
@@ -808,7 +829,14 @@ mod tests {
 
         assert_eq!(
             names,
-            ["AbortSignal", "Date", "RegExp", "URL", "URLSearchParams"]
+            [
+                "AbortSignal",
+                "Date",
+                "Error",
+                "RegExp",
+                "URL",
+                "URLSearchParams"
+            ]
         );
     }
 
@@ -820,7 +848,6 @@ mod tests {
         let reg = StdlibRegistry::new();
 
         assert!(!reg.declares_type("ParseError"));
-        assert!(!reg.declares_type("Error"));
         assert!(!reg.declares_type("Response"));
     }
 
@@ -1237,6 +1264,17 @@ mod tests {
     fn all_functions_have_valid_codegen_placeholders() {
         let reg = StdlibRegistry::new();
         for f in reg.all_functions() {
+            // These markers lower through dedicated emitters rather than
+            // positional substitution, including their optional arguments.
+            let lowered_arity = match f.codegen {
+                "$tangiTry" | "$tangiOptionOrThrow" | "$tangiResultOrThrow" => Some(2),
+                "$tangiFromUnknown" => Some(1),
+                _ => None,
+            };
+            if let Some(arity) = lowered_arity {
+                assert_eq!(f.params.len(), arity, "{}.{}", f.module, f.name);
+                continue;
+            }
             if f.is_variadic() {
                 assert!(
                     f.codegen.contains("$.."),
@@ -1346,7 +1384,7 @@ mod tests {
     fn lookup_array_at() {
         let reg = StdlibRegistry::new();
         let f = reg.lookup("Array", "at").unwrap();
-        assert_eq!(f.codegen, "$0[$1]");
+        assert_eq!(f.codegen, "$0.at($1)");
     }
 
     #[test]
@@ -1437,7 +1475,10 @@ mod tests {
     fn lookup_array_zip() {
         let reg = StdlibRegistry::new();
         let f = reg.lookup("Array", "zip").unwrap();
-        assert!(f.codegen.contains("as const"));
+        assert!(
+            f.codegen
+                .contains("as [(typeof $array)[number], (typeof $other)[number]]")
+        );
     }
 
     #[test]
@@ -1659,8 +1700,8 @@ mod tests {
     fn lookup_number_parse() {
         let reg = StdlibRegistry::new();
         let f = reg.lookup("Number", "parse").unwrap();
-        assert!(f.codegen.contains("Number($0)"));
-        assert!(f.codegen.contains("isNaN"));
+        assert!(f.codegen.contains("Number(_text)"));
+        assert!(f.codegen.contains("isFinite"));
     }
 
     #[test]
@@ -1967,7 +2008,13 @@ mod tests {
     fn lookup_array_sort_takes_a_number_array() {
         let reg = StdlibRegistry::new();
         let f = reg.lookup("Array", "sort").unwrap();
-        assert_eq!(f.params, vec![Type::Array(Arc::new(Type::Number))]);
+        assert_eq!(
+            f.params,
+            vec![Type::Applied {
+                name: "Readonly".into(),
+                args: vec![Type::Array(Arc::new(Type::Number))].into(),
+            }]
+        );
     }
 
     #[test]

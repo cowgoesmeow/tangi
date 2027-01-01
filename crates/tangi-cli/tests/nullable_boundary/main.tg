@@ -1,4 +1,4 @@
-import trusted { nullable, undef, optional, patch, optionalFlag } from "./wire"
+import { nullable, undef, optional, patch, optionalFlag } from "./wire"
 export fn nullBool(value: boolean | null): boolean | null { nullable(value) }
 export fn undefinedNumber(value: Option<number>): Option<number> { undef(value) }
 export fn optionalText(value: Option<string>): Option<string> { optional(value) }

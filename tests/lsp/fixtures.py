@@ -183,7 +183,7 @@ fn describe(d: Direction): string {
 COMPLETION_PIPE = "const nums = [1, 2, 3]\nconst result = nums |> \n"
 
 JSX_COMPONENT = """\
-import trusted { useState } from "react"
+import { useState } from "react"
 
 export fn Counter(): JSX.Element {
     const (count, setCount) = useState(0)
@@ -326,7 +326,7 @@ const result = add(1, 2)
 """
 
 DEEPLY_NESTED_JSX = """\
-import trusted { useState } from "react"
+import { useState } from "react"
 
 export fn App(): JSX.Element {
     const (items, setItems) = useState<Array<string>>([])

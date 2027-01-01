@@ -105,7 +105,9 @@ local function verify()
   api.nvim_buf_set_lines(buf, 4, -1, false, {})
   api.nvim_win_set_cursor(0, { 1, 7 })
   vim.cmd.TangiAnnotate()
-  wait('annotation edit', function() return api.nvim_buf_get_lines(buf, 0, 1, false)[1]:find(': number', 1, true) end)
+  wait('annotation edit', function()
+    return api.nvim_buf_get_lines(buf, 0, 1, false)[1] == 'const answer: 42 = 42'
+  end)
   api.nvim_buf_set_lines(buf, -1, -1, false, { 'const imported = helper(1)' })
   api.nvim_win_set_cursor(0, { 5, 18 })
   wait('missing-import diagnostic', function()
@@ -157,6 +159,16 @@ local function verify()
   task('TangiBuild', 'build')
   task('TangiTest', 'test')
   if vim.env.TANGI_PREVIOUS_BIN then
+    -- The prior parser predates numeric literal annotations. Roll the source
+    -- back together with the compiler, then restore the exact edited buffer.
+    api.nvim_set_current_buf(buf)
+    local candidate_lines = api.nvim_buf_get_lines(buf, 0, -1, false)
+    local previous_lines = vim.deepcopy(candidate_lines)
+    for i, line in ipairs(previous_lines) do
+      if line == 'const answer: 42 = 42' then previous_lines[i] = 'const answer = 42' end
+    end
+    api.nvim_buf_set_lines(buf, 0, -1, false, previous_lines)
+    vim.cmd('silent write')
     vim.g.tangi_executable = vim.env.TANGI_PREVIOUS_BIN
     local previous_id = client().id
     api.nvim_set_current_buf(buf)
@@ -170,6 +182,9 @@ local function verify()
     task('TangiBuild', 'build')
     task('TangiTest', 'test')
     vim.g.tangi_executable = vim.env.TANGI_PROOF_CLI
+    api.nvim_set_current_buf(buf)
+    api.nvim_buf_set_lines(buf, 0, -1, false, candidate_lines)
+    vim.cmd('silent write')
     local rollback_id = client().id
     api.nvim_set_current_buf(buf)
     vim.cmd.TangiRestart()

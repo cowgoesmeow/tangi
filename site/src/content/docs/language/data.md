@@ -11,7 +11,7 @@ when an external API intentionally treats null as missing.
 
 Tangi separates structural aliases from nominal data:
 
-- `type Name = RHS` names an existing **structural** type: record shapes, function types, generic applications, intersections, `typeof`, nullable types and `OneOf<"a", "b">` string unions.
+- `type Name = RHS` names an existing **structural** type: record shapes, function types, generic applications, intersections, `typeof` and unions such as `string | number` or `"draft" | "sent"`.
 - `struct Name<T> { field: T }` declares a **nominal record**, constructed with `Name { field: value }`. There is no `=`.
 - `enum Name<T> { A, B(T), C { value: T }, }` declares **nominal variants**, separated by commas. A single-variant wrapper is `enum Id { Id(string), }`.
 - `brand ProductId = number` prevents an ordinary quantity from turning into a product ID. Use `#[opaque]` when only the module that defines a type should construct it.
@@ -19,6 +19,65 @@ Tangi separates structural aliases from nominal data:
 Call a method as `user.display()` or `User.display(user)`. If a standalone function has the same name, `user |> display` calls that function. Qualifying the method makes the choice explicit.
 
 Aliases must expand to a finite type. For recursive records, use a nominal definition such as `struct Tree { children: Array<Tree> }`.
+
+## Choose what can change
+
+Records are mutable by default. Mark stable fields `readonly` instead of assuming every object is immutable. A `readonly` literal preserves a deliberately read-only value; a mutable annotation does not clone a foreign readonly array. Copy only when the caller really needs an independent editable value.
+
+```tangi title="profile.tg"
+struct Profile { readonly id: number, name: string, note: Option<string> }
+
+fn rename(profile: Profile, name: string): Profile {
+    profile.name = name
+    profile
+}
+
+const labels = readonly ["draft", "sent"]
+```
+
+```ts title="profile.ts"
+interface Profile {
+  readonly id: number;
+  name: string;
+  note?: string;
+}
+function rename(profile: Profile, name: string): Profile {
+  profile.name = name;
+  return profile;
+}
+const labels = ["draft", "sent"] as const;
+```
+
+Try changing `profile.id` in `rename`: the stable ID is not editable. Updating `name` changes the original object; it does not create an independent copy. Use `Profile { ...profile, name }` when keeping the previous snapshot matters. The readonly labels keep a fixed set of choices rather than an editable string list.
+
+An `Option<T>` record field is optional: omission means absence. A field typed `T | null` remains required, and null is a present value. For `Option<string | null>`, omission, null and text are three distinct states. This lets a settings screen distinguish “not loaded” from “loaded with no nickname” without inventing a sentinel string.
+
+## Describe the values a field can hold
+
+Use native `T | U` syntax for alternatives, including literal choices such as `"draft" | "sent"`. Don't replace a union with a wider string just to get a call through the checker. `unknown` is useful at an unvalidated boundary; `never` describes a path that cannot return, such as a throw.
+
+`Type.keys<T>()` and `Type.fields<T>()` describe closed, nonopaque records without maintaining a second hand-written field list. For `type Method = "GET" | "POST"`, `Type.values<Method>()` provides the finite choices and `Type.is<Method>(value)` checks membership. Runtime `Type.is` supports primitives and supported finite literal sets, not arbitrary records. `Type.values` also supports finite numeric and Boolean literal choices; `Type.values<boolean>()` yields the two Boolean choices.
+
+```tangi title="methods.tg"
+type Method = "GET" | "POST"
+
+export fn methods(): Array<Method> { Type.values<Method>() }
+export fn allowedMethod(value: unknown): boolean { Type.is<Method>(value) }
+```
+
+```ts title="methods.ts"
+type Method = "GET" | "POST";
+export function methods(): Array<Method> {
+  return ["GET", "POST"];
+}
+export function allowedMethod(value: unknown): boolean {
+  return value === "GET" || value === "POST";
+}
+```
+
+Use `methods()` to populate the selector and `allowedMethod(input)` to reject a stale or unexpected choice. Add `"PUT"` to the alias: both the choices and the membership check follow the same declaration. Try a number as input too; widening a type annotation is not validation.
+
+Use a codec at a serialized record boundary when you need decoding and an explicit wire format; a type annotation alone does not validate a payload.
 
 ## Keep a cart edit from changing the product
 
@@ -43,13 +102,11 @@ export struct Line {
 
 ```tg
 fn revise(saved: Line, qty: Quantity): Line {
-    const edited = Line { ...saved, quantity: qty }
-    const changes = saved.diff(edited)
-    saved.patch(changes)
+    saved.patch({ quantity: qty })
 }
 ```
 
-For a local edit, `saved.patch({ quantity: qty })` is enough. Computing the diff separately helps when the form holds a whole draft but the server accepts only changed fields. Even a modified draft ID cannot enter this patch. Omitting a field leaves it alone: a gift does not lose its wrapping just because someone changed the count.
+For a local edit, `saved.patch({ quantity: qty })` is enough. An explicit `Mutation<Line>` helps when the form sends only changed fields. `Line.diff(before, after)` is sparse before-and-after history, not input to `patch`; `patchWithChanges` returns `{ value, changes }` together. Even a modified draft ID cannot enter this patch. Omitting a field leaves it alone: a gift does not lose its wrapping just because someone changed the count.
 
 In TypeScript, type your form as `Line.Input`, then call `Line(input)` to fill in `gift`. In Tangi, use the same defaults in `Line { id, quantity }`. When sharing a record with another team, project into a smaller type instead of copying the entire object:
 
@@ -110,7 +167,7 @@ For a comparison, build again with `tangi build src --no-optimize --out-dir base
 
 `saved == edited` asks whether two objects are the **same JavaScript object**. A freshly rebuilt line fails that test even if nothing changed. Use `saved.eq(edited)` or `saved |> Line.eq(edited)` for the values. `#[derive(Eq)]` supplies that comparison; `#[derive(Patch)]` works independently.
 
-When upgrading, run `tangi migrate src --from-049 --dry-run` first. Review each old comparison that needs `.eq()` before passing `--accept-identity-equality`. To see what the compiler generated, run `tangi expand src/cart.tg --symbol Line`.
+When upgrading, review each comparison that needs `.eq()` rather than identity. To see what the compiler generated, run `tangi expand src/cart.tg --symbol Line`. Apply changes manually and run the same callers before switching the package entry.
 
 ## Put urgent orders first
 
@@ -412,10 +469,10 @@ returning a different shape or accessing an out-of-bounds tuple index is still a
 error. This changes inference, not syntax or runtime evaluation order.
 
 For `[{ price: 12, discountedPrice: 10, quantity: 2 }]`, `totals` returns `[24, 20]`;
-an empty cart returns `[0, 0]`. Generated TypeScript preserves the readonly tuple
-result instead of widening it to `number[]`; TypeScript consumers must not rely
-on that accidental widening to mutate a Tangi tuple. Inputs without a known
-collection or seed shape can still need annotations.
+an empty cart returns `[0, 0]`. The generated return type is `[number, number]`,
+so a TypeScript caller can update a total but cannot read a third slot.
+Expose `Readonly<[number, number]>` if callers should only read the totals.
+Inputs without a known collection or seed shape can still need annotations.
 
 ## Pipe a record
 

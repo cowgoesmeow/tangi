@@ -4,6 +4,49 @@ use std::fs;
 use tangi_core::build::PackageCompiler;
 
 #[test]
+fn foreign_throwers_can_terminate_a_value_branch() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("sdk.ts"),
+        "export function invalid(message: string): never { throw new Error(message); }",
+    )
+    .unwrap();
+    let source = r#"import { invalid } from "./sdk"
+export fn name(valid: boolean): string {
+    if valid { "accepted" } else { invalid("rejected") }
+}
+"#;
+    fs::write(root.join("main.tg"), source).unwrap();
+    let compiled = PackageCompiler::new(root.to_owned())
+        .in_revision()
+        .compile_file(&root.join("main.tg"), source.into());
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+}
+
+#[test]
+fn verbatim_modules_keep_foreign_type_aliases_out_of_value_imports() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("tsconfig.json"), r#"{"compilerOptions":{"module":"ESNext","moduleResolution":"bundler","strict":true,"verbatimModuleSyntax":true}}"#).unwrap();
+    fs::write(root.join("sdk.ts"), "export type Member = { path: 'a' | 'b' | null }; export function title(s: string): string { return s; }").unwrap();
+    let source = r#"import { Member as Candidate, title } from "./sdk.js"
+export fn show(member: Candidate): string {
+    const value = member.path
+    match Option.fromNullable(value) {
+        None -> "-",
+        Some(path) -> title(path),
+    }
+}
+"#;
+    fs::write(root.join("main.tg"), source).unwrap();
+    let compiled = PackageCompiler::new(root.to_owned())
+        .in_revision()
+        .compile_file(&root.join("main.tg"), source.into());
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+}
+
+#[test]
 fn imported_users_keep_shapes_at_sdk_boundaries() {
     for binding in ["User", "User as Person"] {
         let local = if binding == "User" { "User" } else { "Person" };
@@ -21,7 +64,7 @@ fn imported_users_keep_shapes_at_sdk_boundaries() {
             )
             .unwrap();
             let source = format!(
-                "import {{ {binding} }} from \"./types\"\nimport trusted {{ label }} from \"./sdk\"\nexport fn show(user: {local}): string {{ label(user) }}\n"
+                "import {{ {binding} }} from \"./types\"\nimport {{ label }} from \"./sdk\"\nexport fn show(user: {local}): string {{ label(user) }}\n"
             );
             fs::write(root.join("main.tg"), &source).unwrap();
             let compiled = PackageCompiler::new(root.to_owned())
@@ -65,7 +108,7 @@ fn producer_dependencies_keep_their_scopes() {
     let source = r#"
 import { User } from "./strings"
 import { User as NumberUser } from "./numbers"
-import trusted { text, numeric } from "./sdk"
+import { text, numeric } from "./sdk"
 type Label = boolean
 export fn show(user: User): string { text(user) }
 export fn count(user: NumberUser): number { numeric(user) }
@@ -107,10 +150,10 @@ fn producer_sdk_imports_do_not_duplicate_consumer_bindings() {
     fs::write(root.join("node_modules/sdk/index.d.ts"), "export interface Label { value: string }\nexport declare function text(user: { label: Label }): string;\n").unwrap();
     fs::write(
         root.join("types.tg"),
-        "import trusted { Label } from \"sdk\"\nexport struct User { label: Label }\n",
+        "import { Label } from \"sdk\"\nexport struct User { label: Label }\n",
     )
     .unwrap();
-    let source = "import { User } from \"./types\"\nimport trusted { Label, text } from \"sdk\"\nexport fn show(user: User): string { text(user) }\n";
+    let source = "import { User } from \"./types\"\nimport { Label, text } from \"sdk\"\nexport fn show(user: User): string { text(user) }\n";
     fs::write(root.join("main.tg"), source).unwrap();
     let compiled = PackageCompiler::new(root.to_owned())
         .in_revision()
@@ -134,12 +177,12 @@ fn producer_relative_foreign_aliases_resolve_from_the_producer() {
         "export interface Label { value: number }\n",
     )
     .unwrap();
-    fs::write(root.join("producer/types.tg"), "import trusted { Label as LocalLabel } from \"./models\"\nexport struct User { label: LocalLabel }\n").unwrap();
+    fs::write(root.join("producer/types.tg"), "import { Label as LocalLabel } from \"./models\"\nexport struct User { label: LocalLabel }\n").unwrap();
     fs::write(root.join("consumer/sdk.ts"), "export function text(user: { label: { value: string } }): string { return user.label.value; }\n").unwrap();
     for binding in ["User", "User as Person"] {
         let local = if binding == "User" { "User" } else { "Person" };
         let source = format!(
-            "import {{ {binding} }} from \"../producer/types\"\nimport trusted {{ text }} from \"./sdk\"\nexport fn show(user: {local}): string {{ text(user) }}\n"
+            "import {{ {binding} }} from \"../producer/types\"\nimport {{ text }} from \"./sdk\"\nexport fn show(user: {local}): string {{ text(user) }}\n"
         );
         fs::write(root.join("consumer/main.tg"), &source).unwrap();
         let compiled = PackageCompiler::new(root.to_owned())
@@ -157,7 +200,7 @@ fn producer_relative_foreign_aliases_resolve_from_the_producer() {
         );
     }
     fs::write(root.join("consumer/sdk.ts"), "export function text(user: { label: { value: number } }): string { return String(user.label.value); }\n").unwrap();
-    let source = "import { User as Person } from \"../producer/types\"\nimport trusted { text } from \"./sdk\"\nexport fn show(user: Person): string { text(user) }\n";
+    let source = "import { User as Person } from \"../producer/types\"\nimport { text } from \"./sdk\"\nexport fn show(user: Person): string { text(user) }\n";
     fs::write(root.join("consumer/main.tg"), source).unwrap();
     let rejected = PackageCompiler::new(root.to_owned())
         .in_revision()
@@ -177,17 +220,17 @@ fn imported_callback_unions_keep_exported_type_precedence() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     for (tangi, typescript) in [
-        ("OneOf<() -> string, number>", "(() => string) | number"),
+        ("(() -> string) | number", "(() => string) | number"),
         (
             "Settable<() -> string>",
             "(() => string) | null | undefined",
         ),
         (
-            "Array<OneOf<() -> string, number>>",
+            "Array<(() -> string) | number>",
             "Array<(() => string) | number>",
         ),
         (
-            "Intersect<OneOf<() -> string, number>, { tag: string }>",
+            "Intersect<(() -> string) | number, { tag: string }>",
             "((() => string) | number) & { tag: string }",
         ),
     ] {
@@ -197,7 +240,7 @@ fn imported_callback_unions_keep_exported_type_precedence() {
         )
         .unwrap();
         fs::write(root.join("sdk.ts"), format!("export function inspect(user: {{ value: {typescript} }}): string {{ return String(user.value); }}\n")).unwrap();
-        let source = "import { User } from \"./types\"\nimport trusted { inspect } from \"./sdk\"\nexport fn show(user: User): string { inspect(user) }\n";
+        let source = "import { User } from \"./types\"\nimport { inspect } from \"./sdk\"\nexport fn show(user: User): string { inspect(user) }\n";
         fs::write(root.join("main.tg"), source).unwrap();
         let compiled = PackageCompiler::new(root.to_owned())
             .in_revision()
@@ -233,7 +276,7 @@ fn foreign_record_fields_cannot_satisfy_unverified_local_contracts() {
     .unwrap();
     fs::write(
         root.join("types.tg"),
-        "import trusted { Label } from \"./models\"\nexport struct User { label: Label }\n",
+        "import { Label } from \"./models\"\nexport struct User { label: Label }\n",
     )
     .unwrap();
     for body in [
@@ -271,9 +314,9 @@ fn producer_relative_dependencies_preserve_filename_suffixes() {
         "export interface Label { value: string }\n",
     )
     .unwrap();
-    fs::write(root.join("types.tg"), "import trusted { Label as LocalLabel } from \"./models.generated\"\nexport struct User { label: LocalLabel }\n").unwrap();
+    fs::write(root.join("types.tg"), "import { Label as LocalLabel } from \"./models.generated\"\nexport struct User { label: LocalLabel }\n").unwrap();
     fs::write(root.join("sdk.ts"), "export function text(user: { label: { value: string } }): string { return user.label.value; }\n").unwrap();
-    let source = "import { User as Person } from \"./types\"\nimport trusted { text } from \"./sdk\"\nexport fn show(user: Person): string { text(user) }\n";
+    let source = "import { User as Person } from \"./types\"\nimport { text } from \"./sdk\"\nexport fn show(user: Person): string { text(user) }\n";
     fs::write(root.join("main.tg"), source).unwrap();
     let compiled = PackageCompiler::new(root.to_owned())
         .in_revision()
@@ -291,7 +334,7 @@ fn barrels_forward_producer_relative_dependencies() {
         "export interface Label { value: string }\n",
     )
     .unwrap();
-    fs::write(root.join("producer/types.tg"), "import trusted { Label as LocalLabel } from \"./models\"\nexport struct User { label: LocalLabel }\n").unwrap();
+    fs::write(root.join("producer/types.tg"), "import { Label as LocalLabel } from \"./models\"\nexport struct User { label: LocalLabel }\n").unwrap();
     fs::write(
         root.join("barrel.tg"),
         "export { User as Forwarded } from \"./producer/types\"\n",
@@ -303,7 +346,7 @@ fn barrels_forward_producer_relative_dependencies() {
     )
     .unwrap();
     fs::write(root.join("sdk.ts"), "export function text(user: { label: { value: string } }): string { return user.label.value; }\n").unwrap();
-    let source = "import { ExportedUser as Person } from \"./outer\"\nimport trusted { text } from \"./sdk\"\nexport fn show(user: Person): string { text(user) }\n";
+    let source = "import { ExportedUser as Person } from \"./outer\"\nimport { text } from \"./sdk\"\nexport fn show(user: Person): string { text(user) }\n";
     fs::write(root.join("main.tg"), source).unwrap();
     let compiled = PackageCompiler::new(root.to_owned())
         .in_revision()
@@ -334,11 +377,11 @@ fn verified_sdk_members_keep_imported_foreign_field_evidence() {
     .unwrap();
     fs::write(
         root.join("types.tg"),
-        "import trusted { Label } from \"./models\"\nexport struct User { label: Label }\n",
+        "import { Label } from \"./models\"\nexport struct User { label: Label }\n",
     )
     .unwrap();
     fs::write(root.join("sdk.ts"), "export const sdk = { inspect(user: { label: { value: string } }): string { return user.label.value; } };\n").unwrap();
-    let source = "import { User } from \"./types\"\nimport trusted { sdk } from \"./sdk\"\nexport fn show(user: User): string { sdk.inspect(user) }\n";
+    let source = "import { User } from \"./types\"\nimport { sdk } from \"./sdk\"\nexport fn show(user: User): string { sdk.inspect(user) }\n";
     fs::write(root.join("main.tg"), source).unwrap();
     let compiled = PackageCompiler::new(root.to_owned())
         .in_revision()
@@ -371,7 +414,7 @@ fn barrels_keep_distinct_producer_foreign_namespaces() {
         .unwrap();
         fs::write(
             root.join(producer).join("types.tg"),
-            "import trusted { Label } from \"./models\"\nexport struct User { label: Label }\n",
+            "import { Label } from \"./models\"\nexport struct User { label: Label }\n",
         )
         .unwrap();
     }
@@ -382,7 +425,7 @@ fn barrels_keep_distinct_producer_foreign_namespaces() {
     )
     .unwrap();
     fs::write(root.join("sdk.ts"), "export function text(user: { label: { value: string } }): string { return user.label.value; }\nexport function numeric(user: { label: { value: number } }): number { return user.label.value; }\n").unwrap();
-    let source = "import { Text as TextUser, Numeric as NumberUser } from \"./outer\"\nimport trusted { text, numeric } from \"./sdk\"\nexport fn show(user: TextUser): string { text(user) }\nexport fn count(user: NumberUser): number { numeric(user) }\n";
+    let source = "import { Text as TextUser, Numeric as NumberUser } from \"./outer\"\nimport { text, numeric } from \"./sdk\"\nexport fn show(user: TextUser): string { text(user) }\nexport fn count(user: NumberUser): number { numeric(user) }\n";
     fs::write(root.join("main.tg"), source).unwrap();
     let compiled = PackageCompiler::new(root.to_owned())
         .in_revision()

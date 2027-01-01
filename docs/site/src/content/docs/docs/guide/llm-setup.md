@@ -66,5 +66,5 @@ curl -o llms.txt https://tangi.cowgoesmoo.org/llms.txt
 - Type system (records, unions, newtypes, opaque types, Result/Option)
 - Compilation rules (what Tangi compiles to in TypeScript)
 - Standard library functions
-- Import system (`trusted` for safe imports, untrusted by default, impl-blocks)
+- Import system (native JavaScript calls, explicit `Result.try` boundaries, impl-blocks)
 - Common pitfalls and rules

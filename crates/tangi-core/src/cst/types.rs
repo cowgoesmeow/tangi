@@ -14,17 +14,19 @@ impl<'src> CstParser<'src> {
         if self.at(&TokenKind::VerticalBar) {
             self.builder
                 .start_node_at(checkpoint, SyntaxKind::TYPE_EXPR.into());
-            self.bump();
-            self.eat_trivia();
-            self.expect(&TokenKind::Null);
-            self.eat_trivia();
+            while self.at(&TokenKind::VerticalBar) {
+                self.bump();
+                self.eat_trivia();
+                self.parse_type_intersection();
+                self.eat_trivia();
+            }
             self.builder.finish_node();
         }
     }
 
     fn parse_type_intersection(&mut self) {
         let checkpoint = self.builder.checkpoint();
-        self.parse_type_atom();
+        self.parse_type_postfix();
         self.eat_trivia();
         if self.at(&TokenKind::Amp) {
             self.builder
@@ -32,10 +34,26 @@ impl<'src> CstParser<'src> {
             while self.at(&TokenKind::Amp) {
                 self.bump();
                 self.eat_trivia();
-                self.parse_type_atom();
+                self.parse_type_postfix();
                 self.eat_trivia();
             }
             self.builder.finish_node();
+        }
+    }
+
+    fn parse_type_postfix(&mut self) {
+        let checkpoint = self.builder.checkpoint();
+        self.parse_type_atom();
+        self.eat_trivia();
+        while self.at(&TokenKind::LeftBracket) {
+            self.builder
+                .start_node_at(checkpoint, SyntaxKind::TYPE_EXPR.into());
+            self.bump();
+            self.eat_trivia();
+            self.parse_type_expr();
+            self.expect(&TokenKind::RightBracket);
+            self.builder.finish_node();
+            self.eat_trivia();
         }
     }
 
@@ -85,8 +103,16 @@ impl<'src> CstParser<'src> {
             self.parse_record_fields();
         }
         // String literal type (e.g. ComponentProps<"div">)
-        else if self.at(&TokenKind::String(String::new())) || self.at(&TokenKind::Null) {
+        else if self.at(&TokenKind::String(String::new()))
+            || self.at(&TokenKind::Number(String::new()))
+            || self.at(&TokenKind::Bool(false))
+            || self.at(&TokenKind::Null)
+        {
             self.bump();
+        } else if self.at(&TokenKind::Minus) {
+            self.bump();
+            self.eat_trivia();
+            self.expect(&TokenKind::Number(String::new()));
         }
         // typeof <ident> or typeof Module.value
         else if self.at(&TokenKind::Typeof) {

@@ -469,7 +469,7 @@ mod tests {
     fn find_missing_packages_reports_an_uninstalled_package() {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join("node_modules")).unwrap();
-        let program = program_of("import trusted { shout } from \"absent-package\"\n");
+        let program = program_of("import { shout } from \"absent-package\"\n");
 
         let missing = find_missing_packages(
             &program,
@@ -489,7 +489,7 @@ mod tests {
     fn find_missing_packages_names_the_package_of_a_subpath_import() {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join("node_modules")).unwrap();
-        let program = program_of("import trusted { format } from \"date-fns/format\"\n");
+        let program = program_of("import { format } from \"date-fns/format\"\n");
 
         let missing = find_missing_packages(
             &program,
@@ -509,7 +509,7 @@ mod tests {
     fn find_missing_packages_skips_an_installed_package() {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join("node_modules/present-package")).unwrap();
-        let program = program_of("import trusted { shout } from \"present-package\"\n");
+        let program = program_of("import { shout } from \"present-package\"\n");
 
         let missing = find_missing_packages(
             &program,
@@ -528,7 +528,7 @@ mod tests {
         // every import absent. It must say nothing at all instead.
         let root = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join(".pnp.cjs"), "// yarn pnp loader").unwrap();
-        let program = program_of("import trusted { shout } from \"any-package\"\n");
+        let program = program_of("import { shout } from \"any-package\"\n");
 
         let missing = find_missing_packages(
             &program,
@@ -546,7 +546,7 @@ mod tests {
         // No `node_modules` and no PnP loader. The package really is not
         // there and `bun install` really is the fix, so this must report.
         let root = tempfile::tempdir().unwrap();
-        let program = program_of("import trusted { shout } from \"absent-package\"\n");
+        let program = program_of("import { shout } from \"absent-package\"\n");
 
         let missing = find_missing_packages(
             &program,
@@ -566,7 +566,7 @@ mod tests {
     fn find_missing_packages_skips_a_bare_builtin_when_types_node_is_installed() {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join("node_modules/@types/node")).unwrap();
-        let program = program_of("import trusted { readFileSync } from \"fs\"\n");
+        let program = program_of("import { readFileSync } from \"fs\"\n");
 
         let missing = find_missing_packages(
             &program,
@@ -583,7 +583,7 @@ mod tests {
     fn find_missing_packages_skips_a_node_subpath_import() {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join("node_modules")).unwrap();
-        let program = program_of("import trusted { shout } from \"#lib/helper\"\n");
+        let program = program_of("import { shout } from \"#lib/helper\"\n");
 
         let missing = find_missing_packages(
             &program,
@@ -611,7 +611,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(app.join("src/lib/helper.ts"), "export const shout = 1;").unwrap();
-        let program = program_of("import trusted { shout } from \"@app/lib/helper\"\n");
+        let program = program_of("import { shout } from \"@app/lib/helper\"\n");
 
         let missing = find_missing_packages(
             &program,

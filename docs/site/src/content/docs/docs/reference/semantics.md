@@ -20,11 +20,10 @@ not truthiness or nullishness. `false`, zero, NaN and empty text remain present.
 Use `Option.fromNullable` to collapse null deliberately and `Option.toNullable`
 to adapt absence to a null-only destination.
 
-A required key remains required even if its value is undefined. Reading a
+Option record fields are optional; nullable fields remain required. Reading a
 container does not prove membership; use membership when a stored undefined
-and a missing entry are ambiguous. Explicit `Settable` represents patch intent,
-not a nullable read. Undefined-capable `Some` payloads and null- or
-undefined-capable `Value` payloads are rejected because erasure loses their states.
+and a missing entry are ambiguous. `Mutation<T>` represents sparse update intent.
+Undefined-capable Some payloads are rejected because erasure loses their states.
 
 Presence checks and optimizations must preserve evaluation order. Nullish
 coalescing or optional chaining is suitable only when null is excluded and
@@ -92,8 +91,8 @@ export fn missing() { positive(absent) }
 
 `report(3, -1)` yields `Ok(4)`. `report(1, -1)` yields `Err("nonpositive")` without doubling the value. `missing()` yields `Err("missing")`.
 
-## Modules and trust
+## Modules and JavaScript calls
 
 A file defines a module. Only exported names are available to importers. `Box` and `unpack` stay private, while `missing` publishes its inferred result. An import alias changes the local binding, not the originating declaration. Names used in an imported signature resolve in the producer's scope. A re-export forwards a binding without introducing a local one. `export default` selects one bound name, not an arbitrary expression.
 
-Relative TypeScript calls are direct by default. Calls through untrusted package imports wrap failures in `Result`; `import trusted` opts into direct calls without disabling type checking. Trust does not validate runtime data. Use a typed adapter or explicit validation at an external boundary. A shared module checked in multiple configured environments must expose compatible public types in each, even if its internal values differ.
+All JavaScript calls, including npm and relative TypeScript imports, are direct. Exceptions propagate and promises reject natively. Choose explicit `Result.try` boundaries; imports do not catch or validate runtime data. A shared module checked in multiple configured environments must expose compatible public types in each.

@@ -5,6 +5,8 @@ use tangi_core::{build::PackageCompiler, diagnostic::Severity};
 
 const SDK: &str = r#"
 export type Row = { kind: "ready"; value: string } | { kind: "failed"; error: number };
+type Status = "pending" | "active" | "inactive";
+export type Member = { status: Status; userId: string };
 export type Fields<T> = { [K in keyof T]: T[K] };
 export function fields<T>(value: T): Fields<T> { return value; }
 export function ready(value: { kind: "ready"; value: string }): string { return value.value; }
@@ -108,12 +110,47 @@ fn runtime(root: &Path, source: &str) {
 }
 
 #[test]
+fn foreign_field_guard_preserves_the_rest_of_a_callback() {
+    let root = fixture();
+    tangi(
+        root.path(),
+        r#"
+import { Member } from "./sdk"
+export fn active(members: Array<Member>): Array<string> {
+    Array.filterMap(members, (member) => {
+        if member.status != "active" {
+            None
+        } else {
+            const id = member.userId
+            Some("active:" + id)
+        }
+    })
+}
+export fn activeOrEmpty(members: Option<Array<Member>>): Array<string> {
+    const rows = Option.unwrapOr(members, [])
+    active(rows)
+}
+"#,
+        true,
+    );
+    runtime(
+        root.path(),
+        r#"
+import { active, activeOrEmpty } from "./main";
+if (activeOrEmpty(undefined).length !== 0) throw Error("missing array");
+const result = active([{status: "pending", userId: "a"}, {status: "active", userId: "b"}]);
+if (result.length !== 1 || result[0] !== "active:b") throw Error(JSON.stringify(result));
+"#,
+    );
+}
+
+#[test]
 fn direct_mapped_arms_preserve_discriminants_and_payloads() {
     let root = fixture();
     tangi(
         root.path(),
         r#"
-import trusted { fields, ready, failed } from "./sdk"
+import { fields, ready, failed } from "./sdk"
 type Ready = { kind: "ready", value: string }
 type Failed = { kind: "failed", error: number }
 export fn text(input: Ready): string {
@@ -168,7 +205,7 @@ if (textValue !== 'payload' || errorValue !== 17) throw Error('mapped arm payloa
         tangi(
             root.path(),
             &format!(
-                "import trusted {{ fields, {} }} from \"./sdk\"\nexport fn bad() {{ {tg} }}",
+                "import {{ fields, {} }} from \"./sdk\"\nexport fn bad() {{ {tg} }}",
                 if tg.starts_with("ready") {
                     "ready"
                 } else {
@@ -191,7 +228,7 @@ fn opaque_union_calls_use_a_typed_narrowing_adapter() {
     tangi(
         root.path(),
         r#"
-import trusted { fields, label, makeReady, makeFailed } from "./sdk"
+import { fields, label, makeReady, makeFailed } from "./sdk"
 export fn text(value: string): string { label(fields(makeReady(value))) }
 export fn error(value: number): string { label(fields(makeFailed(value))) }
 "#,
@@ -233,9 +270,7 @@ if (text('hello') !== 'hello' || error(23) !== 'error:23') throw Error('union ad
     ] {
         tangi(
             root.path(),
-            &format!(
-                "import trusted {{ fields, label }} from \"./sdk\"\nexport fn bad() {{ {tg} }}"
-            ),
+            &format!("import {{ fields, label }} from \"./sdk\"\nexport fn bad() {{ {tg} }}"),
             false,
         );
         typescript(
@@ -247,14 +282,24 @@ if (text('hello') !== 'hello' || error(23) !== 'error:23') throw Error('union ad
 }
 
 #[test]
-fn direct_foreign_control_flow_narrowing_is_not_a_supported_boundary() {
+fn direct_foreign_control_flow_narrowing_preserves_payload_relationships() {
     let root = fixture();
     tangi(
         root.path(),
         r#"
-import trusted { Row } from "./sdk"
+import { Row } from "./sdk"
 export fn narrowed(value: Row): string {
     if value.kind == "ready" { value.value } else { "failed" }
+}
+"#,
+        true,
+    );
+    tangi(
+        root.path(),
+        r#"
+import { Row } from "./sdk"
+export fn wrong(value: Row): string {
+    if value.kind == "ready" { value.error } else { value.value }
 }
 "#,
         false,

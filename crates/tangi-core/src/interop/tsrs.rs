@@ -31,6 +31,7 @@ use specifier_map::build_specifier_map;
 pub struct TsrsResult {
     pub diagnostics: Vec<crate::diagnostic::Diagnostic>,
     pub calls: HashMap<crate::parser::ast::ExprId, TsType>,
+    pub constructs: std::collections::HashSet<crate::parser::ast::ExprId>,
     /// Resolved exports per import specifier.
     pub exports: HashMap<String, Vec<DtsExport>>,
     /// Generic type parameter metadata (name + optional default) collected
@@ -425,7 +426,7 @@ mod tests {
             format!("export function read(): {ty}; declare global {{ const capability: {ty}; }}")
         };
         std::fs::write(&declaration, declaration_source("number")).unwrap();
-        let source = "import trusted { read } from \"./sdk\"\nexport const answer = read()";
+        let source = "import { read } from \"./sdk\"\nexport const answer = read()";
         let program = Parser::new(source).parse_program().unwrap();
         let mut resolver = TsrsResolver::new(root);
         let result = resolver.resolve_imports(&program, &HashMap::new(), root, &Default::default());
@@ -520,7 +521,7 @@ mod tests {
         let mut resolver = TsrsResolver::new(root);
         for value in ["42", "\"valid\"", "42"] {
             let source = format!(
-                r#"import trusted {{ Panel, identity }} from "./sdk"
+                r#"import {{ Panel, identity }} from "./sdk"
 fn first() {{
     const label = identity("𐐀")
     <Panel title={{label}} />
@@ -565,7 +566,7 @@ fn second() {{
             "export interface Context { json(value: string, status: number): string; }",
         )
         .unwrap();
-        let source = r#"import trusted { Context } from "sdk"
+        let source = r#"import { Context } from "sdk"
 fn handler(c: Context): string { c.json("ok", 201) }"#;
         let program = Parser::new(source).parse_program().unwrap();
         let probe = generate_probe(&program, &HashMap::new(), &HashMap::new());
@@ -880,7 +881,7 @@ fn test() {
             let source = format!(
                 r#"
 import {{ identity }} from "./producer.tg"
-import trusted {{ requireNumber }} from "./sdk"
+import {{ requireNumber }} from "./sdk"
 fn localIdentity<T>(value: T): T {{ value }}
 const imported = requireNumber(identity({argument}))
 const local = requireNumber(localIdentity({argument}))
@@ -1185,7 +1186,7 @@ fn Component() {
         // A chain with a property getter (`.req`) followed by a method call
         // (`.param(...)`) must emit `.req` bare and `.param(null! as any)` as
         // a call so tsrs picks the right overload.
-        let source = r#"import trusted { Context } from "hono"
+        let source = r#"import { Context } from "hono"
 
 export fn handler(c: Context<unknown>): string {
     match c.req.param("code") {
@@ -1224,7 +1225,7 @@ export fn handler(c: Context<unknown>): string {
         // P parameter — otherwise tsrs resolves `c.req.param("id")` via
         // the default `any` param and returns `string | undefined` rather
         // than the narrowed `string`.
-        let source = r#"import trusted { router, get, Context } from "hono"
+        let source = r#"import { router, get, Context } from "hono"
 
 struct Bindings { DB: string }
 
@@ -1257,7 +1258,7 @@ export const app = router<Bindings>()
         // probe, tsrs's narrow `JSONRespondReturn<T, S>` return type can't
         // reach the checker. The depth-1 exclusion now applies only to bare
         // member accesses — terminal calls always emit.
-        let source = r#"import trusted { router, get, Context } from "hono"
+        let source = r#"import { router, get, Context } from "hono"
 
 struct Bindings { DB: string }
 
@@ -1282,7 +1283,7 @@ export const app = router<Bindings>()
         // Complement to the depth-1 terminal-call regression: a bare member
         // read like `c.env` still adds nothing beyond the parent Context
         // probe, so the depth-1 exclusion is preserved for non-call chains.
-        let source = r#"import trusted { router, get, Context } from "hono"
+        let source = r#"import { router, get, Context } from "hono"
 
 struct Bindings { DB: string }
 
@@ -1310,7 +1311,7 @@ export const app = router<Bindings>()
         // single `null! as any`, losing the literal. One `__chain_call_`
         // variant per distinct rendered arg tuple now threads real
         // literal values so tsrs resolves the matching overload.
-        let source = r#"import trusted { router, get, Context } from "hono"
+        let source = r#"import { router, get, Context } from "hono"
 
 struct Bindings { DB: string }
 
@@ -1336,7 +1337,7 @@ export const app = router<Bindings>()
         // statuses must produce two distinct `__chain_call_` probes so
         // tsrs narrows each to its own `JSONRespondReturn<T, S>` — a
         // single probe would only capture one overload result.
-        let source = r#"import trusted { router, get, Context } from "hono"
+        let source = r#"import { router, get, Context } from "hono"
 
 struct Bindings { DB: string }
 
@@ -1370,7 +1371,7 @@ export const app = router<Bindings>()
         // arg 1 and the handler at arg 2. Without a match, no
         // `__chain_base_<fn>__<Base>` was emitted, so per-function chain
         // probes never fired for the direct-call style.
-        let source = r#"import trusted { router, get, Context } from "hono"
+        let source = r#"import { router, get, Context } from "hono"
 
 struct Bindings { DB: string }
 
@@ -1395,7 +1396,7 @@ export const app = get(router<Bindings>(), "/users/:id", handleUser)
         // `c.env.DB` on `Context<{ Bindings: Bindings }>` collapses to the
         // bare `Context` whose default E resolves `env` to `any`. The probe
         // must emit the full annotation so tsrs threads `Bindings` through.
-        let source = r#"import trusted { Context } from "hono"
+        let source = r#"import { Context } from "hono"
 
 struct Bindings { DB: string }
 
@@ -1417,7 +1418,7 @@ export fn handler(c: Context<{ Bindings: Bindings }>): string {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let mut resolver = TsrsResolver::new(root);
-        let source = r#"import trusted { read } from "./sdk"
+        let source = r#"import { read } from "./sdk"
 export const answer = read()"#;
         let program = Parser::new(source).parse_program().unwrap();
         for ty in ["any", "unknown", "number"] {
@@ -1460,10 +1461,11 @@ export const answer = read()"#;
         )
         .unwrap();
         std::os::unix::fs::symlink(&package, app.join("node_modules/linked")).unwrap();
-        let program =
-            Parser::new("import trusted { convert as invoke } from \"linked\"\nexport fn run(): number { invoke(1) }")
-                .parse_program()
-                .unwrap();
+        let program = Parser::new(
+            "import { convert as invoke } from \"linked\"\nexport fn run(): number { invoke(1) }",
+        )
+        .parse_program()
+        .unwrap();
         let mut resolver = TsrsResolver::new(&app);
         let result = resolver.resolve_imports(&program, &HashMap::new(), &app, &Default::default());
         assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);

@@ -1,7 +1,7 @@
 use super::TsType;
 use crate::checker::Type;
 
-fn admits_undefined(ty: &TsType) -> bool {
+pub(crate) fn admits_undefined(ty: &TsType) -> bool {
     match ty {
         TsType::Undefined => true,
         TsType::Union(parts) => parts.iter().any(admits_undefined),

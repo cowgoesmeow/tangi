@@ -19,6 +19,131 @@ fn emit(source: &str) -> String {
 }
 
 #[test]
+fn primitive_parsers_are_strict_trimmed_typed_and_total() {
+    strict_run(
+        r#"export fn decimal(text: string): Result<number, ParseError> { Number.parse(text) }
+export fn integer(text: string): Result<number, ParseError> { text |> Number.parseInteger }
+export fn large(text: string): Result<bigint, ParseError> { BigInt.parse(text) }
+export fn flag(text: string): Result<boolean, ParseError> { Boolean.parse(text) }
+export fn message(error: ParseError): string { error.message }
+export fn at(xs: Array<number>, index: number): Option<number> { Array.at(xs, index) }"#,
+        r#"
+for (const [text, expected] of [[' +1.25e2 ', 125], ['-.5', -.5], ['1.', 1], ['-0', -0]] as const) {
+  const parsed = decimal(text); assert(parsed.ok && Object.is(parsed.value, expected));
+}
+for (const text of ['', ' ', '0x10', '0b10', 'Infinity', '-Infinity', 'NaN', '1e999', '12px', '1_000', '1e', '.']) {
+  const parsed = decimal(text); assert(!parsed.ok && message(parsed.error).includes(text));
+}
+for (const text of ['1.0', '1e2', '0x10', '12px', '', '9007199254740992', '-9007199254740992']) assert(!integer(text).ok);
+for (const text of [' +42 ', '-9007199254740991', '9007199254740991', '-0']) {
+  const parsed = integer(text); assert(parsed.ok && Object.is(parsed.value, Number(text)));
+}
+const big = large(' +9007199254740993123456789 ');
+assert(big.ok && big.value === 9007199254740993123456789n);
+for (const text of ['', '0x10', '1n', '1.0', '1e2', '+ 1']) assert(!large(text).ok);
+for (const text of [' true ', 'TRUE', 'TrUe']) { const parsed = flag(text); assert(parsed.ok && parsed.value === true); }
+for (const text of [' false ', 'FALSE', 'FaLsE']) { const parsed = flag(text); assert(parsed.ok && parsed.value === false); }
+for (const text of ['', '1', '0', 'yes', 'truthy', 'nottrue', 'true false']) assert(!flag(text).ok);
+equal(at([1, 2, 3], -1), 3); equal(at([1, 2, 3], -3), 1);
+equal(at([1, 2, 3], -4), undefined); equal(at([], -1), undefined);
+equal(at([1, 2, 3], -1.9), 3); equal(at([1, 2, 3], 1.9), 2);
+equal(at([1], NaN), 1); equal(at([1], Infinity), undefined);
+"#,
+    );
+}
+
+#[test]
+fn capture_and_throw_preserve_values_and_mapper_failures() {
+    strict_run(
+        r#"export fn capture(run: () -> number): Result<number, unknown> { Result.try(run) }
+export fn mapped(run: () -> number, map: (unknown) -> string): Result<number, string> { run |> Result.try(mapErr: map) }
+export fn normalized(run: () -> number): Result<number, Error> { Result.try(run, mapErr: Error.fromUnknown) }
+export fn asynchronous(run: () -> Promise<number>): Promise<Result<number, unknown>> { Result.try(run) }
+export fn mixed(run: () -> number | Promise<number>): Promise<Result<number, unknown>> { run |> Result.try }
+export fn nested(run: () -> Result<number, string>): Result<Result<number, string>, unknown> { Result.try(run) }
+export fn unwrap(value: Result<number, Error>): number { value.orThrow() }
+export fn unwrapMapped(value: Result<number, string>): number { value |> Result.orThrow(Error.fromUnknown) }
+export fn option(value: Option<number>, fail: () -> string): number { value.orThrow(fail) }
+export fn normalize(value: unknown): Error { Error.fromUnknown(value) }
+export fn captureMethod(run: () -> number): Result<number, unknown> { run.try() }"#,
+        r#"
+equal(capture(() => 4), {ok:true,value:4});
+equal(captureMethod(() => 5), {ok:true,value:5});
+const original = new Error('original');
+const captured = capture(() => { throw original });
+assert(!captured.ok && captured.error === original);
+const scalar = capture(() => { throw 'scalar' });
+assert(!scalar.ok && scalar.error === 'scalar');
+for (const value of [null, undefined, {}, 7]) {
+  const result = capture(() => { throw value });
+  assert(!result.ok && result.error === value);
+}
+const normalizedScalar = normalized(() => { throw 'scalar' });
+assert(!normalizedScalar.ok && normalizedScalar.error instanceof Error && normalizedScalar.error.message === 'scalar');
+let calls = 0;
+equal(mapped(() => { throw 7 }, value => { calls++; return String(value) }), {ok:false,error:'7'});
+equal(calls, 1);
+const marker = {};
+try { mapped(() => { throw 7 }, () => { calls++; throw marker }); assert(false) } catch (e) { assert(e === marker) }
+equal(calls, 2);
+const syncFailure = asynchronous(() => { throw original });
+assert(syncFailure instanceof Promise);
+void syncFailure.then(result => { assert(!result.ok && result.error === original) });
+void asynchronous(() => Promise.reject(original)).then(result => { assert(!result.ok && result.error === original) });
+for (const value of [null, undefined, 'async']) {
+  void asynchronous(() => Promise.reject(value)).then(result => { assert(!result.ok && result.error === value) });
+}
+assert(mixed(() => 8) instanceof Promise);
+void mixed(() => 8).then(result => equal(result, {ok:true,value:8}));
+equal(nested(() => ({ok:false,error:'nested'})), {ok:true,value:{ok:false,error:'nested'}});
+equal(unwrap({ok:true,value:3}), 3);
+try { unwrap({ok:false,error:original}); assert(false) } catch (e) { assert(e === original) }
+try { unwrapMapped({ok:false,error:'raw'}); assert(false) } catch (e) { assert(e instanceof Error && e.message === 'raw') }
+equal(option(0, () => { throw marker }), 0);
+try { option(undefined, () => 'missing'); assert(false) } catch (e) { equal(e, 'missing') }
+assert(normalize(original) === original);
+equal(normalize(Object.create(null)).message, 'unprintable thrown value');
+"#,
+    );
+}
+
+#[test]
+fn result_or_throw_requires_mapping_non_error_payloads() {
+    for source in [
+        "fn unwrap(value: Result<number, string>) { Result.orThrow(value) }",
+        "fn unwrap(value: Result<number, unknown>) { value.orThrow() }",
+        "fn unwrap(value: Result<number, string>) { value |> Result.orThrow }",
+    ] {
+        let program = Parser::new(source).parse_program().expect("source parses");
+        let (diagnostics, ..) = Checker::new().check_full(&program);
+        assert!(
+            diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.severity == Severity::Error
+                    && diagnostic.message.contains("requires an Error payload")),
+            "{source}: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn capture_rejects_an_asynchronous_error_mapper() {
+    let program = Parser::new(
+        "fn capture(run: () -> number, map: (unknown) -> Promise<string>) { Result.try(run, map) }",
+    )
+    .parse_program()
+    .expect("source parses");
+    let (diagnostics, ..) = Checker::new().check_full(&program);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.severity == Severity::Error
+                && diagnostic.message.contains("synchronous error mapper")),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
 fn contracts_and_properties_replay_and_preserve_the_failure() {
     strict_run(
         r#"export fn withdraw(stock: number, quantity: number): number {
@@ -139,6 +264,39 @@ let calls = 0;
 equal(search(4096, 64, 4095, (s,a) => { calls++; return (s+a)%4096 }, ok), 4096);
 equal(calls, 4096*64);
 equal(search(8, 2, 5, s => s, ok), 1);"#,
+    );
+}
+
+#[test]
+fn intrinsic_operands_keep_precedence_and_fallback_reads_keep_source_order() {
+    strict_run(
+        r#"struct Edge { source: () -> Option<number>, missing: () -> number }
+export fn nonempty(ids: Array<number>): boolean { !Array.isEmpty(ids) }
+export fn choose(edge: Edge): number { edge.source() |> Option.unwrapOrElse(edge.missing) }
+export fn eager(edge: Edge): number { Option.unwrapOr(edge.source(), edge.missing()) }
+export fn named(r#class: string): string { const r#return = r#class
+    r#return }"#,
+        r#"
+assert(!nonempty([]) && nonempty([1]));
+equal(named("escaped"), "escaped");
+let log: string[] = [];
+let current: number | undefined = 0;
+const edge = {
+  source() { log.push("source"); return current; },
+  get missing() { log.push("read"); return function(this: unknown) {
+    log.push(this === edge ? "method" : "callback"); return 19;
+  }; }
+};
+equal(choose(edge), 0);
+equal(log, ["source", "read"]);
+log = [];
+equal(eager(edge), 0);
+equal(log, ["source", "read", "method"]);
+log = [];
+current = undefined;
+equal(choose(edge), 19);
+equal(log, ["source", "read", "callback"]);
+"#,
     );
 }
 
@@ -361,12 +519,12 @@ for (const totals of [piped, bare, direct, hole]) {
     equal(totals([]), { subtotal: 0, count: 0 });
 }
 for (const totals of [tupled, tupleBare, tupleDirect, tupleHole, annotated]) {
-    const tuple: readonly [number, number] = totals([{ price: 12, quantity: 2 }]);
+    const tuple: [number, number] = totals([{ price: 12, quantity: 2 }]);
     equal(tuple, [24, 2]);
     equal(totals([]), [0, 0]);
 }
 for (const map of [pairs, directPairs]) {
-    const result: (readonly [number, number])[] = map([{ price: 12, quantity: 2 }]);
+    const result: [number, number][] = map([{ price: 12, quantity: 2 }]);
     equal(result, [[12, 2]]);
 }
 "#,
@@ -386,13 +544,13 @@ export const directCopied = Array.map(pairs, (p) => p)
 export fn shortened(xs: Array<number>) { xs |> Array.from((n) => n > 0) }
 "#,
         r#"
-const piped: (readonly [number, number])[] = swapped;
-const qualified: (readonly [number, number])[] = direct;
+const piped: [number, number][] = swapped;
+const qualified: [number, number][] = direct;
 equal(piped, [[2, 1]]);
 equal(qualified, [[2, 1]]);
 equal(projected, [[1, 2]]);
-const identity: (readonly [number, number])[] = copied;
-const directIdentity: (readonly [number, number])[] = directCopied;
+const identity: [number, number][] = copied;
+const directIdentity: [number, number][] = directCopied;
 equal(identity, [[1, 2]]);
 equal(directIdentity, [[1, 2]]);
 assert(copied[0] === pairs[0]);
@@ -430,10 +588,10 @@ export fn replaceNested(xs: Array<number>) {
 }
 "#,
         r#"
-const identity: (readonly [number, number])[] = copied;
-const directIdentity: (readonly [number, number])[] = direct;
-const swap: (readonly [number, number])[] = swapped;
-const localIdentity: (readonly [number, number])[] = local();
+const identity: [number, number][] = copied;
+const directIdentity: [number, number][] = direct;
+const swap: [number, number][] = swapped;
+const localIdentity: [number, number][] = local();
 equal(identity, [[1, 2], [1, 2]]);
 equal(directIdentity, [[1, 2], [1, 2]]);
 equal(swap, [[2, 1], [2, 1]]);
@@ -1464,7 +1622,7 @@ export fn emptyPartition(): (Array<number>, Array<string>) { Array.partitionMap(
 "#,
         r#"
 type R<T, E> = {ok: true; value: T} | {ok: false; error: E};
-const typedPartition: readonly [number[], string[]] = inferred;
+const typedPartition: [number[], string[]] = inferred;
 const typedCollect: R<number[], boolean[]> = inferredCollect;
 equal(typedPartition, [[1, 2], [""]]);
 equal(typedCollect, {ok: false, error: [false]});
@@ -1488,7 +1646,7 @@ for (const split of [partition, partitionPipe]) {
     const mapper = (n: number): R<boolean, string> => {
         visits.push(n); return n % 2 ? {ok: false, error: String(n)} : {ok: true, value: false};
     };
-        const result: readonly [boolean[], string[]] = split([0, 1, 2, 3], mapper);
+        const result: [boolean[], string[]] = split([0, 1, 2, 3], mapper);
         equal(result, [[false, false], ["1", "3"]]);
         equal(visits, [0, 1, 2, 3]);
         equal(split([], () => { throw Error("empty mapper"); }), [[], []]);
@@ -1697,11 +1855,11 @@ const gathered: R<number[], string[]> = gather([{ok: true, value: 0}, {ok: false
 equal(gathered, {ok: false, error: [""]});
 const gatheredAgain: R<boolean[], number[]> = gather([{ok: true, value: false}]);
 equal(gatheredAgain, {ok: true, value: [false]});
-const values: readonly [string[], boolean[]] = split(n => n === 1 ? {ok: true, value: ""} : {ok: false, error: false});
+const values: [string[], boolean[]] = split(n => n === 1 ? {ok: true, value: ""} : {ok: false, error: false});
 equal(values, [[""], [false]]);
-const others: readonly [number[], string[]] = split(n => ({ok: true, value: n}));
+const others: [number[], string[]] = split(n => ({ok: true, value: n}));
 equal(others, [[1, 2], []]);
-const strings: readonly [number[], boolean[]] = both(["", "a"], s => s ? {ok: true, value: s.length} : {ok: false, error: false});
+const strings: [number[], boolean[]] = both(["", "a"], s => s ? {ok: true, value: s.length} : {ok: false, error: false});
 equal(strings, [[1], [false]]);
 let captures = 0;
 const selected = select(() => { captures++; return [1, 2]; });

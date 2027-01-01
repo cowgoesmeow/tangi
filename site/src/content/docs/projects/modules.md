@@ -54,6 +54,18 @@ node --input-type=module -e 'import { frozen } from "#tangi/ice"; console.log(fr
 
 This prints `true`. JavaScript output uses the input directory as its default root. Use `--root-dir` when you need to preserve another directory layout. External dependencies still need to be installed in the target application.
 
+### Choose who owns local dependencies
+
+The default `--dependencies preserve` leaves imported host TypeScript and JavaScript in the application's graph rather than copying them into Tangi output. This keeps shared classes and singleton state shared. The host runtime or bundler must still load those files; `dist/` alone is not a standalone artifact for a mixed project.
+
+For standalone JavaScript output that includes reachable local host modules, use:
+
+```sh
+tangi build src/ --emit js --dependencies emit --root-dir . --out-dir dist
+```
+
+With this root, `src/ice.tg` emits to `dist/src/ice.js`; update the consuming import or package mapping to that layout. Keep every local dependency inside the selected root. The package setting `"tangi": { "dependencies": "emit" }` makes this choice persistent; the command-line flag overrides it. Neither mode bundles npm packages or dynamically selected assets. Choose one graph for each deployment: do not load both a copied class and its original host module.
+
 Deploy the entry point, `package.json`, built output and runtime dependencies together. Test that copy outside the workspace so local links cannot hide missing packages. If Node reports `ERR_PACKAGE_IMPORT_NOT_DEFINED`, inspect the manifest nearest the caller. For a missing file, compare `tangi doctor` with the import target and rebuild without output overrides.
 
 See [TypeScript integration](/projects/interop/) for bundler projects.

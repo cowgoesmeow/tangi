@@ -403,14 +403,14 @@ fn snapshot_trusted_import() {
 #[test]
 fn reserved_named_imports_preserve_runtime_bindings() {
     let output = compile(
-        "import trusted { type, type as arkType, default as factory } from \"pkg\"\n\
+        "import { type, type as arkType, default as factory } from \"pkg\"\n\
          export fn build() { (type(\"string\"), arkType(\"number\"), factory()) }",
     );
     assert!(
         output.contains("import { type as type, type as arkType, default as factory }"),
         "{output}"
     );
-    let source = "import trusted {type,type as arkType,default as factory} from \"pkg\"";
+    let source = "import {type,type as arkType,default as factory} from \"pkg\"";
     let formatted = tangi_core::formatter::format(source).expect("reserved import formats");
     assert!(
         formatted.contains("{ type, type as arkType, default as factory }"),
@@ -422,7 +422,6 @@ fn reserved_named_imports_preserve_runtime_bindings() {
     let tangi_core::parser::ast::ItemKind::Import(import) = &program.items[0].kind else {
         panic!("expected import");
     };
-    assert!(import.trusted);
     assert_eq!(import.specifiers[0].name, "type");
     assert_eq!(import.specifiers[1].alias.as_deref(), Some("arkType"));
     assert_eq!(import.specifiers[2].name, "default");
@@ -657,8 +656,8 @@ fn snapshot_exported_type_precedence() {
     let output = compile(
         r#"
 export type OptionalCallback = Option<() -> string>
-export type CallbackUnion = OneOf<() -> string, number>
-export type Combined = Intersect<OneOf<{ left: string }, { right: number }>, { tag: boolean }>
+export type CallbackUnion = (() -> string) | number
+export type Combined = Intersect<{ left: string } | { right: number }, { tag: boolean }>
 export type NullableArray = Array<Option<string>>
 export type CallbackArray = Array<() -> string>
 "#,

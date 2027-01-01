@@ -149,14 +149,30 @@ fn commonjs_static_requests_and_declaration_only_edges_invalidate_watch() {
     let root = dir.path();
     fs::create_dir(root.join("src")).unwrap();
     fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
-    fs::write(root.join("src/main.tg"), "import trusted { compute } from \"./loader.cjs\"\nexport fn answer(): number { compute(21) }\n").unwrap();
+    fs::write(
+        root.join("src/main.tg"),
+        "import { compute } from \"./loader.cjs\"\nexport fn answer(): number { compute(21) }\n",
+    )
+    .unwrap();
     fs::write(root.join("src/loader.cjs"), "exports.compute = n => n + module.require('./member.cjs').value + require(`./template.cjs`).value;\n").unwrap();
     fs::write(root.join("src/loader.d.cts"), "import type { Input } from './options.cjs';\nexport declare function compute(n: Input): number;\n").unwrap();
     let options = root.join("src/options.d.cts");
     fs::write(&options, "export type Input = number;\n").unwrap();
     fs::write(root.join("src/member.cjs"), "exports.value = 1;\n").unwrap();
     fs::write(root.join("src/template.cjs"), "exports.value = 2;\n").unwrap();
-    let watch = Watch::with_args(root, &["watch", "src", "--emit", "js", "--out-dir", "dist"]);
+    let watch = Watch::with_args(
+        root,
+        &[
+            "watch",
+            "src",
+            "--emit",
+            "js",
+            "--dependencies",
+            "emit",
+            "--out-dir",
+            "dist",
+        ],
+    );
     assert!(root.join("dist/options.d.cts").is_file());
     assert!(!root.join("dist/options.cjs").exists());
     for (file, value, expected) in [("member.cjs", 10, "33"), ("template.cjs", 20, "51")] {
@@ -196,7 +212,11 @@ fn commonjs_nested_runtime_and_companion_edits_invalidate_watch() {
     fs::create_dir_all(root.join("src/native/nested")).unwrap();
     fs::create_dir_all(root.join("src/app")).unwrap();
     fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
-    fs::write(root.join("src/app/main.tg"), "import trusted { twice } from \"../native/index.cjs\"\nexport fn answer(): number { twice(21) }\n").unwrap();
+    fs::write(
+        root.join("src/app/main.tg"),
+        "import { twice } from \"../native/index.cjs\"\nexport fn answer(): number { twice(21) }\n",
+    )
+    .unwrap();
     fs::write(root.join("src/native/index.cjs"), "try { require('./probe.wasi.cjs'); } catch {}\nexports.twice = n => n * require('./nested/factor.cjs').factor;\nif (false) require(process.env.BINDING);\n").unwrap();
     fs::write(
         root.join("src/native/index.d.cts"),
@@ -205,7 +225,19 @@ fn commonjs_nested_runtime_and_companion_edits_invalidate_watch() {
     .unwrap();
     let factor = root.join("src/native/nested/factor.cjs");
     fs::write(&factor, "exports.factor = 2;\n").unwrap();
-    let watch = Watch::with_args(root, &["watch", "src", "--emit", "js", "--out-dir", "dist"]);
+    let watch = Watch::with_args(
+        root,
+        &[
+            "watch",
+            "src",
+            "--emit",
+            "js",
+            "--dependencies",
+            "emit",
+            "--out-dir",
+            "dist",
+        ],
+    );
     assert!(root.join("dist/native/index.d.cts").is_file());
     fs::write(&factor, "exports.factor = 3;\n").unwrap();
     watch.rebuilt();
@@ -642,7 +674,7 @@ fn check_watch_tracks_external_inputs_and_recovers_without_writes() {
     fs::write(&declaration, valid).unwrap();
     fs::write(
         app.join("src/main.tg"),
-        "import trusted { value } from \"shared\"\nexport fn run(): number { value() }\n",
+        "import { value } from \"shared\"\nexport fn run(): number { value() }\n",
     )
     .unwrap();
     let watch = Watch::with_args(&app, &["check", "src", "--watch"]);
@@ -1360,4 +1392,31 @@ fn publication_collision_preserves_foreign_file_manifest_and_last_graph_then_rec
             .iter()
             .any(|source| source.as_str().unwrap().ends_with("src/renamed.tg"))
     );
+}
+
+#[test]
+fn preserve_watch_rechecks_hosts_without_copying_their_runtime() {
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
+    let host = root.join("src/host.ts");
+    fs::write(&host, "export const value: number = 42;\n").unwrap();
+    fs::write(
+        root.join("src/main.tg"),
+        "import { value } from \"./host\"\nexport fn run(): number { value }\n",
+    )
+    .unwrap();
+    let watch = Watch::with_args(root, &["watch", "src", "--emit", "js", "--out-dir", "dist"]);
+    assert!(!root.join("dist/host.js").exists());
+    fs::write(&host, "export const value: string = 'invalid';\n").unwrap();
+    watch.until("watch build failed");
+    fs::write(&host, "export const value: number = 43;\n").unwrap();
+    watch.rebuilt();
+    assert!(!root.join("dist/host.js").exists());
+    let output = Command::new("bun").current_dir(root)
+        .args(["--eval", "import { run } from './dist/main.js'; if (run() !== 43) throw new Error('stale host');"])
+        .output().unwrap();
+    assert!(output.status.success(), "{output:?}");
 }

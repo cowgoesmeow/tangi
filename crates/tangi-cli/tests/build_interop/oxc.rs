@@ -705,7 +705,7 @@ fn peer_inline_maps_preserve_each_original_source_and_its_content() {
     fs::write(root.join("originals/right/original.tg"), right).unwrap();
     fs::write(
         root.join("src/main.tg"),
-        "import trusted { failA, failB } from \"./generated/peer\"\nexport fn first(): number { failA() }\nexport fn second(): number { failB() }\n",
+        "import { failA, failB } from \"./generated/peer\"\nexport fn first(): number { failA() }\nexport fn second(): number { failB() }\n",
     )
     .unwrap();
     let write_peer = |left: &str| {
@@ -733,6 +733,7 @@ fn peer_inline_maps_preserve_each_original_source_and_its_content() {
                 .current_dir(root)
                 .env("TANGI_INLINE_SOURCES", "1")
                 .args(["build", "src", "--emit", "js", "--out-dir", "dist"])
+                .args(["--dependencies", "emit"])
                 .output()
                 .unwrap(),
         );

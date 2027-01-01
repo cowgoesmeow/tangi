@@ -1,4 +1,4 @@
-import trusted { tagged, settled, Reply } from "./adapter.js"
+import { tagged, settled, Reply } from "./adapter.js"
 
 export fn adapted(input: string): Reply {
     tagged(input)

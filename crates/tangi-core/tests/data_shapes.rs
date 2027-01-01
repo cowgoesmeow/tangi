@@ -171,7 +171,7 @@ fn optional_and_readonly_shapes_preserve_strict_consumer_contracts() {
     let compiled = compile(
         root,
         r#"
-import trusted { optional, values, pair, sum, first, dictionaryAdapter, mutableValues, mutablePair } from "./foreign"
+import { optional, values, pair, sum, first, dictionaryAdapter, mutableValues, mutablePair } from "./foreign"
 export fn label() { optional().label }
 export fn numbers() { values() }
 export fn tuple() { pair() }
@@ -231,19 +231,19 @@ fn unsafe_missing_property_and_shape_assumptions_are_rejected() {
     let root = dir.path();
     fs::write(root.join("foreign.ts"), FOREIGN).unwrap();
     for source in [
-        "import trusted { optional } from \"./foreign\"\nexport fn bad(): string { optional().label }",
-        "import trusted { optional } from \"./foreign\"\nexport fn bad() { optional().missing }",
-        "import trusted { sum } from \"./foreign\"\nexport fn bad() { sum([\"wrong\"]) }",
-        "import trusted { first } from \"./foreign\"\nexport fn bad() { first((0, \"wrong\")) }",
-        "import trusted { dictionaryAdapter } from \"./foreign\"\nexport fn bad(key: string): number { Record.get(dictionaryAdapter(), key) }",
-        "import trusted { dictionary } from \"./foreign\"\nexport fn bad(key: string): number { Record.get(dictionary, key) }",
-        "import trusted { mixed } from \"./foreign\"\nexport fn bad(key: string) { Record.get(mixed, key) }",
-        "import trusted { dictionary, readText } from \"./foreign\"\nexport fn bad() { readText(dictionary) }",
-        "import trusted { counts, readText } from \"./foreign\"\nexport fn bad() { readText(counts) }",
-        "import trusted { numeric } from \"./foreign\"\nexport fn bad(key: string) { Record.get(numeric, key) }",
-        "import trusted { submitLabel } from \"./foreign\"\nconst send = submitLabel\nexport fn bad() { send(\"only one\") }",
-        "import trusted { submitLabel } from \"./foreign\"\nconst send = submitLabel\nexport fn bad() { send(1, \"extra\") }",
-        "import trusted { submitLabel } from \"./foreign\"\nconst send = submitLabel\nexport fn bad() { send(\"ok\", 1) }",
+        "import { optional } from \"./foreign\"\nexport fn bad(): string { optional().label }",
+        "import { optional } from \"./foreign\"\nexport fn bad() { optional().missing }",
+        "import { sum } from \"./foreign\"\nexport fn bad() { sum([\"wrong\"]) }",
+        "import { first } from \"./foreign\"\nexport fn bad() { first((0, \"wrong\")) }",
+        "import { dictionaryAdapter } from \"./foreign\"\nexport fn bad(key: string): number { Record.get(dictionaryAdapter(), key) }",
+        "import { dictionary } from \"./foreign\"\nexport fn bad(key: string): number { Record.get(dictionary, key) }",
+        "import { mixed } from \"./foreign\"\nexport fn bad(key: string) { Record.get(mixed, key) }",
+        "import { dictionary, readText } from \"./foreign\"\nexport fn bad() { readText(dictionary) }",
+        "import { counts, readText } from \"./foreign\"\nexport fn bad() { readText(counts) }",
+        "import { numeric } from \"./foreign\"\nexport fn bad(key: string) { Record.get(numeric, key) }",
+        "import { submitLabel } from \"./foreign\"\nconst send = submitLabel\nexport fn bad() { send(\"only one\") }",
+        "import { submitLabel } from \"./foreign\"\nconst send = submitLabel\nexport fn bad() { send(1, \"extra\") }",
+        "import { submitLabel } from \"./foreign\"\nconst send = submitLabel\nexport fn bad() { send(\"ok\", 1) }",
     ] {
         let compiled = compile(root, source);
         assert!(compiled.has_errors(), "accepted unsafe source: {source}");
@@ -258,7 +258,7 @@ fn pure_string_index_signatures_support_checked_record_lookup_directly() {
     let compiled = compile(
         root,
         r#"
-import trusted { dictionary, readonlyDictionary, read, counts, scores, submitLabel } from "./foreign"
+import { dictionary, readonlyDictionary, read, counts, scores, submitLabel } from "./foreign"
 const send = submitLabel
 export fn openLabel(): string { send("ok", "extra") }
 export fn named(): number { read(counts) + read(scores) }
@@ -308,7 +308,7 @@ fn aliased_intersections_preserve_sdk_identity_and_private_member_types() {
     let compiled = compile(
         root,
         r#"
-import trusted { current, isCurrent } from "./foreign"
+import { current, isCurrent } from "./foreign"
 const load = current
 const same = isCurrent
 export fn session() { load() }

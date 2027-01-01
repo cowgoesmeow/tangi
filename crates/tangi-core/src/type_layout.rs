@@ -56,7 +56,11 @@ pub(crate) fn type_expr_precedence<T>(expr: &crate::parser::ast::TypeExpr<T>) ->
         {
             2
         }
-        TypeExprKind::Named { name, .. } if name == TYPE_INTERSECT => 3,
+        TypeExprKind::Named { name, .. }
+            if matches!(name.as_str(), TYPE_INTERSECT | "Override") =>
+        {
+            3
+        }
         TypeExprKind::Intersection(_) => 3,
         _ => 4,
     }
@@ -81,6 +85,10 @@ pub const TS_UTILITY_TYPES: &[&str] = &[
     "Record",
     "Extract",
     "Exclude",
+    "ElementOf",
+    "KeyOf",
+    "ValueOf",
+    "Override",
     "InstanceType",
     "ThisParameterType",
     "OmitThisParameter",
@@ -324,8 +332,8 @@ pub fn type_to_stdlib_module(ty: &crate::checker::Type) -> Option<&'static str> 
         Type::Map { .. } => Some(MOD_MAP),
         Type::RecordMap { .. } => Some(MOD_RECORD),
         Type::Set { .. } => Some(MOD_SET),
-        Type::String => Some(MOD_STRING),
-        Type::Number => Some(MOD_NUMBER),
+        Type::String | Type::StringLiteral(_) => Some(MOD_STRING),
+        Type::Number | Type::NumberLiteral(_) => Some(MOD_NUMBER),
         _ if ty.is_option() => Some(MOD_OPTION),
         _ if ty.is_result() => Some(MOD_RESULT),
         Type::Promise(_) => Some(MOD_PROMISE),

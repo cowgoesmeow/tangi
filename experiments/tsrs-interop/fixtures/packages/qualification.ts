@@ -66,9 +66,9 @@ export async function cached(id: number) {
 // JSX stays in TypeScript/React tooling; Tangi consumes a concrete data boundary.
 export function view(name: string): ReactElement { return createElement("strong", null, name); }
 `;
-const source = `import trusted { parseISO, format } from "date-fns"
-import trusted { z } from "zod"
-import trusted { statement, projection, patch, nested, emptyPatch, nullableInput, field, mapField, request, cached } from "./sdk"
+const source = `import { parseISO, format } from "date-fns"
+import { z } from "zod"
+import { statement, projection, patch, nested, emptyPatch, nullableInput, field, mapField, request, cached } from "./sdk"
 
 export fn sql(name: string): string { statement({ name: name }) }
 export fn explicitId(name: string): string { statement({ id: 7, name: name }) }
@@ -158,7 +158,7 @@ try {
     }
     const tangiImports = imports.replace(/import \{ ([^}]+) \} from "([^"]+)";\n/g, (_, names: string, module: string) => {
       const used = names.split(", ").filter(name => new RegExp(`(?<![\\w.])${name}\\b`).test(call));
-      return used.length ? `import trusted { ${used.join(", ")} } from "${module}"\n` : "";
+      return used.length ? `import { ${used.join(", ")} } from "${module}"\n` : "";
     });
     writeFileSync(join(workspace, "case.tg"), tangiImports + `export fn result() { ${call} }\n`);
     const output = run(cli, ["check", "case.tg"], accepted ? 0 : 1);

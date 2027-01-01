@@ -143,6 +143,32 @@ fn cache_attribution_distinguishes_standalone_hits_from_configured_builds() {
     assert!((accounted - configured["total_ms"].as_f64().unwrap()).abs() < 0.000001);
 }
 
+#[test]
+fn preserving_host_imports_checks_the_graph_but_emits_only_tangi_roots() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
+    fs::write(root.join("src/host.ts"), "export const n = 1;").unwrap();
+    fs::write(
+        root.join("src/main.tg"),
+        "import { n } from \"./host\"\nexport fn value(): number { n }\n",
+    )
+    .unwrap();
+    let profile = build_profile(root);
+    for phase in [
+        "native_diagnostics",
+        "native_declarations",
+        "native_javascript",
+    ] {
+        assert!(profile["phases_ms"][phase].as_f64().unwrap() > 0.0);
+    }
+    assert_eq!(profile["counters"]["written_files"], 3);
+    assert!(!root.join("dist/host.js").exists());
+    assert!(!root.join("dist/host.d.ts").exists());
+}
+
 fn output_snapshot(
     root: &std::path::Path,
     names: &[&str],
