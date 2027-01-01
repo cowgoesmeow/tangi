@@ -35,10 +35,20 @@ impl Lowerer<'_> {
                 }
                 SyntaxKind::ASSIGNMENT => {
                     let token = child.first_token()?;
+                    let place = child
+                        .children_with_tokens()
+                        .take_while(|element| {
+                            element
+                                .as_token()
+                                .is_none_or(|token| token.kind() != SyntaxKind::EQUAL)
+                        })
+                        .find_map(|element| element.into_node())
+                        .and_then(|node| self.lower_expr_node(&node));
                     return Some(Item {
                         kind: ItemKind::Assign {
-                            name: token.text().to_owned(),
+                            name: Self::ident_text(token.text()).to_owned(),
                             target: self.token_span(&token),
+                            place,
                             value: self.lower_expr_after_eq(&child)?,
                         },
                         span,
@@ -136,13 +146,6 @@ impl Lowerer<'_> {
             }
         }
 
-        // Check for module-level `trusted` keyword
-        let module_trusted = node.children_with_tokens().any(|child| {
-            child
-                .as_token()
-                .is_some_and(|t| t.kind() == SyntaxKind::KW_TRUSTED)
-        });
-
         // If no braces and exactly one specifier, it's a default import
         let default_import = if !has_braces && specifiers.len() == 1 {
             let name = specifiers.remove(0).name;
@@ -152,7 +155,6 @@ impl Lowerer<'_> {
         };
 
         ImportDecl {
-            trusted: module_trusted,
             default_import,
             specifiers,
             for_specifiers,
@@ -196,7 +198,7 @@ impl Lowerer<'_> {
             .filter_map(|c| c.into_token())
             .find(|t| t.kind() == SyntaxKind::IDENT)?;
         Some(DefaultExportDecl {
-            name: binding.text().to_string(),
+            name: Self::ident_text(binding.text()).to_string(),
             name_span: self.token_span(&binding),
         })
     }
@@ -213,18 +215,10 @@ impl Lowerer<'_> {
         let span = self.node_span(node);
         let idents = self.collect_idents(node);
 
-        // Check for per-specifier `trusted` — appears as KW_TRUSTED token before the ident
-        let per_trusted = self.has_keyword(node, SyntaxKind::KW_TRUSTED);
-
         let name = idents.first()?.clone();
         let alias = idents.get(1).cloned();
 
-        Some(ImportSpecifier {
-            name,
-            alias,
-            trusted: per_trusted,
-            span,
-        })
+        Some(ImportSpecifier { name, alias, span })
     }
 
     fn lower_const(&mut self, node: &SyntaxNode, item_node: &SyntaxNode) -> Option<ConstDecl> {
@@ -548,7 +542,7 @@ impl Lowerer<'_> {
                     ) {
                         modifier = Some(token.kind() == SyntaxKind::KW_INTERNAL);
                     } else if trait_name.is_none() && token.kind() == SyntaxKind::IDENT {
-                        trait_name = Some(token.text().to_string());
+                        trait_name = Some(Self::ident_text(token.text()).to_string());
                         trait_name_span = Some(self.token_span(&token));
                     }
                 }

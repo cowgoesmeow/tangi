@@ -47,7 +47,13 @@ pub fn walk_item_mut<T, R: WalkDecision>(
     f: &mut impl FnMut(&mut Expr<T>) -> R,
 ) {
     match &mut item.kind {
-        ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => walk_expr_mut(expr, f),
+        ItemKind::Expr(expr) => walk_expr_mut(expr, f),
+        ItemKind::Assign { place, value, .. } => {
+            if let Some(place) = place {
+                walk_expr_mut(place, f);
+            }
+            walk_expr_mut(value, f);
+        }
         ItemKind::Const(decl) => walk_expr_mut(&mut decl.value, f),
         ItemKind::Function(decl) => walk_function_mut(decl, f),
         ItemKind::ForBlock(block) => {
@@ -131,6 +137,20 @@ pub fn walk_expr_children_mut<T, R: WalkDecision>(
     f: &mut impl FnMut(&mut Expr<T>) -> R,
 ) {
     match &mut expr.kind {
+        ExprKind::Throw(value) => walk_expr_mut(value, f),
+        ExprKind::Try {
+            body,
+            catch,
+            finally,
+        } => {
+            walk_expr_mut(body, f);
+            if let Some((_, handler)) = catch {
+                walk_expr_mut(handler, f);
+            }
+            if let Some(cleanup) = finally {
+                walk_expr_mut(cleanup, f);
+            }
+        }
         ExprKind::Binary { left, right, .. } | ExprKind::Pipe { left, right } => {
             walk_expr_mut(left, f);
             walk_expr_mut(right, f);
@@ -263,6 +283,20 @@ pub fn walk_expr_children<'a, T, R: WalkDecision>(
     f: &mut impl FnMut(&'a Expr<T>) -> R,
 ) {
     match &expr.kind {
+        ExprKind::Throw(value) => walk_expr(value, f),
+        ExprKind::Try {
+            body,
+            catch,
+            finally,
+        } => {
+            walk_expr(body, f);
+            if let Some((_, handler)) = catch {
+                walk_expr(handler, f);
+            }
+            if let Some(cleanup) = finally {
+                walk_expr(cleanup, f);
+            }
+        }
         ExprKind::Binary { left, right, .. } | ExprKind::Pipe { left, right } => {
             walk_expr(left, f);
             walk_expr(right, f);
@@ -391,8 +425,12 @@ pub fn walk_item<'a, T, R: WalkDecision>(item: &'a Item<T>, f: &mut impl FnMut(&
                 walk_expr(&validator.predicate, f);
             }
         }
-        ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => {
-            walk_expr(expr, f);
+        ItemKind::Expr(expr) => walk_expr(expr, f),
+        ItemKind::Assign { place, value, .. } => {
+            if let Some(place) = place {
+                walk_expr(place, f);
+            }
+            walk_expr(value, f);
         }
         _ => {}
     }

@@ -81,6 +81,25 @@ fn record_destructuring_function_parameters_preserve_aliases() {
 }
 
 #[test]
+fn returned_operations_get_separate_lines_even_when_they_fit() {
+    let source = "fn actions() { { load: () => 1, save: () => 2 } }";
+    let formatted = format(source).expect("record of operations");
+    assert!(
+        formatted
+            .lines()
+            .any(|line| line.trim() == "load: () => 1,"),
+        "{formatted}"
+    );
+    assert!(
+        formatted
+            .lines()
+            .any(|line| line.trim() == "save: () => 2,"),
+        "{formatted}"
+    );
+    assert_eq!(format(&formatted).as_ref(), Some(&formatted));
+}
+
+#[test]
 fn quoted_object_keys_preserve_spelling_and_roundtrip() {
     let source = r#"const headers={"Content-Type":"application/json","escaped\"key":42}"#;
     let expected = r#"const headers = { "Content-Type": "application/json", "escaped\"key": 42 }"#;
@@ -975,27 +994,27 @@ fn format_preserves_blank_line_after_match_block() {
     assert_fmt(src, src);
 }
 
-// ── Import trusted ─────────────────────────────────────────
+// ── Foreign imports ─────────────────────────────────────────
 
 #[test]
-fn format_import_trusted_module() {
+fn format_import_foreign_module() {
     assert_fmt(
-        r#"import trusted {useState,Suspense} from "react""#,
-        r#"import trusted { useState, Suspense } from "react""#,
+        r#"import {useState,Suspense} from "react""#,
+        r#"import { useState, Suspense } from "react""#,
     );
 }
 
 #[test]
-fn format_import_trusted_specifier() {
+fn format_import_trusted_named_export() {
     assert_fmt(
-        r#"import {trusted capitalize,fetchUser} from "some-lib""#,
-        r#"import { trusted capitalize, fetchUser } from "some-lib""#,
+        r#"import {trusted,fetchUser} from "some-lib""#,
+        r#"import { trusted, fetchUser } from "some-lib""#,
     );
 }
 
 #[test]
-fn format_import_trusted_roundtrip() {
-    let src = r#"import trusted { useState, useEffect } from "react""#;
+fn format_import_foreign_roundtrip() {
+    let src = r#"import { useState, useEffect } from "react""#;
     assert_fmt(src, src);
 }
 

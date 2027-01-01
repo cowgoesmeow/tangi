@@ -595,6 +595,10 @@ impl Formatter<'_> {
         for t in node.children_with_tokens() {
             if let Some(tok) = t.as_token() {
                 match tok.kind() {
+                    SyntaxKind::IDENT if matches!(tok.text(), "readonly" | "new") => {
+                        parts.push(pretty::str(format!("{} ", tok.text())));
+                        break;
+                    }
                     SyntaxKind::BANG => {
                         parts.push(pretty::str("!"));
                         break;
@@ -615,7 +619,10 @@ impl Formatter<'_> {
             let mut past_op = false;
             for t in node.children_with_tokens() {
                 if let Some(tok) = t.as_token() {
-                    if matches!(tok.kind(), SyntaxKind::BANG | SyntaxKind::MINUS) {
+                    if matches!(tok.kind(), SyntaxKind::BANG | SyntaxKind::MINUS)
+                        || (tok.kind() == SyntaxKind::IDENT
+                            && matches!(tok.text(), "readonly" | "new"))
+                    {
                         past_op = true;
                         continue;
                     }
@@ -737,6 +744,7 @@ impl Formatter<'_> {
         let mut prev = left.text_range().end().into();
         let mut inner = Vec::new();
         let mut broken = vertical;
+        let mut saw_method = false;
         let mut first = true;
         for elem in children {
             if elem.kind().is_trivia() || elem.kind() == SyntaxKind::COMMA {
@@ -760,6 +768,16 @@ impl Formatter<'_> {
             match elem {
                 rowan::NodeOrToken::Node(child) => {
                     prev = Self::content_end(&child);
+                    if matches!(
+                        child.kind(),
+                        SyntaxKind::OBJECT_FIELD | SyntaxKind::BRACE_CONSTRUCT_FIELD
+                    ) && child
+                        .children()
+                        .any(|value| value.kind() == SyntaxKind::ARROW_EXPR)
+                    {
+                        broken |= saw_method;
+                        saw_method = true;
+                    }
                     inner.push(match child.kind() {
                         SyntaxKind::ARG => self.fmt_arg(&child),
                         SyntaxKind::PARAM => self.fmt_param(&child),
@@ -1131,6 +1149,59 @@ impl Formatter<'_> {
         pretty::concat(parts)
     }
 
+    pub(crate) fn fmt_exception(&mut self, node: &SyntaxNode) -> Document {
+        let mut parts = Vec::new();
+        let mut needs_space = false;
+        for element in node.children_with_tokens() {
+            match element {
+                rowan::NodeOrToken::Node(child) => {
+                    if needs_space {
+                        parts.push(pretty::str(" "));
+                    }
+                    parts.push(self.fmt_node(&child));
+                    needs_space = true;
+                }
+                rowan::NodeOrToken::Token(token)
+                    if matches!(
+                        token.kind(),
+                        SyntaxKind::COMMENT | SyntaxKind::BLOCK_COMMENT
+                    ) =>
+                {
+                    if needs_space {
+                        parts.push(pretty::str(" "));
+                    }
+                    parts.push(pretty::str(token.text()));
+                    parts.push(if token.kind() == SyntaxKind::COMMENT {
+                        pretty::line()
+                    } else {
+                        pretty::str(" ")
+                    });
+                    needs_space = false;
+                }
+                rowan::NodeOrToken::Token(token) if !token.kind().is_trivia() => {
+                    match token.kind() {
+                        SyntaxKind::L_PAREN => {
+                            parts.push(pretty::str(" ("));
+                            needs_space = false;
+                        }
+                        SyntaxKind::R_PAREN => {
+                            parts.push(pretty::str(")"));
+                            needs_space = true;
+                        }
+                        _ => {
+                            if needs_space {
+                                parts.push(pretty::str(" "));
+                            }
+                            parts.push(pretty::str(token.text()));
+                            needs_space = true;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        pretty::concat(parts)
+    }
     // ── Return ──────────────────────────────────────────────────
 
     pub(crate) fn fmt_return(&mut self, node: &SyntaxNode) -> Document {

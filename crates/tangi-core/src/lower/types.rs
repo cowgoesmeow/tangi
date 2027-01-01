@@ -131,7 +131,8 @@ impl Lowerer<'_> {
     pub(super) fn lower_record_field(&mut self, node: &SyntaxNode) -> Option<RecordField> {
         let span = self.node_span(node);
         let idents = self.collect_idents_direct(node);
-        let name = idents.first()?.clone();
+        let readonly = idents.len() > 1 && idents.first().is_some_and(|name| name == "readonly");
+        let name = idents.get(usize::from(readonly))?.clone();
 
         let mut type_ann = None;
         for child in node.children() {
@@ -142,12 +143,23 @@ impl Lowerer<'_> {
         }
 
         let default = self.lower_expr_after_eq(node);
+        let mut type_ann = type_ann?;
+        if readonly {
+            type_ann = TypeExpr {
+                kind: TypeExprKind::Named {
+                    name: "__ReadonlyField".into(),
+                    type_args: vec![type_ann],
+                    bounds: Vec::new(),
+                },
+                span,
+            };
+        }
 
         Some(RecordField {
             sensitive: self.marker(node, "sensitive"),
             default_scope: None,
             name,
-            type_ann: type_ann?,
+            type_ann,
             default,
             span,
         })
@@ -170,23 +182,68 @@ impl Lowerer<'_> {
     #[allow(clippy::too_many_lines)]
     pub(super) fn lower_type_expr(&mut self, node: &SyntaxNode) -> Option<TypeExpr> {
         let span = self.node_span(node);
-        if self.has_token(node, SyntaxKind::VERT_BAR) {
-            let payload = node
-                .children()
-                .find(|c| c.kind() == SyntaxKind::TYPE_EXPR)
-                .and_then(|c| self.lower_type_expr(&c))?;
-            let null = TypeExpr {
+        if self.has_token(node, SyntaxKind::NUMBER) || self.has_token(node, SyntaxKind::BOOL) {
+            let name = node
+                .children_with_tokens()
+                .filter_map(|element| {
+                    element.into_token().filter(|token| {
+                        matches!(
+                            token.kind(),
+                            SyntaxKind::NUMBER | SyntaxKind::BOOL | SyntaxKind::MINUS
+                        )
+                    })
+                })
+                .map(|token| token.text().to_string())
+                .collect::<String>();
+            return Some(TypeExpr {
                 kind: TypeExprKind::Named {
-                    name: "null".to_string(),
+                    name,
                     type_args: Vec::new(),
                     bounds: Vec::new(),
                 },
                 span,
-            };
+            });
+        }
+        if self.has_token(node, SyntaxKind::L_BRACKET)
+            && node
+                .children_with_tokens()
+                .next()
+                .is_some_and(|element| element.as_node().is_some())
+        {
+            let type_args = node
+                .children()
+                .filter(|child| child.kind() == SyntaxKind::TYPE_EXPR)
+                .map(|child| self.lower_type_expr(&child))
+                .collect::<Option<Vec<_>>>()?;
+            return Some(TypeExpr {
+                kind: TypeExprKind::Named {
+                    name: "__Indexed".to_string(),
+                    type_args,
+                    bounds: Vec::new(),
+                },
+                span,
+            });
+        }
+        if self.has_token(node, SyntaxKind::VERT_BAR) {
+            let mut members = Vec::new();
+            for child in node
+                .children()
+                .filter(|c| c.kind() == SyntaxKind::TYPE_EXPR)
+            {
+                let member = self.lower_type_expr(&child)?;
+                match member.kind {
+                    TypeExprKind::Named {
+                        name, type_args, ..
+                    } if name == "OneOf" => {
+                        members.extend(type_args);
+                    }
+                    _ => members.push(member),
+                }
+            }
             return Some(TypeExpr {
                 kind: TypeExprKind::Named {
                     name: "OneOf".to_string(),
-                    type_args: vec![payload, null],
+                    type_args: members,
                     bounds: Vec::new(),
                 },
                 span,

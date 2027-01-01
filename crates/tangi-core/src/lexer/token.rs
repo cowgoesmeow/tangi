@@ -50,6 +50,10 @@ pub enum TokenKind {
     Match,
     If,
     Else,
+    Throw,
+    Try,
+    Catch,
+    Finally,
     Type,
     Struct,
     Enum,
@@ -60,8 +64,6 @@ pub enum TokenKind {
     Impl,
     /// Explicit method receiver.
     SelfKw,
-    /// `trusted` — marks an import as safe to call without Result wrapping
-    Trusted,
     /// `trait` — trait declaration keyword
     Trait,
     /// `assert` — assertion (only valid inside test blocks)
@@ -235,7 +237,6 @@ impl TokenKind {
             Self::Identifier(_)
             | Self::Type
             | Self::Opaque
-            | Self::Trusted
             | Self::Collect
             | Self::Parse
             | Self::Mock
@@ -258,6 +259,10 @@ impl TokenKind {
             | Self::Match
             | Self::If
             | Self::Else
+            | Self::Throw
+            | Self::Try
+            | Self::Catch
+            | Self::Finally
             | Self::Struct
             | Self::Impl
             | Self::SelfKw
@@ -325,7 +330,6 @@ pub enum TemplatePart {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BannedKeyword {
     Class,
-    Throw,
     Undefined,
     Any,
     As,
@@ -340,7 +344,6 @@ impl BannedKeyword {
     pub fn help_message(&self) -> &'static str {
         match self {
             Self::Class => "Use functions and types instead of classes",
-            Self::Throw => "Return a `Result<T, E>` instead of throwing",
             Self::Undefined => "Use `Option<T>` with `Some`/`None` instead of undefined",
             Self::Any => "Use a concrete type, generic, or `unknown` with narrowing",
             Self::As => "Use a type guard or `match` expression instead of type assertions",
@@ -356,7 +359,6 @@ impl BannedKeyword {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Class => "class",
-            Self::Throw => "throw",
             Self::Undefined => "undefined",
             Self::Any => "any",
             Self::As => "as",
@@ -380,6 +382,10 @@ pub fn lookup_keyword(word: &str) -> Option<TokenKind> {
         "match" => Some(TokenKind::Match),
         "if" => Some(TokenKind::If),
         "else" => Some(TokenKind::Else),
+        "throw" => Some(TokenKind::Throw),
+        "try" => Some(TokenKind::Try),
+        "catch" => Some(TokenKind::Catch),
+        "finally" => Some(TokenKind::Finally),
         "type" => Some(TokenKind::Type),
         "struct" => Some(TokenKind::Struct),
         "enum" => Some(TokenKind::Enum),
@@ -387,7 +393,6 @@ pub fn lookup_keyword(word: &str) -> Option<TokenKind> {
         "for" => Some(TokenKind::For),
         "impl" => Some(TokenKind::Impl),
         "self" => Some(TokenKind::SelfKw),
-        "trusted" => Some(TokenKind::Trusted),
         "trait" => Some(TokenKind::Trait),
         "assert" => Some(TokenKind::Assert),
         "when" => Some(TokenKind::When),
@@ -411,7 +416,6 @@ pub fn lookup_keyword(word: &str) -> Option<TokenKind> {
 
         // Banned keywords
         "class" => Some(TokenKind::Banned(BannedKeyword::Class)),
-        "throw" => Some(TokenKind::Banned(BannedKeyword::Throw)),
         "undefined" => Some(TokenKind::Banned(BannedKeyword::Undefined)),
         "any" => Some(TokenKind::Banned(BannedKeyword::Any)),
         "as" => Some(TokenKind::Banned(BannedKeyword::As)),
@@ -444,7 +448,7 @@ mod tests {
         assert_eq!(lookup_keyword("fn"), Some(TokenKind::Fn));
         assert_eq!(lookup_keyword("match"), Some(TokenKind::Match));
         assert_eq!(lookup_keyword("opaque"), Some(TokenKind::Opaque));
-        assert_eq!(lookup_keyword("trusted"), Some(TokenKind::Trusted));
+        assert_eq!(lookup_keyword("trusted"), None);
         assert_eq!(lookup_keyword("trait"), Some(TokenKind::Trait));
         assert_eq!(lookup_keyword("Ok"), None);
         assert_eq!(lookup_keyword("Err"), None);
@@ -498,7 +502,6 @@ mod tests {
         for word in [
             TokenKind::Type,
             TokenKind::Opaque,
-            TokenKind::Trusted,
             TokenKind::Collect,
             TokenKind::Parse,
             TokenKind::Mock,
@@ -524,7 +527,6 @@ mod tests {
     fn every_banned_keyword_names_a_property_only() {
         for keyword in [
             BannedKeyword::Class,
-            BannedKeyword::Throw,
             BannedKeyword::Undefined,
             BannedKeyword::Any,
             BannedKeyword::As,
@@ -616,7 +618,6 @@ mod tests {
             "for",
             "impl",
             "self",
-            "trusted",
             "trait",
             "assert",
             "when",
@@ -647,10 +648,5 @@ mod tests {
                 lookup_keyword(word).unwrap_or_else(|| panic!("{word} should lex as a keyword"));
             assert!(token.ident_role().is_some(), "{word} has no role");
         }
-    }
-
-    #[test]
-    fn banned_keyword_help_messages() {
-        assert!(BannedKeyword::Throw.help_message().contains("Result"));
     }
 }

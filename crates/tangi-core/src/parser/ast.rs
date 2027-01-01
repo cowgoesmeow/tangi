@@ -166,6 +166,8 @@ pub enum ItemKind<T = ()> {
     Assign {
         name: String,
         target: Span,
+        /// A member or indexed place; absent for a binding reassignment.
+        place: Option<Expr<T>>,
         value: Expr<T>,
     },
     /// `function f(...) { ... }` or `export function f(...) { ... }`
@@ -186,8 +188,6 @@ pub enum ItemKind<T = ()> {
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ImportDecl {
-    /// Whether the entire import is trusted: `import trusted { ... } from "..."`
-    pub trusted: bool,
     /// Default import name: `import Markdown from "react-markdown"`
     pub default_import: Option<String>,
     pub specifiers: Vec<ImportSpecifier>,
@@ -200,8 +200,6 @@ pub struct ImportDecl {
 pub struct ImportSpecifier {
     pub name: String,
     pub alias: Option<String>,
-    /// Whether this specific import is trusted: `import { trusted capitalize } from "..."`
-    pub trusted: bool,
     pub span: Span,
 }
 
@@ -623,6 +621,9 @@ impl<T> TypeExpr<T> {
             _ => None,
         }
     }
+    pub fn is_option_field(&self) -> bool {
+        matches!(&self.kind, TypeExprKind::Named { name, .. } if name == "Option")
+    }
 }
 
 /// Render source-level types for hover and generated declaration previews.
@@ -857,6 +858,14 @@ pub enum ExprKind<T = ()> {
     },
 
     // -- Control flow --
+    /// Native JavaScript exception; preserves the operand's identity.
+    Throw(Box<Expr<T>>),
+    /// Expression-valued native exception handling.
+    Try {
+        body: Box<Expr<T>>,
+        catch: Option<(Option<String>, Box<Expr<T>>)>,
+        finally: Option<Box<Expr<T>>>,
+    },
     /// Ordered conditional branches with a required fallback.
     If {
         branches: Vec<IfBranch<T>>,
@@ -993,6 +1002,9 @@ pub enum BinOp {
 pub enum UnaryOp {
     Neg,
     Not,
+    Readonly,
+    /// Explicit JavaScript construction of the enclosed call.
+    New,
 }
 
 // ── Match ────────────────────────────────────────────────────────

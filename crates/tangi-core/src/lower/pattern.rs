@@ -169,7 +169,7 @@ impl Lowerer<'_> {
                         });
                     }
                     SyntaxKind::IDENT => {
-                        let name = token.text().to_string();
+                        let name = Self::ident_text(token.text()).to_string();
                         if name.starts_with(char::is_uppercase) {
                             // Keep the owner for nominal validation in the checker.
                             let variant_name = if self.has_token(node, SyntaxKind::DOT) {
@@ -182,7 +182,7 @@ impl Lowerer<'_> {
                                             continue;
                                         }
                                         if past_dot && !t.kind().is_trivia() {
-                                            last_ident = t.text().to_string();
+                                            last_ident = Self::ident_text(t.text()).to_string();
                                             break;
                                         }
                                     }
@@ -256,7 +256,9 @@ impl Lowerer<'_> {
                                     if found_dotdot && !token.kind().is_trivia() {
                                         match token.kind() {
                                             SyntaxKind::IDENT => {
-                                                rest_name = Some(token.text().to_string());
+                                                rest_name = Some(
+                                                    Self::ident_text(token.text()).to_string(),
+                                                );
                                             }
                                             SyntaxKind::UNDERSCORE => {
                                                 rest_name = Some("_".to_string());

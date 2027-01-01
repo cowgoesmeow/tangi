@@ -283,15 +283,24 @@ impl<'src> CstParser<'src> {
         false
     }
 
-    /// Check if we're at a string literal union: `"A" | "B" | ...`
-    /// Both sides of the first bar must be strings; `"A" | null` is nullable.
+    /// Only a complete literal-only alias has the exhaustiveness rules
+    /// of a string enumeration. Mixed unions use the general type parser.
     fn at_string_literal_union(&self) -> bool {
-        self.at(&TokenKind::String(String::new()))
-            && matches!(
-                self.peek_nth_non_trivia_kind(1),
-                Some(TokenKind::VerticalBar)
-            )
-            && matches!(self.peek_nth_non_trivia_kind(2), Some(TokenKind::String(_)))
+        let mut tokens = self.tokens[self.pos..]
+            .iter()
+            .filter(|token| !token.kind.is_trivia());
+        let mut count = 0;
+        loop {
+            if !matches!(tokens.next().map(|t| &t.kind), Some(TokenKind::String(_))) {
+                return false;
+            }
+            count += 1;
+            match tokens.next().map(|t| &t.kind) {
+                Some(TokenKind::VerticalBar) => continue,
+                Some(TokenKind::Amp | TokenKind::LeftBracket) => return false,
+                _ => return count > 1,
+            }
+        }
     }
 
     fn is_ident(&self) -> bool {
@@ -1063,9 +1072,9 @@ mod tests {
     fn import_aliased() {
         for source in [
             "import { foo as f } from \"./module\"",
-            "import trusted { type } from \"arktype\"",
+            "import { type } from \"arktype\"",
             "import { type as arkType, default as factory, for as loop } from \"pkg\"",
-            "import { trusted type, trusted default as factory } from \"pkg\"",
+            "import { trusted, default as factory } from \"pkg\"",
         ] {
             assert_no_errors(source);
             assert_lossless(source);
