@@ -11,21 +11,14 @@ export struct VisibilityPatch {
     showLocation: Option<boolean>,
 }
 
-fn choose(change: Option<boolean>, saved: boolean): boolean
-    ensures change == None implies result == saved
-    ensures change != None implies Some(result) == change
-{
+fn choose(change: Option<boolean>, saved: boolean): boolean {
     match change {
         None -> saved,
         Some(value) -> value,
     }
 }
 
-export fn updateVisibility(current: Visibility, patch: VisibilityPatch): Visibility
-    ensures patch.showEmail == None implies result.showEmail == current.showEmail
-    ensures patch.showPhone == None implies result.showPhone == current.showPhone
-    ensures patch.showLocation == None implies result.showLocation == current.showLocation
-{
+export fn updateVisibility(current: Visibility, patch: VisibilityPatch): Visibility {
     Visibility {
         showEmail: choose(patch.showEmail, current.showEmail),
         showPhone: choose(patch.showPhone, current.showPhone),

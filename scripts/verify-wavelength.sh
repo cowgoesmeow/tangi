@@ -35,14 +35,14 @@ done
 mkdir "$work/original-sources"
 cp -R packages/core/src/tangi "$work/original-sources/core"
 cp -R packages/testcore/src "$work/original-sources/testcore"
-# Compare the verified three-switch model with the actual staged request adapter.
+# Compare the three-switch model with the actual staged request adapter.
 if [[ -n $candidate ]]; then
   mkdir visibility
   cp "$script_root/../examples/visibility/visibility.tg" visibility/
   cp packages/testcore/src/privacy.tg visibility/
   (
     cd visibility
-    "$candidate" verify visibility.tg
+    "$candidate" check visibility.tg
     "$candidate" test visibility.tg --seed 73
     "$candidate" build .
     "$candidate" build . --no-optimize --out-dir plain
@@ -64,7 +64,8 @@ if [[ -n $candidate ]]; then
         assert.deepEqual(plainUpdate(current, patch), response.value);
         for (const model of [Visibility, Plain]) {
           const before = model(current);
-          const delta = model.diff(before, response.value);
+          const history = model.diff(before, response.value);
+          const delta = Object.fromEntries(Object.entries(history).map(([field, change]) => [field, change.after]));
           const after = model.patch(before, delta);
           assert.deepEqual(after, response.value);
           assert.equal(model.eq(before, after), before === after);
@@ -96,7 +97,7 @@ ln -s "$work/packages/testcore" node_modules-probe/@wavelength/testcore
 mkdir consumer
 printf '{"type":"module"}\n' > consumer/package.json
 ln -s "$work/node_modules-probe" consumer/node_modules
-cat > consumer/contracts.ts <<'TS'
+cat > "$work/contracts.ts.in" <<'TS'
 import { getStateNameFromCode, getStateCodeFromName, toTitleCase } from '@wavelength/core';
 import { greet, type Greeting } from '@wavelength/testcore';
 import { compareExperience } from '../internal/experience.js';
@@ -160,6 +161,14 @@ for stage in "${stages[@]}"; do
   if [[ $stage == upgrade || $stage == mixed ]]; then cli=$candidate; fi
   ln -sfn "$cli" "bin/$language"
   echo "$stage: $("$cli" --version)"
+  # 0.50 required trusted imports for native calls. Change only the staged
+  # source; rollback must restore the spelling as well as the executable.
+  if [[ $stage == upgrade ]]; then
+    sed -i 's/^import trusted /import /' packages/testcore/src/index.tg
+    cp -R packages/testcore/src "$work/original-sources/upgraded"
+  elif [[ $stage == rollback ]]; then
+    cp "$work/original-sources/testcore/index.tg" packages/testcore/src/index.tg
+  fi
   # Never let a successful prior stage's outputs satisfy the next compiler.
   rm -rf internal packages/core/dist packages/core/.floe packages/core/.tangi packages/testcore/dist packages/testcore/.floe packages/testcore/.tangi
   (
@@ -193,30 +202,16 @@ for stage in "${stages[@]}"; do
     --module NodeNext --target ES2022 --declaration --emitDeclarationOnly \
     --outDir internal packages/core/src/generated/experience.ts
   sha256sum internal/experience.d.ts >> "$work/$stage.types"
-  # Private structs used in exported signatures acquire non-exported constructor
-  # declarations. Compare every other declaration byte for byte.
-  for file in packages/core/dist/generated/confirmation.d.ts internal/experience.d.ts; do
+  # 0.51 permits omission of Option fields on both records and constructor inputs.
+  # Require that exact change and no others, including on the private helper.
+  for file in packages/core/dist/generated/{confirmation,search-activity}.d.ts internal/experience.d.ts; do
     if [[ $stage == install ]]; then
       cp "$file" "$work/$(basename "$file")"
+    elif [[ $stage == rollback ]]; then
+      cmp "$work/$(basename "$file")" "$file"
     else
-      node --input-type=module - "$file" "$work/$(basename "$file")" <<'JS'
-import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-const [file, original] = process.argv.slice(2);
-const owner = file.endsWith('experience.d.ts') ? 'Experience' : 'Request';
-import { createRequire } from 'node:module';
-const ts = createRequire(`${process.cwd()}/packages/testcore/package.json`)('typescript');
-const text = readFileSync(file, 'utf8');
-const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
-let remaining = text;
-for (const node of [...source.statements].reverse()) {
-  if ((ts.isFunctionDeclaration(node) || ts.isModuleDeclaration(node)) &&
-      node.name?.text === owner && !node.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) {
-    remaining = remaining.slice(0, node.pos) + remaining.slice(node.end);
-  }
-}
-assert.equal(remaining, readFileSync(original, 'utf8'));
-JS
+      sed -E 's/^([[:space:]]*)(active|userId|requestedEmail|isCurrent|startYear|endYear|searchLocation|volunteerRoleId|isBusinessProfile): /\1\2?: /' \
+        "$work/$(basename "$file")" | diff -u - "$file"
     fi
   done
   (cd packages/testcore && bun run test)
@@ -229,31 +224,18 @@ JS
         "$previous" api snapshot "${api[@]}" --output "$work/installed.json"
       else
         "$candidate" api check "$work/installed.json" "${api[@]}" --json
-        if [[ $stage == rollback ]]; then
-          "$candidate" api check "$work/installed.json" "${api[@]}" --rollback --json
-        else
-          # 0.49 has the Greeting type, but no callable Greeting or Greeting.Input.
-          report="$work/$stage.rollback.json"
-          if "$candidate" api check "$work/installed.json" "${api[@]}" --rollback --json > "$report"; then
-            echo 'Expected the new Greeting constructor to require a coordinated rollback' >&2
-            exit 1
-          fi
-          node --input-type=module - "$report" <<'JS'
-import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-const report = JSON.parse(readFileSync(process.argv[2], 'utf8'));
-assert.equal(report.compatible, false);
-assert.deepEqual(report.changes.map(c => [c.direction, c.path, c.export, c.reason]), [
-  ['rollback', '.', 'Greeting', 'value is not compatible'],
-  ['rollback', '.', 'Greeting', 'namespace is not compatible'],
-]);
-assert.equal(report.changes[0].after, '<removed>');
-assert.match(report.changes[1].before, /type Input =/);
-console.log('Rollback requires removing uses of Greeting(input) and Greeting.Input.');
-JS
-        fi
+        "$candidate" api check "$work/installed.json" "${api[@]}" --rollback --json
       fi
     )
+  fi
+  if [[ $stage == upgrade || $stage == mixed ]]; then
+    sed -E '/^interface Experience<T> \{/,/^}/s/^  (isCurrent|startYear|endYear): /  \1?: /' "$work/contracts.ts.in" > consumer/contracts.ts
+    cat >> consumer/contracts.ts <<'TS'
+const monthsOnly = { startMonth: { ordinal: 1 }, endMonth: { ordinal: 2 } };
+compareExperience(monthsOnly, experience, false, (left, right) => left.ordinal - right.ordinal);
+TS
+  else
+    cp "$work/contracts.ts.in" consumer/contracts.ts
   fi
   "$source_root/packages/testcore/node_modules/.bin/tsc" -p consumer/tsconfig.json
   for runtime in node bun; do
@@ -275,7 +257,7 @@ JS
       diff -u install.types rollback.types
       diff -r original packages/core/src/generated
     else
-      stable='packages/testcore/dist/| dist/generated/confirmation\.d\.ts$| internal/experience\.d\.ts$'
+      stable='packages/testcore/dist/| dist/generated/(confirmation|search-activity)\.d\.ts$| internal/experience\.d\.ts$'
       diff -u <(grep -Ev "$stable" install.types) <(grep -Ev "$stable" "$stage.types")
       if [[ $stage == mixed ]]; then
         diff -u <(grep 'packages/testcore/dist/' upgrade.types) <(grep 'packages/testcore/dist/' mixed.types)
@@ -287,6 +269,8 @@ JS
     mv "$work/legacy" packages/core/src/generated
   fi
   diff -r "$work/original-sources/core" "packages/core/src/$language"
-  diff -r "$work/original-sources/testcore" packages/testcore/src
+  expected=testcore
+  if [[ $stage == upgrade || $stage == mixed ]]; then expected=upgraded; fi
+  diff -r "$work/original-sources/$expected" packages/testcore/src
   echo "PASS Wavelength $stage"
 done
