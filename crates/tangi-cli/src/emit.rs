@@ -183,6 +183,7 @@ struct SourceGraph<'a> {
     originals: BTreeMap<PathBuf, PathBuf>,
     edges: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
     rewrite_maps: BTreeMap<PathBuf, SourceMap>,
+    has_external_requests: bool,
 }
 
 impl SourceGraph<'_> {
@@ -620,6 +621,7 @@ fn source_graph_with_dependencies<'a>(
     let mut visited = BTreeSet::new();
     let mut edges = BTreeMap::new();
     let mut rewrite_maps = BTreeMap::new();
+    let mut has_external_requests = traverse.is_none();
     let mut resolutions = DeploymentRequests::default();
     let mut generated = BTreeMap::new();
     for input in inputs {
@@ -690,6 +692,7 @@ fn source_graph_with_dependencies<'a>(
                 |name, _| {
                     let mut resolved = BTreeSet::new();
                     let target = resolutions.resolve(&file, name, &mut resolved)?;
+                    has_external_requests |= resolved.is_empty();
                     if dependencies == Dependencies::Preserve
                         && resolved
                             .iter()
@@ -697,6 +700,7 @@ fn source_graph_with_dependencies<'a>(
                     {
                         // The host owns these modules, including their transitive
                         // facades and type-only edges. Never copy or deploy them.
+                        has_external_requests = true;
                         targets.extend(resolved);
                         return Ok(None);
                     }
@@ -729,6 +733,7 @@ fn source_graph_with_dependencies<'a>(
         originals,
         edges,
         rewrite_maps,
+        has_external_requests,
     })
 }
 
@@ -1334,10 +1339,12 @@ fn artifacts_with_selection<'cache>(
     if helpers {
         check_helper_collision(&graph.sources, prefix)?;
     }
-    // Restrict emission to our roots: TSRS still checks host dependencies but
-    // preserve mode must not publish the host's JS or declarations.
-    let roots = (layout.dependencies == Dependencies::Preserve)
-        .then(|| graph.sources.keys().cloned().collect());
+    // A closed Tangi graph can use the combined native emit. Otherwise TSRS
+    // must check host dependencies without publishing their JS or declarations.
+    let preserve_hosts =
+        layout.dependencies == Dependencies::Preserve && graph.has_external_requests;
+    let roots =
+        (preserve_hosts && selected.is_none()).then(|| graph.sources.keys().cloned().collect());
     let mut emitted =
         emit_typescript_sources(cwd, &graph, mode, selected.as_ref().or(roots.as_ref()))?;
     let SourceGraph {
@@ -1395,7 +1402,7 @@ fn artifacts_with_selection<'cache>(
                     include_sources,
                     source_rewrite,
                 )?;
-                if layout.dependencies == Dependencies::Preserve {
+                if preserve_hosts {
                     let rebase = |name: &str| preserved_request(&location, prefix, name);
                     if let Some(rewrite) = rewrite_inner(
                         &js,
@@ -2456,6 +2463,7 @@ mod selection_tests {
             originals,
             edges,
             rewrite_maps: BTreeMap::new(),
+            has_external_requests: false,
         }
     }
 
