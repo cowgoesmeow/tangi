@@ -201,3 +201,88 @@ fn json_requires_explanations_and_cannot_mix_with_emitted_source() {
         assert!(output.stdout.is_empty());
     }
 }
+
+#[test]
+fn optimization_modes_preserve_optional_own_keys_and_spread_getter_order() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("main.tg"),
+        r#"
+export struct User { name: string, nick: Option<string>, constructor: Option<string> }
+export struct OptionalFirst { nick: Option<string>, name: string }
+export struct Ordered { name: string, extra: number }
+export fn copy(user: User): User { User { ...user } }
+export fn rename(user: User): User { User { ...user, name: "Grace" } }
+export fn clear(user: OptionalFirst): OptionalFirst { OptionalFirst { ...user, nick: None } }
+export fn ordered_record(source: Ordered, update: () -> number): Ordered {
+    Ordered { ...source, extra: try { update() } catch { 0 } }
+}
+export fn ordered_object(source: Ordered, update: () -> number) {
+    { ...source, extra: try { update() } catch { 0 } }
+}
+"#,
+    )
+    .unwrap();
+    let mut observations = Vec::new();
+    for disabled in [false, true] {
+        let args = if disabled {
+            vec!["--emit-stdout", "--no-optimize"]
+        } else {
+            vec!["--emit-stdout"]
+        };
+        let code = String::from_utf8(build(dir.path(), &args).stdout).unwrap();
+        let driver = r#"
+const own = (value: object, key: string) => Object.prototype.hasOwnProperty.call(value, key);
+const absent = { name: "Ada" };
+const explicit = { name: "Ada", nick: undefined };
+for (const input of [absent, explicit]) {
+    for (const result of [copy(input), rename(input)]) {
+        if (own(result, "nick") || own(result, "constructor")) throw Error("materialized absent Option");
+    }
+}
+if (own(clear({ name: "Ada", nick: "A" }), "nick")) throw Error("optional first override retained");
+let reads = 0;
+const constructed = User({ name: "Ada", get nick() { return ++reads === 1 ? "A" : undefined; } });
+if (reads !== 1 || constructed.nick !== "A") throw Error("optional getter read more than once");
+let absentReads = 0;
+const constructedAbsent = User({ name: "Ada", get nick() { absentReads++; return undefined; } });
+if (absentReads !== 1 || own(constructedAbsent, "nick")) throw Error("undefined Option getter semantics");
+const inherited = User(Object.create({ name: "Ada", nick: "inherited", constructor: "inherited" }));
+if (own(inherited, "nick") || own(inherited, "constructor")) throw Error("copied inherited Option");
+const traces: string[][] = [];
+for (const construct of [ordered_record, ordered_object]) {
+    const trace: string[] = [];
+    let current = "before";
+    const source = {
+        get name() { trace.push("name"); return current; },
+        get extra() { trace.push("extra"); return 1; },
+        get discarded() { trace.push("discarded"); return 2; },
+    };
+    const result = construct(source, () => { trace.push("update"); current = "after"; return 3; });
+    if (result.name !== "before" || result.extra !== 3) throw Error("spread read after try");
+    if (trace.join() !== "name,extra,discarded,update") throw Error(`spread order: ${trace}`);
+    const failed: string[] = [];
+    try {
+        construct({ get name() { failed.push("getter"); throw Error("stop"); }, extra: 1 },
+            () => { failed.push("update"); return 3; });
+        throw Error("getter did not throw");
+    } catch (error) {
+        if ((error as Error).message !== "stop") throw error;
+    }
+    if (failed.join() !== "getter") throw Error("try ran before throwing getter");
+    traces.push(trace);
+}
+console.log(JSON.stringify({ reads, traces }));
+"#;
+        let output_path = dir.path().join("generated.ts");
+        fs::write(&output_path, format!("{code}\n{driver}")).unwrap();
+        let runtime = Command::new("bun").arg(output_path).output().unwrap();
+        assert!(
+            runtime.status.success(),
+            "{}",
+            String::from_utf8_lossy(&runtime.stderr)
+        );
+        observations.push(serde_json::from_slice::<serde_json::Value>(&runtime.stdout).unwrap());
+    }
+    assert_eq!(observations[0], observations[1]);
+}

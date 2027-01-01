@@ -274,6 +274,33 @@ fn preserve_leaves_npm_requests_external() {
 }
 
 #[test]
+fn typescript_rebases_declaration_only_edges_without_a_runtime_module() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(
+        root,
+        "src/api.d.ts",
+        "export type Item = { label: string };\n",
+    );
+    put(
+        root,
+        "src/main.tg",
+        "import { Item } from \"./api\"\nexport fn label(item: Item): string { item.label }\n",
+    );
+    success(
+        Command::new(env!("CARGO_BIN_EXE_tangi"))
+            .current_dir(root)
+            .args(["build", "src", "--out-dir", "dist"])
+            .output()
+            .unwrap(),
+    );
+    for path in ["dist/src/main.ts", "dist/src/main.d.tg.ts"] {
+        let output = fs::read_to_string(root.join(path)).unwrap();
+        assert!(output.contains("../../src/api"), "{path}: {output}");
+    }
+}
+
+#[test]
 fn default_typescript_output_preserves_hosts_without_an_explicit_root() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

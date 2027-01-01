@@ -687,7 +687,7 @@ fn source_graph_with_dependencies<'a>(
                 path.extension().is_some_and(|ext| ext == "tsx"),
                 code,
                 requests,
-                |name| {
+                |name, _| {
                     let mut resolved = BTreeSet::new();
                     let target = resolutions.resolve(&file, name, &mut resolved)?;
                     if dependencies == Dependencies::Preserve
@@ -906,7 +906,7 @@ fn pin_portable_imports(
             path.extension().is_some_and(|ext| ext == "tsx"),
             code,
             Requests::Runtime,
-            |name| {
+            |name, _| {
                 let target =
                     tangi_core::resolve::workspace::resolve_runtime(base, name, &conditions)
                         .map_err(anyhow::Error::msg)?;
@@ -1397,9 +1397,14 @@ fn artifacts_with_selection<'cache>(
                 )?;
                 if layout.dependencies == Dependencies::Preserve {
                     let rebase = |name: &str| preserved_request(&location, prefix, name);
-                    if let Some(rewrite) =
-                        rewrite_inner(&js, false, &mut body, Requests::All, rebase, true)?
-                    {
+                    if let Some(rewrite) = rewrite_inner(
+                        &js,
+                        false,
+                        &mut body,
+                        Requests::All,
+                        |name, _| rebase(name),
+                        true,
+                    )? {
                         let original =
                             SourceMap::from_json_string(&map).map_err(anyhow::Error::msg)?;
                         let moved = relocate_map(&original, &rewrite, true)?;
@@ -1520,7 +1525,7 @@ pub(super) fn bundler_imports(
         module.has_jsx,
         &mut module.code,
         Requests::All,
-        |name| {
+        |name, _| {
             if !name.starts_with('.') {
                 if let Some(target) =
                     classify_source_for(dir, name, compiler.paths(), conditions, Path::is_file)
@@ -1560,12 +1565,12 @@ fn rewrite(
     file: &Path,
     code: &mut String,
     requests: Requests,
-    target: impl FnMut(&str) -> Result<Option<String>>,
+    mut target: impl FnMut(&str) -> Result<Option<String>>,
 ) -> Result<()> {
     let jsx = file
         .extension()
         .is_some_and(|ext| ext == "tsx" || ext == "jsx");
-    rewrite_inner(file, jsx, code, requests, target, false)?;
+    rewrite_inner(file, jsx, code, requests, |name, _| target(name), false)?;
     Ok(())
 }
 
@@ -1590,7 +1595,7 @@ fn rewrite_inner(
     jsx: bool,
     code: &mut impl ModuleCode,
     requests: Requests,
-    mut target: impl FnMut(&str) -> Result<Option<String>>,
+    mut target: impl FnMut(&str, bool) -> Result<Option<String>>,
     mapped: bool,
 ) -> Result<Option<SourceMap>> {
     let arena = Allocator::default();
@@ -1602,9 +1607,9 @@ fn rewrite_inner(
         bail!("{}: {error}", file.display());
     }
     let mut edits = Vec::new();
-    let mut request = |name: &str, span: oxc_span::Span| -> Result<()> {
+    let mut request = |name: &str, span: oxc_span::Span, type_only: bool| -> Result<()> {
         ensure!(!Path::new(name).is_absolute(), "absolute import: {name}");
-        if let Some(target) = target(name)? {
+        if let Some(target) = target(name, type_only)? {
             edits.push((span, serde_json::to_string(&target)?));
         }
         Ok(())
@@ -1612,7 +1617,7 @@ fn rewrite_inner(
     for (name, imports) in &parsed.module_record.requested_modules {
         for import in imports {
             if matches!(requests, Requests::All) || !import.is_type {
-                request(name.as_str(), import.span)?;
+                request(name.as_str(), import.span, import.is_type)?;
             }
         }
     }
@@ -1626,7 +1631,7 @@ fn rewrite_inner(
             text.ends_with(quote as char) && !text.contains('\\'),
             "unsupported dynamic module specifier"
         );
-        request(&text[1..text.len() - 1], span)?;
+        request(&text[1..text.len() - 1], span, false)?;
     }
     edits.sort_unstable_by_key(|(span, _)| span.start);
     let map = (mapped && !edits.is_empty()).then(|| rewrite_map(file, code.as_ref(), &edits));
@@ -1765,15 +1770,23 @@ fn rebase_adapters(
     body: &mut String,
     declaration: &mut String,
 ) -> Result<()> {
-    let rebase = |name: &str| {
+    let rebase = |name: &str, type_only: bool| {
         let mut targets = BTreeSet::new();
-        deployment_target(location.module, name, &mut targets)?;
+        resolve_target(location.module, name, &mut targets, type_only)?;
         let Some(target) = targets.first() else {
             return Ok(None);
         };
         if target.extension().is_some_and(|ext| ext == "tg") {
             validate_deployment_request(location.module, name, &location.package.join(prefix))?;
             return Ok(None);
+        }
+        if let Some(stem) = target.to_str().and_then(|path| path.strip_suffix(".d.ts")) {
+            let request = if name.ends_with(".js") {
+                format!("{stem}.js")
+            } else {
+                stem.to_owned()
+            };
+            return relative_request(location.parent, Path::new(&request)).map(Some);
         }
         let request = match target.extension().and_then(|ext| ext.to_str()) {
             Some("ts" | "tsx") if name.ends_with(".js") => target.with_extension("js"),
@@ -1784,12 +1797,13 @@ fn rebase_adapters(
         };
         relative_request(location.parent, &request).map(Some)
     };
-    rewrite(path, body, Requests::All, rebase)?;
+    let jsx = path.extension().is_some_and(|ext| ext == "tsx");
+    rewrite_inner(path, jsx, body, Requests::All, rebase, false)?;
     rewrite(
         &path.with_extension("d.ts"),
         declaration,
         Requests::All,
-        rebase,
+        |name| rebase(name, true),
     )
 }
 
@@ -1868,6 +1882,15 @@ pub(super) fn deployment_target(
     name: &str,
     pending: &mut BTreeSet<PathBuf>,
 ) -> Result<Option<String>> {
+    resolve_target(file, name, pending, false)
+}
+
+fn resolve_target(
+    file: &Path,
+    name: &str,
+    pending: &mut BTreeSet<PathBuf>,
+    type_only: bool,
+) -> Result<Option<String>> {
     if !name.starts_with("./") && !name.starts_with("../") {
         return Ok(None);
     }
@@ -1927,6 +1950,15 @@ pub(super) fn deployment_target(
                 let source = path.canonicalize()?;
                 let request = js_request(base, &source, stem, suffix)?;
                 found = Some((source, request));
+            }
+        }
+    }
+    if type_only && found.is_none() {
+        for suffix in ["", "/index"] {
+            let declaration = base.join(format!("{stem}{suffix}.d.ts"));
+            if declaration.is_file() && !generated_output(&declaration, &project, &mut generated)? {
+                pending.insert(canonical_module(&declaration)?);
+                return Ok(None);
             }
         }
     }
