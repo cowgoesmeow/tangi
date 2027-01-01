@@ -11,6 +11,7 @@
     { "include": "#named-imports" },
     { "include": "#braces" },
     { "include": "#reserved-properties" },
+    { "name": "variable.other.tangi", "match": "\\br#[a-zA-Z_$][a-zA-Z0-9_$]*" },
     { "include": "#function-declarations" },
     { "include": "#keywords" },
     { "include": "#storage" },
@@ -60,15 +61,15 @@
       ]
     },
     "named-imports": {
-      "begin": "\\b(import)\\s+(?:(trusted)\\s+)?(\\{)",
+      "begin": "\\b(import)\\s+(\\{)",
       "beginCaptures": {
         "1": { "name": "keyword.control.tangi" },
-        "2": { "name": "keyword.control.tangi" }
+        "2": { "name": "punctuation.section.block.begin.tangi" }
       },
       "end": "\\}",
       "patterns": [
         { "include": "#comments" },
-        { "name": "keyword.control.tangi", "match": "\\b(as|trusted|for)\\b" },
+        { "name": "keyword.control.tangi", "match": "\\b(as|for)\\b" },
         { "name": "variable.other.readwrite.tangi", "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b" }
       ]
     },
@@ -165,7 +166,7 @@
         },
         {
           "name": "keyword.control.tangi",
-          "match": "\\b(if|else|match|return|collect|for|impl|trait|test|assert|when|todo|unreachable|parse|mock)\\b"
+          "match": "\\b(if|else|match|return|throw|try|catch|finally|typeof|readonly|new|collect|for|impl|trait|test|assert|when|todo|unreachable|parse|mock)\\b"
         },
         {
           "name": "keyword.control.property.tangi",
@@ -185,7 +186,7 @@
         },
         {
           "name": "keyword.control.import.tangi",
-          "match": "\\b(import|from|export|internal|trusted|as|default)\\b"
+          "match": "\\b(import|from|export|internal|as|default)\\b"
         },
         {
           "name": "storage.type.tangi",
@@ -205,7 +206,7 @@
         },
         {
           "name": "invalid.illegal.keyword.tangi",
-          "match": "\\b(var|class|throw|undefined|any|function)\\b"
+          "match": "\\b(var|class|undefined|any|function)\\b"
         }
       ]
     },
@@ -229,11 +230,11 @@
       "patterns": [
         {
           "name": "support.type.primitive.tangi",
-          "match": "\\b(number|string|bool|boolean|void|unknown)\\b"
+          "match": "\\b(number|string|bool|boolean|void|unknown|never)\\b"
         },
         {
           "name": "support.type.builtin.tangi",
-          "match": "\\b(Result|Option|Array|Promise|JSX|OneOf|Intersect)\\b"
+          "match": "\\b(Result|Option|Array|Promise|JSX|Type|Std|Intersect)\\b"
         },
         {
           "comment": "Generic type parameters: <Type> — only after an identifier",

@@ -10,7 +10,7 @@ DECLARATION = '''export function select<T, U>(options: {
 }
 '''
 
-SOURCE = '''import trusted { select } from "./foreign"
+SOURCE = '''import { select } from "./foreign"
 export fn nextId(): number {
   select({ query: () => ({ id: 7, name: "Ada" }), select: (person) => person.id + 1 })
 }

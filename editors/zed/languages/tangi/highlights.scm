@@ -14,7 +14,12 @@
 "export" @keyword
 "internal" @keyword
 "default" @keyword
-"trusted" @keyword
+"throw" @keyword
+"try" @keyword
+"catch" @keyword
+"finally" @keyword
+"readonly" @keyword
+"typeof" @keyword
 "for" @keyword
 "impl" @keyword
 "trait" @keyword
@@ -122,6 +127,10 @@
 (nullable_type "|" @operator)
 (string_union_type "|" @operator)
 (intersection_type "&" @operator)
+(literal_union_type "|" @operator)
+((type_identifier) @type.builtin
+  (#match? @type.builtin "^(Std|Type)$"))
+(reflection_expression "Type" @type.builtin method: (identifier) @function.builtin)
 ".." @operator
 "..." @operator
 (operator) @operator

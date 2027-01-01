@@ -113,10 +113,7 @@ fn find_def_in_doc(
 pub(super) fn imported_name<'a>(sym: &'a super::index::Symbol, source: &'a str) -> &'a str {
     source
         .get(sym.start..sym.end)
-        .and_then(|text| {
-            text.split_whitespace()
-                .find(|word| !matches!(*word, "trusted" | "for"))
-        })
+        .and_then(|text| text.split_whitespace().find(|word| *word != "for"))
         .filter(|name| name.bytes().all(super::is_word_char))
         .unwrap_or(&sym.name)
 }

@@ -175,6 +175,17 @@ impl TangiLsp {
                 actions.push(action);
             }
             declaration_action(uri, doc, diagnostic, start, end, &mut actions);
+            for (name_end, qualified) in variant_qualifications(&doc.content, start, end, message) {
+                actions.push(action(
+                    uri,
+                    doc,
+                    diagnostic,
+                    &format!("Use `{qualified}`"),
+                    start,
+                    name_end,
+                    qualified,
+                ));
+            }
             let Some(program) = &doc.typed_program else {
                 continue;
             };
@@ -542,6 +553,7 @@ fn annotation_type(ty: &Type, depth: usize) -> Option<String> {
         Type::Number => "number".into(),
         Type::String => "string".into(),
         Type::Bool => "boolean".into(),
+        Type::NumberLiteral(_) | Type::StringLiteral(_) | Type::BoolLiteral(_) => ty.to_string(),
         Type::Unit => "()".into(),
         Type::Array(inner) => format!("Array<{}>", annotation_type(inner, depth + 1)?),
         Type::Promise(inner) => format!("Promise<{}>", annotation_type(inner, depth + 1)?),
@@ -1295,7 +1307,7 @@ mod tests {
     fn inferred_annotations_are_checked_and_do_not_freeze_polymorphism() {
         let uri = Url::from_file_path(std::env::temp_dir().join("tangi-annotation.tg")).unwrap();
         for (text, expected) in [
-            ("const answer = 42\n", Some("const answer: number = 42\n")),
+            ("const answer = 42\n", Some("const answer: 42 = 42\n")),
             (
                 "const flags = [true, false]\n",
                 Some("const flags: Array<boolean> = [true, false]\n"),
@@ -1467,5 +1479,93 @@ mod tests {
         );
         assert!(matches!(nested, Type::Union { variants, .. }
             if matches!(&variants[0].1[0], Type::Applied { name, .. } if name.ends_with("::Level2"))));
+    }
+}
+
+fn variant_qualifications(
+    source: &str,
+    start: usize,
+    end: usize,
+    message: &str,
+) -> Vec<(usize, String)> {
+    let conflict = message.starts_with("variant `")
+        && message.contains(" belongs to `")
+        && message.contains(", but expected `");
+    if !conflict && (!message.starts_with("variant `") || !message.contains(" is ambiguous")) {
+        return Vec::new();
+    }
+    let names: Vec<_> = message
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .collect();
+    let Some((name, owners)) = names.split_first() else {
+        return Vec::new();
+    };
+    let qualified;
+    let (source_name, owners) = if conflict {
+        if names.len() != 3 {
+            return Vec::new();
+        }
+        qualified = format!("{}.{name}", names[1]);
+        (qualified.as_str(), &names[2..])
+    } else {
+        (*name, owners)
+    };
+    let Some(text) = source.get(start..end) else {
+        return Vec::new();
+    };
+    let raw = text.strip_prefix("r#").unwrap_or(text);
+    let Some(rest) = raw.strip_prefix(source_name) else {
+        return Vec::new();
+    };
+    // Constructor spans include arguments; replace only the identifier. Reject
+    // partial words and stale diagnostics before proposing any edit.
+    if !rest.is_empty() && !rest.trim_start().starts_with('(') {
+        return Vec::new();
+    }
+    let name_end = start + text.len() - rest.len();
+    owners
+        .iter()
+        .filter(|owner| {
+            !owner.is_empty()
+                && owner.split('.').all(|part| {
+                    !part.is_empty()
+                        && part.chars().enumerate().all(|(index, ch)| {
+                            ch == '_'
+                                || ch.is_ascii_alphabetic()
+                                || (index > 0 && ch.is_ascii_digit())
+                        })
+                })
+        })
+        .map(|owner| (name_end, format!("{owner}.{name}")))
+        .collect()
+}
+
+#[cfg(test)]
+mod name_resolution_fixes {
+    use super::variant_qualifications;
+
+    #[test]
+    fn qualification_preserves_constructor_arguments_and_raw_spans() {
+        let message = "variant `Shared` is ambiguous — defined in both `First` and `Second`";
+        assert_eq!(
+            variant_qualifications("r#Shared(value: 3)", 0, 18, message),
+            vec![(8, "First.Shared".into()), (8, "Second.Shared".into())],
+        );
+        assert!(variant_qualifications("SharedOther", 0, 11, message).is_empty());
+        assert!(variant_qualifications("Shared", 1, 6, message).is_empty());
+        assert_eq!(
+            variant_qualifications(
+                "First.Shared",
+                0,
+                12,
+                "variant `Shared` belongs to `First`, but expected `Second`",
+            ),
+            vec![(12, "Second.Shared".into())],
+        );
     }
 }

@@ -284,23 +284,27 @@ mod tests {
             (
                 "Array",
                 "from",
-                "Array.from(Array<T>, (T, number) -> U) -> Array<U>",
+                "Array.from(Readonly<Array<T>>, (T, number) -> U) -> Array<U>",
             ),
             (
                 "Map",
                 "mapValues",
-                "Map.mapValues(Map<T, U>, (U, T) -> V) -> Map<T, V>",
+                "Map.mapValues(Readonly<Map<T, U>>, (U, T) -> V) -> Map<T, V>",
             ),
             (
                 "Map",
                 "filter",
-                "Map.filter(Map<T, U>, (U, T) -> boolean) -> Map<T, U>",
+                "Map.filter(Readonly<Map<T, U>>, (U, T) -> boolean) -> Map<T, U>",
             ),
-            ("Set", "map", "Set.map(Set<T>, (T) -> U) -> Set<U>"),
+            (
+                "Set",
+                "map",
+                "Set.map(Readonly<Set<T>>, (T) -> U) -> Set<U>",
+            ),
             (
                 "Set",
                 "filter",
-                "Set.filter(Set<T>, (T) -> boolean) -> Set<T>",
+                "Set.filter(Readonly<Set<T>>, (T) -> boolean) -> Set<T>",
             ),
             (
                 "String",
@@ -334,12 +338,12 @@ mod tests {
             (
                 "Result",
                 "collect",
-                "Result.collect(Array<Result<T, U>>) -> Result<Array<T>, Array<U>>",
+                "Result.collect(Readonly<Array<Result<T, U>>>) -> Result<Array<T>, Array<U>>",
             ),
             (
                 "Array",
                 "partitionMap",
-                "Array.partitionMap(Array<T>, (T) -> Result<U, V>) -> [Array<U>, Array<V>]",
+                "Array.partitionMap(Readonly<Array<T>>, (T) -> Result<U, V>) -> [Array<U>, Array<V>]",
             ),
         ] {
             let hover = hover_stdlib_method(module, method).unwrap();

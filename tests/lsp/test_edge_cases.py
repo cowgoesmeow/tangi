@@ -9,7 +9,7 @@ class TestEdgeCases:
         source = "const answer = 42\nconst copy = answer\nconst pending = answer +"
         result = open_doc(lsp, URI, source)
         assert result.errors
-        assert "number" in hover_text(lsp.hover(URI, 1, 13))
+        assert "answer: 42" in hover_text(lsp.hover(URI, 1, 13))
         assert "answer" in completion_labels(lsp.completion(URI, 2, 14))
 
     def test_empty_file_no_crash(self, lsp):

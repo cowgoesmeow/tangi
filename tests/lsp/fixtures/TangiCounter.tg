@@ -1,4 +1,4 @@
-import trusted { useState } from "react"
+import { useState } from "react"
 
 struct CounterProps {
     label: string,

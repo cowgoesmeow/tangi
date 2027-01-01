@@ -40,8 +40,8 @@ def test_attribute_hover_explains_presentation_only(lsp, tmp_path):
 
 
 @pytest.mark.parametrize("suffix,expected,absent", [
-    ("User.", {"Input", "Patch", "eq", "diff", "patch"}, set()),
-    ("user.", {"name", "active", "eq", "diff", "patch"}, {"Input", "Patch"}),
+    ("User.", {"Input", "Mutation", "Changes", "eq", "diff", "patch", "patchWithChanges"}, {"Patch"}),
+    ("user.", {"name", "active", "eq", "diff", "patch", "patchWithChanges"}, {"Input", "Mutation", "Changes"}),
 ])
 def test_generated_member_completion(lsp, tmp_path, suffix, expected, absent):
     uri = (tmp_path / "members.tg").as_uri()
@@ -55,11 +55,12 @@ def test_generated_member_completion(lsp, tmp_path, suffix, expected, absent):
 
 @pytest.mark.parametrize("expression,member", [
     ("user.eq(user)", "eq"), ("user.diff(user)", "diff"),
-    ("user.patch({})", "patch"), ("User.Input", "Input"), ("User.Patch", "Patch"),
+    ("user.patch({})", "patch"), ("user.patchWithChanges({})", "patchWithChanges"),
+    ("User.Input", "Input"), ("User.Mutation", "Mutation"), ("User.Changes", "Changes"),
 ])
 def test_generated_hover_and_origin(lsp, tmp_path, expression, member):
     uri = (tmp_path / "origin.tg").as_uri()
-    source = MODEL + (f"type Shape = {expression}\n" if member in {"Input", "Patch"} else f"const result = {expression}\n")
+    source = MODEL + (f"type Shape = {expression}\n" if member in {"Input", "Mutation", "Changes"} else f"const result = {expression}\n")
     open_doc(lsp, uri, source)
     line, col = at(source, expression, offset=expression.index(member))
     text = hover_text(lsp.hover(uri, line, col))
@@ -115,7 +116,7 @@ def test_imported_generated_capabilities(lsp, tmp_path):
     uri = (tmp_path / "consumer.tg").as_uri()
     source = 'import { User } from "./model"\nconst user = User { name: "Ada" }\nconst changes = user.diff(user)\nUser.\n'
     open_doc(lsp, uri, source)
-    assert {"Input", "Patch", "eq", "diff", "patch"} <= set(completion_labels(lsp.completion(uri, 3, 5)))
+    assert {"Input", "Mutation", "Changes", "eq", "diff", "patch", "patchWithChanges"} <= set(completion_labels(lsp.completion(uri, 3, 5)))
     position = at(source, "diff")
     locations = def_locations(lsp.goto_definition(uri, *position))
     assert locations and locations[0]["uri"] == producer.as_uri(), locations

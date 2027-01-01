@@ -260,6 +260,27 @@ pub(super) fn is_pipe_context(source: &str, offset: usize) -> bool {
 /// Extract the base type name from a full type string.
 /// e.g., "Array<User>" -> "Array", "Option<string>" -> "Option", "string" -> "string"
 pub(super) fn base_type_name(type_str: &str) -> &str {
+    let type_str = type_str.trim();
+    if let Some(inner) = type_str
+        .strip_prefix("Readonly<")
+        .and_then(|inner| inner.strip_suffix('>'))
+    {
+        return base_type_name(inner);
+    }
+    if type_str.starts_with('"') {
+        return "string";
+    }
+    if matches!(type_str, "true" | "false") {
+        return "boolean";
+    }
+    if type_str
+        .as_bytes()
+        .first()
+        .is_some_and(|c| c.is_ascii_digit() || *c == b'-')
+        && type_str.parse::<f64>().is_ok()
+    {
+        return "number";
+    }
     let base = type_str.split_once('<').map_or(type_str, |(base, _)| base);
     base.rsplit("::").next().unwrap_or(base)
 }
@@ -288,6 +309,18 @@ fn split_top_level(s: &str, delim: char) -> Vec<&str> {
 /// Constructors consume the same container but can require different element shapes.
 /// The receiver is rendered by Type::Display, including parentheses for tuples.
 pub(super) fn accepts_array_elements(expected: &Type, receiver: &str) -> bool {
+    if let Some(inner) = receiver
+        .strip_prefix("Readonly<")
+        .and_then(|inner| inner.strip_suffix('>'))
+    {
+        return accepts_array_elements(expected, inner);
+    }
+    if let Type::Applied { name, args } = expected
+        && name == "Readonly"
+        && let [inner] = args.as_ref()
+    {
+        return accepts_array_elements(inner, receiver);
+    }
     let Type::Array(inner) = expected else {
         return true;
     };
@@ -335,9 +368,12 @@ fn is_base_name_compatible(fn_base: &str, piped_base: &str) -> bool {
 /// Base name of a `Type` for pipe compat without allocating.
 pub(super) fn type_base_name(ty: &Type) -> &str {
     match ty {
-        Type::Number => "number",
+        Type::Applied { name, args } if name == "Readonly" && args.len() == 1 => {
+            type_base_name(&args[0])
+        }
+        Type::Number | Type::NumberLiteral(_) => "number",
         Type::String | Type::StringLiteral(_) => "string",
-        Type::Bool => "boolean",
+        Type::Bool | Type::BoolLiteral(_) => "boolean",
         Type::Unit => "()",
         Type::Undefined => "undefined",
         Type::Null => "null",

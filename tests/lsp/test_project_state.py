@@ -75,7 +75,7 @@ def test_react_19_jsx_signature_keeps_hook_types(lsp, tmp_path):
 def test_watched_foreign_declaration_replaces_prior_diagnostics(lsp, tmp_path):
     lib = tmp_path / "lib.d.ts"
     main = (tmp_path / "app.tg").as_uri()
-    source = 'import trusted { twice } from "./lib"\nexport fn run(): number { twice(1) }\n'
+    source = 'import { twice } from "./lib"\nexport fn run(): number { twice(1) }\n'
     lib.write_text("export declare function twice(n: number): number;")
     assert not open_and_diagnose(lsp, main, source).errors
     lib.write_text("export declare function twice(n: string): number;")
@@ -135,7 +135,7 @@ def test_foreign_dependency_change_preserves_cli_editor_diagnostic_parity(lsp, r
     lib = tmp_path / "lib.d.ts"
     path = tmp_path / "app.tg"
     uri = path.as_uri()
-    source = 'import trusted { twice } from "./lib"\nexport fn run(): number { twice(1) }\n'
+    source = 'import { twice } from "./lib"\nexport fn run(): number { twice(1) }\n'
     path.write_text(source)
     binary = request.config.getoption("--tangi-bin")
     for iteration, (parameter, valid) in enumerate([("number", True), ("string", False), ("number", True)]):
@@ -321,7 +321,7 @@ def test_opaque_workspace_initializer_requires_validation(lsp, tmp_path, result)
     dep = package / "src/index.ts"
     dep.write_text(f"export function value(): {result} {{ return 1; }}\n")
     main = (app / "main.tg").as_uri()
-    source = 'import trusted { value } from "@demo/shared"\nexport const answer = value()\n'
+    source = 'import { value } from "@demo/shared"\nexport const answer = value()\n'
     diagnostics = open_and_diagnose(lsp, main, source).errors
     [error] = [d for d in diagnostics if d["code"] == "E059"]
     assert "typed wrapper" in error["message"]
@@ -336,7 +336,7 @@ def test_component_ref_is_checked_at_the_tangi_attribute(lsp, tmp_path):
     (tmp_path / "sdk.ts").write_text(
         'export function Panel(props: { ref: { current: number } }) { return null; }\n'
     )
-    source = ('import trusted { Panel } from "./sdk"\n'
+    source = ('import { Panel } from "./sdk"\n'
               'export fn view(): JSX.Element { <Panel ref={"bad"} /> }\n')
     main = (tmp_path / "view.tg").as_uri()
     diagnostics = open_and_diagnose(lsp, main, source).errors
@@ -352,7 +352,7 @@ def test_workspace_typescript_navigation_and_sibling_invalidation(lsp, tmp_path,
     dep = package / "src" / f"index.{extension}"
     good = "export function value(): number { return 1; }\n"
     dep.write_text(good)
-    source = ('import trusted { value } from "@demo/shared"\n'
+    source = ('import { value } from "@demo/shared"\n'
               'export fn run(): number { value() }\n')
     main = (app / "main.tg").as_uri()
     assert not open_and_diagnose(lsp, main, source).errors
@@ -431,7 +431,7 @@ def test_rejected_watch_registration_refreshes_declarations_on_edit(request, tmp
 
         lib = app / "lib.d.ts"
         uri = (app / "main.tg").as_uri()
-        source = 'import trusted { twice } from "./lib"\nexport fn run(): number { twice(1) }\n'
+        source = 'import { twice } from "./lib"\nexport fn run(): number { twice(1) }\n'
         lib.write_text("export declare function twice(n: number): number;")
         assert not open_and_diagnose(client, uri, source).errors
         for version, ty in [(2, "string"), (3, "number")]:

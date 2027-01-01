@@ -28,10 +28,10 @@ def annotations(lsp, uri, line=0, only=None):
 
 
 @pytest.mark.parametrize("source, expected", [
-    ('const answer = 42\n', 'const answer: number = 42\n'),
-    ('export const greeting = "hello"\n', 'export const greeting: string = "hello"\n'),
+    ('const answer = 42\n', 'const answer: 42 = 42\n'),
+    ('export const greeting = "hello"\n', 'export const greeting: "hello" = "hello"\n'),
     ('const flags = [true, false]\n', 'const flags: Array<boolean> = [true, false]\n'),
-    ('const /* keep */ answer = 42\n', 'const /* keep */ answer: number = 42\n'),
+    ('const /* keep */ answer = 42\n', 'const /* keep */ answer: 42 = 42\n'),
 ])
 def test_inferred_annotation_rechecks_unsaved_source(lsp, source, expected):
     assert not open_doc(lsp, URI, source).errors
@@ -67,7 +67,7 @@ def test_annotation_checks_its_binding_without_blocking_on_unrelated_errors(lsp)
     assert open_doc(lsp, URI, source).errors
     action = next(a for a in annotations(lsp, URI, only=["refactor.rewrite"])
                   if a["title"] == "Add inferred type annotation")
-    assert apply_action(source, URI, action) == source.replace("answer =", "answer: number =")
+    assert apply_action(source, URI, action) == source.replace("answer =", "answer: 42 =")
 
 
 def test_import_uses_unsaved_export_snapshot(lsp, tmp_path):
@@ -92,7 +92,7 @@ def test_common_annotation_mismatch_fix_preserves_comment(lsp):
     diagnostic = next(d for d in open_doc(lsp, URI, source).all
                       if 'binding annotation' in d['message'])
     for action in actions_for(lsp, URI, diagnostic, only=["quickfix"]):
-        if action['title'] == 'Change type to `string`':
+        if action['title'] == 'Change type to `"hello"`':
             fixed = apply_action(source, URI, action)
             assert '/* preserve */' in fixed
             assert not open_doc(lsp, URI, fixed).errors
@@ -120,11 +120,11 @@ def test_annotation_selection_end_is_exclusive(lsp):
     })
     actions = result_list(lsp.wait_response(request))
     assert [apply_action(source, URI, action) for action in actions] == [
-        'const a: number = 1\nconst b = 2\n',
+        'const a: 1 = 1\nconst b = 2\n',
     ]
     cursor_actions = annotations(lsp, URI, line=1, only=["refactor.rewrite"])
     assert [apply_action(source, URI, action) for action in cursor_actions] == [
-        'const a = 1\nconst b: number = 2\n',
+        'const a = 1\nconst b: 2 = 2\n',
     ]
 
 
@@ -140,7 +140,7 @@ def test_third_party_diagnostics_do_not_suppress_tangi_fix(lsp):
         "context": {"diagnostics": [diagnostic, linter], "only": ["quickfix"]},
     })
     action = next(a for a in result_list(lsp.wait_response(request))
-                  if a["title"] == "Change type to `string`")
+                  if a["title"] == 'Change type to `"hello"`')
     fixed = apply_action(source, URI, action)
-    assert fixed == 'const answer: string = "hello"\n'
+    assert fixed == 'const answer: "hello" = "hello"\n'
     assert not open_doc(lsp, URI, fixed).errors
