@@ -99,6 +99,19 @@ try {
   count++;
   for (const page of globSync("src/content/docs/**/*.md")) {
     const text = readFileSync(page, "utf8");
+    if (page.endsWith("/tutorials/roster.md") || page.endsWith("/tutorials/updates.md")) {
+      const cwd = mkdtempSync(join(suite, "board-"));
+      const snippets = [...text.matchAll(/^```tg\n([\s\S]*?)^```/gm)];
+      const file = page.endsWith("/roster.md") ? "roster.tg" : "board.tg";
+      const run = build(cwd, file, snippets.map(([, code]) => code).join("\n"));
+      const caller = [...text.matchAll(/^```ts\n([\s\S]*?)^```/gm)]
+        .map(([, code]) => code)
+        .join("\n");
+      assert.ok(caller);
+      writeFileSync(join(cwd, "try.ts"), caller);
+      run("bun", "try.ts");
+      count += snippets.length;
+    }
     if (page.endsWith("/tutorials/boundaries.md")) {
       const cwd = mkdtempSync(join(suite, "boundaries-"));
       const adapter = text.match(/^```ts title="boundary.ts"\n([\s\S]*?)^```/m)?.[1];

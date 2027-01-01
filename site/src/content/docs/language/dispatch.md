@@ -1,6 +1,6 @@
 ---
 title: Edit a delivery without losing data
-description: Build a dispatch queue with Tangi 0.51. Validate the package count, protect the address, save just the edits and send a smaller view to a driver.
+description: Build a dispatch queue. Validate the package count, protect the address, save just the edits and send a smaller view to a driver.
 ---
 
 A dispatcher has two tabs open. In one, she changes a delivery from two parcels to three. Meanwhile a colleague changes the route in the other tab. If the first tab saves the whole form, it quietly puts the delivery back on the old route.

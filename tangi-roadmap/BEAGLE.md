@@ -2,7 +2,7 @@
 
 [Execution order](TASKS.md) · [Roadmap](README.md)
 
-Accepted direction for planning, not available syntax or a release announcement. These decisions supersede conflicting older proposals for this cycle. Reopen a decision for a concrete counterexample, not to add another convenience spelling. The goal is to remove workarounds while preserving JS behavior and useful diagnostics for both languages.
+The design decisions below explain the 0.52.0 scope. See the [release notes](../CHANGELOG.md) for user-facing changes and [qualification results](TASKS.md#external-acceptance) for the limits of the migration.
 
 ## Simplification review
 

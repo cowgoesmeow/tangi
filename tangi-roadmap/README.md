@@ -44,7 +44,7 @@ These are related failures, not proof of a single implementation defect. Plan th
 | C5 | 0.49 | First-class contracts, generated properties, structural proofs and caller obligations | C2–C4, A3 | [Shipped 0.49](https://github.com/cowgoesmeow/tangi/tree/v0.49.0/tangi-roadmap); see V00 for suspension |
 | D | 0.50 | [Derives and branded values](DESIGN-DECISIONS.md) | C5 suspension | [Shipped](https://github.com/cowgoesmeow/tangi/tree/v0.50.0/tangi-roadmap) |
 | J2 | 0.51 | JavaScript interop, mutations and predictable lowering | D | [Shipped](https://github.com/cowgoesmeow/tangi/tree/v0.51.0/tangi-roadmap) |
-| B | 0.52 | [Replace Beagle workarounds without changing consumer behavior](BEAGLE.md) | J2 | [Planned](TASKS.md) |
+| B | 0.52 | [Replace Beagle workarounds and test consumer compatibility](BEAGLE.md) | J2 | [Qualification and remaining differences](TASKS.md) |
 
 
 ## 0.41 — Make intent checkable, including for agents

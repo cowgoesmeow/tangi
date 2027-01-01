@@ -5,6 +5,10 @@ description: Build the same small applications in Tangi and TypeScript, then run
 
 Choose a project and try its success and failure paths. Already have a working app? Try breaking it before a customer does.
 
+## Build for another app
+
+[Build a roster](/tutorials/roster/) that gives each screen the right return type and keeps credentials out of notices. Then [keep a live board current](/tutorials/updates/) when edits arrive faster than you can publish them.
+
 ## Correctness · What did the tests miss?
 
 [Choose a check](/correctness/) or follow one incident from symptom to regression test:

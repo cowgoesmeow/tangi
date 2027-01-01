@@ -105,6 +105,15 @@ export fn sample(): number {
     expected: "3",
   },
   {
+    module: "Secret",
+    title: "Keep the token out of a serialized request log",
+    source: `export fn sample(): string {
+    const token = Secret.wrap("demo-token")
+    JSON.stringify(token) |> Option.unwrapOr("unavailable")
+}`,
+    expected: '"[REDACTED]"',
+  },
+  {
     module: "Debug",
     title: "Trace a payment without printing its token",
     source: `struct Payment { amount: number, #[sensitive] token: string }
@@ -145,7 +154,7 @@ export fn sample(): number {
     module: "Property",
     title: "Check that reversing twice restores the list",
     source: `export fn sample(): string {
-    Property.arrays(17, 100, (xs) => Array.reverse(Array.reverse(xs)).eq(xs))
+    Property.arrays(17, 100, (xs) => Array.reverse(Array.reverse(Array.map(xs, (x) => x))).eq(xs))
     "100 samples passed"
 }`,
     expected: "100 samples passed",
