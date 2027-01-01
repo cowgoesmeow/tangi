@@ -78,7 +78,7 @@ import { read } from "./bridge"
 export fn answer(): number { read(selected()) }
 `);
     run(dir, cli, "check", `entry.${target}.tg`);
-    run(dir, cli, "build", `entry.${target}.tg`, "--emit", "js", "--out-dir", `lib-${target}`);
+    run(dir, cli, "build", `entry.${target}.tg`, "--emit", "js", "--dependencies", "emit", "--out-dir", `lib-${target}`);
     const map = json(dir, `lib-${target}/bridge.js.map`);
     assert.deepEqual(map.sources, ["../bridge.ts"]);
   }

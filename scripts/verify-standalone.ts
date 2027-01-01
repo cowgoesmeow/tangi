@@ -26,7 +26,7 @@ function build(release: string, fee: string) {
   write("shipping.tg", source(fee));
   run(app, cli, "fmt", "--check", "shipping.tg");
   run(app, cli, "check", "shipping.tg");
-  run(app, cli, "build", "shipping.tg", "--emit", "js", "--out-dir", release);
+  run(app, cli, "build", "shipping.tg", "--emit", "js", "--dependencies", "emit", "--out-dir", release);
   renameSync(join(app, release), join(root, release));
 }
 function deploy(release: string, expected: string) {
@@ -73,7 +73,7 @@ try {
   assert.equal(run(app, bun, "dev.ts"), "$2.50");
   deploy("v1", "$2.50");
   write("shipping.tg", source('"bad"'));
-  const failed = spawnSync(cli, ["build", "shipping.tg", "--emit", "js", "--out-dir", "broken"], options(app));
+  const failed = spawnSync(cli, ["build", "shipping.tg", "--emit", "js", "--dependencies", "emit", "--out-dir", "broken"], options(app));
   assert.equal(failed.status, 1, failed.stderr);
   assert.match(failed.stderr, /shipping\.tg:4:/);
   assert(!existsSync(join(app, "broken/shipping.js")));
