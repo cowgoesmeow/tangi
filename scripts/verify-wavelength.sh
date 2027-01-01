@@ -225,8 +225,10 @@ for stage in "${stages[@]}"; do
       if [[ $stage == install ]]; then
         "$previous" api snapshot "${api[@]}" --output "$work/installed.json"
       else
-        "$candidate" api check "$work/installed.json" "${api[@]}" --json
-        "$candidate" api check "$work/installed.json" "${api[@]}" --rollback --json
+        # API checking also resolves the package's source entry. On rollback
+        # only the restored compiler understands the restored import syntax.
+        "$cli" api check "$work/installed.json" "${api[@]}" --json
+        "$cli" api check "$work/installed.json" "${api[@]}" --rollback --json
       fi
     )
   fi
