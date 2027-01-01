@@ -49,7 +49,7 @@ reject([
   ["person.assert({ name: name, age: age }).name", "person.assert({ name: name, age: age }).missing", "E021", "person.assert({ name: name, age: age }).".length],
   ["greet(name, age)", "greet(1, age)"],
   ["greet(name, age)", 'greet(name, "bad")', "TS2345", 'greet(name, '.length],
-  ["z.number()?.min(0)", 'z.number()?.min("zero")', "TS2345", 'z.number()?.min('.length],
+  ["z.number().min(0)", 'z.number().min("zero")', "TS2345", 'z.number().min('.length],
   ["schema.parse({ name: name, age: age })", "schema.missing({ name: name, age: age })", "TS2339", 0],
 ]);
 console.log("PASS: Zod, ArkType and Valibot inferred data and Result failures; real React TSX; TS 5.9/6/7 strict consumers and negative spans");

@@ -13,7 +13,7 @@ const run = (exe: string, args: string[]) => spawnSync(exe, args, { cwd: workspa
 const clean = (text: string) => text.replace(/\x1b\[[0-9;]*m/g, "");
 const importsFor = (expression: string) => {
   const names = Object.keys(linked).filter(name => expression.includes(name + "("));
-  return `import trusted { ${names.join(", ")} } from "@fixture/language"\n`;
+  return `import { ${names.join(", ")} } from "@fixture/language"\n`;
 };
 const positives = [
   ['constraint', 'number', 'constrained({ id: 7 }).id', 7],

@@ -1,4 +1,4 @@
-import trusted { Panel, buttonRef, onButtonClick } from "./sdk"
+import { Panel, buttonRef, onButtonClick } from "./sdk"
 
 export fn view(label: string): JSX.Element {
     <Panel title={label} ref={buttonRef}>

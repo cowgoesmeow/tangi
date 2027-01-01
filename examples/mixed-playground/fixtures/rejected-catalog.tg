@@ -1,2 +1,2 @@
-import trusted { unitPrice } from "../packages/catalog/index"
+import { unitPrice } from "../packages/catalog/index"
 export fn invalid(): number { unitPrice(42) }

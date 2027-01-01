@@ -1,4 +1,4 @@
-import trusted { selected, inserted, increment, stream, doubled } from "./sdk"
+import { selected, inserted, increment, stream, doubled } from "./sdk"
 
 export fn kysely(id: number): string {
     const row = selected(id)
