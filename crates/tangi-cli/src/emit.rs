@@ -22,6 +22,7 @@ use super::{compile_checked, read_fl_file, source_relative_to_cwd};
 pub(super) enum Emit {
     Ts,
     Js,
+    Dts,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash, clap::ValueEnum)]
@@ -37,6 +38,7 @@ type Sources<'a> = BTreeMap<PathBuf, Cow<'a, str>>;
 struct SourceInput<'a> {
     path: PathBuf,
     code: Cow<'a, str>,
+    declaration_code: Option<Cow<'a, str>>,
     has_jsx: bool,
 }
 
@@ -45,6 +47,7 @@ impl From<CompiledFile> for SourceInput<'static> {
         Self {
             path: input.source_path,
             code: Cow::Owned(input.code),
+            declaration_code: input.declaration_code.map(Cow::Owned),
             has_jsx: input.has_jsx,
         }
     }
@@ -55,6 +58,7 @@ impl<'a> From<&'a CompiledFile> for SourceInput<'a> {
         Self {
             path: input.source_path.clone(),
             code: Cow::Borrowed(&input.code),
+            declaration_code: input.declaration_code.as_deref().map(Cow::Borrowed),
             has_jsx: input.has_jsx,
         }
     }
@@ -180,6 +184,7 @@ pub(super) fn watch_dependencies(dependencies: &mut BTreeSet<PathBuf>) -> Result
 
 struct SourceGraph<'a> {
     sources: Sources<'a>,
+    declarations: Sources<'a>,
     originals: BTreeMap<PathBuf, PathBuf>,
     edges: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
     rewrite_maps: BTreeMap<PathBuf, SourceMap>,
@@ -616,6 +621,7 @@ fn source_graph_with_dependencies<'a>(
 ) -> Result<SourceGraph<'a>> {
     let _graph = tangi_core::timings::GRAPH.start();
     let mut sources = Sources::new();
+    let mut declarations = Sources::new();
     let mut originals = BTreeMap::new();
     let mut pending = BTreeSet::new();
     let mut visited = BTreeSet::new();
@@ -632,6 +638,9 @@ fn source_graph_with_dependencies<'a>(
         } else {
             "ts"
         });
+        if let Some(code) = input.declaration_code {
+            declarations.insert(path.clone(), code);
+        }
         originals.insert(path.clone(), source.clone());
         ensure!(
             sources.insert(path, input.code).is_none(),
@@ -670,6 +679,9 @@ fn source_graph_with_dependencies<'a>(
                         path.set_extension("tsx");
                     }
                     originals.insert(path.clone(), file.clone());
+                    if let Some(code) = compiled.declaration_code {
+                        declarations.insert(path.clone(), Cow::Owned(code));
+                    }
                     sources.insert(path.clone(), Cow::Owned(compiled.code));
                 }
                 path
@@ -684,35 +696,38 @@ fn source_graph_with_dependencies<'a>(
             if dependencies == Dependencies::Emit {
                 commonjs_dependencies(&file, code, &mut targets, false, Some(&root))?;
             }
+            let mut resolve = |name: &str, _: bool| {
+                let mut resolved = BTreeSet::new();
+                let target = resolutions.resolve(&file, name, &mut resolved)?;
+                has_external_requests |= resolved.is_empty();
+                if dependencies == Dependencies::Preserve
+                    && resolved
+                        .iter()
+                        .any(|path| !path.extension().is_some_and(|ext| ext == "tg"))
+                {
+                    has_external_requests = true;
+                    targets.extend(resolved);
+                    return Ok(None);
+                }
+                targets.extend(resolved);
+                validate_deployment_request(&file, target.as_deref().unwrap_or(name), &root)?;
+                Ok(target)
+            };
+            let jsx = path.extension().is_some_and(|ext| ext == "tsx");
             let map = rewrite_inner(
                 &file,
-                path.extension().is_some_and(|ext| ext == "tsx"),
+                jsx,
                 code,
                 requests,
-                |name, _| {
-                    let mut resolved = BTreeSet::new();
-                    let target = resolutions.resolve(&file, name, &mut resolved)?;
-                    has_external_requests |= resolved.is_empty();
-                    if dependencies == Dependencies::Preserve
-                        && resolved
-                            .iter()
-                            .any(|path| !path.extension().is_some_and(|ext| ext == "tg"))
-                    {
-                        // The host owns these modules, including their transitive
-                        // facades and type-only edges. Never copy or deploy them.
-                        has_external_requests = true;
-                        targets.extend(resolved);
-                        return Ok(None);
-                    }
-                    targets.extend(resolved);
-                    validate_deployment_request(&file, target.as_deref().unwrap_or(name), &root)?;
-                    Ok(target)
-                },
+                &mut resolve,
                 matches!(
                     file.extension().and_then(|ext| ext.to_str()),
                     Some("ts" | "tsx" | "mts" | "cts")
                 ) && !copied_module(&file),
             )?;
+            if let Some(code) = declarations.get_mut(&path) {
+                rewrite_inner(&file, jsx, code, requests, resolve, false)?;
+            }
             if let Some(map) = map {
                 rewrite_maps.insert(path.clone(), map);
             }
@@ -730,6 +745,7 @@ fn source_graph_with_dependencies<'a>(
     }
     Ok(SourceGraph {
         sources,
+        declarations,
         originals,
         edges,
         rewrite_maps,
@@ -943,6 +959,9 @@ fn pin_portable_imports(
 // not original ones. Relocate existing tokens rather than composing in reverse.
 fn relocate_map(map: &SourceMap, rewrite: &SourceMap, interpolate: bool) -> Result<SourceMap> {
     let mut builder = SourceMapBuilder::default();
+    if let Some(file) = map.get_file() {
+        builder.set_file(file);
+    }
     let sources: Vec<_> = map.get_sources().collect();
     let contents = map
         .get_source_contents()
@@ -1206,6 +1225,9 @@ fn selected_sources(graph: &SourceGraph, selected: &BTreeSet<PathBuf>) -> BTreeS
 fn expected_outputs(sources: &Sources<'_>, prefix: &Path, mode: Emit) -> Result<BTreeSet<PathBuf>> {
     let mut expected = BTreeSet::new();
     for path in sources.keys() {
+        if mode == Emit::Dts && path.extension().is_some_and(|ext| ext == "cjs") {
+            continue;
+        }
         if copied_module(path) {
             expected.insert(output_path(path, prefix)?.to_owned());
             continue;
@@ -1215,9 +1237,15 @@ fn expected_outputs(sources: &Sources<'_>, prefix: &Path, mode: Emit) -> Result<
             Emit::Ts => {
                 expected.insert(path.to_owned());
                 expected.insert(path.with_extension("d.tg.ts"));
+                expected.insert(path.with_extension("d.tg.ts.map"));
+            }
+            Emit::Dts => {
+                for extension in ["d.ts", "d.ts.map"] {
+                    expected.insert(path.with_extension(extension));
+                }
             }
             Emit::Js => {
-                for extension in ["js", "js.map", "d.ts"] {
+                for extension in ["js", "js.map", "d.ts", "d.ts.map"] {
                     expected.insert(path.with_extension(extension));
                 }
             }
@@ -1262,6 +1290,7 @@ fn check_helper_collision(sources: &Sources<'_>, prefix: &Path) -> Result<()> {
 }
 
 fn emit_typescript_sources(
+    companion_roots: Option<(&Path, &Path)>,
     cwd: &Path,
     graph: &SourceGraph,
     mode: Emit,
@@ -1271,19 +1300,42 @@ fn emit_typescript_sources(
         // The in-memory cache already validated this complete source graph.
         return Ok(Files::new());
     }
-    Project::open(cwd)
-        .map_err(anyhow::Error::msg)?
-        .emit_configured_sources(
-            graph
-                .sources
-                .iter()
-                .filter(|(path, _)| !copied_module(path))
-                .map(|(path, code)| (path, code.as_ref())),
-            &graph.originals,
-            mode == Emit::Js,
-            selected,
-        )
-        .map_err(anyhow::Error::msg)
+    let emit = |declarations: bool, javascript: bool| {
+        Project::open(cwd)
+            .map_err(anyhow::Error::msg)?
+            .emit_configured_sources(
+                companion_roots,
+                graph
+                    .sources
+                    .iter()
+                    .filter(|(path, _)| !copied_module(path))
+                    .map(|(path, code)| {
+                        (
+                            path,
+                            if declarations {
+                                graph.declarations.get(path).unwrap_or(code).as_ref()
+                            } else {
+                                code.as_ref()
+                            },
+                        )
+                    }),
+                &graph.originals,
+                javascript,
+                selected,
+            )
+            .map_err(anyhow::Error::msg)
+    };
+    if graph.declarations.is_empty() {
+        return emit(false, mode == Emit::Js);
+    }
+    let mut outputs = emit(true, false)?;
+    if mode == Emit::Js {
+        outputs.extend(emit(false, true)?.into_iter().filter(|(path, _)| {
+            !path.to_string_lossy().ends_with(".d.ts")
+                && !path.to_string_lossy().ends_with(".d.ts.map")
+        }));
+    }
+    Ok(outputs)
 }
 
 fn helper_outputs(helpers: bool) -> Result<Files> {
@@ -1326,7 +1378,7 @@ fn artifacts_with_selection<'cache>(
         return helper_outputs(helpers).map(Cow::Owned);
     }
     // JS deployment also produces declarations, which need type-only dependencies.
-    let traverse = (mode == Emit::Js).then_some(Requests::All);
+    let traverse = (mode != Emit::Ts).then_some(Requests::All);
     let graph =
         source_graph_with_dependencies(cwd, inputs, traverse, prefix, None, layout.dependencies)?;
     let standalone = selected.is_some();
@@ -1345,10 +1397,16 @@ fn artifacts_with_selection<'cache>(
         layout.dependencies == Dependencies::Preserve && graph.has_external_requests;
     let roots =
         (preserve_hosts && selected.is_none()).then(|| graph.sources.keys().cloned().collect());
-    let mut emitted =
-        emit_typescript_sources(cwd, &graph, mode, selected.as_ref().or(roots.as_ref()))?;
+    let mut emitted = emit_typescript_sources(
+        (mode == Emit::Ts).then_some((prefix, layout.directory)),
+        cwd,
+        &graph,
+        mode,
+        selected.as_ref().or(roots.as_ref()),
+    )?;
     let SourceGraph {
         sources,
+        declarations,
         originals,
         mut rewrite_maps,
         ..
@@ -1367,6 +1425,9 @@ fn artifacts_with_selection<'cache>(
             .context("missing original module path")?;
         tangi_core::timings::record_path("emitted", original);
         if copied_module(path) {
+            if mode == Emit::Dts && path.extension().is_some_and(|ext| ext == "cjs") {
+                continue;
+            }
             let target = output_path(path, prefix)?.to_owned();
             outputs.insert(target, copy_module(path, code, include_sources)?);
             continue;
@@ -1379,6 +1440,10 @@ fn artifacts_with_selection<'cache>(
         };
         let source_rewrite = rewrite_maps.remove(path);
         let mut declaration = take("d.ts")?;
+        let declaration_map = take("d.ts.map")?;
+        let declaration_code = declarations
+            .get(path)
+            .map_or(code.as_ref(), |code| code.as_ref());
         let path = output_path(path, prefix)?;
         let destination = cwd.join(layout.directory).join(path);
         let location = SourceMapLocation {
@@ -1386,9 +1451,60 @@ fn artifacts_with_selection<'cache>(
             module: original,
             package: cwd,
         };
+        let declaration_path =
+            path.with_extension(if mode == Emit::Ts { "d.tg.ts" } else { "d.ts" });
+        let map_path = declaration_path.with_extension("ts.map");
+        // TSRS maps both ends of a declaration name. Preserve that range
+        // when composing through Oxc's point mappings.
+        let mut declaration_map = compose_with_ranges(
+            Some(&declaration),
+            &declaration_path,
+            declaration_code,
+            declaration_map,
+            Some(&location),
+            false,
+            None,
+        )?;
+        if preserve_hosts && mode != Emit::Ts {
+            if let Some(rewrite) = rewrite_inner(
+                &declaration_path,
+                false,
+                &mut declaration,
+                Requests::All,
+                |name, _| preserved_request(&location, prefix, name),
+                true,
+            )? {
+                let original = SourceMap::from_json_string(&declaration_map)?;
+                declaration_map = deployment_map(relocate_map(&original, &rewrite, true)?, false)?;
+            }
+        }
+        // TypeScript uses the JS spelling; the preserved TS companion has a
+        // different declaration filename and therefore a different map URL.
+        if mode == Emit::Ts {
+            declaration = declaration.replace(
+                &format!(
+                    "sourceMappingURL={}",
+                    path.with_extension("d.ts.map")
+                        .file_name()
+                        .context("missing map filename")?
+                        .to_string_lossy()
+                ),
+                &format!(
+                    "sourceMappingURL={}",
+                    map_path
+                        .file_name()
+                        .context("missing map filename")?
+                        .to_string_lossy()
+                ),
+            );
+        }
+        outputs.insert(map_path, declaration_map);
         match mode {
             Emit::Ts => {
                 insert_typescript(&mut outputs, path, code, declaration, &location, prefix)?
+            }
+            Emit::Dts => {
+                outputs.insert(declaration_path, declaration);
             }
             Emit::Js => {
                 let js = path.with_extension("js");
@@ -1424,12 +1540,6 @@ fn artifacts_with_selection<'cache>(
                         metadata["names"] = coordinates["names"].take();
                         map = metadata.to_string();
                     }
-                    rewrite(
-                        &path.with_extension("d.ts"),
-                        &mut declaration,
-                        Requests::All,
-                        rebase,
-                    )?;
                 }
                 outputs.insert(path.with_extension("js.map"), map);
                 outputs.insert(path.with_extension("d.ts"), declaration);
@@ -1762,7 +1872,15 @@ fn insert_typescript(
     prefix: &Path,
 ) -> Result<()> {
     let mut body = relocate_inline_map(code, location)?;
-    rebase_adapters(path, location, prefix, &mut body, &mut declaration)?;
+    if let Some(rewrite) = rebase_adapters(path, location, prefix, &mut body, &mut declaration)? {
+        let map_path = path.with_extension("d.tg.ts.map");
+        let map = outputs.get(&map_path).context("missing declaration map")?;
+        let original = SourceMap::from_json_string(map)?;
+        outputs.insert(
+            map_path,
+            deployment_map(relocate_map(&original, &rewrite, true)?, false)?,
+        );
+    }
     outputs.insert(path.with_extension("d.tg.ts"), declaration);
     outputs.insert(path.to_owned(), body);
     Ok(())
@@ -1776,7 +1894,7 @@ fn rebase_adapters(
     prefix: &Path,
     body: &mut String,
     declaration: &mut String,
-) -> Result<()> {
+) -> Result<Option<SourceMap>> {
     let rebase = |name: &str, type_only: bool| {
         let mut targets = BTreeSet::new();
         resolve_target(location.module, name, &mut targets, type_only)?;
@@ -1806,11 +1924,13 @@ fn rebase_adapters(
     };
     let jsx = path.extension().is_some_and(|ext| ext == "tsx");
     rewrite_inner(path, jsx, body, Requests::All, rebase, false)?;
-    rewrite(
+    rewrite_inner(
         &path.with_extension("d.ts"),
+        false,
         declaration,
         Requests::All,
-        |name| rebase(name, true),
+        |name, _| rebase(name, true),
+        true,
     )
 }
 
@@ -2032,6 +2152,18 @@ fn compose(
     include_sources: bool,
     rewrite: Option<SourceMap>,
 ) -> Result<String> {
+    compose_with_ranges(None, js, code, outer, location, include_sources, rewrite)
+}
+
+fn compose_with_ranges(
+    declaration: Option<&str>,
+    js: &Path,
+    code: &str,
+    outer: String,
+    location: Option<&SourceMapLocation<'_>>,
+    include_sources: bool,
+    rewrite: Option<SourceMap>,
+) -> Result<String> {
     let _maps = tangi_core::timings::MAPS.start();
     let Some(mut inner) = inline_map(code)? else {
         if let Some(location) = location {
@@ -2048,7 +2180,13 @@ fn compose(
     if let Some(location) = location {
         inner.set_sources(location.sources(&inner)?);
     }
-    compose_maps(js, &inner, &outer, false, include_sources)
+    let ranges = declaration
+        .zip(inner.get_source_content(0))
+        .map(|(output, source)| DeclarationRanges {
+            output: output.lines().collect(),
+            source: source.lines().collect(),
+        });
+    compose_mapped(js, &inner, &outer, false, include_sources, ranges)
 }
 
 // Keep a per-source freshness check for editor navigation without publishing source text.
@@ -2076,12 +2214,99 @@ fn deployment_map(mut map: SourceMap, include_sources: bool) -> Result<String> {
     Ok(json)
 }
 
+struct DeclarationRanges<'a> {
+    output: Vec<&'a str>,
+    source: Vec<&'a str>,
+}
+
+impl<'a> DeclarationRanges<'a> {
+    fn suffix(line: &'a str, col: u32) -> Option<&'a str> {
+        if line.is_ascii() {
+            return line.get(col as usize..);
+        }
+        let mut units = 0;
+        for (byte, ch) in line.char_indices() {
+            if units == col {
+                return Some(&line[byte..]);
+            }
+            units += ch.len_utf16() as u32;
+        }
+        None
+    }
+
+    fn identifier(&self, row: u32, col: u32, line: u32, column: u32) -> Option<(u32, u32, u32)> {
+        let output = Self::suffix(self.output.get(row as usize)?, col)?;
+        let end = output
+            .find(|c: char| !c.is_alphanumeric() && c != '_' && c != '$')
+            .unwrap_or(output.len());
+        let name = output.get(..end).filter(|s| !s.is_empty())?;
+        let source = Self::suffix(self.source.get(line as usize)?, column)?;
+        let matches = |s: &str| {
+            s.strip_prefix(name)
+                .is_some_and(|tail| !tail.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+        };
+        let width = name.encode_utf16().count() as u32;
+        if matches(source) {
+            return Some((line, column, width));
+        }
+        // Generated members have no identifier of their own. Their owner
+        // (e.g. the struct carrying derive(Patch)) is the definition site.
+        if source.starts_with("#[") && output[end..].starts_with(':') {
+            for (index, text) in self.source.iter().enumerate().skip(line as usize) {
+                let text = text.trim_start();
+                if text.starts_with("#[") || text.is_empty() {
+                    continue;
+                }
+                let rest = text
+                    .strip_prefix("export ")
+                    .unwrap_or(text)
+                    .strip_prefix("struct ")?;
+                let owner = rest
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .next()?;
+                return Some((
+                    index as u32,
+                    (self.source[index].len() - rest.len()) as u32,
+                    owner.encode_utf16().count() as u32,
+                ));
+            }
+        }
+        if source.starts_with("impl ") {
+            let needle = format!("fn {name}(");
+            for (index, text) in self.source.iter().enumerate().skip(line as usize) {
+                if let Some(prefix) = text.split_once(&needle).map(|pair| pair.0) {
+                    return Some((
+                        index as u32,
+                        prefix.encode_utf16().count() as u32 + 3,
+                        width,
+                    ));
+                }
+                if text.trim() == "}" {
+                    break;
+                }
+            }
+        }
+        None
+    }
+}
+
 fn compose_maps(
     js: &Path,
     inner: &SourceMap,
     outer: &str,
     interpolate: bool,
     include_sources: bool,
+) -> Result<String> {
+    compose_mapped(js, inner, outer, interpolate, include_sources, None)
+}
+
+fn compose_mapped(
+    js: &Path,
+    inner: &SourceMap,
+    outer: &str,
+    interpolate: bool,
+    include_sources: bool,
+    ranges: Option<DeclarationRanges<'_>>,
 ) -> Result<String> {
     let outer = SourceMap::from_json_string(outer)?;
     let table = inner.generate_lookup_table();
@@ -2091,7 +2316,53 @@ fn compose_maps(
             .and_then(|n| n.to_str())
             .context("invalid JS filename")?,
     );
+    let mut end = None;
+    let mut namespace = None;
+    let mut previous_row = None;
     for token in outer.get_tokens() {
+        let position = (token.get_dst_line(), token.get_dst_col());
+        if let Some(ranges) = &ranges
+            && previous_row != Some(position.0)
+        {
+            previous_row = Some(position.0);
+            let line = ranges
+                .output
+                .get(position.0 as usize)
+                .copied()
+                .unwrap_or_default();
+            if !line.starts_with(char::is_whitespace) {
+                namespace = None;
+            }
+            // TSRS may omit a namespace member's own segment when the
+            // generated helper shares its origin with the previous helper.
+            if let Some((source_row, source_col, width)) = namespace
+                && let Some(binding) = line
+                    .trim_start()
+                    .strip_prefix("var ")
+                    .or_else(|| line.trim_start().strip_prefix("type "))
+                && let Some((symbol, _)) = binding.split_once([':', ' ', '<'])
+            {
+                let start = (line.len() - binding.len()) as u32;
+                let finish = start + symbol.encode_utf16().count() as u32;
+                if finish < position.1 {
+                    map.add_token(position.0, start, source_row, source_col, Some(0), None);
+                    map.add_token(
+                        position.0,
+                        finish,
+                        source_row,
+                        source_col + width,
+                        Some(0),
+                        None,
+                    );
+                }
+            }
+        }
+        if let Some((at, line, column, source)) = end.take()
+            && at == position
+        {
+            map.add_token(position.0, position.1, line, column, source, None);
+            continue;
+        }
         if let Some(origin) = inner.lookup_token(&table, token.get_src_line(), token.get_src_col())
         {
             let name = origin
@@ -2099,6 +2370,45 @@ fn compose_maps(
                 .and_then(|id| inner.get_name(id))
                 .or_else(|| token.get_name_id().and_then(|id| outer.get_name(id)))
                 .map(|name| map.add_name(name));
+            if let Some(ranges) = &ranges
+                && origin.get_source_id() == Some(0)
+                && let Some((line, column, width)) = ranges.identifier(
+                    position.0,
+                    position.1,
+                    origin.get_src_line(),
+                    origin.get_src_col(),
+                )
+            {
+                map.add_token(
+                    position.0,
+                    position.1,
+                    line,
+                    column,
+                    origin.get_source_id(),
+                    name,
+                );
+                let output =
+                    DeclarationRanges::suffix(ranges.output[position.0 as usize], position.1)
+                        .expect("mapped identifier");
+                if ranges.output[position.0 as usize]
+                    .strip_suffix(output)
+                    .is_some_and(|prefix| prefix.ends_with("namespace "))
+                {
+                    namespace = Some((line, column, width));
+                }
+                let length = output
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '$'))
+                    .map(char::len_utf16)
+                    .sum::<usize>() as u32;
+                end = Some((
+                    (position.0, position.1 + length),
+                    line,
+                    column + width,
+                    origin.get_source_id(),
+                ));
+                continue;
+            }
             map.add_token(
                 token.get_dst_line(),
                 token.get_dst_col(),
@@ -2389,6 +2699,7 @@ mod selection_tests {
                 CompiledFile {
                     source_path: file,
                     code: format!("// {}\nexport const value = {index};\n", "x".repeat(8192)),
+                    declaration_code: None,
                     dependencies: Default::default(),
                     diagnostics: Vec::new(),
                     source: String::new(),
@@ -2460,6 +2771,7 @@ mod selection_tests {
             .collect();
         SourceGraph {
             sources,
+            declarations: Sources::new(),
             originals,
             edges,
             rewrite_maps: BTreeMap::new(),

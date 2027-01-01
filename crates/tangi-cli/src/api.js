@@ -42,7 +42,7 @@ function run(q) {
     function target(v) {
       if (typeof v === 'string') return v;
       if (!v || Array.isArray(v)) throw Error('API exports must have one explicit target per path');
-      for (const k of ['tangi', 'types', 'import', 'default', 'require']) if (v[k]) return target(v[k]);
+      for (const k of ['tangi', 'source', 'types', 'import', 'default', 'require']) if (v[k]) return target(v[k]);
       throw Error('No supported API export condition');
     }
     let exp = pkg.exports;

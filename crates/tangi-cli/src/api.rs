@@ -86,6 +86,9 @@ fn overlays(
             && !tangi_core::environment::is_config_file(&path)
         {
             let mut module = crate::compile_checked(compiler, &path, crate::read_fl_file(&path)?)?;
+            if let Some(contract) = module.declaration_code.take() {
+                module.code = contract;
+            }
             crate::emit::bundler_imports(&path, &mut module, compiler, &[], false)?;
             let extension = if module.has_jsx { "tsx" } else { "ts" };
             result.insert(format!("{}.{extension}", path.display()), module.code);

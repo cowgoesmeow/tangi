@@ -803,7 +803,7 @@ pub(super) fn publish_excluding(
     skipped: &[PathBuf],
     prefix: &Path,
 ) -> Result<()> {
-    publish_excluding_with(root, scope, artifacts, skipped, prefix, |_| ())
+    publish_excluding_with(root, scope, artifacts, skipped, prefix, false, |_| ())
 }
 
 pub(super) fn publish_excluding_tracked(
@@ -814,8 +814,23 @@ pub(super) fn publish_excluding_tracked(
     prefix: &Path,
     generated: &mut std::collections::BTreeSet<PathBuf>,
 ) -> Result<()> {
-    publish_excluding_with(root, scope, artifacts, skipped, prefix, |next| {
+    publish_excluding_with(root, scope, artifacts, skipped, prefix, false, |next| {
         generated.extend(next.keys().map(|path| root.join(path)));
+    })
+}
+
+pub(super) fn publish_declarations(
+    root: &Path,
+    scope: &Path,
+    artifacts: &BTreeMap<PathBuf, String>,
+    skipped: &[PathBuf],
+    prefix: &Path,
+    generated: Option<&mut BTreeSet<PathBuf>>,
+) -> Result<()> {
+    publish_excluding_with(root, scope, artifacts, skipped, prefix, true, |next| {
+        if let Some(generated) = generated {
+            generated.extend(next.keys().map(|path| root.join(path)));
+        }
     })
 }
 
@@ -825,6 +840,7 @@ fn publish_excluding_with<T>(
     artifacts: &BTreeMap<PathBuf, String>,
     skipped: &[PathBuf],
     prefix: &Path,
+    preserve_runtime: bool,
     committed: impl FnOnce(&BTreeMap<PathBuf, Entry>) -> T,
 ) -> Result<T> {
     let _publication = tangi_core::timings::PUBLICATION.start();
@@ -835,7 +851,17 @@ fn publish_excluding_with<T>(
     let _lock = publication_lock(root)?;
     recover(root)?;
     let old = read_manifest(root)?;
-    let next = prepare_manifest(root, scope, &old, artifacts, skipped, prefix)?;
+    let mut next = prepare_manifest(root, scope, &old, artifacts, skipped, prefix)?;
+    if preserve_runtime {
+        for (path, entry) in &old {
+            let name = path.to_string_lossy();
+            if !name.ends_with(".d.ts") && !name.ends_with(".d.ts.map") {
+                next.to_mut()
+                    .entry(path.clone())
+                    .or_insert_with(|| entry.clone());
+            }
+        }
+    }
     if matches!(next, std::borrow::Cow::Owned(_)) {
         publish_prepared(root, &old, &next, artifacts)?;
     }
