@@ -25,6 +25,7 @@ enum TupleSlotValue {
     Record(Vec<(String, Self)>),
     Unknown,
     StringLiteral(String),
+    NumberLiteral(String),
 }
 
 struct CoverageBudget(Cell<usize>);
@@ -669,6 +670,8 @@ fn finite_values_for_type(ty: &Type, budget: &CoverageBudget) -> Option<Vec<Tupl
     match ty {
         Type::Null => Some(vec![TupleSlotValue::Null]),
         Type::StringLiteral(value) => Some(vec![TupleSlotValue::StringLiteral(value.clone())]),
+        Type::NumberLiteral(value) => Some(vec![TupleSlotValue::NumberLiteral(value.clone())]),
+        Type::BoolLiteral(value) => Some(vec![TupleSlotValue::Bool(*value)]),
         Type::Bool => Some(vec![
             TupleSlotValue::Bool(true),
             TupleSlotValue::Bool(false),
@@ -706,6 +709,9 @@ fn pattern_covers_value(
         }
         PatternKind::Literal(LiteralPattern::String(s)) => {
             matches!(value, TupleSlotValue::StringLiteral(v) if v == s)
+        }
+        PatternKind::Literal(LiteralPattern::Number(number)) => {
+            matches!(value, TupleSlotValue::NumberLiteral(v) if *v == number.replace('_', ""))
         }
         PatternKind::Tuple(patterns) => {
             matches!(value, TupleSlotValue::Tuple(values) if patterns.len() == values.len()

@@ -146,10 +146,12 @@ impl Attacher<'_> {
             ItemKind::Assign {
                 name,
                 target,
+                place,
                 value,
             } => ItemKind::Assign {
                 name,
                 target,
+                place: place.map(|place| self.expr(place)),
                 value: self.expr(value),
             },
             ItemKind::Function(f) => ItemKind::Function(self.function_decl(f)),
@@ -547,6 +549,16 @@ impl Attacher<'_> {
                 async_fn,
                 params: params.into_iter().map(|p| self.param(p)).collect(),
                 body: self.boxed_expr(body),
+            },
+            ExprKind::Throw(value) => ExprKind::Throw(self.boxed_expr(value)),
+            ExprKind::Try {
+                body,
+                catch,
+                finally,
+            } => ExprKind::Try {
+                body: self.boxed_expr(body),
+                catch: catch.map(|(name, handler)| (name, self.boxed_expr(handler))),
+                finally: finally.map(|cleanup| self.boxed_expr(cleanup)),
             },
             ExprKind::If {
                 branches,

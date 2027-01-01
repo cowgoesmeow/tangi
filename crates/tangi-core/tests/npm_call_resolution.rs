@@ -19,6 +19,7 @@ fn check(root: &std::path::Path, source: &str) -> tangi_core::analyse::AnalysedM
             externs: tangi_core::analyse::ExternTypes {
                 dts_imports: result.exports,
                 foreign_calls: result.calls,
+                foreign_constructs: result.constructs,
                 foreign_diagnostics: result.diagnostics,
                 ..Default::default()
             },
@@ -63,7 +64,7 @@ export function consume(value: boolean): boolean { return value; }
                 ""
             };
             let source = format!(
-                r#"import trusted {{ {imports} }} from "./sdk"
+                r#"import {{ {imports} }} from "./sdk"
 struct Input {{ label: {field}, clear: Settable<string>, key: Option<number> }}
 {wrapper}
 export fn pass({parameters}): boolean {{ {expression} }}"#
@@ -91,7 +92,7 @@ export function pick(tag: "a" | "b", ...xs: number[]): number | string {
 }"#,
     )
     .unwrap();
-    let source = r#"import trusted { pick } from "./sdk"
+    let source = r#"import { pick } from "./sdk"
 export fn count(): number { pick("a", 1, 2) }
 export fn text(): string { pick("b", 1, 2) }
 export fn emptyCount(): number { pick("a") }
@@ -140,7 +141,7 @@ fn rest_calls_use_their_own_signature_in_both_orders() {
         } else {
             "sum"
         };
-        let source = format!("import trusted {{ {name} }} from \"./sdk\"\n{calls}\n");
+        let source = format!("import {{ {name} }} from \"./sdk\"\n{calls}\n");
         let analysed = check(dir.path(), &source);
         assert!(
             analysed.diagnostics.is_empty(),
@@ -159,8 +160,7 @@ fn rest_calls_use_their_own_signature_in_both_orders() {
         } else {
             "sum"
         };
-        let source =
-            format!("import trusted {{ {name} }} from \"./sdk\"\nexport const bad = {call}\n");
+        let source = format!("import {{ {name} }} from \"./sdk\"\nexport const bad = {call}\n");
         assert!(
             !check(dir.path(), &source).diagnostics.is_empty(),
             "{source}"
@@ -182,7 +182,7 @@ fn shared_unit_variants_keep_both_qualified_owners() {
 export function second(value: { __tag: "All" } | { __tag: "Two" }): boolean { return true; }"#,
     )
     .unwrap();
-    let source = r#"import trusted { first, second } from "./sdk"
+    let source = r#"import { first, second } from "./sdk"
 enum First { All, One, }
 enum Second { All, Two, }
 export fn both(): boolean { first(First.All) && second(Second.All) }
@@ -237,7 +237,7 @@ export function nullable(value: { __tag: "Ready"; value: number | null | undefin
 export const api = { accept, nullable, flag };"#,
     )
     .unwrap();
-    let source = r#"import trusted { tick, accept, fields, flag, nullable, api } from "./counter"
+    let source = r#"import { tick, accept, fields, flag, nullable, api } from "./counter"
 export enum Reply<T> { Ready(T), Missing, }
 enum Details<T> { Pair(T, string), Named { count: T }, }
 enum Filter { All, None, }
@@ -345,7 +345,7 @@ forward({ __tag: "Missing", value: 1 });"#,
             format!("export function accept(value: {contract}): boolean {{ return true; }}"),
         )
         .unwrap();
-        let bad = r#"import trusted { accept } from "./counter"
+        let bad = r#"import { accept } from "./counter"
 enum Reply<T> { Ready(T), Missing, }
 export fn forward(value: Reply<number>): boolean { accept(value) }"#;
         let result = resolve(dir.path(), bad);
@@ -377,7 +377,7 @@ export function opaqueResult(): { ok: true; value: number } | { ok: false; error
 export function metadata(): { cause?: unknown };"#,
     )
     .unwrap();
-    let source = r#"import trusted { consume, tagged } from "./sdk"
+    let source = r#"import { consume, tagged } from "./sdk"
 export fn forward(result: Result<number, Error>): boolean {
     consume(result) && tagged(result)
 }
@@ -410,10 +410,10 @@ forward({ ok: false, error: "wrong" });"#,
     for bad in [
         source.replace("Result<number, Error>", "Result<string, Error>"),
         source.replace("Result<number, Error>", "Result<number, string>"),
-        r#"import trusted { opaqueResult } from "./sdk"
+        r#"import { opaqueResult } from "./sdk"
 export fn escape(): Result<number, Error> { opaqueResult() }"#
             .into(),
-        r#"import trusted { metadata } from "./sdk"
+        r#"import { metadata } from "./sdk"
 export fn escape(): string { metadata().cause }"#
             .into(),
     ] {
@@ -465,7 +465,7 @@ export function makeResult(): { ok: true; value: number } | { ok: false; error: 
 export function nestedResult(): { result: { ok: true; value: number } | { ok: false; error: string } };"#,
     )
     .unwrap();
-    let source = r#"import trusted { strings, tagged, makeFailure, nestedFailure, makeResult, nestedResult } from "./sdk"
+    let source = r#"import { strings, tagged, makeFailure, nestedFailure, makeResult, nestedResult } from "./sdk"
 export fn forward(result: Result<number, string>): boolean { strings(result) }
 export fn literal(): boolean { tagged({ ok: false }) }
 export fn bound(): boolean {
@@ -535,7 +535,7 @@ export function privateFailure(value: { ok: true; value: number } | { ok: false;
 export function publicFailure(value: { ok: true; value: number } | { ok: false; error: PublicFailure }): string | null;"#,
     )
     .unwrap();
-    let source = r#"import trusted { consume, tagged, makeTagged, acceptTagged, privateFailure, publicFailure } from "./sdk"
+    let source = r#"import { consume, tagged, makeTagged, acceptTagged, privateFailure, publicFailure } from "./sdk"
 export fn nullable(result: Result<number, Error>): string | null { consume(result) }
 export fn tagOnly(result: Result<number, Error>): string | null { tagged(result) }
 export fn privateError(result: Result<number, Error>): string | null { privateFailure(result) }
@@ -611,7 +611,7 @@ export function update(): string | null | undefined;
 export function result(): { ok: true; value: number } | { ok: false; error: string };"#,
     )
     .unwrap();
-    let source = r#"import trusted { lookup, result } from "./sdk"
+    let source = r#"import { lookup, result } from "./sdk"
 export fn optional(): Option {
     const value: Option = lookup()
     value
@@ -629,7 +629,7 @@ export fn guarded(): Result {
         "{:?}",
         analysed.diagnostics
     );
-    let settable = r#"import trusted { update } from "./sdk"
+    let settable = r#"import { update } from "./sdk"
 export fn settable(): Settable {
     const value: Settable = update()
     value
@@ -669,7 +669,7 @@ fn annotated_foreign_bindings_preserve_wrapping_records_and_inline_unions() {
     .unwrap();
     fs::write(
         package.join("index.d.ts"),
-        r#"export function fetchCount(): number;
+        r#"export function fetchCount(): { ok: true; value: number } | { ok: false; error: Error };
 export function load(): { name: string; count: number };
 export function status(): "ready" | "failed";
 export function escaped(): { kind: "quote\"slash\\line\n"; name: string };
@@ -677,7 +677,7 @@ export function consume(value: { ok: true; value: number } | { ok: false; error:
 export function accept(value: { kind: "quote\"slash\\line\n"; name: string }): boolean;"#,
     )
     .unwrap();
-    let source = r#"import { fetchCount, trusted consume, trusted load, trusted status, trusted escaped, trusted accept } from "sdk"
+    let source = r#"import { fetchCount, consume, load, status, escaped, accept } from "sdk"
 type Row = { name: string, count: number }
 type Escaped = { kind: "quote\"slash\\line\n", name: string }
 export fn count(): Result<number, Error> {
@@ -696,8 +696,8 @@ export fn name(): string {
     const row: Row = load()
     row.name
 }
-export fn state(): OneOf<"ready", "failed"> {
-    const value: OneOf<"ready", "failed"> = status()
+export fn state(): "ready" | "failed" {
+    const value: "ready" | "failed" = status()
     value
 }
 export fn tagged(): boolean {
@@ -713,7 +713,7 @@ export fn tagged(): boolean {
     );
     // Compile the actual escaped alias and its boundary use, not merely the
     // probe. Keep unrelated automatic catch emission out of this fixture.
-    let escaped_source = r#"import trusted { escaped, accept } from "sdk"
+    let escaped_source = r#"import { escaped, accept } from "sdk"
 type Escaped = { kind: "quote\"slash\\line\n", name: string }
 export fn tagged(): boolean {
     const value: Escaped = escaped()
@@ -760,8 +760,8 @@ export fn tagged(): boolean {
         ),
         source.replace("count: number }", "count: string }"),
         source.replace(
-            "const value: OneOf<\"ready\", \"failed\">",
-            "const value: OneOf<\"other\", \"failed\">",
+            "const value: \"ready\" | \"failed\"",
+            "const value: \"other\" | \"failed\"",
         ),
         source.replace("kind: \"quote\\\"slash\\\\line\\n\"", "kind: \"wrong\""),
     ] {
@@ -778,11 +778,11 @@ export fn tagged(): boolean {
     .unwrap();
     fs::write(
         package.join("index.d.ts"),
-        r#"export function fetchCount(): number;
+        r#"export function fetchCount(): { ok: true; value: number } | { ok: false; error: Error };
 export function consume(value: { ok: true; value: number } | { ok: false }): boolean;"#,
     )
     .unwrap();
-    let default_libs = r#"import { fetchCount, trusted consume } from "sdk"
+    let default_libs = r#"import { fetchCount, consume } from "sdk"
 export fn forwarded(): boolean {
     const result: Result<number, Error> = fetchCount()
     consume(result)
@@ -796,7 +796,7 @@ export fn forwarded(): boolean {
     );
     fs::write(
         package.join("index.d.ts"),
-        r#"export function fetchCount(): number;
+        r#"export function fetchCount(): { ok: true; value: number } | { ok: false; error: Error };
 export function consume(value: { ok: true; value: string } | { ok: false }): boolean;"#,
     )
     .unwrap();
@@ -835,7 +835,7 @@ export function accept(value: { kind: "ready"; value: string }): boolean;
 "#,
     )
     .unwrap();
-    let source = r#"import trusted { identity, fields, payload, select, accept } from "./sdk"
+    let source = r#"import { identity, fields, payload, select, accept } from "./sdk"
 type Ready = { kind: "ready", value: string }
 export fn text(input: Ready): string {
     const row: Ready = identity(input)
@@ -963,7 +963,7 @@ fn contextual_primitive_fields_use_native_member_evidence() {
         "export function transform<T>(callback: (value: string) => T): T;",
     )
     .unwrap();
-    let source = r#"import trusted { transform } from "./sdk"
+    let source = r#"import { transform } from "./sdk"
 export fn count(): number { transform((value) => value.length) }
 "#;
     let analysed = check(dir.path(), source);
@@ -1028,7 +1028,7 @@ fn uppercase_imported_function_members_use_construct_return_type() {
         "export function Factory(): { name: string };",
     )
     .unwrap();
-    let source = r#"import trusted { Factory } from "./sdk"
+    let source = r#"import { Factory } from "./sdk"
 export fn name(): string { Factory().name }
 "#;
     let analysed = check(dir.path(), source);
@@ -1071,7 +1071,7 @@ fn contextual_callback_returns_preserve_discriminants() {
          export function expectFailed(value: {kind: 'failed'}): boolean;",
     )
     .unwrap();
-    let source = r#"import trusted { choose, select, expectReady } from "./sdk"
+    let source = r#"import { choose, select, expectReady } from "./sdk"
 fn inferred() { expectReady(choose(() => { kind: "ready" })) }
 fn selected() { select(() => { kind: "ready" }) }
 "#;
@@ -1111,7 +1111,7 @@ fn callback_optional_and_rest_inputs_project_contextual_elements() {
     )
     .unwrap();
     fs::write(dir.path().join("sdk.d.ts"), "export function optional(cb: (value?: number) => number): number;\nexport function rest(cb: (...values: number[]) => number): number;\nexport function mixed(cb: (first?: number, ...others: number[]) => number): number;").unwrap();
-    let source = r#"import trusted { optional, rest, mixed } from "./sdk"
+    let source = r#"import { optional, rest, mixed } from "./sdk"
 export fn first() { optional((value) => 0) }
 export fn second() { rest((value) => value * 2) }
 export fn third() { rest((left, right) => left + right) }
@@ -1171,7 +1171,7 @@ fn guarded_bindings_and_nested_nullable_calls_keep_boundary_contracts() {
     .unwrap();
     fs::write(
         package.join("index.d.ts"),
-        r#"export function read(): number;
+        r#"export function read(): { ok: true; value: number } | { ok: false; error: Error };
 export function consume(value: { ok: true; value: number } | { ok: false; error: Error }): boolean;
 export function nullable(value: string | null): string | null;
 export function lengthOf(value: string | null): number;"#,
@@ -1180,7 +1180,7 @@ export function lengthOf(value: string | null): number;"#,
     for annotation in ["", ": Result<number, Error>"] {
         let source = format!(
             r#"import {{ read }} from "sdk"
-import trusted {{ consume }} from "sdk"
+import {{ consume }} from "sdk"
 export fn run(): boolean {{
     const value{annotation} = read()
     consume(value)
@@ -1203,7 +1203,7 @@ export fn run(): boolean {{
         "const value = nullable(null)\n lengthOf(value)",
     ] {
         let source = format!(
-            r#"import trusted {{ nullable, lengthOf }} from "sdk"
+            r#"import {{ nullable, lengthOf }} from "sdk"
 export fn run(): number {{ {body} }}"#
         );
         let analysed = check(dir.path(), &source);
@@ -1268,7 +1268,7 @@ export function Panel(props: { title: string; children?: string }) { return null
 "#,
     )
     .unwrap();
-    let source = r#"import trusted { read, pick } from "./sdk"
+    let source = r#"import { read, pick } from "./sdk"
 export fn run(): boolean { pick(read()) }"#;
     let good = check(dir.path(), source);
     assert!(good.diagnostics.is_empty(), "{:?}", good.diagnostics);
@@ -1286,7 +1286,7 @@ export fn run(): boolean { pick(read()) }"#;
         "<Panel title=\"ok\">{read()}</Panel>",
     ] {
         let source = format!(
-            r#"import trusted {{ Panel, read }} from "./sdk"
+            r#"import {{ Panel, read }} from "./sdk"
 fn run() {{ {element} }}"#
         );
         let result = resolve(dir.path(), &source);
@@ -1324,7 +1324,7 @@ export function textOnly(value: string): boolean;
     for call in ["pick(None)", "nullOnly(null)"] {
         let name = call.split('(').next().unwrap();
         let source = format!(
-            r#"import trusted {{ {name}, expectBoolean }} from "./sdk"
+            r#"import {{ {name}, expectBoolean }} from "./sdk"
 export fn run(): boolean {{ expectBoolean({call}) }}"#
         );
         let analysed = check(dir.path(), &source);
@@ -1344,7 +1344,7 @@ export fn run(): boolean {{ expectBoolean({call}) }}"#
     }
     let absent = check(
         dir.path(),
-        r#"import trusted { nullOnly, expectBoolean } from "./sdk"
+        r#"import { nullOnly, expectBoolean } from "./sdk"
 export fn run(): boolean { expectBoolean(nullOnly(None)) }"#,
     );
     assert!(
@@ -1353,7 +1353,7 @@ export fn run(): boolean { expectBoolean(nullOnly(None)) }"#,
     );
     let bad = check(
         dir.path(),
-        r#"import trusted { textOnly } from "./sdk"
+        r#"import { textOnly } from "./sdk"
 export fn run(): boolean { textOnly(None) }"#,
     );
     assert!(!bad.diagnostics.is_empty(), "None cannot satisfy string");
@@ -1385,7 +1385,7 @@ export function strict(a: string | null, b: string): boolean;
         ("pair, nullable", "pair(null, nullable(null, null))"),
     ] {
         let source = format!(
-            r#"import trusted {{ {imports} }} from "./sdk"
+            r#"import {{ {imports} }} from "./sdk"
 export fn run(): boolean {{ {body} }}"#
         );
         let analysed = check(dir.path(), &source);
@@ -1414,7 +1414,7 @@ export fn run(): boolean {{ {body} }}"#
             "strict"
         };
         let source = format!(
-            r#"import trusted {{ {imports} }} from "./sdk"
+            r#"import {{ {imports} }} from "./sdk"
 export fn run(): boolean {{ {body} }}"#
         );
         let analysed = check(dir.path(), &source);
@@ -1456,7 +1456,7 @@ export function strict(a: string | null, b: string): boolean;
         ("pair, maybe", "pair(null, maybe(x))"),
     ] {
         let source = format!(
-            r#"import trusted {{ read, {imports} }} from "./sdk"
+            r#"import {{ read, {imports} }} from "./sdk"
 export fn run(): boolean {{
     const x: string | null = read()
     {body}
@@ -1469,7 +1469,7 @@ export fn run(): boolean {{
             analysed.diagnostics
         );
     }
-    let source = r#"import trusted { read, strict } from "./sdk"
+    let source = r#"import { read, strict } from "./sdk"
 export fn run(): boolean {
     const x: string | null = read()
     strict(x, None)
@@ -1521,7 +1521,7 @@ export function pick(value: { label: string | undefined }): boolean;"#,
         ("optionalOverload", "{ label: None }", "boolean"),
     ] {
         let source = format!(
-            r#"import trusted {{ {name} }} from "./sdk"
+            r#"import {{ {name} }} from "./sdk"
 export fn run(): {result} {{ {name}({value}) }}"#
         );
         let analysed = check(dir.path(), &source);
@@ -1545,7 +1545,7 @@ export fn run(): {result} {{ {name}({value}) }}"#
     }
     let absent = check(
         dir.path(),
-        r#"import trusted { nullable } from "./sdk"
+        r#"import { nullable } from "./sdk"
 export fn run(): boolean { nullable({ label: None, required: None }) }"#,
     );
     assert!(
@@ -1554,7 +1554,7 @@ export fn run(): boolean { nullable({ label: None, required: None }) }"#,
     );
     for name in ["strict", "requiredOverload"] {
         let source = format!(
-            r#"import trusted {{ {name} }} from "./sdk"
+            r#"import {{ {name} }} from "./sdk"
 export fn run(): boolean {{ {name}({{ label: None }}) }}"#
         );
         let bad = check(dir.path(), &source);
@@ -1595,7 +1595,7 @@ export function strictObjects(input: { value: string }[]): boolean;
         ("saveNested", "{ values: [null, null] }"),
     ] {
         let source = format!(
-            r#"import trusted {{ {name} }} from "./sdk"
+            r#"import {{ {name} }} from "./sdk"
 export fn run(): boolean {{ {name}({value}) }}"#
         );
         let analysed = check(dir.path(), &source);
@@ -1619,7 +1619,7 @@ export fn run(): boolean {{ {name}({value}) }}"#
         ("strictObjects", "[{ value: None }]"),
     ] {
         let source = format!(
-            r#"import trusted {{ {name} }} from "./sdk"
+            r#"import {{ {name} }} from "./sdk"
 export fn run(): boolean {{ {name}({value}) }}"#
         );
         let analysed = check(dir.path(), &source);
@@ -1643,8 +1643,8 @@ fn installed_npm_inference_and_mismatch_origins() {
     );
     let dir = tempfile::tempdir_in(&experiment).unwrap();
     fs::write(dir.path().join("tsconfig.json"), r#"{"compilerOptions":{"strict":true,"types":[],"module":"NodeNext","moduleResolution":"NodeNext","skipLibCheck":true}}"#).unwrap();
-    let source = r#"import trusted { z } from "zod"
-import trusted { format, getUnixTime } from "date-fns"
+    let source = r#"import { z } from "zod"
+import { format, getUnixTime } from "date-fns"
 fn count() { z.string().transform((value) => value.length).parse("hello") }
 fn label() { z.number().transform((value) => "ready").parse(42) }
 fn formatted() { format(0, "yyyy") }
@@ -1675,7 +1675,7 @@ fn arrayLiteral() { z.literal(["ready", "failed"]).parse("failed") }
             result.calls
         );
     }
-    let bad = r#"import trusted { format } from "date-fns"
+    let bad = r#"import { format } from "date-fns"
 fn bad() { format(0, { invalid: "𐐀" }) }
 "#;
     let result = resolve(dir.path(), bad);
@@ -1686,7 +1686,7 @@ fn bad() { format(0, { invalid: "𐐀" }) }
         .expect("argument mismatch");
     assert!(error.message.contains("string"), "{}", error.message);
     assert_eq!(error.span.start as usize, bad.find("{ invalid").unwrap());
-    let bad_callback = r#"import trusted { z } from "zod"
+    let bad_callback = r#"import { z } from "zod"
 fn bad() { z.string().transform((value) => value.missing).parse("hello") }
 "#;
     let result = resolve(dir.path(), bad_callback);
@@ -1700,7 +1700,7 @@ fn bad() { z.string().transform((value) => value.missing).parse("hello") }
         error.span.start as usize,
         bad_callback.find("value.missing").unwrap()
     );
-    let bad_overload = r#"import trusted { z } from "zod"
+    let bad_overload = r#"import { z } from "zod"
 fn bad() { z.literal({ invalid: true }) }
 "#;
     let result = resolve(dir.path(), bad_overload);
@@ -1714,7 +1714,7 @@ fn bad() { z.literal({ invalid: true }) }
         result.calls.is_empty(),
         "failed overloads must not supply fallback types"
     );
-    let consumer = r#"import trusted { z } from "zod"
+    let consumer = r#"import { z } from "zod"
 export fn scalar(): string { z.literal("ready").parse("ready") }
 export fn alternatives(): string { z.literal(["ready", "failed"]).parse("failed") }
 export fn transformed(): number { z.number().transform((value) => value + 1).parse(42) }
@@ -1760,9 +1760,9 @@ fn symbol_imports_report_open_tuple_guidance_only_for_affected_exports() {
     .unwrap();
     for name in ["rest", "optional", "nested"] {
         let source = format!(
-            "import trusted {{ safe }} from \"./sdk\"\n\
-             import trusted {{ {name} as value }} from \"./sdk\"\n\
-             import trusted {{ pair, record }} from \"./other\"\n\
+            "import {{ safe }} from \"./sdk\"\n\
+             import {{ {name} as value }} from \"./sdk\"\n\
+             import {{ pair, record }} from \"./other\"\n\
              const (left, right) = pair()\n\
              const {{ label }} = record()\n\
              export const good = safe\nexport const bad = value\n"
@@ -1780,7 +1780,7 @@ fn symbol_imports_report_open_tuple_guidance_only_for_affected_exports() {
         assert_eq!(diagnostic.span.start, source.find(name).unwrap());
         assert!(result.calls.is_empty(), "expected symbol-mode resolution");
     }
-    let source = "import trusted { safe, fixed } from \"./sdk\"\nexport const good = safe\nexport const pair = fixed\n";
+    let source = "import { safe, fixed } from \"./sdk\"\nexport const good = safe\nexport const pair = fixed\n";
     let result = resolve(dir.path(), source);
     assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
     assert_eq!(
@@ -1804,14 +1804,14 @@ fn generated_member_probes_preserve_open_tuple_diagnostics() {
         "export declare const sdk: { (): void; rest: [string, ...number[]]; fixed: readonly [string, number] };",
     )
     .unwrap();
-    let bad = "import trusted { sdk } from \"./sdk\"\nexport const bad = sdk.rest\n";
+    let bad = "import { sdk } from \"./sdk\"\nexport const bad = sdk.rest\n";
     let result = resolve(dir.path(), bad);
     assert_eq!(result.diagnostics.len(), 1, "{:?}", result.diagnostics);
     let diagnostic = &result.diagnostics[0];
     assert_eq!(diagnostic.code.as_deref(), Some("E059"));
     assert!(diagnostic.message.contains("typed TypeScript wrapper"));
-    assert_eq!(diagnostic.span.start, bad.find("sdk").unwrap());
-    let good = "import trusted { sdk } from \"./sdk\"\nexport const good = sdk.fixed\n";
+    assert_eq!(diagnostic.span.start, bad.rfind("sdk").unwrap());
+    let good = "import { sdk } from \"./sdk\"\nexport const good = sdk.fixed\n";
     let result = resolve(dir.path(), good);
     assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
     let analysed = check(dir.path(), good);
@@ -1830,7 +1830,7 @@ fn plain_object_tuple_diagnostics_follow_demanded_members() {
         "export declare const sdk: { fixed: readonly [string, number]; rest: [string, ...number[]] };",
     )
     .unwrap();
-    let good = "import trusted { sdk } from \"./sdk\"\nexport const good = sdk.fixed\n";
+    let good = "import { sdk } from \"./sdk\"\nexport const good = sdk.fixed\n";
     let analysed = check(dir.path(), good);
     assert!(
         analysed.diagnostics.is_empty(),
@@ -1852,7 +1852,7 @@ fn plain_object_tuple_diagnostics_follow_demanded_members() {
     check_strict_result_consumer(dir.path());
     for expression in ["sdk.rest", "sdk"] {
         let source = format!(
-            "import trusted {{ sdk }} from \"./sdk\"\n\
+            "import {{ sdk }} from \"./sdk\"\n\
              const selected = sdk.fixed\n\
              export const bad = {expression}\n"
         );
@@ -1885,7 +1885,7 @@ fn private_record_intersections_preserve_every_parameter_field() {
          export declare function combined(value: Combined): Combined;\n",
     )
     .unwrap();
-    let accepted = "import trusted { combined, submit } from \"./sdk\"\n\
+    let accepted = "import { combined, submit } from \"./sdk\"\n\
                     const send = submit\n\
                     export fn openLabels(): string { send({ label: \"ok\", extra: \"valid\" }) }\n\
                     combined({ label: \"packed\", count: 42 })\n";
@@ -1900,8 +1900,7 @@ fn private_record_intersections_preserve_every_parameter_field() {
         "{ count: 42 }",
         "{ label: \"wrong count\", count: \"42\" }",
     ] {
-        let source =
-            format!("import trusted {{ combined }} from \"./sdk\"\ncombined({argument})\n");
+        let source = format!("import {{ combined }} from \"./sdk\"\ncombined({argument})\n");
         let analysed = check(dir.path(), &source);
         let start = source.find(argument).unwrap();
         assert!(
@@ -1934,7 +1933,7 @@ export function send(input: { label?: string; key: number | undefined }): boolea
 export function consume(value: boolean): boolean { calls.consume++; return value; }
 "#).unwrap();
     let source = r#"
-import trusted { send, consume } from "./sdk"
+import { send, consume } from "./sdk"
 struct Input { label: Option<string>, key: Option<number> }
 struct Wrapper { input: Input }
 export fn pass(wrapper: Wrapper): boolean { consume(send((wrapper.input))) }
@@ -1976,7 +1975,7 @@ fn exact_optional_literal_omission_preserves_contextual_callback_typing() {
     .unwrap();
     fs::write(dir.path().join("sdk.ts"), "export function send(input: { label?: string; cb: (n: number) => number }): number { return input.cb(3); }").unwrap();
     let source = r#"
-import trusted { send } from "./sdk"
+import { send } from "./sdk"
 export fn run(): number { send({ label: None, cb: (n) => n + 1 }) }
 export fn grouped(): number { send(({ label: None, cb: (n) => n + 2 })) }
 "#;
@@ -2028,7 +2027,7 @@ fn generic_state_returns_preserve_local_named_record_payloads() {
     ] {
         let source = format!(
             r#"
-import trusted {{ useState }} from "./sdk"
+import {{ useState }} from "./sdk"
 {declaration}
 export fn snapshot(): Array<Todo> {{
     const (todos, _setTodos) = useState<Array<Todo>>([])
@@ -2056,7 +2055,7 @@ export fn snapshot(): Array<Todo> {{
             invalid.diagnostics
         );
         let foreign = format!(
-            "import trusted {{ foreignTodo }} from \"./sdk\"\n{declaration}\nexport fn foreign(): Array<Todo> {{ foreignTodo() }}"
+            "import {{ foreignTodo }} from \"./sdk\"\n{declaration}\nexport fn foreign(): Array<Todo> {{ foreignTodo() }}"
         );
         let foreign = tangi_core::build::PackageCompiler::new(dir.path().to_owned())
             .in_revision()
@@ -2095,7 +2094,7 @@ export function recursive(): Recursive { return { value: null, next() { return t
 export function field(input: { value: number | null }): number { return input.value === null ? 42 : input.value; }
 "#).unwrap();
     let source = r#"
-import trusted { recursive, field } from "./sdk"
+import { recursive, field } from "./sdk"
 const node = recursive()
 export fn result(): number { field(node) }
 "#;

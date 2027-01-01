@@ -439,7 +439,7 @@ pub(super) fn parse_dts_exports_from_str(content: &str) -> Result<Vec<DtsExport>
 /// `@types/node` wraps every built-in module (`crypto`, `fs`, `url`, ...)
 /// in a pair of `declare module "node:X"` and `declare module "X"` blocks,
 /// so top-level exports are empty. Without this helper, LSP symbol
-/// enrichment for `import trusted { ... } from "node:crypto"` would see
+/// enrichment for `import { ... } from "node:crypto"` would see
 /// zero exports and leave the symbols typed as opaque Foreign, triggering
 /// W004 on every call.
 pub(super) fn parse_dts_exports_for_specifier_from_str(

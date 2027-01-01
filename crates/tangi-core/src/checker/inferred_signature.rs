@@ -322,6 +322,10 @@ pub(crate) fn annotation(
         Type::Unit => named(crate::type_layout::TYPE_UNIT, &[])?,
         Type::Never => named("never", &[])?,
         Type::Named(name) | Type::Opaque { name, .. } => named(name, &[])?,
+        Type::Applied { name, args } if name == "__MutationField" => {
+            let payload = args.first()?;
+            named("Option", &[payload.option_inner().unwrap_or(payload)])?
+        }
         Type::Applied { name, args } => named(name, &args.iter().collect::<Vec<_>>())?,
         Type::Foreign { name, args, .. }
             if args.is_empty()
@@ -396,6 +400,8 @@ pub(crate) fn annotation(
             return_type: Box::new(annotation(return_type, span, generic)?),
         },
         Type::StringLiteral(value) => TypeExprKind::StringLiteral(value.clone()),
+        Type::NumberLiteral(value) => named(value, &[])?,
+        Type::BoolLiteral(value) => named(&value.to_string(), &[])?,
         Type::Unknown
         | Type::Error
         | Type::Foreign { .. }

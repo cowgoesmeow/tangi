@@ -17,7 +17,7 @@ export function callbackFor<T>(options: { query: () => T; select?: (value: T) =>
 "#;
 
 const SOURCE: &str = r#"
-import trusted { select, callbackFor } from "./foreign"
+import { select, callbackFor } from "./foreign"
 export fn nextId() {
   select({ query: () => ({ id: 7, name: "Ada" }), select: (person) => person.id + 1 })
 }

@@ -82,9 +82,8 @@ fn required_undefined_capable_foreign_keys_cannot_be_omitted() {
         .filter(|name| body.contains(&format!("{name}(")))
         .collect::<Vec<_>>()
         .join(", ");
-        let source = format!(
-            "import trusted {{ {imports} }} from \"./sdk\"\nexport fn run(): boolean {{ {body} }}"
-        );
+        let source =
+            format!("import {{ {imports} }} from \"./sdk\"\nexport fn run(): boolean {{ {body} }}");
         let compiled = PackageCompiler::new(dir.path().to_owned())
             .in_revision()
             .compile_file(&dir.path().join("main.tg"), source);
@@ -142,7 +141,7 @@ fn member_calls_and_nested_named_records_preserve_required_keys() {
             true,
         ),
     ] {
-        let source = format!("import trusted {{ {imports} }} from \"./sdk\"\n{source}");
+        let source = format!("import {{ {imports} }} from \"./sdk\"\n{source}");
         let compiled = PackageCompiler::new(dir.path().to_owned())
             .in_revision()
             .compile_file(&dir.path().join("main.tg"), source);
@@ -196,7 +195,7 @@ fn declaration_only_union_presence_ignores_incompatible_primitive_arms() {
         ("{ child: None }", true),
     ] {
         let source = format!(
-            "import trusted {{ accept }} from \"./sdk\"\nexport fn run(): boolean {{ accept({argument}) }}"
+            "import {{ accept }} from \"./sdk\"\nexport fn run(): boolean {{ accept({argument}) }}"
         );
         let analysed = tangi_core::analyse::analyse_module(
             &source,

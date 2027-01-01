@@ -101,7 +101,7 @@ impl SourceGraph {
             if let Some(path) = resolved.filter(|path| path.is_file())
                 && self.seen.insert(path.clone())
             {
-                self.track_source(&path, None)?;
+                self.load(&path, &path, false)?;
             }
         }
         Ok(())
@@ -234,7 +234,7 @@ impl SourceGraph {
         if let Some(path) = file.and_then(|file| file.canonicalize().ok())
             && self.seen.insert(path.clone())
         {
-            self.track_source(&path, None)?;
+            self.load(&path, &path, false)?;
         }
         Ok(())
     }
@@ -272,6 +272,52 @@ impl SourceGraph {
             && self.seen.insert(config.clone())
         {
             self.track(config, None)?;
+        }
+        // Path references carry ambient declarations and can leave the package.
+        // Visit them as graph inputs so edits invalidate cached snapshots even
+        // when no ordinary import names a symbol from the referenced file.
+        for line in source.lines() {
+            let Some(mut reference) = line
+                .trim_start()
+                .strip_prefix("///")
+                .and_then(|line| line.trim_start().strip_prefix("<reference"))
+                .filter(|tail| tail.starts_with(char::is_whitespace))
+            else {
+                continue;
+            };
+            loop {
+                reference = reference.trim_start();
+                let end = reference
+                    .find(|character: char| !character.is_alphanumeric() && character != '-')
+                    .unwrap_or(reference.len());
+                if end == 0 {
+                    break;
+                }
+                let (attribute, tail) = reference.split_at(end);
+                let Some(value) = tail.trim_start().strip_prefix('=') else {
+                    break;
+                };
+                let value = value.trim_start();
+                let Some(quote @ ('\'' | '"')) = value.chars().next() else {
+                    break;
+                };
+                let Some(end) = value[1..].find(quote) else {
+                    break;
+                };
+                reference = &value[end + 2..];
+                if attribute != "path" {
+                    continue;
+                }
+                let path = dir.join(&value[1..end + 1]);
+                if path.is_file() {
+                    let path = path
+                        .canonicalize()
+                        .map_err(|error| format!("{}: {error}", path.display()))?;
+                    if self.seen.insert(path.clone()) {
+                        self.load(&path, &path, false)?;
+                    }
+                }
+            }
         }
         let aliases = crate::resolve::TsconfigPaths::from_project_dir(dir);
         let allocator = Allocator::default();
@@ -321,7 +367,7 @@ impl SourceGraph {
             let target = crate::environment::absolute(&target);
             if target.to_string_lossy().ends_with(".d.ts") {
                 if !self.deployment && self.seen.insert(target.clone()) {
-                    self.track_source(&target, None)?;
+                    self.load(&target, &target, false)?;
                 }
                 continue;
             }
@@ -460,6 +506,48 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn referenced_ambient_declarations_refresh_imported_fields() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let declaration = root.join("ambient types.d.ts");
+        std::fs::write(
+            root.join("api.d.ts"),
+            "/// <reference path = './ambient types.d.ts' />\nexport const value: GlobalValue;\n",
+        )
+        .unwrap();
+        std::fs::write(
+            &declaration,
+            "export {};\ndeclare global { interface GlobalValue { value: number } }\n",
+        )
+        .unwrap();
+        let file = root.join("query.ts");
+        let source = "import { value } from './api'; const result: number = value.value;";
+        let mut project = super::super::Project::open(root).unwrap();
+        assert!(
+            project
+                .snapshot(&file, source)
+                .unwrap()
+                .diagnostics()
+                .unwrap()
+                .is_empty()
+        );
+        std::fs::write(
+            &declaration,
+            "export {};\ndeclare global { interface GlobalValue { value: string } }\n",
+        )
+        .unwrap();
+        let problems = project
+            .snapshot(&file, source)
+            .unwrap()
+            .diagnostics()
+            .unwrap();
+        assert!(
+            problems.iter().any(|problem| problem.code == 2322),
+            "{problems:?}"
+        );
+    }
 
     #[test]
     fn transitive_alias_preserves_same_stem_tsx_public_type() {

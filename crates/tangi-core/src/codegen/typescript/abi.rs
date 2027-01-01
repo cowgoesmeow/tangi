@@ -1,5 +1,5 @@
 use crate::checker::Type;
-use crate::interop::TsType;
+use crate::interop::{TsType, admits_undefined};
 
 use super::generator::TypeContext;
 use super::match_emit::project_pattern_type;
@@ -49,7 +49,11 @@ fn render_type(t: &TsType, tangi: bool, exact_optional: bool) -> String {
                 .map(|f| format!(
                     "{}{}: {}",
                     serde_json::Value::from(f.name.as_str()),
-                    if f.optional { "?" } else { "" },
+                    if f.optional || (tangi && admits_undefined(&f.ty)) {
+                        "?"
+                    } else {
+                        ""
+                    },
                     if tangi && f.optional && !f.ty.is_nullable() {
                         format!("{} | undefined", render_type(&f.ty, tangi, exact_optional))
                     } else if exact_optional && f.optional {
@@ -122,7 +126,9 @@ pub(super) fn needs_conversion(t: &TsType) -> bool {
     match t {
         TsType::Array(inner) | TsType::Rest(inner) => needs_conversion(inner),
         TsType::Tuple(items) => items.iter().any(needs_conversion),
-        TsType::Object(fields) => fields.iter().any(|f| f.optional || needs_conversion(&f.ty)),
+        TsType::Object(fields) => fields
+            .iter()
+            .any(|f| f.optional || admits_undefined(&f.ty) || needs_conversion(&f.ty)),
         // Null and undefined already have their wire representations. A
         // nullable union only needs an adapter when its single payload does.
         // Multi-payload unions are deliberately left untouched by convert.
@@ -243,6 +249,28 @@ pub(super) fn convert(helper: &str, t: &TsType, value: &str, source: Source<'_>)
             if !needs_conversion(t) {
                 return value.into();
             }
+            // A Tangi Option can omit a key which the foreign parameter
+            // requires even when its value is undefined. Preserve identity
+            // when every required key is already present.
+            let existing = if fields
+                .iter()
+                .all(|f| !f.optional && !needs_conversion(&f.ty))
+            {
+                let checks = fields
+                    .iter()
+                    .filter(|f| admits_undefined(&f.ty))
+                    .map(|f| {
+                        format!(
+                            "Object.prototype.hasOwnProperty.call($object, {})",
+                            serde_json::Value::from(f.name.as_str())
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" && ");
+                format!("{checks} ? $object as {} : ", ty(t, false))
+            } else {
+                String::new()
+            };
             // Finish converting each declared property before reading the next.
             // Copy only additional enumerable own keys after every conversion succeeds.
             let declared = fields
@@ -254,7 +282,7 @@ pub(super) fn convert(helper: &str, t: &TsType, value: &str, source: Source<'_>)
                 .collect::<Vec<_>>()
                 .join(", ");
             format!(
-                "(($object: {}) => {helper}($object, {{ {} }}, {declared}))({value})",
+                "(($object: {}) => {existing}{helper}($object, {{ {} }}, {declared}))({value})",
                 ty(t, true),
                 fields
                     .iter()

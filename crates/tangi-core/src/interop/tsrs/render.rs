@@ -74,6 +74,21 @@ pub(super) fn render_variants(
 ) -> Option<()> {
     let start = out.len();
     match &expr.kind {
+        ExprKind::Unary {
+            op: crate::parser::ast::UnaryOp::New,
+            operand,
+        } => {
+            out.push_str("new ");
+            render_variants(
+                out,
+                operand,
+                scope,
+                nested,
+                regions,
+                unit_variants,
+                bound_args,
+            )?;
+        }
         ExprKind::Unwrap(inner) => render_variants(
             out,
             inner,
@@ -117,6 +132,8 @@ pub(super) fn render_variants(
             syntax: crate::parser::ast::ConstructSyntax::Paren,
             ..
         } => {
+            // Native signature selection fills this same-width prefix.
+            out.push_str("    ");
             match &expr.kind {
                 ExprKind::Call {
                     callee, type_args, ..

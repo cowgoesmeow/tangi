@@ -8,6 +8,54 @@ use super::{
 // ── Match Exhaustiveness (delegated to exhaustiveness module) ────
 
 impl Checker {
+    pub(super) fn structural_pattern_matches(
+        &self,
+        pattern: &Pattern,
+        ty: &Type,
+        covers: bool,
+    ) -> bool {
+        let ty = self
+            .env
+            .resolve_to_concrete(ty, &expr::simple_resolve_type_expr);
+        match (&pattern.kind, &ty) {
+            (PatternKind::Wildcard | PatternKind::Binding(_), _) => true,
+            (_, Type::TsUnion(members)) => {
+                if covers {
+                    members
+                        .iter()
+                        .all(|member| self.structural_pattern_matches(pattern, member, true))
+                } else {
+                    members
+                        .iter()
+                        .any(|member| self.structural_pattern_matches(pattern, member, false))
+                }
+            }
+            (PatternKind::Record { fields }, Type::Record(members)) => {
+                fields.iter().all(|(key, pattern)| {
+                    members
+                        .iter()
+                        .find(|(name, _)| name == key)
+                        .is_some_and(|(_, ty)| self.structural_pattern_matches(pattern, ty, covers))
+                })
+            }
+            (PatternKind::Literal(LiteralPattern::String(value)), Type::StringLiteral(literal)) => {
+                value == literal
+            }
+            (PatternKind::Literal(LiteralPattern::Number(value)), Type::NumberLiteral(literal)) => {
+                value.replace('_', "") == *literal
+            }
+            (PatternKind::Literal(LiteralPattern::Bool(value)), Type::BoolLiteral(literal)) => {
+                value == literal
+            }
+            (PatternKind::Literal(LiteralPattern::Null), Type::Null) => true,
+            (PatternKind::Literal(LiteralPattern::String(_)), Type::String)
+            | (PatternKind::Literal(LiteralPattern::Number(_)), Type::Number)
+            | (PatternKind::Literal(LiteralPattern::Bool(_)), Type::Bool) => !covers,
+            (_, Type::Unknown | Type::Error | Type::Foreign { .. } | Type::Var(_)) => !covers,
+            _ => false,
+        }
+    }
+
     pub(super) fn check_match_exhaustiveness(
         &mut self,
         subject_ty: &Type,
@@ -105,8 +153,10 @@ impl Checker {
                     }
                     let literal_ty = match lit {
                         LiteralPattern::Null => Type::Null,
-                        LiteralPattern::Bool(_) => Type::Bool,
-                        LiteralPattern::Number(_) => Type::Number,
+                        LiteralPattern::Bool(value) => Type::BoolLiteral(*value),
+                        LiteralPattern::Number(value) => {
+                            Type::NumberLiteral(value.replace('_', ""))
+                        }
                         LiteralPattern::String(value) => Type::StringLiteral(value.clone()),
                     };
                     let compatible = self.types_compatible(subject_ty, &literal_ty);

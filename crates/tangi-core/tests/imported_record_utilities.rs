@@ -15,7 +15,7 @@ fn imported_record_utilities_compile_for_strict_typescript_consumers() {
     let source = r#"
 import { Customer } from "./crm"
 type Editable<T> = Partial<Omit<T, "id">>
-type Public = Pick<Customer, OneOf<"id", "name">>
+type Public = Pick<Customer, "id" | "name">
 export type Selected<K> = Pick<Customer, Extract<K, "name">>
 export fn display(customer: Public): string { customer.name }
 export fn update(customer: Editable<Customer>): Option<string> { customer.name }

@@ -1,5 +1,5 @@
-import trusted { JSX } from "react"
-import trusted { Select, ListBox } from "ui"
+import { JSX } from "react"
+import { Select, ListBox } from "ui"
 
 export fn App(): JSX.Element {
     <div>

@@ -603,6 +603,7 @@ impl PackageCompiler {
                 externs: ExternTypes {
                     dts_imports: tsrs_result.exports,
                     foreign_calls: tsrs_result.calls,
+                    foreign_constructs: tsrs_result.constructs,
                     foreign_diagnostics: tsrs_result.diagnostics,
                     dts_generic_params: tsrs_result.generic_param_defs,
                     ambient,

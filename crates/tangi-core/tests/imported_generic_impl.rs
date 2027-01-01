@@ -13,7 +13,7 @@ fn compile(body: &str) -> CompiledFile {
     .unwrap();
     let source = format!(
         r#"
-import trusted {{ Product }} from "./catalog"
+import {{ Product }} from "./catalog"
 struct Inventory<K> {{ entries: Map<K, Product> }}
 impl Inventory<K> {{
     fn lookup(self, key: K): Option<Product> {{

@@ -6,7 +6,7 @@
 //! **Warning:** every string literal in this file emits TypeScript, not Tangi.
 //! Use `=>` for function/lambda arrows and `?:` for conditional types — do not
 //! migrate them to Tangi's `->` syntax. If the probe emits invalid TS, tsrs
-//! silently returns empty types and every trusted-import user gets `unknown`.
+//! silently returns empty types and every foreign-import user gets `unknown`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -2376,6 +2376,32 @@ fn type_expr_to_ts_inner(ty: &TypeExpr) -> String {
         TypeExprKind::Named {
             name, type_args, ..
         } => {
+            if let [target] = type_args.as_slice() {
+                let target = type_expr_to_ts(target);
+                match name.as_str() {
+                    "KeyOf" => return format!("keyof ({target})"),
+                    "ElementOf" => return format!("({target})[number]"),
+                    "ValueOf" => return format!("({target})[keyof ({target})]"),
+                    _ => {}
+                }
+            }
+            if let [target, index] = type_args.as_slice() {
+                if name == "__Indexed" {
+                    return format!(
+                        "{}[{}]",
+                        type_expr_to_ts_at(target, 4),
+                        type_expr_to_ts(index)
+                    );
+                }
+                if name == "Override" {
+                    return format!(
+                        "Omit<{}, keyof ({})> & {}",
+                        type_expr_to_ts(target),
+                        type_expr_to_ts(index),
+                        type_expr_to_ts_at(index, 3)
+                    );
+                }
+            }
             let ts_name = match name.as_str() {
                 "()" => "void",
                 "undefined" => "undefined",
@@ -2447,7 +2473,7 @@ fn type_expr_to_ts_inner(ty: &TypeExpr) -> String {
         }
         TypeExprKind::Tuple(parts) => {
             let ps: Vec<String> = parts.iter().map(type_expr_to_ts).collect();
-            format!("readonly [{}]", ps.join(", "))
+            format!("[{}]", ps.join(", "))
         }
         TypeExprKind::TypeOf(name) => format!("typeof {name}"),
         TypeExprKind::Intersection(types) => {

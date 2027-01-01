@@ -33,7 +33,7 @@ export function pickupInput(value: unknown): PickupInput | undefined {
 fn imported_result_fields_are_inferred_without_type_import() {
     let compiled = compile(
         r#"
-import trusted { pickupInput } from "./catalog"
+import { pickupInput } from "./catalog"
 export fn counter(raw: unknown): Result<string, string> {
     const input = pickupInput(raw) |> Option.toResult("Invalid pickup details.")?
     Ok(input.counter)
@@ -47,7 +47,7 @@ export fn counter(raw: unknown): Result<string, string> {
 fn inferred_imported_fields_reject_wrong_result_types() {
     let compiled = compile(
         r#"
-import trusted { pickupInput } from "./catalog"
+import { pickupInput } from "./catalog"
 export fn counter(raw: unknown): Result<number, string> {
     const input = pickupInput(raw) |> Option.toResult("Invalid pickup details.")?
     Ok(input.counter)
@@ -64,7 +64,7 @@ export fn counter(raw: unknown): Result<number, string> {
 fn global_interfaces_keep_identity_at_imported_function_boundaries() {
     let compiled = compile(
         r#"
-import trusted { locationOf, respond } from "./catalog"
+import { locationOf, respond } from "./catalog"
 export fn handle(request: Request): Response {
     const _url = locationOf(request)
     respond()

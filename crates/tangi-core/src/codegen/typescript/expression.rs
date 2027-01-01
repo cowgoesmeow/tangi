@@ -21,6 +21,28 @@ use super::generator::{
 impl<'a> TypeScriptGenerator<'a> {
     // ── Expressions ──────────────────────────────────────────────
 
+    // Intrinsics can expand from a source call into a comparison or conditional.
+    // Preserve the call's original binding strength when it is itself an operand.
+    fn emit_operand(&mut self, expr: &TypedExpr) -> Document {
+        let value = self.emit_expr(expr);
+        let stage = match &expr.kind {
+            ExprKind::Pipe { right, .. } => right.as_ref(),
+            ExprKind::Call { .. } => expr,
+            _ => return value,
+        };
+        if self
+            .ctx
+            .lowering
+            .calls
+            .get(&stage.id)
+            .is_some_and(|call| call.target == crate::lowering::Target::Intrinsic)
+        {
+            pretty::concat([pretty::str("("), value, pretty::str(")")])
+        } else {
+            value
+        }
+    }
+
     pub(super) fn binary(
         &mut self,
         op: BinOp,
@@ -159,6 +181,22 @@ impl<'a> TypeScriptGenerator<'a> {
     #[allow(clippy::cognitive_complexity)]
     fn emit_expr_at(&mut self, expr: &TypedExpr, jsx_root: bool) -> Document {
         let ctx = self.ctx;
+        if let Some(plan) = ctx.resolution.codecs.get(&expr.id) {
+            return pretty::str(super::codec::emit(plan));
+        }
+        if let Some((source, predicate)) = ctx.resolution.reflection.get(&expr.id) {
+            if *predicate {
+                let ExprKind::Call { args, .. } = &expr.kind else {
+                    unreachable!()
+                };
+                return pretty::concat([
+                    pretty::str(format!("((__value: unknown) => {source})(")),
+                    self.emit_expr(crate::lowering::value(&args[0])),
+                    pretty::str(")"),
+                ]);
+            }
+            return pretty::str(source.clone());
+        }
         if let Some(replacement) = ctx.lowering.optimizations.replacements.get(&expr.id) {
             let value = match replacement {
                 crate::optimizer::Replacement::FusedMaps => self.emit_fused_maps(expr),
@@ -281,8 +319,8 @@ impl<'a> TypeScriptGenerator<'a> {
             ExprKind::Placeholder => pretty::str("_"),
 
             ExprKind::Binary { left, op, right } => {
-                let a = self.emit_expr(left);
-                let b = self.emit_expr(right);
+                let a = self.emit_operand(left);
+                let b = self.emit_operand(right);
                 self.binary(*op, left, right, a, b)
             }
 
@@ -312,8 +350,22 @@ impl<'a> TypeScriptGenerator<'a> {
             {
                 pretty::concat([pretty::str("!("), self.emit_expr(operand), pretty::str(")")])
             }
+            ExprKind::Unary {
+                op: UnaryOp::New,
+                operand,
+            } => self.emit_expr(operand),
+            ExprKind::Unary {
+                op: UnaryOp::Readonly,
+                operand,
+            } => {
+                let previous = self.capture_context;
+                self.capture_context = CaptureContext::Expression;
+                let literal = self.emit_expr(operand);
+                self.capture_context = previous;
+                pretty::concat([pretty::str("("), literal, pretty::str(" as const)")])
+            }
             ExprKind::Unary { op, operand } => {
-                pretty::concat([pretty::str(unaryop_str(*op)), self.emit_expr(operand)])
+                pretty::concat([pretty::str(unaryop_str(*op)), self.emit_operand(operand)])
             }
 
             ExprKind::Pipe { left, right } => self.emit_pipe(left, right),
@@ -368,7 +420,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 if matches!(receiver.kind, ExprKind::Tuple(_)) {
                     self.capture_context = CaptureContext::ControlFlow;
                 }
-                let object = self.emit_expr(object);
+                let object = self.emit_operand(object);
                 self.capture_context = previous;
                 pretty::concat([
                     object,
@@ -418,7 +470,9 @@ impl<'a> TypeScriptGenerator<'a> {
                             .resolution
                             .tuple_callback_returns
                             .contains(&expr.id))
-                    && matches!(body.ty.as_ref(), crate::checker::Type::Tuple(_))
+                    && (matches!(body.ty.as_ref(), crate::checker::Type::Tuple(_))
+                        || matches!(body.ty.as_ref(), crate::checker::Type::Applied { name, args }
+                            if name == "Readonly" && matches!(args.first(), Some(crate::checker::Type::Tuple(_)))))
                     && let Some(result) = self.callback_input(&body.ty)
                 {
                     docs.push(pretty::str(format!(": {result}")));
@@ -477,6 +531,32 @@ impl<'a> TypeScriptGenerator<'a> {
                 pretty::concat(docs)
             }
             ExprKind::Match { subject, arms } => self.emit_match(subject, arms, jsx_root),
+            ExprKind::Throw(value) => pretty::concat([
+                pretty::str("((): never => { throw "),
+                self.emit_expr(value),
+                pretty::str("; })()"),
+            ]),
+            ExprKind::Try { .. } => {
+                let plan = self
+                    .ctx
+                    .lowering
+                    .returns
+                    .plan(expr)
+                    .expect("native try has a statement plan");
+                pretty::concat([
+                    pretty::str(if expr_contains_await(expr) {
+                        "(await (async () => { "
+                    } else {
+                        "(() => { "
+                    }),
+                    self.emit_return_tail_plan(&plan),
+                    pretty::str(if expr_contains_await(expr) {
+                        " })())"
+                    } else {
+                        " })()"
+                    }),
+                ])
+            }
 
             ExprKind::Parse { type_arg, value } => self.emit_parse(type_arg, value, expr.id),
 
@@ -509,8 +589,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 // through a mutable tuple context, returning the same array.
                 let mutable_literal = self.capture_context == CaptureContext::ConstArgument
                     && matches!(expr.kind, ExprKind::Array(_));
-                let tuple_context = self.capture_context == CaptureContext::ControlFlow
-                    && matches!(expr.kind, ExprKind::Tuple(_));
+                let tuple_context = matches!(expr.kind, ExprKind::Tuple(_));
                 let mut docs = vec![pretty::str(if mutable_literal {
                     "(<const T extends unknown[]>(value: [...T]) => value)(["
                 } else if tuple_context {
@@ -538,7 +617,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 // A tuple-shaped context preserves arity without narrowing
                 // mutable bindings to the literal values of their initializer.
                 if tuple_context {
-                    docs.push(pretty::str(" satisfies readonly ["));
+                    docs.push(pretty::str(" satisfies ["));
                     for index in 0..elements.len() {
                         if index > 0 {
                             docs.push(pretty::str(", "));
@@ -941,7 +1020,7 @@ impl<'a> TypeScriptGenerator<'a> {
             return self.emit_construct(name, None, &[], id);
         }
         self.emit_resolved_method(id)
-            .unwrap_or_else(|| pretty::str(name))
+            .unwrap_or_else(|| pretty::str(self.binding_name(name)))
     }
     fn emit_resolved_method(&self, id: crate::parser::ast::ExprId) -> Option<Document> {
         let ctx = self.ctx;
@@ -1002,7 +1081,7 @@ impl<'a> TypeScriptGenerator<'a> {
         // Tuple index: pair.0 → pair[0]
         if field.chars().all(|c| c.is_ascii_digit()) {
             return pretty::concat([
-                self.emit_expr(object),
+                self.emit_operand(object),
                 pretty::str("["),
                 pretty::str(field),
                 pretty::str("]"),
@@ -1011,7 +1090,11 @@ impl<'a> TypeScriptGenerator<'a> {
         if self.native_map_method(object, ty) {
             return self.emit_bound_member(object, field);
         }
-        pretty::concat([self.emit_expr(object), pretty::str("."), pretty::str(field)])
+        pretty::concat([
+            self.emit_operand(object),
+            pretty::str("."),
+            pretty::str(field),
+        ])
     }
 
     fn native_map_method(&self, object: &TypedExpr, ty: &crate::checker::Type) -> bool {
@@ -1100,11 +1183,41 @@ impl<'a> TypeScriptGenerator<'a> {
         pretty::concat(docs)
     }
 
+    pub(super) fn unknown_error_expr(&mut self, value: &str) -> String {
+        let error = self.host_error();
+        format!(
+            "(($value: unknown): InstanceType<typeof {error}> => {{ if ($value instanceof {error}) return $value; let $message: string; try {{ $message = `${{$value}}`; }} catch {{ $message = 'unprintable thrown value'; }} return globalThis.Object.defineProperty(new {error}($message), 'cause', {{ value: $value, writable: true, configurable: true }}); }})({value})"
+        )
+    }
+
     pub(super) fn apply_stdlib_template(
         &mut self,
         template: &str,
         arg_strings: &[String],
     ) -> String {
+        if template == "$tangiFromUnknown" {
+            return self.unknown_error_expr(&arg_strings[0]);
+        }
+        if template == "$tangiResultOrThrow" {
+            let mapper = arg_strings
+                .get(1)
+                .map_or_else(|| "($error: unknown) => $error".to_owned(), Clone::clone);
+            return format!(
+                "(<T, E,>($result: {{ ok: true; value: T }} | {{ ok: false; error: E }}, $map: (error: E) => unknown): T => {{ if ($result.ok) return $result.value; throw $map($result.error); }})({}, {mapper})",
+                arg_strings[0]
+            );
+        }
+        if template == "$tangiOptionOrThrow" {
+            let factory = if let Some(factory) = arg_strings.get(1) {
+                factory.clone()
+            } else {
+                format!("() => new {}('Option.orThrow: None')", self.host_error())
+            };
+            return format!(
+                "(<T,>($value: T | undefined, $factory: () => unknown): T => {{ if ($value !== undefined) return $value; throw $factory(); }})({}, {factory})",
+                arg_strings[0]
+            );
+        }
         for marker in ["$tangiProperty", "$tangiModel"] {
             if !template.starts_with(marker) {
                 continue;
@@ -1175,6 +1288,7 @@ impl<'a> TypeScriptGenerator<'a> {
             && !self.ctx.resolution.constructors.contains_key(&value.id)
             && !self.ctx.resolution.dispatch.contains_key(&value.id)
             && !self.projection_aliases.contains_key(key)
+            && self.binding_name(key) == key
             && self.collect_reads.is_empty()
         {
             return self.emit_expr(value);
@@ -1225,8 +1339,10 @@ impl<'a> TypeScriptGenerator<'a> {
             match arg {
                 Arg::Named { label, value }
                     if matches!(*value.ty, crate::checker::Type::Settable(_))
-                        && !matches!(value.kind, ExprKind::Clear | ExprKind::Value(_))
-                        && !matches!(&value.kind, ExprKind::Identifier(name) if name == "null")
+                        && !matches!(
+                            value.kind,
+                            ExprKind::Clear | ExprKind::Null | ExprKind::Value(_)
+                        )
                         && self.ctx.field_has_default(type_name, label) =>
                 {
                     // Capture in the enclosing evaluation scope: no per-call
@@ -1435,10 +1551,14 @@ impl<'a> TypeScriptGenerator<'a> {
                 inner.push(binding);
                 let read = vec![(ready, reader.clone())];
                 self.set_collect_reads(item.span, read);
-            } else if let ItemKind::Assign { name, .. } = &item.kind {
-                inner.push(pretty::str(format!(
-                    " if ({ready}) {{ {name} = {temp}.value; }}"
-                )));
+            } else if let ItemKind::Assign { name, place, .. } = &item.kind {
+                inner.push(pretty::str(format!(" if ({ready}) {{ ")));
+                inner.push(
+                    place
+                        .as_ref()
+                        .map_or_else(|| pretty::str(name), |place| self.emit_expr(place)),
+                );
+                inner.push(pretty::str(format!(" = {temp}.value; }}")));
                 if let Some(span) = local_bindings.get(name.as_str()) {
                     let ready =
                         self.store_collect_readiness(*span, &ready, &mut readiness, &mut inner);
@@ -1795,7 +1915,9 @@ fn reset_collect_assignment(
     bindings: &HashMap<&str, Span>,
     readiness: &HashMap<Span, String>,
 ) -> Document {
-    if let ItemKind::Assign { name, .. } = &item.kind
+    if let ItemKind::Assign {
+        name, place: None, ..
+    } = &item.kind
         && let Some(flag) = bindings
             .get(name.as_str())
             .and_then(|span| readiness.get(span))

@@ -113,7 +113,7 @@ fn direct_mapped_arms_preserve_discriminants_and_payloads() {
     tangi(
         root.path(),
         r#"
-import trusted { fields, ready, failed } from "./sdk"
+import { fields, ready, failed } from "./sdk"
 type Ready = { kind: "ready", value: string }
 type Failed = { kind: "failed", error: number }
 export fn text(input: Ready): string {
@@ -168,7 +168,7 @@ if (textValue !== 'payload' || errorValue !== 17) throw Error('mapped arm payloa
         tangi(
             root.path(),
             &format!(
-                "import trusted {{ fields, {} }} from \"./sdk\"\nexport fn bad() {{ {tg} }}",
+                "import {{ fields, {} }} from \"./sdk\"\nexport fn bad() {{ {tg} }}",
                 if tg.starts_with("ready") {
                     "ready"
                 } else {
@@ -191,7 +191,7 @@ fn opaque_union_calls_use_a_typed_narrowing_adapter() {
     tangi(
         root.path(),
         r#"
-import trusted { fields, label, makeReady, makeFailed } from "./sdk"
+import { fields, label, makeReady, makeFailed } from "./sdk"
 export fn text(value: string): string { label(fields(makeReady(value))) }
 export fn error(value: number): string { label(fields(makeFailed(value))) }
 "#,
@@ -233,9 +233,7 @@ if (text('hello') !== 'hello' || error(23) !== 'error:23') throw Error('union ad
     ] {
         tangi(
             root.path(),
-            &format!(
-                "import trusted {{ fields, label }} from \"./sdk\"\nexport fn bad() {{ {tg} }}"
-            ),
+            &format!("import {{ fields, label }} from \"./sdk\"\nexport fn bad() {{ {tg} }}"),
             false,
         );
         typescript(
@@ -247,14 +245,24 @@ if (text('hello') !== 'hello' || error(23) !== 'error:23') throw Error('union ad
 }
 
 #[test]
-fn direct_foreign_control_flow_narrowing_is_not_a_supported_boundary() {
+fn direct_foreign_control_flow_narrowing_preserves_payload_relationships() {
     let root = fixture();
     tangi(
         root.path(),
         r#"
-import trusted { Row } from "./sdk"
+import { Row } from "./sdk"
 export fn narrowed(value: Row): string {
     if value.kind == "ready" { value.value } else { "failed" }
+}
+"#,
+        true,
+    );
+    tangi(
+        root.path(),
+        r#"
+import { Row } from "./sdk"
+export fn wrong(value: Row): string {
+    if value.kind == "ready" { value.error } else { value.value }
 }
 "#,
         false,

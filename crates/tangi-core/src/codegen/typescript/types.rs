@@ -27,6 +27,32 @@ impl<'a> TypeScriptGenerator<'a> {
             TypeExprKind::Named {
                 name, type_args, ..
             } => {
+                if name == "ParseError" && self.ctx.type_binding(name) == name {
+                    return pretty::str("{ message: string }");
+                }
+                if name == "FieldMutation" {
+                    let value = Self::doc_to_string(&self.emit_type_arg_or_unknown(type_args, 0));
+                    return pretty::str(format!(
+                        "{{ tag: 'Assign'; value: {value} }} | {{ tag: 'Clear' }} | {{ tag: 'Unchanged' }}"
+                    ));
+                }
+                if matches!(name.as_str(), "Mutation" | "Changes")
+                    && let Some(arg) = type_args.first()
+                    && let TypeExprKind::Named {
+                        name: owner,
+                        type_args: params,
+                        ..
+                    } = &arg.kind
+                {
+                    return pretty::concat([
+                        pretty::str(format!("{}.{name}", self.ctx.type_binding(owner))),
+                        self.emit_type_args(params),
+                    ]);
+                }
+                if name == "Change" {
+                    let value = Self::doc_to_string(&self.emit_type_arg_or_unknown(type_args, 0));
+                    return pretty::str(format!("{{ before: {value}; after: {value} }}"));
+                }
                 // `Option`, `Settable` and `Result` match on the name alone,
                 // and a missing argument means `unknown`. The checker
                 // decides these three the same way, in
@@ -87,6 +113,45 @@ impl<'a> TypeScriptGenerator<'a> {
                     };
                 }
 
+                if name == "__Indexed" && type_args.len() == 2 {
+                    return pretty::concat([
+                        self.emit_type_expr_at(&type_args[0], 4),
+                        pretty::str("["),
+                        self.emit_type_expr(&type_args[1]),
+                        pretty::str("]"),
+                    ]);
+                }
+                if matches!(name.as_str(), "KeyOf" | "ElementOf" | "ValueOf")
+                    && type_args.len() == 1
+                {
+                    let target = self.emit_type_expr(&type_args[0]);
+                    return match name.as_str() {
+                        "KeyOf" => {
+                            pretty::concat([pretty::str("keyof ("), target, pretty::str(")")])
+                        }
+                        "ElementOf" => {
+                            pretty::concat([pretty::str("("), target, pretty::str(")[number]")])
+                        }
+                        _ => pretty::concat([
+                            pretty::str("("),
+                            target.clone(),
+                            pretty::str(")[keyof ("),
+                            target,
+                            pretty::str(")]"),
+                        ]),
+                    };
+                }
+                if name == "Override" && type_args.len() == 2 {
+                    return pretty::concat([
+                        pretty::str("Omit<"),
+                        self.emit_type_expr(&type_args[0]),
+                        pretty::str(", keyof ("),
+                        self.emit_type_expr(&type_args[1]),
+                        pretty::str(")> & "),
+                        self.emit_type_expr_at(&type_args[1], 2),
+                    ]);
+                }
+
                 // React 19 declares no global `JSX`, so the emitted file
                 // has to import the namespace it names. Record the use
                 // here, and `generate` writes the import. See #1498.
@@ -118,7 +183,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 pretty::concat([self.emit_type_expr_at(inner, 4), pretty::str("[]")])
             }
             TypeExprKind::Tuple(types) => {
-                let mut docs = vec![pretty::str("readonly [")];
+                let mut docs = vec![pretty::str("[")];
                 for (i, t) in types.iter().enumerate() {
                     if i > 0 {
                         docs.push(pretty::str(", "));

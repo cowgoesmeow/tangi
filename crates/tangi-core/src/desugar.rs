@@ -312,7 +312,7 @@ fn desugar_expr(expr: &mut Expr, resolution: &crate::hir::Resolution) {
         }
         // Clear → null
         ExprKind::Clear => {
-            expr.kind = ExprKind::Identifier("null".to_string());
+            expr.kind = ExprKind::Null;
         }
         // `None` and `Clear` keep their ids on purpose. The id still names
         // the same source expression, and the type the checker gave it is

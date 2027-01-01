@@ -57,10 +57,6 @@ impl Checker {
         let has_exports = self.dts_imports.contains_key(&decl.source);
 
         // Handle default import: `import X from "module"`
-        // Trust follows the `import` declaration and specifier — trusted unless
-        // the file is an npm source that wasn't explicitly marked `trusted`.
-        let is_npm = !decl.source.starts_with("./") && !decl.source.starts_with("../");
-        let default_untrusted = is_npm && !decl.trusted;
         if let Some(ref default_name) = decl.default_import {
             let ty = if package_missing || (self.foreign_query_failed && resolved.is_none()) {
                 Type::Error
@@ -77,15 +73,10 @@ impl Checker {
                     {
                         self.expr_types.resolution_mut().variadic.insert(item_span);
                     }
-                    let raw = interop::wrap_boundary_type(raw_type);
-                    mark_foreign_untrusted(raw, default_untrusted)
-                } else if default_untrusted {
-                    Type::untrusted_foreign(default_name.clone())
+                    interop::wrap_boundary_type(raw_type)
                 } else {
                     Type::foreign(default_name.clone())
                 }
-            } else if default_untrusted {
-                Type::untrusted_foreign(default_name.clone())
             } else {
                 Type::foreign(default_name.clone())
             };
@@ -108,11 +99,6 @@ impl Checker {
 
         for spec in &decl.specifiers {
             let effective_name = spec.alias.as_deref().unwrap_or(&spec.name);
-            // Per-specifier trust: npm source without a `trusted` marker at
-            // either module or specifier level flows the untrusted bit into
-            // the resulting type.
-            let spec_untrusted = is_npm && !decl.trusted && !spec.trusted;
-
             // Trait imports: plain `import { Display }` now activates
             // every `impl Display for T { ... }` in the import's transitive
             // closure. No separate `import { for Display }` needed.
@@ -177,16 +163,11 @@ impl Checker {
                     // should fall back to Foreign. They're at an explicit npm
                     // boundary — Foreign produces a warning on call, while Unknown
                     // would produce an error.
-                    let resolved = if matches!(ty, Type::Unknown) {
-                        if spec_untrusted {
-                            Type::untrusted_foreign(spec.name.clone())
-                        } else {
-                            Type::foreign(spec.name.clone())
-                        }
+                    if matches!(ty, Type::Unknown) {
+                        Type::foreign(spec.name.clone())
                     } else {
                         ty
-                    };
-                    mark_foreign_untrusted(resolved, spec_untrusted)
+                    }
                 } else {
                     self.emit_error(
                         format!(
@@ -199,8 +180,6 @@ impl Checker {
                     );
                     Type::Error
                 }
-            } else if spec_untrusted {
-                Type::untrusted_foreign(spec.name.clone())
             } else {
                 Type::foreign(spec.name.clone())
             };
@@ -242,19 +221,9 @@ impl Checker {
                 .imported_names
                 .push((effective_name.to_string(), spec.span));
 
-            // A missing package registers nothing. The name binds to
-            // `Type::Error`, and codegen reads trust off that type, so a
-            // name left in these tables would make the checker wrap the
-            // call in `Result` while codegen emitted a bare call (#1465).
+            // Missing packages bind to `Type::Error`, not an npm value.
             if resolved.is_none() && !package_missing {
                 self.npm_imports.insert(effective_name.to_string());
-                if spec_untrusted {
-                    // The checker side-table is still used for diagnostics
-                    // that identify by name (e.g. detecting chain propagation).
-                    // Codegen no longer reads from here — trust travels on the
-                    // type itself via `Type::Foreign { untrusted }`.
-                    self.untrusted_imports.insert(effective_name.to_string());
-                }
             }
         }
 
@@ -542,16 +511,4 @@ impl Checker {
             );
         }
     }
-}
-
-/// If `ty` is a `Type::Foreign`, tag it with the given trust. Non-foreign
-/// types pass through unchanged — trust only applies at the npm boundary.
-fn mark_foreign_untrusted(mut ty: Type, untrusted: bool) -> Type {
-    if let Type::Foreign {
-        untrusted: flag, ..
-    } = &mut ty
-    {
-        *flag |= untrusted;
-    }
-    ty
 }

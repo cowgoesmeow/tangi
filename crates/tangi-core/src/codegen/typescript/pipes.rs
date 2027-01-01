@@ -110,6 +110,14 @@ impl TypeScriptGenerator<'_> {
 
     pub(super) fn callback_input(&self, ty: &Type) -> Option<String> {
         match ty {
+            Type::Applied { name, args } if name == "Readonly" => {
+                Some(format!("Readonly<{}>", self.callback_input(args.first()?)?))
+            }
+            Type::Applied { name, args } if name == "__ReadonlyField" => {
+                self.callback_input(args.first()?)
+            }
+            Type::NumberLiteral(value) => Some(value.clone()),
+            Type::BoolLiteral(value) => Some(value.to_string()),
             Type::Var(_) => {
                 let resolved = ty.resolved();
                 if matches!(resolved, Type::Var(_)) {
@@ -198,7 +206,7 @@ impl TypeScriptGenerator<'_> {
                     .collect::<Option<Vec<_>>>()?;
                 Some(format!("{{ {} }}", parts.join("; ")))
             }
-            Type::Tuple(items) => Some(format!("readonly [{}]", self.callback_type_list(items)?)),
+            Type::Tuple(items) => Some(format!("[{}]", self.callback_type_list(items)?)),
             _ => None,
         }
     }
@@ -407,10 +415,28 @@ impl TypeScriptGenerator<'_> {
                 };
                 format!("{adapter}($0)")
             });
+        let capture_template = intrinsic
+            .filter(|function| function.module == "Result" && function.name == "try")
+            .map(|_| {
+                let ty = stage.ty.deep_resolved();
+                let ty = match &ty { Type::Function { return_type, .. } => return_type.as_ref(), ty => ty };
+                let asynchronous = matches!(ty, Type::Promise(_)) || pipe.is_some_and(|input| {
+                    matches!(input.ty.as_ref(), Type::Function { return_type, .. } if matches!(return_type.as_ref(), Type::Promise(_))
+                        || matches!(return_type.as_ref(), Type::TsUnion(parts) if parts.iter().any(|ty| matches!(ty, Type::Promise(_)))))
+                });
+                let mapper = if plan.slots.len() > 1 { "$1".to_owned() } else {
+                    "($error: unknown) => $error".to_owned()
+                };
+                let prefix = if asynchronous { "async " } else { "" };
+                let await_value = if asynchronous { "await " } else { "" };
+                let output = if asynchronous { "Awaited<T>" } else { "T" };
+                format!("({prefix}<T, E,>($run: () => T, $map: (error: unknown) => E) => {{ let $value: {output}; try {{ $value = {await_value}$run(); }} catch ($error) {{ return {{ ok: false as const, error: $map($error) }}; }} return {{ ok: true as const, value: $value }}; }})($0, {mapper})")
+            });
         let mut template = json_parse_template
             .as_deref()
             .or(struct_default_template.as_deref())
             .or(inspection_template.as_deref())
+            .or(capture_template.as_deref())
             .or_else(|| intrinsic.map(|function| function.codegen));
         let stable = |input: Input| match input {
             Input::Pipe => {
@@ -505,7 +531,7 @@ impl TypeScriptGenerator<'_> {
             bindings
         };
         let inferred_capture = Self::captures_receiver(plan, callee);
-        let inference = inferred_capture || matches!(plan.target, Target::Guarded { .. });
+        let inference = inferred_capture;
         let contextual_holes = if partial && bindings.contains(&Input::Callee) {
             self.contextual_hole_types(stage, args, inference)
         } else {
@@ -525,6 +551,16 @@ impl TypeScriptGenerator<'_> {
                     self.emit_inference_input(pipe.expect("lowered pipe input"))
                 }
                 Input::Pipe => self.emit_expr(pipe.expect("lowered pipe input")),
+                // A function adapter has no construct signature. Preserve the
+                // original constructor (including its prototype and new.target).
+                Input::Callee
+                    if matches!(
+                        ctx.resolution.constructors.get(&stage.id),
+                        Some(crate::hir::Constructor::Foreign { construct: true })
+                    ) =>
+                {
+                    pretty::concat([self.emit_expr(callee), self.emit_type_args(types)])
+                }
                 Input::Callee => self.emit_callable_inputs(
                     Some(plan),
                     callee,
@@ -560,7 +596,24 @@ impl TypeScriptGenerator<'_> {
         }
         if partial {
             let array_predicate = intrinsic.is_some_and(|function| {
-                matches!(function.params.as_slice(), [Type::Array(element), Type::Function { params, return_type, .. }]
+                let [
+                    array,
+                    Type::Function {
+                        params,
+                        return_type,
+                        ..
+                    },
+                ] = function.params.as_slice()
+                else {
+                    return false;
+                };
+                let array = match array {
+                    Type::Applied { name, args } if name == "Readonly" => {
+                        args.first().unwrap_or(array)
+                    }
+                    _ => array,
+                };
+                matches!(array, Type::Array(element)
                     if matches!(params.as_slice(), [item] if item == element.as_ref())
                         && matches!(return_type.as_ref(), Type::Bool))
             });
@@ -591,9 +644,7 @@ impl TypeScriptGenerator<'_> {
                     let ty = if bindings.contains(&Input::Callee) {
                         contextual_holes.get(index).and_then(Option::as_ref).cloned()
                             .unwrap_or_else(|| {
-                                // Guarded callables take an inference witness
-                                // before the foreign arguments. Recover F from
-                                // its receiver, not the wrapper's parameter zero.
+                                // Receiver captures take an inference witness.
                                 let callable = if inference {
                                     "Parameters<Parameters<typeof $fn>[0]>[0][\"call\"]"
                                 } else {
@@ -615,12 +666,12 @@ impl TypeScriptGenerator<'_> {
                             format!("(item: {item}) => {{ ok: true; value: $Value }} | {{ ok: false; error: $Error }}")
                         }
                     } else if generic_pair {
-                        if *slot == 0 { "Array<$Item>".into() } else { "(item: $Item) => boolean".into() }
+                        if *slot == 0 { "ReadonlyArray<$Item>".into() } else { "(item: $Item) => boolean".into() }
                     } else if array_predicate && *slot == 1 {
                         // Preserve the actual element type, including imported aliases and tagged unions.
                         format!("(item: (typeof {})[number]) => boolean", name(plan.slots[0]))
                     } else if array_predicate && bindings.contains(&plan.slots[1]) {
-                        format!("Array<typeof {} extends (item: infer $Item) => boolean ? $Item : never>", name(plan.slots[1]))
+                        format!("ReadonlyArray<typeof {} extends (item: infer $Item) => boolean ? $Item : never>", name(plan.slots[1]))
                     } else if let Some(annotation) = intrinsic_holes.get(index) {
                         annotation.clone()
                     } else {
@@ -664,6 +715,12 @@ impl TypeScriptGenerator<'_> {
                 docs.push(operand(slots.next().expect("trait receiver"), false));
                 docs.push(pretty::str(format!(".{}", dispatch.method)));
             } else {
+                if matches!(
+                    ctx.resolution.constructors.get(&stage.id),
+                    Some(crate::hir::Constructor::Foreign { construct: true })
+                ) {
+                    docs.push(pretty::str("new "));
+                }
                 docs.push(operand(Input::Callee, false));
             }
             docs.push(pretty::str("("));
@@ -895,12 +952,9 @@ impl TypeScriptGenerator<'_> {
     ) -> Document {
         let target = plan.map_or(Target::Direct, |p| p.target);
         let inferred_capture = capture && plan.is_some_and(|p| Self::captures_receiver(p, callee));
-        if let Target::Guarded { promise } = target {
-            return self.emit_boundary_ref(callee, types, promise, arity, source_type);
-        }
         if let Some(adapted) = self.emit_abi_ref(callee, types, arity, source_type) {
             return if inferred_capture {
-                Self::inference_ref(adapted, None)
+                Self::inference_ref(adapted)
             } else {
                 adapted
             };
@@ -936,7 +990,7 @@ impl TypeScriptGenerator<'_> {
         };
         let reference = pretty::concat([function, self.emit_type_args(types)]);
         if inferred_capture {
-            Self::inference_ref(reference, None)
+            Self::inference_ref(reference)
         } else {
             reference
         }

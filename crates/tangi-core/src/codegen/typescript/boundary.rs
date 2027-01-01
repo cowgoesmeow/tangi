@@ -48,22 +48,11 @@ impl TypeScriptGenerator<'_> {
         doc
     }
 
-    pub(super) fn inference_ref(reference: Document, boundary: Option<bool>) -> Document {
-        let promise = boundary == Some(true);
-        let async_keyword = if promise { "async " } else { "" };
-        let await_keyword = if promise { "await " } else { "" };
-        let invoke = "(fn as ((...args: A) => R) & F)(...args)";
-        let body = if boundary.is_some() {
-            format!(
-                "try {{ return {{ ok: true as const, value: {await_keyword}({invoke}) }}; }} catch (error) {{ return {{ ok: false as const, error: error instanceof Error ? error : new Error(\"Foreign call failed\", {{ cause: error }}) }}; }}"
-            )
-        } else {
-            format!("return {invoke};")
-        };
+    pub(super) fn inference_ref(reference: Document) -> Document {
         pretty::concat([
-            pretty::str(format!(
-                "((<F extends (...args: never[]) => unknown>(fn: F) => {async_keyword}<const A extends unknown[], R>(_infer: (receiver: ThisParameterType<F> & {{ call: F }}, ...args: A) => R, ...args: A) => {{ {body} }})("
-            )),
+            pretty::str(
+                "((<F extends (...args: never[]) => unknown>(fn: F) => <const A extends unknown[], R>(_infer: (receiver: ThisParameterType<F> & { call: F }, ...args: A) => R, ...args: A) => { return (fn as ((...args: A) => R) & F)(...args); })(",
+            ),
             reference,
             pretty::str("))"),
         ])
@@ -176,43 +165,5 @@ impl TypeScriptGenerator<'_> {
         } else {
             pretty::concat([self.emit_expr(callee), self.emit_type_args(type_args)])
         }
-    }
-
-    /// Capture the reference before evaluating the arguments, then catch only
-    /// invocation (and, for promise boundaries, settlement). All source
-    /// expressions remain outside the generated catch and its lexical scope.
-    pub(super) fn emit_boundary_ref<'input>(
-        &mut self,
-        callee: &TypedExpr,
-        type_args: &[TypedTypeExpr],
-        promise: bool,
-        arity: usize,
-        source_type: &impl Fn(usize) -> Option<&'input crate::checker::Type>,
-    ) -> Document {
-        let mut docs = Vec::new();
-        // Keep F itself until arguments are available. The inference witness
-        // invokes it as a member of its declared receiver type, so explicit
-        // `this`, generic methods and overloads all retain their contracts.
-        // Execute the captured function instead of the witness: its receiver
-        // is already bound, and neither getters nor arguments may run again.
-        if let Some(adapted) = self.emit_abi_ref(callee, type_args, arity, source_type) {
-            docs.push(adapted);
-        } else if let ExprKind::Member { object, field } = &callee.kind {
-            docs.push(pretty::str("(<K extends PropertyKey, O extends Record<K, (...args: never[]) => unknown>>(receiver: O, key: K) => receiver[key].bind(receiver) as O[K])("));
-            docs.push(self.emit_expr(object));
-            docs.push(pretty::str(format!(", {field:?})")));
-            docs.push(self.emit_type_args(type_args));
-        } else if let ExprKind::Index { object, index } = &callee.kind {
-            docs.push(pretty::str("(<K extends PropertyKey, O extends Record<K, (...args: never[]) => unknown>>(receiver: O, key: K) => receiver[key].bind(receiver) as O[K])("));
-            docs.push(self.emit_expr(object));
-            docs.push(pretty::str(", "));
-            docs.push(self.emit_expr(index));
-            docs.push(pretty::str(")"));
-            docs.push(self.emit_type_args(type_args));
-        } else {
-            docs.push(self.emit_expr(callee));
-            docs.push(self.emit_type_args(type_args));
-        }
-        Self::inference_ref(pretty::concat(docs), Some(promise))
     }
 }

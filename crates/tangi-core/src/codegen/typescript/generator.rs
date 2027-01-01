@@ -39,7 +39,7 @@ pub(super) const THROW_MOCK_FUNCTION: &str = "(() => { throw new Error(\"mock fu
 const PRINT_WIDTH: usize = 1_000_000;
 
 // Keep the existing runtime contract: only undefined is filtered.
-pub(super) const FILTER_MAP_HELPER: &str = r#"function $tangiFilterMap<T, U>(array: T[], mapper: (item: T) => U | undefined): U[] {
+pub(super) const FILTER_MAP_HELPER: &str = r#"function $tangiFilterMap<T, U>(array: readonly T[], mapper: (item: T) => U | undefined): U[] {
   const result: U[] = [];
   for (const item of array) {
     const mapped = mapper(item);
@@ -426,7 +426,7 @@ impl TypeContext {
 
     fn register_union_variants(&mut self, decl: &TypedTypeDecl) {
         self.register_decl_params(&decl.name, decl);
-        for operation in ["eq", "diff", "patch"] {
+        for operation in ["eq", "diff", "patch", "patchWithChanges"] {
             if (operation == "eq" && !decl.attrs.eq)
                 || (operation != "eq" && decl.attrs.patch.is_none())
             {
@@ -439,7 +439,7 @@ impl TypeContext {
                     shape: FnShape {
                         params: vec![
                             Some(decl.name.clone()),
-                            if operation == "patch" {
+                            if matches!(operation, "patch" | "patchWithChanges") {
                                 None
                             } else {
                                 Some(decl.name.clone())
@@ -953,7 +953,7 @@ impl<'a> TypeScriptGenerator<'a> {
     /// its own.
     ///
     /// A Tangi file may import the namespace itself, as
-    /// `import trusted { JSX } from "react"`, and that import already
+    /// `import { JSX } from "react"`, and that import already
     /// emits a `JSX` binding in type position. A second import of the
     /// same name would be a duplicate identifier, so the written one
     /// wins.
@@ -990,8 +990,7 @@ impl<'a> TypeScriptGenerator<'a> {
 
 /// True when the source itself imports the name `JSX`.
 ///
-/// Both written forms count, `import { JSX } from "react"` and
-/// `import trusted { JSX } from "react"`, because both emit a `JSX`
+/// A written `import { JSX } from "react"` emits a `JSX`
 /// binding the emitted file can name in type position.
 ///
 /// This asks the import list and not `TypeContext::local_names`. That set

@@ -1,5 +1,7 @@
 mod attach;
 mod brands;
+mod codec;
+mod collections;
 mod contracts;
 mod dispatch;
 mod resolution;
@@ -18,6 +20,7 @@ mod methods;
 pub mod prelude;
 mod printer;
 pub mod problems;
+mod reflection;
 #[cfg(test)]
 mod tests;
 mod traits;
@@ -86,7 +89,6 @@ impl std::ops::Deref for ExprTypeMap {
 /// Walk the AST and set `async_fn = true` on functions/arrows whose bodies
 /// contain `Promise.await` calls or whose return type is `Promise<T>`.
 /// Preserves the parser-set `async_fn` flag (from the `async fn` sugar).
-/// Also collects untrusted import names from the program for detection.
 pub fn mark_async_functions<T>(program: &mut Program<T>) {
     for item in &mut program.items {
         match &mut item.kind {
@@ -194,6 +196,8 @@ pub(crate) struct CheckContext {
     callback: Option<CallbackKind>,
     /// The return type of the current function (for ? validation).
     pub current_return_type: Option<Type>,
+    /// Native catch boundaries in the current function only.
+    pub native_catch_depth: usize,
     pub pipe_input_literal: Option<String>,
     /// Whether we are currently inside a `collect` block.
     pub inside_collect: bool,
@@ -275,6 +279,10 @@ pub struct Checker {
     /// them to `ExprKind::Invalid` so codegen skips broken subtrees.
     invalid_exprs: HashSet<ExprId>,
     sensitive_bindings: HashMap<Span, HashSet<String>>,
+    collection_lengths: HashMap<Span, usize>,
+    /// Per-analysis only: a module edit can change the selected fields or their types.
+    patch_shapes: HashMap<String, Type>,
+    change_shapes: HashMap<String, Type>,
     next_var: u64,
     inferred_input_requirements: Vec<inferred_signature::InputRequirement>,
     brand_constants: brands::BrandConstants,
@@ -296,9 +304,7 @@ pub struct Checker {
     /// stdlib only when this set does not hold it, which is the rule
     /// codegen applies in `try_emit_bare_stdlib_pipe` (glb #1492).
     local_names: HashSet<String>,
-    /// Names of untrusted (external TS) imports — npm imports not marked `trusted`.
-    untrusted_imports: HashSet<String>,
-    /// Names from npm imports (both trusted and untrusted).
+    /// Names from npm imports.
     npm_imports: HashSet<String>,
     /// Whether we are in the type registration pass (suppress unknown type errors).
     registering_types: bool,
@@ -308,6 +314,7 @@ pub struct Checker {
     dts_imports: HashMap<String, Vec<DtsExport>>,
     /// Instantiated signatures keyed by the callee expression, never by export name.
     pub(crate) foreign_calls: HashMap<ExprId, interop::TsType>,
+    pub(crate) foreign_constructs: HashSet<ExprId>,
     /// Failed native queries already have mapped diagnostics. Do not retry
     /// unresolved bindings as unchecked foreign functions.
     pub(crate) foreign_query_failed: bool,
@@ -523,6 +530,10 @@ impl Checker {
         // records for member access via resolve_type_to_concrete
         env.define("Response", response_record);
         env.define("Error", error_record);
+        env.define(
+            "ParseError",
+            Type::Record(vec![("message".to_string(), Type::String)]),
+        );
         env.define("Event", event_record);
 
         // Register Option variant names so Some/None resolve as variants
@@ -605,15 +616,14 @@ impl Checker {
             }
         }
 
-        // Browser globals that can throw (untrusted by default)
-        let mut untrusted_globals = HashSet::new();
-        untrusted_globals.insert("fetch".to_string());
-
         Self {
             env,
             problems: Problems::new(),
             invalid_exprs: HashSet::new(),
             sensitive_bindings: HashMap::new(),
+            collection_lengths: HashMap::new(),
+            patch_shapes: HashMap::new(),
+            change_shapes: HashMap::new(),
             next_var: 0,
             inferred_input_requirements: Vec::new(),
             brand_constants: Default::default(),
@@ -625,12 +635,12 @@ impl Checker {
             unused: UnusedTracker::default(),
             traits: TraitRegistry::default(),
             local_names: HashSet::new(),
-            untrusted_imports: untrusted_globals,
             npm_imports: HashSet::new(),
             registering_types: false,
             resolved_imports: Arc::default(),
             dts_imports: HashMap::new(),
             foreign_calls: HashMap::new(),
+            foreign_constructs: HashSet::new(),
             foreign_query_failed: false,
             failed_foreign_argument_context: false,
             dts_generic_params: HashMap::new(),
@@ -761,9 +771,6 @@ impl Checker {
             if self.ambient_types.contains_key(&name) && matches!(ty, Type::Record(_)) {
                 self.ambient_constructors.insert(name, ty);
                 continue;
-            }
-            if name == "fetch" {
-                self.untrusted_imports.insert(name.clone());
             }
             self.env.define(&name, ty);
         }

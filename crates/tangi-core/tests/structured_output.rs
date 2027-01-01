@@ -127,7 +127,7 @@ if (direct(obj).ok || piped(obj).ok) throw Error('reused validation state');
 fn large_literal_union_checks_are_shared_without_allocating_cycle_state() {
     let code = execute(
         r#"
-type Status = OneOf<"pending", "approved", "rejected", "under_review", "withdrawn", "suspended", "completed", "archived", "deleted", "reopened", "submitted", "processing", "confirmed", "failed">
+type Status = "pending" | "approved" | "rejected" | "under_review" | "withdrawn" | "suspended" | "completed" | "archived" | "deleted" | "reopened" | "submitted" | "processing" | "confirmed" | "failed"
 export fn direct(input: unknown) { parse<Status>(input) }
 export fn piped(input: unknown) { input |> parse<Status> }
 "#,

@@ -459,9 +459,8 @@ impl<'a> ForeignType<'a> {
         remaining: &mut usize,
         names: &[&str],
     ) -> Result<TsType, String> {
-        if !names.is_empty()
-            && matches!(self.flags, 1_048_576 | 268_435_456 | 134_217_728)
-            && let Some(local) = self.tangi_named_type(names)?
+        if matches!(self.flags, 1_048_576 | 268_435_456 | 134_217_728)
+            && let Some(local) = self.preserved_named_type(names)?
         {
             return Ok(local);
         }
@@ -616,9 +615,18 @@ impl<'a> ForeignType<'a> {
                     let ty = snapshot
                         .symbol_type(&symbol["reference"])?
                         .materialize(stack, remaining, names)?;
+                    let (optional, rest) =
+                        snapshot.parameter_modifiers(symbol)?.unwrap_or_default();
                     parameters.push(FunctionParam {
-                        ty,
-                        optional: false,
+                        ty: if rest {
+                            match ty {
+                                TsType::Array(inner) => TsType::Rest(inner),
+                                ty => ty,
+                            }
+                        } else {
+                            ty
+                        },
+                        optional,
                     });
                 }
                 let returned =
@@ -676,7 +684,7 @@ impl<'a> ForeignType<'a> {
         Ok(false)
     }
 
-    fn tangi_named_type(&self, names: &[&str]) -> Result<Option<TsType>, String> {
+    fn preserved_named_type(&self, names: &[&str]) -> Result<Option<TsType>, String> {
         let snapshot = self.snapshot;
         let data = snapshot
             .session
@@ -706,6 +714,20 @@ impl<'a> ForeignType<'a> {
             return Ok(None);
         };
         let program = data.get_program(project).map_err(|e| e.to_string())?;
+        // Error is a native nominal boundary value. Its standard-library
+        // `cause?: unknown` is not a request to expose arbitrary unknown data.
+        // Check declaration provenance so a user-defined Error remains structural.
+        if symbol.name() == "Error"
+            && symbol.declarations().iter().any(|declaration| {
+                tsrs_ast::get_source_file_of_node(*declaration)
+                    .is_some_and(|file| program.is_source_file_default_library(file.path()))
+            })
+        {
+            return Ok(Some(TsType::Named("Error".into())));
+        }
+        if names.is_empty() {
+            return Ok(None);
+        }
         let file = program
             .get_source_file(snapshot.file.to_str().ok_or("non-UTF8 virtual file")?)
             .ok_or("missing virtual source file")?;

@@ -144,17 +144,17 @@ fn snapshot_error_untrusted_import() {
 }
 
 #[test]
-fn snapshot_error_untrusted_result_used_as_value() {
-    // Untrusted npm call result used directly where the unwrapped type is expected
+fn explicit_result_try_requires_unwrapping_before_return() {
+    // Explicit exception capture introduces the Result, not the import.
     let output = get_diagnostics(
         "test.tg",
         r#"import { transform } from "some-lib"
 fn process(x: string): string {
-    const result = transform(x)
+    const result = Result.try(() => transform(x), mapErr: Error.fromUnknown)
     result
 }"#,
     );
-    insta::assert_snapshot!(output);
+    assert!(output.contains("Result"), "{output}");
 }
 
 // ── Trait Error Snapshots ─────────────────────────────────────

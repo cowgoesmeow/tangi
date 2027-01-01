@@ -2,16 +2,16 @@
 source: crates/tangi-core/tests/snapshot_codegen.rs
 expression: output
 ---
-type Row = { id: number | undefined; name: string };
+type Row = { id?: number | undefined; name: string };
 function Row($input: Row.Input): Row {
 const self = {} as Row;
-self["id"] = $input["id"];
+if ($input["id"] !== undefined) self["id"] = $input["id"]!;
 self["name"] = $input["name"];
 return self;
 }
 namespace Row {
 export type Input = {
-"id": number | undefined;
+"id"?: number | undefined;
 "name": string;
 };
 }

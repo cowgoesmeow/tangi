@@ -333,6 +333,8 @@ pub(crate) fn unaryop_str(op: UnaryOp) -> &'static str {
     match op {
         UnaryOp::Neg => "-",
         UnaryOp::Not => "!",
+        UnaryOp::Readonly => "",
+        UnaryOp::New => "new ",
     }
 }
 

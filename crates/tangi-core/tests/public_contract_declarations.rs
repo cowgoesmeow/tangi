@@ -13,7 +13,7 @@ fn public_declarations_expose_only_exported_contracts_and_methods() {
     )
     .unwrap();
     let source = r#"
-import trusted { Product } from "./catalog"
+import { Product } from "./catalog"
 internal const secret = "private"
 fn normalize(value: string): string { value }
 export struct Inventory<K> { key: K, product: Product }

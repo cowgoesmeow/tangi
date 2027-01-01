@@ -3,6 +3,143 @@ use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
 #[test]
+fn raw_keyword_binding_references_resolve_to_the_same_value() {
+    let program = Parser::new("const r#class = 3\nexport const value: number = r#class")
+        .parse_program()
+        .unwrap();
+    let diagnostics = Checker::new().check(&program);
+    assert!(
+        !diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn declared_value_wins_over_ambiguous_implicit_variants() {
+    let program = Parser::new("enum First { Shared }\nenum Second { Shared }\nexport fn value(r#Shared: number): number { r#Shared }")
+        .parse_program().unwrap();
+    let diagnostics = Checker::new().check(&program);
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|d| d.message.contains("is ambiguous")),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn explicit_standard_namespace_bypasses_user_module_binding() {
+    let program = Parser::new("const Array = { length: (value: number) => value }\nexport const local: number = Array.length(3)\nexport const standard: number = Std.Array.length([1, 2])")
+        .parse_program().unwrap();
+    let diagnostics = Checker::new().check(&program);
+    assert!(
+        !diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn ambiguous_constructors_require_owners_even_with_an_expected_enum() {
+    let program = Parser::new("enum First { Shared(number) }\nenum Second { Shared(number) }\nexport const value: First = Shared(1)")
+        .parse_program().unwrap();
+    let diagnostics = Checker::new().check(&program);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("variant `Shared` is ambiguous")),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn qualified_variant_reports_expected_owner_conflict() {
+    let program = Parser::new(
+        "enum First { Shared }\nenum Second { Shared }\nexport const value: Second = First.Shared",
+    )
+    .parse_program()
+    .unwrap();
+    let diagnostics = Checker::new().check(&program);
+    assert!(
+        diagnostics.iter().any(|d| d
+            .message
+            .contains("belongs to `First`, but expected `Second`")),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn nested_structural_alias_context_rejects_fresh_excess_properties() {
+    let program = Parser::new("type Profile = { name: string }\ntype BeagleOptions = { profile: Profile }\nexport const options: BeagleOptions = { profile: { name: \"Beagle\", typo: true } }")
+        .parse_program().unwrap();
+    let diagnostics = Checker::new().check(&program);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("unknown field `typo`")),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn beagle_foreign_required_undefined_property_cannot_be_omitted() {
+    let dir = tempfile::tempdir().unwrap();
+    let declarations = dir.path().join("beagle.d.ts");
+    std::fs::write(&declarations,
+        "export function configure(options: { title: string; description: string | undefined }): void;"
+    ).unwrap();
+    let exports = crate::interop::parse_dts_exports(&declarations).unwrap();
+    let program =
+        Parser::new("import { configure } from \"beagle\"\nconfigure({ title: \"Beagle\" })")
+            .parse_program()
+            .unwrap();
+    let diagnostics = Checker::with_all_imports(
+        HashMap::new(),
+        HashMap::from([("beagle".to_owned(), exports)]),
+    )
+    .check(&program);
+    assert!(
+        diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn declared_option_properties_are_omittable_but_generic_option_payloads_are_required() {
+    let program = Parser::new("struct BeagleOptions { title: string, description: Option<string> }\nexport const options = BeagleOptions { title: \"Beagle\" }")
+        .parse_program().unwrap();
+    let diagnostics = Checker::new().check(&program);
+    assert!(
+        !diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
+
+    let program = Parser::new("struct BeagleOptions<T> { value: T }\nexport const options: BeagleOptions<Option<string>> = BeagleOptions {}")
+        .parse_program().unwrap();
+    let diagnostics = Checker::new().check(&program);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("missing required field `value`")),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn structural_mismatch_reports_nested_property_path() {
+    let checker = Checker::new();
+    let expected = Type::Record(vec![(
+        "profile".into(),
+        Type::Record(vec![("name".into(), Type::String)]),
+    )]);
+    let actual = Type::Record(vec![(
+        "profile".into(),
+        Type::Record(vec![("name".into(), Type::Number)]),
+    )]);
+    let (message, _) = checker.type_mismatch_detail(&expected, &actual);
+    assert!(message.contains("profile.name"), "{message}");
+}
+
+#[test]
 fn open_foreign_destinations_reject_spread_projection() {
     let dir = tempfile::tempdir().unwrap();
     let declarations = dir.path().join("open.d.ts");
@@ -1005,8 +1142,8 @@ fn match_guards_require_boolean_and_infer_parameters() {
 fn literal_union_function_returns() {
     let diagnostics = check(
         r#"
-type Field = OneOf<"img_url", "background_img_url">
-type Key = OneOf<"imgUrl", "backgroundImgUrl">
+type Field = "img_url" | "background_img_url"
+type Key = "imgUrl" | "backgroundImgUrl"
 export fn imageKey(field: Field): Key {
     match field {
         "img_url" -> "imgUrl",
@@ -1040,7 +1177,7 @@ fn literal_union_function_returns_reject_wrong_and_wide_strings() {
     ] {
         let source = format!(
             r#"
-type Key = OneOf<"imgUrl", "backgroundImgUrl">
+type Key = "imgUrl" | "backgroundImgUrl"
 export fn invalid(value: string, flag: boolean): Key {{ {body} }}
 "#
         );
@@ -1062,7 +1199,7 @@ fn literal_union_function_returns_reject_invalid_partial_and_piped_literals() {
     ] {
         let source = format!(
             r#"
-type Key = OneOf<"a", "b">
+type Key = "a" | "b"
 fn single(key: Key): Key {{ key }}
 fn select(key: Key, flag: boolean): Key {{ if flag {{ key }} else {{ "b" }} }}
 export fn invalid() {{ {expression} }}
@@ -1232,7 +1369,7 @@ export fn partialNickname(customer: Partial<CustomerRow>): Option<string | null>
     assert!(error_messages(&good).is_empty(), "{good:?}");
     let invalid_key = run(&source.replace(
         "Pick<CustomerRow, \"name\">",
-        "Pick<CustomerRow, OneOf<\"name\", \"missing\">>",
+        "Pick<CustomerRow, \"name\" | \"missing\">",
     ));
     assert!(
         has_error_containing(&invalid_key, "has no field `missing`"),
@@ -1248,7 +1385,7 @@ export fn partialNickname(customer: Partial<CustomerRow>): Option<string | null>
     );
     let multi_omit = source.replace(
         "Omit<T, \"id\">",
-        "Omit<T, OneOf<\"id\", \"nickname\", \"missing\">>",
+        "Omit<T, \"id\" | \"nickname\" | \"missing\">",
     );
     let multi_good = run(&multi_omit);
     assert!(error_messages(&multi_good).is_empty(), "{multi_good:?}");
@@ -1279,7 +1416,7 @@ export fn partialNickname(customer: Partial<CustomerRow>): Option<string | null>
         "{generic_pick:?}"
     );
     for utility in ["Pick", "Omit"] {
-        for key in ["K", "OneOf<\"name\", K>", "Array<K>"] {
+        for key in ["K", "\"name\" | K", "Array<K>"] {
             let generic_keys =
                 format!("{source}\ntype Selected<K> = {utility}<CustomerRow, {key}>\n");
             let diagnostics = run(&generic_keys);
@@ -1393,7 +1530,7 @@ fn imported_union_alias_is_a_type_and_preserves_argument_checks() {
         "{diagnostics:?}"
     );
     assert!(
-        has_error_containing(&diagnostics, "boolean"),
+        has_error_containing(&diagnostics, "found `true`"),
         "{diagnostics:?}"
     );
 }
@@ -1418,6 +1555,30 @@ fn reassignment_respects_lexical_bindings_and_types() {
     assert!(has_error(&bad, ErrorCode::TypeMismatch), "{bad:?}");
     let unchanged = check("fn f() { let n = 1\nn }");
     assert!(has_error(&unchanged, ErrorCode::UnnecessaryMutability));
+}
+
+#[test]
+fn finite_union_utilities_preserve_members_and_reject_unlisted_values() {
+    let prefix = "struct Job { id: number, status: string }\n";
+    for (ty, accepted, rejected) in [
+        ("KeyOf<Job>", "\"status\"", "\"missing\""),
+        ("Job[\"id\"]", "12", "\"id\""),
+        ("ElementOf<[1, 2]>", "2", "3"),
+        ("Extract<1 | 2 | 3, 1 | 3>", "3", "2"),
+        ("Exclude<true | false, false>", "true", "false"),
+        ("Override<Job, { id: string }>[\"id\"]", "\"A\"", "12"),
+    ] {
+        let check_value = |value: &str| check(&format!("{prefix}export const x: {ty} = {value}"));
+        let diagnostics = check_value(accepted);
+        assert!(
+            error_messages(&diagnostics).is_empty(),
+            "{ty}: {diagnostics:?}"
+        );
+        assert!(
+            !error_messages(&check_value(rejected)).is_empty(),
+            "{ty} accepted {rejected}"
+        );
+    }
 }
 
 fn check(source: &str) -> Vec<Diagnostic> {
@@ -2134,7 +2295,7 @@ fn call_site_type_args_infer_return() {
 
     let program = crate::parser::Parser::new(
         r#"
-import trusted { useState } from "react"
+import { useState } from "react"
 struct Todo { text: string }
 const (todos, _setTodos) = useState<Array<Todo>>([])
 const _x = todos
@@ -2204,10 +2365,10 @@ const _x = _user |> display
 
 // (Inline for-declaration tests removed — only block form is supported)
 
-// ── Untrusted Import Auto-wrapping ───────────────────────────
+// ── Foreign import argument diagnostics ──────────────────────
 
 #[test]
-fn untrusted_import_without_types_warns() {
+fn foreign_import_without_types_warns() {
     let diags = check(
         r#"
 import { capitalize } from "some-lib"
@@ -2230,21 +2391,6 @@ const _x = capitalize("hello")
 }
 
 #[test]
-fn trusted_import_without_types_warns() {
-    let diags = check(
-        r#"
-import { trusted capitalize } from "some-lib"
-const _x = capitalize("hello")
-"#,
-    );
-    assert!(
-        has_error(&diags, ErrorCode::UncheckedForeignArguments),
-        "calling untyped trusted import should warn, got: {:?}",
-        diags.iter().map(|d| &d.message).collect::<Vec<_>>()
-    );
-}
-
-#[test]
 fn function_type_alias_import_usable_in_type_position() {
     // Regression for #1326. When a dts import resolves to a function-type
     // alias (hono's `export type Next = () => Promise<void>`), the name must
@@ -2256,7 +2402,7 @@ fn function_type_alias_import_usable_in_type_position() {
 
     let program = crate::parser::Parser::new(
         r#"
-import trusted { Next } from "hono"
+import { Next } from "hono"
 fn _useNext(next: Next): Promise<()> {
     next()
     ()
@@ -2304,7 +2450,7 @@ fn function_type_alias_call_rejects_extra_arg() {
 
     let program = crate::parser::Parser::new(
         r#"
-import trusted { Next } from "hono"
+import { Next } from "hono"
 fn _useNext(next: Next): Promise<()> {
     next("unexpected")
     ()
@@ -2346,7 +2492,7 @@ fn missing_await_emits_targeted_hint() {
 
     let program = crate::parser::Parser::new(
         r#"
-import trusted { Next } from "hono"
+import { Next } from "hono"
 fn _forward(next: Next): Promise<()> { next() }
 fn _useNext(next: Next): () {
     next()
@@ -2421,7 +2567,7 @@ export async fn awaited(value: Promise<number>): number { value |> await }
 fn trusted_module_without_types_warns() {
     let diags = check(
         r#"
-import trusted { capitalize, slugify } from "string-utils"
+import { capitalize, slugify } from "string-utils"
 const _x = capitalize("hello")
 const _y = slugify("hello world")
 "#,
@@ -3800,7 +3946,7 @@ const nestedValue = nested(1, 2)
         .expect("conditional parses");
     let (diagnostics, types, _, _) = Checker::new().check_with_types(&program);
     assert!(error_messages(&diagnostics).is_empty(), "{diagnostics:?}");
-    assert_eq!(types.get("choice").map(String::as_str), Some("number"));
+    assert_eq!(types.get("choice").map(String::as_str), Some("1 | 2 | 3"));
     assert_eq!(types.get("choice"), types.get("equivalent"));
     assert_eq!(types.get("threeValue").map(String::as_str), Some("number"));
     assert_eq!(types.get("threeValue"), types.get("nestedValue"));
@@ -3955,7 +4101,7 @@ fn dispatch_generic_converts_to_function() {
 
     let program = crate::parser::Parser::new(
         r#"
-import trusted { useState } from "react"
+import { useState } from "react"
 struct Todo { text: string }
 const (todos, setTodos) = useState<Array<Todo>>([])
 fn handler() {
@@ -4030,7 +4176,7 @@ fn calling_dispatch_type_is_callable() {
 
     let program = crate::parser::Parser::new(
         r#"
-import trusted { useState } from "react"
+import { useState } from "react"
 struct Todo { text: string }
 const (todos, setTodos) = useState<Array<Todo>>([])
 fn handler() {
@@ -4174,7 +4320,7 @@ fn object_destructure_from_trusted_import_gets_field_types() {
 
     let program = crate::parser::Parser::new(
         r#"
-import trusted { useQuery } from "react-query"
+import { useQuery } from "react-query"
 const { data, isLoading } = useQuery("key")
 const _x = data
 const _y = isLoading
@@ -5191,7 +5337,7 @@ const doubled = len + 1
 fn npm_import_used_as_constructor_no_error() {
     let diags = check(
         r#"
-import trusted { QueryClient } from "@tanstack/react-query"
+import { QueryClient } from "@tanstack/react-query"
 const _qc = QueryClient(defaultOptions: {})
 "#,
     );
@@ -5259,7 +5405,7 @@ fn narrowing_foreign_call_result_does_not_cascade() {
     // "unsafe narrowing" error — that would be cascade.
     let diags = check(
         r#"
-import trusted { getData } from "some-lib"
+import { getData } from "some-lib"
 const data = getData()
 const x: number = data
 "#,
@@ -5279,7 +5425,7 @@ const x: number = data
 fn unknown_to_unknown_annotation_is_ok() {
     let diags = check(
         r#"
-import trusted { getData } from "some-lib"
+import { getData } from "some-lib"
 const data = getData()
 const x: unknown = data
 "#,
@@ -5352,7 +5498,7 @@ fn member_access_on_foreign_call_result_does_not_cascade() {
     // a second AccessOnUnknown diagnostic.
     let diags = check(
         r#"
-import trusted { getData } from "some-lib"
+import { getData } from "some-lib"
 const data = getData()
 const x = data.name
 "#,
@@ -5372,7 +5518,7 @@ const x = data.name
 fn method_call_on_foreign_call_result_does_not_cascade() {
     let diags = check(
         r#"
-import trusted { getData } from "some-lib"
+import { getData } from "some-lib"
 const data = getData()
 const x = data.toJSON()
 "#,
@@ -6163,7 +6309,7 @@ fn imported_optional_params_allow_omission() {
     // useQueryClient(queryClient?: QueryClient): QueryClient
     let program = crate::parser::Parser::new(
         r#"
-import trusted { useQueryClient } from "@tanstack/react-query"
+import { useQueryClient } from "@tanstack/react-query"
 const _client = useQueryClient()
 "#,
     )
@@ -6201,7 +6347,7 @@ fn imported_optional_params_still_validates_max_args() {
     // fn(a: string, b?: number): void — max 2 args
     let program = crate::parser::Parser::new(
         r#"
-import trusted { doStuff } from "some-lib"
+import { doStuff } from "some-lib"
 const _x = doStuff("hi", 1, true)
 "#,
     )
@@ -6247,7 +6393,7 @@ fn ts_union_accepts_compatible_member() {
     // format(date: Date | number | string, fmt: string): string
     let program = crate::parser::Parser::new(
         r#"
-import trusted { format } from "date-fns"
+import { format } from "date-fns"
 const _x = format("2024-01-01", "PPpp")
 "#,
     )
@@ -6295,7 +6441,7 @@ fn ts_union_rejects_incompatible_type() {
     // doStuff(x: number | string): void
     let program = crate::parser::Parser::new(
         r#"
-import trusted { doStuff } from "some-lib"
+import { doStuff } from "some-lib"
 const _x = doStuff(true)
 "#,
     )
@@ -6337,7 +6483,7 @@ fn ts_union_compatible_with_itself() {
     // calling with return value of same type should work
     let program = crate::parser::Parser::new(
         r#"
-import trusted { identity, consume } from "some-lib"
+import { identity, consume } from "some-lib"
 const x = identity()
 const _y = consume(x)
 "#,
@@ -6401,7 +6547,7 @@ fn foreign_rejects_primitive_string() {
     // takesClient(c: QueryClient): void — should reject a string
     let program = crate::parser::Parser::new(
         r#"
-import trusted { takesClient } from "some-lib"
+import { takesClient } from "some-lib"
 const _x = takesClient("hello")
 "#,
     )
@@ -6439,7 +6585,7 @@ fn foreign_accepts_same_foreign() {
     // getClient(): QueryClient, takesClient(c: QueryClient): void
     let program = crate::parser::Parser::new(
         r#"
-import trusted { getClient, takesClient } from "some-lib"
+import { getClient, takesClient } from "some-lib"
 const client = getClient()
 const _x = takesClient(client)
 "#,
@@ -7233,7 +7379,7 @@ fn member_access_on_imported_type_valid_fields_ok() {
 
     let program = crate::parser::Parser::new(
         r#"
-import trusted { UserRow } from "db"
+import { UserRow } from "db"
 
 const row = UserRow(id: 1, name: "test")
 const _id = row.id
@@ -7284,8 +7430,8 @@ fn foreign_type_member_access_resolves_via_record_definition() {
 
     let program = crate::parser::Parser::new(
         r#"
-import trusted { useState } from "react"
-import trusted { Transition } from "api"
+import { useState } from "react"
+import { Transition } from "api"
 
 fn test(id: string): () { () }
 
@@ -8358,23 +8504,6 @@ type CardProps = VariantProps & { className: string }
     }
 }
 
-#[test]
-fn string_literal_union_errors_with_oneof_fix_it() {
-    let diags = check(r#"type ButtonVariant = "outline" | "ghost""#);
-    assert!(
-        has_error(&diags, ErrorCode::BareStringLiteralUnion),
-        "bare string-literal union should fire E201: {diags:?}"
-    );
-    let help = diags
-        .iter()
-        .find_map(|d| d.help.clone())
-        .unwrap_or_default();
-    assert!(
-        help.contains(r#"OneOf<"outline", "ghost">"#),
-        "E201 help should suggest OneOf<>, got: {help}"
-    );
-}
-
 // ── TypeScript utility types ─────────────────────────────────
 
 fn assert_utility_type_accepted(src: &str) {
@@ -8765,7 +8894,7 @@ fn use_repo<R: Repo>(r: R, v: string): string {
 fn jsx_member_expression_no_error() {
     let diags = check(
         r#"
-import trusted { JSX } from "react"
+import { JSX } from "react"
 
 fn Select(_props: { children: JSX.Element }): JSX.Element { <div /> }
 
@@ -8788,8 +8917,8 @@ fn App(): JSX.Element {
 fn jsx_member_expression_marks_root_used() {
     let diags = check(
         r#"
-import trusted { JSX } from "react"
-import trusted { Select } from "ui"
+import { JSX } from "react"
+import { Select } from "ui"
 
 fn App(): JSX.Element {
     <Select.Trigger />
@@ -8813,7 +8942,7 @@ fn jsx_callback_param_inferred_from_probe() {
     // Source: NavLink with a callback className prop
     let program = crate::parser::Parser::new(
         r#"
-import trusted { NavLink } from "react-router-dom"
+import { NavLink } from "react-router-dom"
 
 fn page() {
     <NavLink className={(state) => "active"} />
@@ -8883,7 +9012,7 @@ fn jsx_children_render_prop_params_inferred_from_probe() {
     // Source: Draggable with a render prop child (function-as-child pattern)
     let program = crate::parser::Parser::new(
         r#"
-import trusted { Draggable } from "@hello-pangea/dnd"
+import { Draggable } from "@hello-pangea/dnd"
 
 fn page() {
     <Draggable draggableId="id" index={0}>
@@ -8976,7 +9105,7 @@ fn jsx_children_render_prop_named_type_shows_in_name_types() {
 
     let program = crate::parser::Parser::new(
         r#"
-import trusted { Draggable } from "@hello-pangea/dnd"
+import { Draggable } from "@hello-pangea/dnd"
 
 fn page() {
     <Draggable draggableId="id" index={0}>
@@ -9382,7 +9511,7 @@ fn named_type_satisfies_foreign_object_param() {
     // insert(row: { code: string, content: string }): void
     let program = crate::parser::Parser::new(
         r#"
-import trusted { insert } from "some-db"
+import { insert } from "some-db"
 struct Row { code: string, content: string }
 const _r = insert(Row { code: "abc", content: "hello" })
 "#,
@@ -9435,7 +9564,7 @@ fn foreign_record_return_is_not_auto_coerced_to_named_type() {
     // const r: Row = getRow()  -- should error (foreign record ≠ Tangi Row)
     let program = crate::parser::Parser::new(
         r#"
-import trusted { getRow } from "some-db"
+import { getRow } from "some-db"
 struct Row { code: string, content: string }
 fn _take(r: Row): () { () }
 const _r = _take(getRow())
@@ -9486,7 +9615,7 @@ fn tsrs_function_with_unknown_return_uses_checker_return() {
     // tsrs returns (IssueDto) => any, checker infers (IssueDto) => ()
     let program = crate::parser::Parser::new(
         r#"
-import trusted { useCallback } from "react"
+import { useCallback } from "react"
 struct Item { id: string }
 const handler = useCallback((item: Item) => {
     const _x = item.id
@@ -9687,7 +9816,7 @@ fn named_import_found_in_dts_exports_ok() {
 
     let program = crate::parser::Parser::new(
         r#"
-import trusted { useState } from "react"
+import { useState } from "react"
 const _x = useState()
 "#,
     )
@@ -9734,8 +9863,8 @@ fn chained_method_calls_on_foreign_type_propagate_without_error() {
 
     let program = crate::parser::Parser::new(
         r#"
-import trusted { db } from "drizzle"
-import trusted { snippets } from "./schema"
+import { db } from "drizzle"
+import { snippets } from "./schema"
 
 fn example(): () {
     const _result = db.insert(snippets).values(snippets).returning()
@@ -9793,7 +9922,7 @@ fn calling_foreign_type_returns_foreign_not_unknown() {
 
     let program = crate::parser::Parser::new(
         r#"
-import trusted { createBuilder } from "some-lib"
+import { createBuilder } from "some-lib"
 
 fn test(): () {
     const builder = createBuilder()
@@ -9840,8 +9969,8 @@ fn chain_probe_resolves_real_types_for_builder_pattern() {
 
     let program = crate::parser::Parser::new(
         r#"
-import trusted { db } from "drizzle"
-import trusted { snippets } from "./schema"
+import { db } from "drizzle"
+import { snippets } from "./schema"
 
 fn example(): () {
     const _result = db.insert(snippets).values(snippets).returning()
@@ -9927,7 +10056,7 @@ fn chain_probe_deep_chain_resolves() {
 
     let program = crate::parser::Parser::new(
         r#"
-import trusted { query } from "query-builder"
+import { query } from "query-builder"
 
 fn example(): () {
     const _result = query.select(query).from(query).where(query).limit(query)
@@ -10023,7 +10152,7 @@ fn chain_call_probe_resolves_overloaded_method_return_type() {
 
     let program = crate::parser::Parser::new(
         r#"
-import trusted { Context } from "hono"
+import { Context } from "hono"
 
 fn needsString(s: string): string { s }
 
@@ -10078,7 +10207,7 @@ fn awaited_chain_probe_lowers_to_await_not_a_promise_property() {
 
     let program = crate::parser::Parser::new(
         r#"
-import trusted { Context } from "example"
+import { Context } from "example"
 export async fn handler(c: Context<unknown>): string {
     c.read() |> Promise.await
 }
@@ -10116,7 +10245,7 @@ fn chain_call_site_takes_precedence_over_the_generic_result() {
 
     let program = crate::parser::Parser::new(
         r#"
-import trusted { Context } from "hono"
+import { Context } from "hono"
 
 export fn handler(c: Context<unknown>): string {
     c.json("ok", 201).narrowOnly
@@ -10179,7 +10308,7 @@ fn handler_match_branches_infer_to_ts_union() {
 
     let program = crate::parser::Parser::new(
         r#"
-import trusted { Context } from "hono"
+import { Context } from "hono"
 
 export fn handler(c: Context<unknown>) {
     match c.req.param("code") {
@@ -10508,13 +10637,13 @@ const x: Option = None
     );
 }
 
-// ── Untrusted import: create-snippet scenario ───────────────
+// ── Native JavaScript import return types ───────────────────
 
 #[test]
-fn untrusted_import_const_gets_result_type() {
+fn foreign_import_const_keeps_declared_return_type() {
     // Simulates: import { addSeconds } from "date-fns"
     // const expiresAt = addSeconds(now, 5)
-    // Hover on expiresAt should show Result<Date, Error>, not ()
+    // Hover on expiresAt should show the declared Date return type.
     use crate::interop::{DtsExport, FunctionParam, TsType};
     use std::collections::HashMap;
 
@@ -10535,7 +10664,7 @@ const _x = expiresAt
         ts_type: TsType::Function {
             params: vec![
                 FunctionParam {
-                    ty: TsType::Primitive("Date".to_string()),
+                    ty: TsType::Named("Date".to_string()),
                     optional: false,
                 },
                 FunctionParam {
@@ -10543,7 +10672,7 @@ const _x = expiresAt
                     optional: false,
                 },
             ],
-            return_type: Box::new(TsType::Primitive("Date".to_string())),
+            return_type: Box::new(TsType::Named("Date".to_string())),
         },
     };
 
@@ -10553,13 +10682,13 @@ const _x = expiresAt
     let checker = Checker::with_all_imports(HashMap::new(), dts_imports);
     let (_diags, name_types, _, _) = checker.check_with_types(&program);
 
-    // expiresAt should be Result<Date, Error> — untrusted call wraps the return type
+    // JavaScript calls preserve their declared return type.
     let expires_type = name_types
         .get("expiresAt")
         .expect("expiresAt should be in name_types");
     assert!(
-        expires_type.contains("Result"),
-        "expiresAt should be Result<Date, Error> from untrusted call, got: {}",
+        expires_type.contains("Date") && !expires_type.contains("Result"),
+        "expiresAt should not acquire a Result wrapper, got: {}",
         expires_type
     );
     assert!(
@@ -10570,19 +10699,18 @@ const _x = expiresAt
 }
 
 #[test]
-fn untrusted_import_field_mismatch_shows_hint() {
-    // When an untrusted Result is passed as a record field where the unwrapped
-    // type is expected, the error should mention "untrusted" and suggest ? or trusted
+fn explicit_result_try_field_mismatch_shows_result_type() {
+    // An explicitly caught call requires unwrapping before record assignment.
     use crate::interop::{DtsExport, FunctionParam, ObjectField, TsType};
     use std::collections::HashMap;
 
     let program = crate::parser::Parser::new(
         r#"
 import { transform } from "some-lib"
-import trusted { insert } from "db-lib"
+import { insert } from "db-lib"
 
 fn test(): () {
-    const name = transform("hello")
+    const name = Result.try(() => transform("hello"), mapErr: Error.fromUnknown)
     insert({ name: name })
     ()
 }
@@ -10633,7 +10761,7 @@ fn test(): () {
         name_type
     );
 
-    // The field mismatch error should mention untrusted
+    // The field mismatch should identify the explicit Result.
     let errors: Vec<_> = diags
         .iter()
         .filter(|d| d.severity == Severity::Error)
@@ -10644,16 +10772,15 @@ fn test(): () {
     );
     let error_msg = &errors[0].message;
     assert!(
-        error_msg.contains("untrusted") || error_msg.contains("Result"),
-        "error should mention untrusted or Result, got: {}",
+        error_msg.contains("Result"),
+        "error should mention Result, got: {}",
         error_msg
     );
 }
 
 #[test]
-fn untrusted_import_without_probe_gets_result() {
-    // When there's no tsrs probe (or the probe resolves correctly),
-    // the checker's untrusted wrapping should be preserved.
+fn foreign_import_without_probe_keeps_declared_return() {
+    // No probe is needed to preserve a declaration's native return type.
     use crate::interop::{DtsExport, FunctionParam, TsType};
     use std::collections::HashMap;
 
@@ -10696,10 +10823,10 @@ const _x = expiresAt
         .get("expiresAt")
         .expect("expiresAt should be in name_types");
 
-    // Without a probe, the checker's untrusted Result wrapping is preserved
+    // Without a probe, calls still do not acquire a Result wrapper.
     assert!(
-        expires_type.contains("Result"),
-        "expiresAt should be Result<unknown, Error> from untrusted call, got: {}",
+        !expires_type.contains("Result"),
+        "expiresAt should keep its native return type, got: {}",
         expires_type
     );
 }
@@ -11253,7 +11380,7 @@ fn foreign_generic_args_distinguish_parameterizations() {
 
     let program = crate::parser::Parser::new(
         r#"
-import trusted { Router } from "@tangilang/hono"
+import { Router } from "@tangilang/hono"
 
 struct Alpha { foo: string }
 struct Beta { bar: number }
@@ -11305,7 +11432,7 @@ fn foreign_with_type_param_arg_stays_permissive() {
 
     let program = crate::parser::Parser::new(
         r#"
-import trusted { Router } from "@tangilang/hono"
+import { Router } from "@tangilang/hono"
 
 struct Env { greeting: string }
 
@@ -11438,7 +11565,7 @@ fn lambda_param_inferred_through_generic_trusted_fn() {
 
     let program = crate::parser::Parser::new(
         r#"
-import trusted { router, post } from "some-router"
+import { router, post } from "some-router"
 struct Bindings { db: string }
 export const app = router<Bindings>() |> post("/", (c) => c.path)
 "#,
@@ -11530,7 +11657,7 @@ fn named_handler_with_nested_type_param_matches_generic_callback() {
 
     let program = crate::parser::Parser::new(
         r#"
-import trusted { router, post, Context } from "some-router"
+import { router, post, Context } from "some-router"
 struct Bindings { DB: string }
 
 fn handleCreate(_c: Context<{ Bindings: Bindings }>): string { "ok" }
@@ -11627,7 +11754,7 @@ fn lambda_param_hint_not_clobbered_by_adjacent_trusted_calls_in_pipe_chain() {
 
     let program = crate::parser::Parser::new(
         r#"
-import trusted { router, post, get } from "some-router"
+import { router, post, get } from "some-router"
 struct Bindings { DB: string }
 export const app = router<Bindings>()
     |> get("/", (c) => c.path)
@@ -11706,7 +11833,7 @@ export const app = router<Bindings>()
 
 #[test]
 fn lambda_param_inferred_from_trusted_imported_higher_order_fn() {
-    // A trusted import that takes a callback should propagate the expected
+    // A foreign import that takes a callback should propagate the expected
     // callback parameter type into an inline lambda. Previously the lambda
     // param came back as `unknown`, forcing users to re-annotate (e.g.
     // Hono's `post(path, (c: Context<...>) -> ...)`).
@@ -11715,7 +11842,7 @@ fn lambda_param_inferred_from_trusted_imported_higher_order_fn() {
 
     let program = crate::parser::Parser::new(
         r#"
-import trusted { withUser } from "some-lib"
+import { withUser } from "some-lib"
 const _name = withUser((u) => u.name)
 "#,
     )
@@ -11781,7 +11908,7 @@ fn dts_generic_default_fills_missing_type_arg() {
 
     let program = crate::parser::Parser::new(
         r#"
-import trusted { Foo, pair } from "some-lib"
+import { Foo, pair } from "some-lib"
 
 fn expectPadded(_x: Foo<boolean, number>): number { 0 }
 const _usePartial = expectPadded(pair())
@@ -11851,7 +11978,7 @@ fn dts_generic_default_stops_at_first_missing_default() {
 
     let program = crate::parser::Parser::new(
         r#"
-import trusted { twoArgs } from "some-lib"
+import { twoArgs } from "some-lib"
 const _x = twoArgs()
 "#,
     )
@@ -12336,7 +12463,7 @@ mod parse_finite_targets {
         let diagnostics = check(
             r#"
 struct Row { id: number, label: Option<string> }
-type Method = OneOf<"GET", "POST">
+type Method = "GET" | "POST"
 type Target = { rows: Array<Row>, pair: (Method, boolean) }
 fn decode(raw: unknown) { parse<Target>(raw) }
 "#,
@@ -12424,7 +12551,7 @@ fn implicit_object_methods_do_not_block_assignment() {
     // must still succeed. Exact pattern caught by #1380's regression.
     let program = Parser::new(
         r#"
-import trusted { write } from "some-lib"
+import { write } from "some-lib"
 struct Row { code: string }
 const _u = write(Row { code: "abc" })
 "#,
@@ -12695,7 +12822,7 @@ fn stdlib_type_module_marks_a_type_argument_used() {
     // not reported as unused.
     let diags = check(
         r#"
-import trusted { Foo } from "some-lib"
+import { Foo } from "some-lib"
 struct X { d: URL<Foo> }
 export fn g(x: X): number { 1 }
 "#,
@@ -12708,22 +12835,11 @@ export fn g(x: X): number { 1 }
 }
 
 #[test]
-fn parse_error_stays_unwritable_until_it_has_a_shape() {
-    // `URL.parse` returns `Result<URL, ParseError>`, but nothing declares
-    // what a `ParseError` is: the codegen builds `{ message: String(e) }`
-    // while the signature says `ParseError`. A user who could write the
-    // name would get a type with no members, so the name stays unknown
-    // until glb #1469 gives it a shape.
-    let diags = check(
-        r#"
-export fn f(e: ParseError): number { 0 }
-"#,
-    );
-    assert!(
-        has_error_containing(&diags, "unknown type `ParseError`"),
-        "`ParseError` has no declared shape and must stay unknown; got: {:?}",
-        diags.iter().map(|d| &d.message).collect::<Vec<_>>()
-    );
+fn parse_error_exposes_its_message_but_not_undeclared_fields() {
+    let valid = check("export fn describe(e: ParseError): string { e.message }");
+    assert!(error_messages(&valid).is_empty(), "{valid:?}");
+    let invalid = check("export fn describe(e: ParseError): string { e.detail }");
+    assert!(has_error_containing(&invalid, "detail"), "{invalid:?}");
 }
 
 #[test]
@@ -12763,7 +12879,7 @@ fn an_imported_value_keeps_its_own_type_over_a_stdlib_type_name() {
     // so the imported function type must win over the stdlib type name.
     let program = Parser::new(
         r#"
-import trusted { URL } from "some-lib"
+import { URL } from "some-lib"
 export fn f(u: URL): string { u("x") }
 "#,
     )
@@ -12923,7 +13039,7 @@ struct Props { child: JSX.Element }
 fn dotted_type_rooted_at_import_resolves() {
     let diags = check(
         r#"
-import trusted { z } from "zod"
+import { z } from "zod"
 struct Schema { shape: z.ZodString }
 "#,
     );
@@ -12941,7 +13057,7 @@ fn dotted_type_rooted_at_import_below_it_resolves() {
     let diags = check(
         r#"
 struct Schema { shape: z.ZodString }
-import trusted { z } from "zod"
+import { z } from "zod"
 "#,
     );
     assert!(
@@ -13282,7 +13398,7 @@ fn shout_declaration() -> HashMap<String, Vec<crate::interop::DtsExport>> {
 fn an_uninstalled_package_is_an_error() {
     let diags = check_npm_import(
         r#"
-import trusted { shout } from "absent-package"
+import { shout } from "absent-package"
 export fn main(): string { shout("hello") }
 "#,
         &[("absent-package", "absent-package")],
@@ -13310,7 +13426,7 @@ export fn main(): string { shout("hello") }
 fn an_uninstalled_package_names_the_install_command() {
     let diags = check_npm_import(
         r#"
-import trusted { format } from "date-fns/format"
+import { format } from "date-fns/format"
 export fn main(): string { format("today") }
 "#,
         &[("date-fns/format", "date-fns")],
@@ -13337,7 +13453,7 @@ fn an_uninstalled_package_reports_once_and_does_not_also_warn() {
     // single E013 stands alone: no W004 per call, no "is not defined".
     let diags = check_npm_import(
         r#"
-import trusted { shout } from "absent-package"
+import { shout } from "absent-package"
 export fn first(): string { shout("a") }
 export fn second(): string { shout("b") }
 "#,
@@ -13368,7 +13484,7 @@ export fn second(): string { shout("b") }
 fn an_installed_package_without_declarations_still_warns() {
     let diags = check_npm_import(
         r#"
-import trusted { whisper } from "no-types"
+import { whisper } from "no-types"
 export fn main(): string { whisper("hello") }
 "#,
         &[],
@@ -13399,7 +13515,7 @@ export fn main(): string { whisper("hello") }
 fn an_installed_package_with_declarations_reports_nothing() {
     let diags = check_npm_import(
         r#"
-import trusted { shout } from "has-types"
+import { shout } from "has-types"
 export fn main(): string { shout("hello") }
 "#,
         &[],
@@ -13432,7 +13548,7 @@ fn a_node_builtin_without_types_node_warns_and_does_not_fail() {
     // any Node project that never adds `@types/node`, must still build.
     let diags = check_npm_import(
         r#"
-import trusted { randomUUID } from "node:crypto"
+import { randomUUID } from "node:crypto"
 export fn main(): string { randomUUID() }
 "#,
         &[("node:crypto", "@types/node")],
@@ -13470,7 +13586,7 @@ fn a_bare_node_builtin_answers_the_same_as_the_node_scheme() {
     // `fs` and `node:fs` are one module, so one answer.
     let diags = check_npm_import(
         r#"
-import trusted { readFileSync } from "fs"
+import { readFileSync } from "fs"
 export fn main(): string { readFileSync("a.txt") }
 "#,
         &[("fs", "@types/node")],
@@ -13495,13 +13611,11 @@ export fn main(): string { readFileSync("a.txt") }
 
 #[test]
 fn a_node_builtin_still_binds_its_names_as_foreign() {
-    // The names must not bind to `Type::Error`. That marker is for a
-    // module that is not there, and it would strip the untrusted
-    // wrapper codegen reads off the type.
+    // Builtin names remain callable foreign values, not missing-module markers.
     let diags = check_npm_import(
         r#"
 import { randomUUID } from "node:crypto"
-export fn main(): Result<unknown, Error> { randomUUID() }
+export fn main(): unknown { randomUUID() }
 "#,
         &[("node:crypto", "@types/node")],
         HashMap::new(),
@@ -13509,7 +13623,7 @@ export fn main(): Result<unknown, Error> { randomUUID() }
 
     assert!(
         diags.iter().all(|d| d.severity != Severity::Error),
-        "an untrusted builtin call must still type as Result, got: {:?}",
+        "a builtin call must keep its native return type, got: {:?}",
         diags
             .iter()
             .filter(|d| d.severity == Severity::Error)
@@ -13554,7 +13668,7 @@ fn a_warning_alone_does_not_mark_an_expression_invalid() {
     use crate::interop::{DtsExport, TsType};
 
     let source = r#"
-import trusted { mystery } from "mystery-pkg"
+import { mystery } from "mystery-pkg"
 export fn main(): unknown { mystery(1) }
 "#;
     let program = Parser::new(source).parse_program().expect("parse");

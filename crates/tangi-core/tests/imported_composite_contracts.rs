@@ -16,7 +16,7 @@ export function describe(value: Outcome): string {
 "#).unwrap();
     let source = format!(
         r#"
-import trusted {{ read, describe }} from "./foreign"
+import {{ read, describe }} from "./foreign"
 enum Outcome {{
     Ready {{ items: Array<string>, point: (string, number), note: Option<string | null> }},
     Failed {{ message: string }},

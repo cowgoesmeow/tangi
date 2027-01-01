@@ -20,7 +20,7 @@ export function inspect(input: { id: number; label?: string }): string {
 }
 "#).unwrap();
     let source = r#"
-import trusted { inspect } from "./foreign"
+import { inspect } from "./foreign"
 type Wider = { id: number, label: Option<string>, extra: number }
 export fn relay(input: Wider): string {
     const bound = input
