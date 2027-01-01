@@ -44,6 +44,7 @@ if [[ -n $candidate ]]; then
     cd visibility
     "$candidate" check visibility.tg
     "$candidate" test visibility.tg --seed 73
+    "$candidate" verify visibility.tg
     "$candidate" build .
     "$candidate" build . --no-optimize --out-dir plain
     bun --eval '
@@ -211,7 +212,8 @@ for stage in "${stages[@]}"; do
       cmp "$work/$(basename "$file")" "$file"
     else
       sed -E 's/^([[:space:]]*)(active|userId|requestedEmail|isCurrent|startYear|endYear|searchLocation|volunteerRoleId|isBusinessProfile): /\1\2?: /' \
-        "$work/$(basename "$file")" | diff -u - "$file"
+        "$work/$(basename "$file")" | diff -u - \
+          <(sed -E 's/^([[:space:]]*)"([[:alnum:]_]+)"(\??: )/\1\2\3/' "$file")
     fi
   done
   (cd packages/testcore && bun run test)
