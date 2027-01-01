@@ -1,8 +1,26 @@
 use super::generator::TypeScriptGenerator;
-use crate::parser::ast::{RecordEntry, TypeDef, TypedTypeDecl};
+use crate::parser::ast::{RecordEntry, TypeDef, TypeExprKind, TypedTypeDecl, TypedTypeExpr};
 use crate::pretty::{self, Document};
 
 impl TypeScriptGenerator<'_> {
+    pub(super) fn field_annotation(field: &TypedTypeExpr) -> (&TypedTypeExpr, bool) {
+        if let TypeExprKind::Named {
+            name, type_args, ..
+        } = &field.kind
+            && name == "__ReadonlyField"
+            && let [inner] = type_args.as_slice()
+        {
+            return (inner, true);
+        }
+        (field, false)
+    }
+
+    pub(super) fn optional_field(&self, annotation: &TypedTypeExpr) -> bool {
+        self.ctx
+            .pattern_field_type(&crate::checker::Type::Unknown, annotation)
+            .is_option()
+    }
+
     pub(super) fn emit_struct_constructor(&mut self, decl: &TypedTypeDecl) -> Document {
         let entries = match &decl.def {
             TypeDef::Record(entries) => entries.as_slice(),
@@ -80,15 +98,18 @@ impl TypeScriptGenerator<'_> {
         } else {
             let mut input = vec![pretty::str("{\n")];
             for field in &fields {
+                let (annotation, _) = Self::field_annotation(&field.type_ann);
                 input.push(pretty::str(
                     serde_json::to_string(&field.name).expect("field name"),
                 ));
-                input.push(pretty::str(if field.default.is_some() {
-                    "?: "
-                } else {
-                    ": "
-                }));
-                input.push(self.emit_type_expr(&field.type_ann));
+                input.push(pretty::str(
+                    if field.default.is_some() || self.optional_field(annotation) {
+                        "?: "
+                    } else {
+                        ": "
+                    },
+                ));
+                input.push(self.emit_type_expr(annotation));
                 input.push(pretty::str(";\n"));
             }
             input.push(pretty::str("}"));
@@ -162,20 +183,38 @@ impl TypeScriptGenerator<'_> {
         } else {
             decl.name.clone()
         };
+        // Only initialization may write readonly fields. Keep the public return
+        // type intact and erase the modifier on the local accumulator alone.
+        let storage_type = if fields
+            .iter()
+            .any(|field| Self::field_annotation(&field.type_ann).1)
+        {
+            format!(
+                "{{ -readonly [K in keyof {storage_type}{params}]: {storage_type}{params}[K] }}"
+            )
+        } else {
+            format!("{storage_type}{params}")
+        };
         docs.push(pretty::str(format!(
-            "{}){return_type} {{\nconst self = {initial} as {}{params};\n",
+            "{}){return_type} {{\nconst self = {initial} as {storage_type};\n",
             if fields.iter().all(|field| field.default.is_some()) && !foreign_spread {
                 " = {}"
             } else {
                 ""
             },
-            storage_type
         )));
         for field in &fields {
             let key = serde_json::to_string(&field.name).expect("field name");
             if field.default.as_ref().is_some_and(|default| {
                 matches!(default.kind, crate::parser::ast::ExprKind::Unchanged)
             }) {
+                docs.push(pretty::str(format!(
+                    "if ($input[{key}] !== undefined) self[{key}] = $input[{key}]!;\n"
+                )));
+                continue;
+            }
+            let optional = self.optional_field(Self::field_annotation(&field.type_ann).0);
+            if optional && field.default.is_none() {
                 docs.push(pretty::str(format!(
                     "if ($input[{key}] !== undefined) self[{key}] = $input[{key}]!;\n"
                 )));
@@ -201,6 +240,11 @@ impl TypeScriptGenerator<'_> {
                 docs.push(pretty::str(format!("$input[{key}]")));
             }
             docs.push(pretty::str(";\n"));
+            if optional {
+                docs.push(pretty::str(format!(
+                    "if (self[{key}] === undefined) delete self[{key}];\n"
+                )));
+            }
         }
         let initialized = if decl.opaque {
             format!("self as unknown as {}{params}", decl.name)

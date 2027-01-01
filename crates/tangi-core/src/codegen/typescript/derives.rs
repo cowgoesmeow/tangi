@@ -87,7 +87,7 @@ impl TypeScriptGenerator<'_> {
                 })
                 .collect();
             out.push_str(&format!(
-                "{export}namespace {name} {{\n  export type Patch{params} = {{\n"
+                "{export}namespace {name} {{\n  export type Mutation{params} = {{\n"
             ));
             for field in &fields {
                 let key = serde_json::to_string(&field.name).expect("field string");
@@ -100,71 +100,105 @@ impl TypeScriptGenerator<'_> {
                     } = &field.type_ann.kind
                     {
                         ty = format!(
-                            "{name}.Patch{}",
+                            "{name}.Mutation{}",
                             Self::doc_to_string(&self.emit_type_args(type_args))
                         );
                     }
                 }
-                // undefined is the unchanged sentinel; null is Clear only where
-                // the stored field can actually be cleared.
-                let resolved = self.ctx.pattern_field_type(&ty_owner, &field.type_ann);
-                let clear = resolved.is_option()
-                    || matches!(resolved, Type::Settable(_) | Type::Null)
-                    || matches!(&resolved, Type::TsUnion(parts) if parts.iter().any(|part| matches!(part, Type::Null)));
-                out.push_str(&format!(
-                    "    {key}?: ({ty}){} | undefined;\n",
-                    if clear { " | null" } else { "" }
-                ));
+                out.push_str(&format!("    {key}?: {ty};\n"));
             }
-            out.push_str("  };\n}\n");
-            out.push_str(&format!("{name}.diff = function{params}(a: {owner}, b: {owner}): {name}.Patch{params} {{\n    const changes: {name}.Patch{params} = globalThis.Object.create(null);\n"));
+            out.push_str("  };\n");
+            out.push_str(&format!("  export type Changes{params} = {{\n"));
             for field in &fields {
                 let key = serde_json::to_string(&field.name).expect("field string");
-                let left = format!("a[{key}]");
-                let right = format!("b[{key}]");
+                let ty = Self::doc_to_string(&self.emit_type_expr(&field.type_ann));
+                out.push_str(&format!("    {key}?: {{ before: {ty}; after: {ty} }};\n"));
+            }
+            out.push_str("  };\n}\n");
+            out.push_str(&format!("{name}.diff = function{params}(a: {owner}, b: {owner}): {name}.Changes{params} {{\n    const changes: {name}.Changes{params} = globalThis.Object.create(null);\n"));
+            for (index, field) in fields.iter().enumerate() {
+                let key = serde_json::to_string(&field.name).expect("field string");
+                let left = format!("before{index}");
+                let right = format!("after{index}");
+                out.push_str(&format!(
+                    "    const {left} = a[{key}], {right} = b[{key}];\n"
+                ));
                 let ty = self.ctx.pattern_field_type(&ty_owner, &field.type_ann);
-                if options.nested.contains(&field.name) {
-                    if let Some(nested) = field.type_ann.base_name() {
-                        out.push_str(&format!("    {{ const child = {nested}.diff({left}, {right}); if (globalThis.Object.keys(child).length !== 0) changes[{key}] = child; }}\n"));
-                    }
-                } else {
-                    let same = self.derived_compare(&ty, &left, &right, false);
-                    out.push_str(&format!(
-                        "    if (!({same})) changes[{key}] = {right}{};\n",
-                        if ty.is_option() {
-                            " === undefined ? null : ".to_owned() + &right
-                        } else {
-                            String::new()
-                        }
-                    ));
-                }
+                let same = self.derived_compare(&ty, &left, &right, false);
+                out.push_str(&format!(
+                    "    if (!({same})) changes[{key}] = {{ before: {left}, after: {right} }};\n"
+                ));
             }
             out.push_str("    return changes;\n};\n");
-            out.push_str(&format!("{name}.patch = function{params}(a: {owner}, changes: {name}.Patch{params}): {owner} {{\n    let result = a;\n"));
+            let apply = self.fresh_capture_name();
+            out.push_str(&format!("function {apply}{params}(a: {owner}, changes: {name}.Mutation{params}, history?: {name}.Changes{params}): {owner} {{\n    let result = a;\n"));
             for (index, field) in fields.iter().enumerate() {
                 let key = serde_json::to_string(&field.name).expect("field string");
                 let ty = self.ctx.pattern_field_type(&ty_owner, &field.type_ann);
-                out.push_str(&format!("    const change{index} = globalThis.Object.prototype.hasOwnProperty.call(changes, {key}) ? changes[{key}] : undefined;\n    if (change{index} !== undefined) {{\n"));
+                out.push_str(&format!("    if (globalThis.Object.prototype.hasOwnProperty.call(changes, {key})) {{\n    const change{index} = changes[{key}];\n"));
+                let optional = ty.is_option();
+                if !optional {
+                    out.push_str(&format!("    if (change{index} === undefined) throw new globalThis.TypeError('Cannot clear required field ' + {key});\n"));
+                }
+                out.push_str(&format!("    const before{index} = a[{key}];\n"));
                 let replacement = if options.nested.contains(&field.name) {
                     format!(
-                        "{}.patch(a[{key}], change{index})",
+                        "{}.patch(before{index}, change{index})",
                         field.type_ann.base_name().expect("checked nested record")
                     )
-                } else if ty.is_option() {
-                    format!("change{index} === null ? undefined : change{index}")
                 } else {
                     format!("change{index}")
                 };
-                out.push_str(&format!("      const value{index} = {replacement};\n"));
+                let field_type = Self::doc_to_string(&self.emit_type_expr(&field.type_ann));
+                out.push_str(&format!(
+                    "      const value{index} = ({replacement}) as {field_type};\n"
+                ));
                 let same = self.derived_compare(
                     &ty,
-                    &format!("a[{key}]"),
+                    &format!("before{index}"),
                     &format!("value{index}"),
                     false,
                 );
-                out.push_str(&format!("      if (!({same})) {{ if (result === a) result = {{ ...a }}; result[{key}] = value{index}; }}\n    }}\n"));
+                out.push_str(&format!("      if (!({same})) {{\n        if (result === a) result = {{ ...a }};\n        if (history) history[{key}] = {{ before: before{index}, after: value{index} }};\n"));
+                if optional {
+                    out.push_str(&format!(
+                        "        if (value{index} === undefined) delete result[{key}]; else "
+                    ));
+                }
+                out.push_str(&format!(
+                    "result[{key}] = value{index};\n      }}\n    }}\n"
+                ));
             }
-            out.push_str("    return result;\n};\n");
+            out.push_str("    return result;\n}\n");
+            // An omitted `constructor` otherwise inherits Object.constructor's
+            // Function type in TypeScript. Check only the supplied mutation keys,
+            // without widening the declared field's value type.
+            let (patch_params, mutation_type, mutation_value) = if fields
+                .iter()
+                .any(|field| field.name == "constructor")
+            {
+                let mutation = self.fresh_capture_name();
+                let key = self.fresh_capture_name();
+                let mut generics = decl.type_params.clone();
+                generics.push(format!("{mutation} extends object"));
+                (
+                    format!("<{}>", generics.join(", ")),
+                    format!(
+                        "{mutation} & {{ [{key} in keyof {mutation}]: {key} extends keyof {name}.Mutation{params} ? Required<{name}.Mutation{params}>[{key}] : never }}"
+                    ),
+                    // The mapped parameter checks own keys. The internal reader
+                    // also tests hasOwnProperty before indexing the mutation.
+                    format!("mutation as unknown as {name}.Mutation{params}"),
+                )
+            } else {
+                (
+                    params.clone(),
+                    format!("{name}.Mutation{params}"),
+                    "mutation".to_owned(),
+                )
+            };
+            out.push_str(&format!("{name}.patch = function{patch_params}(a: {owner}, mutation: {mutation_type}): {owner} {{ return {apply}(a, {mutation_value}); }};\n"));
+            out.push_str(&format!("{name}.patchWithChanges = function{patch_params}(a: {owner}, mutation: {mutation_type}): {{ value: {owner}; changes: {name}.Changes{params} }} {{ const changes: {name}.Changes{params} = globalThis.Object.create(null); const value = {apply}(a, {mutation_value}, changes); return {{ value, changes }}; }};\n"));
         }
         pretty::str(out)
     }
@@ -195,6 +229,11 @@ impl TypeScriptGenerator<'_> {
             );
         }
         match &ty {
+            Type::Applied { name, args }
+                if matches!(name.as_str(), "Readonly" | "__ReadonlyField") && args.len() == 1 =>
+            {
+                self.compare_typed(&args[0], left, right, custom, active)
+            }
             Type::Named(name) | Type::Applied { name, .. } | Type::Opaque { name, .. } => {
                 if custom
                     && (self.ctx.type_attrs.get(name).is_some_and(|attrs| attrs.eq)

@@ -3,24 +3,40 @@ use std::sync::Arc;
 use super::methods::StructMethod;
 use super::{Checker, ErrorCode, ItemKind, Program, Span, Type, TypeDef, TypeExpr};
 
+impl Type {
+    // A missing mutation key is always legal, but an explicitly written
+    // undefined is legal only when the domain field itself admits absence.
+    fn mutation_field(value: Type) -> Type {
+        Self::Applied {
+            name: "__MutationField".into(),
+            args: vec![value].into(),
+        }
+    }
+
+    pub(super) fn mutation_payload(&self) -> Option<&Type> {
+        match self {
+            Type::Applied { name, args } if name == "__MutationField" => args.first(),
+            _ => None,
+        }
+    }
+}
+
 impl Checker {
     pub(super) fn check_derived_patch_inputs(&mut self, program: &Program) {
         fn annotated<'a>(items: &'a [super::Item], output: &mut Vec<(String, &'a super::Expr)>) {
             for item in items {
                 if let ItemKind::Const(decl) = &item.kind
                     && let Some(annotation) = &decl.type_ann
-                    && let Some(name) = annotation.base_name()
-                    && name.ends_with(".Patch")
+                    && let super::TypeExprKind::Named {
+                        name, type_args, ..
+                    } = &annotation.kind
                 {
-                    // The owner is borrowed from the annotation rather than a
-                    // synthesized name, keeping aliases scoped to the program.
-                    if let super::TypeExprKind::Named { name, .. } = &annotation.kind {
-                        output.push((
-                            name.strip_suffix(".Patch")
-                                .expect("checked suffix")
-                                .to_owned(),
-                            &decl.value,
-                        ));
+                    if let Some(owner) = name.strip_suffix(".Mutation") {
+                        output.push((owner.to_owned(), &decl.value));
+                    } else if name == "Mutation"
+                        && let Some(owner) = type_args.first().and_then(|arg| arg.base_name())
+                    {
+                        output.push((owner, &decl.value));
                     }
                 }
             }
@@ -33,7 +49,7 @@ impl Checker {
             }
             if let super::ExprKind::Call { callee, args, .. } = &expr.kind
                 && let Some(dispatch) = self.expr_types.resolution().dispatch.get(&callee.id)
-                && dispatch.method == "patch"
+                && matches!(dispatch.method.as_str(), "patch" | "patchWithChanges")
                 && !dispatch.stdlib
                 && let Some(super::Arg::Named { value, .. } | super::Arg::Positional(value)) =
                     args.last()
@@ -70,18 +86,27 @@ impl Checker {
                 );
             }
             let ty = self.resolve_type(&field.type_ann);
+            if !ty.is_option()
+                && self.expr_types.get(&value.id).is_some_and(|actual| {
+                    actual.is_option() || matches!(actual.as_ref(), Type::Undefined)
+                })
+            {
+                self.emit_error(
+                    format!("cannot clear required mutation field `{name}`"),
+                    value.span,
+                    ErrorCode::TypeMismatch,
+                    "omit the field to leave it unchanged",
+                );
+            }
             if matches!(value.kind, super::ExprKind::Clear)
                 && !self.shadowed_keyword_exprs.contains_key(&value.id)
-                && (options.nested.contains(name)
-                    || !(ty.is_option()
-                        || matches!(ty, Type::Settable(_) | Type::Null)
-                        || super::type_resolve::has_explicit_null(&ty)))
+                && (options.nested.contains(name) || !ty.is_option())
             {
                 self.emit_error(
                     format!("cannot Clear required patch field `{name}`"),
                     value.span,
                     ErrorCode::TypeMismatch,
-                    "replace the value or use Unchanged",
+                    "replace the value or omit the field",
                 );
             }
             if options.nested.contains(name)
@@ -168,19 +193,28 @@ impl Checker {
                     );
                 } else {
                     let patch = self.derived_patch_type(&decl.name, &args, *span);
+                    let changes = self.derived_changes_type(&decl.name, &args, *span);
                     self.install_derived_method(
                         &decl.name,
                         "diff",
                         vec![owner.clone(), owner.clone()],
-                        patch.clone(),
+                        changes.clone(),
                         &generics,
                         *span,
                     );
                     self.install_derived_method(
                         &decl.name,
                         "patch",
+                        vec![owner.clone(), patch.clone()],
+                        owner.clone(),
+                        &generics,
+                        *span,
+                    );
+                    self.install_derived_method(
+                        &decl.name,
+                        "patchWithChanges",
                         vec![owner.clone(), patch],
-                        owner,
+                        Type::Record(vec![("value".into(), owner), ("changes".into(), changes)]),
                         &generics,
                         *span,
                     );
@@ -227,7 +261,7 @@ impl Checker {
             for field in &fields {
                 if (decl.attrs.eq && field.name == "eq")
                     || (decl.attrs.patch.is_some()
-                        && matches!(field.name.as_str(), "diff" | "patch"))
+                        && matches!(field.name.as_str(), "diff" | "patch" | "patchWithChanges"))
                 {
                     self.emit_error(
                         format!("field `{}` collides with a derived operation", field.name),
@@ -335,7 +369,12 @@ impl Checker {
                 },
                 names: vec![
                     "self".to_owned(),
-                    if name == "patch" { "changes" } else { "other" }.to_owned(),
+                    if matches!(name, "patch" | "patchWithChanges") {
+                        "mutation"
+                    } else {
+                        "other"
+                    }
+                    .to_owned(),
                 ],
                 generics: generics.to_vec(),
                 owner_params: generics.len(),
@@ -357,7 +396,144 @@ impl Checker {
         args: &[TypeExpr],
         span: Span,
     ) -> Type {
-        self.patch_fields(owner, args, span, &mut Vec::new())
+        // Generic arguments may contain live inference variables. Only cache
+        // closed declarations, whose identity is the owner in this module.
+        if args.is_empty()
+            && let Some(shape) = self.patch_shapes.get(owner)
+        {
+            return shape.clone();
+        }
+        let shape = self.patch_fields(owner, args, span, &mut Vec::new());
+        if args.is_empty() && matches!(shape, Type::Record(_)) {
+            self.patch_shapes.insert(owner.to_owned(), shape.clone());
+        }
+        shape
+    }
+
+    pub(super) fn derived_changes_type(
+        &mut self,
+        owner: &str,
+        args: &[TypeExpr],
+        span: Span,
+    ) -> Type {
+        if args.is_empty()
+            && let Some(shape) = self.change_shapes.get(owner)
+        {
+            return shape.clone();
+        }
+        let Type::Record(selected) = self.derived_patch_type(owner, args, span) else {
+            return Type::Error;
+        };
+        let Some(info) = self.env.lookup_type(owner).cloned() else {
+            return Type::Error;
+        };
+        let resolved: Vec<_> = args.iter().map(|arg| self.resolve_type(arg)).collect();
+        let outer = std::mem::replace(
+            &mut self.active_type_params,
+            info.type_params.into_iter().zip(resolved).collect(),
+        );
+        let mut fields = Vec::new();
+        for field in self.derive_fields(owner).unwrap_or_default() {
+            if selected.iter().any(|(name, _)| name == &field.name) {
+                let value = self.resolve_type(&field.type_ann);
+                fields.push((
+                    field.name,
+                    Type::option_of(Type::Record(vec![
+                        ("before".into(), value.clone()),
+                        ("after".into(), value),
+                    ])),
+                ));
+            }
+        }
+        self.active_type_params = outer;
+        let shape = Type::Record(fields);
+        if args.is_empty() {
+            self.change_shapes.insert(owner.to_owned(), shape.clone());
+        }
+        shape
+    }
+
+    pub(super) fn specialize_mutation_call(
+        &mut self,
+        module: &str,
+        method: &str,
+        arguments: &[(usize, Type, Span)],
+        params: &mut [Type],
+        result: &mut Type,
+    ) {
+        if !matches!(module, "Mutation" | "Changes") {
+            return;
+        }
+        let Some((_, source, _)) = arguments.iter().find(|(index, _, _)| *index == 0) else {
+            return;
+        };
+        let Type::Record(fields) = source.deep_resolved() else {
+            return;
+        };
+        params[0] = source.clone();
+        let keys = Type::TsUnion(
+            fields
+                .iter()
+                .map(|(key, _)| Type::StringLiteral(key.clone()))
+                .collect(),
+        );
+        match method {
+            "keys" => *result = Type::Array(Arc::new(keys)),
+            "entries" => {
+                *result = Type::Array(Arc::new(Type::TsUnion(
+                    fields
+                        .iter()
+                        .map(|(key, value)| {
+                            let present = value
+                                .mutation_payload()
+                                .or_else(|| value.option_inner())
+                                .unwrap_or(value);
+                            Type::Tuple(vec![Type::StringLiteral(key.clone()), present.clone()])
+                        })
+                        .collect(),
+                )));
+            }
+            "touches" => {}
+            "pick" => {
+                *result = source.clone();
+            }
+            "merge" | "compose" => {
+                if let Some((_, other, _)) = arguments.iter().find(|(index, _, _)| *index == 1)
+                    && let Type::Record(other_fields) = other.deep_resolved()
+                {
+                    params[1] = other.clone();
+                    let mut merged = fields;
+                    for (key, value) in other_fields {
+                        if let Some((_, existing)) =
+                            merged.iter_mut().find(|(name, _)| name == &key)
+                        {
+                            *existing = value;
+                        } else {
+                            merged.push((key, value));
+                        }
+                    }
+                    *result = Type::Record(merged);
+                }
+            }
+            "forward" | "reverse" => {
+                let selected = if method == "forward" {
+                    "after"
+                } else {
+                    "before"
+                };
+                let mut output = Vec::new();
+                for (key, value) in fields {
+                    let entry = value.option_inner().unwrap_or(&value);
+                    if let Type::Record(pair) = entry {
+                        if let Some((_, field)) = pair.iter().find(|(name, _)| name == selected) {
+                            output.push((key, Type::mutation_field(field.clone())));
+                        }
+                    }
+                }
+                *result = Type::Record(output);
+            }
+            _ => {}
+        }
     }
 
     fn patch_fields(
@@ -396,7 +572,7 @@ impl Checker {
         };
         if args.len() != info.type_params.len() {
             self.emit_error(
-                format!("wrong number of type arguments for `{owner}.Patch`"),
+                format!("wrong number of type arguments for `{owner}.Mutation`"),
                 span,
                 ErrorCode::TypeMismatch,
                 "supply the owner's type arguments",
@@ -442,7 +618,7 @@ impl Checker {
             } else {
                 self.resolve_type(&field.type_ann)
             };
-            fields.push((field.name.clone(), Type::Settable(Arc::new(ty))));
+            fields.push((field.name.clone(), Type::mutation_field(ty)));
         }
         stack.pop();
         self.active_type_params = outer;
@@ -459,8 +635,16 @@ impl Checker {
             | Type::Unit
             | Type::Never
             | Type::StringLiteral(_)
+            | Type::NumberLiteral(_)
+            | Type::BoolLiteral(_)
             | Type::Error
             | Type::Var(_) => true,
+            Type::Applied { name, args }
+                if matches!(name.as_str(), "Readonly" | "__ReadonlyField") =>
+            {
+                args.first()
+                    .is_some_and(|inner| self.derived_eq_comparable(inner))
+            }
             Type::Named(name) | Type::Applied { name, .. } => {
                 self.struct_methods
                     .get("eq")
