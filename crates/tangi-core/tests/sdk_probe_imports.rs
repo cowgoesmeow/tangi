@@ -4,6 +4,49 @@ use std::fs;
 use tangi_core::build::PackageCompiler;
 
 #[test]
+fn foreign_throwers_can_terminate_a_value_branch() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("sdk.ts"),
+        "export function invalid(message: string): never { throw new Error(message); }",
+    )
+    .unwrap();
+    let source = r#"import { invalid } from "./sdk"
+export fn name(valid: boolean): string {
+    if valid { "accepted" } else { invalid("rejected") }
+}
+"#;
+    fs::write(root.join("main.tg"), source).unwrap();
+    let compiled = PackageCompiler::new(root.to_owned())
+        .in_revision()
+        .compile_file(&root.join("main.tg"), source.into());
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+}
+
+#[test]
+fn verbatim_modules_keep_foreign_type_aliases_out_of_value_imports() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("tsconfig.json"), r#"{"compilerOptions":{"module":"ESNext","moduleResolution":"bundler","strict":true,"verbatimModuleSyntax":true}}"#).unwrap();
+    fs::write(root.join("sdk.ts"), "export type Member = { path: 'a' | 'b' | null }; export function title(s: string): string { return s; }").unwrap();
+    let source = r#"import { Member as Candidate, title } from "./sdk.js"
+export fn show(member: Candidate): string {
+    const value = member.path
+    match Option.fromNullable(value) {
+        None -> "-",
+        Some(path) -> title(path),
+    }
+}
+"#;
+    fs::write(root.join("main.tg"), source).unwrap();
+    let compiled = PackageCompiler::new(root.to_owned())
+        .in_revision()
+        .compile_file(&root.join("main.tg"), source.into());
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+}
+
+#[test]
 fn imported_users_keep_shapes_at_sdk_boundaries() {
     for binding in ["User", "User as Person"] {
         let local = if binding == "User" { "User" } else { "Person" };

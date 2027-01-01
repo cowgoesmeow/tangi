@@ -3,6 +3,7 @@
 pub(crate) struct CodecPlan {
     pub definitions: Vec<CodecSchema>,
     pub fields: Vec<(String, bool, CodecSchema)>,
+    pub nested_history: std::collections::BTreeMap<String, String>,
     pub history: bool,
     pub plain: bool,
     pub asynchronous: bool,

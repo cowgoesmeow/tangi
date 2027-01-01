@@ -141,7 +141,14 @@
         if (branch[0] === 'union') return branch[1].some((part: any) => matches(part, item));
         if (branch[0] === 'literal') return item === branch[1];
         if (branch[0] === 'null') return item === null;
-        if (branch[0] === 'array' || branch[0] === 'tuple') return globalThis.Array.isArray(item);
+        if (branch[0] === 'array' || branch[0] === 'tuple') {
+          if (!globalThis.Array.isArray(item)) return false;
+          if (branch[0] === 'tuple' && item.length !== branch[1].length) return false;
+          for (let index = 0; index < item.length; index++) {
+            if (!matches(branch[0] === 'tuple' ? branch[1][index] : branch[1], item[index])) return false;
+          }
+          return true;
+        }
         if (branch[0] === 'record') return item !== null && typeof item === 'object' && !globalThis.Array.isArray(item) && branch[1].every(([key, child]: any) => matches(child, item[key]));
         if (branch[0] === 'option') return item === undefined || matches(branch[1], item);
         return typeof item === branch[0];
@@ -157,7 +164,7 @@
         keys(input, fields.map((field: any) => field[0]), []);
         const value = input as any;
         const result: any = globalThis.Object.create(null);
-        for (const [key, optional, schema] of fields) {
+        for (const [key, optional, schema, replay] of fields) {
           if (!own(value, key)) continue;
           const entry = required(value, key, []);
           const path = [key];
@@ -187,6 +194,7 @@
               const before = $AWAITwalk(schema, required(entry, 'before', path), [...path, 'before']);
               const after = $AWAITwalk(schema, required(entry, 'after', path), [...path, 'after']);
               result[key] = { before, after };
+              if (replay) result[key][globalThis.Symbol.for('tangi.mutation.replay')] = replay;
             } else fail([...path, 'tag'], 'Expected added, removed or updated');
           }
         }

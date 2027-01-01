@@ -182,7 +182,7 @@ impl<'a> TypeScriptGenerator<'a> {
     fn emit_expr_at(&mut self, expr: &TypedExpr, jsx_root: bool) -> Document {
         let ctx = self.ctx;
         if let Some(plan) = ctx.resolution.codecs.get(&expr.id) {
-            return pretty::str(super::codec::emit(plan));
+            return pretty::str(super::codec::emit(self, plan));
         }
         if let Some((source, predicate)) = ctx.resolution.reflection.get(&expr.id) {
             if *predicate {
@@ -837,7 +837,8 @@ impl<'a> TypeScriptGenerator<'a> {
             // into the result. Still snapshot every spread before evaluating it.
             let (prefix, first) = match (fields.first(), args.split_last()) {
                 (Some(RecordEntry::Field(f)), Some((Arg::Named { label, value }, prefix)))
-                    if label == &f.name =>
+                    if label == &f.name
+                        && !self.optional_field(Self::field_annotation(&f.type_ann).0) =>
                 {
                     (prefix, Some(value))
                 }
@@ -848,7 +849,13 @@ impl<'a> TypeScriptGenerator<'a> {
             for entry in fields.iter().skip(usize::from(first.is_some())) {
                 if let RecordEntry::Field(field) = entry {
                     let key = serde_json::to_string(&field.name).expect("field name");
-                    projection.push(format!("{key}: {temp}[{key}]"));
+                    if self.optional_field(Self::field_annotation(&field.type_ann).0) {
+                        projection.push(format!(
+                            "...(Object.prototype.hasOwnProperty.call({temp}, {key}) && {temp}[{key}] !== undefined ? {{ {key}: {temp}[{key}] }} : {{}})"
+                        ));
+                    } else {
+                        projection.push(format!("{key}: {temp}[{key}]"));
+                    }
                 }
             }
             let open = pretty::str(format!("({temp} = "));

@@ -216,7 +216,7 @@ impl TypeScriptGenerator<'_> {
             let optional = self.optional_field(Self::field_annotation(&field.type_ann).0);
             if optional && field.default.is_none() {
                 docs.push(pretty::str(format!(
-                    "if ($input[{key}] !== undefined) self[{key}] = $input[{key}]!;\n"
+                    "if (Object.prototype.hasOwnProperty.call($input, {key})) {{ const $value = $input[{key}]; if ($value !== undefined) self[{key}] = $value; }}\n"
                 )));
                 continue;
             }

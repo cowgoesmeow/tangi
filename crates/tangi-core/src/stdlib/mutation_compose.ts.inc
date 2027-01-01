@@ -26,7 +26,7 @@
     const before = Object.prototype.hasOwnProperty.call(first, key) ? first[key].before : second[key].before;
     const after = second[key].after;
     if (equal(before, after)) delete result[key];
-    else result[key] = { before, after };
+    else result[key] = Object.assign({}, first[key], second[key], { before, after });
   }
   return result;
 })($0, $1)

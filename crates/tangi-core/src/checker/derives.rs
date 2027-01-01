@@ -435,7 +435,8 @@ impl Checker {
         let mut fields = Vec::new();
         for field in self.derive_fields(owner).unwrap_or_default() {
             if selected.iter().any(|(name, _)| name == &field.name) {
-                let value = self.resolve_type(&field.type_ann);
+                let resolved = self.resolve_type(&field.type_ann);
+                let value = resolved.readonly_field_inner().unwrap_or(&resolved).clone();
                 fields.push((
                     field.name,
                     Type::option_of(Type::Record(vec![
@@ -493,7 +494,6 @@ impl Checker {
                         .collect(),
                 )));
             }
-            "touches" => {}
             "pick" => {
                 *result = source.clone();
             }
@@ -516,6 +516,20 @@ impl Checker {
                 }
             }
             "forward" | "reverse" => {
+                // A nested history entry carries complete snapshots, but replay
+                // produces the selected sparse child, not a replacement. Reuse
+                // the declaration's checked projection when it is unambiguous.
+                let mut candidates = self.change_shapes.iter().filter_map(|(owner, shape)| {
+                    (shape == source)
+                        .then(|| self.patch_shapes.get(owner))
+                        .flatten()
+                });
+                if let Some(shape) = candidates.next()
+                    && candidates.all(|other| other == shape)
+                {
+                    *result = shape.clone();
+                    return;
+                }
                 let selected = if method == "forward" {
                     "after"
                 } else {
@@ -524,10 +538,10 @@ impl Checker {
                 let mut output = Vec::new();
                 for (key, value) in fields {
                     let entry = value.option_inner().unwrap_or(&value);
-                    if let Type::Record(pair) = entry {
-                        if let Some((_, field)) = pair.iter().find(|(name, _)| name == selected) {
-                            output.push((key, Type::mutation_field(field.clone())));
-                        }
+                    if let Type::Record(pair) = entry
+                        && let Some((_, field)) = pair.iter().find(|(name, _)| name == selected)
+                    {
+                        output.push((key, Type::mutation_field(field.clone())));
                     }
                 }
                 *result = Type::Record(output);
@@ -618,6 +632,7 @@ impl Checker {
             } else {
                 self.resolve_type(&field.type_ann)
             };
+            let ty = ty.readonly_field_inner().unwrap_or(&ty).clone();
             fields.push((field.name.clone(), Type::mutation_field(ty)));
         }
         stack.pop();

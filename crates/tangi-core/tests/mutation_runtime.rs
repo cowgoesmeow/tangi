@@ -103,3 +103,113 @@ fn mutation_required_fields_cannot_be_cleared_or_assigned_null() {
         assert!(output.has_errors(), "accepted invalid mutation {mutation}");
     }
 }
+
+#[test]
+fn nested_history_and_readonly_patches_replay_with_hygienic_selection() {
+    let source = r#"
+#[derive(Patch)]
+export struct Child { readonly id: number, readonly nick: Option<string> }
+#[derive(Patch)]
+#[patch(nested: [child])]
+export struct Parent { readonly id: number, child: Child }
+export fn update(value: Parent, mutation: Mutation<Parent>): Parent { value.patch(mutation) }
+export fn recorded(value: Parent, mutation: Mutation<Parent>) { value.patchWithChanges(mutation) }
+export fn difference(before: Parent, after: Parent): Changes<Parent> { Parent.diff(before, after) }
+export fn forward(history: Changes<Parent>): Mutation<Parent> { Changes.forward(history) }
+export fn reverse(history: Changes<Parent>): Mutation<Parent> { Changes.reverse(history) }
+export fn compose(first: Changes<Parent>, second: Changes<Parent>): Changes<Parent> { Changes.compose(first, second) }
+export fn pick(k: Mutation<Parent>, keys: Array<string>): Mutation<Parent> { Mutation.pick(k, keys) }
+export fn pickChanges(k: Changes<Parent>, keys: Array<string>): Changes<Parent> { Changes.pick(k, keys) }
+"#;
+    for enabled in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("producer.tg");
+        std::fs::write(&path, source).unwrap();
+        let (output, _) = tangi_core::optimizer::with_options(
+            tangi_core::optimizer::Options {
+                enabled,
+                explain: false,
+            },
+            || {
+                PackageCompiler::new(root.path().to_owned())
+                    .in_revision()
+                    .compile_file(&path, source.into())
+            },
+        );
+        assert!(!output.has_errors(), "{:?}", output.diagnostics);
+        std::fs::write(root.path().join("producer.ts"), &output.code).unwrap();
+        std::fs::write(root.path().join("run.ts"), r#"
+import { Parent, update, recorded, difference, forward, reverse, compose, pick, pickChanges } from './producer.ts';
+const before = { id: 1, child: { id: 2, nick: 'A' } };
+const after = { id: 3, child: { id: 4 } };
+const check = (actual: Parent, expected: Parent) => {
+  if (actual.id !== expected.id || actual.child.id !== expected.child.id ||
+      actual.child.nick !== expected.child.nick ||
+      Object.hasOwn(actual.child, 'nick') !== Object.hasOwn(expected.child, 'nick')) throw Error('replay mismatch');
+};
+const history = difference(before, after);
+check(update(before, forward(history)), after);
+check(update(after, reverse(history)), before);
+const recording = recorded(before, {id: 3, child: {id: 4, nick: undefined}});
+check(recording.value, after);
+check(update(before, forward(recording.changes)), after);
+check(update(after, reverse(recording.changes)), before);
+if (before.child.nick !== 'A' || before.id !== 1) throw Error('readonly input mutated');
+const selected = pick({id: 9, child: {nick: undefined}}, ['child']);
+if (!Object.hasOwn(selected, 'child') || Object.hasOwn(selected, 'id') ||
+    !Object.hasOwn(selected.child!, 'nick')) throw Error('Mutation.pick captured its operand');
+const selectedHistory = pickChanges(history, ['child']);
+if (!Object.hasOwn(selectedHistory, 'child') || Object.hasOwn(selectedHistory, 'id')) throw Error('Changes.pick captured its operand');
+check(update(before, forward(selectedHistory)), {id: 1, child: after.child});
+const middle = {id: 2, child: {id: 3, nick: 'B'}};
+const combined = compose(difference(before, middle), difference(middle, after));
+check(update(before, forward(combined)), after);
+check(update(after, reverse(combined)), before);
+check(update(after, forward(difference(after, before))), before);
+check(update(before, reverse(difference(after, before))), after);
+const typed: Parent.Mutation = {id: 7, child: {id: 8, nick: undefined}};
+update(before, typed);
+const owner: Parent = before;
+// @ts-expect-error readonly owner contract remains intact
+owner.id = 7;
+"#).unwrap();
+        let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../node_modules/typescript/bin/tsc");
+        let check = std::process::Command::new("bun")
+            .arg(tsc)
+            .args([
+                "--strict",
+                "--noEmit",
+                "--target",
+                "ES2022",
+                "--module",
+                "ESNext",
+                "--moduleResolution",
+                "bundler",
+                "--allowImportingTsExtensions",
+                "run.ts",
+            ])
+            .current_dir(root.path())
+            .output()
+            .unwrap();
+        assert!(
+            check.status.success(),
+            "{}\n{}{}",
+            output.code,
+            String::from_utf8_lossy(&check.stdout),
+            String::from_utf8_lossy(&check.stderr)
+        );
+        let run = std::process::Command::new("bun")
+            .arg("run.ts")
+            .current_dir(root.path())
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "{}\n{}{}",
+            output.code,
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
+}

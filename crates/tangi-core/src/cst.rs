@@ -296,7 +296,7 @@ impl<'src> CstParser<'src> {
             }
             count += 1;
             match tokens.next().map(|t| &t.kind) {
-                Some(TokenKind::VerticalBar) => continue,
+                Some(TokenKind::VerticalBar) => {}
                 Some(TokenKind::Amp | TokenKind::LeftBracket) => return false,
                 _ => return count > 1,
             }

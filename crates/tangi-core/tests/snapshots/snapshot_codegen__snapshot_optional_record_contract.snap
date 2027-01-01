@@ -5,7 +5,7 @@ expression: output
 type Row = { id?: number | undefined; name: string };
 function Row($input: Row.Input): Row {
 const self = {} as Row;
-if ($input["id"] !== undefined) self["id"] = $input["id"]!;
+if (Object.prototype.hasOwnProperty.call($input, "id")) { const $value = $input["id"]; if ($value !== undefined) self["id"] = $value; }
 self["name"] = $input["name"];
 return self;
 }

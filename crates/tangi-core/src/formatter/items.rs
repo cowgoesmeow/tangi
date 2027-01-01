@@ -71,7 +71,7 @@ impl Formatter<'_> {
         pretty::concat(parts)
     }
 
-    pub(super) fn fmt_import_specifier(&self, node: &SyntaxNode) -> Document {
+    pub(super) fn fmt_import_specifier(node: &SyntaxNode) -> Document {
         let idents: Vec<_> = node
             .children_with_tokens()
             .filter_map(|t| t.into_token())

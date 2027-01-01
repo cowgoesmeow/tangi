@@ -137,7 +137,6 @@ pub fn walk_expr_children_mut<T, R: WalkDecision>(
     f: &mut impl FnMut(&mut Expr<T>) -> R,
 ) {
     match &mut expr.kind {
-        ExprKind::Throw(value) => walk_expr_mut(value, f),
         ExprKind::Try {
             body,
             catch,
@@ -195,7 +194,7 @@ pub fn walk_expr_children_mut<T, R: WalkDecision>(
         | ExprKind::Value(inner)
         | ExprKind::Grouped(inner)
         | ExprKind::Spread(inner) => walk_expr_mut(inner, f),
-        ExprKind::Parse { value, .. } => walk_expr_mut(value, f),
+        ExprKind::Throw(value) | ExprKind::Parse { value, .. } => walk_expr_mut(value, f),
         ExprKind::Mock { overrides, .. } => walk_args_mut(overrides, f),
         ExprKind::Block(items) | ExprKind::Collect(items) => {
             for item in items {
@@ -283,7 +282,6 @@ pub fn walk_expr_children<'a, T, R: WalkDecision>(
     f: &mut impl FnMut(&'a Expr<T>) -> R,
 ) {
     match &expr.kind {
-        ExprKind::Throw(value) => walk_expr(value, f),
         ExprKind::Try {
             body,
             catch,
@@ -341,7 +339,7 @@ pub fn walk_expr_children<'a, T, R: WalkDecision>(
         | ExprKind::Value(inner)
         | ExprKind::Grouped(inner)
         | ExprKind::Spread(inner) => walk_expr(inner, f),
-        ExprKind::Parse { value, .. } => walk_expr(value, f),
+        ExprKind::Throw(value) | ExprKind::Parse { value, .. } => walk_expr(value, f),
         ExprKind::Mock { overrides, .. } => walk_args(overrides, f),
         ExprKind::Block(items) | ExprKind::Collect(items) => {
             for item in items {

@@ -182,6 +182,12 @@ impl Checker {
                         .zip(ys.iter())
                         .all(|(x, y)| self.types_unifiable(x, y))
             }
+            (Type::Record(xs), Type::Record(ys)) if xs.len() == ys.len() => {
+                xs.iter().all(|(key, x)| {
+                    ys.iter()
+                        .any(|(name, y)| key == name && self.types_unifiable(x, y))
+                })
+            }
             (Type::Tuple(a), Type::Tuple(b)) => {
                 a.len() == b.len()
                     && a.iter()
@@ -248,15 +254,7 @@ impl Checker {
             (Type::String, union) | (union, Type::String) if union.is_string_literal_union() => {
                 Type::String
             }
-            (Type::TsUnion(left), Type::TsUnion(right)) => {
-                let mut merged = left.clone();
-                for member in right {
-                    if !merged.contains(member) {
-                        merged.push(member.clone());
-                    }
-                }
-                Type::TsUnion(merged)
-            }
+            (Type::TsUnion(left), Type::TsUnion(right)) => Self::merge_union_members(left, right),
             (Type::TsUnion(parts), other) => {
                 let mut merged = parts.clone();
                 if !merged.iter().any(|p| p == other) {
@@ -265,13 +263,7 @@ impl Checker {
                 Type::TsUnion(merged)
             }
             (other, Type::TsUnion(parts)) => {
-                let mut merged = vec![other.clone()];
-                for p in parts {
-                    if !merged.iter().any(|m| m == p) {
-                        merged.push(p.clone());
-                    }
-                }
-                Type::TsUnion(merged)
+                Self::merge_union_members(std::slice::from_ref(other), parts)
             }
             (a, b) if a.is_result() && b.is_result() => {
                 let ok = Self::merge_evidence::<INFERENCE>(
@@ -307,6 +299,16 @@ impl Checker {
                         .collect(),
                 }
             }
+            (Type::Record(left), Type::Record(right)) if left.len() == right.len() => {
+                let fields = left
+                    .iter()
+                    .map(|(key, x)| {
+                        let (_, y) = right.iter().find(|(name, _)| name == key)?;
+                        Some((key.clone(), Self::merge_evidence::<INFERENCE>(x, y)))
+                    })
+                    .collect::<Option<Vec<_>>>();
+                fields.map(Type::Record).unwrap_or_else(|| a.clone())
+            }
             (Type::Tuple(a_elems), Type::Tuple(b_elems)) if a_elems.len() == b_elems.len() => {
                 Type::Tuple(
                     a_elems
@@ -318,6 +320,16 @@ impl Checker {
             }
             _ => a.clone(),
         }
+    }
+
+    fn merge_union_members(left: &[Type], right: &[Type]) -> Type {
+        let mut merged = left.to_vec();
+        for member in right {
+            if !merged.contains(member) {
+                merged.push(member.clone());
+            }
+        }
+        Type::TsUnion(merged)
     }
 
     /// Check if an actual record is compatible with an expected record.
@@ -437,6 +449,15 @@ impl Checker {
                         || is_implicit_object_method(name)
                 }));
         }
+        self.native_tagged_argument_compatible(fields, actual, argument)
+    }
+
+    fn native_tagged_argument_compatible(
+        &self,
+        fields: &[(String, Type)],
+        actual: &Type,
+        argument: Option<&crate::parser::ast::Expr>,
+    ) -> bool {
         let Some((_, tag)) = fields
             .iter()
             .find(|(name, _)| name == crate::type_layout::TAG_FIELD)

@@ -264,10 +264,7 @@ impl SourceGraph {
         module.starts_with("./") || module.starts_with("../")
     }
 
-    fn visit(&mut self, file: &Path, source: &str, query: bool) -> Result<(), String> {
-        let dir = file
-            .parent()
-            .ok_or("TypeScript input has no parent directory")?;
+    fn visit_references(&mut self, dir: &Path, source: &str) -> Result<(), String> {
         if let Some(config) = crate::resolve::find_tsconfig_from(dir)
             && self.seen.insert(config.clone())
         {
@@ -319,6 +316,14 @@ impl SourceGraph {
                 }
             }
         }
+        Ok(())
+    }
+
+    fn visit(&mut self, file: &Path, source: &str, query: bool) -> Result<(), String> {
+        let dir = file
+            .parent()
+            .ok_or("TypeScript input has no parent directory")?;
+        self.visit_references(dir, source)?;
         let aliases = crate::resolve::TsconfigPaths::from_project_dir(dir);
         let allocator = Allocator::default();
         let parsed = Parser::new(

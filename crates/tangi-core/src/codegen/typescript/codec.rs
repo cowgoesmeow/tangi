@@ -1,6 +1,9 @@
 use crate::hir::codec::{CodecPlan, CodecSchema};
 
-pub(super) fn emit(plan: &CodecPlan) -> String {
+pub(super) fn emit(
+    generator: &super::generator::TypeScriptGenerator<'_>,
+    plan: &CodecPlan,
+) -> String {
     let definitions = plan
         .definitions
         .iter()
@@ -10,7 +13,19 @@ pub(super) fn emit(plan: &CodecPlan) -> String {
     let fields = plan
         .fields
         .iter()
-        .map(|(key, optional, value)| format!("[{},{optional},{}]", quote(key), schema(value)))
+        .map(|(key, optional, value)| {
+            let replay = plan
+                .nested_history
+                .get(key)
+                .map(|owner| {
+                    format!(
+                        ",(value: any) => {}",
+                        generator.replay_mutation(owner, "value")
+                    )
+                })
+                .unwrap_or_default();
+            format!("[{},{optional},{}{replay}]", quote(key), schema(value))
+        })
         .collect::<Vec<_>>()
         .join(",");
     include_str!("codec_runtime.ts.inc")

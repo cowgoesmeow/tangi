@@ -787,7 +787,7 @@ impl Formatter<'_> {
                         SyntaxKind::SPREAD_EXPR => self.fmt_spread(&child),
                         SyntaxKind::RECORD_FIELD => self.fmt_record_field(&child),
                         SyntaxKind::RECORD_SPREAD => self.fmt_record_spread(&child),
-                        SyntaxKind::IMPORT_SPECIFIER => self.fmt_import_specifier(&child),
+                        SyntaxKind::IMPORT_SPECIFIER => Self::fmt_import_specifier(&child),
                         SyntaxKind::VARIANT => self.fmt_variant(&child),
                         SyntaxKind::VARIANT_FIELD => self.fmt_variant_field(&child),
                         SyntaxKind::IMPORT_FOR_SPECIFIER => self.fmt_import_for_specifier(&child),
@@ -1197,7 +1197,7 @@ impl Formatter<'_> {
                         }
                     }
                 }
-                _ => {}
+                rowan::NodeOrToken::Token(_) => {}
             }
         }
         pretty::concat(parts)

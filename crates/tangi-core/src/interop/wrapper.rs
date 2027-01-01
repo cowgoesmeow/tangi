@@ -7,23 +7,6 @@ mod optional_parameter_tests;
 
 use super::{TsType, Type};
 
-#[cfg(test)]
-mod required_property_tests {
-    use super::*;
-    #[test]
-    fn required_undefined_property_retains_option_payload() {
-        let ty = wrap_boundary_type(&TsType::Object(vec![super::super::ObjectField {
-            name: "value".into(),
-            ty: TsType::Union(vec![TsType::Primitive("string".into()), TsType::Undefined]),
-            optional: false,
-        }]));
-        let Type::Record(fields) = ty else {
-            panic!("expected record")
-        };
-        let (_, value) = fields.iter().find(|(name, _)| name == "value").unwrap();
-        assert_eq!(*value, Type::option_of(Type::String));
-    }
-}
 use crate::type_layout;
 
 fn wrap_parameter(param: &TsType, optional: bool) -> Type {
@@ -54,7 +37,8 @@ fn wrap_boundary_type_at(ts_type: &TsType, patch: bool) -> Type {
             "number" => Type::Number,
             "boolean" => Type::Bool,
             "bigint" => Type::Named("bigint".to_string()),
-            "void" | "never" => Type::Unit,
+            "void" => Type::Unit,
+            "never" => Type::Never,
             _ => Type::Unknown,
         },
 
@@ -389,6 +373,19 @@ fn try_merge_object_union(parts: &[&TsType], patch: bool) -> Option<Type> {
                 field_types.push(field.ty.clone());
             }
         }
+        // A common literal tag links each alternative to its own payload.
+        // Flattening it here would leave nothing to narrow in a guard.
+        if !any_optional
+            && field_types.iter().all(|ty| {
+                matches!(
+                    ty,
+                    TsType::StringLiteral(_) | TsType::NumberLiteral(_) | TsType::BooleanLiteral(_)
+                )
+            })
+            && field_types.windows(2).any(|pair| pair[0] != pair[1])
+        {
+            return None;
+        }
         // Deduplicate identical types
         field_types.dedup();
         let merged_ts = if field_types.len() == 1 {
@@ -511,5 +508,22 @@ fn unwrap_set_state_action(ty: &TsType) -> &TsType {
         &args[0]
     } else {
         ty
+    }
+}
+#[cfg(test)]
+mod required_property_tests {
+    use super::*;
+    #[test]
+    fn required_undefined_property_retains_option_payload() {
+        let ty = wrap_boundary_type(&TsType::Object(vec![super::super::ObjectField {
+            name: "value".into(),
+            ty: TsType::Union(vec![TsType::Primitive("string".into()), TsType::Undefined]),
+            optional: false,
+        }]));
+        let Type::Record(fields) = ty else {
+            panic!("expected record")
+        };
+        let (_, value) = fields.iter().find(|(name, _)| name == "value").unwrap();
+        assert_eq!(*value, Type::option_of(Type::String));
     }
 }

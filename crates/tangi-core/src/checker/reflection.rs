@@ -1,6 +1,8 @@
 use super::{Checker, ErrorCode, Type};
 use crate::parser::ast::{Arg, Expr, ExprKind, TypeDef, TypeExpr, TypeExprKind};
 
+type ReflectedField = (String, bool, bool, bool, bool);
+
 impl Checker {
     pub(super) fn check_reflection(
         &mut self,
@@ -74,32 +76,29 @@ impl Checker {
                 }
             })
         };
-        match result {
-            Some((source, result)) => {
-                self.expr_types
-                    .resolution_mut()
-                    .reflection
-                    .insert(call.id, (source, predicate));
-                Some(result)
-            }
-            None => {
-                self.emit_error(
-                    format!(
-                        "Type.{field} requires a statically closed {}",
-                        if predicate {
-                            "primitive or finite literal set"
-                        } else if field == "values" {
-                            "finite literal set"
-                        } else {
-                            "record shape"
-                        }
-                    ),
-                    call.span,
-                    ErrorCode::TypeMismatch,
-                    "unsupported reflection target",
-                );
-                Some(Type::Error)
-            }
+        if let Some((source, result)) = result {
+            self.expr_types
+                .resolution_mut()
+                .reflection
+                .insert(call.id, (source, predicate));
+            Some(result)
+        } else {
+            self.emit_error(
+                format!(
+                    "Type.{field} requires a statically closed {}",
+                    if predicate {
+                        "primitive or finite literal set"
+                    } else if field == "values" {
+                        "finite literal set"
+                    } else {
+                        "record shape"
+                    }
+                ),
+                call.span,
+                ErrorCode::TypeMismatch,
+                "unsupported reflection target",
+            );
+            Some(Type::Error)
         }
     }
 
@@ -107,29 +106,25 @@ impl Checker {
         if budget == 0 {
             return Type::Error;
         }
-        if let Type::Named(name) = &ty {
-            if let Some(info) = self.env.lookup_type(name).cloned() {
-                if info.opaque || info.attrs.brand {
-                    return ty;
+        if let Type::Named(name) = &ty
+            && let Some(info) = self.env.lookup_type(name).cloned()
+        {
+            if info.opaque || info.attrs.brand {
+                return ty;
+            }
+            match info.def {
+                TypeDef::Alias(alias) => {
+                    let resolved = self.resolve_type(&alias);
+                    return self.reflection_type(resolved, budget - 1);
                 }
-                match info.def {
-                    TypeDef::Alias(alias) => {
-                        let resolved = self.resolve_type(&alias);
-                        return self.reflection_type(resolved, budget - 1);
-                    }
-                    TypeDef::StringLiteralUnion(values) => return literal_union(values),
-                    _ => {}
-                }
+                TypeDef::StringLiteralUnion(values) => return literal_union(values),
+                _ => {}
             }
         }
         ty
     }
 
-    fn reflection_fields(
-        &mut self,
-        target: &TypeExpr,
-        ty: &Type,
-    ) -> Option<Vec<(String, bool, bool, bool, bool)>> {
+    fn reflection_fields(&mut self, target: &TypeExpr, ty: &Type) -> Option<Vec<ReflectedField>> {
         if let Type::Applied { name, args } = ty
             && name == "Readonly"
             && let Some(inner) = args.first()
@@ -151,54 +146,53 @@ impl Checker {
         if let TypeExprKind::Named {
             name, type_args, ..
         } = &target.kind
+            && let Some(info) = self.env.lookup_type(name).cloned()
         {
-            if let Some(info) = self.env.lookup_type(name).cloned() {
-                if info.opaque || info.attrs.brand {
-                    return None;
-                }
-                let fields = crate::record_resolution::fields(name, |owner| {
-                    self.env
-                        .lookup_type(owner)
-                        .filter(|info| !info.opaque)
-                        .map(|info| (info.type_params.clone(), info.def.clone()))
-                });
-                if let Some(fields) = fields {
-                    let parameters = info
-                        .type_params
-                        .iter()
-                        .zip(type_args)
-                        .map(|(name, arg)| (name.clone(), self.resolve_type(arg)))
-                        .collect::<Vec<_>>();
-                    let saved = parameters
-                        .into_iter()
-                        .map(|(name, ty)| {
-                            let previous = self.active_type_params.insert(name.clone(), ty);
-                            (name, previous)
-                        })
-                        .collect::<Vec<_>>();
-                    let result = fields
-                        .iter()
-                        .map(|field| {
-                            let ty = self.resolve_type(&field.type_ann);
-                            let (ty, readonly) = reflected_field_type(&ty);
-                            (
-                                field.name.clone(),
-                                ty.is_option(),
-                                nullable(ty),
-                                readonly,
-                                field.default.is_some(),
-                            )
-                        })
-                        .collect();
-                    for (name, previous) in saved {
-                        if let Some(ty) = previous {
-                            self.active_type_params.insert(name, ty);
-                        } else {
-                            self.active_type_params.remove(&name);
-                        }
+            if info.opaque || info.attrs.brand {
+                return None;
+            }
+            let fields = crate::record_resolution::fields(name, |owner| {
+                self.env
+                    .lookup_type(owner)
+                    .filter(|info| !info.opaque)
+                    .map(|info| (info.type_params.clone(), info.def.clone()))
+            });
+            if let Some(fields) = fields {
+                let parameters = info
+                    .type_params
+                    .iter()
+                    .zip(type_args)
+                    .map(|(name, arg)| (name.clone(), self.resolve_type(arg)))
+                    .collect::<Vec<_>>();
+                let saved = parameters
+                    .into_iter()
+                    .map(|(name, ty)| {
+                        let previous = self.active_type_params.insert(name.clone(), ty);
+                        (name, previous)
+                    })
+                    .collect::<Vec<_>>();
+                let result = fields
+                    .iter()
+                    .map(|field| {
+                        let ty = self.resolve_type(&field.type_ann);
+                        let (ty, readonly) = reflected_field_type(&ty);
+                        (
+                            field.name.clone(),
+                            ty.is_option(),
+                            nullable(ty),
+                            readonly,
+                            field.default.is_some(),
+                        )
+                    })
+                    .collect();
+                for (name, previous) in saved {
+                    if let Some(ty) = previous {
+                        self.active_type_params.insert(name, ty);
+                    } else {
+                        self.active_type_params.remove(&name);
                     }
-                    return Some(result);
                 }
+                return Some(result);
             }
         }
         if let Type::Record(fields) = ty {
@@ -230,7 +224,7 @@ fn reflected_field_type(ty: &Type) -> (&Type, bool) {
 fn nullable(ty: &Type) -> bool {
     matches!(ty, Type::Null)
         || matches!(ty, Type::TsUnion(parts) if parts.iter().any(nullable))
-        || ty.option_inner().is_some_and(|inner| nullable(&inner))
+        || ty.option_inner().is_some_and(nullable)
 }
 
 fn finite_values(ty: &Type) -> Option<Vec<Type>> {

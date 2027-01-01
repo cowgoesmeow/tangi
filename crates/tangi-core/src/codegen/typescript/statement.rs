@@ -4,9 +4,9 @@ use crate::checker::Type;
 use crate::parser::ast::{
     BinOp, ConstBinding, ExprKind, ImportDecl, ImportSpecifier, ItemKind, ObjectDestructureField,
     ParamDestructure, ReExportDecl, TestStatement, TypeDef, TypeExprKind, TypeParam,
-    TypedConstDecl, TypedForBlock, TypedFunctionDecl, TypedItem, TypedParam, TypedRecordEntry,
-    TypedRecordField, TypedRecordSpread, TypedTestBlock, TypedTypeDecl, TypedTypeExpr,
-    TypedVariant,
+    TypedConstDecl, TypedExpr, TypedForBlock, TypedFunctionDecl, TypedItem, TypedParam,
+    TypedRecordEntry, TypedRecordField, TypedRecordSpread, TypedTestBlock, TypedTypeDecl,
+    TypedTypeExpr, TypedVariant,
 };
 use crate::pretty::{self, Document};
 use crate::type_layout;
@@ -2076,6 +2076,71 @@ impl TypeScriptGenerator<'_> {
         Self::function_block(None, pretty::concat([pretty::line(), statements, value]))
     }
 
+    fn emit_return_short_circuit(
+        &mut self,
+        name: &str,
+        left: &TypedExpr,
+        op: BinOp,
+        right: &crate::lowering::returns::Plan,
+        docs: &mut Vec<Document>,
+    ) {
+        let statements = self.emit_return_plan(right);
+        let value = self.emit_expr(&right.value);
+        docs.push(pretty::concat([
+            pretty::str(format!("let {name} = ")),
+            self.emit_expr(left),
+            pretty::str(";"),
+            pretty::line(),
+            pretty::str(format!(
+                "if ({}{name}) {{",
+                if op == crate::parser::ast::BinOp::Or {
+                    "!"
+                } else {
+                    ""
+                }
+            )),
+            pretty::nest(
+                2,
+                pretty::concat([
+                    pretty::line(),
+                    statements,
+                    pretty::line(),
+                    pretty::str(format!("{name} = ")),
+                    value,
+                    pretty::str(";"),
+                ]),
+            ),
+            pretty::line(),
+            pretty::str("}"),
+        ]));
+    }
+
+    fn emit_return_try(
+        &mut self,
+        binding: (&str, &Type),
+        body: &crate::lowering::returns::Plan,
+        catch: Option<&(Option<String>, crate::lowering::returns::Plan)>,
+        finally: Option<&crate::lowering::returns::Plan>,
+        docs: &mut Vec<Document>,
+    ) {
+        let (name, ty) = binding;
+        docs.push(self.emit_control_flow_binding(name, ty));
+        docs.push(pretty::line());
+        docs.push(pretty::str("try "));
+        docs.push(self.emit_exception_plan_block(body, Some(name)));
+        if let Some((binding, handler)) = catch {
+            docs.push(pretty::str(match binding {
+                Some(binding) => format!(" catch ({}) ", self.binding_name(binding)),
+                None => " catch ".to_owned(),
+            }));
+            docs.push(self.emit_exception_plan_block(handler, Some(name)));
+        }
+        if let Some(cleanup) = finally {
+            docs.push(pretty::str(" finally "));
+            docs.push(self.emit_exception_plan_block(cleanup, None));
+        }
+    }
+
     fn emit_return_steps(&mut self, steps: &[crate::lowering::returns::Step]) -> Document {
         use crate::lowering::returns::Step;
         let outer_context =
@@ -2114,21 +2179,13 @@ impl TypeScriptGenerator<'_> {
                     catch,
                     finally,
                 } => {
-                    docs.push(self.emit_control_flow_binding(name, ty));
-                    docs.push(pretty::line());
-                    docs.push(pretty::str("try "));
-                    docs.push(self.emit_exception_plan_block(body, Some(name)));
-                    if let Some((binding, handler)) = catch {
-                        docs.push(pretty::str(match binding {
-                            Some(binding) => format!(" catch ({}) ", self.binding_name(binding)),
-                            None => " catch ".to_owned(),
-                        }));
-                        docs.push(self.emit_exception_plan_block(handler, Some(name)));
-                    }
-                    if let Some(cleanup) = finally {
-                        docs.push(pretty::str(" finally "));
-                        docs.push(self.emit_exception_plan_block(cleanup, None));
-                    }
+                    self.emit_return_try(
+                        (name, ty),
+                        body,
+                        catch.as_ref(),
+                        finally.as_deref(),
+                        &mut docs,
+                    );
                 }
                 Step::Scope { name, body } => {
                     docs.push(self.emit_return_scope(name, body));
@@ -2139,35 +2196,7 @@ impl TypeScriptGenerator<'_> {
                     op,
                     right,
                 } => {
-                    let statements = self.emit_return_plan(right);
-                    let value = self.emit_expr(&right.value);
-                    docs.push(pretty::concat([
-                        pretty::str(format!("let {name} = ")),
-                        self.emit_expr(left),
-                        pretty::str(";"),
-                        pretty::line(),
-                        pretty::str(format!(
-                            "if ({}{name}) {{",
-                            if *op == crate::parser::ast::BinOp::Or {
-                                "!"
-                            } else {
-                                ""
-                            }
-                        )),
-                        pretty::nest(
-                            2,
-                            pretty::concat([
-                                pretty::line(),
-                                statements,
-                                pretty::line(),
-                                pretty::str(format!("{name} = ")),
-                                value,
-                                pretty::str(";"),
-                            ]),
-                        ),
-                        pretty::line(),
-                        pretty::str("}"),
-                    ]));
+                    self.emit_return_short_circuit(name, left, *op, right, &mut docs);
                 }
                 Step::If {
                     name,

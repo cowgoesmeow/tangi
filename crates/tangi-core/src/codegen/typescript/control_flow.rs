@@ -26,8 +26,7 @@ pub(super) fn needs_statements(expr: &TypedExpr) -> bool {
             branches,
             otherwise,
         } => branches.iter().any(|b| needs_statements(&b.body)) || needs_statements(otherwise),
-        ExprKind::Todo | ExprKind::Unreachable => true,
-        ExprKind::Try { .. } | ExprKind::Throw(_) => true,
+        ExprKind::Todo | ExprKind::Unreachable | ExprKind::Try { .. } | ExprKind::Throw(_) => true,
         _ => false,
     }
 }
@@ -111,6 +110,17 @@ impl TypeScriptGenerator<'_> {
         }
     }
 
+    fn emit_shadowed_assignment(&mut self, expr: &TypedExpr, name: &str) -> Document {
+        let temp = self.fresh_capture_name();
+        pretty::concat([
+            pretty::str(format!("let {temp};")),
+            pretty::line(),
+            self.emit_to(expr, Destination::Assign(&temp)),
+            pretty::line(),
+            pretty::str(format!("{name} = {temp};")),
+        ])
+    }
+
     pub(super) fn emit_to(&mut self, expr: &TypedExpr, dest: Destination<'_>) -> Document {
         if !matches!(dest, Destination::Expression | Destination::Condition)
             && crate::lowering::returns::has_native_try(expr)
@@ -136,14 +146,7 @@ impl TypeScriptGenerator<'_> {
             && needs_statements(expr)
             && shadows(expr, name)
         {
-            let temp = self.fresh_capture_name();
-            return pretty::concat([
-                pretty::str(format!("let {temp};")),
-                pretty::line(),
-                self.emit_to(expr, Assign(&temp)),
-                pretty::line(),
-                pretty::str(format!("{name} = {temp};")),
-            ]);
+            return self.emit_shadowed_assignment(expr, name);
         }
         if matches!(dest, Return) {
             let mut statements = Vec::new();
@@ -203,21 +206,7 @@ impl TypeScriptGenerator<'_> {
             ExprKind::Unreachable => pretty::str("throw new Error(\"unreachable\");"),
             _ => {
                 let value = self.emit_to(expr, Expression);
-                return match dest {
-                    Return => pretty::concat([pretty::str("return "), value, pretty::str(";")]),
-                    Assign(name) => {
-                        pretty::concat([pretty::str(format!("{name} = ")), value, pretty::str(";")])
-                    }
-                    // A record at the left edge of a chain starts a statement block.
-                    Discard
-                        if matches!(expr.kind, ExprKind::Construct { .. })
-                            || starts_with_brace(&value) == Some(true) =>
-                    {
-                        pretty::concat([pretty::str("("), value, pretty::str(");")])
-                    }
-                    Discard => pretty::concat([value, pretty::str(";")]),
-                    Expression | Condition => unreachable!(),
-                };
+                return Self::emit_destination_value(expr, dest, value);
             }
         };
         if expr.id == ExprId::SYNTHETIC {
@@ -228,6 +217,30 @@ impl TypeScriptGenerator<'_> {
                 doc,
                 Document::Origin(None),
             ])
+        }
+    }
+
+    fn emit_destination_value(
+        expr: &TypedExpr,
+        dest: Destination<'_>,
+        value: Document,
+    ) -> Document {
+        match dest {
+            Destination::Return => {
+                pretty::concat([pretty::str("return "), value, pretty::str(";")])
+            }
+            Destination::Assign(name) => {
+                pretty::concat([pretty::str(format!("{name} = ")), value, pretty::str(";")])
+            }
+            // A record at the left edge of a chain starts a statement block.
+            Destination::Discard
+                if matches!(expr.kind, ExprKind::Construct { .. })
+                    || starts_with_brace(&value) == Some(true) =>
+            {
+                pretty::concat([pretty::str("("), value, pretty::str(");")])
+            }
+            Destination::Discard => pretty::concat([value, pretty::str(";")]),
+            Destination::Expression | Destination::Condition => unreachable!(),
         }
     }
 

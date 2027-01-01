@@ -30,9 +30,9 @@ pub enum Step {
     Try {
         name: String,
         ty: std::sync::Arc<crate::checker::Type>,
-        body: Plan,
+        body: Box<Plan>,
         catch: Option<(Option<String>, Plan)>,
-        finally: Option<Plan>,
+        finally: Option<Box<Plan>>,
     },
     Bind {
         name: String,
@@ -150,6 +150,26 @@ impl Builder<'_> {
         steps.push(Step::Bind {
             name: name.clone(),
             value: plan.value,
+        });
+        Self::reference(expr, name)
+    }
+
+    fn capture_record_spread(&mut self, expr: &TypedExpr, steps: &mut Vec<Step>) -> TypedExpr {
+        let inner = self.capture(expr, steps);
+        let spread = TypedExpr::synthetic_with_type(
+            ExprKind::Spread(Box::new(inner)),
+            expr.ty.clone(),
+            expr.span,
+        );
+        let snapshot = TypedExpr::synthetic_with_type(
+            ExprKind::Object(vec![(String::new(), spread)]),
+            expr.ty.clone(),
+            expr.span,
+        );
+        let name = self.name();
+        steps.push(Step::Bind {
+            name: name.clone(),
+            value: snapshot,
         });
         Self::reference(expr, name)
     }
@@ -370,11 +390,13 @@ impl Builder<'_> {
                 steps.push(Step::Try {
                     name: name.clone(),
                     ty: expr.ty.clone(),
-                    body: self.lower(body),
+                    body: Box::new(self.lower(body)),
                     catch: catch
                         .as_ref()
                         .map(|(binding, handler)| (binding.clone(), self.lower(handler))),
-                    finally: finally.as_ref().map(|cleanup| self.lower(cleanup)),
+                    finally: finally
+                        .as_ref()
+                        .map(|cleanup| Box::new(self.lower(cleanup))),
                 });
                 value = Self::reference(expr, name);
             }
@@ -436,6 +458,18 @@ impl Builder<'_> {
                 });
                 value = Self::reference(expr, name);
             }
+            _ => return self.lower_value(expr, value, steps),
+        }
+        Plan { steps, value }
+    }
+
+    fn lower_value(
+        &mut self,
+        expr: &TypedExpr,
+        mut value: TypedExpr,
+        mut steps: Vec<Step>,
+    ) -> Plan {
+        match &expr.kind {
             ExprKind::Call { .. } => value = self.call_parts(expr, None, &mut steps),
             ExprKind::Pipe { left, right } => {
                 let left = self.capture(left, &mut steps);
@@ -457,6 +491,47 @@ impl Builder<'_> {
                     left: Box::new(left),
                     right: Box::new(right),
                 };
+            }
+            ExprKind::Construct { spread, args, .. } => {
+                if let ExprKind::Construct {
+                    spread: target_spread,
+                    args: target_args,
+                    ..
+                } = &mut value.kind
+                {
+                    *target_spread = spread
+                        .as_ref()
+                        .map(|source| Box::new(self.capture_record_spread(source, &mut steps)));
+                    for (target, arg) in target_args.iter_mut().zip(args) {
+                        let (Arg::Positional(source) | Arg::Named { value: source, .. }) = arg;
+                        let captured = if let ExprKind::Spread(inner) = &source.kind {
+                            let mut spread = source.clone();
+                            spread.kind = ExprKind::Spread(Box::new(
+                                self.capture_record_spread(inner, &mut steps),
+                            ));
+                            spread
+                        } else {
+                            self.capture(source, &mut steps)
+                        };
+                        let (Arg::Positional(target) | Arg::Named { value: target, .. }) = target;
+                        *target = captured;
+                    }
+                }
+            }
+            ExprKind::Object(fields) => {
+                if let ExprKind::Object(targets) = &mut value.kind {
+                    for ((_, target), (_, source)) in targets.iter_mut().zip(fields) {
+                        *target = if let ExprKind::Spread(inner) = &source.kind {
+                            let mut spread = source.clone();
+                            spread.kind = ExprKind::Spread(Box::new(
+                                self.capture_record_spread(inner, &mut steps),
+                            ));
+                            spread
+                        } else {
+                            self.capture(source, &mut steps)
+                        };
+                    }
+                }
             }
             _ => {
                 // The shared walker visits children in evaluation order. Each

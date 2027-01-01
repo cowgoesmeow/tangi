@@ -806,15 +806,22 @@ fn result_union_preserves_payloads_and_reversed_arm_order() {
 }
 
 #[test]
-fn result_union_common_boolean_fields_deduplicate_after_wrapping() {
+fn boolean_discriminants_retain_their_corresponding_payloads() {
     let exports = parse_dts_exports_from_str(
         "export declare const state: { active: true; a: number } | { active: false; b: string };",
     )
     .unwrap();
-    assert_eq!(
-        wrap_boundary_type(&exports[0].ts_type),
-        Type::Record(vec![("active".into(), Type::Bool)])
-    );
+    let Type::TsUnion(branches) = wrap_boundary_type(&exports[0].ts_type) else {
+        panic!("lost alternatives for active");
+    };
+    assert_eq!(branches.len(), 2);
+    for (tag, key, payload) in [(true, "a", Type::Number), (false, "b", Type::String)] {
+        assert!(branches.iter().any(|branch| {
+            matches!(branch, Type::Record(fields)
+                if fields.contains(&("active".into(), Type::BoolLiteral(tag)))
+                    && fields.contains(&(key.into(), payload.clone())))
+        }));
+    }
 }
 
 #[test]

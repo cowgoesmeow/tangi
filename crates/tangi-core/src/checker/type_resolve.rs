@@ -251,95 +251,7 @@ impl Checker {
                 name,
                 type_args,
                 bounds,
-            } => {
-                if matches!(name.as_str(), "true" | "false") {
-                    return Type::BoolLiteral(name == "true");
-                }
-                if name.starts_with(|c: char| c.is_ascii_digit() || c == '-') {
-                    return Type::NumberLiteral(name.replace('_', ""));
-                }
-                if matches!(name.as_str(), "Readonly" | "__ReadonlyField") {
-                    self.check_type_arg_arity(name, 1, type_args.len(), type_expr.span);
-                    let inner = type_args
-                        .first()
-                        .map(|arg| self.resolve_type(arg))
-                        .unwrap_or(Type::Unknown);
-                    return if name == "Readonly" {
-                        Type::readonly(inner)
-                    } else {
-                        Type::readonly_field(inner)
-                    };
-                }
-                if let Some(owner) = name.strip_suffix(".Mutation") {
-                    return self.derived_patch_type(owner, type_args, type_expr.span);
-                }
-                if let Some(owner) = name.strip_suffix(".Changes") {
-                    return self.derived_changes_type(owner, type_args, type_expr.span);
-                }
-                if matches!(name.as_str(), "Mutation" | "Changes")
-                    && let Some(TypeExpr {
-                        kind:
-                            TypeExprKind::Named {
-                                name: owner,
-                                type_args: args,
-                                ..
-                            },
-                        ..
-                    }) = type_args.first()
-                {
-                    return if name == "Mutation" {
-                        self.derived_patch_type(owner, args, type_expr.span)
-                    } else {
-                        self.derived_changes_type(owner, args, type_expr.span)
-                    };
-                }
-                if name == "Change" {
-                    let value = type_args
-                        .first()
-                        .map(|arg| self.resolve_type(arg))
-                        .unwrap_or(Type::Unknown);
-                    return Type::Record(vec![
-                        ("before".into(), value.clone()),
-                        ("after".into(), value),
-                    ]);
-                }
-                if name == "FieldMutation" {
-                    let value = type_args
-                        .first()
-                        .map(|arg| self.resolve_type(arg))
-                        .unwrap_or(Type::Unknown);
-                    return Type::TsUnion(vec![
-                        Type::Record(vec![
-                            ("tag".into(), Type::StringLiteral("Assign".into())),
-                            ("value".into(), value),
-                        ]),
-                        Type::Record(vec![("tag".into(), Type::StringLiteral("Clear".into()))]),
-                        Type::Record(vec![(
-                            "tag".into(),
-                            Type::StringLiteral("Unchanged".into()),
-                        )]),
-                    ]);
-                }
-                if name == "__Indexed" {
-                    return self.resolve_union_utility(name, type_args, type_expr.span);
-                }
-                if name == "OneOf" {
-                    return Type::TsUnion(
-                        type_args.iter().map(|arg| self.resolve_type(arg)).collect(),
-                    );
-                }
-                if matches!(
-                    name.as_str(),
-                    "ElementOf" | "KeyOf" | "ValueOf" | "Exclude" | "Extract" | "Override"
-                ) {
-                    return self.resolve_union_utility(name, type_args, type_expr.span);
-                }
-                // Store bounds information for later trait bound checking
-                if !bounds.is_empty() {
-                    self.env.define_type_param_bounds(name, bounds.clone());
-                }
-                self.resolve_named_type(name, type_args, type_expr.span)
-            }
+            } => self.resolve_named_expression(name, type_args, bounds, type_expr.span),
             TypeExprKind::Record(fields) => {
                 let field_types: Vec<_> = fields
                     .iter()
@@ -425,6 +337,100 @@ impl Checker {
                 }
             }
         }
+    }
+
+    fn resolve_named_expression(
+        &mut self,
+        name: &str,
+        type_args: &[TypeExpr],
+        bounds: &[String],
+        span: Span,
+    ) -> Type {
+        if matches!(name, "true" | "false") {
+            return Type::BoolLiteral(name == "true");
+        }
+        if name.starts_with(|c: char| c.is_ascii_digit() || c == '-') {
+            return Type::NumberLiteral(name.replace('_', ""));
+        }
+        if matches!(name, "Readonly" | "__ReadonlyField") {
+            self.check_type_arg_arity(name, 1, type_args.len(), span);
+            let inner = type_args
+                .first()
+                .map(|arg| self.resolve_type(arg))
+                .unwrap_or(Type::Unknown);
+            return if name == "Readonly" {
+                Type::readonly(inner)
+            } else {
+                Type::readonly_field(inner)
+            };
+        }
+        if let Some(owner) = name.strip_suffix(".Mutation") {
+            return self.derived_patch_type(owner, type_args, span);
+        }
+        if let Some(owner) = name.strip_suffix(".Changes") {
+            return self.derived_changes_type(owner, type_args, span);
+        }
+        if matches!(name, "Mutation" | "Changes")
+            && let Some(TypeExpr {
+                kind:
+                    TypeExprKind::Named {
+                        name: owner,
+                        type_args: args,
+                        ..
+                    },
+                ..
+            }) = type_args.first()
+        {
+            return if name == "Mutation" {
+                self.derived_patch_type(owner, args, span)
+            } else {
+                self.derived_changes_type(owner, args, span)
+            };
+        }
+        if name == "Change" {
+            let value = type_args
+                .first()
+                .map(|arg| self.resolve_type(arg))
+                .unwrap_or(Type::Unknown);
+            return Type::Record(vec![
+                ("before".into(), value.clone()),
+                ("after".into(), value),
+            ]);
+        }
+        if name == "FieldMutation" {
+            let value = type_args
+                .first()
+                .map(|arg| self.resolve_type(arg))
+                .unwrap_or(Type::Unknown);
+            return Type::TsUnion(vec![
+                Type::Record(vec![
+                    ("tag".into(), Type::StringLiteral("Assign".into())),
+                    ("value".into(), value),
+                ]),
+                Type::Record(vec![("tag".into(), Type::StringLiteral("Clear".into()))]),
+                Type::Record(vec![(
+                    "tag".into(),
+                    Type::StringLiteral("Unchanged".into()),
+                )]),
+            ]);
+        }
+        if name == "__Indexed" {
+            return self.resolve_union_utility(name, type_args, span);
+        }
+        if name == "OneOf" {
+            return Type::TsUnion(type_args.iter().map(|arg| self.resolve_type(arg)).collect());
+        }
+        if matches!(
+            name,
+            "ElementOf" | "KeyOf" | "ValueOf" | "Exclude" | "Extract" | "Override"
+        ) {
+            return self.resolve_union_utility(name, type_args, span);
+        }
+        // Store bounds information for later trait bound checking
+        if !bounds.is_empty() {
+            self.env.define_type_param_bounds(name, bounds.to_vec());
+        }
+        self.resolve_named_type(name, type_args, span)
     }
 
     // Representation inspection deliberately includes opaque aliases, without
@@ -1049,6 +1055,17 @@ impl Checker {
                 _ => Type::TsUnion(unique),
             }
         };
+        self.resolve_structural_utility(name, target, args, span, union)
+    }
+
+    fn resolve_structural_utility(
+        &mut self,
+        name: &str,
+        target: Type,
+        args: &[TypeExpr],
+        span: Span,
+        union: fn(Vec<Type>) -> Type,
+    ) -> Type {
         match (name, target) {
             ("__Indexed", Type::Record(fields)) => {
                 let index = self.resolve_type(&args[1]);
@@ -1131,6 +1148,19 @@ impl Checker {
                     Type::Error
                 }
             },
+            (_, target) => self.resolve_nonindexed_utility(name, target, args, span, union),
+        }
+    }
+
+    fn resolve_nonindexed_utility(
+        &mut self,
+        name: &str,
+        target: Type,
+        args: &[TypeExpr],
+        span: Span,
+        union: fn(Vec<Type>) -> Type,
+    ) -> Type {
+        match (name, target) {
             ("ElementOf", Type::Array(inner)) => (*inner).clone(),
             ("ElementOf", Type::Tuple(parts)) => union(parts),
             ("KeyOf", Type::Record(fields)) => union(
@@ -1199,6 +1229,68 @@ impl Checker {
         }
     }
 
+    fn resolve_input_type(
+        &mut self,
+        name: &str,
+        owner: &str,
+        type_args: &[TypeExpr],
+        span: Span,
+    ) -> Type {
+        self.mark_type_used(owner);
+        let Some(info) = self.env.lookup_type(owner).cloned() else {
+            self.emit_error(
+                format!("unknown input type `{name}`"),
+                span,
+                ErrorCode::UndefinedName,
+                "unknown record",
+            );
+            return Type::Error;
+        };
+        if info.opaque {
+            self.emit_error(
+                format!("opaque type `{owner}` has no public Input"),
+                span,
+                ErrorCode::TypeMismatch,
+                "use an explicit factory",
+            );
+            return Type::Error;
+        }
+        let Some(_) = crate::record_resolution::fields(owner, |name| {
+            self.env
+                .lookup_type(name)
+                .filter(|info| !info.opaque)
+                .map(|info| (info.type_params.clone(), info.def.clone()))
+        }) else {
+            self.emit_error(
+                format!("`{owner}` is not a record"),
+                span,
+                ErrorCode::TypeMismatch,
+                "Input requires a record",
+            );
+            return Type::Error;
+        };
+        self.check_type_arg_arity(owner, info.type_params.len(), type_args.len(), span);
+        let args = type_args
+            .iter()
+            .map(|arg| self.resolve_type(arg))
+            .collect::<Vec<_>>();
+        Type::Applied {
+            name: name.to_owned(),
+            args: args.into(),
+        }
+    }
+
+    fn active_type_argument(&mut self, name: &str, span: Span) -> Option<Type> {
+        let generic = self.active_type_params.get(name)?;
+        let Some(remaining) = self.type_resolution_budget.as_mut() else {
+            return Some(Type::Error);
+        };
+        if !charge_type_structure(generic, remaining) {
+            return Some(self.type_expansion_error(span));
+        }
+        Some(generic.clone())
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(crate) fn resolve_named_type(
         &mut self,
@@ -1208,48 +1300,7 @@ impl Checker {
     ) -> Type {
         self.mark_type_used(name);
         if let Some(owner) = name.strip_suffix(".Input") {
-            self.mark_type_used(owner);
-            let Some(info) = self.env.lookup_type(owner).cloned() else {
-                self.emit_error(
-                    format!("unknown input type `{name}`"),
-                    span,
-                    ErrorCode::UndefinedName,
-                    "unknown record",
-                );
-                return Type::Error;
-            };
-            if info.opaque {
-                self.emit_error(
-                    format!("opaque type `{owner}` has no public Input"),
-                    span,
-                    ErrorCode::TypeMismatch,
-                    "use an explicit factory",
-                );
-                return Type::Error;
-            }
-            let Some(_) = crate::record_resolution::fields(owner, |name| {
-                self.env
-                    .lookup_type(name)
-                    .filter(|info| !info.opaque)
-                    .map(|info| (info.type_params.clone(), info.def.clone()))
-            }) else {
-                self.emit_error(
-                    format!("`{owner}` is not a record"),
-                    span,
-                    ErrorCode::TypeMismatch,
-                    "Input requires a record",
-                );
-                return Type::Error;
-            };
-            self.check_type_arg_arity(owner, info.type_params.len(), type_args.len(), span);
-            let args = type_args
-                .iter()
-                .map(|arg| self.resolve_type(arg))
-                .collect::<Vec<_>>();
-            return Type::Applied {
-                name: name.to_owned(),
-                args: args.into(),
-            };
+            return self.resolve_input_type(name, owner, type_args, span);
         }
 
         // A user-declared generic type parameter (`T`, `U`, …) resolves to
@@ -1257,15 +1308,9 @@ impl Checker {
         // inside the signature gets the same Generic, so inference sees them
         // as tied together.
         if type_args.is_empty()
-            && let Some(g) = self.active_type_params.get(name)
+            && let Some(generic) = self.active_type_argument(name, span)
         {
-            let Some(remaining) = self.type_resolution_budget.as_mut() else {
-                return Type::Error;
-            };
-            if !charge_type_structure(g, remaining) {
-                return self.type_expansion_error(span);
-            }
-            return g.clone();
+            return generic;
         }
         if let Some(info) = self.env.lookup_type(name)
             && !info.type_params.is_empty()
@@ -1378,30 +1423,8 @@ impl Checker {
                     Type::Named(name.to_string())
                 } else if name.contains('.') {
                     self.resolve_dotted_type(name, span)
-                } else if let Some(ty) = self.env.lookup(name) {
-                    // Accept values as type names if they represent type-like values:
-                    // unions (variant constructors), records (imported TS objects),
-                    // or named types. Reject arbitrary values like component functions.
-                    if matches!(ty, Type::Error) {
-                        Type::Error
-                    } else if matches!(ty, Type::Union { .. } | Type::Record(_) | Type::Named(_)) {
-                        Type::Named(name.to_string())
-                    } else if matches!(ty, Type::Function { .. } | Type::TsUnion(_))
-                        && self.is_imported_name(name)
-                    {
-                        // Imported function and union aliases are valid type names.
-                        // Keep the import-only guard: local runtime values are not types.
-                        ty.clone()
-                    } else {
-                        self.emit_error_with_help(
-                            format!("`{name}` is a value, not a type"),
-                            span,
-                            ErrorCode::UndefinedName,
-                            "cannot use a value as a type",
-                            "check the spelling or import/define this type",
-                        );
-                        Type::Error
-                    }
+                } else if let Some(ty) = self.resolve_value_type_name(name, span) {
+                    ty
                 } else if self.ambient_types.contains_key(name)
                     && !type_layout::is_ts_utility_type(name)
                 {
@@ -1443,6 +1466,33 @@ impl Checker {
                 }
             }
         }
+    }
+
+    fn resolve_value_type_name(&mut self, name: &str, span: Span) -> Option<Type> {
+        let ty = self.env.lookup(name)?;
+        // Accept values as type names if they represent type-like values:
+        // unions (variant constructors), records (imported TS objects),
+        // or named types. Reject arbitrary values like component functions.
+        Some(if matches!(ty, Type::Error) {
+            Type::Error
+        } else if matches!(ty, Type::Union { .. } | Type::Record(_) | Type::Named(_)) {
+            Type::Named(name.to_string())
+        } else if matches!(ty, Type::Function { .. } | Type::TsUnion(_))
+            && self.is_imported_name(name)
+        {
+            // Imported function and union aliases are valid type names.
+            // Keep the import-only guard: local runtime values are not types.
+            ty.clone()
+        } else {
+            self.emit_error_with_help(
+                format!("`{name}` is a value, not a type"),
+                span,
+                ErrorCode::UndefinedName,
+                "cannot use a value as a type",
+                "check the spelling or import/define this type",
+            );
+            Type::Error
+        })
     }
 
     fn resolve_foreign_type_application(&mut self, name: &str, type_args: &[TypeExpr]) -> Type {

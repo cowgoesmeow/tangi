@@ -18,7 +18,8 @@ impl Checker {
             .env
             .resolve_to_concrete(ty, &expr::simple_resolve_type_expr);
         match (&pattern.kind, &ty) {
-            (PatternKind::Wildcard | PatternKind::Binding(_), _) => true,
+            (PatternKind::Wildcard | PatternKind::Binding(_), _)
+            | (PatternKind::Literal(LiteralPattern::Null), Type::Null) => true,
             (_, Type::TsUnion(members)) => {
                 if covers {
                     members
@@ -47,11 +48,18 @@ impl Checker {
             (PatternKind::Literal(LiteralPattern::Bool(value)), Type::BoolLiteral(literal)) => {
                 value == literal
             }
-            (PatternKind::Literal(LiteralPattern::Null), Type::Null) => true,
             (PatternKind::Literal(LiteralPattern::String(_)), Type::String)
             | (PatternKind::Literal(LiteralPattern::Number(_)), Type::Number)
-            | (PatternKind::Literal(LiteralPattern::Bool(_)), Type::Bool) => !covers,
-            (_, Type::Unknown | Type::Error | Type::Foreign { .. } | Type::Var(_)) => !covers,
+            | (PatternKind::Literal(LiteralPattern::Bool(_)), Type::Bool)
+            | (
+                _,
+                Type::Unknown
+                | Type::Error
+                | Type::Foreign { .. }
+                | Type::Var(_)
+                | Type::Named(_)
+                | Type::Applied { .. },
+            ) => !covers,
             _ => false,
         }
     }

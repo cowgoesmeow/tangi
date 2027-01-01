@@ -210,7 +210,15 @@ pub(super) fn convert(helper: &str, t: &TsType, value: &str, source: Source<'_>)
             if converted == "$item" {
                 value.into()
             } else {
-                format!("{value}.map($item => {converted})")
+                // Map once so accessor-backed elements are read and adapted in
+                // order, and holes retain map's existing sparse semantics.
+                // Returning the source on the unchanged path preserves foreign
+                // mutations of the caller's container.
+                format!(
+                    "(($array: {}) => {{ let $changed = false; const $result = $array.map($item => {{ const $converted = {converted}; if ($converted !== $item) $changed = true; return $converted; }}); return $changed ? $result : $array as {}; }})({value})",
+                    ty(t, true),
+                    parameter_ty(t, false),
+                )
             }
         }
         TsType::Tuple(parts) => {

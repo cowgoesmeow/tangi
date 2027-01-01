@@ -150,11 +150,11 @@ impl Checker {
                             "append at the current length or use push to keep the array dense",
                         );
                     }
-                    if let Some(binding) = known_binding {
-                        if let Some(length) = index.checked_add(1) {
-                            self.collection_lengths
-                                .insert(binding, length.max(known_length.unwrap()));
-                        }
+                    if let Some(binding) = known_binding
+                        && let Some(length) = index.checked_add(1)
+                    {
+                        self.collection_lengths
+                            .insert(binding, length.max(known_length.unwrap()));
                     }
                 }
                 (concrete, expected)

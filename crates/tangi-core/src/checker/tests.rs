@@ -1139,6 +1139,39 @@ fn match_guards_require_boolean_and_infer_parameters() {
 }
 
 #[test]
+fn conditional_records_join_literal_fields_by_name_in_both_orders() {
+    let diagnostics = check(
+        r#"
+export fn date(flag: boolean, day: number): { day: number, month: number } {
+    if flag { { month: 2, day: 28 } } else { { day, month: 3 } }
+}
+export fn status(flag: boolean, name: string): string {
+    const result = if flag { { name } } else { { name: "" } }
+    result.name
+}
+"#,
+    );
+    assert!(
+        !diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
+    let invalid = check(
+        r#"
+export fn status(flag: boolean, n: number): 0 {
+    const result = if flag { { count: 0 } } else { { count: n } }
+    result.count
+}
+"#,
+    );
+    assert!(
+        invalid
+            .iter()
+            .any(|d| d.severity == Severity::Error && d.message.contains("number")),
+        "{invalid:?}"
+    );
+}
+
+#[test]
 fn literal_union_function_returns() {
     let diagnostics = check(
         r#"

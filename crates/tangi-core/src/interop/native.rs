@@ -673,7 +673,7 @@ impl Snapshot<'_> {
                     json!({"objectId":signature["id"]}),
                 )?;
                 let receiver = self.symbol_type(&symbol["reference"])?;
-                if receiver.flags & tsrs_checker::TypeFlags::Void.bits() as u64 == 0 {
+                if receiver.flags & u64::from(tsrs_checker::TypeFlags::Void.bits()) == 0 {
                     return Ok(true);
                 }
                 continue;

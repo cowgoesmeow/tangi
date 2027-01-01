@@ -5,6 +5,51 @@ use crate::pretty::{self, Document};
 use std::collections::HashMap;
 
 impl TypeScriptGenerator<'_> {
+    pub(super) fn replay_mutation(&self, owner: &str, value: &str) -> String {
+        let options = self.ctx.type_attrs[owner]
+            .patch
+            .as_ref()
+            .expect("checked patch");
+        let fields = crate::record_resolution::fields_for_emission(owner, |name| {
+            self.ctx.type_defs.get(name).map(|def| {
+                (
+                    self.ctx.decl_params.get(name).cloned().unwrap_or_default(),
+                    def.clone(),
+                )
+            })
+        })
+        .expect("checked record shape");
+        let entries = fields
+            .iter()
+            .filter(|field| {
+                !options
+                    .only
+                    .as_ref()
+                    .is_some_and(|only| !only.contains(&field.name))
+                    && !options
+                        .skip
+                        .as_ref()
+                        .is_some_and(|skip| skip.contains(&field.name))
+            })
+            .map(|field| {
+                let key = serde_json::to_string(&field.name).expect("field string");
+                let access = format!("{value}[{key}]");
+                let annotation = Self::field_annotation(&field.type_ann).0;
+                let payload = if options.nested.contains(&field.name) {
+                    self.replay_mutation(
+                        &annotation.base_name().expect("checked nested record"),
+                        &access,
+                    )
+                } else {
+                    access
+                };
+                format!("[{key}]: {payload}")
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("({{ {entries} }})")
+    }
+
     pub(super) fn emit_enum_eq(&mut self, decl: &TypedTypeDecl) -> Document {
         if !decl.attrs.eq {
             return pretty::nil();
@@ -92,12 +137,13 @@ impl TypeScriptGenerator<'_> {
             for field in &fields {
                 let key = serde_json::to_string(&field.name).expect("field string");
                 let nested = options.nested.contains(&field.name);
-                let field_ty = self.emit_type_expr(&field.type_ann);
+                let annotation = Self::field_annotation(&field.type_ann).0;
+                let field_ty = self.emit_type_expr(annotation);
                 let mut ty = Self::doc_to_string(&field_ty);
                 if nested {
                     if let crate::parser::ast::TypeExprKind::Named {
                         name, type_args, ..
-                    } = &field.type_ann.kind
+                    } = &annotation.kind
                     {
                         ty = format!(
                             "{name}.Mutation{}",
@@ -111,7 +157,9 @@ impl TypeScriptGenerator<'_> {
             out.push_str(&format!("  export type Changes{params} = {{\n"));
             for field in &fields {
                 let key = serde_json::to_string(&field.name).expect("field string");
-                let ty = Self::doc_to_string(&self.emit_type_expr(&field.type_ann));
+                let ty = Self::doc_to_string(
+                    &self.emit_type_expr(Self::field_annotation(&field.type_ann).0),
+                );
                 out.push_str(&format!("    {key}?: {{ before: {ty}; after: {ty} }};\n"));
             }
             out.push_str("  };\n}\n");
@@ -123,18 +171,22 @@ impl TypeScriptGenerator<'_> {
                 out.push_str(&format!(
                     "    const {left} = a[{key}], {right} = b[{key}];\n"
                 ));
-                let ty = self.ctx.pattern_field_type(&ty_owner, &field.type_ann);
+                let ty = self
+                    .ctx
+                    .pattern_field_type(&ty_owner, Self::field_annotation(&field.type_ann).0);
                 let same = self.derived_compare(&ty, &left, &right, false);
-                out.push_str(&format!(
-                    "    if (!({same})) changes[{key}] = {{ before: {left}, after: {right} }};\n"
-                ));
+                let entry =
+                    self.history_entry(field, options.nested.contains(&field.name), &left, &right);
+                out.push_str(&format!("    if (!({same})) changes[{key}] = {entry};\n"));
             }
             out.push_str("    return changes;\n};\n");
             let apply = self.fresh_capture_name();
-            out.push_str(&format!("function {apply}{params}(a: {owner}, changes: {name}.Mutation{params}, history?: {name}.Changes{params}): {owner} {{\n    let result = a;\n"));
+            out.push_str(&format!("function {apply}{params}(a: {owner}, changes: {name}.Mutation{params}, history?: {name}.Changes{params}): {owner} {{\n    let result: {{ -readonly [K in keyof {owner}]: {owner}[K] }} = a;\n"));
             for (index, field) in fields.iter().enumerate() {
                 let key = serde_json::to_string(&field.name).expect("field string");
-                let ty = self.ctx.pattern_field_type(&ty_owner, &field.type_ann);
+                let ty = self
+                    .ctx
+                    .pattern_field_type(&ty_owner, Self::field_annotation(&field.type_ann).0);
                 out.push_str(&format!("    if (globalThis.Object.prototype.hasOwnProperty.call(changes, {key})) {{\n    const change{index} = changes[{key}];\n"));
                 let optional = ty.is_option();
                 if !optional {
@@ -144,12 +196,17 @@ impl TypeScriptGenerator<'_> {
                 let replacement = if options.nested.contains(&field.name) {
                     format!(
                         "{}.patch(before{index}, change{index})",
-                        field.type_ann.base_name().expect("checked nested record")
+                        Self::field_annotation(&field.type_ann)
+                            .0
+                            .base_name()
+                            .expect("checked nested record")
                     )
                 } else {
                     format!("change{index}")
                 };
-                let field_type = Self::doc_to_string(&self.emit_type_expr(&field.type_ann));
+                let field_type = Self::doc_to_string(
+                    &self.emit_type_expr(Self::field_annotation(&field.type_ann).0),
+                );
                 out.push_str(&format!(
                     "      const value{index} = ({replacement}) as {field_type};\n"
                 ));
@@ -159,7 +216,13 @@ impl TypeScriptGenerator<'_> {
                     &format!("value{index}"),
                     false,
                 );
-                out.push_str(&format!("      if (!({same})) {{\n        if (result === a) result = {{ ...a }};\n        if (history) history[{key}] = {{ before: before{index}, after: value{index} }};\n"));
+                let entry = self.history_entry(
+                    field,
+                    options.nested.contains(&field.name),
+                    &format!("before{index}"),
+                    &format!("value{index}"),
+                );
+                out.push_str(&format!("      if (!({same})) {{\n        if (result === a) result = {{ ...a }};\n        if (history) history[{key}] = {entry};\n"));
                 if optional {
                     out.push_str(&format!(
                         "        if (value{index} === undefined) delete result[{key}]; else "
@@ -201,6 +264,29 @@ impl TypeScriptGenerator<'_> {
             out.push_str(&format!("{name}.patchWithChanges = function{patch_params}(a: {owner}, mutation: {mutation_type}): {{ value: {owner}; changes: {name}.Changes{params} }} {{ const changes: {name}.Changes{params} = globalThis.Object.create(null); const value = {apply}(a, {mutation_value}, changes); return {{ value, changes }}; }};\n"));
         }
         pretty::str(out)
+    }
+
+    fn history_entry(
+        &mut self,
+        field: &crate::parser::ast::TypedRecordField,
+        nested: bool,
+        before: &str,
+        after: &str,
+    ) -> String {
+        let pair = format!("{{ before: {before}, after: {after} }}");
+        if !nested {
+            return pair;
+        }
+        let annotation = Self::field_annotation(&field.type_ann).0;
+        let owner = annotation.base_name().expect("checked nested record");
+        let ty = Self::doc_to_string(&self.emit_type_expr(annotation));
+        let mutation = self.replay_mutation(&owner, "value");
+        // Keep complete before/after snapshots while retaining the owner's
+        // selected nested shape for replay, including absent optional fields.
+        // Symbols survive pick/compose without becoming history field keys.
+        format!(
+            "globalThis.Object.assign({pair}, {{ [globalThis.Symbol.for('tangi.mutation.replay')]: (value: {ty}) => {mutation} }})"
+        )
     }
 
     pub(super) fn derived_compare(

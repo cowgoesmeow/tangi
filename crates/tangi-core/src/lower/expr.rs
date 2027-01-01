@@ -602,12 +602,7 @@ impl Lowerer<'_> {
                     if child.kind() == SyntaxKind::BLOCK_EXPR {
                         for block_child in child.children() {
                             match block_child.kind() {
-                                SyntaxKind::ITEM => {
-                                    if let Some(item) = self.lower_item(&block_child) {
-                                        items.push(item);
-                                    }
-                                }
-                                SyntaxKind::EXPR_ITEM => {
+                                SyntaxKind::ITEM | SyntaxKind::EXPR_ITEM => {
                                     if let Some(item) = self.lower_item(&block_child) {
                                         items.push(item);
                                     }
@@ -1069,12 +1064,7 @@ impl Lowerer<'_> {
             }
 
             match child.kind() {
-                SyntaxKind::ITEM => {
-                    if let Some(item) = self.lower_item(child) {
-                        items.push(item);
-                    }
-                }
-                SyntaxKind::EXPR_ITEM => {
+                SyntaxKind::ITEM | SyntaxKind::EXPR_ITEM => {
                     if let Some(item) = self.lower_item(child) {
                         items.push(item);
                     }

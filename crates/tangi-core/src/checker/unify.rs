@@ -37,7 +37,6 @@ pub fn unify(a: &Type, b: &Type) -> Result<(), UnifyError> {
     unify_slot(a, b, false)
 }
 
-#[allow(clippy::too_many_lines)]
 fn unify_slot(a: &Type, b: &Type, invariant: bool) -> Result<(), UnifyError> {
     // Fast-path: follow `Link` chains so the outer match never sees them.
     let a = a.resolved();
@@ -86,8 +85,12 @@ fn unify_slot(a: &Type, b: &Type, invariant: bool) -> Result<(), UnifyError> {
         }
         return Ok(());
     }
+    unify_constructors(&a, &b)
+}
 
-    match (&a, &b) {
+#[allow(clippy::too_many_lines)]
+fn unify_constructors(a: &Type, b: &Type) -> Result<(), UnifyError> {
+    match (a, b) {
         // Two vars: same allocation → already equal.
         (Type::Var(va), Type::Var(vb)) if Arc::ptr_eq(va, vb) => Ok(()),
 
@@ -153,11 +156,9 @@ fn unify_slot(a: &Type, b: &Type, invariant: bool) -> Result<(), UnifyError> {
         // Concrete types: match by constructor.
         // A string literal unifies with `String` (widen): useful when a literal
         // flows into a param typed `String`.
-        (Type::Number, Type::Number)
-        | (Type::Bool, Type::Bool)
-        | (Type::NumberLiteral(_), Type::Number)
+        (Type::Number | Type::NumberLiteral(_), Type::Number)
         | (Type::Number, Type::NumberLiteral(_))
-        | (Type::BoolLiteral(_), Type::Bool)
+        | (Type::Bool | Type::BoolLiteral(_), Type::Bool)
         | (Type::Bool, Type::BoolLiteral(_))
         | (Type::String | Type::StringLiteral(_), Type::String)
         | (Type::String, Type::StringLiteral(_))

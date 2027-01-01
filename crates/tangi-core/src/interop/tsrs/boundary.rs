@@ -220,7 +220,9 @@ pub(super) fn resolve(
         }
         return Some(result);
     }
-    if !direct {
+    // A type-only dependency needs its declaration shape, not just a
+    // placeholder name beside the selected property occurrences.
+    if !direct || (plan.calls.is_empty() && plan.used_imports.is_empty() && !imports.is_empty()) {
         return None;
     }
     let root = &resolver.project_dir;
@@ -244,6 +246,19 @@ pub(super) fn resolve(
         result
             .diagnostics
             .push(Diagnostic::error(message, span).with_code("E059"));
+    }
+    // Plain imported data bindings use the symbol view. It projects demanded
+    // fields first and retains sibling labels for editor completions. Detached
+    // methods still need the occurrence-specific signature and this warning.
+    if plan.calls.is_empty()
+        && result.diagnostics.is_empty()
+        && !plan.extracted.is_empty()
+        && plan.extracted.iter().all(|(expr, _)| {
+            matches!(&expr.kind, ExprKind::Member { object, .. } if plan.used_imports.contains(&object.id))
+                && !matches!(result.calls.get(&expr.id), Some(TsType::Function { .. }))
+        })
+    {
+        return None;
     }
     if result
         .diagnostics
@@ -270,6 +285,7 @@ impl<'a> Plan<'a> {
         paths: &TsconfigPaths,
     ) -> Option<Imports<'a>> {
         let mut imports = HashMap::new();
+        let value_names = crate::codegen::collect_value_used_names(program);
         for item in &program.items {
             let ItemKind::Import(decl) = &item.kind else {
                 continue;
@@ -317,7 +333,12 @@ impl<'a> Plan<'a> {
                 let start = self.source.len();
                 writeln!(
                     self.source,
-                    "import {{ {} as {local} }} from {};",
+                    "import {}{{ {} as {local} }} from {};",
+                    if value_names.contains(local) {
+                        ""
+                    } else {
+                        "type "
+                    },
                     exported,
                     serde_json::Value::from(decl.source.as_str())
                 )
@@ -717,157 +738,202 @@ impl<'a> Plan<'a> {
         let declared = bindings.len();
         let mut valid = true;
         for (index, item) in program.items.iter().enumerate() {
-            let names = Self::binding_names(&item.kind);
-            let mut pipe_stages = HashMap::new();
-            let module_scope = matches!(item.kind, ItemKind::Const(_));
-            let inherited = bindings.len();
-            let inherited_reads = self.reads.bindings.len();
-            self.reads.enter_scope(&item.kind);
-            let generic = matches!(&item.kind, ItemKind::Function(f) if !f.type_params.is_empty());
-            let mut scope = None;
-            walk_item(item, &mut |expr| {
-                if let ExprKind::Unary {
-                    op: crate::parser::ast::UnaryOp::New,
-                    operand,
-                } = &expr.kind
-                {
-                    self.explicit_new.insert(operand.id);
-                }
-                if let ExprKind::Jsx(element) = &expr.kind {
-                    if let Some(names) =
-                        self.scope(&mut scope, &item.kind, index, imports, &bindings)
-                    {
-                        self.check_element(element, names, imports);
-                    }
-                    return;
-                }
-                let stage = expr;
-                let Some((expr, input)) = self.observe_stage(
-                    stage,
-                    imports,
-                    &mut references,
-                    &names,
-                    module_scope,
-                    &mut pipe_stages,
-                ) else {
-                    return;
-                };
-                if matches!(stage.kind, ExprKind::Member { .. })
-                    && let Some(binding) = names.get(&stage.id).copied()
-                    && let Some(root) = call_root(stage)
-                    && (imports.contains_key(root)
-                        || bindings[declared..].contains(&root)
-                        || Self::foreign_receiver(&item.kind, root, imports))
-                {
-                    valid &= (|| {
-                        let scope =
-                            self.scope(&mut scope, &item.kind, index, imports, &bindings)?;
-                        let start = self.source.len();
-                        write!(self.source, "const {} = ", binding.name).ok()?;
-                        render(
-                            &mut self.source,
-                            stage,
-                            scope,
-                            &mut self.nested,
-                            &mut self.regions,
-                            &self.unit_variants,
-                            &mut Some(&mut self.bound_args),
-                        )?;
-                        self.extracted.push((stage, self.source.len() - 1));
-                        self.source.push_str(";\n");
-                        self.regions.push((start..self.source.len(), stage.span));
-                        self.direct_import(
-                            stage,
-                            root,
-                            imports.get(root).copied(),
-                            &mut unused,
-                            &mut references,
-                        );
-                        scope.push(binding.name);
-                        bindings.push(binding.name);
-                        Some(())
-                    })()
-                    .is_some();
-                    return;
-                }
-                let parts = Self::call_parts(stage, imports).or_else(|| {
-                    if let ExprKind::Construct {
-                        type_name,
-                        args,
-                        spread: None,
-                        syntax: crate::parser::ast::ConstructSyntax::Paren,
-                    } = &stage.kind
-                        && self.globals.contains(type_name.as_str())
-                    {
-                        Some((stage, None, args.as_slice()))
-                    } else {
-                        None
-                    }
-                });
-                let Some((binding, member, args)) = parts else {
-                    return;
-                };
-                let Some(root) = Self::probe_root(expr, binding) else {
-                    return;
-                };
-                let import = imports.get(root).copied();
-                if import.is_none()
-                    && !bindings[declared..].contains(&root)
-                    && !(member.is_some() && Self::foreign_receiver(&item.kind, root, imports))
-                    && (!self.globals.contains(root)
-                        || self.reads.bindings.iter().any(|(name, _)| *name == root)
-                        || self
-                            .reads
-                            .callbacks
-                            .iter()
-                            .any(|(_, params)| params.iter().any(|p| p.name == root)))
-                {
-                    return;
-                }
-                let direct =
-                    self.direct_import(binding, root, import, &mut unused, &mut references);
+            valid &= self.collect_item_calls(
+                (index, item),
+                imports,
+                (&mut bindings, declared),
+                (&mut unused, &mut references),
+            );
+        }
+        valid.then_some(())?;
+        self.all_imports_accounted_for(program, &unused, references.len())
+    }
+
+    fn collect_item_calls(
+        &mut self,
+        (index, item): (usize, &'a crate::parser::ast::Item),
+        imports: &Imports<'a>,
+        (bindings, declared): (&mut Vec<&'a str>, usize),
+        (unused, references): (&mut HashSet<&'a str>, &mut HashSet<ExprId>),
+    ) -> bool {
+        let mut valid = true;
+        let names = Self::binding_names(&item.kind);
+        let mut pipe_stages = HashMap::new();
+        let module_scope = matches!(item.kind, ItemKind::Const(_));
+        let inherited = bindings.len();
+        let inherited_reads = self.reads.bindings.len();
+        self.reads.enter_scope(&item.kind);
+        let generic = matches!(&item.kind, ItemKind::Function(f) if !f.type_params.is_empty());
+        let mut scope = None;
+        walk_item(item, &mut |expr| {
+            if self.observe_noncall(expr, &mut scope, (&item.kind, index), imports, bindings) {
+                return;
+            }
+            let stage = expr;
+            let Some((expr, input)) = self.observe_stage(
+                stage,
+                imports,
+                references,
+                &names,
+                module_scope,
+                &mut pipe_stages,
+            ) else {
+                return;
+            };
+            if matches!(stage.kind, ExprKind::Member { .. })
+                && let Some(binding) = names.get(&stage.id).copied()
+                && let Some(root) = call_root(stage)
+                && (imports.contains_key(root)
+                    || bindings[declared..].contains(&root)
+                    || Self::foreign_receiver(&item.kind, root, imports))
+            {
                 valid &= (|| {
-                    let scope = self.scope(&mut scope, &item.kind, index, imports, &bindings)?;
-                    let args = super::render::Arguments::new(args, input)?;
-                    let name = names.get(&expr.id).copied();
-                    let end = self.attempt(|plan| plan.render_call(expr, name, scope, generic))?;
-                    if let Some(NamedBinding { name, .. }) = name {
-                        scope.push(name);
-                        bindings.push(name);
-                    }
-                    if input.is_some() && name.is_none() {
-                        self.pipe_results.insert(expr.id);
-                    }
-                    self.calls.push(Call {
-                        id: expr.id,
-                        import: direct,
-                        args,
-                        callee: binding.id,
-                        receiver: binding,
-                        function: match &stage.kind {
-                            ExprKind::Call { callee, .. } => callee.id,
-                            _ => binding.id,
-                        },
-                        construct: self.explicit_new.contains(&stage.id),
-                        member,
-                        span: expr.span,
-                        end,
-                    });
-                    Some(())
+                    let scope = self.scope(&mut scope, &item.kind, index, imports, bindings)?;
+                    self.extract_member(
+                        (stage, binding, root),
+                        scope,
+                        imports,
+                        bindings,
+                        unused,
+                        references,
+                    )
                 })()
                 .is_some();
-            });
-            if module_scope {
-                continue;
+                return;
             }
+            let parts = Self::call_parts(stage, imports).or_else(|| self.global_construct(stage));
+            let Some((binding, member, args)) = parts else {
+                return;
+            };
+            let Some(root) = Self::probe_root(expr, binding) else {
+                return;
+            };
+            let import = imports.get(root).copied();
+            if import.is_none()
+                && !bindings[declared..].contains(&root)
+                && !(member.is_some() && Self::foreign_receiver(&item.kind, root, imports))
+                && self.global_shadowed(root)
+            {
+                return;
+            }
+            let direct = self.direct_import(binding, root, import, unused, references);
+            valid &= (|| {
+                let scope = self.scope(&mut scope, &item.kind, index, imports, bindings)?;
+                let args = super::render::Arguments::new(args, input)?;
+                let name = names.get(&expr.id).copied();
+                let end = self.attempt(|plan| plan.render_call(expr, name, scope, generic))?;
+                if let Some(NamedBinding { name, .. }) = name {
+                    scope.push(name);
+                    bindings.push(name);
+                }
+                if input.is_some() && name.is_none() {
+                    self.pipe_results.insert(expr.id);
+                }
+                self.calls.push(Call {
+                    id: expr.id,
+                    import: direct,
+                    args,
+                    callee: binding.id,
+                    receiver: binding,
+                    function: match &stage.kind {
+                        ExprKind::Call { callee, .. } => callee.id,
+                        _ => binding.id,
+                    },
+                    construct: self.explicit_new.contains(&stage.id),
+                    member,
+                    span: expr.span,
+                    end,
+                });
+                Some(())
+            })()
+            .is_some();
+        });
+        if !module_scope {
             bindings.truncate(inherited);
             self.reads.bindings.truncate(inherited_reads);
             if scope.is_some() {
                 self.source.push_str("}\n");
             }
         }
-        valid.then_some(())?;
-        self.all_imports_accounted_for(program, &unused, references.len())
+        valid
+    }
+
+    fn observe_noncall(
+        &mut self,
+        expr: &'a Expr,
+        scope: &mut Option<Vec<&'a str>>,
+        (item, index): (&'a ItemKind, usize),
+        imports: &Imports<'a>,
+        bindings: &[&'a str],
+    ) -> bool {
+        if let ExprKind::Unary {
+            op: crate::parser::ast::UnaryOp::New,
+            operand,
+        } = &expr.kind
+        {
+            self.explicit_new.insert(operand.id);
+        }
+        if let ExprKind::Jsx(element) = &expr.kind {
+            if let Some(names) = self.scope(scope, item, index, imports, bindings) {
+                self.check_element(element, names, imports);
+            }
+            return true;
+        }
+        false
+    }
+
+    fn extract_member(
+        &mut self,
+        (stage, binding, root): (&'a Expr, NamedBinding<'a>, &'a str),
+        scope: &mut Vec<&'a str>,
+        imports: &Imports<'a>,
+        bindings: &mut Vec<&'a str>,
+        unused: &mut HashSet<&'a str>,
+        references: &mut HashSet<ExprId>,
+    ) -> Option<()> {
+        let start = self.source.len();
+        write!(self.source, "const {} = ", binding.name).ok()?;
+        render(
+            &mut self.source,
+            stage,
+            scope,
+            &mut self.nested,
+            &mut self.regions,
+            &self.unit_variants,
+            &mut Some(&mut self.bound_args),
+        )?;
+        self.extracted.push((stage, self.source.len() - 1));
+        self.source.push_str(";\n");
+        self.regions.push((start..self.source.len(), stage.span));
+        self.direct_import(stage, root, imports.get(root).copied(), unused, references);
+        scope.push(binding.name);
+        bindings.push(binding.name);
+        Some(())
+    }
+
+    fn global_construct(&self, stage: &'a Expr) -> Option<(&'a Expr, Option<&'a str>, &'a [Arg])> {
+        if let ExprKind::Construct {
+            type_name,
+            args,
+            spread: None,
+            syntax: crate::parser::ast::ConstructSyntax::Paren,
+        } = &stage.kind
+            && self.globals.contains(type_name.as_str())
+        {
+            Some((stage, None, args.as_slice()))
+        } else {
+            None
+        }
+    }
+
+    fn global_shadowed(&self, root: &str) -> bool {
+        !self.globals.contains(root)
+            || self.reads.bindings.iter().any(|(name, _)| *name == root)
+            || self
+                .reads
+                .callbacks
+                .iter()
+                .any(|(_, params)| params.iter().any(|p| p.name == root))
     }
 
     fn all_imports_accounted_for(
@@ -1215,6 +1281,16 @@ impl<'a> Plan<'a> {
         {
             return Ok(());
         }
+        self.project_extracted(&snapshot, result)?;
+        self.project_calls(&snapshot, &constructed, result)?;
+        self.project_contextual_reads(&snapshot, result)
+    }
+
+    fn project_extracted(
+        &self,
+        snapshot: &crate::interop::native::Snapshot<'_>,
+        result: &mut TsrsResult,
+    ) -> Result<(), (Span, String)> {
         for &(expr, byte) in &self.extracted {
             let (id, span) = (expr.id, expr.span);
             if snapshot.receiver_sensitive(byte).map_err(|e| (span, e))? {
@@ -1231,6 +1307,9 @@ impl<'a> Plan<'a> {
             // value, rather than leaving an opaque imported binding behind.
             if !matches!(result.calls.get(&id), Some(TsType::Function { .. }))
                 && let ExprKind::Member { object, .. } = &expr.kind
+                // Aliases are projected via their original producer, not here:
+                // eagerly expanding them would demand unrelated SDK fields.
+                && self.reads.by_source.contains_key(&object.id)
                 && let Some((range, _)) = self.regions.iter().find(|(_, span)| *span == object.span)
             {
                 let receiver = snapshot
@@ -1240,6 +1319,15 @@ impl<'a> Plan<'a> {
                 result.calls.insert(object.id, ty);
             }
         }
+        Ok(())
+    }
+
+    fn project_calls(
+        &self,
+        snapshot: &crate::interop::native::Snapshot<'_>,
+        constructed: &HashSet<ExprId>,
+        result: &mut TsrsResult,
+    ) -> Result<(), (Span, String)> {
         for call in &self.calls {
             let (params, returned) = snapshot
                 .call_signature(call.end, call.args.iter())
@@ -1290,7 +1378,7 @@ impl<'a> Plan<'a> {
                 result.constructs.insert(call.function);
             }
         }
-        self.project_contextual_reads(&snapshot, result)
+        Ok(())
     }
 
     fn project_contextual_reads(

@@ -1855,7 +1855,13 @@ impl Checker {
                         })
                         .collect(),
                 );
-                self.refine_immutable(name, narrowed);
+                // Opaque record aliases can expose fields only through TSRS.
+                // A failed structural lookup cannot prove the branch diverges.
+                if !matches!(narrowed, Type::Never)
+                    || !matches!(pattern.kind, PatternKind::Record { .. })
+                {
+                    self.refine_immutable(name, narrowed);
+                }
             }
             return;
         }
@@ -2508,10 +2514,11 @@ impl Checker {
                     return_type: Arc::new(output),
                 };
             }
-            if display == "Result.orThrow" && args.len() == 1 {
-                if let Some(input) = inst_params.first() {
-                    self.check_unmapped_or_throw(&input.deep_resolved(), span);
-                }
+            if display == "Result.orThrow"
+                && args.len() == 1
+                && let Some(input) = inst_params.first()
+            {
+                self.check_unmapped_or_throw(&input.deep_resolved(), span);
             }
             let null_only = non_arrow_args.first().is_some_and(|(_, ty, _)| {
                 matches!(self.normalize_nullable_type(ty, 0), Type::Null)
@@ -3730,23 +3737,13 @@ impl Checker {
                 } else {
                     ""
                 };
-                let path = self
-                    .structural_mismatch_path(expected, &actual)
-                    .map(|path| format!("{}.{}", input.name, path))
-                    .unwrap_or_else(|| input.name.clone());
-                let mut diagnostic = super::Diagnostic::error(
-                    format!(
-                        "field `{}`{origin}: expected `{expected}`, found `{}`",
-                        path, input.ty
-                    ),
-                    input.span,
-                )
-                .with_error_code(ErrorCode::TypeMismatch)
-                .with_label(format!("expected `{expected}`"));
-                if let Some(help) = origins.get(&index) {
-                    diagnostic = diagnostic.with_help(help);
-                }
-                self.problems.push(diagnostic);
+                self.report_record_field_mismatch(
+                    input,
+                    expected,
+                    &actual,
+                    origin,
+                    origins.get(&index),
+                );
             }
         }
         (!params.is_empty()).then(|| Type::Applied {
@@ -3756,6 +3753,33 @@ impl Checker {
                 .map(|name| Self::finish_record_inference(&substitutions[name], first_local))
                 .collect(),
         })
+    }
+
+    fn report_record_field_mismatch(
+        &mut self,
+        input: &RecordFieldInput<'_>,
+        expected: &Type,
+        actual: &Type,
+        origin: &str,
+        help: Option<&String>,
+    ) {
+        let path = self
+            .structural_mismatch_path(expected, actual)
+            .map(|path| format!("{}.{}", input.name, path))
+            .unwrap_or_else(|| input.name.clone());
+        let mut diagnostic = super::Diagnostic::error(
+            format!(
+                "field `{path}`{origin}: expected `{expected}`, found `{}`",
+                input.ty
+            ),
+            input.span,
+        )
+        .with_error_code(ErrorCode::TypeMismatch)
+        .with_label(format!("expected `{expected}`"));
+        if let Some(help) = help {
+            diagnostic = diagnostic.with_help(help);
+        }
+        self.problems.push(diagnostic);
     }
 
     /// Compare allocation identity without resolving away the inference variables.
@@ -6231,22 +6255,22 @@ impl Checker {
                 return result;
             };
             let mut asynchronous = false;
-            fn awaited(ty: Type, asynchronous: &mut bool) -> Type {
+            fn awaited(ty: &Type, asynchronous: &mut bool) -> Type {
                 match ty.deep_resolved() {
                     Type::Promise(inner) => {
                         *asynchronous = true;
-                        awaited(inner.as_ref().clone(), asynchronous)
+                        awaited(&inner, asynchronous)
                     }
                     Type::TsUnion(parts) => Checker::union_members(
                         parts
-                            .into_iter()
+                            .iter()
                             .map(|part| awaited(part, asynchronous))
                             .collect(),
                     ),
                     other => other,
                 }
             }
-            let payload = awaited(payload.clone(), &mut asynchronous);
+            let payload = awaited(payload, &mut asynchronous);
             let error = result.result_err().cloned().unwrap_or(Type::Unknown);
             let error = if error.is_unbound() {
                 Type::Unknown
@@ -6448,20 +6472,7 @@ impl Checker {
             }
         }
 
-        // Validate after inference so later arguments can constrain shared
-        // generic variables without losing the original offending span.
-        for (index, actual_ty, arg_span) in checked_args {
-            let expected = inst_params[index].deep_resolved();
-            if !self.stdlib_compatible(&expected, &actual_ty) {
-                let (msg, label) = self.type_mismatch_detail(&expected, &actual_ty);
-                self.emit_error(
-                    format!("argument {} to `{display_name}`: {msg}", index + 1),
-                    arg_span,
-                    ErrorCode::TypeMismatch,
-                    label,
-                );
-            }
-        }
+        self.validate_stdlib_pipe_arguments(display_name, &inst_params, checked_args);
 
         self.check_stdlib_arity(
             display_name,
@@ -6478,20 +6489,17 @@ impl Checker {
         let null_only = matches!(self.normalize_nullable_type(left_ty, 0), Type::Null);
         let resolved_ret =
             self.resolve_stdlib_return(display_name, &inst_ret, null_only, right.span);
-        if stdlib_fn.name == "eq" && matches!(stdlib_fn.module, "Array" | "Map" | "Set") {
-            let id = match &right.kind {
-                ExprKind::Call { callee, .. } => callee.id,
-                _ => right.id,
-            };
-            self.expr_types.insert(
-                id,
-                Arc::new(Type::Function {
-                    required_params: inst_params.len(),
-                    params: inst_params,
-                    return_type: Arc::new(Type::Bool),
-                }),
-            );
-        }
+        self.record_stdlib_pipe_equality(stdlib_fn, right, inst_params);
+        self.finish_stdlib_pipe_return(right, left_ty, lift, resolved_ret)
+    }
+
+    fn finish_stdlib_pipe_return(
+        &mut self,
+        right: &Expr,
+        left_ty: &Type,
+        lift: Lift,
+        resolved_ret: Type,
+    ) -> Type {
         if lift.input || lift.callback {
             let id = match &right.kind {
                 ExprKind::Call { callee, .. } => callee.id,
@@ -6508,6 +6516,50 @@ impl Checker {
                 left_ty.clone()
             }
             _ => resolved_ret,
+        }
+    }
+
+    fn validate_stdlib_pipe_arguments(
+        &mut self,
+        display_name: &str,
+        params: &[Type],
+        checked_args: Vec<(usize, Type, Span)>,
+    ) {
+        // Validate after inference so later arguments can constrain shared
+        // generic variables without losing the original offending span.
+        for (index, actual_ty, arg_span) in checked_args {
+            let expected = params[index].deep_resolved();
+            if !self.stdlib_compatible(&expected, &actual_ty) {
+                let (msg, label) = self.type_mismatch_detail(&expected, &actual_ty);
+                self.emit_error(
+                    format!("argument {} to `{display_name}`: {msg}", index + 1),
+                    arg_span,
+                    ErrorCode::TypeMismatch,
+                    label,
+                );
+            }
+        }
+    }
+
+    fn record_stdlib_pipe_equality(
+        &mut self,
+        stdlib_fn: &crate::stdlib::StdlibFn,
+        right: &Expr,
+        params: Vec<Type>,
+    ) {
+        if stdlib_fn.name == "eq" && matches!(stdlib_fn.module, "Array" | "Map" | "Set") {
+            let id = match &right.kind {
+                ExprKind::Call { callee, .. } => callee.id,
+                _ => right.id,
+            };
+            self.expr_types.insert(
+                id,
+                Arc::new(Type::Function {
+                    required_params: params.len(),
+                    params,
+                    return_type: Arc::new(Type::Bool),
+                }),
+            );
         }
     }
 
@@ -6763,19 +6815,28 @@ impl Checker {
                 Self::visit_generic_evidence(pr, ar, generics, visit);
             }
             (Type::Foreign { name: p, .. }, Type::Foreign { name: a, .. }) => {
-                if let Some((pb, ps)) = parse_foreign_generics(p)
-                    && let Some((ab, actual)) = parse_foreign_generics(a)
-                    && pb == ab
-                    && ps.len() == actual.len()
-                {
-                    for (p, a) in ps.iter().zip(actual) {
-                        if is_generic_param(p) && generics.contains(p) {
-                            visit(p, &Type::foreign(a));
-                        }
-                    }
-                }
+                Self::visit_foreign_generic_evidence(p, a, generics, visit);
             }
             _ => {}
+        }
+    }
+
+    fn visit_foreign_generic_evidence(
+        param: &str,
+        arg: &str,
+        generics: &[String],
+        visit: &mut impl FnMut(&str, &Type),
+    ) {
+        if let Some((pb, ps)) = parse_foreign_generics(param)
+            && let Some((ab, actual)) = parse_foreign_generics(arg)
+            && pb == ab
+            && ps.len() == actual.len()
+        {
+            for (p, a) in ps.iter().zip(actual) {
+                if is_generic_param(p) && generics.contains(p) {
+                    visit(p, &Type::foreign(a));
+                }
+            }
         }
     }
 
@@ -7778,22 +7839,6 @@ pub fn simple_resolve_type_expr<T>(type_expr: &crate::parser::ast::TypeExpr<T>) 
     }
 }
 
-#[cfg(test)]
-mod inference_conflict_tests {
-    use super::*;
-
-    #[test]
-    fn inference_conflict_variable_identity_is_not_the_numeric_id() {
-        let left = Type::unbound(1);
-        let unrelated = Type::unbound(1);
-        assert!(!Checker::shares_inference_variable(&left, &unrelated));
-        assert!(Checker::shares_inference_variable(
-            &Type::Array(Arc::new(left.clone())),
-            &left,
-        ));
-    }
-}
-
 /// Only exits from this cleanup matter: callbacks own their exits, native
 /// catches own throws, and collect owns its propagation operators.
 fn finally_exits(expr: &Expr, caught: bool, collecting: bool, exits: &mut Vec<Span>) {
@@ -7834,4 +7879,19 @@ fn finally_exits(expr: &Expr, caught: bool, collecting: bool, exits: &mut Vec<Sp
         finally_exits(child, caught, collecting, exits);
         false
     });
+}
+#[cfg(test)]
+mod inference_conflict_tests {
+    use super::*;
+
+    #[test]
+    fn inference_conflict_variable_identity_is_not_the_numeric_id() {
+        let left = Type::unbound(1);
+        let unrelated = Type::unbound(1);
+        assert!(!Checker::shares_inference_variable(&left, &unrelated));
+        assert!(Checker::shares_inference_variable(
+            &Type::Array(Arc::new(left.clone())),
+            &left,
+        ));
+    }
 }

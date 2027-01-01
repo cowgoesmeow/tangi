@@ -221,6 +221,47 @@ impl<'src> CstParser<'src> {
         self.builder.finish_node();
     }
 
+    fn parse_try_expr(&mut self) {
+        self.builder.start_node(SyntaxKind::TRY_EXPR.into());
+        self.bump();
+        self.eat_trivia();
+        self.parse_block_expr();
+        self.eat_trivia();
+        let mut handled = false;
+        if self.at(&TokenKind::Catch) {
+            handled = true;
+            self.builder.start_node(SyntaxKind::CATCH_CLAUSE.into());
+            self.bump();
+            self.eat_trivia();
+            if self.at(&TokenKind::LeftParen) {
+                self.bump();
+                self.eat_trivia();
+                self.expect_ident();
+                self.eat_trivia();
+                self.expect(&TokenKind::RightParen);
+                self.eat_trivia();
+            } else if !self.at(&TokenKind::LeftBrace) {
+                self.expect_ident();
+                self.eat_trivia();
+            }
+            self.parse_block_expr();
+            self.builder.finish_node();
+            self.eat_trivia();
+        }
+        if self.at(&TokenKind::Finally) {
+            handled = true;
+            self.builder.start_node(SyntaxKind::FINALLY_CLAUSE.into());
+            self.bump();
+            self.eat_trivia();
+            self.parse_block_expr();
+            self.builder.finish_node();
+        }
+        if !handled {
+            self.error("`try` requires `catch` or `finally`");
+        }
+        self.builder.finish_node();
+    }
+
     #[allow(clippy::too_many_lines)]
     fn parse_primary_expr(&mut self) {
         match self.current_kind() {
@@ -231,46 +272,7 @@ impl<'src> CstParser<'src> {
                 self.parse_expr();
                 self.builder.finish_node();
             }
-            Some(TokenKind::Try) => {
-                self.builder.start_node(SyntaxKind::TRY_EXPR.into());
-                self.bump();
-                self.eat_trivia();
-                self.parse_block_expr();
-                self.eat_trivia();
-                let mut handled = false;
-                if self.at(&TokenKind::Catch) {
-                    handled = true;
-                    self.builder.start_node(SyntaxKind::CATCH_CLAUSE.into());
-                    self.bump();
-                    self.eat_trivia();
-                    if self.at(&TokenKind::LeftParen) {
-                        self.bump();
-                        self.eat_trivia();
-                        self.expect_ident();
-                        self.eat_trivia();
-                        self.expect(&TokenKind::RightParen);
-                        self.eat_trivia();
-                    } else if !self.at(&TokenKind::LeftBrace) {
-                        self.expect_ident();
-                        self.eat_trivia();
-                    }
-                    self.parse_block_expr();
-                    self.builder.finish_node();
-                    self.eat_trivia();
-                }
-                if self.at(&TokenKind::Finally) {
-                    handled = true;
-                    self.builder.start_node(SyntaxKind::FINALLY_CLAUSE.into());
-                    self.bump();
-                    self.eat_trivia();
-                    self.parse_block_expr();
-                    self.builder.finish_node();
-                }
-                if !handled {
-                    self.error("`try` requires `catch` or `finally`");
-                }
-                self.builder.finish_node();
-            }
+            Some(TokenKind::Try) => self.parse_try_expr(),
             Some(
                 TokenKind::Number(_)
                 | TokenKind::String(_)

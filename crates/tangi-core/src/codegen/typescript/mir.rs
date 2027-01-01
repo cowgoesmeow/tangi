@@ -9,7 +9,7 @@ use oxc_span::Span;
 use super::generator::TypeScriptGenerator;
 use crate::lowering::Input;
 use crate::mir::{Branch, Exit, Local, OrderedCall, Region};
-use crate::parser::ast::TypedExpr;
+use crate::parser::ast::{ExprKind, TypedExpr};
 use crate::pretty::{self, Document};
 
 impl TypeScriptGenerator<'_> {
@@ -39,8 +39,15 @@ impl TypeScriptGenerator<'_> {
         }
         let mut bind = |input: &TypedExpr| {
             let name = self.fresh_capture_name();
+            // A lifted [] loses its contextual type. Give the immutable
+            // temporary the empty tuple type instead of TS's evolving any[].
+            let annotation = if matches!(&input.kind, ExprKind::Array(items) if items.is_empty()) {
+                ": []"
+            } else {
+                ""
+            };
             before.extend([
-                pretty::str(format!("const {name} = ")),
+                pretty::str(format!("const {name}{annotation} = ")),
                 self.emit_expr(input),
                 pretty::str(";"),
                 pretty::line(),

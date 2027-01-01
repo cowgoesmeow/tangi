@@ -322,6 +322,110 @@ impl TypeScriptGenerator<'_> {
         }
     }
 
+    fn result_capture_template(
+        stage: &TypedExpr,
+        pipe: Option<&TypedExpr>,
+        has_mapper: bool,
+    ) -> String {
+        let ty = stage.ty.deep_resolved();
+        let ty = match &ty {
+            Type::Function { return_type, .. } => return_type.as_ref(),
+            ty => ty,
+        };
+        let asynchronous = matches!(ty, Type::Promise(_)) || pipe.is_some_and(|input| {
+                    matches!(input.ty.as_ref(), Type::Function { return_type, .. } if matches!(return_type.as_ref(), Type::Promise(_))
+                        || matches!(return_type.as_ref(), Type::TsUnion(parts) if parts.iter().any(|ty| matches!(ty, Type::Promise(_)))))
+                });
+        let mapper = if has_mapper {
+            "$1"
+        } else {
+            "($error: unknown) => $error"
+        };
+        let prefix = if asynchronous { "async " } else { "" };
+        let await_value = if asynchronous { "await " } else { "" };
+        let output = if asynchronous { "Awaited<T>" } else { "T" };
+        // TypeScript otherwise infers optional opposite-arm properties on
+        // exported functions, widening their public Result declarations.
+        let result = format!("{{ ok: true; value: {output} }} | {{ ok: false; error: E }}");
+        let result = if asynchronous {
+            format!("Promise<{result}>")
+        } else {
+            result
+        };
+        format!(
+            "({prefix}<T, E,>($run: () => T, $map: (error: unknown) => E): {result} => {{ let $value: {output}; try {{ $value = {await_value}$run(); }} catch ($error) {{ return {{ ok: false, error: $map($error) }}; }} return {{ ok: true, value: $value }}; }})($0, {mapper})"
+        )
+    }
+
+    fn is_array_predicate(signature: &[Type]) -> bool {
+        let [
+            array,
+            Type::Function {
+                params,
+                return_type,
+                ..
+            },
+        ] = signature
+        else {
+            return false;
+        };
+        let array = match array {
+            Type::Applied { name, args } if name == "Readonly" => args.first().unwrap_or(array),
+            _ => array,
+        };
+        matches!(array, Type::Array(element)
+                    if matches!(params.as_slice(), [item] if item == element.as_ref())
+                        && matches!(return_type.as_ref(), Type::Bool))
+    }
+
+    fn default_constructor_template(
+        &self,
+        stage: &TypedExpr,
+        input: Option<&TypedExpr>,
+        template: &str,
+    ) -> String {
+        let result = input
+            .and_then(|input| input.ty.option_inner())
+            .map_or_else(|| stage.ty.deep_resolved(), Type::deep_resolved);
+        let result = match &result {
+            Type::Function { return_type, .. } => return_type.as_ref(),
+            result => result,
+        };
+        let (Type::Named(name) | Type::Applied { name, .. }) = result else {
+            unreachable!("checked zero-argument struct constructor")
+        };
+        let constructor = self.ctx.resolution.factory_names.get(name).unwrap_or(name);
+        template.replace("$default", constructor)
+    }
+
+    fn emit_call_template(
+        &mut self,
+        callee: &TypedExpr,
+        dispatch: Option<&crate::checker::Dispatch>,
+        template: &str,
+        values: &[String],
+    ) -> String {
+        if dispatch.is_some_and(|d| {
+            d.stdlib && d.method == "eq" && matches!(d.receiver.as_str(), "Array" | "Map" | "Set")
+        }) && let Type::Function { params, .. } = callee.ty.as_ref()
+            && let Some(ty) = params.first()
+            && values.len() == 2
+        {
+            let left = self.fresh_capture_name();
+            let right = self.fresh_capture_name();
+            let annotation = self
+                .callback_input(ty)
+                .unwrap_or_else(|| intrinsic_parameter(ty));
+            let body = self.derived_compare(ty, &left, &right, true);
+            format!(
+                "(({left}: {annotation}, {right}: {annotation}) => {body})({}, {})",
+                values[0], values[1]
+            )
+        } else {
+            self.emit_intrinsic_template(dispatch, template, values)
+        }
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(super) fn emit_invocation(
         &mut self,
@@ -385,21 +489,7 @@ impl TypeScriptGenerator<'_> {
             .filter(|function| function.module == "Option" && function.name == "unwrapOrDefault")
             .map(|function| {
                 let input = pipe.or_else(|| args.first().map(value));
-                let result = input.and_then(|input| input.ty.option_inner()).map_or_else(
-                    || stage.ty.deep_resolved(),
-                    crate::checker::Type::deep_resolved,
-                );
-                let result = match &result {
-                    crate::checker::Type::Function { return_type, .. } => return_type.as_ref(),
-                    result => result,
-                };
-                let name = match result {
-                    crate::checker::Type::Named(name)
-                    | crate::checker::Type::Applied { name, .. } => name,
-                    _ => unreachable!("checked zero-argument struct constructor"),
-                };
-                let constructor = ctx.resolution.factory_names.get(name).unwrap_or(name);
-                function.codegen.replace("$default", constructor)
+                self.default_constructor_template(stage, input, function.codegen)
             });
         let inspection_template = intrinsic
             .filter(|function| function.module == "Debug" && function.name == "inspect")
@@ -417,21 +507,7 @@ impl TypeScriptGenerator<'_> {
             });
         let capture_template = intrinsic
             .filter(|function| function.module == "Result" && function.name == "try")
-            .map(|_| {
-                let ty = stage.ty.deep_resolved();
-                let ty = match &ty { Type::Function { return_type, .. } => return_type.as_ref(), ty => ty };
-                let asynchronous = matches!(ty, Type::Promise(_)) || pipe.is_some_and(|input| {
-                    matches!(input.ty.as_ref(), Type::Function { return_type, .. } if matches!(return_type.as_ref(), Type::Promise(_))
-                        || matches!(return_type.as_ref(), Type::TsUnion(parts) if parts.iter().any(|ty| matches!(ty, Type::Promise(_)))))
-                });
-                let mapper = if plan.slots.len() > 1 { "$1".to_owned() } else {
-                    "($error: unknown) => $error".to_owned()
-                };
-                let prefix = if asynchronous { "async " } else { "" };
-                let await_value = if asynchronous { "await " } else { "" };
-                let output = if asynchronous { "Awaited<T>" } else { "T" };
-                format!("({prefix}<T, E,>($run: () => T, $map: (error: unknown) => E) => {{ let $value: {output}; try {{ $value = {await_value}$run(); }} catch ($error) {{ return {{ ok: false as const, error: $map($error) }}; }} return {{ ok: true as const, value: $value }}; }})($0, {mapper})")
-            });
+            .map(|_| Self::result_capture_template(stage, pipe, plan.slots.len() > 1));
         let mut template = json_parse_template
             .as_deref()
             .or(struct_default_template.as_deref())
@@ -595,28 +671,8 @@ impl TypeScriptGenerator<'_> {
             docs.push(pretty::str(") => ("));
         }
         if partial {
-            let array_predicate = intrinsic.is_some_and(|function| {
-                let [
-                    array,
-                    Type::Function {
-                        params,
-                        return_type,
-                        ..
-                    },
-                ] = function.params.as_slice()
-                else {
-                    return false;
-                };
-                let array = match array {
-                    Type::Applied { name, args } if name == "Readonly" => {
-                        args.first().unwrap_or(array)
-                    }
-                    _ => array,
-                };
-                matches!(array, Type::Array(element)
-                    if matches!(params.as_slice(), [item] if item == element.as_ref())
-                        && matches!(return_type.as_ref(), Type::Bool))
-            });
+            let array_predicate =
+                intrinsic.is_some_and(|function| Self::is_array_predicate(&function.params));
             let generic_pair = array_predicate
                 && matches!(plan.slots.as_slice(), [Input::Hole(_), Input::Hole(_)]);
             let collect = dispatch.is_some_and(|d| d.receiver == "Result" && d.method == "collect");
@@ -687,27 +743,7 @@ impl TypeScriptGenerator<'_> {
             let values = slots
                 .map(|s| Self::doc_to_string(&operand(s, false)))
                 .collect::<Vec<_>>();
-            let code = if dispatch.is_some_and(|d| {
-                d.stdlib
-                    && d.method == "eq"
-                    && matches!(d.receiver.as_str(), "Array" | "Map" | "Set")
-            }) && let Type::Function { params, .. } = callee.ty.as_ref()
-                && let Some(ty) = params.first()
-                && values.len() == 2
-            {
-                let left = self.fresh_capture_name();
-                let right = self.fresh_capture_name();
-                let annotation = self
-                    .callback_input(ty)
-                    .unwrap_or_else(|| intrinsic_parameter(ty));
-                let body = self.derived_compare(ty, &left, &right, true);
-                format!(
-                    "(({left}: {annotation}, {right}: {annotation}) => {body})({}, {})",
-                    values[0], values[1]
-                )
-            } else {
-                self.emit_intrinsic_template(dispatch, template, &values)
-            };
+            let code = self.emit_call_template(callee, dispatch, template, &values);
             docs.push(pretty::str(code));
         } else {
             if plan.target == Target::Trait {

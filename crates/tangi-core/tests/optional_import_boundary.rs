@@ -229,3 +229,66 @@ export fn lookup(key: string) { Record.get(numbers, key) }
         .compile_file(&root.join("main.tg"), source.into());
     assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
 }
+
+#[test]
+fn required_key_array_adaptation_preserves_foreign_mutations_and_access_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("foreign.ts"), r#"
+export function append(values: { value: number | null | undefined }[]): void {
+  for (let index = 0; index < values.length; index++) {
+    if (index in values && !Object.hasOwn(values[index], 'value')) throw Error('missing required key');
+  }
+  values.push({value: 2});
+}
+export function capture(values: { value: number | null | undefined }[]): { value: number | null | undefined }[] {
+  append(values);
+  return values;
+}
+"#).unwrap();
+    let source = r#"
+import { append, capture } from "./foreign"
+struct Entry { value: Option<number | null> }
+export fn mutate(values: Array<Entry>) { append(values) }
+export fn converted(values: Array<Entry>) { capture(values) }
+"#;
+    fs::write(root.join("main.tg"), source).unwrap();
+    let output = PackageCompiler::new(root.to_owned())
+        .in_revision()
+        .compile_file(&root.join("main.tg"), source.into());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    fs::write(root.join("main.ts"), output.code).unwrap();
+    fs::write(root.join("consumer.ts"), r#"
+import { mutate, converted } from './main.ts';
+for (const value of [undefined, null, 0]) {
+  const values = [{value}];
+  mutate(values);
+  if (values.length !== 2 || values[1]?.value !== 2 || values[0]?.value !== value) throw Error('foreign mutation lost');
+}
+const sparse = new Array(3);
+sparse[1] = {value: undefined};
+mutate(sparse);
+if (sparse.length !== 4 || 0 in sparse || 2 in sparse || sparse[3].value !== 2) throw Error('sparse identity');
+const events: string[] = [];
+const values = new Array(3);
+Object.defineProperty(values, 0, {get() {events.push('first'); return {get value() {events.push('value'); return undefined;}};}});
+Object.defineProperty(values, 1, {get() {events.push('second'); return {};}});
+const adapted = converted(values);
+if (events.join('|') !== 'first|second') throw Error('repeated or reordered element reads: '+events);
+if (adapted === values || values.length !== 3 || adapted.length !== 4 || !Object.hasOwn(adapted[1], 'value') || adapted[1].value !== undefined || 2 in adapted) throw Error('required adaptation or sparse semantics');
+const canonical = new Array(1);
+let reads = 0;
+Object.defineProperty(canonical, 0, {get() {reads++; return {value: null};}});
+if (converted(canonical) !== canonical || reads !== 2 || canonical.length !== 2) throw Error('accessor identity');
+"#).unwrap();
+    let run = Command::new("bun")
+        .arg("consumer.ts")
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}

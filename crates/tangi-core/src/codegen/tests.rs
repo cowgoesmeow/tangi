@@ -15,19 +15,17 @@ fn beagle_optional_record_runtime_preserves_present_null_and_defaults() {
 
 #[test]
 fn native_option_record_properties_are_optional_and_omit_only_undefined() {
-    let output = emit(
-        "export struct BeagleOptions<T> { description: Option<string>, value: T }\nexport const options = BeagleOptions { description: None, value: Some(\"present\") }",
-    );
+    let source = "export struct BeagleOptions<T> { description: Option<string>, value: T }\nexport const options = BeagleOptions { description: None, value: Some(\"present\") }";
+    let output = emit(source);
     assert!(output.contains("description?: string"), "{output}");
     assert!(output.contains("value: T"), "{output}");
-    assert!(
-        output.contains("if ($input[\"description\"] !== undefined)"),
-        "{output}"
+    let runtime = run_projection_checked(
+        source,
+        r#"let reads = 0;
+const item = BeagleOptions({ get description() { reads++; return "kept"; }, value: undefined });
+console.log(Object.hasOwn(options, "description"), options.value, reads, item.description, Object.hasOwn(item, "value"));"#,
     );
-    assert!(
-        output.contains("self[\"value\"] = $input[\"value\"]"),
-        "{output}"
-    );
+    assert_eq!(runtime.trim(), "false present 1 kept true");
 }
 
 fn emit(input: &str) -> String {

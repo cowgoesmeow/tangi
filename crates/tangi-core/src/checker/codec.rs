@@ -68,35 +68,10 @@ impl Checker {
             "Changes" => true,
             _ => return Err("Codec.derive currently supports Mutation<T> and Changes<T>".into()),
         };
-        let plain = match args {
-            [] => false,
-            [Arg::Named { label, value }] if label == "format" => match &value.kind {
-                ExprKind::String(value) if value == "plain" && !history => true,
-                ExprKind::String(value) if value == "tagged" => false,
-                _ => return Err("format must be \"tagged\", or \"plain\" for Mutation<T>".into()),
-            },
-            [Arg::Positional(options)] => {
-                let ExprKind::Object(fields) = &options.kind else {
-                    return Err("codec options must be a static object with format: \"plain\" or \"tagged\"".into());
-                };
-                if fields.len() != 1 || fields[0].0 != "format" {
-                    return Err("unknown codec option; expected format".into());
-                }
-                match &fields[0].1.kind {
-                    ExprKind::String(value) if value == "plain" && !history => true,
-                    ExprKind::String(value) if value == "tagged" => false,
-                    _ => {
-                        return Err(
-                            "format must be \"tagged\", or \"plain\" for Mutation<T>".into()
-                        );
-                    }
-                }
-            }
-            _ => return Err("Codec.derive accepts at most one options object".into()),
-        };
+        let plain = codec_plain_format(args, history)?;
         let inner_ty = self.resolve_type(inner);
         let mut fields = self
-            .codec_fields(&inner_ty)?
+            .codec_fields(&inner_ty)
             .ok_or_else(|| "codec target must have a statically known record shape".to_owned())?;
         if let TypeExprKind::Named {
             name, type_args, ..
@@ -114,19 +89,25 @@ impl Checker {
             asynchronous: false,
         };
         let mut encoded_fields = Vec::new();
+        let mut nested_history = std::collections::BTreeMap::new();
         for (key, ty) in &fields {
             let optional = ty.is_option();
             let stored = ty.option_inner().unwrap_or(ty);
-            let nested = !history
-                && match &inner_ty {
-                    Type::Named(owner) | Type::Applied { name: owner, .. } => self
-                        .env
-                        .lookup_type(owner)
-                        .and_then(|info| info.attrs.patch.as_ref())
-                        .is_some_and(|options| options.nested.contains(key)),
-                    _ => false,
+            let nested = match &inner_ty {
+                Type::Named(owner) | Type::Applied { name: owner, .. } => self
+                    .env
+                    .lookup_type(owner)
+                    .and_then(|info| info.attrs.patch.as_ref())
+                    .is_some_and(|options| options.nested.contains(key)),
+                _ => false,
+            };
+            if history && nested {
+                let (Type::Named(owner) | Type::Applied { name: owner, .. }) = stored else {
+                    return Err(format!("{key}: nested history requires a named record"));
                 };
-            let descriptor = if nested {
+                nested_history.insert(key.clone(), owner.clone());
+            }
+            let descriptor = if nested && !history {
                 self.codec_mutation_schema(stored, key, plain, &mut schema, 128)?
             } else {
                 self.codec_schema(stored, key, &mut schema, 128)?
@@ -143,69 +124,34 @@ impl Checker {
             CodecPlan {
                 definitions: schema.definitions,
                 fields: encoded_fields,
+                nested_history,
                 history,
                 plain,
                 asynchronous: schema.asynchronous,
             },
         );
         let decoded = self.resolve_type(target);
-        let issue = Type::Record(vec![
-            (
-                "path".into(),
-                Type::Array(Arc::new(Type::TsUnion(vec![Type::String, Type::Number]))),
-            ),
-            ("code".into(), Type::String),
-            ("message".into(), Type::String),
-        ]);
-        let failure = Type::Record(vec![("issues".into(), Type::Array(Arc::new(issue)))]);
-        let result = Type::result_of(decoded.clone(), failure);
-        let decode_return = if schema.asynchronous {
-            Type::Promise(Arc::new(result))
-        } else {
-            result
-        };
-        Ok(Type::Record(vec![
-            (
-                "decode".into(),
-                Type::Function {
-                    params: vec![Type::Unknown],
-                    required_params: 1,
-                    return_type: Arc::new(decode_return),
-                },
-            ),
-            (
-                "encode".into(),
-                Type::Function {
-                    params: vec![decoded],
-                    required_params: 1,
-                    return_type: Arc::new(Type::Unknown),
-                },
-            ),
-        ]))
+        Ok(codec_interface(decoded, schema.asynchronous))
     }
 
-    fn codec_fields(&mut self, ty: &Type) -> Result<Option<Vec<(String, Type)>>, String> {
+    fn codec_fields(&mut self, ty: &Type) -> Option<Vec<(String, Type)>> {
         if let Type::Record(fields) = ty {
-            return Ok(Some(fields.clone()));
+            return Some(fields.clone());
         }
         let (name, args): (&str, &[Type]) = match ty {
             Type::Named(name) => (name, &[]),
             Type::Applied { name, args } => (name, args),
-            _ => return Ok(None),
+            _ => return None,
         };
-        let Some(info) = self.env.lookup_type(name).cloned() else {
-            return Ok(None);
-        };
+        let info = self.env.lookup_type(name).cloned()?;
         if info.opaque || info.attrs.brand {
-            return Ok(None);
+            return None;
         }
-        let Some(fields) = crate::record_resolution::fields(name, |owner| {
+        let fields = crate::record_resolution::fields(name, |owner| {
             self.env
                 .lookup_type(owner)
                 .map(|info| (info.type_params.clone(), info.def.clone()))
-        }) else {
-            return Ok(None);
-        };
+        })?;
         let saved = self.active_type_params.clone();
         self.active_type_params
             .extend(info.type_params.iter().cloned().zip(args.iter().cloned()));
@@ -214,7 +160,7 @@ impl Checker {
             .map(|field| (field.name.clone(), self.resolve_type(&field.type_ann)))
             .collect();
         self.active_type_params = saved;
-        Ok(Some(result))
+        Some(result)
     }
 
     fn codec_mutation_schema(
@@ -229,11 +175,10 @@ impl Checker {
             return Err(format!("{path}: nested mutation expansion is not finite"));
         }
         let fields = self
-            .codec_fields(ty)?
+            .codec_fields(ty)
             .ok_or_else(|| format!("{path}: nested mutation requires a record"))?;
-        let owner = match ty {
-            Type::Named(owner) | Type::Applied { name: owner, .. } => owner,
-            _ => return Err(format!("{path}: nested mutation requires a named record")),
+        let (Type::Named(owner) | Type::Applied { name: owner, .. }) = ty else {
+            return Err(format!("{path}: nested mutation requires a named record"));
         };
         let options = self
             .env
@@ -329,70 +274,79 @@ impl Checker {
                 })
             }
             Type::Named(name) | Type::Applied { name, .. } => {
-                let identity = ty.to_string();
-                if let Some(index) = schema.named.get(&identity) {
-                    return Ok(CodecSchema::Ref(*index));
-                }
-                let Some(info) = self.env.lookup_type(name).cloned() else {
-                    return Err(format!("{path}: unresolved codec type {name}"));
-                };
-                if info.opaque {
-                    return Err(format!(
-                        "{path}: opaque type {name} requires an explicit codec"
-                    ));
-                }
-                let index = schema.definitions.len();
-                schema.named.insert(identity, index);
-                schema.definitions.push(CodecSchema::Primitive("null"));
-                let saved = self.active_type_params.clone();
-                if let Type::Applied { args, .. } = ty {
-                    self.active_type_params
-                        .extend(info.type_params.iter().cloned().zip(args.iter().cloned()));
-                }
-                let descriptor = if let TypeDef::Alias(alias) = &info.def {
-                    let representation = self.resolve_type(alias);
-                    let child = self.codec_schema(&representation, path, schema, budget - 1)?;
-                    if info.attrs.brand {
-                        self.unused.used_names.insert(name.clone());
-                        let (asynchronous, fallible) = match self.env.lookup(name) {
-                            Some(Type::Function { return_type, .. }) => {
-                                match return_type.as_ref() {
-                                    Type::Promise(inner) => (true, inner.is_result()),
-                                    other => (false, other.is_result()),
-                                }
-                            }
-                            _ => (false, !info.attrs.validators.is_empty()),
-                        };
-                        schema.asynchronous |= asynchronous;
-                        CodecSchema::Brand {
-                            representation: Box::new(child),
-                            constructor: name.clone(),
-                            fallible,
-                        }
-                    } else {
-                        child
-                    }
-                } else if let TypeDef::StringLiteralUnion(values) = &info.def {
-                    CodecSchema::Union(
-                        values
-                            .iter()
-                            .cloned()
-                            .map(CodecSchema::StringLiteral)
-                            .collect(),
-                    )
-                } else {
-                    let fields = self
-                        .codec_fields(ty)?
-                        .ok_or_else(|| format!("{path}: unsupported codec type {name}"))?;
-                    self.codec_record_schema(&fields, path, schema, budget - 1)?
-                };
-                self.active_type_params = saved;
-                schema.definitions[index] = descriptor;
-                Ok(CodecSchema::Ref(index))
+                self.codec_named_schema(ty, name, path, schema, budget)
             }
             Type::Record(fields) => self.codec_record_schema(fields, path, schema, budget - 1),
             _ => Err(format!("{path}: no canonical wire encoding for {ty}")),
         }
+    }
+
+    fn codec_named_schema(
+        &mut self,
+        ty: &Type,
+        name: &str,
+        path: &str,
+        schema: &mut Schema,
+        budget: usize,
+    ) -> Result<CodecSchema, String> {
+        let identity = ty.to_string();
+        if let Some(index) = schema.named.get(&identity) {
+            return Ok(CodecSchema::Ref(*index));
+        }
+        let Some(info) = self.env.lookup_type(name).cloned() else {
+            return Err(format!("{path}: unresolved codec type {name}"));
+        };
+        if info.opaque {
+            return Err(format!(
+                "{path}: opaque type {name} requires an explicit codec"
+            ));
+        }
+        let index = schema.definitions.len();
+        schema.named.insert(identity, index);
+        schema.definitions.push(CodecSchema::Primitive("null"));
+        let saved = self.active_type_params.clone();
+        if let Type::Applied { args, .. } = ty {
+            self.active_type_params
+                .extend(info.type_params.iter().cloned().zip(args.iter().cloned()));
+        }
+        let descriptor = if let TypeDef::Alias(alias) = &info.def {
+            let representation = self.resolve_type(alias);
+            let child = self.codec_schema(&representation, path, schema, budget - 1)?;
+            if info.attrs.brand {
+                self.unused.used_names.insert(name.to_owned());
+                let (asynchronous, fallible) = match self.env.lookup(name) {
+                    Some(Type::Function { return_type, .. }) => match return_type.as_ref() {
+                        Type::Promise(inner) => (true, inner.is_result()),
+                        other => (false, other.is_result()),
+                    },
+                    _ => (false, !info.attrs.validators.is_empty()),
+                };
+                schema.asynchronous |= asynchronous;
+                CodecSchema::Brand {
+                    representation: Box::new(child),
+                    constructor: name.to_owned(),
+                    fallible,
+                }
+            } else {
+                child
+            }
+        } else if let TypeDef::StringLiteralUnion(values) = &info.def {
+            CodecSchema::Union(
+                values
+                    .iter()
+                    .cloned()
+                    .map(CodecSchema::StringLiteral)
+                    .collect(),
+            )
+        } else {
+            let fields = self
+                .codec_fields(ty)
+                .ok_or_else(|| format!("{path}: unsupported codec type {name}"))?;
+            self.codec_record_schema(&fields, path, schema, budget - 1)?
+        };
+        self.active_type_params = saved;
+        schema.definitions[index] = descriptor;
+        Ok(CodecSchema::Ref(index))
     }
 
     fn codec_record_schema(
@@ -411,6 +365,67 @@ impl Checker {
             .collect::<Result<Vec<_>, String>>()?;
         Ok(CodecSchema::Record(fields))
     }
+}
+
+fn codec_plain_format(args: &[Arg], history: bool) -> Result<bool, String> {
+    let value = match args {
+        [] => return Ok(false),
+        [Arg::Named { label, value }] if label == "format" => value,
+        [Arg::Positional(options)] => {
+            let ExprKind::Object(fields) = &options.kind else {
+                return Err(
+                    "codec options must be a static object with format: \"plain\" or \"tagged\""
+                        .into(),
+                );
+            };
+            if fields.len() != 1 || fields[0].0 != "format" {
+                return Err("unknown codec option; expected format".into());
+            }
+            &fields[0].1
+        }
+        _ => return Err("Codec.derive accepts at most one options object".into()),
+    };
+    match &value.kind {
+        ExprKind::String(value) if value == "plain" && !history => Ok(true),
+        ExprKind::String(value) if value == "tagged" => Ok(false),
+        _ => Err("format must be \"tagged\", or \"plain\" for Mutation<T>".into()),
+    }
+}
+
+fn codec_interface(decoded: Type, asynchronous: bool) -> Type {
+    let issue = Type::Record(vec![
+        (
+            "path".into(),
+            Type::Array(Arc::new(Type::TsUnion(vec![Type::String, Type::Number]))),
+        ),
+        ("code".into(), Type::String),
+        ("message".into(), Type::String),
+    ]);
+    let failure = Type::Record(vec![("issues".into(), Type::Array(Arc::new(issue)))]);
+    let result = Type::result_of(decoded.clone(), failure);
+    let decode_return = if asynchronous {
+        Type::Promise(Arc::new(result))
+    } else {
+        result
+    };
+    Type::Record(vec![
+        (
+            "decode".into(),
+            Type::Function {
+                params: vec![Type::Unknown],
+                required_params: 1,
+                return_type: Arc::new(decode_return),
+            },
+        ),
+        (
+            "encode".into(),
+            Type::Function {
+                params: vec![decoded],
+                required_params: 1,
+                return_type: Arc::new(Type::Unknown),
+            },
+        ),
+    ])
 }
 
 fn nullable_schema(schema: &CodecSchema, definitions: &[CodecSchema], budget: usize) -> bool {

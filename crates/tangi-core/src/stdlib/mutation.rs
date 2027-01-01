@@ -18,13 +18,13 @@ pub fn register(fns: &mut Vec<StdlibFn>) {
             stdlib_fn!(owner, "entries", [sparse.clone()], array_of(Type::Tuple(vec![key.clone(), t.clone()])), "Object.entries($0)"),
             stdlib_fn!(owner, "touches", [sparse.clone(), key.clone()], Type::Bool, "Object.prototype.hasOwnProperty.call($0, $1)"),
             stdlib_fn!(owner, "isEmpty", [sparse.clone()], Type::Bool, "Object.keys($0).length === 0"),
-            stdlib_fn!(owner, "pick", [sparse.clone(), array_of(key.clone())], sparse.clone(), "Object.fromEntries(($1).filter(k => Object.prototype.hasOwnProperty.call($0, k)).map(k => [k, ($0)[k]]))"),
+            stdlib_fn!(owner, "pick", [sparse.clone(), array_of(key.clone())], sparse.clone(), "(<T extends object>(source: T, keys: string[]) => Object.fromEntries(keys.filter(key => Object.prototype.hasOwnProperty.call(source, key)).map(key => [key, source[key as keyof T]])))($0, $1)"),
         ]);
     }
     fns.extend([
         stdlib_fn!("Mutation", "merge", [sparse.clone(), sparse.clone()], sparse.clone(), "Object.assign(Object.create(null), $0, $1)"),
-        stdlib_fn!("Changes", "forward", [history.clone()], sparse.clone(), "Object.fromEntries(Object.entries($0).map(([k, v]) => [k, v.after]))"),
-        stdlib_fn!("Changes", "reverse", [history.clone()], sparse.clone(), "Object.fromEntries(Object.entries($0).map(([k, v]) => [k, v.before]))"),
+        stdlib_fn!("Changes", "forward", [history.clone()], sparse.clone(), "Object.fromEntries(Object.entries($0).map(([k, v]) => [k, (v as typeof v & { [key: symbol]: ((value: typeof v.after) => unknown) | undefined })[Symbol.for('tangi.mutation.replay')]?.(v.after) ?? v.after]))"),
+        stdlib_fn!("Changes", "reverse", [history.clone()], sparse.clone(), "Object.fromEntries(Object.entries($0).map(([k, v]) => [k, (v as typeof v & { [key: symbol]: ((value: typeof v.before) => unknown) | undefined })[Symbol.for('tangi.mutation.replay')]?.(v.before) ?? v.before]))"),
         stdlib_fn!("Changes", "compose", [history.clone(), history.clone()], history, include_str!("mutation_compose.ts.inc")),
         stdlib_fn!("Change", "forward", [change.clone()], t.clone(), "($0).after"),
         stdlib_fn!("Change", "reverse", [change], t.clone(), "($0).before"),

@@ -277,6 +277,10 @@ impl Type {
                 return_type: Arc::new(Type::String),
             });
         }
+        self.native_map_member_type(field)
+    }
+
+    fn native_map_member_type(&self, field: &str) -> Option<Type> {
         let Type::Map { key, value } = self else {
             return None;
         };
@@ -592,9 +596,9 @@ impl PartialEq for Type {
             | (Type::Error, Type::Error)
             | (Type::Unit, Type::Unit)
             | (Type::Never, Type::Never) => true,
-            (Type::NumberLiteral(a), Type::NumberLiteral(b)) => a == b,
             (Type::BoolLiteral(a), Type::BoolLiteral(b)) => a == b,
-            (Type::Named(a), Type::Named(b))
+            (Type::NumberLiteral(a), Type::NumberLiteral(b))
+            | (Type::Named(a), Type::Named(b))
             | (Type::Foreign { name: a, .. }, Type::Foreign { name: b, .. })
             | (Type::StringLiteral(a), Type::StringLiteral(b)) => a == b,
             (Type::Applied { name: a, args: xs }, Type::Applied { name: b, args: ys }) => {

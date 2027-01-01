@@ -23,6 +23,7 @@ struct Child { name: string, nickname: Option<string>, secret: string }
 struct Parent { child: Child, ignored: string }
 export fn selectedCodec() { Codec.derive<Mutation<Parent>>() }
 export fn selectedHistory() { Codec.derive<Changes<Parent>>() }
+export fn replay(parent: Parent, changes: Changes<Parent>) { parent.patch(Changes.forward(changes)) }
 "#;
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("producer.tg");
@@ -33,7 +34,7 @@ export fn selectedHistory() { Codec.derive<Changes<Parent>>() }
     assert!(!output.has_errors(), "{:?}", output.diagnostics);
     std::fs::write(root.path().join("producer.ts"), &output.code).unwrap();
     std::fs::write(root.path().join("run.ts"), r#"
-import { mutationCodec, plainCodec, historyCodec, selectedCodec, selectedHistory } from './producer.ts';
+import { mutationCodec, plainCodec, historyCodec, selectedCodec, selectedHistory, replay } from './producer.ts';
 const codec = mutationCodec();
 const same = (left: unknown, right: unknown) => { if (JSON.stringify(left) !== JSON.stringify(right)) throw Error(JSON.stringify([left, right])); };
 const wire = {name:{tag:'set',value:'Ada'},nickname:{tag:'clear'},nullable:{tag:'set',value:null},detail:{tag:'set',value:{scores:[1,2],note:{tag:'some',value:'ok'}}}};
@@ -75,12 +76,15 @@ for (const input of [{ignored:{tag:'set',value:'x'}},{child:{tag:'set',value:{se
   if ((await selected.decode(input)).ok) throw Error('patch selection ignored');
 }
 const selectedChanges = selectedHistory();
-const childBefore = {name:'before',secret:'private'};
+const childBefore = {name:'before',nickname:'old',secret:'private'};
 const childAfter = {name:'after',secret:'private'};
-const childHistory = {child:{tag:'updated',before:childBefore,after:childAfter}};
+const beforeWire = {...childBefore,nickname:{tag:'some',value:'old'}};
+const childHistory = {child:{tag:'updated',before:beforeWire,after:childAfter}};
 const nestedHistory = await selectedChanges.decode(childHistory);
 if (!nestedHistory.ok) throw Error('nested history must use whole stored child');
 same(selectedChanges.encode(nestedHistory.value),childHistory);
+const applied = replay({child:childBefore,ignored:'keep'}, nestedHistory.value);
+if (Object.hasOwn(applied.child, 'nickname') || applied.child.name !== 'after' || applied.child.secret !== 'private') throw Error('decoded history dropped clear');
 "#).unwrap();
     let run = std::process::Command::new("bun")
         .arg("run.ts")
@@ -119,4 +123,53 @@ fn ambiguous_plain_and_invalid_codec_targets_are_rejected() {
             .compile_file(&root.path().join(format!("{name}.tg")), source);
         assert!(output.has_errors(), "{name}: expected codec diagnostic");
     }
+}
+
+#[test]
+fn codec_union_arrays_and_tuples_survive_json_roundtrip() {
+    let source = r#"
+#[derive(Patch)]
+struct Envelope {
+  array: Array<string> | Array<Option<number>>,
+  tuple: [string] | [Option<number>, boolean],
+  tupleSame: (string, boolean) | (Option<number>, boolean),
+  nullable: Array<string> | Array<Option<number | null>>
+}
+export fn codec() { Codec.derive<Mutation<Envelope>>() }
+"#;
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("producer.tg");
+    let output = PackageCompiler::new(root.path().to_owned())
+        .in_revision()
+        .compile_file(&path, source.into());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    std::fs::write(root.path().join("producer.ts"), output.code).unwrap();
+    std::fs::write(root.path().join("run.ts"), r#"
+import { codec } from './producer.ts';
+const c = codec();
+for (const value of [
+  {array: ['text'], tuple: ['text'], tupleSame: ['text', true], nullable: ['text']},
+  {array: [undefined, 2], tuple: [undefined, true], tupleSame: [undefined, false], nullable: [undefined, null, 2]},
+  {array: [1, undefined], tuple: [3, false], tupleSame: [3, true], nullable: [null, undefined]},
+]) {
+  const wire = JSON.parse(JSON.stringify(c.encode(value as any)));
+  const decoded = await c.decode(wire);
+  if (!decoded.ok) throw Error(JSON.stringify(decoded));
+  for (const key of ['array', 'tuple', 'tupleSame', 'nullable'] as const) {
+    const actual = (decoded.value as any)[key];
+    const expected = value[key];
+    if (actual.length !== expected.length || expected.some((item, index) => actual[index] !== item)) throw Error('union roundtrip '+key);
+  }
+}
+"#).unwrap();
+    let run = std::process::Command::new("bun")
+        .arg("run.ts")
+        .current_dir(root.path())
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
 }
