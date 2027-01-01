@@ -48,7 +48,7 @@ impl Lowerer<'_> {
                         kind: ItemKind::Assign {
                             name: Self::ident_text(token.text()).to_owned(),
                             target: self.token_span(&token),
-                            place,
+                            place: place.map(Box::new),
                             value: self.lower_expr_after_eq(&child)?,
                         },
                         span,

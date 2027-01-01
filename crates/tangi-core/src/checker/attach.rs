@@ -151,7 +151,7 @@ impl Attacher<'_> {
             } => ItemKind::Assign {
                 name,
                 target,
-                place: place.map(|place| self.expr(place)),
+                place: place.map(|place| self.boxed_expr(place)),
                 value: self.expr(value),
             },
             ItemKind::Function(f) => ItemKind::Function(self.function_decl(f)),

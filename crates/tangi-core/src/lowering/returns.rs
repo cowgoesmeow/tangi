@@ -309,7 +309,7 @@ impl Builder<'_> {
                 } => {
                     let place = place.as_ref().map(|place| {
                         if needs_plan(value) || needs_plan(place) {
-                            self.capture_place(place, &mut body_steps)
+                            Box::new(self.capture_place(place, &mut body_steps))
                         } else {
                             place.clone()
                         }
@@ -604,7 +604,7 @@ fn contains_control_flow(expr: &TypedExpr, predicate: fn(&TypedExpr) -> bool) ->
             ItemKind::Const(decl) => contains(&decl.value),
             ItemKind::Expr(value) => contains(value),
             ItemKind::Assign { value, place, .. } => {
-                contains(value) || place.as_ref().is_some_and(contains)
+                contains(value) || place.as_deref().is_some_and(contains)
             }
             _ => false,
         }),

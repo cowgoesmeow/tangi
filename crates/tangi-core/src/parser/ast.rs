@@ -167,7 +167,7 @@ pub enum ItemKind<T = ()> {
         name: String,
         target: Span,
         /// A member or indexed place; absent for a binding reassignment.
-        place: Option<Expr<T>>,
+        place: Option<Box<Expr<T>>>,
         value: Expr<T>,
     },
     /// `function f(...) { ... }` or `export function f(...) { ... }`
