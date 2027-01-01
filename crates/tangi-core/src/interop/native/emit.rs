@@ -109,6 +109,7 @@ impl Project {
         selected: Option<&BTreeSet<PathBuf>>,
     ) -> Result<BTreeMap<PathBuf, String>, String> {
         self.emit_configured_sources(
+            None,
             sources.iter().map(|(path, code)| (path, code.as_str())),
             originals,
             javascript,
@@ -119,6 +120,7 @@ impl Project {
     /// Emit borrowed sources without requiring a second owned source map.
     pub fn emit_configured_sources<'a>(
         self,
+        companion_roots: Option<(&Path, &Path)>,
         sources: impl IntoIterator<Item = (&'a PathBuf, &'a str)>,
         originals: &BTreeMap<PathBuf, PathBuf>,
         javascript: bool,
@@ -169,7 +171,7 @@ impl Project {
                 None => Self::in_session(self.root.clone(), std::sync::Arc::clone(&self.session)),
             };
             let emitted = project
-                .emit_batch(&inputs, javascript, selected)
+                .emit_batch_in(&inputs, javascript, selected, companion_roots)
                 .map_err(|error| {
                     if name.is_empty() {
                         error
@@ -281,6 +283,16 @@ impl Project {
         javascript: bool,
         selected: Option<&BTreeSet<PathBuf>>,
     ) -> Result<BTreeMap<PathBuf, String>, String> {
+        self.emit_batch_in(sources, javascript, selected, None)
+    }
+
+    fn emit_batch_in(
+        &self,
+        sources: &BTreeMap<PathBuf, impl AsRef<str>>,
+        javascript: bool,
+        selected: Option<&BTreeSet<PathBuf>>,
+        companion_roots: Option<(&Path, &Path)>,
+    ) -> Result<BTreeMap<PathBuf, String>, String> {
         let setup = crate::timings::NATIVE_SETUP.start();
         let out = self.root.join(".tangi-emit");
         let mut files = serde_json::Map::new();
@@ -311,8 +323,8 @@ impl Project {
         let mut config = json!({"files":files.keys().collect::<Vec<_>>(), "include":[], "compilerOptions":{
             "target":"es2022", "module":"esnext", "moduleResolution":"bundler", "strict":true,
             "jsx":"react-jsx", "skipLibCheck":true, "rootDir":base, "outDir":out,
-            "declaration":true, "emitDeclarationOnly":!javascript, "sourceMap":javascript,
-            "inlineSources":javascript, "noEmitOnError":javascript || self.environment.is_some(), "newLine":"lf"
+            "declaration":true, "declarationMap":true, "emitDeclarationOnly":!javascript, "sourceMap":javascript,
+            "inlineSources":javascript, "noEmitOnError":true, "newLine":"lf"
         }});
         if let Some(environment) = &self.environment {
             environment.apply_options(&mut config["compilerOptions"]);
@@ -332,6 +344,12 @@ impl Project {
             }
         }
         graph.configure(&mut config);
+        // Host adapters can import back through the tree being generated.
+        // Resolve those edges against this build even on a clean checkout.
+        if let Some((source, output)) = companion_roots {
+            config["compilerOptions"]["rootDirs"] =
+                json!([self.root.join(source), self.root.join(output)]);
+        }
         // Explicit source identities remain legal during validation. Native JS
         // emission must rewrite them before deployment rebases preserved hosts.
         config["compilerOptions"]["rewriteRelativeImportExtensions"] = json!(true);

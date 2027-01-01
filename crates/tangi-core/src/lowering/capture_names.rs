@@ -120,6 +120,11 @@ fn expression_bindings(expr: &TypedExpr, names: &mut HashSet<String>) {
     match &expr.kind {
         ExprKind::Identifier(name) => reserve(name, names),
         ExprKind::Arrow { params, .. } => parameters(params, names),
+        ExprKind::For { bindings, .. } => {
+            for name in bindings {
+                reserve(name, names);
+            }
+        }
         ExprKind::Block(items) | ExprKind::Collect(items) => {
             for item in items {
                 item_bindings(item, names);

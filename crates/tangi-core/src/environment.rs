@@ -80,6 +80,7 @@ pub struct Config {
     pub root: PathBuf,
     pub path: PathBuf,
     pub environments: Vec<Environment>,
+    pub lints: crate::lint::Policy,
     matchers: Vec<globset::GlobSet>,
 }
 
@@ -258,6 +259,12 @@ fn normalize_types(
 
 fn merge(base: &mut Map<String, Value>, child: Map<String, Value>) {
     for (key, value) in child {
+        if key == "lints"
+            && let (Some(Value::Object(old)), Value::Object(new)) = (base.get_mut(&key), &value)
+        {
+            old.extend(new.clone());
+            continue;
+        }
         if key == "environments"
             && let (Some(Value::Object(old)), Value::Object(new)) = (base.get_mut(&key), &value)
         {
@@ -495,6 +502,7 @@ fn load_source(
             "environments",
             "types",
             "conditions",
+            "lints",
         ]
         .contains(&key.as_str())
         {
@@ -651,6 +659,7 @@ impl Config {
             path,
             environments,
             matchers,
+            lints: crate::lint::parse(object.get("lints"))?,
         })
     }
 

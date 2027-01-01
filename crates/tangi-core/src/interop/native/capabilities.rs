@@ -70,8 +70,10 @@ fn selected_fields_survive_an_opaque_recursive_builder() {
     let string = TsType::Primitive("string".into());
     assert_eq!(row.property("label").unwrap().project().unwrap(), string);
     assert!(row.lookup_property("lable").unwrap().is_none());
-    let error = row.property("payload").unwrap().project().unwrap_err();
-    assert!(error.contains("any or unknown"), "{error}");
+    assert_eq!(
+        row.property("payload").unwrap().project().unwrap(),
+        TsType::Unknown
+    );
     assert_eq!(at("chained").project().unwrap(), string);
 }
 

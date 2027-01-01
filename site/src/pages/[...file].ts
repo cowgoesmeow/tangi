@@ -25,7 +25,7 @@ export async function getStaticPaths() {
     const intro =
       file === "llms-full.txt"
         ? reference.trimEnd()
-        : "# Tangi\n\nTangi 0.51.0: `mise use github:cowgoesmeow/tangi@0.51.0`. Source files use `.tg`.\n\n[Compiler and interop contracts](" +
+        : "# Tangi\n\nTangi 0.52.0: `mise use github:cowgoesmeow/tangi@0.52.0`. Source files use `.tg`.\n\n[Compiler and interop contracts](" +
           new URL("/reference.md", import.meta.env.SITE) +
           ")";
     return { params: { file }, props: { body: intro + "\n\n" + body + "\n" } };

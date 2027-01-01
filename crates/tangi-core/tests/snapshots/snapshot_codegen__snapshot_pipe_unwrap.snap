@@ -69,8 +69,8 @@ return self;
 }
 namespace Post {
 export type Input = {
-"id": number;
-"title": string;
+id: number;
+title: string;
 };
 }
 

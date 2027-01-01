@@ -12,9 +12,9 @@ return self;
 }
 namespace User {
 export type Input = {
-"name": string;
-"age": number;
-"active": boolean;
+name: string;
+age: number;
+active: boolean;
 };
 }
 

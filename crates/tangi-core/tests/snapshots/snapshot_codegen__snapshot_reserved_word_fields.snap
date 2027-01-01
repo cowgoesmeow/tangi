@@ -13,10 +13,10 @@ return self;
 }
 namespace Payload {
 export type Input = {
-"for": string;
-"class": string;
-"function": string;
-"if": string;
+for: string;
+class: string;
+function: string;
+if: string;
 };
 }
 
@@ -41,8 +41,8 @@ return self;
 }
 namespace Widget {
 export type Input = {
-"match": string;
-"self": string;
+match: string;
+self: string;
 };
 }
 

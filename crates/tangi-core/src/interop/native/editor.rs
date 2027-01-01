@@ -22,6 +22,85 @@ pub struct EditorSymbol {
     pub ts_type: TsType,
 }
 
+impl super::TypeReference {
+    pub(crate) fn editor_symbol(&self) -> Result<Option<EditorSymbol>, String> {
+        let revision = &self.revision;
+        let snapshot = super::Snapshot {
+            session: &revision.session,
+            id: revision.id,
+            project: revision.project,
+            file: &revision.file,
+            source: "",
+            revision: Some(std::sync::Arc::clone(revision)),
+        };
+        let ty = super::ForeignType {
+            snapshot: &snapshot,
+            id: self.id,
+            flags: self.flags,
+            tuple: self.tuple,
+        };
+        // Native containers already have Tangi-owned completion surfaces.
+        // Do not register their synthetic generic method symbols a second time.
+        if !matches!(self.flags, 1_048_576 | 268_435_456 | 134_217_728)
+            || self.tuple
+            || snapshot.query("isArrayType", serde_json::json!({"type":self.id}))? == true
+            || ty.project_declaration()?.is_some()
+        {
+            return Ok(None);
+        }
+        let signature =
+            snapshot.query("typeToString", serde_json::json!({"type":ty.id,"flags":0}))?;
+        let properties =
+            snapshot.query("getPropertiesOfType", serde_json::json!({"type":ty.id}))?;
+        let mut fields = Vec::new();
+        for property in properties
+            .as_array()
+            .ok_or("TSRS: missing completion properties")?
+        {
+            let name = property["name"]
+                .as_str()
+                .ok_or("TSRS: missing completion property name")?;
+            let name = if name.starts_with("___") {
+                &name[1..]
+            } else {
+                name
+            };
+            let value = snapshot
+                .symbol_type(&property["reference"])
+                .map_err(|error| format!("completion property `{name}`: {error}"))?;
+            let display = snapshot.query(
+                "typeToString",
+                serde_json::json!({"type":value.id,"flags":0}),
+            )?;
+            fields.push(crate::interop::ObjectField {
+                name: name.to_owned(),
+                ty: TsType::Named(
+                    display
+                        .as_str()
+                        .ok_or("TSRS: missing completion property type")?
+                        .to_owned(),
+                ),
+                optional: super::number(property, "flags")? & (1 << 24) != 0,
+            });
+        }
+        Ok(Some(EditorSymbol {
+            path: revision.file.clone(),
+            start: 0,
+            end: 0,
+            start_pos: (0, 0),
+            end_pos: (0, 0),
+            signature: signature
+                .as_str()
+                .ok_or("TSRS: missing completion receiver type")?
+                .to_owned(),
+            documentation: String::new(),
+            parameters: Vec::new(),
+            literal_type: None,
+            ts_type: TsType::Object(fields),
+        }))
+    }
+}
+
 impl Project {
     /// Enumerate names for completion, but only project declarations referenced
     /// in this buffer. Imported modules must not augment this scope.
@@ -82,6 +161,7 @@ impl Project {
     pub(crate) fn editor_symbols(
         &self,
         mut requests: HashMap<&str, Vec<(&str, &str)>>,
+        members: &std::collections::HashSet<&str>,
     ) -> Result<HashMap<String, EditorSymbol>, String> {
         let mut result = HashMap::new();
         let current = self
@@ -134,6 +214,22 @@ impl Project {
                 };
                 info.ts_type = View::global(&mut checker).project(ty, 0);
                 result.insert(local.to_owned(), info);
+                if members.contains(local)
+                    && symbol.flags().intersects(
+                        SymbolFlags::Class | SymbolFlags::Interface | SymbolFlags::TypeAlias,
+                    )
+                {
+                    let instance = checker.get_declared_type_of_symbol_exported(symbol);
+                    for property in checker.get_properties_of_type_exported(instance) {
+                        if let Some(declaration) = property
+                            .value_declaration()
+                            .or_else(|| property.declarations().first().copied())
+                            && let Some(info) = declaration_info(declaration)
+                        {
+                            result.insert(format!("{local}.{}", property.name()), info);
+                        }
+                    }
+                }
             }
         }
         Ok(result)
@@ -261,15 +357,18 @@ mod tests {
         let file = dir.path().join("query.ts");
         project.snapshot(&file, "import { identity as local, total } from './barrel'; const identity = false; export { local };").unwrap();
         let selected = project
-            .editor_symbols(HashMap::from([(
-                "./barrel",
-                vec![
-                    ("identity", "local"),
-                    ("total", "total"),
-                    ("local", "bad"),
-                    ("missing", "missing"),
-                ],
-            )]))
+            .editor_symbols(
+                HashMap::from([(
+                    "./barrel",
+                    vec![
+                        ("identity", "local"),
+                        ("total", "total"),
+                        ("local", "bad"),
+                        ("missing", "missing"),
+                    ],
+                )]),
+                &std::collections::HashSet::new(),
+            )
             .unwrap();
         assert_eq!(selected.len(), 2);
         let identity = &selected["local"];
@@ -301,10 +400,10 @@ mod tests {
             )
             .unwrap();
         let symbols = project
-            .editor_symbols(HashMap::from([(
-                "./foreign",
-                vec![("identity", "identityExtra")],
-            )]))
+            .editor_symbols(
+                HashMap::from([("./foreign", vec![("identity", "identityExtra")])]),
+                &std::collections::HashSet::new(),
+            )
             .unwrap();
         let info = &symbols["identityExtra"];
         assert_eq!(info.start_pos, (4, 2));

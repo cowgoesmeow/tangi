@@ -251,13 +251,19 @@ impl Checker {
             .get(&callee.id)
             .is_some_and(|dispatch| {
                 dispatch.stdlib
-                    && dispatch.receiver == "Console"
-                    && matches!(
-                        dispatch.method.as_str(),
-                        "log" | "info" | "warn" | "error" | "debug"
-                    )
+                    && ((dispatch.receiver == "JSON" && dispatch.method == "stringify")
+                        || (dispatch.receiver == "Console"
+                            && matches!(
+                                dispatch.method.as_str(),
+                                "log" | "info" | "warn" | "error" | "debug"
+                            )))
             });
-        if !known {
+        let ambient_sink = matches!(&callee.kind, ExprKind::Member { object, field }
+            if matches!(&object.kind, ExprKind::Identifier(name)
+                if self.env.lookup_def_span(name).is_none() &&
+                    ((name == "Response" && field == "json") ||
+                    (name == "console" && matches!(field.as_str(), "log" | "info" | "warn" | "error" | "debug")))));
+        if !known && !ambient_sink {
             return;
         }
         let values = pipe.into_iter().chain(args.iter().map(|arg| match arg {
@@ -270,7 +276,7 @@ impl Checker {
                     .get(&value.id)
                     .is_some_and(|ty| self.sensitive_type(ty))
             {
-                self.problems.push(Diagnostic::warning("sensitive value passed to a logging sink", value.span)
+                self.problems.push(Diagnostic::warning("sensitive value passed to a logging or serialization sink", value.span)
                     .with_error_code(super::ErrorCode::SensitiveLogging)
                     .with_help("Use Debug.inspect for a redacted view, or explicitly project public fields. Sensitivity does not change logging or serialization."));
             }
@@ -313,6 +319,7 @@ mod tests {
             type Group = { member: Profile }
             export fn log(profile: Profile, group: Group) {
                 Console.log(group)
+                JSON.stringify(group)
                 Console.warn(profile.password)
                 const password = profile.password
                 Console.error(password)
@@ -343,7 +350,7 @@ mod tests {
             .iter()
             .filter(|diagnostic| diagnostic.code.as_deref() == Some("W010"))
             .collect();
-        assert_eq!(warnings.len(), 7, "{diagnostics:?}");
+        assert_eq!(warnings.len(), 8, "{diagnostics:?}");
         assert!(
             warnings
                 .iter()

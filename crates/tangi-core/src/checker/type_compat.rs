@@ -121,6 +121,9 @@ impl Checker {
         if let Some(input) = self.input_concrete(ty) {
             return Some(input);
         }
+        if let Some(surface) = self.class_surface(ty) {
+            return Some(surface);
+        }
         if let Type::Named(name) | Type::Applied { name, .. } = ty {
             if self.env.lookup_type(name).is_some_and(|info| info.opaque)
                 && !self.local_type_names.contains(name)
@@ -379,6 +382,17 @@ impl Checker {
         argument: Option<&crate::parser::ast::Expr>,
         native_verified: bool,
     ) -> bool {
+        // Native contextual function assignability is checked before projection.
+        // Foreign generic inputs may retain any/unknown in a declaration while
+        // the supplied callback has a concrete instantiation.
+        if native_verified
+            && matches!(
+                (expected, actual),
+                (Type::Function { .. }, Type::Function { .. })
+            )
+        {
+            return true;
+        }
         if let Some(payload) = expected.option_inner()
             && !actual.is_option()
             && self.types_compatible(payload, actual)
@@ -743,6 +757,12 @@ impl Checker {
                     })
             });
         }
+        if let Type::Named(owner) | Type::Applied { name: owner, .. } = expected
+            && self.class_private_storage(expected, None)
+            && !self.class_descends_from(actual, owner)
+        {
+            return false;
+        }
         // Structural alias unfolding: `type F = () -> string` names a
         // structural shape, so `Named("F")` must unfold to its RHS before
         // comparison. Nominal types (record defs, tagged unions, newtypes,
@@ -899,6 +919,15 @@ impl Checker {
 
             Type::Named(exp_name) => match actual {
                 Type::Named(act_name) => act_name == exp_name,
+                // A TS interface keeps its import name in declarations but
+                // accepts object literals structurally. Never open a Tangi
+                // struct, a brand or an unrelated same-named local value.
+                Type::Record(actual)
+                    if self.env.lookup_type(exp_name).is_none()
+                        && self.is_imported_name(exp_name) =>
+                {
+                    matches!(self.env.lookup(exp_name), Some(Type::Record(fields)) if self.records_compatible(fields, actual, unknown_is_absence))
+                }
                 Type::Union { name, .. } => name == exp_name,
                 _ => false,
             },

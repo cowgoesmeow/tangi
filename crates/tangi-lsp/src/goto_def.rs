@@ -7,7 +7,10 @@ use super::{
 
 /// Search this document's symbol index. Imports resolve to their own module,
 /// never to an unrelated open document with a coincidentally matching name.
-fn symbol_range(source: &str, symbol: &super::index::Symbol) -> tower_lsp::lsp_types::Range {
+pub(super) fn symbol_range(
+    source: &str,
+    symbol: &super::index::Symbol,
+) -> tower_lsp::lsp_types::Range {
     if symbol.kind == tower_lsp::lsp_types::SymbolKind::FUNCTION && symbol.owner_type.is_some() {
         use tangi_core::lexer::{Lexer, token::TokenKind};
         let tokens = Lexer::new(&source[symbol.start..symbol.end]).tokenize();
@@ -260,6 +263,17 @@ impl TangiLsp {
         if word.is_empty() {
             return Ok(None);
         }
+        let requirements =
+            super::contract_navigation::implementation_definitions(&docs, &uri, doc, offset, word);
+        if !requirements.is_empty() {
+            return Ok(Some(if requirements.len() == 1 {
+                GotoDefinitionResponse::Scalar(
+                    requirements.into_iter().next().expect("one requirement"),
+                )
+            } else {
+                GotoDefinitionResponse::Array(requirements)
+            }));
+        }
         if let Some(symbol) = doc.associated_type_at_offset(offset) {
             return Ok(Self::method_definition(&docs, &uri, doc, symbol, word)
                 .map(GotoDefinitionResponse::Scalar));
@@ -299,6 +313,11 @@ impl TangiLsp {
                 ))));
             }
             if let Some(location) = Self::imported_field_location(&docs, doc, owner, word) {
+                return Ok(Some(GotoDefinitionResponse::Scalar(location)));
+            }
+            if let Some(location) =
+                super::contract_navigation::inherited_definition(&docs, &uri, doc, owner, word)
+            {
                 return Ok(Some(GotoDefinitionResponse::Scalar(location)));
             }
             if let Some((binding, specifier)) =

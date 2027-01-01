@@ -222,6 +222,7 @@ impl Lowerer<'_> {
     }
 
     fn lower_const(&mut self, node: &SyntaxNode, item_node: &SyntaxNode) -> Option<ConstDecl> {
+        self.validate_const_attributes(item_node);
         let exported = self.has_keyword(item_node, SyntaxKind::KW_EXPORT);
 
         let mut binding = None;
@@ -266,6 +267,7 @@ impl Lowerer<'_> {
         let value = self.lower_expr_after_eq(node);
 
         Some(ConstDecl {
+            satisfies: self.contract_names(item_node),
             internal: self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
             exported: exported || self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
             mutable: self.has_keyword(node, SyntaxKind::KW_LET),
@@ -295,6 +297,7 @@ impl Lowerer<'_> {
         );
         let mut return_type = None;
         let mut body = None;
+        let mut predicate = None;
         let mut contracts = Vec::new();
 
         for child in node.children() {
@@ -306,7 +309,29 @@ impl Lowerer<'_> {
                 }
                 SyntaxKind::TYPE_EXPR => {
                     if return_type.is_none() {
-                        return_type = self.lower_type_expr(&child);
+                        if self
+                            .collect_idents_direct(&child)
+                            .iter()
+                            .any(|name| name == "is")
+                        {
+                            let mut parts = child
+                                .children()
+                                .filter(|n| n.kind() == SyntaxKind::TYPE_EXPR);
+                            let parameter = self.lower_type_expr(&parts.next()?)?;
+                            let target = self.lower_type_expr(&parts.next()?)?;
+                            let parameter = parameter.base_name()?;
+                            predicate = Some(Box::new((parameter, target)));
+                            return_type = Some(crate::parser::ast::TypeExpr {
+                                kind: crate::parser::ast::TypeExprKind::Named {
+                                    name: "boolean".into(),
+                                    type_args: Vec::new(),
+                                    bounds: Vec::new(),
+                                },
+                                span: self.node_span(&child),
+                            });
+                        } else {
+                            return_type = self.lower_type_expr(&child);
+                        }
                     }
                 }
                 SyntaxKind::CONTRACT_CLAUSE => {
@@ -335,6 +360,8 @@ impl Lowerer<'_> {
 
         Some(FunctionDecl {
             inline: self.marker(item_node, "inline"),
+            overload: self.marker(item_node, "overload"),
+            satisfies: self.contract_names(item_node),
             internal: self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
             exported: exported || self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
             async_fn: self.has_keyword(node, SyntaxKind::KW_ASYNC),
@@ -342,6 +369,7 @@ impl Lowerer<'_> {
             type_params,
             params,
             return_type,
+            predicate,
             contracts,
             body: Box::new(body?),
         })
@@ -402,7 +430,7 @@ impl Lowerer<'_> {
     fn lower_type_decl(&mut self, node: &SyntaxNode, item_node: &SyntaxNode) -> Option<TypeDecl> {
         let exported = self.has_keyword(item_node, SyntaxKind::KW_EXPORT);
         let brand = self.has_keyword(node, SyntaxKind::KW_BRAND);
-        let (attrs, opaque) = self.type_attributes(
+        let (mut attrs, opaque) = self.type_attributes(
             item_node,
             brand,
             self.has_keyword(node, SyntaxKind::KW_STRUCT),
@@ -435,6 +463,31 @@ impl Lowerer<'_> {
                     def = Some(self.lower_type_def_string_literal_union(&child));
                 }
                 _ => {}
+            }
+        }
+        for field in node
+            .children()
+            .filter(|child| child.kind() == SyntaxKind::TYPE_DEF_RECORD)
+            .flat_map(|record| record.children())
+            .filter(|child| child.kind() == SyntaxKind::RECORD_FIELD)
+        {
+            let names = self.collect_idents_direct(&field);
+            let modifiers = names
+                .iter()
+                .take(names.len().saturating_sub(1))
+                .take_while(|name| matches!(name.as_str(), "private" | "readonly"))
+                .count();
+            if names[..modifiers].iter().any(|name| name == "private") {
+                if attrs.class.is_none() {
+                    self.errors.push(crate::parser::ParseError {
+                        message: "private storage requires `#[class]`".into(),
+                        span: self.node_span(&field),
+                        kind: crate::parser::ParseErrorKind::General,
+                    });
+                }
+                if let Some(name) = names.get(modifiers) {
+                    attrs.private_fields.push(name.clone());
+                }
             }
         }
 

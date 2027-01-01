@@ -11,6 +11,15 @@ impl<'src> CstParser<'src> {
         let checkpoint = self.builder.checkpoint();
         self.parse_type_intersection();
         self.eat_trivia();
+        if self.at_identifier("is") {
+            self.builder
+                .start_node_at(checkpoint, SyntaxKind::TYPE_EXPR.into());
+            self.bump();
+            self.eat_trivia();
+            self.parse_type_expr();
+            self.builder.finish_node();
+            return;
+        }
         if self.at(&TokenKind::VerticalBar) {
             self.builder
                 .start_node_at(checkpoint, SyntaxKind::TYPE_EXPR.into());

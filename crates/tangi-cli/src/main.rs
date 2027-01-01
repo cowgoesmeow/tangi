@@ -19,6 +19,7 @@ mod scaffold;
 mod service;
 mod test_runner;
 mod watch;
+mod workspace;
 
 use emit::Emit;
 use project::Project;
@@ -31,6 +32,7 @@ use tangi_core::build::package_compiler::is_test_module;
 use tangi_core::build::{CompiledFile, PackageCompiler};
 use tangi_core::diagnostic;
 use tangi_core::find_project_dir;
+static QUIET_STATUS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The working directory, with every symlink resolved.
 ///
@@ -138,16 +140,18 @@ enum Command {
         #[arg(long)]
         no_optimize: bool,
         /// Explain applied and skipped compiler decisions, not measured speedups
-        #[arg(long, conflicts_with = "module_session")]
+        #[arg(long, conflicts_with_all = ["module_session", "explain"])]
         explain_optimizations: bool,
         /// Print a versioned optimization report on stdout
-        #[arg(long, requires = "explain_optimizations", conflicts_with_all = ["emit_stdout", "module_json"])]
+        #[arg(long, conflicts_with_all = ["emit_stdout", "module_json"])]
         json: bool,
         /// Report phase times on stderr (use --timings=json for tooling)
         #[arg(long, value_enum, num_args=0..=1, require_equals=true, default_missing_value="text", conflicts_with="module_session")]
         timings: Option<TimingFormat>,
         /// File or directory to compile (default: package sources; "-" for stdin)
         path: Option<PathBuf>,
+        #[command(flatten)]
+        selection: workspace::Selection,
         /// Override the package output directory (default: .tangi/)
         #[arg(short, long)]
         out_dir: Option<PathBuf>,
@@ -189,6 +193,10 @@ enum Command {
         timings: Option<TimingFormat>,
         /// File or directory to check (default: package sources)
         path: Option<PathBuf>,
+        #[command(flatten)]
+        selection: workspace::Selection,
+        #[arg(long, requires = "explain")]
+        json: bool,
         /// Recheck changes without writing build artifacts or a disk cache
         #[arg(long)]
         watch: bool,
@@ -203,6 +211,8 @@ enum Command {
     Watch {
         /// File or directory to watch (default: package sources)
         path: Option<PathBuf>,
+        #[command(flatten)]
+        selection: workspace::Selection,
         /// Override the package output directory (default: .tangi/)
         #[arg(short, long)]
         out_dir: Option<PathBuf>,
@@ -440,6 +450,7 @@ fn run(command: Command) -> Result<()> {
         Command::Preview { path } => execute::preview(&path),
         Command::Build {
             path,
+            selection,
             out_dir,
             root_dir,
             emit_stdout,
@@ -465,6 +476,18 @@ fn run(command: Command) -> Result<()> {
                     explain: explain_optimizations,
                 },
                 || {
+                    if !module_json && !emit_stdout && path.as_deref() != Some(Path::new("-")) {
+                        if let Some(plan) = workspace::Plan::discover(
+                            &selection,
+                            path.as_deref(),
+                            out_dir.clone(),
+                            emit,
+                            root_dir.clone(),
+                            dependencies,
+                        )? {
+                            return plan.run(false, selection.explain, json);
+                        }
+                    }
                     if !module_json {
                         return build_output(
                             path,
@@ -506,11 +529,31 @@ fn run(command: Command) -> Result<()> {
         }
         Command::Check {
             path,
+            selection,
+            json,
             watch,
             fix,
             dry_run,
             ..
-        } => fixes::check(path, watch, fix, dry_run),
+        } => {
+            if !fix {
+                if let Some(plan) =
+                    workspace::Plan::discover(&selection, path.as_deref(), None, None, None, None)?
+                {
+                    return if watch {
+                        workspace::watch(plan, true, selection.explain)
+                    } else {
+                        plan.run(true, selection.explain, json)
+                    };
+                }
+            } else {
+                anyhow::ensure!(
+                    !selection.workspace && selection.packages.is_empty(),
+                    "workspace fixes require an explicit package invocation"
+                );
+            }
+            fixes::check(path, watch, fix, dry_run)
+        }
         Command::Api(command) => command.run(),
         Command::Navigate {
             kind,
@@ -539,14 +582,27 @@ fn run(command: Command) -> Result<()> {
         },
         Command::Watch {
             path,
+            selection,
             out_dir,
             root_dir,
             emit,
             dependencies,
-        } => watch::run(
-            &Project::build(path, out_dir, emit, root_dir, dependencies)?,
-            &watch::Mode::Build,
-        ),
+        } => {
+            if let Some(plan) = workspace::Plan::discover(
+                &selection,
+                path.as_deref(),
+                out_dir.clone(),
+                emit,
+                root_dir.clone(),
+                dependencies,
+            )? {
+                return workspace::watch(plan, false, selection.explain);
+            }
+            watch::run(
+                &Project::build(path, out_dir, emit, root_dir, dependencies)?,
+                &watch::Mode::Build,
+            )
+        }
         Command::Init {
             path,
             template,
@@ -589,8 +645,8 @@ fn build_output(
     if stdin && root_dir.is_some() {
         bail!("--root-dir requires a filesystem input");
     }
-    if emit == Some(Emit::Js) && (emit_stdout || stdin) {
-        bail!("--emit js requires a filesystem input and output directory");
+    if emit.is_some_and(|mode| mode != Emit::Ts) && (emit_stdout || stdin) {
+        bail!("--emit js/dts requires a filesystem input and output directory");
     }
     if stdin {
         cmd_build_stdin()
@@ -931,9 +987,14 @@ fn build_project(
         (allow_standalone && inputs.is_none() && !tangi_core::optimizer::requires_fresh_build())
             .then(|| build_cache::Standalone::new(project, &files))
             .flatten();
+    if let Some(cache) = &mut standalone {
+        cache.replay_public_return_diagnostics(project)?;
+    }
     if let Some(cache) = standalone.as_ref().filter(|cache| cache.unchanged()) {
         cache.republish_if_needed(project, &skipped)?;
-        println!("\n{} file(s) compiled successfully", files.len());
+        if !QUIET_STATUS.load(std::sync::atomic::Ordering::Relaxed) {
+            println!("\n{} file(s) compiled successfully", files.len());
+        }
         return Ok(());
     }
     let cwd = &project.root;
@@ -995,7 +1056,16 @@ fn build_project(
     if let Some(cache) = &mut standalone {
         cache.fingerprint_outputs(&artifacts);
     }
-    if let Some(generated) = generated {
+    if project.emit == Emit::Dts {
+        publish::publish_declarations(
+            &project.output,
+            scope,
+            &artifacts,
+            &skipped,
+            &project.prefix,
+            generated,
+        )?;
+    } else if let Some(generated) = generated {
         publish::publish_excluding_tracked(
             &project.output,
             scope,
@@ -1020,7 +1090,9 @@ fn build_project(
         cache.save(project);
     }
     if !tangi_core::optimizer::options().explain {
-        println!("\n{compiled} file(s) compiled successfully");
+        if !QUIET_STATUS.load(std::sync::atomic::Ordering::Relaxed) {
+            println!("\n{compiled} file(s) compiled successfully");
+        }
     }
     Ok(())
 }
@@ -1087,6 +1159,7 @@ fn cmd_check(project: &Project, mut inputs: Option<&mut watch::Inputs>, cache: b
                                 source_path: file.to_owned(),
                                 dependencies: Default::default(),
                                 code: String::new(),
+                                declaration_code: None,
                                 has_jsx: false,
                                 diagnostics: pass.analysed.diagnostics.clone(),
                                 source: if pass.analysed.diagnostics.is_empty() {
@@ -1116,11 +1189,15 @@ fn cmd_check(project: &Project, mut inputs: Option<&mut watch::Inputs>, cache: b
         }
     }
 
-    println!();
+    if !QUIET_STATUS.load(std::sync::atomic::Ordering::Relaxed) {
+        println!();
+    }
     if errors > 0 {
         bail!("{checked} ok, {errors} with errors");
     }
-    println!("{checked} file(s) checked, no errors");
+    if !QUIET_STATUS.load(std::sync::atomic::Ordering::Relaxed) {
+        println!("{checked} file(s) checked, no errors");
+    }
     Ok(())
 }
 

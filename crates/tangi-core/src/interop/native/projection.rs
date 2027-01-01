@@ -25,6 +25,44 @@ impl<'a> ForeignType<'a> {
         self.materialize(&mut Vec::new(), &mut 128, &[])
     }
 
+    pub(crate) fn project_declaration(&self) -> Result<Option<TsType>, String> {
+        let snapshot = self.snapshot;
+        let data = snapshot
+            .session
+            .snapshot_data(snapshot.id)
+            .map_err(|error| error.to_string())?;
+        let project = tsrs_project::Handle(snapshot.project);
+        let native = data
+            .checker_state
+            .registry
+            .resolve_type(
+                project,
+                u32::try_from(self.id).map_err(|error| error.to_string())?,
+                None,
+            )
+            .map_err(|error| error.to_string())?;
+        let program = data
+            .get_program(project)
+            .map_err(|error| error.to_string())?;
+        // Registry handles belong to the API checker. Another lease can have
+        // different built-in type identities, even within the same program.
+        use tsrs_core::context::{CheckerLifetime, Context, with_checker_lifetime};
+        let context = with_checker_lifetime(&Context::background(), CheckerLifetime::API);
+        let mut checker = program.get_type_checker(&context);
+        use tsrs_ast::SymbolFlags;
+        let is_map = ["Map", "ReadonlyMap"].into_iter().any(|name| {
+            native.symbol().is_some()
+                && native.symbol()
+                    == checker.get_global_symbol_exported(name, SymbolFlags::Type, None)
+        });
+        if !is_map && checker.get_index_infos_of_type_exported(native).is_empty() {
+            return Ok(None);
+        }
+        super::exports::View::global(&mut checker)
+            .project_checked(native)
+            .map(Some)
+    }
+
     pub(crate) fn project_preserving(&self, names: &[&str]) -> Result<TsType, String> {
         if let Some(map) = self.standard_map()? {
             return Ok(map);
@@ -35,6 +73,10 @@ impl<'a> ForeignType<'a> {
     /// Keep a proven native Map reference nominal even when demand projection
     /// would otherwise retain only its selected methods.
     pub(crate) fn standard_map(&self) -> Result<Option<TsType>, String> {
+        self.native_reference(&["Map"])
+    }
+
+    fn native_reference(&self, names: &[&str]) -> Result<Option<TsType>, String> {
         use tsrs_ast::SymbolFlags;
         use tsrs_checker::{ObjectFlags, TypeFlags};
         use tsrs_core::context::{CheckerLifetime, Context, with_checker_lifetime};
@@ -57,18 +99,26 @@ impl<'a> ForeignType<'a> {
                 None,
             )
             .map_err(|e| e.to_string())?;
+        let Some(symbol) = native.symbol() else {
+            return Ok(None);
+        };
         if !native.object_flags().intersects(ObjectFlags::Reference)
-            || native.symbol().is_none_or(|symbol| symbol.name() != "Map")
+            || !names.contains(&symbol.name())
         {
             return Ok(None);
         }
         let program = data.get_program(project).map_err(|e| e.to_string())?;
         let context = with_checker_lifetime(&Context::background(), CheckerLifetime::API);
         let mut checker = program.get_type_checker(&context);
-        if native.symbol() != checker.get_global_symbol_exported("Map", SymbolFlags::Type, None) {
+        if native.symbol()
+            != checker.get_global_symbol_exported(symbol.name(), SymbolFlags::Type, None)
+        {
             return Ok(None);
         }
-        let projected = super::exports::View::global(&mut checker).project(native, 0);
+        let projected = super::exports::View::global(&mut checker).project(native, 1);
+        if symbol.name() != "Map" {
+            return Ok(Some(projected));
+        }
         Ok(matches!(projected, TsType::StandardMap { .. }).then_some(projected))
     }
 
@@ -103,6 +153,16 @@ impl<'a> ForeignType<'a> {
             && let Some(result) = self.project_result_input(error)?
         {
             return Ok(result);
+        }
+        // Iterator methods live on the prototype. Rebuilding the input as a
+        // record to omit optional keys loses that prototype and its receiver.
+        if let Some(iterator) = self.native_reference(&[
+            "AsyncIterator",
+            "Iterator",
+            "IterableIterator",
+            "AsyncIterableIterator",
+        ])? {
+            return Ok(iterator);
         }
         self.project_literal(expr, optional)
     }
@@ -297,6 +357,9 @@ impl<'a> ForeignType<'a> {
         if self.flags == 1024 && matches!(expr.kind, ExprKind::String(_)) {
             return Ok(TsType::Primitive("string".into()));
         }
+        if self.flags == 2048 && matches!(expr.kind, ExprKind::Number(_)) {
+            return Ok(TsType::Primitive("number".into()));
+        }
         if self.flags == 134_217_728
             && let ExprKind::Object(fields) = &expr.kind
             && fields
@@ -474,7 +537,17 @@ impl<'a> ForeignType<'a> {
             8 => TsType::Null,
             16 => TsType::Primitive("void".into()),
             32 => TsType::Primitive("string".into()),
-            64 | 2048 => TsType::Primitive("number".into()),
+            64 => TsType::Primitive("number".into()),
+            2048 => {
+                let display = self
+                    .snapshot
+                    .query("typeToString", json!({"type":self.id,"flags":0}))?;
+                let value = display
+                    .as_str()
+                    .and_then(|value| value.parse::<f64>().ok())
+                    .ok_or("unavailable numeric literal discriminant")?;
+                TsType::NumberLiteral(value)
+            }
             1024 => {
                 let display = self
                     .snapshot
@@ -532,11 +605,8 @@ impl<'a> ForeignType<'a> {
                     TsType::Union(parts)
                 }
             }
-            1 | 2 => {
-                return Err(
-                    "foreign result is any or unknown; validate it in a typed wrapper".into(),
-                );
-            }
+            1 => TsType::Any,
+            2 => TsType::Unknown,
             _ => {
                 let display = self
                     .snapshot

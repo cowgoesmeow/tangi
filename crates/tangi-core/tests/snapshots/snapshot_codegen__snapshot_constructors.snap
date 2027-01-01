@@ -15,8 +15,8 @@ return self;
 }
 namespace Point {
 export type Input = {
-"x": number;
-"y": number;
+x: number;
+y: number;
 };
 }
 

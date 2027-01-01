@@ -1,0 +1,19 @@
+// The signed token belongs at the transport boundary, not in the public view.
+export struct Session {
+    account: string,
+    token: Secret<string>,
+    expiresAt: number,
+}
+
+export struct PublicSession {
+    account: string,
+    expiresAt: number,
+}
+
+export fn startSession(account: string, token: string, ttlMs: number): Session {
+    Session { account, token: Secret.wrap(token), expiresAt: Date.now() + ttlMs }
+}
+
+export fn describeSession(session: Session): PublicSession {
+    PublicSession { ...session }
+}

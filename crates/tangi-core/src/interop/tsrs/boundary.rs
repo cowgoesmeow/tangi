@@ -51,8 +51,11 @@ struct Plan<'a> {
     unit_variants: Vec<&'a str>,
     globals: HashSet<&'a str>,
     explicit_new: HashSet<ExprId>,
+    constructors_only: bool,
     used_imports: HashSet<ExprId>,
     extracted: Vec<(&'a Expr, usize)>,
+    iterables: Vec<(&'a Expr, usize)>,
+    binding_reads: Vec<(&'a Expr, usize, (&'a str, &'a str))>,
     local_type_names: Vec<&'a str>,
 }
 
@@ -219,7 +222,10 @@ pub(super) fn resolve(
             Ok(ambient) => {
                 plan.globals = candidates
                     .into_iter()
-                    .filter(|name| ambient.globals.iter().any(|(global, _)| global == name))
+                    .filter(|name| {
+                        ambient.globals.iter().any(|(global, _)| global == name)
+                            || ambient.namespaces.contains(*name)
+                    })
                     .collect();
             }
             Err(message) => {
@@ -240,6 +246,7 @@ pub(super) fn resolve(
         .push_str(&super::probe_gen::imported_type_context(
             program, resolved, dir,
         ));
+    let prelude = plan.source.len();
     let direct = plan.collect_calls(program, &imports).is_some();
     if !plan.jsx.is_empty() {
         // Check component props in the same lexical module as their input values.
@@ -249,9 +256,51 @@ pub(super) fn resolve(
         }
         return Some(result);
     }
+    // The symbol query supplies ordinary imports when the whole function
+    // cannot be projected. A symbol alone cannot distinguish the call and
+    // construct overloads of the same value (e.g. Date). Project explicit
+    // constructions in their lexical scopes before selecting that query.
+    if !direct && !plan.explicit_new.is_empty() {
+        let mut constructors = Plan {
+            globals: plan.globals,
+            source: plan.source[..prelude].to_owned(),
+            constructors_only: true,
+            ..Plan::default()
+        };
+        constructors.collect_calls(program, &imports);
+        let mut result = resolver.symbol_imports(program, resolved, dir, paths);
+        if !constructors.calls.is_empty() && result.diagnostics.is_empty() {
+            let mut selected = TsrsResult::default();
+            if let Err((span, message)) = constructors.run(
+                &resolver.project_dir,
+                &mut resolver.native,
+                dir,
+                &mut selected,
+            ) {
+                result
+                    .diagnostics
+                    .push(Diagnostic::error(message, span).with_code("E059"));
+            } else {
+                result.calls.extend(selected.calls);
+                result.constructs.extend(selected.constructs);
+                result.diagnostics.extend(selected.diagnostics);
+                result.expression_types.extend(selected.expression_types);
+                if let Some(project) = &mut resolver.native {
+                    result.dependencies.extend(project.take_dependencies());
+                }
+            }
+        }
+        return Some(result);
+    }
     // A type-only dependency needs its declaration shape, not just a
     // placeholder name beside the selected property occurrences.
-    if !direct || (plan.calls.is_empty() && plan.used_imports.is_empty() && !imports.is_empty()) {
+    if !direct
+        || (plan.calls.is_empty()
+            && plan.iterables.is_empty()
+            && plan.extracted.is_empty()
+            && plan.used_imports.is_empty()
+            && !imports.is_empty())
+    {
         return None;
     }
     let root = &resolver.project_dir;
@@ -547,7 +596,7 @@ impl<'a> Plan<'a> {
     }
 
     // Only simple, lexically visible bindings can become receivers in a later query.
-    fn binding_names(item: &ItemKind) -> HashMap<ExprId, NamedBinding<'_>> {
+    fn binding_names(item: &crate::parser::ast::Item) -> Option<HashMap<ExprId, NamedBinding<'_>>> {
         fn binding(item: &ItemKind) -> Option<(ExprId, NamedBinding<'_>)> {
             let ItemKind::Const(decl) = item else {
                 return None;
@@ -569,12 +618,25 @@ impl<'a> Plan<'a> {
                 },
             ))
         }
-        if let ItemKind::Function(function) = item
-            && let ExprKind::Block(items) = &function.body.kind
-        {
-            return items.iter().filter_map(|s| binding(&s.kind)).collect();
+        let mut bindings = binding(&item.kind).into_iter().collect::<HashMap<_, _>>();
+        let mut counts = HashMap::new();
+        if let ItemKind::Function(function) = &item.kind {
+            for parameter in &function.params {
+                counts.insert(parameter.name.as_str(), 1);
+            }
         }
-        binding(item).into_iter().collect()
+        walk_item(item, &mut |expr| {
+            if let ExprKind::Block(items) = &expr.kind {
+                for item in items {
+                    if let Some((id, binding)) = binding(&item.kind) {
+                        *counts.entry(binding.name).or_insert(0) += 1;
+                        bindings.insert(id, binding);
+                    }
+                }
+            }
+        });
+        // Never flatten a shadowed name into the wrong native receiver scope.
+        counts.values().all(|count| *count == 1).then_some(bindings)
     }
 
     // Unsupported expressions must not leave partial syntax or origins in
@@ -786,15 +848,59 @@ impl<'a> Plan<'a> {
         (unused, references): (&mut HashSet<&'a str>, &mut HashSet<ExprId>),
     ) -> bool {
         let mut valid = true;
-        let names = Self::binding_names(&item.kind);
+        // Duplicate locals in separate branches preclude a flattened value
+        // scope, but not independent constructor probes. Keep walking so we
+        // discover explicit new expressions without binding either local.
+        let names = Self::binding_names(item).unwrap_or_else(|| {
+            valid = false;
+            HashMap::new()
+        });
         let mut pipe_stages = HashMap::new();
         let module_scope = matches!(item.kind, ItemKind::Const(_));
         let inherited = bindings.len();
         let inherited_reads = self.reads.bindings.len();
+        let constructors_only = self.constructors_only;
         self.reads.enter_scope(&item.kind);
         let generic = matches!(&item.kind, ItemKind::Function(f) if !f.type_params.is_empty());
         let mut scope = None;
         walk_item(item, &mut |expr| {
+            if constructors_only
+                && !self.explicit_new.contains(&expr.id)
+                && !matches!(
+                    &expr.kind,
+                    ExprKind::Unary {
+                        op: crate::parser::ast::UnaryOp::New,
+                        ..
+                    }
+                )
+            {
+                return;
+            }
+            if let ExprKind::Identifier(name) = &expr.kind
+                && let Some(import) = imports.get(name.as_str()).copied()
+                && !self.used_imports.contains(&expr.id)
+                && let Some(names) = self.scope(&mut scope, &item.kind, index, imports, bindings)
+            {
+                let byte = self.attempt(|plan| {
+                    write!(plan.source, "const $bindingRead{} = ", expr.id.0).ok()?;
+                    render(
+                        &mut plan.source,
+                        expr,
+                        names,
+                        &mut plan.nested,
+                        &mut plan.regions,
+                        &plan.unit_variants,
+                        &mut Some(&mut plan.bound_args),
+                    )?;
+                    let byte = plan.source.len() - 1;
+                    plan.source.push_str(";\n");
+                    Some(byte)
+                });
+                if let Some(byte) = byte {
+                    self.binding_reads.push((expr, byte, import));
+                    self.direct_import(expr, name, Some(import), unused, references);
+                }
+            }
             if self.observe_noncall(expr, &mut scope, (&item.kind, index), imports, bindings) {
                 return;
             }
@@ -876,6 +982,56 @@ impl<'a> Plan<'a> {
                 Some(())
             })()
             .is_some();
+        });
+        walk_item(item, &mut |expr| {
+            let elements = match &expr.kind {
+                ExprKind::Array(elements) => elements.as_slice(),
+                _ => &[],
+            };
+            for target in std::iter::once(expr).chain(elements) {
+                let (iterable, is_async) = match &target.kind {
+                    ExprKind::For {
+                        iterable, is_async, ..
+                    } => (iterable, *is_async),
+                    ExprKind::Spread(iterable) if !elements.is_empty() => (iterable, false),
+                    _ => continue,
+                };
+                let Some(names) = self.scope(&mut scope, &item.kind, index, imports, bindings)
+                else {
+                    continue;
+                };
+                let end = self.attempt(|plan| {
+                    let input = if is_async { "AsyncIterable<T> | Iterable<T>" } else { "Iterable<T>" };
+                    let output = if is_async { "Awaited<T>" } else { "T" };
+                    write!(plan.source, "const $iterableItem{} = (<T,>($value: {input}) => undefined as unknown as {output})(", target.id.0).ok()?;
+                    render(&mut plan.source, iterable, names, &mut plan.nested, &mut plan.regions, &plan.unit_variants, &mut Some(&mut plan.bound_args))?;
+                    plan.source.push_str(");\n");
+                    write!(plan.source, "$iterableItem{};\n", target.id.0).ok()?;
+                    Some(plan.source.len() - 3)
+                });
+                if let Some(end) = end {
+                    self.regions.push((end..end + 1, iterable.span));
+                    self.iterables.push((target, end));
+                    crate::walk::walk_expr(iterable, &mut |value| {
+                        if let ExprKind::Identifier(name) = &value.kind {
+                            if !self.used_imports.contains(&value.id)
+                                && let Some(import) = imports.get(name.as_str()).copied()
+                                && let Some((range, _)) =
+                                    self.regions.iter().rfind(|(_, span)| *span == value.span)
+                            {
+                                self.binding_reads.push((value, range.end - 1, import));
+                            }
+                            self.direct_import(
+                                value,
+                                name,
+                                imports.get(name.as_str()).copied(),
+                                unused,
+                                references,
+                            );
+                        }
+                    });
+                }
+            }
         });
         if !module_scope {
             bindings.truncate(inherited);
@@ -971,7 +1127,10 @@ impl<'a> Plan<'a> {
         unused: &HashSet<&str>,
         reference_count: usize,
     ) -> Option<()> {
-        ((!self.calls.is_empty() || !self.extracted.is_empty())
+        ((!self.calls.is_empty()
+            || !self.extracted.is_empty()
+            || !self.iterables.is_empty()
+            || !self.binding_reads.is_empty())
             && unused.iter().all(|name| references_type(program, name))
             && self.used_imports.len() == reference_count)
             .then_some(())
@@ -1211,10 +1370,17 @@ impl<'a> Plan<'a> {
         dir: &Path,
         result: &mut TsrsResult,
     ) -> Result<(), (Span, String)> {
-        let fallback = self
-            .calls
-            .first()
-            .map_or_else(|| self.extracted[0].0.span, |call| call.span);
+        let fallback = self.calls.first().map_or_else(
+            || {
+                self.extracted
+                    .first()
+                    .or_else(|| self.iterables.first())
+                    .map(|(expr, _)| expr.span)
+                    .or_else(|| self.binding_reads.first().map(|(expr, _, _)| expr.span))
+                    .expect("foreign query has a projection")
+            },
+            |call| call.span,
+        );
         let file = dir.join(".tangi-foreign.ts");
         let project = Project::acquire(native, root).map_err(|e| (fallback, e))?;
         let mut snapshot = project
@@ -1303,14 +1469,61 @@ impl<'a> Plan<'a> {
                 .diagnostics
                 .push(Diagnostic::error(message, span).with_code(format!("TS{}", problem.code)));
         }
+        snapshot
+            .resolve_imported_types(&mut result.exports)
+            .map_err(|e| (fallback, e))?;
+        // Keep imported data available when another method rejects an argument.
+        for &(expr, byte, (module, export)) in &self.binding_reads {
+            let native = snapshot.type_at(byte).map_err(|error| (expr.span, error))?;
+            if matches!(native.flags(), 1 | 2) {
+                return Err((
+                    expr.span,
+                    "foreign result is any or unknown; validate it in a typed wrapper".into(),
+                ));
+            }
+            let ty = match native
+                .project_declaration()
+                .map_err(|error| (expr.span, error))?
+            {
+                Some(ty) => ty,
+                None => self.project_result(expr.id, expr.span, &native, result)?,
+            };
+            self.cache_result(expr.id, expr.span, &native, result);
+            self.resolve_reads(expr.id, &native, &ty, result)?;
+            result.calls.insert(expr.id, ty.clone());
+            result
+                .exports
+                .entry(module.to_owned())
+                .or_default()
+                .push(DtsExport {
+                    name: export.to_owned(),
+                    ts_type: ty,
+                });
+        }
         if result
             .diagnostics
             .iter()
             .any(|diagnostic| diagnostic.severity == crate::diagnostic::Severity::Error)
         {
+            // Preserve a valid inner call even when its outer member is unfinished.
+            for call in &self.calls {
+                if let Ok(receiver) = snapshot.type_at(call.end - 1) {
+                    self.cache_result(call.id, call.span, &receiver, result);
+                }
+            }
+            for &(expr, byte) in &self.extracted {
+                if let Ok(receiver) = snapshot.type_at(byte) {
+                    self.cache_result(expr.id, expr.span, &receiver, result);
+                }
+            }
             return Ok(());
         }
         self.project_extracted(&snapshot, result)?;
+        for &(expr, byte) in &self.iterables {
+            let native = snapshot.type_at(byte).map_err(|error| (expr.span, error))?;
+            let item = self.project_result(expr.id, expr.span, &native, result)?;
+            result.calls.insert(expr.id, item);
+        }
         self.project_calls(&snapshot, &constructed, result)?;
         self.project_contextual_reads(&snapshot, result)
     }
@@ -1452,6 +1665,27 @@ impl<'a> Plan<'a> {
         Ok(())
     }
 
+    fn cache_result(
+        &self,
+        id: ExprId,
+        span: Span,
+        receiver: &ForeignType<'_>,
+        result: &mut TsrsResult,
+    ) {
+        if let Some(reference) = receiver.reference() {
+            result.expression_types.insert(span, reference.clone());
+            if let Some(members) = self.reads.by_source.get(&id) {
+                for member in members {
+                    if let ExprKind::Member { object, .. } = &member.kind {
+                        result
+                            .expression_types
+                            .insert(object.span, reference.clone());
+                    }
+                }
+            }
+        }
+    }
+
     fn project_result(
         &self,
         id: ExprId,
@@ -1459,6 +1693,13 @@ impl<'a> Plan<'a> {
         receiver: &ForeignType<'_>,
         result: &mut TsrsResult,
     ) -> Result<TsType, (Span, String)> {
+        if matches!(receiver.flags(), 1 | 2) {
+            return Err((
+                span,
+                "foreign result is any or unknown; validate it in a typed wrapper".into(),
+            ));
+        }
+        self.cache_result(id, span, receiver, result);
         if let Some(map) = receiver.standard_map().map_err(|e| (span, e))? {
             return Ok(map);
         }
@@ -1575,6 +1816,10 @@ fn type_parameters(out: &mut String, params: &[crate::parser::ast::TypeParam]) -
                 return None;
             }
             out.push_str(&param.name);
+            if let Some(default) = &param.default {
+                out.push_str(" = ");
+                out.push_str(&super::probe_gen::type_expr_to_ts(default));
+            }
             out.push(',');
         }
         out.push('>');

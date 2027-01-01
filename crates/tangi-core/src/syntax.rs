@@ -151,6 +151,7 @@ pub enum SyntaxKind {
     /// field, each wrapping an `IDENT` and an optional `COLON PATTERN`.
     VARIANT_FIELD_PATTERN,
     TYPE_EXPR,
+    TYPE_PARAM_DEFAULT,
     TYPE_EXPR_FUNCTION,
     TYPE_EXPR_RECORD,
     TYPE_EXPR_TUPLE,
@@ -189,6 +190,7 @@ pub enum SyntaxKind {
     MATCH_GUARD,
     PATTERN,
     BLOCK_EXPR,
+    FOR_EXPR,
     RETURN_EXPR,
     UNWRAP_EXPR,
     GROUPED_EXPR,

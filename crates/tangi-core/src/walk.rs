@@ -137,6 +137,10 @@ pub fn walk_expr_children_mut<T, R: WalkDecision>(
     f: &mut impl FnMut(&mut Expr<T>) -> R,
 ) {
     match &mut expr.kind {
+        ExprKind::For { iterable, body, .. } => {
+            walk_expr_mut(iterable, f);
+            walk_expr_mut(body, f);
+        }
         ExprKind::Try {
             body,
             catch,
@@ -282,6 +286,10 @@ pub fn walk_expr_children<'a, T, R: WalkDecision>(
     f: &mut impl FnMut(&'a Expr<T>) -> R,
 ) {
     match &expr.kind {
+        ExprKind::For { iterable, body, .. } => {
+            walk_expr(iterable, f);
+            walk_expr(body, f);
+        }
         ExprKind::Try {
             body,
             catch,

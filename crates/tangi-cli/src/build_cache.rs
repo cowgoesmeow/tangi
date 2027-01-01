@@ -159,8 +159,9 @@ fn root_outputs(
             .strip_prefix(&project.prefix)
             .ok()?;
         let extensions: &[&str] = match project.emit {
-            Emit::Ts => &["ts", "d.tg.ts"],
-            Emit::Js => &["js", "d.ts", "js.map"],
+            Emit::Ts => &["ts", "d.tg.ts", "d.tg.ts.map"],
+            Emit::Js => &["js", "d.ts", "js.map", "d.ts.map"],
+            Emit::Dts => &["d.ts", "d.ts.map"],
         };
         outputs.extend(extensions.iter().map(|ext| relative.with_extension(ext)));
     }
@@ -180,10 +181,10 @@ fn read_outputs(root: &Path, paths: &[PathBuf]) -> Option<Files> {
                 inspection.inspect(&path).ok()?;
                 Some((relative.clone(), fs::read_to_string(path).ok()?))
             })
-            .collect::<Option<Files>>()
+            .collect::<Option<Vec<_>>>()
     };
     if paths.len() < 256 {
-        return read(paths);
+        return Some(read(paths)?.into_iter().collect());
     }
     std::thread::scope(|scope| {
         let mut batches = paths.chunks(paths.len().div_ceil(4));
@@ -195,11 +196,12 @@ fn read_outputs(root: &Path, paths: &[PathBuf]) -> Option<Files> {
                     .ok()
             })
             .collect::<Option<Vec<_>>>()?;
-        let mut files = read(first)?;
+        let mut files = Vec::with_capacity(paths.len());
+        files.extend(read(first)?);
         for worker in workers {
-            files.append(&mut worker.join().ok()??);
+            files.extend(worker.join().ok()??);
         }
-        Some(files)
+        Some(files.into_iter().collect())
     })
 }
 
@@ -224,7 +226,7 @@ impl Receipt {
             &project.source,
             &project.output,
             &project.prefix,
-            project.emit == Emit::Js,
+            std::mem::discriminant(&project.emit),
             project.dependencies,
             helpers,
         )
@@ -241,6 +243,31 @@ impl Receipt {
         }
         // Resolve every edge afresh, including TypeScript peers. Fingerprint
         // source text, never an interface loaded from the project cache.
+        // Contract text participates independently from optimized runtime code.
+        // Different requests require the full native checker; matching requests
+        // share the conservative resolution graph below.
+        for input in inputs {
+            input.declaration_code.hash(&mut key);
+            if let Some(contract) = &input.declaration_code
+                && contract != &input.code
+            {
+                let imports = |code: &str| {
+                    let arena = Allocator::default();
+                    let parsed = Parser::new(&arena, code, SourceType::ts()).parse();
+                    parsed.errors.is_empty().then(|| {
+                        parsed
+                            .module_record
+                            .requested_modules
+                            .keys()
+                            .map(|name| name.as_str().to_owned())
+                            .collect::<BTreeSet<_>>()
+                    })
+                };
+                if imports(contract)? != imports(&input.code)? {
+                    return None;
+                }
+            }
+        }
         let mut sources: BTreeMap<_, _> = inputs
             .iter()
             .map(|input| {
@@ -316,7 +343,7 @@ impl Receipt {
                     .ok()?;
                 if !sources.contains_key(target) {
                     outputs.extend(
-                        ["js", "d.ts", "js.map"]
+                        ["js", "d.ts", "js.map", "d.ts.map"]
                             .iter()
                             .map(|ext| relative.with_extension(ext)),
                     );
@@ -365,6 +392,7 @@ struct Module {
     source: Option<String>,
     hash: u64,
     signature: Option<u64>,
+    replay_warning: bool,
     changed: bool,
 }
 
@@ -394,11 +422,15 @@ impl Standalone {
         if files.is_empty() {
             return None;
         }
+        // Declaration-only publication must never validate a runtime receipt.
+        if project.emit == Emit::Dts {
+            return None;
+        }
         let slot = hash((
             &project.source,
             &project.output,
             &project.prefix,
-            project.emit == Emit::Js,
+            std::mem::discriminant(&project.emit),
             project.dependencies,
         ));
         let path = project
@@ -409,14 +441,26 @@ impl Standalone {
         let mut directories = BTreeSet::new();
         let mut modules = Vec::with_capacity(files.len());
         let extensions: &[&str] = match project.emit {
-            Emit::Ts => &["ts", "d.tg.ts"],
-            Emit::Js => &["js", "d.ts", "js.map"],
+            Emit::Ts => &["ts", "d.tg.ts", "d.tg.ts.map"],
+            Emit::Js => &["js", "d.ts", "js.map", "d.ts.map"],
+            Emit::Dts => &["d.ts", "d.ts.map"],
         };
         let mut outputs = Vec::with_capacity(files.len() * extensions.len());
         let mut inspection = publish::Inspection::default();
         for file in files {
             inspection.inspect(file).ok()?;
-            let canonical = file.canonicalize().ok()?;
+            // Inspection already checked every ancestor and leaf for links.
+            // A normalized absolute Unix path needs no second filesystem walk.
+            let canonical = if cfg!(unix)
+                && file.is_absolute()
+                && !file
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+            {
+                file.clone()
+            } else {
+                file.canonicalize().ok()?
+            };
             if project.root.join(file) != canonical {
                 return None;
             }
@@ -440,6 +484,7 @@ impl Standalone {
                 path: canonical,
                 hash: 0,
                 signature: None,
+                replay_warning: false,
                 source: None,
                 changed: true,
             });
@@ -587,7 +632,8 @@ impl Standalone {
         let mut compatible = true;
         for (module, saved) in self.modules.iter_mut().zip(bytes[16..].as_chunks::<17>().0) {
             module.changed = module.hash != number(&saved[..8]);
-            let previous = match saved[8] {
+            module.replay_warning = saved[8] & 2 != 0;
+            let previous = match saved[8] & !2 {
                 0 => None,
                 1 => Some(number(&saved[9..17])),
                 _ => return,
@@ -638,6 +684,26 @@ impl Standalone {
         }
     }
 
+    pub fn replay_public_return_diagnostics(&mut self, project: &Project) -> anyhow::Result<()> {
+        if !self.complete {
+            return Ok(());
+        }
+        let mut compiler = None;
+        // The replay bit is covered by the same digest as the source,
+        // public signature and output. Never deserialize diagnostic text.
+        for module in self
+            .modules
+            .iter_mut()
+            .filter(|module| !module.changed && module.replay_warning)
+        {
+            let compiler =
+                compiler.get_or_insert_with(|| crate::package_compiler(project.root.clone()));
+            let output = compiler.compile_file(&module.path, module.source.take().unwrap());
+            crate::check_output(&module.path, output)?;
+        }
+        Ok(())
+    }
+
     pub fn reusing(&self) -> bool {
         self.artifacts.is_some()
     }
@@ -676,13 +742,14 @@ impl Standalone {
         // Declarations suffice for native checking of changed JS modules.
         // These stand-ins are never selected for emission.
         let code_path = &self.outputs
-            [index * if self.javascript { 3 } else { 2 } + usize::from(self.javascript)];
+            [index * if self.javascript { 4 } else { 3 } + usize::from(self.javascript)];
         Some(CompiledFile {
             source_path: module.path.clone(),
             dependencies: Default::default(),
             code: artifacts.get(code_path)?.clone(),
             has_jsx: false,
             source: String::new(),
+            declaration_code: None,
             diagnostics: Vec::new(),
         })
     }
@@ -773,6 +840,7 @@ impl Standalone {
                     return;
                 }
             }
+            self.modules[index].replay_warning = !input.diagnostics.is_empty();
             self.modules[index].signature =
                 tangi_core::build::watch_program_signature(&program).map(hash);
         }
@@ -800,12 +868,14 @@ impl Standalone {
 
     fn valid_inputs(&self, inputs: &[CompiledFile]) -> bool {
         inputs.iter().all(|input| {
-            input.diagnostics.is_empty()
-                && input.dependencies.iter().all(|dependency| {
-                    self.modules
-                        .binary_search_by(|module| module.path.cmp(dependency))
-                        .is_ok()
-                })
+            input.diagnostics.iter().all(|diagnostic| {
+                diagnostic.code.as_deref() == Some("W012")
+                    && diagnostic.severity == tangi_core::diagnostic::Severity::Warning
+            }) && input.dependencies.iter().all(|dependency| {
+                self.modules
+                    .binary_search_by(|module| module.path.cmp(dependency))
+                    .is_ok()
+            })
         })
     }
 
@@ -826,7 +896,9 @@ impl Standalone {
         bytes.extend([0; 8]);
         for module in self.modules {
             bytes.extend(module.hash.to_le_bytes());
-            bytes.push(u8::from(module.signature.is_some()));
+            bytes.push(
+                u8::from(module.signature.is_some()) | (u8::from(module.replay_warning) << 1),
+            );
             bytes.extend(module.signature.unwrap_or_default().to_le_bytes());
         }
         let digest = hash((&bytes[..8], &bytes[16..], self.output_hash));
@@ -1007,6 +1079,7 @@ mod tests {
                 PathBuf::from("value.d.tg.ts"),
                 "export declare const value: number;".to_owned(),
             ),
+            (PathBuf::from("value.d.tg.ts.map"), "{}".to_owned()),
         ]);
         publish::publish(&project.output, Path::new(""), &outputs).unwrap();
         cache.fingerprint_outputs(&outputs);

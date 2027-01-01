@@ -51,186 +51,651 @@ impl Lowerer<'_> {
         )
     }
 
+    fn lower_for_node(&mut self, node: &SyntaxNode, span: Span) -> Option<Expr> {
+        let mut bindings = Vec::new();
+        let mut is_async = false;
+        for token in node
+            .children_with_tokens()
+            .filter_map(|child| child.into_token())
+        {
+            if token.text() == "in" {
+                break;
+            }
+            if token.text() == "await" {
+                is_async = true;
+            } else if token.kind() == SyntaxKind::IDENT {
+                bindings.push(token.text().to_owned());
+            }
+        }
+        let mut children = node.children();
+        let iterable = self.lower_expr_node(&children.next()?)?;
+        let body = self.lower_expr_node(&children.next()?)?;
+        Some(self.expr(
+            ExprKind::For {
+                bindings,
+                iterable: Box::new(iterable),
+                body: Box::new(body),
+                is_async,
+            },
+            span,
+        ))
+    }
+
+    fn lower_try_node(&mut self, node: &SyntaxNode, span: Span) -> Option<Expr> {
+        let block = node
+            .children()
+            .find(|c| c.kind() == SyntaxKind::BLOCK_EXPR)?;
+        let body = Box::new(self.lower_expr_node(&block)?);
+        let clauses: Vec<_> = node
+            .children()
+            .filter(|c| c.kind() == SyntaxKind::CATCH_CLAUSE)
+            .collect();
+        let catch = if clauses.is_empty() {
+            None
+        } else if clauses.len() == 1
+            && !clauses[0]
+                .children()
+                .any(|c| c.kind() == SyntaxKind::TYPE_EXPR)
+        {
+            let clause = &clauses[0];
+            let name = self.collect_idents_direct(clause).into_iter().next();
+            let block = clause
+                .children()
+                .find(|c| c.kind() == SyntaxKind::BLOCK_EXPR)?;
+            Some((name, Box::new(self.lower_expr_node(&block)?)))
+        } else {
+            use crate::parser::ast::{BinOp, MatchArm, Pattern, PatternKind};
+            let caught = format!("$caught{}", span.start);
+            let mut arms = Vec::with_capacity(clauses.len() + 1);
+            let mut exhaustive = false;
+            for clause in clauses {
+                let clause_span = self.node_span(&clause);
+                let name = self
+                    .collect_idents_direct(&clause)
+                    .into_iter()
+                    .next()
+                    .unwrap_or_else(|| format!("$ignored{}", clause_span.start));
+                let block = clause
+                    .children()
+                    .find(|c| c.kind() == SyntaxKind::BLOCK_EXPR)?;
+                let handler = self.lower_expr_node(&block)?;
+                let guard = if let Some(target) = clause
+                    .children()
+                    .find(|c| c.kind() == SyntaxKind::TYPE_EXPR)
+                {
+                    let ty = self.lower_type_expr(&target)?;
+                    let right = self.expr(
+                        ExprKind::Identifier(crate::parser::ast::type_expr_to_string(&ty)),
+                        self.node_span(&target),
+                    );
+                    let left = self.expr(ExprKind::Identifier(name.clone()), clause_span);
+                    Some(self.expr(
+                        ExprKind::Binary {
+                            left: Box::new(left),
+                            op: BinOp::Is,
+                            right: Box::new(right),
+                        },
+                        clause_span,
+                    ))
+                } else {
+                    exhaustive = true;
+                    None
+                };
+                arms.push(MatchArm {
+                    pattern: Pattern {
+                        kind: PatternKind::Binding(name),
+                        span: clause_span,
+                    },
+                    guard,
+                    body: handler,
+                    span: clause_span,
+                });
+            }
+            if !exhaustive {
+                let value = self.expr(ExprKind::Identifier(caught.clone()), span);
+                let rethrow = self.expr(ExprKind::Throw(Box::new(value)), span);
+                arms.push(MatchArm {
+                    pattern: Pattern {
+                        kind: PatternKind::Wildcard,
+                        span,
+                    },
+                    guard: None,
+                    body: rethrow,
+                    span,
+                });
+            }
+            let subject = self.expr(ExprKind::Identifier(caught.clone()), span);
+            let handler = self.expr(
+                ExprKind::Match {
+                    subject: Box::new(subject),
+                    arms,
+                },
+                span,
+            );
+            Some((Some(caught), Box::new(handler)))
+        };
+        let finally = if let Some(clause) = node
+            .children()
+            .find(|c| c.kind() == SyntaxKind::FINALLY_CLAUSE)
+        {
+            let block = clause
+                .children()
+                .find(|c| c.kind() == SyntaxKind::BLOCK_EXPR)?;
+            Some(Box::new(self.lower_expr_node(&block)?))
+        } else {
+            None
+        };
+        Some(self.expr(
+            ExprKind::Try {
+                body,
+                catch,
+                finally,
+            },
+            span,
+        ))
+    }
+
+    fn lower_pipe_node(&mut self, node: &SyntaxNode) -> Option<Expr> {
+        // Check for pipe-into-match: `x |> match { ... }`
+        // If the last child node is a MATCH_EXPR without a subject, desugar
+        // to `match x { ... }` by using the left side as the match subject.
+        let last_child_node = node.children().last();
+        let has_pipe_match = last_child_node
+            .as_ref()
+            .is_some_and(|c| c.kind() == SyntaxKind::MATCH_EXPR && self.is_subjectless_match(c));
+
+        if has_pipe_match {
+            // Lower the left side: collect all expressions except the match
+            let match_node = last_child_node?;
+            let mut left_exprs = Vec::new();
+            for child_or_token in node.children_with_tokens() {
+                match child_or_token {
+                    rowan::NodeOrToken::Node(ref child) => {
+                        if child.kind() != SyntaxKind::MATCH_EXPR
+                            && let Some(expr) = self.lower_expr_node(child)
+                        {
+                            left_exprs.push(expr);
+                        }
+                    }
+                    rowan::NodeOrToken::Token(ref token) => {
+                        if !matches!(token.kind(), SyntaxKind::PIPE | SyntaxKind::PIPE_UNWRAP)
+                            && let Some(expr) = self.token_to_expr(token)
+                        {
+                            left_exprs.push(expr);
+                        }
+                    }
+                }
+            }
+            let left = left_exprs.into_iter().next()?;
+
+            // Lower the match arms from the MATCH_EXPR node
+            let mut arms = Vec::new();
+            for child in match_node.children() {
+                if child.kind() == SyntaxKind::MATCH_ARM {
+                    self.lower_match_arms(&child, &mut arms);
+                }
+            }
+
+            Some(self.expr(
+                ExprKind::Match {
+                    subject: Box::new(left),
+                    arms,
+                },
+                self.node_span(node),
+            ))
+        } else {
+            let exprs = self.lower_child_exprs(node);
+            if exprs.len() >= 2 {
+                let mut iter = exprs.into_iter();
+                let left = iter.next()?;
+                let right = iter.next()?;
+
+                // `|>?` operator: wrap the pipe in Unwrap
+                let is_pipe_unwrap = node.children_with_tokens().any(|ct| {
+                    ct.as_token()
+                        .is_some_and(|t| t.kind() == SyntaxKind::PIPE_UNWRAP)
+                });
+                let pipe_span = self.node_span(node);
+
+                if is_pipe_unwrap {
+                    Some(self.expr(
+                        ExprKind::Unwrap(Box::new(self.lower_pipe(left, right, pipe_span))),
+                        pipe_span,
+                    ))
+                } else if let ExprKind::Unwrap(inner) = right.kind {
+                    // `a |> f?` restructure: lift `?` above the pipe → `(a |> f)?`
+                    Some(self.expr(
+                        ExprKind::Unwrap(Box::new(self.lower_pipe(left, *inner, pipe_span))),
+                        pipe_span,
+                    ))
+                } else {
+                    Some(self.lower_pipe(left, right, pipe_span))
+                }
+            } else {
+                exprs.into_iter().next()
+            }
+        }
+    }
+
+    fn lower_implies_node(&mut self, node: &SyntaxNode, span: Span) -> Option<Expr> {
+        let mut operands = Vec::new();
+        let mut saw_left = false;
+        let mut saw_operator = false;
+        for element in node.children_with_tokens() {
+            match element {
+                rowan::NodeOrToken::Node(child) => {
+                    if let Some(expr) = self.lower_expr_node(&child) {
+                        operands.push(expr);
+                        saw_left = true;
+                    }
+                }
+                rowan::NodeOrToken::Token(token) => {
+                    if saw_left
+                        && !saw_operator
+                        && token.kind() == SyntaxKind::IDENT
+                        && token.text() == "implies"
+                    {
+                        saw_operator = true;
+                    } else if let Some(expr) = self.token_to_expr(&token) {
+                        operands.push(expr);
+                        saw_left = true;
+                    }
+                }
+            }
+        }
+        let mut operands = operands.into_iter();
+        let left = operands.next()?;
+        let right = operands.next()?;
+        let negated = self.expr(
+            ExprKind::Unary {
+                op: super::UnaryOp::Not,
+                operand: Box::new(left),
+            },
+            span,
+        );
+        Some(self.expr(
+            ExprKind::Binary {
+                left: Box::new(negated),
+                op: super::BinOp::Or,
+                right: Box::new(right),
+            },
+            span,
+        ))
+    }
+
+    fn lower_member_node(&mut self, node: &SyntaxNode, span: Span) -> Option<Expr> {
+        let exprs = self.lower_child_exprs(node);
+        let object = exprs.into_iter().next()?;
+        // Find the field name: the token AFTER the DOT
+        let mut found_dot = false;
+        let mut field = String::new();
+        let mut field_span = span;
+        for token in node.children_with_tokens() {
+            if let Some(token) = token.as_token() {
+                if token.kind() == SyntaxKind::DOT {
+                    found_dot = true;
+                } else if found_dot
+                    && !matches!(token.kind(), SyntaxKind::WHITESPACE | SyntaxKind::COMMENT)
+                {
+                    field = Self::ident_text(token.text()).to_string();
+                    field_span = self.token_span(token);
+                    break;
+                }
+            }
+        }
+        // `Std` is the explicit standard-library namespace. Keep its
+        // qualification in the name so local modules cannot capture it.
+        if matches!(&object.kind, ExprKind::Identifier(name) if name == "Std")
+            && node
+                .first_token()
+                .is_some_and(|token| token.text() == "Std")
+        {
+            return Some(self.expr(ExprKind::Identifier(format!("Std.{field}")), span));
+        }
+        // A called `.await()` is an ordinary JavaScript member call.
+        // Bare `.await` is the postfix spelling of the await pipe.
+        let called = node.parent().is_some_and(|parent| {
+            parent.kind() == SyntaxKind::CALL_EXPR
+                && parent.children().next().as_ref() == Some(node)
+        });
+        let named_await = matches!(&object.kind, ExprKind::Identifier(name) if name == "Promise");
+        if field == "await" && !called && !named_await {
+            let rhs = self.expr(ExprKind::Identifier("await".into()), field_span);
+            return Some(self.expr(
+                ExprKind::Pipe {
+                    left: Box::new(object),
+                    right: Box::new(rhs),
+                },
+                span,
+            ));
+        }
+        Some(self.expr(
+            ExprKind::Member {
+                object: Box::new(object),
+                field,
+            },
+            span,
+        ))
+    }
+
+    fn lower_call_node(&mut self, node: &SyntaxNode, span: Span) -> Option<Expr> {
+        let mut child_exprs = Vec::new();
+        let mut args = Vec::new();
+
+        for child in node.children() {
+            match child.kind() {
+                SyntaxKind::ARG => {
+                    if let Some(arg) = self.lower_arg(&child) {
+                        args.push(arg);
+                    }
+                }
+                _ => {
+                    if let Some(expr) = self.lower_expr_node(&child) {
+                        child_exprs.push(expr);
+                    }
+                }
+            }
+        }
+
+        // Also check for token-level expressions (ident, number, etc.)
+        if child_exprs.is_empty()
+            && let Some(expr) = self.lower_token_expr(node)
+        {
+            child_exprs.push(expr);
+        }
+
+        let callee = child_exprs.into_iter().next()?;
+
+        // Collect type arguments from TYPE_EXPR children that appear
+        // between the callee and the args (for generic calls like f<T>(x))
+        let type_args: Vec<TypeExpr> = node
+            .children()
+            .filter(|c| c.kind() == SyntaxKind::TYPE_EXPR)
+            .filter_map(|c| self.lower_type_expr(&c))
+            .collect();
+
+        Some(self.expr(
+            ExprKind::Call {
+                callee: Box::new(callee),
+                type_args,
+                args,
+            },
+            span,
+        ))
+    }
+
+    fn lower_construct_node(&mut self, node: &SyntaxNode, span: Span) -> Option<Expr> {
+        // Retain the qualifier so same-named variants cannot select
+        // another enum's constructor during checking.
+        let idents = self.collect_idents_before_lparen(node);
+        let type_name = idents.join(".");
+
+        let spread = None;
+        let mut args = Vec::new();
+
+        for child in node.children() {
+            match child.kind() {
+                SyntaxKind::SPREAD_EXPR => {
+                    let inner = self.lower_child_exprs(&child).into_iter().next()?;
+                    let spread =
+                        self.expr(ExprKind::Spread(Box::new(inner)), self.node_span(&child));
+                    args.push(Arg::Positional(spread));
+                }
+                SyntaxKind::ARG => {
+                    if let Some(arg) = self.lower_arg(&child) {
+                        args.push(arg);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        Some(self.expr(
+            ExprKind::Construct {
+                type_name,
+                spread,
+                args,
+                syntax: crate::parser::ast::ConstructSyntax::Paren,
+            },
+            span,
+        ))
+    }
+
+    fn lower_brace_construct_node(&mut self, node: &SyntaxNode, span: Span) -> Option<Expr> {
+        let mut type_name = String::new();
+        for tok in node.children_with_tokens() {
+            if let Some(tok) = tok.as_token() {
+                if tok.kind() == SyntaxKind::L_BRACE {
+                    break;
+                }
+                if tok.kind() == SyntaxKind::IDENT {
+                    type_name = Self::ident_text(tok.text()).to_string();
+                }
+            }
+        }
+
+        let spread = None;
+        let mut args = Vec::new();
+
+        for child in node.children() {
+            match child.kind() {
+                SyntaxKind::SPREAD_EXPR => {
+                    let inner = self.lower_child_exprs(&child).into_iter().next()?;
+                    let spread =
+                        self.expr(ExprKind::Spread(Box::new(inner)), self.node_span(&child));
+                    args.push(Arg::Positional(spread));
+                }
+                SyntaxKind::BRACE_CONSTRUCT_FIELD => {
+                    if let Some(arg) = self.lower_brace_construct_field(&child) {
+                        args.push(arg);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        Some(self.expr(
+            ExprKind::Construct {
+                type_name,
+                spread,
+                args,
+                syntax: crate::parser::ast::ConstructSyntax::Brace,
+            },
+            span,
+        ))
+    }
+
+    fn lower_match_node(&mut self, node: &SyntaxNode, span: Span) -> Option<Expr> {
+        let mut subject = None;
+        let mut arms = Vec::new();
+
+        for child in node.children() {
+            match child.kind() {
+                SyntaxKind::MATCH_ARM => {
+                    self.lower_match_arms(&child, &mut arms);
+                }
+                _ => {
+                    if subject.is_none() {
+                        subject = self.lower_expr_node(&child);
+                        if subject.is_none() {
+                            subject = self.lower_token_expr_in_node(&child);
+                        }
+                    }
+                }
+            }
+        }
+
+        // If subject wasn't a child node, try as token in match expr node directly
+        if subject.is_none() {
+            subject = self.lower_token_expr(node);
+        }
+
+        Some(self.expr(
+            ExprKind::Match {
+                subject: Box::new(subject?),
+                arms,
+            },
+            span,
+        ))
+    }
+
+    fn lower_if_node(&mut self, node: &SyntaxNode, span: Span) -> Option<Expr> {
+        let mut branches = Vec::new();
+        let mut current = node.clone();
+        let otherwise = loop {
+            let mut elements = current.children_with_tokens();
+            let (condition, body) = {
+                let mut expressions = elements.by_ref().filter_map(|element| match element {
+                    rowan::NodeOrToken::Node(child) => self.lower_expr_node(&child),
+                    rowan::NodeOrToken::Token(token) => self.token_to_expr(&token),
+                });
+                (expressions.next()?, expressions.next()?)
+            };
+            branches.push(crate::parser::ast::IfBranch { condition, body });
+            let alternative = elements.find_map(|element| element.into_node())?;
+            // A braced `else { if ... }` is not a continuation.
+            if alternative.kind() == SyntaxKind::IF_EXPR {
+                current = alternative;
+            } else {
+                break self.lower_expr_node(&alternative)?;
+            }
+        };
+        Some(self.expr(
+            ExprKind::If {
+                branches,
+                otherwise: Box::new(otherwise),
+            },
+            span,
+        ))
+    }
+
+    fn lower_arrow_node(&mut self, node: &SyntaxNode, span: Span) -> Option<Expr> {
+        let mut params = Vec::new();
+        let mut body = None;
+
+        for child in node.children() {
+            match child.kind() {
+                SyntaxKind::PARAM => {
+                    if let Some(param) = self.lower_param(&child) {
+                        params.push(param);
+                    }
+                }
+                _ => {
+                    if body.is_none() {
+                        body = self.lower_expr_node(&child);
+                    }
+                }
+            }
+        }
+
+        // If no child expression nodes, try token expr
+        if body.is_none() {
+            body = self.lower_token_expr_after_lambda_delim(node);
+        }
+
+        Some(self.expr(
+            ExprKind::Arrow {
+                async_fn: false,
+                params,
+                body: Box::new(body?),
+            },
+            span,
+        ))
+    }
+
+    fn lower_object_node(&mut self, node: &SyntaxNode, span: Span) -> Option<Expr> {
+        let mut fields = Vec::new();
+        for child in node.children() {
+            if child.kind() == SyntaxKind::OBJECT_FIELD {
+                let key = child.children_with_tokens().find_map(|element| {
+                    let token = element.into_token()?;
+                    if token.kind().is_trivia() {
+                        return None;
+                    }
+                    Some(if token.kind() == SyntaxKind::STRING {
+                        self.unquote_string(token.text())
+                    } else {
+                        token.text().to_string()
+                    })
+                });
+                if let Some(key) = key {
+                    let value = self.lower_object_field_value(&child).unwrap_or_else(|| {
+                        // Shorthand: { name } means { name: name }
+                        self.expr(ExprKind::Identifier(key.clone()), self.node_span(&child))
+                    });
+                    fields.push((key, value));
+                }
+            } else if child.kind() == SyntaxKind::SPREAD_EXPR {
+                if let Some(value) = self.lower_expr_node(&child) {
+                    fields.push((String::new(), value));
+                }
+            }
+        }
+        Some(self.expr(ExprKind::Object(fields), span))
+    }
+
+    fn lower_parse_node(&mut self, node: &SyntaxNode, span: Span) -> Option<Expr> {
+        // parse<T>(value) or parse<T> (pipe context, placeholder)
+        let type_arg = node
+            .children()
+            .find(|c| c.kind() == SyntaxKind::TYPE_EXPR)
+            .and_then(|c| self.lower_type_expr(&c))?;
+
+        let value = self
+            .lower_child_exprs(node)
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| self.expr(ExprKind::Placeholder, span));
+
+        Some(self.expr(
+            ExprKind::Parse {
+                type_arg,
+                value: Box::new(value),
+            },
+            span,
+        ))
+    }
+
+    fn lower_mock_node(&mut self, node: &SyntaxNode, span: Span) -> Option<Expr> {
+        // mock<T> or mock<T>(overrides...)
+        let type_arg = node
+            .children()
+            .find(|c| c.kind() == SyntaxKind::TYPE_EXPR)
+            .and_then(|c| self.lower_type_expr(&c))?;
+
+        let mut overrides = Vec::new();
+        for child in node.children() {
+            if child.kind() == SyntaxKind::ARG
+                && let Some(arg) = self.lower_arg(&child)
+            {
+                overrides.push(arg);
+            }
+        }
+
+        Some(self.expr(
+            ExprKind::Mock {
+                type_arg,
+                overrides,
+            },
+            span,
+        ))
+    }
+
     #[allow(clippy::cognitive_complexity)]
     #[allow(clippy::too_many_lines)]
     pub(super) fn lower_expr_node(&mut self, node: &SyntaxNode) -> Option<Expr> {
         let span = self.node_span(node);
 
         match node.kind() {
+            SyntaxKind::FOR_EXPR => self.lower_for_node(node, span),
             SyntaxKind::THROW_EXPR => {
                 let value = self.lower_child_exprs(node).into_iter().next()?;
                 Some(self.expr(ExprKind::Throw(Box::new(value)), span))
             }
-            SyntaxKind::TRY_EXPR => {
-                let block = node
-                    .children()
-                    .find(|c| c.kind() == SyntaxKind::BLOCK_EXPR)?;
-                let body = Box::new(self.lower_expr_node(&block)?);
-                let catch = if let Some(clause) = node
-                    .children()
-                    .find(|c| c.kind() == SyntaxKind::CATCH_CLAUSE)
-                {
-                    let name = self.collect_idents_direct(&clause).into_iter().next();
-                    let block = clause
-                        .children()
-                        .find(|c| c.kind() == SyntaxKind::BLOCK_EXPR)?;
-                    Some((name, Box::new(self.lower_expr_node(&block)?)))
-                } else {
-                    None
-                };
-                let finally = if let Some(clause) = node
-                    .children()
-                    .find(|c| c.kind() == SyntaxKind::FINALLY_CLAUSE)
-                {
-                    let block = clause
-                        .children()
-                        .find(|c| c.kind() == SyntaxKind::BLOCK_EXPR)?;
-                    Some(Box::new(self.lower_expr_node(&block)?))
-                } else {
-                    None
-                };
-                Some(self.expr(
-                    ExprKind::Try {
-                        body,
-                        catch,
-                        finally,
-                    },
-                    span,
-                ))
-            }
-            SyntaxKind::PIPE_EXPR => {
-                // Check for pipe-into-match: `x |> match { ... }`
-                // If the last child node is a MATCH_EXPR without a subject, desugar
-                // to `match x { ... }` by using the left side as the match subject.
-                let last_child_node = node.children().last();
-                let has_pipe_match = last_child_node.as_ref().is_some_and(|c| {
-                    c.kind() == SyntaxKind::MATCH_EXPR && self.is_subjectless_match(c)
-                });
+            SyntaxKind::TRY_EXPR => self.lower_try_node(node, span),
+            SyntaxKind::PIPE_EXPR => self.lower_pipe_node(node),
 
-                if has_pipe_match {
-                    // Lower the left side: collect all expressions except the match
-                    let match_node = last_child_node?;
-                    let mut left_exprs = Vec::new();
-                    for child_or_token in node.children_with_tokens() {
-                        match child_or_token {
-                            rowan::NodeOrToken::Node(ref child) => {
-                                if child.kind() != SyntaxKind::MATCH_EXPR
-                                    && let Some(expr) = self.lower_expr_node(child)
-                                {
-                                    left_exprs.push(expr);
-                                }
-                            }
-                            rowan::NodeOrToken::Token(ref token) => {
-                                if !matches!(
-                                    token.kind(),
-                                    SyntaxKind::PIPE | SyntaxKind::PIPE_UNWRAP
-                                ) && let Some(expr) = self.token_to_expr(token)
-                                {
-                                    left_exprs.push(expr);
-                                }
-                            }
-                        }
-                    }
-                    let left = left_exprs.into_iter().next()?;
-
-                    // Lower the match arms from the MATCH_EXPR node
-                    let mut arms = Vec::new();
-                    for child in match_node.children() {
-                        if child.kind() == SyntaxKind::MATCH_ARM
-                            && let Some(arm) = self.lower_match_arm(&child)
-                        {
-                            arms.push(arm);
-                        }
-                    }
-
-                    Some(self.expr(
-                        ExprKind::Match {
-                            subject: Box::new(left),
-                            arms,
-                        },
-                        self.node_span(node),
-                    ))
-                } else {
-                    let exprs = self.lower_child_exprs(node);
-                    if exprs.len() >= 2 {
-                        let mut iter = exprs.into_iter();
-                        let left = iter.next()?;
-                        let right = iter.next()?;
-
-                        // `|>?` operator: wrap the pipe in Unwrap
-                        let is_pipe_unwrap = node.children_with_tokens().any(|ct| {
-                            ct.as_token()
-                                .is_some_and(|t| t.kind() == SyntaxKind::PIPE_UNWRAP)
-                        });
-                        let pipe_span = self.node_span(node);
-
-                        if is_pipe_unwrap {
-                            Some(self.expr(
-                                ExprKind::Unwrap(Box::new(self.lower_pipe(left, right, pipe_span))),
-                                pipe_span,
-                            ))
-                        } else if let ExprKind::Unwrap(inner) = right.kind {
-                            // `a |> f?` restructure: lift `?` above the pipe → `(a |> f)?`
-                            Some(self.expr(
-                                ExprKind::Unwrap(Box::new(
-                                    self.lower_pipe(left, *inner, pipe_span),
-                                )),
-                                pipe_span,
-                            ))
-                        } else {
-                            Some(self.lower_pipe(left, right, pipe_span))
-                        }
-                    } else {
-                        exprs.into_iter().next()
-                    }
-                }
-            }
-
-            SyntaxKind::IMPLIES_EXPR => {
-                let mut operands = Vec::new();
-                let mut saw_left = false;
-                let mut saw_operator = false;
-                for element in node.children_with_tokens() {
-                    match element {
-                        rowan::NodeOrToken::Node(child) => {
-                            if let Some(expr) = self.lower_expr_node(&child) {
-                                operands.push(expr);
-                                saw_left = true;
-                            }
-                        }
-                        rowan::NodeOrToken::Token(token) => {
-                            if saw_left
-                                && !saw_operator
-                                && token.kind() == SyntaxKind::IDENT
-                                && token.text() == "implies"
-                            {
-                                saw_operator = true;
-                            } else if let Some(expr) = self.token_to_expr(&token) {
-                                operands.push(expr);
-                                saw_left = true;
-                            }
-                        }
-                    }
-                }
-                let mut operands = operands.into_iter();
-                let left = operands.next()?;
-                let right = operands.next()?;
-                let negated = self.expr(
-                    ExprKind::Unary {
-                        op: super::UnaryOp::Not,
-                        operand: Box::new(left),
-                    },
-                    span,
-                );
-                Some(self.expr(
-                    ExprKind::Binary {
-                        left: Box::new(negated),
-                        op: super::BinOp::Or,
-                        right: Box::new(right),
-                    },
-                    span,
-                ))
-            }
+            SyntaxKind::IMPLIES_EXPR => self.lower_implies_node(node, span),
             SyntaxKind::BINARY_EXPR => {
                 let op = self.find_binary_op(node)?;
                 let exprs = self.lower_child_exprs(node);
@@ -280,61 +745,7 @@ impl Lowerer<'_> {
                 Some(self.expr(ExprKind::Unwrap(Box::new(operand)), span))
             }
 
-            SyntaxKind::MEMBER_EXPR => {
-                let exprs = self.lower_child_exprs(node);
-                let object = exprs.into_iter().next()?;
-                // Find the field name: the token AFTER the DOT
-                let mut found_dot = false;
-                let mut field = String::new();
-                let mut field_span = span;
-                for token in node.children_with_tokens() {
-                    if let Some(token) = token.as_token() {
-                        if token.kind() == SyntaxKind::DOT {
-                            found_dot = true;
-                        } else if found_dot
-                            && !matches!(token.kind(), SyntaxKind::WHITESPACE | SyntaxKind::COMMENT)
-                        {
-                            field = Self::ident_text(token.text()).to_string();
-                            field_span = self.token_span(token);
-                            break;
-                        }
-                    }
-                }
-                // `Std` is the explicit standard-library namespace. Keep its
-                // qualification in the name so local modules cannot capture it.
-                if matches!(&object.kind, ExprKind::Identifier(name) if name == "Std")
-                    && node
-                        .first_token()
-                        .is_some_and(|token| token.text() == "Std")
-                {
-                    return Some(self.expr(ExprKind::Identifier(format!("Std.{field}")), span));
-                }
-                // A called `.await()` is an ordinary JavaScript member call.
-                // Bare `.await` is the postfix spelling of the await pipe.
-                let called = node.parent().is_some_and(|parent| {
-                    parent.kind() == SyntaxKind::CALL_EXPR
-                        && parent.children().next().as_ref() == Some(node)
-                });
-                let named_await =
-                    matches!(&object.kind, ExprKind::Identifier(name) if name == "Promise");
-                if field == "await" && !called && !named_await {
-                    let rhs = self.expr(ExprKind::Identifier("await".into()), field_span);
-                    return Some(self.expr(
-                        ExprKind::Pipe {
-                            left: Box::new(object),
-                            right: Box::new(rhs),
-                        },
-                        span,
-                    ));
-                }
-                Some(self.expr(
-                    ExprKind::Member {
-                        object: Box::new(object),
-                        field,
-                    },
-                    span,
-                ))
-            }
+            SyntaxKind::MEMBER_EXPR => self.lower_member_node(node, span),
 
             SyntaxKind::INDEX_EXPR => {
                 let exprs = self.lower_child_exprs(node);
@@ -350,51 +761,7 @@ impl Lowerer<'_> {
                 ))
             }
 
-            SyntaxKind::CALL_EXPR => {
-                let mut child_exprs = Vec::new();
-                let mut args = Vec::new();
-
-                for child in node.children() {
-                    match child.kind() {
-                        SyntaxKind::ARG => {
-                            if let Some(arg) = self.lower_arg(&child) {
-                                args.push(arg);
-                            }
-                        }
-                        _ => {
-                            if let Some(expr) = self.lower_expr_node(&child) {
-                                child_exprs.push(expr);
-                            }
-                        }
-                    }
-                }
-
-                // Also check for token-level expressions (ident, number, etc.)
-                if child_exprs.is_empty()
-                    && let Some(expr) = self.lower_token_expr(node)
-                {
-                    child_exprs.push(expr);
-                }
-
-                let callee = child_exprs.into_iter().next()?;
-
-                // Collect type arguments from TYPE_EXPR children that appear
-                // between the callee and the args (for generic calls like f<T>(x))
-                let type_args: Vec<TypeExpr> = node
-                    .children()
-                    .filter(|c| c.kind() == SyntaxKind::TYPE_EXPR)
-                    .filter_map(|c| self.lower_type_expr(&c))
-                    .collect();
-
-                Some(self.expr(
-                    ExprKind::Call {
-                        callee: Box::new(callee),
-                        type_args,
-                        args,
-                    },
-                    span,
-                ))
-            }
+            SyntaxKind::CALL_EXPR => self.lower_call_node(node, span),
 
             SyntaxKind::TAGGED_TEMPLATE_EXPR => {
                 let tag = self.lower_first_expr(node)?;
@@ -413,187 +780,15 @@ impl Lowerer<'_> {
                 ))
             }
 
-            SyntaxKind::CONSTRUCT_EXPR => {
-                // Retain the qualifier so same-named variants cannot select
-                // another enum's constructor during checking.
-                let idents = self.collect_idents_before_lparen(node);
-                let type_name = idents.join(".");
+            SyntaxKind::CONSTRUCT_EXPR => self.lower_construct_node(node, span),
 
-                let spread = None;
-                let mut args = Vec::new();
+            SyntaxKind::BRACE_CONSTRUCT_EXPR => self.lower_brace_construct_node(node, span),
 
-                for child in node.children() {
-                    match child.kind() {
-                        SyntaxKind::SPREAD_EXPR => {
-                            let inner = self.lower_child_exprs(&child).into_iter().next()?;
-                            let spread = self
-                                .expr(ExprKind::Spread(Box::new(inner)), self.node_span(&child));
-                            args.push(Arg::Positional(spread));
-                        }
-                        SyntaxKind::ARG => {
-                            if let Some(arg) = self.lower_arg(&child) {
-                                args.push(arg);
-                            }
-                        }
-                        _ => {}
-                    }
-                }
+            SyntaxKind::ARROW_EXPR => self.lower_arrow_node(node, span),
 
-                Some(self.expr(
-                    ExprKind::Construct {
-                        type_name,
-                        spread,
-                        args,
-                        syntax: crate::parser::ast::ConstructSyntax::Paren,
-                    },
-                    span,
-                ))
-            }
+            SyntaxKind::IF_EXPR => self.lower_if_node(node, span),
 
-            SyntaxKind::BRACE_CONSTRUCT_EXPR => {
-                let mut type_name = String::new();
-                for tok in node.children_with_tokens() {
-                    if let Some(tok) = tok.as_token() {
-                        if tok.kind() == SyntaxKind::L_BRACE {
-                            break;
-                        }
-                        if tok.kind() == SyntaxKind::IDENT {
-                            type_name = Self::ident_text(tok.text()).to_string();
-                        }
-                    }
-                }
-
-                let spread = None;
-                let mut args = Vec::new();
-
-                for child in node.children() {
-                    match child.kind() {
-                        SyntaxKind::SPREAD_EXPR => {
-                            let inner = self.lower_child_exprs(&child).into_iter().next()?;
-                            let spread = self
-                                .expr(ExprKind::Spread(Box::new(inner)), self.node_span(&child));
-                            args.push(Arg::Positional(spread));
-                        }
-                        SyntaxKind::BRACE_CONSTRUCT_FIELD => {
-                            if let Some(arg) = self.lower_brace_construct_field(&child) {
-                                args.push(arg);
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-
-                Some(self.expr(
-                    ExprKind::Construct {
-                        type_name,
-                        spread,
-                        args,
-                        syntax: crate::parser::ast::ConstructSyntax::Brace,
-                    },
-                    span,
-                ))
-            }
-
-            SyntaxKind::ARROW_EXPR => {
-                let mut params = Vec::new();
-                let mut body = None;
-
-                for child in node.children() {
-                    match child.kind() {
-                        SyntaxKind::PARAM => {
-                            if let Some(param) = self.lower_param(&child) {
-                                params.push(param);
-                            }
-                        }
-                        _ => {
-                            if body.is_none() {
-                                body = self.lower_expr_node(&child);
-                            }
-                        }
-                    }
-                }
-
-                // If no child expression nodes, try token expr
-                if body.is_none() {
-                    body = self.lower_token_expr_after_lambda_delim(node);
-                }
-
-                Some(self.expr(
-                    ExprKind::Arrow {
-                        async_fn: false,
-                        params,
-                        body: Box::new(body?),
-                    },
-                    span,
-                ))
-            }
-
-            SyntaxKind::IF_EXPR => {
-                let mut branches = Vec::new();
-                let mut current = node.clone();
-                let otherwise = loop {
-                    let mut elements = current.children_with_tokens();
-                    let (condition, body) = {
-                        let mut expressions =
-                            elements.by_ref().filter_map(|element| match element {
-                                rowan::NodeOrToken::Node(child) => self.lower_expr_node(&child),
-                                rowan::NodeOrToken::Token(token) => self.token_to_expr(&token),
-                            });
-                        (expressions.next()?, expressions.next()?)
-                    };
-                    branches.push(crate::parser::ast::IfBranch { condition, body });
-                    let alternative = elements.find_map(|element| element.into_node())?;
-                    // A braced `else { if ... }` is not a continuation.
-                    if alternative.kind() == SyntaxKind::IF_EXPR {
-                        current = alternative;
-                    } else {
-                        break self.lower_expr_node(&alternative)?;
-                    }
-                };
-                Some(self.expr(
-                    ExprKind::If {
-                        branches,
-                        otherwise: Box::new(otherwise),
-                    },
-                    span,
-                ))
-            }
-
-            SyntaxKind::MATCH_EXPR => {
-                let mut subject = None;
-                let mut arms = Vec::new();
-
-                for child in node.children() {
-                    match child.kind() {
-                        SyntaxKind::MATCH_ARM => {
-                            if let Some(arm) = self.lower_match_arm(&child) {
-                                arms.push(arm);
-                            }
-                        }
-                        _ => {
-                            if subject.is_none() {
-                                subject = self.lower_expr_node(&child);
-                                if subject.is_none() {
-                                    subject = self.lower_token_expr_in_node(&child);
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // If subject wasn't a child node, try as token in match expr node directly
-                if subject.is_none() {
-                    subject = self.lower_token_expr(node);
-                }
-
-                Some(self.expr(
-                    ExprKind::Match {
-                        subject: Box::new(subject?),
-                        arms,
-                    },
-                    span,
-                ))
-            }
+            SyntaxKind::MATCH_EXPR => self.lower_match_node(node, span),
 
             SyntaxKind::COLLECT_EXPR => {
                 // collect { ... } — the child is a BLOCK_EXPR
@@ -622,52 +817,9 @@ impl Lowerer<'_> {
                 Some(self.expr(ExprKind::Block(items), span))
             }
 
-            SyntaxKind::PARSE_EXPR => {
-                // parse<T>(value) or parse<T> (pipe context, placeholder)
-                let type_arg = node
-                    .children()
-                    .find(|c| c.kind() == SyntaxKind::TYPE_EXPR)
-                    .and_then(|c| self.lower_type_expr(&c))?;
+            SyntaxKind::PARSE_EXPR => self.lower_parse_node(node, span),
 
-                let value = self
-                    .lower_child_exprs(node)
-                    .into_iter()
-                    .next()
-                    .unwrap_or_else(|| self.expr(ExprKind::Placeholder, span));
-
-                Some(self.expr(
-                    ExprKind::Parse {
-                        type_arg,
-                        value: Box::new(value),
-                    },
-                    span,
-                ))
-            }
-
-            SyntaxKind::MOCK_EXPR => {
-                // mock<T> or mock<T>(overrides...)
-                let type_arg = node
-                    .children()
-                    .find(|c| c.kind() == SyntaxKind::TYPE_EXPR)
-                    .and_then(|c| self.lower_type_expr(&c))?;
-
-                let mut overrides = Vec::new();
-                for child in node.children() {
-                    if child.kind() == SyntaxKind::ARG
-                        && let Some(arg) = self.lower_arg(&child)
-                    {
-                        overrides.push(arg);
-                    }
-                }
-
-                Some(self.expr(
-                    ExprKind::Mock {
-                        type_arg,
-                        overrides,
-                    },
-                    span,
-                ))
-            }
+            SyntaxKind::MOCK_EXPR => self.lower_mock_node(node, span),
 
             SyntaxKind::VALUE_EXPR => {
                 let inner = self.lower_first_expr_in(node)?;
@@ -679,40 +831,7 @@ impl Lowerer<'_> {
                 Some(self.expr(ExprKind::Grouped(Box::new(inner)), span))
             }
 
-            SyntaxKind::OBJECT_EXPR => {
-                let mut fields = Vec::new();
-                for child in node.children() {
-                    if child.kind() == SyntaxKind::OBJECT_FIELD {
-                        let key = child.children_with_tokens().find_map(|element| {
-                            let token = element.into_token()?;
-                            if token.kind().is_trivia() {
-                                return None;
-                            }
-                            Some(if token.kind() == SyntaxKind::STRING {
-                                self.unquote_string(token.text())
-                            } else {
-                                token.text().to_string()
-                            })
-                        });
-                        if let Some(key) = key {
-                            let value =
-                                self.lower_object_field_value(&child).unwrap_or_else(|| {
-                                    // Shorthand: { name } means { name: name }
-                                    self.expr(
-                                        ExprKind::Identifier(key.clone()),
-                                        self.node_span(&child),
-                                    )
-                                });
-                            fields.push((key, value));
-                        }
-                    } else if child.kind() == SyntaxKind::SPREAD_EXPR {
-                        if let Some(value) = self.lower_expr_node(&child) {
-                            fields.push((String::new(), value));
-                        }
-                    }
-                }
-                Some(self.expr(ExprKind::Object(fields), span))
-            }
+            SyntaxKind::OBJECT_EXPR => self.lower_object_node(node, span),
 
             SyntaxKind::ARRAY_EXPR => {
                 let elements = self.lower_child_exprs_and_tokens(node);
@@ -798,6 +917,8 @@ impl Lowerer<'_> {
         // Walk children_with_tokens so we pick up both child nodes (like CALL_EXPR)
         // and bare tokens (like NUMBER, IDENT) that represent expression operands.
         let mut exprs = Vec::new();
+        let mut runtime_operator = node.kind() == SyntaxKind::BINARY_EXPR
+            && self.find_binary_op(node) == Some(super::BinOp::Is);
 
         for child_or_token in node.children_with_tokens() {
             match child_or_token {
@@ -807,6 +928,14 @@ impl Lowerer<'_> {
                     }
                 }
                 rowan::NodeOrToken::Token(token) => {
+                    if runtime_operator
+                        && exprs.len() == 1
+                        && token.kind() == SyntaxKind::IDENT
+                        && token.text() == "is"
+                    {
+                        runtime_operator = false;
+                        continue;
+                    }
                     if let Some(expr) = self.token_to_expr(&token) {
                         exprs.push(expr);
                     }
@@ -1257,6 +1386,7 @@ fn visit_pipe_projections(expr: &mut Expr, visit: &mut impl FnMut(&mut Expr)) {
         | ExprKind::Pipe { .. }
         | ExprKind::Match { .. }
         | ExprKind::Block(_)
+        | ExprKind::For { .. }
         | ExprKind::Collect(_)
         | ExprKind::DotShorthand { .. } => false,
         ExprKind::Member { .. } => {

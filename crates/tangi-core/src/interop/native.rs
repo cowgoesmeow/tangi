@@ -213,13 +213,13 @@ impl std::ops::Deref for SharedSession {
 pub struct Project {
     root: PathBuf,
     session: Arc<SharedSession>,
-    current: Option<Revision>,
+    current: Option<Arc<Revision>>,
     dependencies: Vec<PathBuf>,
     source_shape: Option<u64>,
     source_updates: serde_json::Map<String, Value>,
     source_updates_pending: bool,
     pub(crate) environment: Option<Environment>,
-    ambient: Option<Revision>,
+    ambient: Option<Arc<Revision>>,
 }
 
 struct Revision {
@@ -235,6 +235,7 @@ pub struct Snapshot<'p> {
     project: u64,
     file: &'p Path,
     source: &'p str,
+    revision: Option<Arc<Revision>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -250,6 +251,19 @@ pub struct ForeignType<'s> {
     id: u64,
     flags: u64,
     tuple: bool,
+}
+
+/// A lazy foreign type retains the exact checker revision that assigned its ID.
+#[derive(Clone)]
+pub(crate) struct TypeReference {
+    revision: Arc<Revision>,
+    id: u64,
+    flags: u64,
+    tuple: bool,
+}
+
+pub fn expression_symbol_key(start: usize, end: usize) -> String {
+    format!("__tangi_receiver_{start}_{end}")
 }
 
 fn number(value: &Value, key: &str) -> Result<u64, String> {
@@ -558,7 +572,7 @@ impl Project {
                     .project
             }
         };
-        self.current = Some(revision);
+        self.current = Some(Arc::new(revision));
         self.source_updates_pending = false;
         let current = self.current.as_ref().unwrap();
         Ok(Snapshot {
@@ -567,6 +581,7 @@ impl Project {
             project: current.project,
             file: &current.file,
             source,
+            revision: Some(Arc::clone(current)),
         })
     }
 }
@@ -897,6 +912,14 @@ impl Snapshot<'_> {
 }
 
 impl<'s> ForeignType<'s> {
+    pub(crate) fn reference(&self) -> Option<TypeReference> {
+        Some(TypeReference {
+            revision: Arc::clone(self.snapshot.revision.as_ref()?),
+            id: self.id,
+            flags: self.flags,
+            tuple: self.tuple,
+        })
+    }
     pub fn flags(&self) -> u64 {
         self.flags
     }

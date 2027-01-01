@@ -3,6 +3,10 @@
 
 #[cfg(feature = "native")]
 mod boundary;
+#[cfg(feature = "native")]
+mod class_contracts;
+#[cfg(feature = "native")]
+pub(crate) mod contracts;
 #[cfg(any(feature = "native", test))]
 mod render;
 
@@ -49,6 +53,8 @@ pub struct TsrsResult {
     pub dependencies: Vec<PathBuf>,
     /// Only read editor metadata and augmentations from this pass's revision.
     pub(crate) queried: bool,
+    #[cfg(feature = "native")]
+    pub(crate) expression_types: HashMap<crate::lexer::span::Span, super::native::TypeReference>,
 }
 
 /// Select structured call queries or an in-memory declaration projection per module.
@@ -57,6 +63,8 @@ pub struct TsrsResolver {
     project_dir: PathBuf,
     #[cfg(feature = "native")]
     native: Option<super::native::Project>,
+    #[cfg(feature = "native")]
+    expression_types: HashMap<crate::lexer::span::Span, super::native::TypeReference>,
 }
 
 impl TsrsResolver {
@@ -68,6 +76,8 @@ impl TsrsResolver {
             project_dir: project_dir.to_path_buf(),
             #[cfg(feature = "native")]
             native: None,
+            #[cfg(feature = "native")]
+            expression_types: HashMap::new(),
         }
     }
 
@@ -80,6 +90,7 @@ impl TsrsResolver {
             Ok(Self {
                 project_dir: root.to_path_buf(),
                 native: Some(super::native::Project::configured(root, environment)?),
+                expression_types: HashMap::new(),
             })
         }
         #[cfg(not(feature = "native"))]
@@ -101,6 +112,7 @@ impl TsrsResolver {
         Ok(Self {
             project_dir: self.project_dir.clone(),
             native: Some(native.for_environment(environment)?),
+            expression_types: HashMap::new(),
         })
     }
 
@@ -114,6 +126,20 @@ impl TsrsResolver {
             .as_ref()
             .ok_or("TSRS: missing editor revision")?;
         let mut requests = HashMap::new();
+        let members: std::collections::HashSet<&str> = program
+            .items
+            .iter()
+            .flat_map(|item| match &item.kind {
+                ItemKind::TypeDecl(decl) => decl
+                    .attrs
+                    .satisfies
+                    .iter()
+                    .map(String::as_str)
+                    .chain(decl.attrs.class.as_deref().filter(|base| !base.is_empty()))
+                    .collect::<Vec<_>>(),
+                _ => Vec::new(),
+            })
+            .collect();
         for item in &program.items {
             let ItemKind::Import(decl) = &item.kind else {
                 continue;
@@ -131,10 +157,20 @@ impl TsrsResolver {
                 ));
             }
         }
-        if requests.is_empty() {
-            return Ok(HashMap::new());
+        let mut symbols = if requests.is_empty() {
+            HashMap::new()
+        } else {
+            project.editor_symbols(requests, &members)?
+        };
+        for (span, reference) in &self.expression_types {
+            if let Some(symbol) = reference.editor_symbol()? {
+                symbols.insert(
+                    super::native::expression_symbol_key(span.start, span.end),
+                    symbol,
+                );
+            }
         }
-        project.editor_symbols(requests)
+        Ok(symbols)
     }
 
     #[cfg(feature = "native")]
@@ -184,11 +220,13 @@ impl TsrsResolver {
     ) -> TsrsResult {
         #[cfg(feature = "native")]
         {
+            self.expression_types.clear();
             let mut result =
                 boundary::resolve(self, program, resolved_imports, source_dir, tsconfig_paths)
                     .unwrap_or_else(|| {
                         self.symbol_imports(program, resolved_imports, source_dir, tsconfig_paths)
                     });
+            self.expression_types = std::mem::take(&mut result.expression_types);
             if self
                 .native
                 .as_ref()
@@ -762,12 +800,15 @@ fn test() {
         let mut resolved = HashMap::new();
         let fetch_fn = FunctionDecl {
             inline: false,
+            overload: false,
+            satisfies: Vec::new(),
             exported: true,
             internal: false,
             async_fn: false,
             name: "fetchProducts".to_string(),
             type_params: vec![],
             contracts: vec![],
+            predicate: None,
             params: vec![Param {
                 name: "category".to_string(),
                 type_ann: Some(TypeExpr {

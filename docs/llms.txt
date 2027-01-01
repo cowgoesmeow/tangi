@@ -2,13 +2,26 @@
 
 **Status: Experimental.** Tangi is pre-1.0 and under active development. The language, compiler output, and public APIs can change between releases. Bugs and rough edges should be expected. Not recommended for production use.
 
-Tangi is a programming language that compiles to TypeScript. It targets TypeScript/React developers who want stronger guarantees. The syntax is familiar but stricter: no any and no classes; explicit exception boundaries. Nullable data uses `T | null`; only undefined denotes absence. Output is clean, readable .ts/.tsx files with zero runtime dependencies.
+Tangi is a programming language that compiles to TypeScript. It targets TypeScript/React developers who want stronger guarantees. The syntax is familiar but stricter: no implicit any; explicit class and exception boundaries. Nullable data uses `T | null`; only undefined denotes absence. Output is clean, readable .ts/.tsx files with zero runtime dependencies.
 
-## Tangi 0.51
+## Tangi 0.52
 
 Source: `.tg`. Project: `tangi.jsonc`. Build output: `.tangi/`. Declarations: `.d.tg.ts`. Package export condition: `tangi`. Integrations: `@tangilang/*`. Editor: `cowgoesmoo.tangi`.
 
 [Agent reference](https://tangi.cowgoesmoo.org/reference.md) · [Runnable comparisons](https://tangi.cowgoesmoo.org/llms-full.txt)
+
+## 0.52 · JavaScript and package contracts
+
+- Use `#[class]` for prototype methods, `#[class(Base)]` for inheritance. Map base arguments in `impl Child { fn constructor(message: string) { super(message) } }`. Use `Child { message }` for Tangi values, `new Foreign(...)` for imported constructors. Only class-backed structs support `private` storage. An ordinary impl does not install methods on a record.
+- Put `#[satisfies(A, B)]` before the declaration, never on an impl block. Keep fields explicit. Contextual method parameters can omit types. Check all required fields and runtime-callable methods even when unused. This is not a cast or an adapter.
+- `#[overload]` on a function with one exhaustive finite match preserves literal-specific results and the dynamic union. `"attack" | "defense" -> flat()` shares an arm. No guards, overlap or catch-all dispatch. Keep generic defaults trailing (`T: Reader = LocalReader`). Use `NoInfer<T>` on a fallback that must not influence T. Foreign intersections, overloads and brands stay foreign: don't reconstruct their identity with a native brand.
+- `if value is string { ... }`, `match error { is Error -> error.message, _ -> "unknown" }` and ordered `catch (error: RangeError)` require runtime-checkable types. Unmatched throws retain identity. Only declare `fn isText(value: unknown): value is string { value is string }` for a two-way test. Use a codec for structural input. Await inside try for rejection handling. Use `Result.try(() => work())` for intentional conversion.
+- `Secret.wrap(value)` → `Secret<T>`. Use `Secret.reveal(secret)` explicitly at a trusted sink. String, JSON and supported inspection views redact. Neither redaction nor a type-only projection removes a runtime property. Construct an allowlisted record for outbound data. Avoid serializing changes history containing secrets.
+- Breaking: `Map.set`/`Set.add` mutate and return the receiver, `delete` returns boolean, `clear` returns unit. `with`/`without` copy. `Array.push`/`unshift` return length, `pop`/`shift` return Option, `sort`/`reverse` mutate; native sort uses string ordering. `for (key, value) in map` is live; `Map.entries(map)` snapshots. `for await item in source` consumes an async iterable. `Date.now()` is epoch milliseconds. `new Date()` creates a Date. Temporal and `getOrInsertComputed` require host support; no polyfills are injected.
+- Configure `lints` with `allow`, `warn` or `deny`. W010 `sensitive-logging`, W011 `throw-bypasses-result`, W012 `missing-public-return`, W013 `known-unhandled-exception`. Example: `// tangi-lint-file: W012=deny` or `// tangi-lint-next-line: W013=allow`. Review `tangi check --fix --dry-run` before `tangi check --fix`. Preserve contextual and overloaded contracts; diagnostic-only cases require a deliberate annotation.
+- `tangi build --workspace --explain --json` or `tangi build -p @org/core`. Keep `tangi` (source), `types` and `import`/`default` (built) export conditions for every subpath. `--emit dts` is declaration-only. A last-good artifact is not evidence that current source builds. Inspect `tangi doctor` and use `tangi api snapshot`/`api check` for consumer compatibility. Watch doesn't launch services.
+
+[Worked roster](https://tangi.cowgoesmoo.org/tutorials/roster/) · [Live updates and packaging](https://tangi.cowgoesmoo.org/tutorials/updates/)
 
 ## Domain types and generated operations (0.51)
 
@@ -691,7 +704,7 @@ users |> Array.mapResult(validateUser)          // Result<Array<ValidUser>, Erro
 result |> Result.orElse((e) => tryFallback(e))   // lazy fallback chain
 
 // Array helpers
-nums |> Array.sort                                // Array<number> only — sorts numerically
+nums |> Array.sort                                // mutate in native string order; use a comparator for numeric order
 products |> Array.sortBy(.price)                  // sort by a numeric key
 products |> Array.sortWith((a, b) => compare(a, b))  // sort with a comparator: negative, zero, positive
 items |> Array.count(.active)                    // count matches without allocating a filtered array
@@ -753,9 +766,9 @@ const admin = mock<User>(role: Admin)    // override specific fields
 const point = mock<{ x: number, y: number }>  // { x: 1, y: 2 }
 // mock<T> returns T — always in sync with the type definition
 
-// Map<K, V> — immutable key-value maps
+// Map<K, V> — mutable JavaScript maps; use with/without for copies
 const config = Map.fromArray([("host", "localhost"), ("port", "8080")])
-const updated = config |> Map.set("port", "3000")
+const updated = config |> Map.with("port", "3000")
 const port = Map.get(config, "port")     // Option<string>
 const keys = config |> Map.keys          // Array<string>
 const merged = Map.merge(defaults, config)
@@ -804,16 +817,17 @@ const body = Http.get(url) |> Promise.await? |> Http.text |> Promise.await?
 // no runtime validation. Choose unknown explicitly at an untrusted consumer
 // boundary, then narrow it or validate it with your application's schema library.
 
-// Set<T> — immutable unique collections
+// Set<T> — mutable JavaScript sets; use with/without for copies
 const tags = Set.fromArray(["urgent", "bug", "frontend"])
-const updated = tags |> Set.add("backend")
+const updated = tags |> Set.with("backend")
 const isUrgent = tags |> Set.has("urgent")    // boolean
 const teamAll = Set.union(teamA, teamB)
 const overlap = Set.intersect(teamA, teamB)
 const diff = Set.diff(teamA, teamB)
 
-// Date — construction and accessors (no `new` keyword in Tangi)
-const now = Date.now()                        // new Date()
+// Date — native milliseconds or object construction
+const millisNow = Date.now()                  // number
+const now = new Date()                      // Date
 const d = Date.from("2024-01-15")             // new Date("2024-01-15")
 const d2 = Date.fromMillis(1705276800000)     // new Date(1705276800000)
 const year = d |> Date.year                   // d.getFullYear()
@@ -1458,7 +1472,7 @@ export fn load(read: (AbortSignal) -> Promise<string>): Promise<string> {
 
 `tangi build`, `check` and `test` accept `--timings` or `--timings=json` for one run. Read the JSON line from stderr (`command`, `success`, `total_ms`, `phases_ms`); inclusive phase times can overlap.
 
-Build from source with `cargo install --locked --path crates/tangi-cli`. Pin `mise use github:cowgoesmeow/tangi@0.51.0` and verify `mise exec -- tangi --version`. Targets: Linux x64/ARM64 glibc and Windows x64. In trusted folders, `tangi.compiler.autoInstall` defaults to `always` (verified managed compiler on supported platforms); use `prompt` or `never` in user settings. Explicit paths and project pins take precedence.
+Build from source with `cargo install --locked --path crates/tangi-cli`. Pin `mise use github:cowgoesmeow/tangi@0.52.0` and verify `mise exec -- tangi --version`. Targets: Linux x64/ARM64 glibc and Windows x64. In trusted folders, `tangi.compiler.autoInstall` defaults to `always` (verified managed compiler on supported platforms); use `prompt` or `never` in user settings. Explicit paths and project pins take precedence.
 `tangi upgrade --check` queries the signed stable feed. `tangi upgrade` downloads a newer verified compiler to a versioned directory under ~/.local/share/tangi/compilers and prints its path. Requires Node 22+, and system tar for extraction. Does not update PATH or project pins.
 
 `tangi run FILE [--host bun|node] [-- ARGS...]` checks and executes a saved graph with an installed host (default Bun), propagating the exit code. `tangi preview FILE` reads unsaved source on stdin and writes checked TypeScript on stdout, resolving relative to FILE. `tangi explain E005 --json` returns {schema:1,code,help} offline. Unknown or retired codes fail without a JSON success record. Do not execute code to get diagnostics. In Restricted Mode the VS Code extension uses an isolated WASM checker, local completions and formatting. Trust is required for project resolution and executable commands.

@@ -14,7 +14,7 @@ fn named_variant_labels_are_checked_before_binding_values() {
         ("Ready { label: text, available: count }", None),
     ] {
         let source = format!(
-            "enum State {{ Ready {{ available: number, label: string }}, Empty, }}\ntype Alias = State\nexport fn f(x: Alias) {{ match x {{ {pattern} -> 1, Empty -> 0 }} }}"
+            "enum State {{ Ready {{ available: number, label: string }}, Empty, }}\ntype Alias = State\nexport fn f(x: Alias): number {{ match x {{ {pattern} -> 1, Empty -> 0 }} }}"
         );
         let program = Parser::new(&source).parse_program().expect("valid syntax");
         let diagnostics = Checker::new().check(&program);

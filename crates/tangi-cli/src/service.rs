@@ -205,6 +205,7 @@ impl Worker {
                     source,
                     dependencies: Default::default(),
                     code: String::new(),
+                    declaration_code: None,
                     has_jsx: false,
                 }
             };
@@ -248,6 +249,7 @@ mod tests {
             source: "x".repeat(128 * 1024),
             dependencies: Default::default(),
             code: String::new(),
+            declaration_code: None,
             diagnostics: Vec::new(),
             has_jsx: false,
         };

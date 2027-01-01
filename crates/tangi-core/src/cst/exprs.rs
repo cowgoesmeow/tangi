@@ -88,7 +88,9 @@ impl<'src> CstParser<'src> {
         let checkpoint = self.builder.checkpoint();
         self.parse_additive_expr();
 
-        while self.at_any(COMPARISON_OPS) && !self.preceded_by_newline() {
+        while (self.at_any(COMPARISON_OPS) || self.at_identifier("is"))
+            && !self.preceded_by_newline()
+        {
             self.builder
                 .start_node_at(checkpoint, SyntaxKind::BINARY_EXPR.into());
             self.bump();
@@ -228,7 +230,7 @@ impl<'src> CstParser<'src> {
         self.parse_block_expr();
         self.eat_trivia();
         let mut handled = false;
-        if self.at(&TokenKind::Catch) {
+        while self.at(&TokenKind::Catch) {
             handled = true;
             self.builder.start_node(SyntaxKind::CATCH_CLAUSE.into());
             self.bump();
@@ -238,6 +240,12 @@ impl<'src> CstParser<'src> {
                 self.eat_trivia();
                 self.expect_ident();
                 self.eat_trivia();
+                if self.at(&TokenKind::Colon) {
+                    self.bump();
+                    self.eat_trivia();
+                    self.parse_type_expr();
+                    self.eat_trivia();
+                }
                 self.expect(&TokenKind::RightParen);
                 self.eat_trivia();
             } else if !self.at(&TokenKind::LeftBrace) {
@@ -265,6 +273,7 @@ impl<'src> CstParser<'src> {
     #[allow(clippy::too_many_lines)]
     fn parse_primary_expr(&mut self) {
         match self.current_kind() {
+            Some(TokenKind::For) => self.parse_for_expr(),
             Some(TokenKind::Throw) => {
                 self.builder.start_node(SyntaxKind::THROW_EXPR.into());
                 self.bump();
@@ -376,7 +385,7 @@ impl<'src> CstParser<'src> {
                 self.builder.start_node(SyntaxKind::ARRAY_EXPR.into());
                 self.bump();
                 self.eat_trivia();
-                self.parse_comma_separated(Self::parse_expr, &TokenKind::RightBracket);
+                self.parse_comma_separated(Self::parse_array_element, &TokenKind::RightBracket);
                 self.expect(&TokenKind::RightBracket);
                 self.builder.finish_node();
             }
@@ -483,6 +492,7 @@ impl<'src> CstParser<'src> {
                     && let Some(TokenKind::Identifier(variant_name)) =
                         self.peek_nth_non_trivia_kind(2)
                     && variant_name.starts_with(char::is_uppercase)
+                    && !matches!(self.peek_nth_non_trivia_kind(3), Some(TokenKind::Dot))
                 {
                     // Check if there's a `(` after the variant name (3rd non-trivia)
                     let has_args =
@@ -556,6 +566,14 @@ impl<'src> CstParser<'src> {
     }
 
     // ── Constructors ─────────────────────────────────────────────
+
+    fn parse_array_element(&mut self) {
+        if self.at(&TokenKind::DotDotDot) {
+            self.parse_value_spread();
+        } else {
+            self.parse_expr();
+        }
+    }
 
     fn parse_new_expr(&mut self) {
         self.builder.start_node(SyntaxKind::UNARY_EXPR.into());
@@ -876,6 +894,13 @@ impl<'src> CstParser<'src> {
         self.parse_pattern();
         self.eat_trivia();
 
+        while self.at(&TokenKind::VerticalBar) {
+            self.bump();
+            self.eat_trivia();
+            self.parse_pattern();
+            self.eat_trivia();
+        }
+
         // Optional guard: `when expr`
         if self.at(&TokenKind::When) {
             self.builder.start_node(SyntaxKind::MATCH_GUARD.into());
@@ -912,6 +937,13 @@ impl<'src> CstParser<'src> {
     #[allow(clippy::too_many_lines)]
     fn parse_pattern_inner(&mut self) {
         self.builder.start_node(SyntaxKind::PATTERN.into());
+        if self.at_identifier("is") {
+            self.bump();
+            self.eat_trivia();
+            self.parse_type_expr();
+            self.builder.finish_node();
+            return;
+        }
 
         match self.current_kind() {
             Some(
@@ -1149,6 +1181,42 @@ impl<'src> CstParser<'src> {
     }
 
     // ── Block Expression ─────────────────────────────────────────
+    fn parse_for_expr(&mut self) {
+        self.builder.start_node(SyntaxKind::FOR_EXPR.into());
+        self.bump();
+        self.eat_trivia();
+        if self.at_identifier("await") {
+            self.bump();
+            self.eat_trivia();
+        }
+        let pair = self.at(&TokenKind::LeftParen);
+        if pair {
+            self.bump();
+            self.eat_trivia();
+        }
+        self.expect_binding_name();
+        self.eat_trivia();
+        if pair {
+            self.expect(&TokenKind::Comma);
+            self.eat_trivia();
+            self.expect_binding_name();
+            self.eat_trivia();
+            self.expect(&TokenKind::RightParen);
+            self.eat_trivia();
+        }
+        if self.at_identifier("in") {
+            self.bump();
+        } else {
+            self.error("expected `in` after iteration binding");
+        }
+        self.eat_trivia();
+        self.builder.start_node(SyntaxKind::GROUPED_EXPR.into());
+        self.parse_expr();
+        self.builder.finish_node();
+        self.eat_trivia();
+        self.parse_block_expr();
+        self.builder.finish_node();
+    }
 
     pub(super) fn parse_block_expr(&mut self) {
         self.builder.start_node(SyntaxKind::BLOCK_EXPR.into());

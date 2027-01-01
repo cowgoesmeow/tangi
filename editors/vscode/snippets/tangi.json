@@ -1,4 +1,29 @@
 {
+  "Class-backed struct": {
+    "prefix": "class",
+    "body": ["#[class]", "struct ${1:Client} {", "\tprivate ${2:token}: ${3:Secret<string>},", "}", "$0"],
+    "description": "Keep per-instance state in a native private field"
+  },
+  "Check a contract": {
+    "prefix": "satisfies",
+    "body": ["#[satisfies(${1:Contract})]", "$0"],
+    "description": "Check a declaration against the required shape"
+  },
+  "Literal overloads": {
+    "prefix": "overload",
+    "body": ["#[overload]", "export fn ${1:read}(kind: \"text\" | \"size\") {", "\tmatch kind {", "\t\t\"text\" -> ${2:\"ready\"},", "\t\t\"size\" -> ${3:5},", "\t}", "}"],
+    "description": "Expose a result type for each literal input"
+  },
+  "Selective catch": {
+    "prefix": "catchis",
+    "body": ["try {", "\t${1:work()}", "} catch (error: ${2:TypeError}) {", "\t$0", "}"],
+    "description": "Catch only matching runtime values"
+  },
+  "Iterate a map": {
+    "prefix": "formap",
+    "body": ["for (key, value) in ${1:entries} {", "\t$0", "}"],
+    "description": "Visit a live map in insertion order"
+  },
   "Try Catch Finally": {
     "prefix": "try",
     "body": ["try {", "\t${1:operation()}", "} catch (${2:error}) {", "\t${3:handle(error)}", "} finally {", "\t$0", "}"],

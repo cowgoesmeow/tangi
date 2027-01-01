@@ -29,6 +29,7 @@ pub const TYPE_UNDEFINED: &str = "undefined";
 pub const TYPE_UNKNOWN: &str = "unknown";
 pub const TYPE_OPTION: &str = "Option";
 pub const TYPE_SETTABLE: &str = "Settable";
+pub const TYPE_SECRET: &str = "Secret";
 pub const TYPE_RESULT: &str = "Result";
 pub const TYPE_ARRAY: &str = "Array";
 pub const TYPE_ERROR: &str = "Error";
@@ -147,6 +148,7 @@ pub fn is_builtin_type(name: &str) -> bool {
             | TYPE_UNKNOWN
             | TYPE_OPTION
             | TYPE_SETTABLE
+            | TYPE_SECRET
             | TYPE_RESULT
             | TYPE_ARRAY
             | TYPE_ERROR

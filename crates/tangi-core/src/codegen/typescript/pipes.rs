@@ -395,7 +395,16 @@ impl TypeScriptGenerator<'_> {
             unreachable!("checked zero-argument struct constructor")
         };
         let constructor = self.ctx.resolution.factory_names.get(name).unwrap_or(name);
-        template.replace("$default", constructor)
+        if self
+            .ctx
+            .type_attrs
+            .get(name)
+            .is_some_and(|attrs| attrs.class.is_some())
+        {
+            template.replace("$default", &format!("new {constructor}"))
+        } else {
+            template.replace("$default", constructor)
+        }
     }
 
     fn emit_call_template(

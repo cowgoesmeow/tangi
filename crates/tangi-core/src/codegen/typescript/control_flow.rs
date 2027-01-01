@@ -18,6 +18,7 @@ pub(super) enum Destination<'a> {
 pub(super) fn needs_statements(expr: &TypedExpr) -> bool {
     match &expr.kind {
         ExprKind::Grouped(inner) => needs_statements(inner),
+        ExprKind::For { .. } => true,
         ExprKind::Block(items) => match items.as_slice() {
             [item] => !matches!(&item.kind, ItemKind::Expr(inner) if !needs_statements(inner)),
             _ => true,
@@ -195,6 +196,40 @@ impl TypeScriptGenerator<'_> {
             }
             ExprKind::Grouped(inner) if needs_statements(inner) => {
                 return self.emit_to(inner, dest);
+            }
+            ExprKind::For {
+                bindings,
+                iterable,
+                body,
+                is_async,
+            } => {
+                let binding = if bindings.len() == 1 {
+                    bindings[0].clone()
+                } else {
+                    format!("[{}]", bindings.join(", "))
+                };
+                let loop_body = self.emit_to(body, Discard);
+                let loop_body = if matches!(body.kind, ExprKind::Block(_)) {
+                    loop_body
+                } else {
+                    Self::function_block(None, loop_body)
+                };
+                let mut docs = vec![
+                    pretty::str(format!(
+                        "for {}(const {binding} of ",
+                        if *is_async { "await " } else { "" }
+                    )),
+                    self.emit_expr(iterable),
+                    pretty::str(") "),
+                    loop_body,
+                ];
+                if !matches!(dest, Discard) {
+                    docs.extend([
+                        pretty::line(),
+                        Self::emit_destination_value(expr, dest, pretty::str("undefined")),
+                    ]);
+                }
+                pretty::concat(docs)
             }
             ExprKind::Block(items) => Self::function_block(None, self.emit_items_to(items, dest)),
             ExprKind::Throw(value) => pretty::concat([

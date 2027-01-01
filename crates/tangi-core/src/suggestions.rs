@@ -142,11 +142,98 @@ pub fn has_spelling_choice(message: &str) -> bool {
     })
 }
 
+pub(crate) fn required_contract_field_help(
+    name: &str,
+    ty: &crate::checker::Type,
+) -> Option<String> {
+    if crate::checker::type_any_nested(ty, &mut |ty| {
+        matches!(
+            ty,
+            crate::checker::Type::Unknown
+                | crate::checker::Type::Error
+                | crate::checker::Type::Var(_)
+        )
+    }) {
+        return None;
+    }
+    let annotation = ty.to_string();
+    crate::parser::Parser::new(&format!("struct ContractField {{ {name}: {annotation} }}"))
+        .parse_program()
+        .ok()?;
+    Some(format!("add required field `{name}: {annotation}`"))
+}
+
+fn missing_contract_field(source: &str, span: Span, message: &str) -> Option<Suggestion> {
+    let field = diagnostic_message(message).lines().find_map(|line| {
+        line.strip_prefix("help: add required field `")?
+            .strip_suffix('`')
+    })?;
+    let (name, _) = field.split_once(": ")?;
+    let program = crate::parser::Parser::new(source).parse_program().ok()?;
+    let item = program
+        .items
+        .iter()
+        .find(|item| item.span.start == span.start && item.span.end >= span.end)?;
+    let ItemKind::TypeDecl(declaration) = &item.kind else {
+        return None;
+    };
+    if !matches!(declaration.def, crate::parser::ast::TypeDef::Record(_))
+        || declaration
+            .def
+            .record_fields()
+            .any(|field| field.name == name)
+    {
+        return None;
+    }
+    let text = source.get(item.span.start..item.span.end)?;
+    let tokens = crate::lexer::Lexer::new(text).tokenize();
+    let mut significant = tokens.iter().filter(|token| !token.kind.is_trivia()).rev();
+    let closing =
+        significant.find(|token| token.kind == crate::lexer::token::TokenKind::RightBrace)?;
+    let separator = if significant.next().is_some_and(|token| {
+        matches!(
+            token.kind,
+            crate::lexer::token::TokenKind::Comma | crate::lexer::token::TokenKind::LeftBrace
+        )
+    }) {
+        ""
+    } else {
+        ","
+    };
+    let offset = item.span.start + closing.span.start;
+    let indent = source
+        .get(..item.span.start)?
+        .rsplit_once('\n')
+        .map_or("", |(_, line)| line);
+    let indent: String = indent
+        .chars()
+        .take_while(|character| matches!(character, ' ' | '\t'))
+        .collect();
+    Some(Suggestion {
+        title: format!("Add required `{name}` field"),
+        edit: Some(Edit {
+            start: offset,
+            end: offset,
+            expected: String::new(),
+            replacement: format!("{separator}\n{indent}    {field},\n{indent}"),
+        }),
+        reason: None,
+    })
+}
+
 /// Diagnostic text includes compiler help in the editor. Import candidates must
 /// already be resolved to explicit, relative Tangi module specifiers.
 pub fn suggest(source: &str, span: Span, message: &str, imports: &[String]) -> Option<Suggestion> {
+    if let Some(suggestion) = missing_contract_field(source, span, message) {
+        return Some(suggestion);
+    }
     let message = diagnostic_message(message);
     let headline = message.lines().next()?;
+    if headline.starts_with("public function `")
+        && headline.ends_with("` is missing a return annotation")
+    {
+        return public_return_suggestion(source, span, message);
+    }
     let highlighted = source.get(span.start..span.end)?;
     let correction = if undefined_name(source, span, message).is_some() {
         let typo = message.lines().find_map(|line| {
@@ -229,6 +316,87 @@ pub fn suggest(source: &str, span: Span, message: &str, imports: &[String]) -> O
         });
     }
     manual_suggestion(headline, message)
+}
+
+fn public_return_suggestion(source: &str, span: Span, message: &str) -> Option<Suggestion> {
+    let title = "Add public return annotation";
+    let Some(ty) = message.lines().find_map(|line| {
+        line.strip_prefix("help: add return annotation `")?
+            .strip_suffix('`')
+    }) else {
+        return Some(manual(
+            title,
+            message
+                .lines()
+                .find_map(|line| line.strip_prefix("help: "))
+                .unwrap_or(
+                    "The inferred public signature cannot safely be written as an annotation.",
+                ),
+        ));
+    };
+    let head = format!("fn __return(): {ty} ");
+    let probe = format!("{head}{{ () }}");
+    let parsed = crate::parser::Parser::new(&probe).parse_program().ok()?;
+    if !matches!(parsed.items.as_slice(), [item]
+        if matches!(&item.kind, ItemKind::Function(function)
+            if function.return_type.is_some() && function.body.span.start == head.len()))
+    {
+        return Some(manual(
+            title,
+            "The inferred type cannot be represented as a Tangi return annotation.",
+        ));
+    }
+    let program = crate::parser::Parser::new(source).parse_program().ok()?;
+    let (decl, start) = program.items.iter().find_map(|item| match &item.kind {
+        ItemKind::Function(decl) if item.span.start == span.start => Some((decl, item.span.start)),
+        ItemKind::ForBlock(block) => {
+            let mut start = block.span.start;
+            for decl in &block.functions {
+                if decl.body.span.start == span.start {
+                    return Some((decl, start));
+                }
+                start = decl.body.span.end;
+            }
+            None
+        }
+        _ => None,
+    })?;
+    if decl.return_type.is_some() || decl.overload {
+        return None;
+    }
+    let prefix = source.get(start..decl.body.span.start)?;
+    use crate::lexer::{Lexer, token::TokenKind};
+    let mut lexer = Lexer::new(prefix);
+    let mut function = false;
+    let mut depth = 0usize;
+    let mut angles = 0usize;
+    let offset = loop {
+        let token = lexer.next_token();
+        match token.kind {
+            TokenKind::Eof => return None,
+            TokenKind::Fn => function = true,
+            TokenKind::LessThan if function && depth == 0 => angles += 1,
+            TokenKind::GreaterThan if function && depth == 0 => angles = angles.saturating_sub(1),
+            TokenKind::LeftParen if function && angles == 0 => depth += 1,
+            TokenKind::RightParen if function && depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    break start + token.span.end;
+                }
+            }
+            _ => {}
+        }
+    };
+    Some(Suggestion {
+        title: title.into(),
+        edit: Some(Edit {
+            start: offset,
+            end: offset,
+            expected: String::new(),
+            replacement: format!(": {ty}"),
+        }),
+        reason: None,
+    })
 }
 
 fn manual_suggestion(headline: &str, message: &str) -> Option<Suggestion> {

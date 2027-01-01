@@ -1,6 +1,7 @@
 mod abi;
 mod boundary;
 mod brands;
+mod classes;
 mod codec;
 mod constructors;
 mod control_flow;

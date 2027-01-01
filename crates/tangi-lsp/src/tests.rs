@@ -1,5 +1,11 @@
 use std::collections::HashMap;
 
+#[path = "foreign_completion_tests.rs"]
+mod foreign_completion_tests;
+
+#[path = "class_contract_tests.rs"]
+mod class_contract_tests;
+
 use super::completion::*;
 use super::completions::{
     detect_match_context, is_in_jsx_tag, jsx_attribute_completions, lambda_event_completions,

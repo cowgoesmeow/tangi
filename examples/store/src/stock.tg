@@ -1,0 +1,16 @@
+// A preview must not change the quantities another open order sees.
+export fn previewStock(
+    stock: Map<string, number>,
+    sku: string,
+    quantity: number,
+): Map<string, number> {
+    Map.with(stock, sku, quantity)
+}
+
+export fn receiveStock(stock: Map<string, number>, shipment: Map<string, number>): () {
+    for (sku, quantity) in shipment {
+        const previous = Map.get(stock, sku) |> Option.unwrapOr(0)
+
+        Map.set(stock, sku, previous + quantity)
+    }
+}

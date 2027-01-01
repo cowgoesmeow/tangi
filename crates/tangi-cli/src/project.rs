@@ -36,7 +36,25 @@ impl Project {
         root_dir: Option<PathBuf>,
         dependencies: Option<crate::emit::Dependencies>,
     ) -> Result<Self> {
-        let mut project = Self::resolve_with_dependencies(path, out_dir, emit, dependencies)?;
+        Self::build_in(
+            current_working_dir()?,
+            path,
+            out_dir,
+            emit,
+            root_dir,
+            dependencies,
+        )
+    }
+
+    pub fn build_in(
+        cwd: PathBuf,
+        path: Option<PathBuf>,
+        out_dir: Option<PathBuf>,
+        emit: Option<Emit>,
+        root_dir: Option<PathBuf>,
+        dependencies: Option<crate::emit::Dependencies>,
+    ) -> Result<Self> {
+        let mut project = Self::resolve_in(cwd, path, out_dir, emit, dependencies)?;
         let root_dir = match (
             root_dir,
             project
@@ -110,7 +128,16 @@ impl Project {
         emit: Option<Emit>,
         dependencies: Option<crate::emit::Dependencies>,
     ) -> Result<Self> {
-        let cwd = current_working_dir()?;
+        Self::resolve_in(current_working_dir()?, path, out_dir, emit, dependencies)
+    }
+
+    fn resolve_in(
+        cwd: PathBuf,
+        path: Option<PathBuf>,
+        out_dir: Option<PathBuf>,
+        emit: Option<Emit>,
+        dependencies: Option<crate::emit::Dependencies>,
+    ) -> Result<Self> {
         let implicit = path.is_none();
         // Explicit inputs resolve against the invocation directory, even across packages.
         let root = if implicit {
@@ -170,7 +197,7 @@ impl Project {
         let source = if let Some(path) = path {
             path
         } else {
-            let source = if let Some(source) = setting("source")? {
+            let mut source = if let Some(source) = setting("source")? {
                 relative(&root, source, "tangi.source")?
             } else if let Some(dir) = local.and_then(|v| v.pointer("/compilerOptions/rootDir")) {
                 relative(
@@ -184,6 +211,9 @@ impl Project {
             } else {
                 root.clone()
             };
+            if let Some(exports) = manifest.as_ref().and_then(|m| m.get("exports")) {
+                include_export_sources(&root, exports, &mut source)?;
+            }
             check_boundary(&root, &source, "source")?;
             source
         };
@@ -195,7 +225,7 @@ impl Project {
         let emit = match emit {
             Some(emit) => emit,
             None => Emit::from_str(setting("emit")?.unwrap_or("ts"), false).map_err(|_| {
-                anyhow::anyhow!("{}: tangi.emit must be ts or js", package.display())
+                anyhow::anyhow!("{}: tangi.emit must be ts, js or dts", package.display())
             })?,
         };
         let dependencies = match dependencies {
@@ -224,6 +254,30 @@ impl Project {
             implicit,
         })
     }
+}
+
+fn include_export_sources(root: &Path, exports: &Value, source: &mut PathBuf) -> Result<()> {
+    match exports {
+        Value::String(value) if value.ends_with(".tg") => {
+            let entry = relative(root, value, "package exports")?;
+            check_boundary(root, &entry, "package exports")?;
+            while !entry.starts_with(&*source) {
+                ensure!(source.pop(), "package export is outside the package");
+            }
+        }
+        Value::Object(entries) => {
+            for entry in entries.values() {
+                include_export_sources(root, entry, source)?;
+            }
+        }
+        Value::Array(entries) => {
+            for entry in entries {
+                include_export_sources(root, entry, source)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 pub(super) fn configured_output(root: &Path, value: &str) -> Result<PathBuf> {

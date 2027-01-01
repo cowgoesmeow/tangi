@@ -2,7 +2,7 @@
 source: crates/tangi-core/tests/collect_boundaries.rs
 expression: emitted.code
 ---
-export async function binding(next: () => Promise<{ ok: true; value: number } | { ok: false; error: string }>) {
+export async function binding(next: () => Promise<{ ok: true; value: number } | { ok: false; error: string }>): Promise<boolean> {
   const value = (await (async () => {
     const $errors: Array<any> = [];
     const $projection2 = ((await next())); if (!$projection2.ok) $errors.push($projection2.error);
@@ -29,7 +29,7 @@ export async function matching(next: () => Promise<{ ok: true; value: number } |
   throw new globalThis.Error("Non-exhaustive match");
 }
 
-export async function direct(next: () => Promise<{ ok: true; value: number } | { ok: false; error: string }>) {
+export async function direct(next: () => Promise<{ ok: true; value: number } | { ok: false; error: string }>): Promise<boolean> {
   return ((await (async () => {
   const $errors: Array<any> = [];
   const $projection8 = ((await next())); if (!$projection8.ok) $errors.push($projection8.error);

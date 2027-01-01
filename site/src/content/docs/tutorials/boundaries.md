@@ -5,7 +5,7 @@ description: Parse a setting, call JavaScript, and decide which failures a calle
 
 A settings screen receives text. A JavaScript SDK can throw. A filesystem call can reject. These are different boundaries: don't make every imported call fallible, and don't let an invalid setting silently become zero.
 
-Use [Tangi 0.51.0 and Bun](/start/). Start with `tangi init boundary-demo`, enter the directory and run `bun install`. Save the following module as `src/settings.tg`.
+Use [Tangi 0.52.0 and Bun](/start/). Start with `tangi init boundary-demo`, enter the directory and run `bun install`. Save the following module as `src/settings.tg`.
 
 ## Reject a half-written number
 

@@ -15,6 +15,86 @@ pub(crate) enum PipeSegment {
 }
 
 impl Formatter<'_> {
+    pub(super) fn fmt_for(&mut self, node: &SyntaxNode) -> Document {
+        let mut docs = Vec::new();
+        let mut needs_space = false;
+        for element in node.children_with_tokens() {
+            match element {
+                rowan::NodeOrToken::Node(child) => {
+                    if needs_space {
+                        docs.push(pretty::str(" "));
+                    }
+                    if child.kind() == SyntaxKind::GROUPED_EXPR {
+                        // This grouping delimits the source, not source parentheses.
+                        for part in child.children_with_tokens() {
+                            match part {
+                                rowan::NodeOrToken::Node(expr) => docs.push(self.fmt_node(&expr)),
+                                rowan::NodeOrToken::Token(token)
+                                    if matches!(
+                                        token.kind(),
+                                        SyntaxKind::COMMENT | SyntaxKind::BLOCK_COMMENT
+                                    ) =>
+                                {
+                                    docs.push(pretty::str(token.text()));
+                                    docs.push(if token.kind() == SyntaxKind::COMMENT {
+                                        pretty::line()
+                                    } else {
+                                        pretty::str(" ")
+                                    });
+                                }
+                                rowan::NodeOrToken::Token(token) if !token.kind().is_trivia() => {
+                                    docs.push(pretty::str(token.text()))
+                                }
+                                _ => {}
+                            }
+                        }
+                    } else {
+                        docs.push(self.fmt_node(&child));
+                    }
+                    needs_space = true;
+                }
+                rowan::NodeOrToken::Token(token)
+                    if matches!(
+                        token.kind(),
+                        SyntaxKind::COMMENT | SyntaxKind::BLOCK_COMMENT
+                    ) =>
+                {
+                    if needs_space {
+                        docs.push(pretty::str(" "));
+                    }
+                    docs.push(pretty::str(token.text()));
+                    docs.push(if token.kind() == SyntaxKind::COMMENT {
+                        pretty::line()
+                    } else {
+                        pretty::str(" ")
+                    });
+                    needs_space = false;
+                }
+                rowan::NodeOrToken::Token(token) if !token.kind().is_trivia() => {
+                    match token.kind() {
+                        SyntaxKind::COMMA => {
+                            docs.push(pretty::str(", "));
+                            needs_space = false;
+                        }
+                        SyntaxKind::R_PAREN => {
+                            docs.push(pretty::str(")"));
+                            needs_space = true;
+                        }
+                        _ => {
+                            if needs_space {
+                                docs.push(pretty::str(" "));
+                            }
+                            docs.push(pretty::str(token.text()));
+                            needs_space = token.kind() != SyntaxKind::L_PAREN;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        pretty::concat(docs)
+    }
+
     // ── Block ───────────────────────────────────────────────────
 
     pub(crate) fn fmt_block(&mut self, node: &SyntaxNode) -> Document {
@@ -294,7 +374,10 @@ impl Formatter<'_> {
 
     fn fmt_match_arm(&mut self, node: &SyntaxNode) -> Document {
         let mut parts = Vec::new();
-        if let Some(pattern) = node.children().find(|c| c.kind() == SyntaxKind::PATTERN) {
+        for pattern in node.children().filter(|c| c.kind() == SyntaxKind::PATTERN) {
+            if !parts.is_empty() {
+                parts.push(pretty::str(" | "));
+            }
             parts.push(self.fmt_pattern(&pattern));
         }
 
@@ -380,6 +463,16 @@ impl Formatter<'_> {
 
     #[allow(clippy::too_many_lines)]
     pub(crate) fn fmt_pattern(&mut self, node: &SyntaxNode) -> Document {
+        if let Some(target) = node
+            .children()
+            .find(|child| child.kind() == SyntaxKind::TYPE_EXPR)
+            && node
+                .children_with_tokens()
+                .filter_map(|child| child.into_token())
+                .any(|token| token.kind() == SyntaxKind::IDENT && token.text() == "is")
+        {
+            return pretty::concat([pretty::str("is "), self.fmt_type_expr(&target)]);
+        }
         let sub_patterns: Vec<_> = node
             .children()
             .filter(|c| c.kind() == SyntaxKind::PATTERN)
@@ -567,6 +660,7 @@ impl Formatter<'_> {
                         SyntaxKind::GREATER_EQUAL => Some(">="),
                         SyntaxKind::AMP_AMP => Some("&&"),
                         SyntaxKind::PIPE_PIPE => Some("||"),
+                        SyntaxKind::IDENT if phase == 1 && tok.text() == "is" => Some("is"),
                         SyntaxKind::IDENT if phase == 1 && tok.text() == "implies" => {
                             Some("implies")
                         }

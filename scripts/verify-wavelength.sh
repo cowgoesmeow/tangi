@@ -5,8 +5,8 @@ script_root=$(cd "$(dirname "$0")" && pwd)
 source_root=$(realpath -e "${1:?pass the wavelength-floe workspace}")
 [[ $source_root == "$(realpath -e "$HOME/hobby/wavelength-floe")" ]]
 previous=$(realpath -e "${2:?pass the previous compiler}")
-[[ $("$previous" --version) == "tangi 0.50.0" ]] || {
-  echo 'The control must be the published Tangi 0.50.0 compiler' >&2
+[[ $("$previous" --version) == "tangi 0.51.0" ]] || {
+  echo 'The control must be the published Tangi 0.51.0 compiler' >&2
   exit 1
 }
 stages=(install)
@@ -15,8 +15,8 @@ if [[ -n ${3:-} ]]; then
   candidate=$(realpath -e "$3")
   previous_version=$("$previous" --version)
   candidate_version=$("$candidate" --version)
-  if [[ $candidate_version != "tangi 0.51.0" ]]; then
-    echo 'Pass the Tangi 0.51.0 candidate for the upgrade rehearsal' >&2
+  if [[ $candidate_version != "tangi 0.52.0" ]]; then
+    echo 'Pass the Tangi 0.52.0 candidate for the upgrade rehearsal' >&2
     exit 1
   fi
   stages+=(upgrade mixed rollback)
@@ -112,9 +112,9 @@ type Contracts = [
 ];
 interface Month { ordinal: number }
 interface Experience<T> {
-  isCurrent: boolean | null | undefined;
-  startYear: number | null | undefined;
-  endYear: number | null | undefined;
+  isCurrent?: boolean | null | undefined;
+  startYear?: number | null | undefined;
+  endYear?: number | null | undefined;
   startMonth: T;
   endMonth: T;
 }
@@ -162,15 +162,7 @@ for stage in "${stages[@]}"; do
   if [[ $stage == upgrade || $stage == mixed ]]; then cli=$candidate; fi
   ln -sfn "$cli" "bin/$language"
   echo "$stage: $("$cli" --version)"
-  # 0.50 required trusted imports for native calls. Change only the staged
-  # source; rollback must restore the spelling as well as the executable.
-  if [[ $stage == upgrade ]]; then
-    sed -i 's/^import trusted /import /' packages/testcore/src/index.tg
-    cp -R packages/testcore/src "$work/original-sources/upgraded"
-  elif [[ $stage == rollback ]]; then
-    cp "$work/original-sources/testcore/index.tg" packages/testcore/src/index.tg
-  fi
-  # Never let a successful prior stage's outputs satisfy the next compiler.
+  # Each stage starts with unchanged Tangi sources.
   rm -rf internal packages/core/dist packages/core/.floe packages/core/.tangi packages/testcore/dist packages/testcore/.floe packages/testcore/.tangi
   (
     cd packages/core
@@ -203,17 +195,12 @@ for stage in "${stages[@]}"; do
     --module NodeNext --target ES2022 --declaration --emitDeclarationOnly \
     --outDir internal packages/core/src/generated/experience.ts
   sha256sum internal/experience.d.ts >> "$work/$stage.types"
-  # 0.51 permits omission of Option fields on both records and constructor inputs.
-  # Require that exact change and no others, including on the private helper.
+  # Public and internal declarations must retain the installed API.
   for file in packages/core/dist/generated/{confirmation,search-activity}.d.ts internal/experience.d.ts; do
     if [[ $stage == install ]]; then
       cp "$file" "$work/$(basename "$file")"
-    elif [[ $stage == rollback ]]; then
-      cmp "$work/$(basename "$file")" "$file"
     else
-      sed -E 's/^([[:space:]]*)(active|userId|requestedEmail|isCurrent|startYear|endYear|searchLocation|volunteerRoleId|isBusinessProfile): /\1\2?: /' \
-        "$work/$(basename "$file")" | diff -u - \
-          <(sed -E 's/^([[:space:]]*)"([[:alnum:]_]+)"(\??: )/\1\2\3/' "$file")
+      cmp "$work/$(basename "$file")" "$file"
     fi
   done
   (cd packages/testcore && bun run test)
@@ -225,22 +212,16 @@ for stage in "${stages[@]}"; do
       if [[ $stage == install ]]; then
         "$previous" api snapshot "${api[@]}" --output "$work/installed.json"
       else
-        # API checking also resolves the package's source entry. On rollback
-        # only the restored compiler understands the restored import syntax.
         "$cli" api check "$work/installed.json" "${api[@]}" --json
         "$cli" api check "$work/installed.json" "${api[@]}" --rollback --json
       fi
     )
   fi
-  if [[ $stage == upgrade || $stage == mixed ]]; then
-    sed -E '/^interface Experience<T> \{/,/^}/s/^  (isCurrent|startYear|endYear): /  \1?: /' "$work/contracts.ts.in" > consumer/contracts.ts
-    cat >> consumer/contracts.ts <<'TS'
+  cp "$work/contracts.ts.in" consumer/contracts.ts
+  cat >> consumer/contracts.ts <<'TS'
 const monthsOnly = { startMonth: { ordinal: 1 }, endMonth: { ordinal: 2 } };
 compareExperience(monthsOnly, experience, false, (left, right) => left.ordinal - right.ordinal);
 TS
-  else
-    cp "$work/contracts.ts.in" consumer/contracts.ts
-  fi
   "$source_root/packages/testcore/node_modules/.bin/tsc" -p consumer/tsconfig.json
   for runtime in node bun; do
     "$runtime" --input-type=module -e '
@@ -274,7 +255,6 @@ TS
   fi
   diff -r "$work/original-sources/core" "packages/core/src/$language"
   expected=testcore
-  if [[ $stage == upgrade || $stage == mixed ]]; then expected=upgraded; fi
   diff -r "$work/original-sources/$expected" packages/testcore/src
   echo "PASS Wavelength $stage"
 done
