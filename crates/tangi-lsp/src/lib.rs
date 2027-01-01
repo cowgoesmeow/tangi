@@ -1,8 +1,10 @@
 mod attributes;
+mod build_actions;
 mod code_actions;
 mod completion;
 mod completions;
 mod config;
+mod contract_navigation;
 mod goto_def;
 mod handlers;
 mod hover;

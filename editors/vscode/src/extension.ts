@@ -432,13 +432,13 @@ export async function activate(context: vscode.ExtensionContext) {
     },
   };
   }
-  function command(id: string, handler: () => PromiseLike<unknown>, trusted = true) {
+  function command(id: string, handler: (resource?: string) => PromiseLike<unknown>, trusted = true) {
     context.subscriptions.push(
-      commands.registerCommand(`tangi.${id}`, async () => {
+      commands.registerCommand(`tangi.${id}`, async (resource?: string) => {
         if (trusted && !workspace.isTrusted)
           return window.showWarningMessage("Trust this workspace before running Tangi.");
         try {
-          await handler();
+          await handler(resource);
         } catch (error) {
           report(error);
         }
@@ -449,7 +449,18 @@ export async function activate(context: vscode.ExtensionContext) {
   const taskOutput = window.createOutputChannel("Tangi tasks");
   context.subscriptions.push(taskDiagnostics, taskOutput);
   let taskChanges: Set<string> | undefined;
+  let automaticBuilds = Promise.resolve();
   context.subscriptions.push(
+    workspace.onDidSaveTextDocument(document => {
+      if (!workspace.isTrusted || document.languageId !== "tangi" || document.uri.scheme !== "file" ||
+        workspace.getConfiguration("tangi", document.uri).get<boolean>("build.auto", false) !== true) return;
+      const uri = document.uri.toString();
+      automaticBuilds = automaticBuilds.then(async () => {
+        if (closing || !workspace.isTrusted ||
+          workspace.getConfiguration("tangi", document.uri).get<boolean>("build.auto", false) !== true) return;
+        await task("build", false, uri, true);
+      }).catch(report);
+    }),
     workspace.onDidChangeTextDocument(event => {
       taskChanges?.add(event.document.uri.fsPath);
       for (const value of projects.values()) value.refreshInputs(event.document.uri.fsPath);
@@ -470,15 +481,15 @@ export async function activate(context: vscode.ExtensionContext) {
       if (removed) disposeProject(removed);
     }),
   );
-  async function task(kind: "check" | "build" | "test", nearest = false) {
+  async function task(kind: "check" | "build" | "test", nearest = false, resource?: string, automatic = false) {
     const changes = taskChanges = new Set<string>();
     try {
-      await runTask(kind, nearest, changes);
+      await runTask(kind, nearest, changes, resource, automatic);
     } finally {
       if (changes === taskChanges) taskChanges = undefined;
     }
   }
-  async function runTask(kind: "check" | "build" | "test", nearest: boolean, changes: Set<string>) {
+  async function runTask(kind: "check" | "build" | "test", nearest: boolean, changes: Set<string>, resource?: string, automatic = false) {
     const versions = new Map(workspace.textDocuments.map(document => [document.uri.toString(), document.version]));
     function current() {
       if (changes !== taskChanges || closing) return false;
@@ -488,21 +499,23 @@ export async function activate(context: vscode.ExtensionContext) {
           versions.get(document.uri.toString()) === document.version)));
     }
     const editor = window.activeTextEditor;
-    if (!editor || editor.document.languageId !== "tangi" || editor.document.uri.scheme !== "file")
+    const document = resource ? await workspace.openTextDocument(vscode.Uri.parse(resource)) : editor?.document;
+    if (!document || document.languageId !== "tangi" || document.uri.scheme !== "file")
       throw new Error("Open a saved Tangi file first.");
-    const root = await projectRoot(editor.document.uri.fsPath);
+    const root = await projectRoot(document.uri.fsPath);
     const inputs = await collectInputs(root);
     if (workspace.textDocuments.some(document => document.isDirty &&
       (document.isUntitled || inputs.affects(document.uri.fsPath))))
       throw new Error(`Save modified project buffers before running ${kind}.`);
-    const selected = await projectCompiler(editor.document.uri, root);
+    const selected = await projectCompiler(document.uri, root);
     const args: string[] = [kind];
     const [major, minor] = selected.version.split(".").map(Number);
     if (major > 0 || minor >= 31) args.push("--diagnostics-json");
     if (nearest) {
+      if (!editor || editor.document !== document) throw new Error("Open the test file first.");
       const name = nearestTest(editor.document.getText(), editor.document.offsetAt(editor.selection.active));
       if (name === undefined) throw new Error("Cursor is not inside a test block.");
-      args.push(editor.document.uri.fsPath, `--filter=${name}`, "--exact");
+      args.push(document.uri.fsPath, `--filter=${name}`, "--exact");
     }
     if (!current()) return;
     taskDiagnostics.clear();
@@ -539,10 +552,30 @@ export async function activate(context: vscode.ExtensionContext) {
     if (!current()) return;
     if (!grouped.size && result.failed) taskOutput.show(true);
     if (result.failed) void window.showErrorMessage(`Tangi ${kind} failed. See Problems or Tangi tasks output.`);
-    else void window.showInformationMessage(`Tangi ${kind} passed.`);
+    else if (!automatic) void window.showInformationMessage(`Tangi ${kind} passed.`);
   }
   command("check", () => task("check"));
-  command("build", () => task("build"));
+  command("build", resource => task("build", false, resource));
+  command("watch", async resource => {
+    const document = resource ? await workspace.openTextDocument(vscode.Uri.parse(resource)) : window.activeTextEditor?.document;
+    if (!document || document.languageId !== "tangi" || document.uri.scheme !== "file")
+      throw new Error("Open a saved Tangi file first.");
+    const root = await projectRoot(document.uri.fsPath);
+    if (vscode.tasks.taskExecutions.some(execution => execution.task.definition.type === "tangi" && execution.task.definition.root === root))
+      return;
+    const inputs = await collectInputs(root);
+    if (workspace.textDocuments.some(buffer => buffer.isDirty && inputs.affects(buffer.uri.fsPath)))
+      throw new Error("Save modified project buffers before starting watch.");
+    const selected = await projectCompiler(document.uri, root);
+    const watch = new vscode.Task(
+      { type: "tangi", root }, workspace.getWorkspaceFolder(document.uri) ?? vscode.TaskScope.Workspace,
+      "Watch package and dependencies", "Tangi",
+      new vscode.ProcessExecution(selected.path, ["watch", "--explain"], { cwd: root }),
+    );
+    watch.isBackground = true;
+    watch.group = vscode.TaskGroup.Build;
+    await vscode.tasks.executeTask(watch);
+  });
   command("test", () => task("test"));
   command("testNearest", () => task("test", true));
   command("openDocs", () => vscode.env.openExternal(vscode.Uri.parse(`${docs}/`)), false);

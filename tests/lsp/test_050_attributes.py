@@ -24,7 +24,7 @@ const user = User { name: "Ada" }
 """
 
 
-@pytest.mark.parametrize("prefix,label", [("#[opa", "opaque"), ("#[der", "derive"), ("#[derive(Pa", "Patch"), ("#[validate(fn(x) { true }, mes", "message")])
+@pytest.mark.parametrize("prefix,label", [("#[cla", "class"), ("#[sati", "satisfies"), ("#[over", "overload"), ("#[opa", "opaque"), ("#[der", "derive"), ("#[derive(Pa", "Patch"), ("#[validate(fn(x) { true }, mes", "message")])
 def test_attribute_completion(lsp, tmp_path, prefix, label):
     uri = (tmp_path / "attribute.tg").as_uri()
     open_doc(lsp, uri, prefix)

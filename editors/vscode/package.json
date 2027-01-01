@@ -2,8 +2,8 @@
   "name": "tangi",
   "displayName": "Tangi",
   "description": "Write Tangi alongside TypeScript with inline diagnostics, completions, go to definition, rename and formatting for .tg files.",
-  "version": "0.51.0",
-  "tangiRelease": "0.51.0",
+  "version": "0.52.0",
+  "tangiRelease": "0.52.0",
   "homepage": "https://tangi.cowgoesmoo.org/projects/editor/",
   "capabilities": {
     "untrustedWorkspaces": {
@@ -70,6 +70,7 @@
       { "command": "tangi.compilerMenu", "title": "Tangi: Compiler Menu" },
       { "command": "tangi.check", "title": "Tangi: Check" },
       { "command": "tangi.build", "title": "Tangi: Build" },
+      { "command": "tangi.watch", "title": "Tangi: Watch Package and Dependencies" },
       { "command": "tangi.test", "title": "Tangi: Test" },
       { "command": "tangi.testNearest", "title": "Tangi: Test Nearest" },
       { "command": "tangi.installCompiler", "title": "Tangi: Install Compiler" },
@@ -87,6 +88,7 @@
     "configuration": {
       "title": "Tangi",
       "properties": {
+        "tangi.build.auto": { "type": "boolean", "scope": "resource", "default": false, "description": "Build saved Tangi packages and their dependencies after save. Disabled by default; never publishes unsaved editor overlays." },
         "tangi.codeLens.enabled": { "type": "boolean", "default": true, "description": "Show Run and Test links above Tangi source." },
         "tangi.navigation.enabled": { "type": "boolean", "default": true, "description": "Follow definitions and references across TypeScript and Tangi." },
         "tangi.compiler.checkForUpdates": { "type": "boolean", "scope": "machine", "default": true, "description": "Check signed compiler releases at most daily." },
@@ -109,7 +111,7 @@
           "scope": "resource",
           "default": "bundled",
           "pattern": "^(bundled|(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*))$",
-          "description": "Use the extension-matched release (bundled) or require an exact Tangi version, e.g. 0.51.0. Only releases with embedded checksums can be downloaded."
+          "description": "Use the extension-matched release (bundled) or require an exact Tangi version, e.g. 0.52.0. Only releases with embedded checksums can be downloaded."
         },
         "tangi.compiler.useMise": {
           "type": "boolean",

@@ -274,8 +274,17 @@ impl TangiLsp {
 
         // ── Dot-access field completions ────────────────────────
         let members = if let Some(member) = member {
+            let key = tangi_core::interop::native::expression_symbol_key(
+                member.receiver_span.start,
+                member.receiver_span.end,
+            );
+            let receiver_type = if doc.foreign.contains_key(&key) {
+                key
+            } else {
+                member.receiver_type.to_string()
+            };
             Some(super::completion::type_field_completions(
-                &member.receiver_type.to_string(),
+                &receiver_type,
                 &prefix,
                 &doc.type_map,
                 &doc.index,

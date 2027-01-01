@@ -1,0 +1,158 @@
+======================
+Checked JavaScript boundaries
+======================
+
+#[satisfies(Reader)]
+#[class]
+export struct Store { private key: string }
+fn valid(input: unknown): input is string { input is string }
+#[overload]
+export fn describe(kind: Kind) {
+  match kind { "a" | "b" -> true, "c" -> false }
+}
+fn copy<T: Reader = Store>(source: T) {
+  try { for (key, value) in source { write(key, value) } }
+  catch (error: Error) { match error { is TypeError -> false, _ -> true } }
+  catch (other) { throw other }
+}
+async fn stream(items: Stream) { for await item in items { send(item) } }
+
+---
+
+(source_file
+  (attributed_declaration
+    (attribute
+      (identifier)
+      (attribute_argument
+        (primary_expression
+          (type_identifier))))
+    (attribute
+      (identifier))
+    (export_declaration
+      (struct_declaration
+        (type_identifier)
+        (record_type
+          (record_field
+            (identifier)
+            (primitive_type))))))
+  (function_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (identifier)
+        (primitive_type)))
+    (type_predicate
+      (identifier)
+      (primitive_type))
+    (block
+      (expression_statement
+        (is_expression
+          (primary_expression
+            (identifier))
+          (primitive_type)))))
+  (attributed_declaration
+    (attribute
+      (identifier))
+    (export_declaration
+      (function_declaration
+        (identifier)
+        (parameter_list
+          (parameter
+            (identifier)
+            (type_identifier)))
+        (block
+          (expression_statement
+            (match_expression
+              (primary_expression
+                (identifier))
+              (match_arm
+                (literal_pattern
+                  (string
+                    (string_content)))
+                (literal_pattern
+                  (string
+                    (string_content)))
+                (primary_expression
+                  (boolean)))
+              (match_arm
+                (literal_pattern
+                  (string
+                    (string_content)))
+                (primary_expression
+                  (boolean)))))))))
+  (function_declaration
+    (identifier)
+    (type_parameters
+      (type_identifier)
+      (type_identifier)
+      (type_identifier))
+    (parameter_list
+      (parameter
+        (identifier)
+        (type_identifier)))
+    (block
+      (expression_statement
+        (primary_expression
+          (try_expression
+            (block
+              (expression_statement
+                (for_expression
+                  (identifier)
+                  (identifier)
+                  (primary_expression
+                    (identifier))
+                  (block
+                    (expression_statement
+                      (call_expression
+                        (primary_expression
+                          (identifier))
+                        (argument_list
+                          (argument
+                            (primary_expression
+                              (identifier)))
+                          (argument
+                            (primary_expression
+                              (identifier))))))))))
+            (identifier)
+            (type_identifier)
+            (block
+              (expression_statement
+                (match_expression
+                  (primary_expression
+                    (identifier))
+                  (match_arm
+                    (type_identifier)
+                    (primary_expression
+                      (boolean)))
+                  (match_arm
+                    (wildcard_pattern)
+                    (primary_expression
+                      (boolean))))))
+            (identifier)
+            (block
+              (expression_statement
+                (primary_expression
+                  (throw_expression
+                    (primary_expression
+                      (identifier)))))))))))
+  (function_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (identifier)
+        (type_identifier)))
+    (block
+      (expression_statement
+        (for_expression
+          (identifier)
+          (primary_expression
+            (identifier))
+          (block
+            (expression_statement
+              (call_expression
+                (primary_expression
+                  (identifier))
+                (argument_list
+                  (argument
+                    (primary_expression
+                      (identifier))))))))))))

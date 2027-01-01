@@ -3,6 +3,18 @@ use tower_lsp::lsp_types::{CompletionItem, CompletionItemKind};
 
 const ATTRIBUTES: &[(&str, &str)] = &[
     (
+        "overload",
+        "Expose an exhaustive literal match as checked call signatures.",
+    ),
+    (
+        "class",
+        "Use JS identity, prototype methods and optional base initialization.",
+    ),
+    (
+        "satisfies",
+        "Check the complete public shape without widening it.",
+    ),
+    (
         "opaque",
         "Restrict construction and representation access to the defining module.",
     ),

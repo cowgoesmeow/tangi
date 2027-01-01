@@ -116,6 +116,12 @@ local function run(buf, command, extra)
     if not current_run() then return end
     local argv = require('tangi').command(command)
     vim.list_extend(argv, extra or {})
+    if command == 'watch' then
+      vim.cmd('botright new')
+      vim.bo.bufhidden = 'wipe'
+      if vim.fn.jobstart(argv, { cwd = root, term = true }) <= 0 then warn('could not start watch') end
+      return
+    end
     local options, structured = { cwd = root, text = true }, false
     local function finished(result)
       if not current_run() then return end
@@ -256,6 +262,7 @@ function M.setup()
     Format = M.format, Import = function(buf) action(buf, false) end,
     Annotate = function(buf) action(buf, true) end, Functions = functions,
     Check = function(buf) run(buf, 'check') end, Build = function(buf) run(buf, 'build') end,
+    Watch = function(buf) run(buf, 'watch', { '--explain' }) end,
     Test = function(buf) run(buf, 'test') end, TestNearest = nearest,
     Info = function(buf)
       local client = client_for(buf)
@@ -266,6 +273,22 @@ function M.setup()
     end,
     Restart = restart,
   }
+  for _, name in ipairs({ 'Build', 'Watch' }) do
+    vim.lsp.commands['tangi.' .. name:lower()] = function(command, context)
+      local buf = context.bufnr
+      if not buf or not api.nvim_buf_is_loaded(buf) or vim.bo[buf].filetype ~= 'tangi' then return end
+      if not command.arguments or command.arguments[1] ~= vim.uri_from_bufnr(buf) then return end
+      commands[name](buf)
+    end
+  end
+  api.nvim_create_autocmd('BufWritePost', {
+    group = api.nvim_create_augroup('TangiAutoBuild', { clear = true }),
+    pattern = '*.tg', callback = function(event)
+      if vim.g.tangi_build_on_save == true and vim.bo[event.buf].filetype == 'tangi' then
+        commands.Build(event.buf)
+      end
+    end,
+  })
   local function attach(buf)
     for name, callback in pairs(commands) do
       api.nvim_buf_create_user_command(buf, 'Tangi' .. name, function()
