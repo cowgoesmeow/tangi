@@ -21,7 +21,7 @@ export enum ApiError { Network(NetworkError), Missing, }
         root.join("main.tg"),
         r#"
 import { ProductId, OrderId, SortOrder, NetworkError, ApiError } from "./types"
-import trusted { state } from "./sdk"
+import { state } from "./sdk"
 export fn product(): ProductId { ProductId(Math.floor(2.5)) }
 export fn order(): OrderId { OrderId(Math.floor(3.5)) }
 export fn error(): ApiError { ApiError.Network(NetworkError.RequestFailed(message: "offline")) }

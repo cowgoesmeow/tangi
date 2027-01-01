@@ -213,23 +213,34 @@ export function argument(mode: number, position: number): number {
         (
             "main.tg",
             r#"import { sync, later, nested } from "risky"
-import trusted { argument } from "./arguments"
-export fn call(mode: number): Result<number, Error> { sync(argument(mode, 1), argument(mode, 2)) }
-export async fn delay(mode: number): Result<number, Error> { later(argument(mode, 1), argument(mode, 2)) |> await }
-export fn payload(): Result<Result<number, string>, Error> { nested() }
+import { argument } from "./arguments"
+export fn call(mode: number): Result<number, Error> {
+    const first = argument(mode, 1)
+    const second = argument(mode, 2)
+    Result.try(() => sync(first, second), mapErr: Error.fromUnknown)
+}
+export async fn delay(mode: number): Result<number, Error> {
+    const first = argument(mode, 1)
+    const second = argument(mode, 2)
+    Result.try(() => later(first, second), mapErr: Error.fromUnknown).await
+}
+export fn payload(): Result<Result<number, string>, Error> { Result.try(() => nested(), mapErr: Error.fromUnknown) }
 export async fn piped(mode: number): Result<number, Error> {
-    argument(mode, 1) |> later(argument(mode, 2)) |> await
+    const first = argument(mode, 1)
+    const second = argument(mode, 2)
+    Result.try(() => first |> later(second), mapErr: Error.fromUnknown).await
 }
 export async fn captured(mode: number): Result<number, Error> {
     const invoke = later(argument(mode, 1), _)
-    invoke(argument(mode, 2)) |> await
+    const second = argument(mode, 2)
+    Result.try(() => invoke(second), mapErr: Error.fromUnknown).await
 }
 "#,
         ),
         (
             "trusted.tg",
-            r#"import trusted { sync, later } from "risky"
-import trusted { argument } from "./arguments"
+            r#"import { sync, later } from "risky"
+import { argument } from "./arguments"
 export fn call(mode: number): number { sync(argument(mode, 1), argument(mode, 2)) }
 export async fn delay(mode: number): number { later(argument(mode, 1), argument(mode, 2)) |> await }
 "#,
@@ -276,7 +287,7 @@ main().catch(e => { throw e; });
 }
 
 #[test]
-fn untrusted_effects_scope_identity_cause_and_promise_result_contract() {
+fn explicit_result_try_scope_identity_cause_and_promise_result_contract() {
     let dir = project();
     let root = dir.path();
     compile(root, "main.tg");
@@ -341,7 +352,7 @@ const {events, error} = require('risky');
 }
 
 #[test]
-fn untrusted_generic_rest_calls_preserve_types_and_source_names() {
+fn explicitly_caught_generic_rest_calls_preserve_types_and_source_names() {
     let dir = fixture(&[
         (
             "node_modules/generic/package.json",
@@ -359,23 +370,23 @@ fn untrusted_generic_rest_calls_preserve_types_and_source_names() {
             "main.tg",
             r#"import { first, make } from "generic"
 export fn call(select: string, args: string, error: string, receiver: string): Result<string, Error> {
-    first<string>(select, args, error, receiver)
+    Result.try(() => first<string>(select, args, error, receiver), mapErr: Error.fromUnknown)
 }
 export fn inferred(select: number, args: number, error: number, receiver: number): Result<number, Error> {
-    first(select, args, error, receiver)
+    Result.try(() => first(select, args, error, receiver), mapErr: Error.fromUnknown)
 }
 export fn boxed(value: string): Result<string, Error> {
-    const api = make()?
-    const result = api.box(first(value, value, value, value)?)?
+    const api = make()
+    const result = Result.try(() => api.box(first(value, value, value, value)), mapErr: Error.fromUnknown)?
     Ok(result.item)
 }
 export fn chosen(value: string): Result<string, Error> {
-    const api = make()?
-    api.choose(value)
+    const api = make()
+    Result.try(() => api.choose(value), mapErr: Error.fromUnknown)
 }
 export fn chosenNumber(Reflect: number): Result<number, Error> {
-    const api = make()?
-    api.choose(Reflect)
+    const api = make()
+    Result.try(() => api.choose(Reflect), mapErr: Error.fromUnknown)
 }
 "#,
         ),
@@ -442,15 +453,15 @@ exports.literal = values => values[0];
         (
             "main.tg",
             r#"import { sum, nested, pair, readonlyValues, mutability, literal } from "arrays"
-export fn total(): Result<number, Error> { sum([1, 2]) }
-export fn nestedTotal(): Result<number, Error> { nested({ rows: [[1, 2]] }) }
-export fn exactPair(): Result<string, Error> { pair(["left", "right"]) }
-export fn mutableChoice(): Result<"mutable", Error> { mutability([1, 2]) }
+export fn total(): Result<number, Error> { Result.try(() => sum([1, 2]), mapErr: Error.fromUnknown) }
+export fn nestedTotal(): Result<number, Error> { Result.try(() => nested({ rows: [[1, 2]] }), mapErr: Error.fromUnknown) }
+export fn exactPair(): Result<string, Error> { Result.try(() => pair(["left", "right"]), mapErr: Error.fromUnknown) }
+export fn mutableChoice(): Result<"mutable", Error> { Result.try(() => mutability([1, 2]), mapErr: Error.fromUnknown) }
 export fn readonlyChoice(): Result<"readonly", Error> {
-    const values = readonlyValues()?
-    mutability(values)
+    const values = readonlyValues()
+    Result.try(() => mutability(values), mapErr: Error.fromUnknown)
 }
-export fn firstLiteral(): Result<"left", Error> { literal(["left", "right"]) }
+export fn firstLiteral(): Result<"left", Error> { Result.try(() => literal(["left", "right"]), mapErr: Error.fromUnknown) }
 "#,
         ),
     ]);
@@ -484,7 +495,7 @@ fn trusted_explicit_this_methods_remain_bound_when_partially_applied() {
         ),
         (
             "main.tg",
-            r#"import trusted { api } from "receiver"
+            r#"import { api } from "receiver"
 export fn partial(value: string): string {
     const choose = api.choose(_)
     choose(value)
@@ -533,9 +544,13 @@ fn guarded_partial_holes_retain_the_original_foreign_parameter() {
         (
             "main.tg",
             r#"import { message, labeled } from "messages"
-export fn handler(): (Error) -> Result<string, Error> { message(_) }
+export fn handler(): (Error) -> Result<string, Error> {
+    const invoke = message(_)
+    (error) => Result.try(() => invoke(error), mapErr: Error.fromUnknown)
+}
 export fn labeledHandler(label: string): (Error, Error) -> Result<string, Error> {
-    labeled(label, _, _)
+    const invoke = labeled(label, _, _)
+    (first, second) => Result.try(() => invoke(first, second), mapErr: Error.fromUnknown)
 }
 "#,
         ),
@@ -567,11 +582,11 @@ console.log(text);
 }
 
 #[test]
-fn trusted_and_untrusted_calls_still_require_numeric_arguments() {
+fn native_calls_still_require_numeric_arguments() {
     let dir = project();
-    for trust in ["", "trusted "] {
+    {
         let source = format!(
-            "import {trust}{{ sync, later }} from \"risky\"\nexport fn invalid(): number {{ sync(\"wrong\", 2) }}\nexport async fn invalidAsync(): number {{ later(\"wrong\", 2) |> await }}\n"
+            "import {{ sync, later }} from \"risky\"\nexport fn invalid(): number {{ sync(\"wrong\", 2) }}\nexport async fn invalidAsync(): number {{ later(\"wrong\", 2) |> await }}\n"
         );
         std::fs::write(dir.path().join("bad.tg"), &source).expect("invalid source");
         let output = super::build_file(dir.path(), "bad.tg");

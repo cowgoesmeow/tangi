@@ -17,7 +17,7 @@ fn packed_object_callbacks_and_argument_dependencies_keep_contextual_types() {
     harness::verify_packed_domain(
         SDK,
         r#"
-import trusted { transform, apply, summarize } from "@qualification/sdk"
+import { transform, apply, summarize } from "@qualification/sdk"
 export fn lengths(values: Array<string>) {
     transform(values, { map: (value) => value.length })
 }
@@ -60,7 +60,7 @@ fn contextual_foreign_object_callbacks_reject_unknown_fields_before_emitting() {
     std::fs::write(
         domain.join("src/index.tg"),
         r#"
-import trusted { summarize } from "@qualification/sdk"
+import { summarize } from "@qualification/sdk"
 export fn invalid() {
     summarize({ row: { name: "Ada", score: 42 }, render: (row) => row.missing })
 }

@@ -6,8 +6,8 @@ fn literal_union_returns_survive_exports_imports_and_declarations() {
         (
             "keys.tg",
             r#"
-export type Field = OneOf<"img_url", "background_img_url">
-export type Key = OneOf<"imgUrl", "backgroundImgUrl">
+export type Field = "img_url" | "background_img_url"
+export type Key = "imgUrl" | "backgroundImgUrl"
 export fn imageKey(field: Field): Key {
     match field {
         "img_url" -> "imgUrl",
@@ -102,7 +102,7 @@ fn literal_union_review_async_wrappers_concat_partial_and_pipes() {
         (
             "keys.tg",
             r#"
-export type Key = OneOf<"a", "b">
+export type Key = "a" | "b"
 export fn choose(flag: boolean) { if flag { "a" } else { "b" } }
 export async fn later(flag: boolean) { if flag { "a" } else { "b" } }
 export fn select(key: Key, flag: boolean): Key { if flag { key } else { "b" } }
@@ -219,7 +219,7 @@ fn nested_result_returns_stop_at_the_first_failure_in_source_order() {
         ("counter.ts", RECORDER),
         (
             "main.tg",
-            r#"import trusted { record } from "./counter"
+            r#"import { record } from "./counter"
 fn join(a: number, b: number, c: number): number { a + b + c }
 export fn invoke(input: Result<number, string>): Result<number, string> {
     Ok(join(record(1), input?, record(2)))
@@ -267,7 +267,7 @@ fn lazy_match_and_boolean_paths_do_not_run_unselected_unwraps() {
         ("counter.ts", RECORDER),
         (
             "main.tg",
-            r#"import trusted { record } from "./counter"
+            r#"import { record } from "./counter"
 export fn choose(flag: boolean, input: Result<number, string>): Result<number, string> {
     match flag {
         true -> Ok(input? + record(10)),
@@ -314,7 +314,7 @@ fn option_returns_accept_falsy_payloads_and_canonicalize_absence() {
         ("counter.ts", RECORDER),
         (
             "main.tg",
-            r#"import trusted { record } from "./counter"
+            r#"import { record } from "./counter"
 export fn option(input: Option<number>): Option<number> { Some(record(1) + input? + record(2)) }
 export fn boolean(input: Option<boolean>): Option<boolean> { Some(input?) }
 "#,
@@ -343,7 +343,7 @@ fn asynchronous_nested_returns_keep_await_in_the_enclosing_async_function() {
         ("counter.ts", RECORDER),
         (
             "main.tg",
-            r#"import trusted { record } from "./counter"
+            r#"import { record } from "./counter"
 export async fn nested(input: Promise<Result<number, string>>): Result<number, string> {
     Ok(record(1) + (input |> await)? + record(2))
 }

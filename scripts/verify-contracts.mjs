@@ -197,13 +197,12 @@ if (!isNone(undefined) || isSome(undefined) || unwrapOr(undefined, 3) !== 3
     const client = major === 0 && minor < 27 ? 'legacy'
       : major === 0 && minor < 35 ? 'consumer' : 'modern';
     rmSync(join(root, 'lib'), { recursive: true, force: true });
-    cpSync('tests/compatibility/0.12/src', join(root, 'lib'), { recursive: true });
+    cpSync(`tests/compatibility/${major > 0 || minor >= 36 ? '0.36' : '0.12'}/src`, join(root, 'lib'), { recursive: true });
     // Keep ownership manifests isolated while testing the same public package.
     if (step) rmSync(join(root, 'output'), { recursive: true });
     migrate(floe ? 'floe' : 'tangi');
     const manifest = read('package.json');
     if (!legacy) run(compiler, 'check', 'lib', '--fix');
-    if (major > 0 || minor >= 36) run(compiler, 'migrate', '--from-035', 'lib');
     const sample = read(`lib/sample.${extension}`);
     const entry = read(`lib/index.${extension}`);
     build(compiler, true);

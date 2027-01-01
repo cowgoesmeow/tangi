@@ -24,7 +24,7 @@ const cases = Array.from({ length: 50 }, (_, i) => i);
 interface Fixture { extension: string; languageId: string; source: (n: number) => string; binary: string; dir: string; runner: string; samples: Samples }
 
 async function measure({ source, binary, dir, runner, samples, extension, languageId }: Fixture) {
-  const mixed = (n: number) => `import trusted { identity } from "./identity"\n${source(n).replace("x +", "identity(x) +")}`;
+  const mixed = (n: number) => `import { identity } from "./identity"\n${source(n).replace("x +", "identity(x) +")}`;
   const file = join(dir, `main.${extension}`);
   const uri = pathToFileURL(file).href;
   const record = (key: Metric, value: number) => (samples[key] ??= []).push(value);

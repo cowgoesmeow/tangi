@@ -24,6 +24,13 @@ pub(super) enum Emit {
     Js,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash, clap::ValueEnum)]
+pub(super) enum Dependencies {
+    #[default]
+    Preserve,
+    Emit,
+}
+
 type Files = BTreeMap<PathBuf, String>;
 type Sources<'a> = BTreeMap<PathBuf, Cow<'a, str>>;
 
@@ -57,6 +64,7 @@ impl<'a> From<&'a CompiledFile> for SourceInput<'a> {
 pub(super) struct OutputLayout<'a> {
     pub prefix: &'a Path,
     pub directory: &'a Path,
+    pub dependencies: Dependencies,
 }
 
 fn output_path<'a>(path: &'a Path, prefix: &Path) -> Result<&'a Path> {
@@ -520,12 +528,90 @@ fn graph_compiler(file: &Path, environment: Option<&Environment>) -> Result<Pack
     Ok(compiler)
 }
 
+fn generated_output(
+    path: &Path,
+    project: &Path,
+    generated: &mut BTreeMap<PathBuf, BTreeSet<PathBuf>>,
+) -> Result<bool> {
+    // A sibling import can contain `..`. Compare the existing file against the
+    // same physical paths the publisher records, never a lexical ancestor of `..`.
+    let canonical;
+    let path = if path
+        .components()
+        .any(|c| c == std::path::Component::ParentDir)
+    {
+        canonical = path.canonicalize()?;
+        canonical.as_path()
+    } else {
+        path
+    };
+    for directory in path
+        .parent()
+        .into_iter()
+        .flat_map(Path::ancestors)
+        .take_while(|directory| directory.starts_with(project))
+    {
+        if !directory.join(".tangi-manifest.json").is_file() {
+            continue;
+        }
+        if !generated.contains_key(directory) {
+            generated.insert(
+                directory.to_owned(),
+                crate::publish::generated_paths(directory)?.collect(),
+            );
+        }
+        if generated[directory].contains(path) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn check_host_identity(
+    source: &Path,
+    project: &Path,
+    generated: &mut BTreeMap<PathBuf, BTreeSet<PathBuf>>,
+) -> Result<()> {
+    for extension in ["ts", "tsx"] {
+        let host = source.with_extension(extension);
+        if !host.is_file() {
+            continue;
+        }
+        let owned = generated_output(&host, project, generated)?;
+        ensure!(
+            owned,
+            "cannot emit Tangi module {} beside existing host module {}: their generated TypeScript module identities conflict\nhelp: rename or move one of these modules; an explicit .tg import selects Tangi but cannot give both modules the same virtual TypeScript identity",
+            source.display(),
+            host.display()
+        );
+    }
+    Ok(())
+}
+
 fn source_graph<'a>(
     cwd: &Path,
     inputs: impl IntoIterator<Item = SourceInput<'a>>,
     traverse: Option<Requests>,
     prefix: &Path,
     environment: Option<&Environment>,
+) -> Result<SourceGraph<'a>> {
+    source_graph_with_dependencies(
+        cwd,
+        inputs,
+        traverse,
+        prefix,
+        environment,
+        Dependencies::Emit,
+    )
+}
+
+fn source_graph_with_dependencies<'a>(
+    cwd: &Path,
+    inputs: impl IntoIterator<Item = SourceInput<'a>>,
+    traverse: Option<Requests>,
+    prefix: &Path,
+    environment: Option<&Environment>,
+    dependencies: Dependencies,
 ) -> Result<SourceGraph<'a>> {
     let _graph = tangi_core::timings::GRAPH.start();
     let mut sources = Sources::new();
@@ -535,8 +621,10 @@ fn source_graph<'a>(
     let mut edges = BTreeMap::new();
     let mut rewrite_maps = BTreeMap::new();
     let mut resolutions = DeploymentRequests::default();
+    let mut generated = BTreeMap::new();
     for input in inputs {
         let source = input.path.canonicalize()?;
+        check_host_identity(&source, cwd, &mut generated)?;
         let path = source_relative_to_cwd(&source, cwd)?.with_extension(if input.has_jsx {
             "tsx"
         } else {
@@ -573,6 +661,7 @@ fn source_graph<'a>(
                     path.set_extension("tsx");
                 }
                 if !sources.contains_key(&path) {
+                    check_host_identity(&file, cwd, &mut generated)?;
                     let compiler = graph_compiler(&file, environment)?;
                     let compiled = compile_checked(&compiler, &file, read_fl_file(&file)?)?;
                     if compiled.has_jsx {
@@ -590,14 +679,28 @@ fn source_graph<'a>(
             };
             let code = sources.get_mut(&path).context("missing module body")?;
             let mut targets = BTreeSet::new();
-            commonjs_dependencies(&file, code, &mut targets, false, Some(&root))?;
+            if dependencies == Dependencies::Emit {
+                commonjs_dependencies(&file, code, &mut targets, false, Some(&root))?;
+            }
             let map = rewrite_inner(
                 &file,
                 path.extension().is_some_and(|ext| ext == "tsx"),
                 code,
                 requests,
                 |name| {
-                    let target = resolutions.resolve(&file, name, &mut targets)?;
+                    let mut resolved = BTreeSet::new();
+                    let target = resolutions.resolve(&file, name, &mut resolved)?;
+                    if dependencies == Dependencies::Preserve
+                        && resolved
+                            .iter()
+                            .any(|path| !path.extension().is_some_and(|ext| ext == "tg"))
+                    {
+                        // The host owns these modules, including their transitive
+                        // facades and type-only edges. Never copy or deploy them.
+                        targets.extend(resolved);
+                        return Ok(None);
+                    }
+                    targets.extend(resolved);
                     validate_deployment_request(&file, target.as_deref().unwrap_or(name), &root)?;
                     Ok(target)
                 },
@@ -609,7 +712,15 @@ fn source_graph<'a>(
             if let Some(map) = map {
                 rewrite_maps.insert(path.clone(), map);
             }
-            pending.extend(targets.iter().cloned());
+            pending.extend(
+                targets
+                    .iter()
+                    .filter(|target| {
+                        dependencies == Dependencies::Emit
+                            || target.extension().is_some_and(|ext| ext == "tg")
+                    })
+                    .cloned(),
+            );
             edges.insert(path, targets);
         }
     }
@@ -827,10 +938,11 @@ fn pin_portable_imports(
 // not original ones. Relocate existing tokens rather than composing in reverse.
 fn relocate_map(map: &SourceMap, rewrite: &SourceMap, interpolate: bool) -> Result<SourceMap> {
     let mut builder = SourceMapBuilder::default();
-    let (source, content) = map
-        .get_source_and_content(0)
-        .context("missing helper source")?;
-    let source = builder.set_source_and_content(source, content);
+    let sources: Vec<_> = map.get_sources().collect();
+    let contents = map
+        .get_source_contents()
+        .map(|content| content.map(AsRef::as_ref))
+        .collect();
     let boundaries: Vec<_> = rewrite.get_tokens().collect();
     let mut tokens = Vec::new();
     for token in map.get_tokens() {
@@ -851,7 +963,7 @@ fn relocate_map(map: &SourceMap, rewrite: &SourceMap, interpolate: bool) -> Resu
             column,
             token.get_src_line(),
             token.get_src_col(),
-            token.get_source_id().map(|_| source),
+            token.get_source_id(),
             token
                 .get_name_id()
                 .and_then(|id| map.get_name(id))
@@ -869,7 +981,7 @@ fn relocate_map(map: &SourceMap, rewrite: &SourceMap, interpolate: bool) -> Resu
                     boundary.get_dst_col(),
                     origin.get_src_line(),
                     origin.get_src_col() + boundary.get_src_col() - origin.get_dst_col(),
-                    origin.get_source_id().map(|_| source),
+                    origin.get_source_id(),
                     origin
                         .get_name_id()
                         .and_then(|id| map.get_name(id))
@@ -883,7 +995,10 @@ fn relocate_map(map: &SourceMap, rewrite: &SourceMap, interpolate: bool) -> Resu
     for (row, column, src_row, src_column, source, name) in tokens {
         builder.add_token(row, column, src_row, src_column, source, name);
     }
-    Ok(builder.into_sourcemap())
+    let mut output = builder.into_sourcemap();
+    output.set_sources(sources);
+    output.set_source_contents(contents);
+    Ok(output)
 }
 
 fn relative_request(from: &Path, target: &Path) -> Result<String> {
@@ -1045,7 +1160,7 @@ pub(super) fn artifacts_reusing(
 pub(super) struct Cache {
     sources: Files,
     outputs: Files,
-    layout: Option<(PathBuf, PathBuf)>,
+    layout: Option<(PathBuf, PathBuf, Dependencies)>,
     #[cfg(test)]
     pub(super) selected: BTreeSet<PathBuf>,
 }
@@ -1108,14 +1223,21 @@ fn expected_outputs(sources: &Sources<'_>, prefix: &Path, mode: Emit) -> Result<
 
 impl Cache {
     fn select_layout(&mut self, layout: &OutputLayout<'_>) {
-        if let Some((prefix, directory)) = &self.layout {
-            if prefix == layout.prefix && directory == layout.directory {
+        if let Some((prefix, directory, dependencies)) = &self.layout {
+            if prefix == layout.prefix
+                && directory == layout.directory
+                && *dependencies == layout.dependencies
+            {
                 return;
             }
             self.sources.clear();
             self.outputs.clear();
         }
-        self.layout = Some((layout.prefix.to_owned(), layout.directory.to_owned()));
+        self.layout = Some((
+            layout.prefix.to_owned(),
+            layout.directory.to_owned(),
+            layout.dependencies,
+        ));
     }
 }
 
@@ -1200,7 +1322,8 @@ fn artifacts_with_selection<'cache>(
     }
     // JS deployment also produces declarations, which need type-only dependencies.
     let traverse = (mode == Emit::Js).then_some(Requests::All);
-    let graph = source_graph(cwd, inputs, traverse, prefix, None)?;
+    let graph =
+        source_graph_with_dependencies(cwd, inputs, traverse, prefix, None, layout.dependencies)?;
     let standalone = selected.is_some();
     let selected = match selected {
         Some(selected) => Some(selected_sources(&graph, &selected)),
@@ -1211,7 +1334,12 @@ fn artifacts_with_selection<'cache>(
     if helpers {
         check_helper_collision(&graph.sources, prefix)?;
     }
-    let mut emitted = emit_typescript_sources(cwd, &graph, mode, selected.as_ref())?;
+    // Restrict emission to our roots: TSRS still checks host dependencies but
+    // preserve mode must not publish the host's JS or declarations.
+    let roots = (layout.dependencies == Dependencies::Preserve)
+        .then(|| graph.sources.keys().cloned().collect());
+    let mut emitted =
+        emit_typescript_sources(cwd, &graph, mode, selected.as_ref().or(roots.as_ref()))?;
     let SourceGraph {
         sources,
         originals,
@@ -1242,8 +1370,8 @@ fn artifacts_with_selection<'cache>(
                 .remove(&name)
                 .with_context(|| format!("missing emitted file {}", name.display()))
         };
-        let rewrite = rewrite_maps.remove(path);
-        let declaration = take("d.ts")?;
+        let source_rewrite = rewrite_maps.remove(path);
+        let mut declaration = take("d.ts")?;
         let path = output_path(path, prefix)?;
         let destination = cwd.join(layout.directory).join(path);
         let location = SourceMapLocation {
@@ -1258,10 +1386,42 @@ fn artifacts_with_selection<'cache>(
             Emit::Js => {
                 let js = path.with_extension("js");
                 let outer = take("js.map")?;
-                let map = compose(&js, code, outer, Some(&location), include_sources, rewrite)?;
+                let mut body = take("js")?;
+                let mut map = compose(
+                    &js,
+                    code,
+                    outer,
+                    Some(&location),
+                    include_sources,
+                    source_rewrite,
+                )?;
+                if layout.dependencies == Dependencies::Preserve {
+                    let rebase = |name: &str| preserved_request(&location, prefix, name);
+                    if let Some(rewrite) =
+                        rewrite_inner(&js, false, &mut body, Requests::All, rebase, true)?
+                    {
+                        let original =
+                            SourceMap::from_json_string(&map).map_err(anyhow::Error::msg)?;
+                        let moved = relocate_map(&original, &rewrite, true)?;
+                        // Keep deployment metadata (including source freshness)
+                        // while moving only generated coordinates and names.
+                        let mut metadata: serde_json::Value = serde_json::from_str(&map)?;
+                        let mut coordinates: serde_json::Value =
+                            serde_json::from_str(&moved.to_json_string())?;
+                        metadata["mappings"] = coordinates["mappings"].take();
+                        metadata["names"] = coordinates["names"].take();
+                        map = metadata.to_string();
+                    }
+                    rewrite(
+                        &path.with_extension("d.ts"),
+                        &mut declaration,
+                        Requests::All,
+                        rebase,
+                    )?;
+                }
                 outputs.insert(path.with_extension("js.map"), map);
                 outputs.insert(path.with_extension("d.ts"), declaration);
-                outputs.insert(js, take("js")?);
+                outputs.insert(js, body);
             }
         }
     }
@@ -1590,9 +1750,7 @@ fn insert_typescript(
     prefix: &Path,
 ) -> Result<()> {
     let mut body = relocate_inline_map(code, location)?;
-    if !prefix.as_os_str().is_empty() {
-        rebase_adapters(path, location, prefix, &mut body, &mut declaration)?;
-    }
+    rebase_adapters(path, location, prefix, &mut body, &mut declaration)?;
     outputs.insert(path.with_extension("d.tg.ts"), declaration);
     outputs.insert(path.to_owned(), body);
     Ok(())
@@ -1633,6 +1791,36 @@ fn rebase_adapters(
         Requests::All,
         rebase,
     )
+}
+
+fn preserved_request(
+    location: &SourceMapLocation<'_>,
+    prefix: &Path,
+    name: &str,
+) -> Result<Option<String>> {
+    // A rewritten explicit .tg edge can have a handwritten .ts facade beside
+    // it. Do not resolve the emitted .js spelling again and make it ambiguous.
+    if let Some(stem) = name.strip_suffix(".js") {
+        let target = location
+            .module
+            .parent()
+            .context("missing module directory")?
+            .join(format!("{stem}.tg"));
+        if target.is_file() {
+            validate_deployment_request(location.module, name, &location.package.join(prefix))?;
+            return Ok(None);
+        }
+    }
+    let mut targets = BTreeSet::new();
+    deployment_target(location.module, name, &mut targets)?;
+    let Some(target) = targets.first() else {
+        return Ok(None);
+    };
+    if target.extension().is_some_and(|ext| ext == "tg") {
+        validate_deployment_request(location.module, name, &location.package.join(prefix))?;
+        return Ok(None);
+    }
+    relative_request(location.parent, target).map(Some)
 }
 
 // Sibling modules commonly share a request (the scale fixture has 999 edges
@@ -1718,10 +1906,19 @@ pub(super) fn deployment_target(
     }
     let stem = name.strip_suffix(".js").unwrap_or(name);
     let mut found = None;
+    let cwd = std::env::current_dir()?;
+    let project = if file.starts_with(&cwd) {
+        cwd
+    } else {
+        super::source_project(file)
+    };
+    let mut generated = BTreeMap::new();
     for suffix in ["", "/index"] {
         for ext in ["tg", "ts", "tsx"] {
             let path = base.join(format!("{stem}{suffix}.{ext}"));
-            if path.is_file() {
+            if path.is_file()
+                && (ext == "tg" || !generated_output(&path, &project, &mut generated)?)
+            {
                 ensure!(
                     found.is_none(),
                     "{}: ambiguous relative module {name}; both TypeScript and Tangi candidates may exist after migration. Pin the intended source with an explicit .ts, .tsx or .tg extension (including /index for directory imports)",
@@ -1738,7 +1935,7 @@ pub(super) fn deployment_target(
             for ext in ["js", "mjs", "cjs"] {
                 let target = format!("{stem}{suffix}.{ext}");
                 let path = base.join(&target);
-                if path.is_file() {
+                if path.is_file() && !generated_output(&path, &project, &mut generated)? {
                     ensure!(found.is_none(), "ambiguous relative module {name}");
                     found = Some((canonical_module(&path)?, target));
                 }
@@ -2071,10 +2268,12 @@ mod selection_tests {
             cache.select_layout(&OutputLayout {
                 prefix: Path::new(""),
                 directory: Path::new("reset"),
+                dependencies: Dependencies::Emit,
             });
             let layout = OutputLayout {
                 prefix: Path::new(""),
                 directory: Path::new("out"),
+                dependencies: Dependencies::Emit,
             };
             let first = artifacts_borrowed(
                 root,
@@ -2117,6 +2316,7 @@ mod selection_tests {
         let layout = OutputLayout {
             prefix: Path::new(""),
             directory: Path::new("out"),
+            dependencies: Dependencies::Emit,
         };
         let changed_outputs = artifacts_borrowed(
             root,

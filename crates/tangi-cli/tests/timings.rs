@@ -107,7 +107,14 @@ fn cache_attribution_distinguishes_standalone_hits_from_configured_builds() {
     fs::write(root.join("src/main.tg"), source).unwrap();
     let first = build_profile(root);
     assert_eq!(first["counters"]["standalone_hits"], 0);
-    assert!(first["phases_ms"]["native_full_emit"].as_f64().unwrap() > 0.0);
+    // Preserve mode checks the complete host graph, then emits only owned roots.
+    for phase in [
+        "native_diagnostics",
+        "native_declarations",
+        "native_javascript",
+    ] {
+        assert!(first["phases_ms"][phase].as_f64().unwrap() > 0.0);
+    }
     assert_eq!(first["counters"]["written_files"], 3);
     assert_eq!(
         first["paths"]["ownership_checked"]

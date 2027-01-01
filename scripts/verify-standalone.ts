@@ -16,7 +16,7 @@ const options = (cwd: string) => ({ cwd, timeout: 15000, encoding: "utf8" as con
   env: { HOME: root, PATH: join(cwd, "node_modules/.bin") } });
 const run = (cwd: string, cmd: string, ...args: string[]) => execFileSync(cmd, args, options(cwd)).trim();
 const write = (file: string, data: string) => writeFileSync(join(app, file), data);
-const source = (fee: string) => `import trusted { money } from "./currency"
+const source = (fee: string) => `import { money } from "./currency"
 
 export fn shipping(items: number): string {
     money(items * ${fee})
@@ -85,7 +85,7 @@ try {
   write("shipping.d.ts", "type ShippingCents = number;");
   write("currency.ts", 'export function money(cents: ShippingCents): string { return "$" + (cents / 100).toFixed(2); }');
   write("bun-runtime.ts", "export function runtime(): string { return Bun.version; }");
-  write("runtime.tg", 'import trusted { runtime } from "./bun-runtime"\nexport fn version(): string { runtime() }\n');
+  write("runtime.tg", 'import { runtime } from "./bun-runtime"\nexport fn version(): string { runtime() }\n');
   run(app, cli, "check", "runtime.tg");
   // Dynamic loading exercises the plugin registration boundary.
   write("configured.ts", 'import tangi from "@tangilang/bun-plugin"; Bun.plugin(tangi()); console.log((await import("./runtime.tg")).version());');

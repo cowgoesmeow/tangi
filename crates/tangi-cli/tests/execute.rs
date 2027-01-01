@@ -98,7 +98,7 @@ fn bun_does_not_install_imports_from_javascript_adapters() {
     let project = tempfile::tempdir().unwrap();
     fs::write(
         project.path().join("main.tg"),
-        "import trusted { execute } from \"./adapter\"\nexecute()\n",
+        "import { execute } from \"./adapter\"\nexecute()\n",
     )
     .unwrap();
     fs::write(
@@ -129,7 +129,7 @@ fn installed_hosts_run_real_graph_offline_and_forward_arguments_and_exit_status(
     fs::write(project.path().join("package.json"), "{\"type\":\"module\"}").unwrap();
     fs::write(
         project.path().join("main.tg"),
-        "import trusted { execute } from \"./adapter\"\nexecute()\n",
+        "import { execute } from \"./adapter\"\nexecute()\n",
     )
     .unwrap();
     fs::write(project.path().join("adapter.ts"), "declare const process: { argv: string[]; exitCode: number };\nexport function execute(): void { console.log(process.argv.slice(2).join('|')); process.exitCode = 23; }\n").unwrap();
@@ -158,7 +158,7 @@ fn runtime_exception_points_to_original_tangi_source() {
     let project = tempfile::tempdir().unwrap();
     fs::write(
         project.path().join("main.tg"),
-        "import trusted { fail } from \"./adapter\"\n\nfail()\n",
+        "import { fail } from \"./adapter\"\n\nfail()\n",
     )
     .unwrap();
     fs::write(
@@ -222,7 +222,7 @@ fn run_resolves_installed_package_without_network() {
         "export function show(n: number): void { console.log(n); }\n",
     )
     .unwrap();
-    fs::write(project.path().join("main.tg"), "import trusted { value } from \"local-value\"\nimport trusted { show } from \"./adapter\"\nshow(value())\n").unwrap();
+    fs::write(project.path().join("main.tg"), "import { value } from \"local-value\"\nimport { show } from \"./adapter\"\nshow(value())\n").unwrap();
     for host in ["node", "bun"] {
         if Command::new(host).arg("--version").output().is_err() {
             continue;

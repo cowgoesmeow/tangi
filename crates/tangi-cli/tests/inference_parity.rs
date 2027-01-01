@@ -31,42 +31,42 @@ fn packed_foreign_generics_overloads_and_callbacks_match_strict_typescript() {
     // catch a widened or erased imported callback signature after emission.
     for (source, typescript, expected) in [
         (
-            "import trusted { transform } from \"@qualification/sdk\"\nexport fn bad(xs: Array<string>) { transform(xs, (word) => word.missing) }",
+            "import { transform } from \"@qualification/sdk\"\nexport fn bad(xs: Array<string>) { transform(xs, (word) => word.missing) }",
             "import { transform } from '@qualification/sdk'; transform(['x'], word => word.missing);",
             "missing",
         ),
         (
-            "import trusted { describe } from \"@qualification/sdk\"\nexport const bad = describe(true)",
+            "import { describe } from \"@qualification/sdk\"\nexport const bad = describe(true)",
             "import { describe } from '@qualification/sdk'; describe(true);",
             "TS2769",
         ),
         (
-            "import trusted { constrained } from \"@qualification/sdk\"\nexport const bad = constrained(1)",
+            "import { constrained } from \"@qualification/sdk\"\nexport const bad = constrained(1)",
             "import { constrained } from '@qualification/sdk'; constrained(1);",
             "name",
         ),
         (
-            "import trusted { optional } from \"@qualification/sdk\"\nexport const bad = optional(\"x\", Some(1))",
+            "import { optional } from \"@qualification/sdk\"\nexport const bad = optional(\"x\", Some(1))",
             "import { optional } from '@qualification/sdk'; optional('x', 1);",
             "string",
         ),
         (
-            "import trusted { rest } from \"@qualification/sdk\"\nexport const bad = rest(\"x\", \"bad\")",
+            "import { rest } from \"@qualification/sdk\"\nexport const bad = rest(\"x\", \"bad\")",
             "import { rest } from '@qualification/sdk'; rest('x', 'bad');",
             "number",
         ),
         (
-            "import trusted { promised } from \"@qualification/sdk\"\nexport fn bad(value: Promise<string>) { promised(value, (word) => word.missing) }",
+            "import { promised } from \"@qualification/sdk\"\nexport fn bad(value: Promise<string>) { promised(value, (word) => word.missing) }",
             "import { promised } from '@qualification/sdk'; promised(Promise.resolve('x'), word => word.missing);",
             "missing",
         ),
         (
-            "import trusted { promised } from \"@qualification/sdk\"\nexport fn bad(value: Promise<string>) { value |> promised((word) => word.missing) }",
+            "import { promised } from \"@qualification/sdk\"\nexport fn bad(value: Promise<string>) { value |> promised((word) => word.missing) }",
             "import { promised } from '@qualification/sdk'; promised(Promise.resolve('x'), word => word.missing);",
             "missing",
         ),
         (
-            "import trusted { defaulted } from \"@qualification/sdk\"\nconst result = defaulted()\nexport const bad: Option<number> = result",
+            "import { defaulted } from \"@qualification/sdk\"\nconst result = defaulted()\nexport const bad: Option<number> = result",
             "import { defaulted } from '@qualification/sdk'; const result = defaulted(); const bad: number | undefined = result;",
             "number",
         ),

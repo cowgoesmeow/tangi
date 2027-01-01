@@ -18,7 +18,6 @@
     "qualify:performance": "bun run scripts/qualify-performance.ts",
     "bench:local": "bun run scripts/performance-baseline.ts",
     "bench:generated": "node scripts/generated-performance.mjs",
-    "bench:migration": "bun run scripts/migration-benchmark.ts",
     "verify:migration": "bun run experiments/terminal-width/verify.ts",
     "build:playground": "bash playground/build.sh",
     "verify:packages": "bun run experiments/tsrs-interop/fixtures/verify.ts",

@@ -15,6 +15,7 @@ pub(super) struct Project {
     pub source: PathBuf,
     pub output: PathBuf,
     pub emit: Emit,
+    pub dependencies: crate::emit::Dependencies,
     pub manifest: Option<Value>,
     pub tsconfig: Option<PathBuf>,
     pub config: Option<Value>,
@@ -33,8 +34,9 @@ impl Project {
         out_dir: Option<PathBuf>,
         emit: Option<Emit>,
         root_dir: Option<PathBuf>,
+        dependencies: Option<crate::emit::Dependencies>,
     ) -> Result<Self> {
-        let mut project = Self::resolve(path, out_dir, emit)?;
+        let mut project = Self::resolve_with_dependencies(path, out_dir, emit, dependencies)?;
         let root_dir = match (
             root_dir,
             project
@@ -98,6 +100,15 @@ impl Project {
         path: Option<PathBuf>,
         out_dir: Option<PathBuf>,
         emit: Option<Emit>,
+    ) -> Result<Self> {
+        Self::resolve_with_dependencies(path, out_dir, emit, None)
+    }
+
+    fn resolve_with_dependencies(
+        path: Option<PathBuf>,
+        out_dir: Option<PathBuf>,
+        emit: Option<Emit>,
+        dependencies: Option<crate::emit::Dependencies>,
     ) -> Result<Self> {
         let cwd = current_working_dir()?;
         let implicit = path.is_none();
@@ -187,11 +198,25 @@ impl Project {
                 anyhow::anyhow!("{}: tangi.emit must be ts or js", package.display())
             })?,
         };
+        let dependencies = match dependencies {
+            Some(dependencies) => dependencies,
+            None => crate::emit::Dependencies::from_str(
+                setting("dependencies")?.unwrap_or("preserve"),
+                false,
+            )
+            .map_err(|_| {
+                anyhow::anyhow!(
+                    "{}: tangi.dependencies must be preserve or emit",
+                    package.display()
+                )
+            })?,
+        };
         Ok(Self {
             root,
             source,
             output,
             emit,
+            dependencies,
             prefix: PathBuf::new(),
             manifest,
             tsconfig,

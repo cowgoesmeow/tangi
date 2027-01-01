@@ -30,7 +30,7 @@ export function property(value: { flag?: boolean | null }): string {
     fs::write(
         root.join("main.tg"),
         r#"
-import trusted { inspect, overloaded, property } from "./wire"
+import { inspect, overloaded, property } from "./wire"
 export fn states(flag: Settable<boolean>, count: Settable<number>): string { inspect(flag, count) }
 export fn legacy(flag: Option<boolean>, count: Option<number>): string { inspect(flag, count) }
 export fn overload(flag: Settable<boolean>): string { overloaded(flag) }

@@ -96,7 +96,7 @@ fn expand(
             match entry {
                 RecordEntry::Field(field) => {
                     let ty = type_expr_to_string(&field.type_ann);
-                    let suffix = if field.default.is_some() {
+                    let suffix = if field.default.is_some() || field.type_ann.is_option_field() {
                         "?"
                     } else {
                         optional = false;
@@ -117,30 +117,35 @@ fn expand(
             "fn {owner}(input: {name}.Input{params}{default}): {owner}"
         )?;
         if let Some(patch) = &decl.attrs.patch {
-            writeln!(out, "type {name}.Patch{params} = {{")?;
-            for field in entries.iter().filter_map(RecordEntry::as_field) {
-                if patch
-                    .only
-                    .as_ref()
-                    .is_some_and(|fields| !fields.contains(&field.name))
-                    || patch
-                        .skip
+            for kind in ["Mutation", "Changes"] {
+                writeln!(out, "type {name}.{kind}{params} = {{")?;
+                for field in entries.iter().filter_map(RecordEntry::as_field) {
+                    if patch
+                        .only
                         .as_ref()
-                        .is_some_and(|fields| fields.contains(&field.name))
-                {
-                    continue;
+                        .is_some_and(|fields| !fields.contains(&field.name))
+                        || patch
+                            .skip
+                            .as_ref()
+                            .is_some_and(|fields| fields.contains(&field.name))
+                    {
+                        continue;
+                    }
+                    let ty = type_expr_to_string(&field.type_ann);
+                    let ty = if kind == "Changes" {
+                        format!("Change<{ty}>")
+                    } else if patch.nested.contains(&field.name) {
+                        format!("Mutation<{ty}>")
+                    } else {
+                        ty
+                    };
+                    writeln!(out, "    {}?: {ty},", field.name)?;
                 }
-                let ty = type_expr_to_string(&field.type_ann);
-                let nested = if patch.nested.contains(&field.name) {
-                    ".Patch"
-                } else {
-                    ""
-                };
-                writeln!(out, "    {}?: {ty}{nested},", field.name)?;
+                writeln!(out, "}}")?;
             }
             writeln!(
                 out,
-                "}}\nfn {name}.diff(self: {owner}, other: {owner}): {name}.Patch{params}\nfn {name}.patch(self: {owner}, changes: {name}.Patch{params}): {owner}"
+                "fn {name}.diff(self: {owner}, other: {owner}): {name}.Changes{params}\nfn {name}.patch(self: {owner}, mutation: {name}.Mutation{params}): {owner}\nfn {name}.patchWithChanges(self: {owner}, mutation: {name}.Mutation{params}): {{ value: {owner}, changes: {name}.Changes{params} }}"
             )?;
         }
     }

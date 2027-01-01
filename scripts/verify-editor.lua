@@ -12,7 +12,7 @@ local function verify()
   local sdk = root .. '/sdk.d.ts'
   local declaration = { '/** Keep the input type. */', 'export declare function identity<T>(value: T): T;' }
   vim.fn.writefile(declaration, sdk)
-  local import = 'import trusted { identity } from "./sdk"'
+  local import = 'import { identity } from "./sdk"'
   local good = 'export fn answer(): number { identity(42) }'
   vim.fn.writefile({ import, good }, file)
   local client

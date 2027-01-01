@@ -8,8 +8,8 @@ use std::{fs, os::unix::fs::symlink, path::Path, process::Command};
 
 use harness::{install, ok, pack, package, run, tangi, tsc};
 
-const SOURCE: &str = r#"import trusted { price } from "widgets/price"
-import trusted { discount } from "widgets/private/public"
+const SOURCE: &str = r#"import { price } from "widgets/price"
+import { discount } from "widgets/private/public"
 export fn total(n: number) { price(n) - discount(n) }
 "#;
 

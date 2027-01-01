@@ -1,4 +1,4 @@
-import trusted { decorate, increment } from "@qualification/sdk"
+import { decorate, increment } from "@qualification/sdk"
 
 export fn greeting(name: string) {
     decorate(name)
@@ -14,7 +14,7 @@ export fn currentStatus(): Status {
     Ready(value: "packed")
 }
 
-import trusted { AccountAlias, AccountNode, Selection, accountTree, selectAccount, envelope } from "@qualification/sdk"
+import { AccountAlias, AccountNode, Selection, accountTree, selectAccount, envelope } from "@qualification/sdk"
 export { accountId as makeAccountId } from "@qualification/sdk"
 export { oneSelection, allSelection } from "@qualification/sdk"
 

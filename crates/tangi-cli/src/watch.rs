@@ -358,6 +358,7 @@ impl Inputs {
             crate::emit::OutputLayout {
                 prefix: &project.prefix,
                 directory: &project.output,
+                dependencies: project.dependencies,
             },
             &mut self.revision.emission,
             &dirty,
@@ -680,6 +681,7 @@ mod tests {
             source: root.to_owned(),
             output: root.join("out"),
             emit: crate::emit::Emit::Ts,
+            dependencies: crate::emit::Dependencies::Emit,
             manifest: None,
             tsconfig: None,
             config: None,
@@ -975,6 +977,7 @@ mod tests {
                 source: root.to_owned(),
                 output: root.join("out"),
                 emit: crate::emit::Emit::Ts,
+                dependencies: crate::emit::Dependencies::Emit,
                 manifest: None,
                 tsconfig: None,
                 config: None,
@@ -1129,6 +1132,7 @@ mod tests {
                 source: root.to_owned(),
                 output: root.join("out"),
                 emit: crate::emit::Emit::Ts,
+                dependencies: crate::emit::Dependencies::Emit,
                 manifest: None,
                 tsconfig: None,
                 config: None,
@@ -1267,8 +1271,12 @@ mod tests {
                 let base = external.join("base.d.ts");
                 std::fs::write(&base, "export const independent: number;\ndeclare global { interface GlobalValue { value: number } }\n").unwrap();
                 std::fs::write(root.join("api.d.ts"), "/// <reference path='../external/base.d.ts' />\nexport const value: GlobalValue;\n").unwrap();
-                std::fs::write(root.join("main.tg"), "import trusted { value } from \"./api\"\nexport const result: number = value.value\n").unwrap();
-                std::fs::write(root.join("other.tg"), "import trusted { independent } from \"../external/base.d.ts\"\nexport const other = independent\n").unwrap();
+                std::fs::write(
+                    root.join("main.tg"),
+                    "import { value } from \"./api\"\nexport const result: number = value.value\n",
+                )
+                .unwrap();
+                std::fs::write(root.join("other.tg"), "import { independent } from \"../external/base.d.ts\"\nexport const other = independent\n").unwrap();
                 base
             } else {
                 let config = root.join("tsconfig.json");
@@ -1276,7 +1284,7 @@ mod tests {
                 std::fs::write(root.join("peer.ts"), "export const value = 1;\n").unwrap();
                 std::fs::write(
                     root.join("main.tg"),
-                    "import trusted { value } from \"./peer\"\nexport const result = value\n",
+                    "import { value } from \"./peer\"\nexport const result = value\n",
                 )
                 .unwrap();
                 std::fs::write(
@@ -1291,6 +1299,7 @@ mod tests {
                 source: root.clone(),
                 output: root.join("out"),
                 emit: crate::emit::Emit::Ts,
+                dependencies: crate::emit::Dependencies::Emit,
                 manifest: None,
                 tsconfig: (!declarations).then(|| changed.clone()),
                 config: None,
@@ -1527,7 +1536,7 @@ mod tests {
             std::fs::write(&transitive, "export { value } from './dep.js';\n").unwrap();
             std::fs::write(
                 source.join("main.tg"),
-                "import trusted { copy } from \"./bridge\"\nexport const own = copy\n",
+                "import { copy } from \"./bridge\"\nexport const own = copy\n",
             )
             .unwrap();
             std::fs::write(
@@ -1537,7 +1546,7 @@ mod tests {
             .unwrap();
             std::fs::write(
                 source.join("independent.tg"),
-                "import trusted { other } from \"./independent-peer\"\nexport const own = other\n",
+                "import { other } from \"./independent-peer\"\nexport const own = other\n",
             )
             .unwrap();
             std::fs::write(
@@ -1550,6 +1559,7 @@ mod tests {
                 source,
                 output: root.join("out"),
                 emit,
+                dependencies: crate::emit::Dependencies::Emit,
                 manifest: None,
                 tsconfig: None,
                 config: None,
@@ -1706,6 +1716,7 @@ mod tests {
                 source: source.clone(),
                 output: root.join("out"),
                 emit,
+                dependencies: crate::emit::Dependencies::Emit,
                 manifest: None,
                 tsconfig: None,
                 config: None,
@@ -1962,6 +1973,7 @@ mod tests {
             source: root.to_owned(),
             output: root.join("dist"),
             emit: crate::emit::Emit::Js,
+            dependencies: crate::emit::Dependencies::Emit,
             manifest: None,
             tsconfig: None,
             config: None,

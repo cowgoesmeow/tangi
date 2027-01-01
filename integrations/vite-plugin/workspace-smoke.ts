@@ -30,7 +30,7 @@ try {
   await writeFile(source, "export fn value(): number { 40 }\n");
   await writeFile(join(library, "src/extra.ts"), "export function extra(): number { return 2; }\n");
   await writeFile(join(library, "src/alias.ts"), "export function alias(): number { return 3; }\n");
-  await writeFile(join(root, "entry.tg"), 'import { value } from "@fixture/library"\nimport trusted { extra } from "@fixture/library/extra"\nimport trusted { alias } from "@local/alias"\nexport fn answer(): number { value() + extra() + alias() }\n');
+  await writeFile(join(root, "entry.tg"), 'import { value } from "@fixture/library"\nimport { extra } from "@fixture/library/extra"\nimport { alias } from "@local/alias"\nexport fn answer(): number { value() + extra() + alias() }\n');
   await writeFile(join(root, "main.ts"), 'import { answer } from "./entry.tg"; import { value } from "@fixture/library"; export const result = () => answer() + value();\n');
   const config = { root, configFile: false as const, plugins: [tangi()], logLevel: "silent" as const };
   server = await createServer(config);

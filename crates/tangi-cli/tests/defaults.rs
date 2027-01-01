@@ -12,11 +12,18 @@ fn put(root: &Path, path: &str, text: &str) {
 }
 
 fn run(root: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_tangi"))
-        .current_dir(root)
-        .args(args)
-        .output()
-        .unwrap()
+    let mut command = Command::new(env!("CARGO_BIN_EXE_tangi"));
+    command.current_dir(root).args(args);
+    // These deployment regressions exercise the explicit standalone contract.
+    // Default mixed-app behavior is covered in dependency_modes.rs.
+    if args.windows(2).any(|pair| pair == ["--emit", "js"])
+        && !args.contains(&"--dependencies")
+        && !args.contains(&"--emit-stdout")
+        && !args.contains(&"--module-json")
+    {
+        command.args(["--dependencies", "emit"]);
+    }
+    command.output().unwrap()
 }
 
 fn success(root: &Path, args: &[&str]) -> Output {
@@ -59,7 +66,7 @@ fn mixed_project_generates_sibling_modules_and_prunes_only_owned_outputs() {
     put(
         root,
         "src/tangi/value.tg",
-        "import trusted { offset } from \"./custom\"\nexport fn value(): number { offset }\n",
+        "import { offset } from \"./custom\"\nexport fn value(): number { offset }\n",
     );
     success(root, &["build"]);
     let result = Command::new("bun")

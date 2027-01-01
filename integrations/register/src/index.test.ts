@@ -26,7 +26,7 @@ describe("@tangilang/register", () => {
     );
     writeFileSync(
       join(projectDir, "src", "providers", "thing.tg"),
-      `import trusted { getThing } from "./thing-state"
+      `import { getThing } from "./thing-state"
 
 export fn read(): string {
     getThing()
