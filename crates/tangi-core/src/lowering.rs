@@ -8,7 +8,7 @@ pub(crate) mod returns;
 
 use std::collections::HashMap;
 
-use crate::hir::{Argument, Boundary, Resolution};
+use crate::hir::{Argument, Resolution};
 use crate::lexer::span::Span;
 use crate::parser::ast::{Arg, Expr, ExprId, ExprKind, TypedArg, TypedExpr, TypedProgram};
 use crate::walk;
@@ -26,11 +26,10 @@ pub(crate) enum Target {
     Static,
     Trait,
     Intrinsic,
-    Guarded { promise: bool },
     Parse,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub(crate) enum Input {
     Pipe,
     Callee,
@@ -60,9 +59,11 @@ impl Lowering {
                 _ => return,
             };
             if stage.id != ExprId::SYNTHETIC {
-                calls
-                    .entry(stage.id)
-                    .or_insert_with(|| Invocation::lower(&program.resolution, stage, pipe));
+                calls.entry(stage.id).or_insert_with(|| {
+                    let plan = Invocation::lower(&program.resolution, stage, pipe);
+                    debug_assert!(plan.valid(stage));
+                    plan
+                });
             }
         });
         Self {
@@ -74,7 +75,7 @@ impl Lowering {
     }
 }
 
-pub(crate) fn value(arg: &TypedArg) -> &TypedExpr {
+pub(crate) fn value<T>(arg: &Arg<T>) -> &Expr<T> {
     let (Arg::Named { value, .. } | Arg::Positional(value)) = arg;
     value
 }
@@ -139,6 +140,33 @@ impl Target {
 }
 
 impl Invocation {
+    /// Captures form a strict subsequence of source evaluation order. Slots
+    /// may reorder or reuse a capture but cannot refer to a nonexistent input.
+    fn valid(&self, stage: &TypedExpr) -> bool {
+        let arity = match &stage.kind {
+            ExprKind::Call { args, .. } => args.len(),
+            _ => 0,
+        };
+        let mut previous = None;
+        for binding in &self.bindings {
+            let position = match *binding {
+                Input::Pipe => 0,
+                Input::Callee => 1,
+                Input::Argument(i) if i < arity => i + 2,
+                _ => return false,
+            };
+            if previous.is_some_and(|last| last >= position) {
+                return false;
+            }
+            previous = Some(position);
+        }
+        self.slots.iter().all(|slot| match *slot {
+            Input::Argument(i) | Input::Hole(i) => i < arity,
+            Input::Pipe | Input::Default => true,
+            Input::Callee => false,
+        })
+    }
+
     pub(crate) fn target<T>(hir: &Resolution, stage: &Expr<T>, callee: &Expr<T>) -> Target {
         if let Some(dispatch) = hir.dispatch.get(&callee.id) {
             if dispatch.stdlib {
@@ -152,11 +180,7 @@ impl Invocation {
         {
             Target::Parse
         } else {
-            match hir.calls.get(&stage.id).map(|call| call.boundary) {
-                Some(Boundary::Catch) => Target::Guarded { promise: false },
-                Some(Boundary::CatchPromise) => Target::Guarded { promise: true },
-                _ => Target::Direct,
-            }
+            Target::Direct
         }
     }
     pub fn intrinsic_receiver<'a>(
@@ -234,8 +258,7 @@ impl Invocation {
                         _ => true,
                     })
             });
-            let dynamic =
-                matches!(target, Target::Direct | Target::Guarded { .. }) && !stable(hir, callee);
+            let dynamic = target == Target::Direct && !stable(hir, callee);
             if (dynamic || moved || reordered || target == Target::Intrinsic) && !stable(hir, left)
             {
                 bindings.push(Input::Pipe);
@@ -245,11 +268,11 @@ impl Invocation {
         // argument awaits, evaluate the callee and effectful arguments in
         // source order outside that continuation.
         let capture_call = !bindings.is_empty()
-            && matches!(target, Target::Direct | Target::Guarded { .. })
+            && target == Target::Direct
             && args
                 .iter()
                 .any(|arg| crate::checker::body_has_promise_await(value(arg)));
-        if matches!(target, Target::Direct | Target::Guarded { .. })
+        if target == Target::Direct
             && ((partial && !stable_operand(hir, callee))
                 || capture_call
                 || (reordered && !stable(hir, callee)))

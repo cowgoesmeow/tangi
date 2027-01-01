@@ -27,6 +27,7 @@ pub(super) fn needs_statements(expr: &TypedExpr) -> bool {
             otherwise,
         } => branches.iter().any(|b| needs_statements(&b.body)) || needs_statements(otherwise),
         ExprKind::Todo | ExprKind::Unreachable => true,
+        ExprKind::Try { .. } | ExprKind::Throw(_) => true,
         _ => false,
     }
 }
@@ -78,6 +79,7 @@ impl TypeScriptGenerator<'_> {
         if decl.exported || !needs_statements(&decl.value) || shadows(&decl.value, name) {
             return None;
         }
+        let name = self.binding_name(name);
         let ty = match &decl.type_ann {
             Some(ty) => self.emit_type_expr(ty),
             None if decl.mutable
@@ -96,7 +98,7 @@ impl TypeScriptGenerator<'_> {
             ty,
             pretty::str(";"),
             pretty::line(),
-            self.emit_to(&decl.value, Destination::Assign(name)),
+            self.emit_to(&decl.value, Destination::Assign(&name)),
         ]))
     }
 
@@ -110,6 +112,18 @@ impl TypeScriptGenerator<'_> {
     }
 
     pub(super) fn emit_to(&mut self, expr: &TypedExpr, dest: Destination<'_>) -> Document {
+        if !matches!(dest, Destination::Expression | Destination::Condition)
+            && crate::lowering::returns::has_native_try(expr)
+        {
+            let plan = self
+                .ctx
+                .lowering
+                .returns
+                .plan(expr)
+                .expect("native try plan");
+            let statements = self.emit_return_plan(&plan);
+            return pretty::concat([statements, self.emit_to(&plan.value, dest)]);
+        }
         use Destination::{Assign, Condition, Discard, Expression, Return};
         match dest {
             Expression => return self.emit_expr(expr),
@@ -130,6 +144,13 @@ impl TypeScriptGenerator<'_> {
                 pretty::line(),
                 pretty::str(format!("{name} = {temp};")),
             ]);
+        }
+        if matches!(dest, Return) {
+            let mut statements = Vec::new();
+            if let Some(result) = self.statement_region(expr, &mut statements) {
+                statements.extend([pretty::str("return "), result, pretty::str(";")]);
+                return pretty::concat(statements);
+            }
         }
         let doc = match &expr.kind {
             ExprKind::Collect(items) if matches!(dest, Return) => {
@@ -173,6 +194,11 @@ impl TypeScriptGenerator<'_> {
                 return self.emit_to(inner, dest);
             }
             ExprKind::Block(items) => Self::function_block(None, self.emit_items_to(items, dest)),
+            ExprKind::Throw(value) => pretty::concat([
+                pretty::str("throw "),
+                self.emit_expr(value),
+                pretty::str(";"),
+            ]),
             ExprKind::Todo => pretty::str("throw new Error(\"not implemented\");"),
             ExprKind::Unreachable => pretty::str("throw new Error(\"unreachable\");"),
             _ => {

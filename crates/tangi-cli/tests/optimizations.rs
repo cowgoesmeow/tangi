@@ -12,6 +12,10 @@ fn duplicate(n: number): number { n + n }
 #[inline]
 fn constant(): number { 42 }
 fn combine(a: number, b: number): number { a + b }
+fn difference(a: number, b: number): number { a - b }
+export fn ordered(tick: (number) -> number): number {
+    difference(b: tick(1), a: tick(2))
+}
 export fn main(tick: (number) -> number): number {
     arithmetic(20) + identity(tick(1)) + duplicate(tick(2)) + constant()
 }
@@ -76,6 +80,9 @@ fn optimization_modes_preserve_effects_shadowing_eager_order_and_required_loweri
         assert_eq!(code.contains("arithmetic(20)"), disabled, "{code}");
         assert_eq!(code.contains("$tangiMapped"), !disabled, "{code}");
         let driver = r#"
+const order: number[] = [];
+const result = ordered(n => { order.push(n); return n; });
+if (result !== 1 || order.join() !== "1,2") throw Error("changed named argument order");
 const trace: string[] = [];
 const total = main(n => { trace.push(`t${n}`); return n; });
 const shadowed = shadow(n => n * 10);
