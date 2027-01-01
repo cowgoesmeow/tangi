@@ -14,14 +14,13 @@ const active: boolean = true
 
 Tangi separates structural aliases from nominal data:
 
-- `type Name = RHS` names an existing **structural** type: record shapes, function types, generic applications, intersections, `typeof`, nullable types and `OneOf<"a", "b">` string unions.
+- `type Name = RHS` names an existing **structural** type: record shapes, function types, generic applications, intersections, `typeof`, nullable types and `"a" | "b"` string unions.
 - `struct Name<T> { field: T }` declares a **nominal record**, constructed with `Name { field: value }`. There is no `=`.
 - `enum Name<T> { A, B(T), C { value: T }, }` declares **nominal variants**, separated by commas. A single-variant wrapper is `enum Id { Id(string), }`.
 - `brand Name = string` gives a string its own identity. Place `#[opaque]` before a brand, struct or enum to restrict construction and representation access to its module.
 
 **Upgrading from 0.35:** old `type` records and tagged sums must become `struct` and `enum`, not structural aliases. Rename old `typealias` to `type`, and inherent `for Foo` blocks to `impl Foo`. Trait implementations (`impl Trait for Foo`) and imports (`import { for Foo }`) do not change. There are no legacy syntax aliases.
 
-Preview the explicit one-time source migration with `tangi migrate --from-035 --dry-run <path>`, then run `tangi migrate --from-035 <path>`. Review the changes before formatting. Run this once, only on original 0.35 `.tg` files: `type A = { ... }` is valid in both versions and the migration treats it as an old nominal record.
 
 Aliases must expand to a finite type. For recursive records, use a nominal definition such as `struct Tree { children: Array<Tree> }`.
 
@@ -151,7 +150,7 @@ enum Shape { Circle(number), Rect(number, number), Point, }
 
 `tangi fmt` formats enum bodies with comma-separated variants. Single-variant wrappers use the same enum syntax.
 
-`enum` declares fresh constructors. Structural string-literal unions use `type Method = OneOf<"GET", "POST">`.
+`enum` declares fresh constructors. Structural string-literal unions use `type Method = "GET" | "POST"`.
 
 ### Qualified Variants
 
@@ -254,44 +253,40 @@ Undefined is not a source type or expression.
 Because `Some` erases to its payload, undefined-capable payloads such as
 `Some(None)` are rejected. Wrap nested optional data in a record or tagged union.
 
-### Settable
+### Sparse mutations and change history
 
-`Settable<T>` is a three-state type for partial updates. In a PATCH API, you need to distinguish between "set this field to a value", "clear this field to null", and "don't touch this field". TypeScript's `Partial<T>` can't tell the difference between "set to undefined" and "not provided".
-
-Choose this type explicitly for patch intent, not for ordinary nullable reads.
-Its `Value` payload must exclude both null and undefined-capable values; those
-would collide with `Clear` and `Unchanged`.
-
-```tangi,ignore
-enum Settable<T> { Value(T), Clear, Unchanged, }
-```
-
-Use it with default field values so callers only specify what they're changing:
+`#[derive(Patch)]` generates operations for a struct. Use `Mutation<User>`
+(or the generated `User.Mutation`) for input, not a change-history object.
 
 ```tangi
-struct UpdateUser {
-  name: Settable<string> = Unchanged,
-  email: Settable<string> = Unchanged,
-  avatar: Settable<string> = Unchanged,
+#[derive(Patch)]
+struct User {
+  name: string,
+  nickname: Option<string>,
+  note: string | null,
 }
 
-// Set name, clear avatar, leave email alone
-const patch = UpdateUser { name: Value("Ryan"), avatar: Clear }
+const saved = User { name: "Grace", note: null }
+const mutation: Mutation<User> = { name: "Ada", nickname: None }
+const edited = saved.patch(mutation)
+const report = saved.patchWithChanges(mutation)
+const history = User.diff(saved, edited)
+const codec = Codec.derive<Mutation<User>>()
 ```
 
-#### What it compiles to
+Omitted keys leave the original field unchanged. A supplied value assigns it,
+including `false`, `0`, and `""`. An own `None` clears an Option field; it is not
+an omitted mutation key. Null is an ordinary assignment only for a nullable
+field. Clearing a required field or assigning null to a non-nullable field is
+an error. A mutation does not rerun construction defaults.
 
-Defaulted `Settable` fields have special codegen. A literal `Unchanged` supplied to a field with a default is **omitted entirely** from the output object:
-
-| Tangi | TypeScript output |
-|------|-------------------|
-| `Value("Ryan")` | `"Ryan"` |
-| `Clear` | `null` |
-| `Unchanged` | *(key omitted)* |
-
-So `UpdateUser { name: Value("Ryan"), avatar: Clear }` compiles to `{ name: "Ryan", avatar: null }` -- no `email` key at all.
-
-A required field (without a default) keeps its key: `struct RequiredUpdate { name: Settable<string> }` and `RequiredUpdate { name: Unchanged }` emit `{ name: undefined }`. The generated TypeScript key remains required, even though its value can be `undefined`. JSON serialization omits that value, but `Object.hasOwn` still sees the key.
+`patchWithChanges` returns `{ value, changes }`. `User.diff(before, after)` is
+sparse history: each changed field contains `{ before, after }`. History is not
+replayable mutation input. `FieldMutation.fromOption(value, onNone: FieldMutation.clear())`
+chooses clearing on absence; use `onNone: FieldMutation.unchanged()` to preserve it.
+Choose that policy explicitly rather than accidentally treating None as omission.
+Use `Codec.derive<Mutation<User>>()` for mutation serialization: JSON alone
+cannot preserve an own undefined clear operation.
 
 ### The `?` Operator
 
@@ -359,18 +354,18 @@ fn divmod(a: number, b: number): (number, number) {
 const (q, r) = divmod(10, 3)
 ```
 
-Tuples compile to TypeScript readonly tuples: `(number, string)` becomes `readonly [number, string]`.
+Tuples have a fixed shape, but you can update a slot with another value of the same type. For example, `(number, string)` becomes `[number, string]` in TypeScript. Use `Readonly<(number, string)>` when a caller should only read the pair.
 
 ## Structural TypeScript Types
 
 When bridging to TypeScript libraries, two utility types cover the structural operators TS uses that have no nominal equivalent in Tangi:
 
 ```tangi
-type HttpMethod = OneOf<"GET", "POST", "PUT", "DELETE">
+type HttpMethod = "GET" | "POST" | "PUT" | "DELETE"
 type CardProps = Intersect<VariantProps<typeof cardVariants>, { className: string }>
 ```
 
-- `OneOf<A, B, ...>` compiles to `A | B | ...`
+- `A | B | ...` compiles to `A | B | ...`
 - `Intersect<A, B, ...>` compiles to `A & B & ...`
 
 Alias existing TypeScript types with plain `=`:
@@ -393,7 +388,7 @@ fn describe(method: HttpMethod): string {
 }
 ```
 
-For your own data, prefer tagged sums (`enum Method { Get, Post, }`). Reach for `OneOf<>` and `Intersect<>` when you need the structural shapes TypeScript libraries hand you.
+For your own data, prefer tagged sums (`enum Method { Get, Post, }`). Use unions and `Intersect<>` when you need the structural shapes TypeScript libraries hand you.
 
 ## Common Errors
 
@@ -409,6 +404,6 @@ For your own data, prefer tagged sums (`enum Method { Get, Post, }`). Reach for 
 | `T \| null`, `T \| undefined` | `T \| null`, `Option<T>` respectively |
 | `enum` | Tagged sums |
 | `interface` | structural `type`, or nominal `struct` |
-| `"a" \| "b"` | `OneOf<"a", "b">` |
+| `"a" \| "b"` | `"a" | "b"` |
 | `A & B` | `Intersect<A, B>` (or record spread) |
 | `(x: T) => U` (in types) | `(T) -> U` |

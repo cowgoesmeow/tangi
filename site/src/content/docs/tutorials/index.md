@@ -3,7 +3,7 @@ title: Choose a project
 description: Build the same small applications in Tangi and TypeScript, then run both with one caller.
 ---
 
-Run the same inputs through Tangi and TypeScript in the five projects below. Already have a working app? Try breaking it before a customer does.
+Choose a project and try its success and failure paths. Already have a working app? Try breaking it before a customer does.
 
 ## Correctness · What did the tests miss?
 
@@ -15,6 +15,10 @@ Run the same inputs through Tangi and TypeScript in the five projects below. Alr
 - [Prove a withdrawal respects escrow](/correctness/escrow/) for every admitted balance.
 - [Review an agent’s pricing rewrite](/correctness/refactor/) against a trusted copy.
 - [Sell the last seat once](/correctness/reservations/) by combining the checks.
+
+## New in 0.51 · [Choose where failures become values](/tutorials/boundaries/)
+
+**Connect strict input parsing to native JavaScript calls.** Reject a partial number, capture a synchronous throw or promise rejection explicitly, and keep unexpected failures exceptional. Then [edit a delivery](/language/dispatch/) with sparse mutations and before-and-after history.
 
 ## 01 · [Validate sensor readings](/tutorials/readings/)
 
@@ -38,7 +42,7 @@ Run the same inputs through Tangi and TypeScript in the five projects below. Alr
 
 ## 04 · [Migrate with the cookbook](/tutorials/cookbook/)
 
-**Replace one boundary at a time.** Compare an untrusted npm call and an async filesystem adapter with TypeScript, preserve rejection behavior, and use the same strict consumer tests before replacing a module.
+**Replace one boundary at a time.** Compare an explicitly captured npm call and an async filesystem adapter with TypeScript, preserve rejection behavior, and use the same strict consumer tests before replacing a module.
 
 ## 05 · [Migrate one TypeScript boundary](/tutorials/migration/)
 

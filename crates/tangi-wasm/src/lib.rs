@@ -6,6 +6,18 @@ use tangi_core::codegen::Codegen;
 use tangi_core::diagnostic;
 use tangi_core::parser::Parser;
 
+/// Expose the same instantiated registry and signature printer as `tangi docs`.
+#[wasm_bindgen]
+pub fn stdlib_signatures() -> Result<JsValue, JsValue> {
+    let registry = tangi_core::stdlib::StdlibRegistry::new();
+    let entries: Vec<_> = registry
+        .all_functions()
+        .iter()
+        .map(|f| (f.module, f.name, f.to_string()))
+        .collect();
+    serde_wasm_bindgen::to_value(&entries).map_err(Into::into)
+}
+
 /// A diagnostic message returned to JavaScript.
 #[derive(Serialize)]
 pub struct JsDiagnostic {

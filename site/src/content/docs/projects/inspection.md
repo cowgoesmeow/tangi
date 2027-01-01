@@ -35,6 +35,16 @@ tangi inspect checkout.tg --at "$(grep -bo '30' checkout.tg | head -1 | cut -d: 
 
 The compiler finds a `number` where the function expects a `number`. It also lists functions in scope that accept a number first. That’s useful when looking for a conversion. It **doesn’t** prove a unit: 30 dollars would type-check too. For a boundary where mixing units would charge a customer the wrong amount, [give the amount its own type](/language/data/).
 
+### See the order of lowered operations
+
+For a valid module, inspect the compiler's ordered lowering operations and their source ranges without running checkout:
+
+```sh
+tangi inspect checkout.tg --mir --function checkout --json
+```
+
+Omit `--function checkout` to inspect the whole module. This is a separate MIR report, not a repair proposal or a performance measurement. It cannot combine with `--at`, `--symbol` or `--apply`; fix source diagnostics with ordinary inspection first.
+
 ## Fix one mistake without losing someone else’s work
 
 A confirmation code can be absent, wrong, or correct. Use `?` once to deal with absence, then compare the string you have. A guard lets the next arm handle a mismatch.

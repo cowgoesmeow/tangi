@@ -9,6 +9,62 @@ export interface LibraryExample {
 // Only these reviewed programs are compiled/executed. The reference has no code-input evaluator.
 export const examples: LibraryExample[] = [
   {
+    module: "Boolean",
+    title: "Read a disabled feature flag without treating every string as true",
+    source: `export fn sample(): boolean { Result.unwrapOr(Boolean.parse(" false "), true) }`,
+    expected: "false",
+  },
+  {
+    module: "BigInt",
+    title: "Keep a customer ID larger than the largest safe number",
+    source: `export fn sample() { BigInt.parse("9007199254740993").orThrow((error) => Error.fromUnknown(error.message)) }`,
+    expected: "9007199254740993",
+  },
+  {
+    module: "Error",
+    title: "Read a useful message when a library throws a string",
+    source: `export fn sample(): string { Error.message(Error.fromUnknown("offline")) }`,
+    expected: "offline",
+  },
+  {
+    module: "Mutation",
+    title: "Count only the keys sent in a profile edit",
+    source: `#[derive(Patch)]
+struct Profile { name: string, city: Option<string> }
+export fn sample() {
+    const edit: Mutation<Profile> = { city: None }
+    Mutation.keys(edit)
+}`,
+    expected: "city",
+  },
+  {
+    module: "Changes",
+    title: "Restore the old delivery count from an audit record",
+    source: `#[derive(Patch)]
+struct Order { count: number }
+export fn sample() {
+    const current = Order { count: 4 }
+    const edits = Order.diff(Order { count: 2 }, current)
+    current.patch(Changes.reverse(edits)).count
+}`,
+    expected: "2",
+  },
+  {
+    module: "Change",
+    title: "Show the old price on a receipt",
+    source: `export fn sample() { Change.reverse({ before: 12, after: 10 }) }`,
+    expected: "12",
+  },
+  {
+    module: "FieldMutation",
+    title: "Keep an existing preference when no choice was submitted",
+    source: `export fn sample() {
+    const choice: Option<string> = None
+    FieldMutation.fromOption(choice, onNone: FieldMutation.unchanged()).tag
+}`,
+    expected: "Unchanged",
+  },
+  {
     module: "AbortSignal",
     title: "Skip a cancelled attempt",
     source: `fn attempt(signal: AbortSignal): Promise<string> {

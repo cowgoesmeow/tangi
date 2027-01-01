@@ -21,11 +21,11 @@ For TypeScript consumers beside `src/ice.tg`, merge these options into `tsconfig
 
 Run `tangi build src/` before checking the TypeScript consumer. An explicit `./ice.tg` import lets TypeScript find the generated `.d.tg.ts`. `rootDirs` only affects resolution during type checking; it doesn't teach Node to load `.tg` files.
 
-## Trust at the boundary
+## Capture failure at the boundary
 
-Install a dependency in the consuming package so Tangi can read its TypeScript declarations. At SDK call sites, Tangi checks imported record shapes and defaulted arguments. A callback accepting `...values: number[]` gives each positional input the type `number`. By default an npm function call is wrapped in a `Result` to represent exceptions. Handle it with [pattern matching](/language/errors/).
+Install a dependency in the consuming package so Tangi can read its TypeScript declarations. At SDK call sites, Tangi checks imported record shapes and defaulted arguments. A callback accepting `...values: number[]` gives each positional input the type `number`. All JavaScript calls, including npm calls and React hooks, are native calls: they return the declared value and can throw. There is no import trust modifier.
 
-An explicit `import trusted { useState } from "react"` calls the hook directly. Exceptions then escape. Reserve this for APIs where the caller accepts that contract. A local TypeScript adapter can catch an exception and return a typed error instead.
+Use `Result.try(() => operation(), mapErr: Error.fromUnknown)` where your caller needs a normalized `Error` failure value. Without a mapper, failure has type `unknown` and preserves the thrown payload; another mapper can choose a public string or domain error. A promise-returning operation produces `Promise<Result<T, E>>`; `.await?` waits and propagates the captured error in a compatible Result function. Ordinary `await` does not capture rejection. The [boundary tutorial](/tutorials/boundaries/) combines strict parsing, synchronous exceptions and asynchronous rejection.
 
 ## What crosses directly?
 
@@ -79,7 +79,7 @@ export function prepare(options: RequestOptions): string {
 ```
 
 ```tangi title="request.tg"
-import trusted { prepare } from "./boundary"
+import { prepare } from "./boundary"
 
 export fn orderRequest(): string {
     prepare({ method: "POST", headers: { "Content-Type": "application/json" }, retries: [] })
@@ -102,7 +102,7 @@ console.log(orderRequest());
 POST application/json 0
 ```
 
-Quote the header because its hyphen is part of the wire name. The imported parameter supplies the type of the empty retry list. Try `"DELETE"`, a numeric header or `["later"]`: each violates a different part of the contract. `trusted` does not disable these checks. It lets exceptions escape; use it here because the URL and options are fixed.
+Quote the header because its hyphen is part of the wire name. The imported parameter supplies the type of the empty retry list. Try `"DELETE"`, a numeric header or `["later"]`: each violates a different part of the contract. The call is native, so exceptions escape. Here the URL and options are fixed; use an explicit `Result.try` around it when callers need to handle a construction failure as data.
 
 ## Read a TypeScript Map
 
@@ -150,7 +150,7 @@ Use a TypeScript adapter for `ReadonlyMap`, objects with similar methods, or map
 An index can support different key types without redefining the product in Tangi. Import the original type, put the lookup on a generic struct and give callers a simple function. The missing case stays visible in the generated declaration.
 
 ```tangi title="inventory.tg"
-import trusted { Product } from "./boundary"
+import { Product } from "./boundary"
 
 struct Inventory<K> { entries: Map<K, Product> }
 impl Inventory<K> {
@@ -230,21 +230,21 @@ A required TypeScript `value: T | null` stays `T | null`; `value: T | undefined`
 
 An optional `discount?: number | null` reads as `Option<number | null>`. Omit a trailing argument for omission, pass null explicitly for null, or pass `Some(0)` for zero. Skipping a middle argument needs an undefined placeholder to preserve later positions. Check argument count when the API observes it. Conversion must not duplicate getters or reorder effects.
 
-Nullable reads are not patches. Choose `Settable<number>` explicitly when `Unchanged`, `Clear` and `Value(0)` describe update intent. `Clear` sends null; `Unchanged` omits a defaulted field or trailing argument, but keeps a required key with undefined. Null- or undefined-capable `Value` payloads are rejected because they collide with control states.
+Nullable reads are not patches. For a derived record, use `Mutation<T>` to express sparse updates: omitted keys preserve the saved value, an own `None` clears an optional field, and null is an assignment only for a nullable field. Use the mutation codec rather than plain JSON serialization to preserve clear intent.
 
 ## Ship a relative CommonJS loader
 
 Suppose `src/index.tg` imports `../native/index.cjs`, with `native/index.d.cts` beside it. Include both directories in the deployment root:
 
 ```sh
-tangi build src/ --root-dir . --emit js --out-dir dist
+tangi build src/ --dependencies emit --root-dir . --emit js --out-dir dist
 ```
 
 The generated ESM in `dist/src/` loads the CommonJS file in `dist/native/`. Tangi copies the loader, its declaration and its explicit relative `.cjs` dependencies. Your native build still supplies `.node` binaries and dynamically selected assets. Stage them where the loader expects them, or install the add-on as a separate package.
 
 ## Validate external data
 
-Tangi uses the TypeScript signatures of Zod, ArkType and Valibot to infer the data returned by a successful parse. Keep throwing operations such as Zod’s `parse` untrusted. Use `?` inside a function returning `Result` to propagate a validation failure, or match the result to show a form error. A TypeScript annotation alone does not validate JSON.
+Tangi uses the TypeScript signatures of Zod, ArkType and Valibot to infer the data returned by a successful parse. A throwing method such as Zod’s `parse` still throws. Capture it explicitly with `Result.try(() => schema.parse(input), mapErr: (error) => Error.fromUnknown(error))`. Use `?` inside a compatible Result function to propagate failure, or match the result to show a form error. A TypeScript annotation alone does not validate JSON.
 
 ## Consume tagged results
 
@@ -260,7 +260,7 @@ import { toNullable } from "@acme/users/helpers";
 const names: (string | null)[] = nicknames.map(toNullable);
 ```
 
-For a single value without helpers, `user.nickname ?? null` does the same job. Both forms preserve empty strings. Avoid this conversion for `Settable`: an omitted update and a request to clear a field mean different things.
+For a single value without helpers, `user.nickname ?? null` does the same job. Both forms preserve empty strings. Avoid this conversion for sparse mutations: an omitted update and a request to clear a field mean different things.
 
 ## React projects
 

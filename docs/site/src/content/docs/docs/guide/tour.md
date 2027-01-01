@@ -106,9 +106,9 @@ export fn Counter(): JSX.Element {
 
 ```tangi
 import { Todo } from "./types"
-import { parseYaml } from "yaml-lib"           // untrusted by default
-const data = parseYaml(input)?              // auto-wrapped in Result, ? unwraps
-import trusted { useState } from "react"    // trusted = direct call, no wrapping
+import { parseYaml } from "yaml-lib"           // direct call
+const data = Result.try(() => parseYaml(input), mapErr: Error.fromUnknown)
+import { useState } from "react"             // direct call, no wrapping
 import { for Array } from "./helpers"       // import impl-block extensions
 
 fn fetchUser(id: string): Promise<Result<User, Error>> {

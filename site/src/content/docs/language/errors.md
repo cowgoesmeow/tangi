@@ -117,7 +117,7 @@ export function status(count: number): string {
 
 Both return `"no readings"` for `status(0)` and `"warm"` for `status(2)`. This example handles a zero count, not every invalid measurement. Tangi provides `Ok`, `Err` and exhaustive matching; plain TypeScript needs a union definition but no third-party result library.
 
-In a function returning a compatible `Result`, `?` unwraps success or returns the error early. See [npm calls](/projects/interop/#trust-at-the-boundary) for boundary handling. Apply these ideas in [checkout validation](/tutorials/checkout/) and the [readings report](/tutorials/readings/).
+In a function returning a compatible `Result`, `?` unwraps success or returns the error early. See [npm calls](/projects/interop/#capture-failure-at-the-boundary) for boundary handling. Apply these ideas in [checkout validation](/tutorials/checkout/) and the [readings report](/tutorials/readings/).
 
 ## Confirm an account without nesting matches
 

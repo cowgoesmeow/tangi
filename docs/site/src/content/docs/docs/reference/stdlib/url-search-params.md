@@ -39,4 +39,4 @@ const p = URLSearchParams.fromArray([("q", "tangi"), ("page", "2")])
 p |> URLSearchParams.toString    // "q=tangi&page=2"
 ```
 
-Mutation methods (`set`, `append`, `delete`) are intentionally not exposed today — Tangi favours immutable construction. If you need to add or change a key, build a new `URLSearchParams` from the merged entries.
+Native JavaScript methods follow their declared contracts; mutation methods modify the receiver. Use a readonly view when writes should be rejected, or construct a new URLSearchParams to retain the original value.

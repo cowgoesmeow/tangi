@@ -53,7 +53,7 @@ A final expression is the block’s return value, not a discard. Returning a pro
 
 ## Explicit opt-out
 
-Use the existing immutable binding syntax when ignoring the value is intentional:
+Use an explicit binding when ignoring the value is intentional:
 
 ```tangi title="ignore.tg"
 export fn ignoreValidation(validation: Result<string, string>): number {

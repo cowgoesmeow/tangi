@@ -2,23 +2,23 @@
 
 **Status: Experimental.** Tangi is pre-1.0 and under active development. The language, compiler output, and public APIs can change between releases. Bugs and rough edges should be expected. Not recommended for production use.
 
-Tangi is a programming language that compiles to TypeScript. It targets TypeScript/React developers who want stronger guarantees. The syntax is familiar but stricter: no any, no classes, no exceptions. Nullable data uses `T | null`; only undefined denotes absence. Output is clean, readable .ts/.tsx files with zero runtime dependencies.
+Tangi is a programming language that compiles to TypeScript. It targets TypeScript/React developers who want stronger guarantees. The syntax is familiar but stricter: no any and no classes; explicit exception boundaries. Nullable data uses `T | null`; only undefined denotes absence. Output is clean, readable .ts/.tsx files with zero runtime dependencies.
 
-## Tangi 0.50
+## Tangi 0.51
 
 Source: `.tg`. Project: `tangi.jsonc`. Build output: `.tangi/`. Declarations: `.d.tg.ts`. Package export condition: `tangi`. Integrations: `@tangilang/*`. Editor: `cowgoesmoo.tangi`.
 
 [Agent reference](https://tangi.cowgoesmoo.org/reference.md) · [Runnable comparisons](https://tangi.cowgoesmoo.org/llms-full.txt)
 
-## Domain types and generated operations (0.50)
+## Domain types and generated operations (0.51)
 
 - Use `brand UserId = string` and `UserId(raw)`. An ordinary brand widens to its underlying type; raw and unrelated branded arguments cannot substitute for it. `#[opaque]` before visibility restricts construction and representation access to the defining module (brand, struct, enum).
 - `#[validate(check, code: "invalid", message: "Invalid ID")]` on a brand: unary Boolean predicate or `Result<(), E>` check, synchronous or async. Message and code only for Boolean predicates. Repeat to run checks sequentially; first failure wins. Success retains input. Generate primitive property inputs and invoke the constructor inside the property; assert unexpected rejections.
 - `export struct User { name: string, active: boolean = true }` generates a TypeScript `User(input)` and type-only `User.Input` in both languages. Defaulted inputs can be omitted. Defaults run once per construction in declaration order, may read earlier fields as `self.name`, and never replace explicit falsy values. `Option.unwrapOrDefault` requires an accessible zero-argument struct.
 - `PublicUser { ...stored, name: display }` projects onto the destination's declared fields. Evaluate sources once left to right. Anonymous objects retain JS spread behavior. No repeated explicit keys.
-- `#[derive(Eq, Patch)]` before `export struct`. `a.eq(b)`, `User.eq(a, b)` and `a |> User.eq(b)` share one implementation. Patch alone supplies `User.Patch`, `a.diff(b)` and `a.patch(changes)`. Configure with `#[patch(only: [name], nested: [preferences])]` (include nested fields in the selection), or `skip:` instead of `only:`. Omission and `Unchanged` preserve old values. `Clear` only for clearable fields. New references are replacements. No defaults on patch.
+- `#[derive(Eq, Patch)]` before `export struct`. `a.eq(b)`, `User.eq(a, b)` and `a |> User.eq(b)` share one implementation. Patch supplies `Mutation<User>`, `a.patch(mutation)`, `a.patchWithChanges(mutation)` and `User.diff(before, after)` history. Configure with `#[patch(only: [name], nested: [preferences])]` (include nested fields in the selection), or `skip:` instead of `only:`. Omitted mutation keys preserve old values; an own None clears optional fields. Null assigns only nullable fields. History contains before/after pairs, not mutation input.
 - `#[sensitive]` redacts supported diagnostics and `Debug.inspect`, which returns its input. Not a serialization or patch exclusion. `Array.sortWith(rows, [Compare.desc((r) => r.score), Compare.asc((r) => r.name)])` orders by the first non-tied selector.
-- `tangi expand file.tg [--symbol User]` for generated declarations. `#[inline]` is advisory; use `tangi build --explain-optimizations --json` for decisions, not timings. `--no-optimize` disables optional passes. `tangi migrate src --from-049 --dry-run` previews syntax upgrades. Review every equality before using `--accept-identity-equality`.
+- `tangi expand file.tg [--symbol User]` for generated declarations. `#[inline]` is advisory; use `tangi build --explain-optimizations --json` for decisions, not timings. `--no-optimize` disables optional passes.
 
 ## Executable correctness checks
 
@@ -79,67 +79,9 @@ Package-local global scripts and global/module augmentations are unsupported and
 rejected explicitly, rather than merging baseline and candidate global types.
 Pin TypeScript and dependency versions in CI. Only snapshot writes its chosen file.
 
-Mixed-app migration benchmark: after installing checkout dependencies, run
-`TANGI=/absolute/path/to/tangi bun run bench:migration`. The local script measures a strict TS
-baseline, two partial migrations and final Tangi modules consumed by TS, using actual migration
-and compilation. Every stage checks declarations/API bidirectionally with strict TS and runs
-Node parity checks for payload identity, async order and rejection. JSON reports operation/total
-wall times, not speed thresholds. Named import aliases, generics and discriminated unions are
-included. No network installs; successful fixtures are removed unless `TANGI_MIGRATION_KEEP=1`.
-Failures retain their printed fixture directory. Requires Bun, Node and a compatible Tangi binary.
-
-`tangi migrate src/users.ts --dry-run` previews a conservative TypeScript AST conversion.
-Node.js and consumer-installed `typescript` are required; the converter is embedded in the binary.
-The candidate is checked as Tangi and its declarations compared with the original in memory before
-any write. Omit `--dry-run` to create a new sibling `.tg`; originals and existing siblings are never replaced.
-While both siblings exist, use `import { lookup } from "./users.tg"` to test or build the candidate. A single JS graph cannot emit both implementations to `users.js`.
-Directories are supported: `tangi migrate src --analyze` reports actual converter/check/API readiness,
-dependency-first ordering and cycles without writes; `--dry-run` previews validated candidates.
-Directory previews flag unpinned imports that earlier conversions could redirect to new `.tg` siblings.
-Dependency discovery uses TypeScript resolution with the nearest tsconfig, including dotted module
-names, path aliases, import-equals and import-type references, restricted to discovered candidate files.
-`--interactive` requires y/yes per validated candidate (EOF denies); preview/analysis never prompt or write.
-Discovery is deterministic and skips symlinks, hidden/dependency/generated/build trees, `.d.ts` and
-`*.generated.ts`.
-Failures report per-file incompatibility and actionable source ranges; other candidates are still checked.
-Any failed candidate or cycle produces an unsuccessful exit; successful candidates may already be created.
-Supported forms include structural aliases/interfaces, explicitly typed functions (including async),
-constants, data objects/arrays and exhaustive returning conditionals.
-Optional data properties preserve omission with structural helpers and `Partial`. Explicitly nullable
-optional payloads, readonly fields and methods still need manual review. Some optional reads and
-fresh objects cannot be checked. Initializers can call local functions when dependency ordering
-preserves constant evaluation. Forward constant reads, mutual recursion, top-level await and
-foreign or indirect calls during initialization require manual migration.
-
-Migration imports: named value/type imports retain their module specifier and local `as` aliases;
-dependencies stay TypeScript until explicitly migrated. Default, namespace, side-effect and attributed
-imports require manual review.
-Local unaliased type-only export lists are folded into exported structural declarations;
-export aliases, re-exports and runtime/mixed export lists still require manual review.
-Ambiguous imports that could select a sibling/index Tangi module are rejected; use an explicit
-TypeScript extension. Runtime imports are compared with TypeScript emission using the nearest
-tsconfig, including verbatimModuleSyntax; changed module evaluation or value/type bindings fail closed.
-
-Migration async: `await` works in returned expressions, local constants and standalone statements
-before a final return, including `Promise<void>` functions ending in `return;`. Rejections propagate;
-nullable matches containing await remain unsupported to preserve suspension timing.
-This migration restriction is not a language restriction: Tangi async functions
-support `|> await` in nullable match subjects, guards and arm blocks. Only the
-selected arm runs; non-awaiting arms add no suspension. Awaited `Result` values
-can use `(operation() |> await)?` to return errors from the enclosing function.
-
-Migration generics: unconstrained function, structural alias and interface parameters and explicit
-call type arguments are supported. Constraints, defaults and variance require manual review.
-Structural expansion has a bounded node/depth budget; pathological nested or branching generic
-applications report a complexity diagnostic rather than weakening checks or expanding without limit.
-
-Migration discriminated unions: inline or named variants (including generic applications) require
-a common required string-literal tag with a different value in every arm; payloads are preserved.
-Unsupported or lossy constructs fail with source ranges. Preserve absence contracts:
-`T | null` stays nullable, `T | undefined` maps to Option<T>, and both states
-need Option<T | null>. Explicit absence branches may become match only when
-values and effects are preserved; unsupported cases need manual migration.
-Preview is not a consumer-test substitute: run the same consumer tests before replacing TypeScript.
+Port TypeScript manually in small modules. `tangi migrate` is not available in 0.51.
+Use API snapshots and existing consumer tests to review a port; neither type
+compatibility nor a successful build proves runtime parity.
 
 ## Core Syntax
 
@@ -275,16 +217,13 @@ Enums also accept inherent methods. Use `Status.Failed(reason)` in construction 
 
 Tangi separates structural aliases from nominal data:
 
-- `type Name = RHS` names an existing **structural** type: record shapes, function types, generic applications, intersections, `typeof`, nullable types and `OneOf<"a", "b">` string unions.
+- `type Name = RHS` names an existing **structural** type: record shapes, function types, generic applications, intersections, `typeof`, nullable types and `"a" | "b"` string unions.
 - `struct Name<T> { field: T }` declares a **nominal record**, constructed with `Name { field: value }`. There is no `=`.
 - `enum Name<T> { A, B(T), C { value: T }, }` declares **nominal variants**, separated by commas. A single-variant wrapper is `enum Id { Id(string), }`.
 - `brand Name = string` tags a representation without a wrapper. Use `#[opaque]` before the declaration to hide its representation.
 
-**Upgrading from 0.35:** old `type` records and tagged sums must become `struct` and `enum`, not structural aliases. Rename old `typealias` to `type`, and inherent `for Foo` blocks to `impl Foo`. Keep `impl Trait for Foo` and extension imports (`import { for Foo }`). Remove per-method `export` in trait implementations: visibility comes from the trait. The migrator handles redundant modifiers and unambiguous calls to local nominal methods; review imported calls separately. There are no legacy syntax aliases.
-
-Preview the explicit one-time source migration with `tangi migrate --from-035 --dry-run <path>`, then run `tangi migrate --from-035 <path>`. Review the changes before formatting. Run this once, only on original 0.35 `.tg` files: `type A = { ... }` is valid in both versions and the migration treats it as an old nominal record.
-
-After migration, run `tangi check`. The syntax migration does not guess which struct owns a bare call. Rewrite `display(user)` as `user.display()` or `User.display(user)` if it was a struct method. If an ordinary function shares the name, `user |> display` uses that function; qualify the method to disambiguate.
+For older source, rewrite nominal records as `struct`, tagged sums as `enum`,
+and structural aliases as `type`. Port manually; no legacy syntax aliases.
 
 Aliases must expand to a finite type. For recursive records, use a nominal definition such as `struct Tree { children: Array<Tree> }`.
 
@@ -310,16 +249,8 @@ struct Config {
 
 // TS f(x?: T | null) reads as Option<T | null>: omit, pass null, or Some(value).
 // A skipped nonfinal argument uses undefined to preserve later positions.
-// A required TS field x: T | null | undefined is Option<T | null>; its key is required.
-// Settable<T> — three-state type for partial updates (PATCH-style)
-struct UpdateUser {
-    name: Settable<string> = Unchanged,
-    email: Settable<string> = Unchanged,
-}
-// Value(x) = set, Clear = null. Explicit Unchanged omits a defaulted
-// field as above; a required Settable<T> keeps its key with value undefined.
-// UpdateUser { name: Value("Ryan"), email: Clear }  → { name: "Ryan", email: null }
-// UpdateUser { name: Value("Ryan") }                → { name: "Ryan" }
+// A TS undefined-capable record field projects to optional Option<T>; null stays present.
+// For partial updates, use Mutation<T>; see sparse mutations below.
 
 // Nominal enum: comma-separated constructors
 // Positional fields use ( ), named fields use { }
@@ -374,7 +305,7 @@ enum HashedPassword { HashedPassword(string), }
 // ── Structural string-literal unions / intersections ──
 
 // String-literal union for TypeScript interop
-type HttpMethod = OneOf<"GET", "POST", "PUT", "DELETE">
+type HttpMethod = "GET" | "POST" | "PUT" | "DELETE"
 
 // Intersection — structural, so `type`
 type AdminCard = ButtonProps & { role: "admin" }
@@ -579,7 +510,7 @@ match status {
 }
 
 // Match on string literal union (exhaustive)
-type HttpMethod = OneOf<"GET", "POST", "PUT", "DELETE">
+type HttpMethod = "GET" | "POST" | "PUT" | "DELETE"
 match method {
     "GET" -> "fetching",
     "POST" -> "creating",
@@ -797,11 +728,9 @@ Promise.delay(1000) |> await   // wait 1 second
 // Without a Tangi config, existing tsconfig lib/types behavior is unchanged.
 // See the runtime configuration reference below.
 
-// npm imports are untrusted by default: wrapped in try/catch, return Result<T, Error>
+// All imported calls are direct; opt into exception conversion explicitly.
 import { npmSyncFn } from "sync-lib"
-const result = npmSyncFn()            // Result<T, Error> — sync, no await needed
-import { npmAsyncFn } from "async-lib"
-const result = npmAsyncFn() |> await  // Promise<Result<T, Error>> |> await → Result<T, Error>
+const result = Result.try(() => npmSyncFn(), mapErr: Error.fromUnknown)
 
 // parse<T> — compiler built-in for runtime type validation
 // No runtime library needed — the compiler inlines the checks
@@ -935,39 +864,15 @@ match RegExp.compile("^[a-z]+", "i") {
 // Standard import (Tangi files)
 import { Todo, Filter } from "./types"
 
-// Relative TypeScript imports are also trusted by default: direct values, no catch.
+// Relative TypeScript and npm calls both return their declared values.
 import { getPerson } from "./person"
-const person = getPerson()       // Person, NOT Result<Person, Error>
-const name = person.name         // declared field types are preserved
-// Do not match Ok/Err or use ? on a plain Person.
-// Validate local data explicitly; parse returns Result and supports match or ?.
-// parse<Person>(getPerson()) validates the value but does NOT catch getPerson throws.
-// Catch exceptions inside a typed TS adapter when needed; no extra import syntax.
-
-// npm imports — untrusted by default, auto-wrapped in Result<T, Error>
-import { fetchUser } from "some-lib"
-const user = fetchUser("id")     // Result<User, Error> — auto-wrapped
-
-// trusted imports — safe to call directly, no wrapping
-import trusted { useState, useEffect } from "react"
-import { clsx } from "clsx"      // untrusted by default
-const (count, setCount) = useState(0)  // useState returns a tuple — use `()` not `[]`
-
-// Export names may be reserved words; aliases must be legal Tangi bindings.
-import trusted { type } from "arktype"
-const User = type({ name: "string" })
-import trusted { type as arkType } from "arktype"
-import trusted { default as factory } from "some-lib"
-// `type` is a contextual binding, not a type-only import modifier.
-// `{ default }` and `{ name as class }` are illegal bindings.
-
-// Per-function trusted
-import { trusted capitalize, fetchData } from "some-lib"
-capitalize("hello")              // direct call, no wrapping (trusted)
-const data = fetchData()         // Result<T, Error> — auto-wrapped (untrusted)
-
-// Use ? to unwrap untrusted results
-const parsed = fetchData()?      // unwraps or returns Err early
+const person = getPerson()
+// getPerson() cannot use ? unless its declared result supports propagation.
+import { useState } from "react"
+const (count, setCount) = useState(0)
+import { type as arkType } from "arktype"
+import { default as factory } from "some-lib"
+// `type` is a contextual value name, not a type-only import modifier.
 
 // Importing types + their impl-blocks
 import { User } from "./types"                  // User + any impl User { ... } in types.tg
@@ -989,7 +894,7 @@ Rule of thumb:
 - `import { Name }` — type / trait / function / value (traits auto-activate impls)
 - `import { for Type }` — bring in `impl Type { ... }` inherent extensions from the named source module
 
-With `bun add zod`, use `import trusted { z } from "zod"` and `const schema = z.object({ label: z.string().min(2) })`. The checker and LSP infer `schema.parse({ label: "Ada" }).label` as `string`. Trusted `parse` throws on invalid input. For nonthrowing validation use `schema.safeParse(input).success`.
+With `bun add zod`, import `{ z }` from `"zod"`. Schema builders and `schema.parse(input)` are direct calls. Wrap only the chosen validation call in `Result.try(() => schema.parse(input), mapErr: Error.fromUnknown)` to obtain a Result. `safeParse` returns Zod data, not Tangi Result.
 
 TS imports: omit optional trailing arguments or pass `Some(value)` for an `Option` parameter. Supply rest arguments separately. Pass all required keys of both records in a closed structural intersection. For `{ [key: string]: V }` without other members (including readonly indexes) use `Record.get(dict, key)` → `Option<V>`. Keep mixed and numeric index lookups in TS. Infer readonly array/tuple returns; copy before mutation. Keep branded constructors, grouped `(A | B) & Flags` factories and foreign `.kind` narrowing in typed TS adapters; forward the result without a cast. Check emitted declarations independently under `strict`, `exactOptionalPropertyTypes` and `noUncheckedIndexedAccess`.
 
@@ -1299,7 +1204,7 @@ word may also name a **value**.
 
 | Role | Words | May name a value |
 |---|---|---|
-| Binding | `type`, `opaque`, `trusted`, `collect`, `parse`, `mock`, `todo`, `unreachable`, `clear`, `unchanged` | Yes |
+| Binding | `type`, `opaque`, `collect`, `parse`, `mock`, `todo`, `unreachable`, `clear`, `unchanged` | Yes |
 | Property only | `for`, `enum`, `class`, `throw`, `null`, `undefined`, `any`, `as`, `void`, `function`, `return` | No binding: null is a literal |
 | Keyword | `const`, `let`, `fn`, `if`, `else`, `match`, `struct`, `impl`, `when`, `self`, `import`, `export`, `trait`, and the rest | No: Tangi reserves it |
 
@@ -1316,7 +1221,6 @@ else they parse as ordinary identifiers so names don't collide with user code
 |---|---|---|
 | `type` | At item start (`type X = ...`) | `{ type: "click" }`, `<input type="text" />`, `fn f(type: string)` |
 | `opaque` | Before `type`, `struct` or `enum` | `const opaque = 1` |
-| `trusted` | In imports (`import trusted { ... }`) | `const trusted = true` |
 | `deriving` | After a record type (`... deriving (Display)`) | `const deriving = []` |
 | `mock` | Followed by `<` (`mock<User>(...)`) | `const mock = fakeUser()` |
 | `parse` | Followed by `<` (`parse<T>(value)`) | `const parse = decoder` |
@@ -1363,7 +1267,7 @@ blocks, not object literals.
 | `let`, `const` | `const` for immutable bindings; `let` for mutable function-local bindings |
 | `class` | Functions + types |
 | `enum` | `enum Name { A, B }` tagged variants |
-| `throw` | Return `Result<T, E>` |
+| `throw` | Native `throw`; `Result.try` opts into Result conversion |
 | `if`/`else` | `if` / `else` expression (boolean condition, braced branches, final `else`) |
 | `? :` (ternary) | `if` / `else` expression |
 | `?.` (optional chain) | `match` on `Option` or `?` |
@@ -1554,7 +1458,7 @@ export fn load(read: (AbortSignal) -> Promise<string>): Promise<string> {
 
 `tangi build`, `check` and `test` accept `--timings` or `--timings=json` for one run. Read the JSON line from stderr (`command`, `success`, `total_ms`, `phases_ms`); inclusive phase times can overlap.
 
-Build from source with `cargo install --locked --path crates/tangi-cli`. Pin `mise use github:cowgoesmeow/tangi@0.50.0` and verify `mise exec -- tangi --version`. Targets: Linux x64/ARM64 glibc and Windows x64. In trusted folders, `tangi.compiler.autoInstall` defaults to `always` (verified managed compiler on supported platforms); use `prompt` or `never` in user settings. Explicit paths and project pins take precedence.
+Build from source with `cargo install --locked --path crates/tangi-cli`. Pin `mise use github:cowgoesmeow/tangi@0.51.0` and verify `mise exec -- tangi --version`. Targets: Linux x64/ARM64 glibc and Windows x64. In trusted folders, `tangi.compiler.autoInstall` defaults to `always` (verified managed compiler on supported platforms); use `prompt` or `never` in user settings. Explicit paths and project pins take precedence.
 `tangi upgrade --check` queries the signed stable feed. `tangi upgrade` downloads a newer verified compiler to a versioned directory under ~/.local/share/tangi/compilers and prints its path. Requires Node 22+, and system tar for extraction. Does not update PATH or project pins.
 
 `tangi run FILE [--host bun|node] [-- ARGS...]` checks and executes a saved graph with an installed host (default Bun), propagating the exit code. `tangi preview FILE` reads unsaved source on stdin and writes checked TypeScript on stdout, resolving relative to FILE. `tangi explain E005 --json` returns {schema:1,code,help} offline. Unknown or retired codes fail without a JSON success record. Do not execute code to get diagnostics. In Restricted Mode the VS Code extension uses an isolated WASM checker, local completions and formatting. Trust is required for project resolution and executable commands.
@@ -1657,7 +1561,7 @@ tangi init apps/web --template react --workspace  # also tanstack or standalone
 # --workspace requires matching membership, skips install and local lockfile.
 # Install at root; declare "@local/domain": "workspace:*" in the consumer.
 # Linked exports: {".":{"tangi":"./src/index.tg","types":"./dist/index.d.ts","import":"./dist/index.js"}}
-# Tangi and Vite read .tg/.ts/.tsx source before build. Native .tg imports need no trusted.
+# Tangi and Vite read .tg/.ts/.tsx source before build. Native .tg imports use ordinary import syntax.
 # Build dependencies for plain tsc/Node and distribution; keep runtime imports package-relative.
 # Package builds export dist/index.js and index.d.ts. See generated integration.md.
 tangi init my-app --template react     # previous default: Vite React 19, installs with Bun
@@ -1727,7 +1631,7 @@ Mappings do not bypass runtime checks. Shared declarations must agree across tar
 4. **`?` only works** inside functions returning `Result` or `Option`; **`|> await` requires** return type `Promise<T>` (or `async fn`)
 5. **`==` and `!=` follow JavaScript strict equality** — only between compatible types. Objects and arrays compare by identity. Request structural comparisons explicitly with `.eq()`.
 6. **Bracket indexing** — `xs[i]` on `Array<T>` returns `Option<T>` like `Array.at(xs, i)`. Use a record around optional elements to distinguish a missing index from a present `None`. Fixed tuples require an in-range integer literal and return the element itself. Use `Map.get(map, key)` or `Record.get(obj, key)` for dynamic keys.
-7. **npm imports are untrusted by default** — calls auto-wrap in `Result<T, Error>`. `import trusted` changes error handling, not type checking. Missing package: **E013**. Native direct calls require declarations (including `@types/node` for Node); overloads and generic results are resolved per call. Validate `any` or `unknown` in a typed wrapper (**E059**). Compatibility-only calls may still warn **W004**. A destructured `error` field is not necessarily an `Error`; validate unknown values with `parse<{ message: string }>` before reading `.message`.
+7. **All JavaScript calls are native** — no trust modifiers or implicit catches. Use `Result.try` explicitly. Missing dependencies and incompatible arguments remain checking errors.
    For a TypeScript result like `[string, ...number[]]`, expose `{ name: string, values: number[] }` in an adapter. The rest can be empty, so never claim a second element is required.
 8. **`self` is explicit** in impl blocks — no implicit `this`
 9. **No mutation** of function parameters
@@ -1741,3 +1645,155 @@ Mappings do not bypass runtime checks. Shared declarations must agree across tar
 17. **`__` is Tangi's fingerprint in emitted TypeScript** — tagged-union discriminators compile to `__tag`, impl-block methods mangle to `Type__method`. User records are free to use a plain `tag` field without colliding
 
 Neovim: rerun `tangi install-neovim` after changing CLI versions, restart Neovim and run `:checkhealth tangi`. `vim.g.tangi_lsp = false` disables automatic attachment. `vim.g.tangi_format_on_save = true` enables save formatting. `:TangiUpdateParser` is for source checkouts only. Use `:TangiDefinition` on a TypeScript import and `:TangiReferences` or `:TangiGenerated` at a Tangi export in a saved, built, trusted project with Node and TypeScript installed.
+
+## Explicit exception boundaries
+
+All calls use native JavaScript behavior, including npm and relative TypeScript
+imports. A sync throw escapes; a rejected promise stays rejected. There are no
+trusted imports and no implicit Result wrappers. Argument checking still uses
+installed TypeScript declarations. `?` propagates an existing Option or Result;
+it does not catch exceptions or await promises.
+
+Use a thunk to choose exactly what gets caught:
+
+```tangi
+import { parseYaml } from "yaml-lib"
+
+fn decode(text: string) {
+  Result.try(() => parseYaml(text), mapErr: Error.fromUnknown)
+}
+```
+
+Without `mapErr`, `Result.try(() => operation())` returns `Result<T, unknown>`.
+With `mapErr: Error.fromUnknown`, it returns `Result<T, Error>`. Only code executed
+inside the thunk is caught, including argument expressions placed there. A throw
+in the error mapper itself is not a successful recovery.
+
+For a promise-returning thunk, the result is `Promise<Result<T, E>>`; invocation
+throws and promise rejections become Err. Await before propagating:
+
+```tangi
+import { readFile } from "node:fs/promises"
+
+export async fn loadText(path: string): Result<string, Error> {
+  const text = Result.try(() => readFile(path, "utf8"), mapErr: Error.fromUnknown).await?
+  Ok(text)
+}
+```
+
+Do not start the operation before entering the thunk. `Result.try(() => pending)`
+cannot catch a throw that already happened while creating `pending`.
+
+Native `throw`, `try`/`catch`/`finally` are also available. A catch value is
+`unknown`; normalize it before reading Error properties. A throw has type `never`.
+`finally` runs for normal completion and abrupt exits; its value is not the
+value of the try expression.
+
+```tangi
+fn fail(message: string): never { throw Error(message) }
+
+fn message(): string {
+  try { fail("missing") } catch (cause) { Error.fromUnknown(cause).message }
+}
+```
+
+`Option.orThrow(option, () => Error("missing"))` calls its factory only for None.
+`Result.orThrow(result)` throws the original Err value;
+`Result.orThrow(result, (cause) => Error.fromUnknown(cause))` maps only Err.
+`Some(null)` is present and must not invoke an Option fallback. Normalization
+with `Error.fromUnknown` preserves an existing Error's identity; thrown values
+need not already be Errors.
+
+## Types, presence and reflection in 0.51
+
+Records and arrays are mutable by default. `const` prevents rebinding a name;
+it does not freeze the reachable object. Use a readonly literal when writes
+must be rejected: `readonly { name: "Ada" }` or `readonly [1, 2]`. Readonly checking is not runtime freezing, ownership transfer,
+or protection against mutation through a JavaScript alias.
+
+Write unions directly: `type Method = "GET" | "POST"` or
+`type Input = string | number`. `never` describes a computation that cannot
+return normally, including `throw`; it is not `()` or missing data.
+
+```tangi
+struct Profile {
+  name: string,
+  nickname: Option<string>,
+  note: string | null,
+}
+const profile = Profile { name: "Ada", note: null }
+```
+
+An Option record field may be omitted and then reads as None. Null never means
+absence: the required `note` field must be provided even when its value is null.
+`Some(null)` is present for `Option<T | null>`. An omitted optional construction
+field and an own None in a mutation have different meanings.
+
+```tangi
+type Method = "GET" | "POST"
+const keys = Type.keys<Profile>()
+const methods = Type.values<Method>()
+const fields = Type.fields<Profile>()
+const isText = Type.is<string>("Ada")
+```
+
+`keys` contains finite field-name literals; `values` enumerates a finite literal
+union. `fields` provides `name`, `optional`, `nullable`, `readonly`, and
+`hasDefault` metadata. `Type.is<T>(value)` checks supported primitive/literal
+types; it is not a record-schema validator. Use `parse<T>` or a codec for records.
+Reflection requires a supported statically known type, not arbitrary runtime
+objects or unconstrained generic parameters.
+
+## Strict primitive parsing
+
+`Number.parse(text)`, `Number.parseInteger(text)`, `BigInt.parse(text)`, and
+`Boolean.parse(text)` return Results. Match Ok/Err or use `?` in a compatible
+Result-returning function. They do not silently coerce invalid input or accept
+a valid prefix followed by garbage.
+
+```tangi
+const decimal = Number.parse("12.5")
+const integer = Number.parseInteger("12")
+const whole = BigInt.parse("9007199254740993")
+const enabled = Boolean.parse("true")
+const invalid = Number.parse("12oops") // Err, not Ok(12)
+```
+
+`Number.parseInteger` rejects fractional input; Boolean parsing is strict, not
+JavaScript truthiness. Avoid `parseInt`, `Number(text)`, or `Boolean(text)` when
+a malformed value must remain a visible failure.
+
+## Sparse mutations and change history
+
+`#[derive(Patch)]` generates operations for a struct. Use `Mutation<User>`
+(or the generated `User.Mutation`) for input, not a change-history object.
+
+```tangi
+#[derive(Patch)]
+struct User {
+  name: string,
+  nickname: Option<string>,
+  note: string | null,
+}
+
+const saved = User { name: "Grace", note: null }
+const mutation: Mutation<User> = { name: "Ada", nickname: None }
+const edited = saved.patch(mutation)
+const report = saved.patchWithChanges(mutation)
+const history = User.diff(saved, edited)
+const codec = Codec.derive<Mutation<User>>()
+```
+
+Omitted keys leave the original field unchanged. A supplied value assigns it,
+including `false`, `0`, and `""`. An own `None` clears an Option field; it is not
+an omitted mutation key. Null is an ordinary assignment only for a nullable
+field. Clearing a required field or assigning null to a non-nullable field is
+an error. A mutation does not rerun construction defaults.
+
+`patchWithChanges` returns `{ value, changes }`. `User.diff(before, after)` is
+sparse history: each changed field contains `{ before, after }`. History is not
+replayable mutation input. `FieldMutation.fromOption(value, onNone: FieldMutation.clear())`
+chooses clearing on absence; use `onNone: FieldMutation.unchanged()` to preserve it.
+Choose that policy explicitly rather than accidentally treating None as omission.
+Use `Codec.derive<Mutation<User>>()` for mutation serialization: JSON alone
+cannot preserve an own undefined clear operation.

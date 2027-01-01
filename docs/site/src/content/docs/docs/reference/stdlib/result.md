@@ -142,6 +142,39 @@ before transforming its error; it does not need an async `mapErr` API.
 this to rebuilding an error from its message and losing identity or context.
 `mapErr` calls its mapper once for Err and never for Ok.
 
+In a TypeScript caller, convert a throwing database client to the `Result`
+contract once. Reuse that adapter wherever the domain asks for a store:
+
+```typescript
+import { saveName, saveNameAsync } from "./save-name";
+
+function asError(reason: unknown): Error {
+  return reason instanceof Error ? reason : new Error(String(reason), { cause: reason });
+}
+```
+
+```typescript
+const input = { ok: true as const, value: "Ada" };
+const saved = saveName(input, name => {
+  try {
+    return { ok: true, value: database.insert(name) };
+  } catch (reason) {
+    return { ok: false, error: asError(reason) };
+  }
+});
+
+const pending = saveNameAsync(input, async name => {
+  try {
+    return { ok: true, value: await database.insertAsync(name) };
+  } catch (reason) {
+    return { ok: false, error: asError(reason) };
+  }
+});
+```
+
+The `await` belongs inside the `try`: returning the promise directly would
+let a later rejection escape the adapter.
+
 For independent form checks, put `validator(value) |> Result.mapErr(Invalid)?`
 bindings inside `collect`. Errors are reported in check order. Keep dependent
 steps such as persistence outside that block, after validation succeeds.
@@ -149,68 +182,60 @@ steps such as persistence outside that block, after validation succeeds.
 array element expressions from running. Use ordinary `?` for sequential
 short-circuiting.
 
-### Foreign throws and rejections
+## Explicit exception boundaries
 
-Untrusted npm imports are the exception boundary: Tangi converts foreign
-throws/rejections to Results. Apply `mapErr` to that Result, after `await` for
-an asynchronous call. Relative TypeScript imports are trusted by default and
-need an explicit adapter if they can throw. Mark an npm import `trusted` only
-when intentionally opting out of this protection.
+All calls use native JavaScript behavior, including npm and relative TypeScript
+imports. A sync throw escapes; a rejected promise stays rejected. There are no
+trusted imports and no implicit Result wrappers. Argument checking still uses
+installed TypeScript declarations. `?` propagates an existing Option or Result;
+it does not catch exceptions or await promises.
 
-Result operations do not catch exceptions from arbitrary callbacks.
-A throwing mapper or store callback still throws; a rejecting async callback
-still rejects. Neither `mapErr`, `?`, nor `collect` silently converts those
-exceptions to validation errors. If a foreign API needs custom normalization,
-write one adapter at its boundary, then reuse the same domain constructor
-in synchronous and asynchronous workflows.
+Use a thunk to choose exactly what gets caught:
 
-The following is a **TypeScript-side adapter**, used by a TypeScript caller
-passing callbacks into the generated Tangi functions above. It preserves Error
-identity and retains non-Error rejection values as causes:
+```tangi
+import { parseYaml } from "yaml-lib"
 
-```typescript
-type Result<T> = { ok: true; value: T } | { ok: false; error: Error };
-const normalize = (cause: unknown): Error =>
-  cause instanceof Error ? cause : new Error("foreign operation failed", { cause });
-
-export function attempt<T>(operation: () => T): Result<T> {
-  try { return { ok: true, value: operation() }; }
-  catch (cause) { return { ok: false, error: normalize(cause) }; }
-}
-
-export async function attemptAsync<T>(operation: () => Promise<T>): Promise<Result<T>> {
-  try { return { ok: true, value: await operation() }; }
-  catch (cause) { return { ok: false, error: normalize(cause) }; }
+fn decode(text: string) {
+  Result.try(() => parseYaml(text), mapErr: Error.fromUnknown)
 }
 ```
 
-The supported direction for this example is TypeScript → generated Tangi:
+Without `mapErr`, `Result.try(() => operation())` returns `Result<T, unknown>`.
+With `mapErr: Error.fromUnknown`, it returns `Result<T, Error>`. Only code executed
+inside the thunk is caught, including argument expressions placed there. A throw
+in the error mapper itself is not a successful recovery.
 
-```typescript
-import { saveName, saveNameAsync } from "./save-name";
+For a promise-returning thunk, the result is `Promise<Result<T, E>>`; invocation
+throws and promise rejections become Err. Await before propagating:
 
-const input = { ok: true as const, value: "Ada" };
-const saved = saveName(input, name => attempt(() => database.insert(name)));
-const savedAsync = await saveNameAsync(
-  input,
-  name => attemptAsync(() => database.insertAsync(name)),
-);
+```tangi
+import { readFile } from "node:fs/promises"
+
+export async fn loadText(path: string): Result<string, Error> {
+  const text = Result.try(() => readFile(path, "utf8"), mapErr: Error.fromUnknown).await?
+  Ok(text)
+}
 ```
 
-Here `database` is the application's foreign client; `insert` returns a number
-and `insertAsync` returns `Promise<number>`. Tangi receives already-normalized
-Results through the typed callbacks, not imported TypeScript adapter signatures.
-The strict-TypeScript/runtime regression exercises this callback direction.
+Do not start the operation before entering the thunk. `Result.try(() => pending)`
+cannot catch a throw that already happened while creating `pending`.
 
-Do **not** directly import these Error-returning adapters into Tangi as an
-equivalent recipe. The native TypeScript interop projector cannot currently
-materialize ES2022 `Error.cause?: unknown` in the complete imported Result and
-reports E059. If Tangi must import a local adapter, expose a projectable domain
-payload (for example a string error message) instead; that is a different,
-lossy contract and does not preserve the original Error identity or cause.
+Native `throw`, `try`/`catch`/`finally` are also available. A catch value is
+`unknown`; normalize it before reading Error properties. A throw has type `never`.
+`finally` runs for normal completion and abrupt exits; its value is not the
+value of the try expression.
 
-Keep these adapters local to a boundary that actually needs them, rather than
-wrapping every Result operation. `attempt` is synchronous: use `attemptAsync`
-for promises so that rejections are caught too. Its `await` also catches a
-synchronous throw while starting the operation. Error causes require an
-ES2022-or-newer TypeScript library target.
+```tangi
+fn fail(message: string): never { throw Error(message) }
+
+fn message(): string {
+  try { fail("missing") } catch (cause) { Error.fromUnknown(cause).message }
+}
+```
+
+`Option.orThrow(option, () => Error("missing"))` calls its factory only for None.
+`Result.orThrow(result)` throws the original Err value;
+`Result.orThrow(result, (cause) => Error.fromUnknown(cause))` maps only Err.
+`Some(null)` is present and must not invoke an Option fallback. Normalization
+with `Error.fromUnknown` preserves an existing Error's identity; thrown values
+need not already be Errors.

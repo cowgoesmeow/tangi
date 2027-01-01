@@ -13,16 +13,17 @@ const tangi = StreamLanguage.define({
   token(stream) {
     if (stream.eatSpace()) return null;
     if (stream.match(/^\/\/.*/)) return "comment";
+    if (stream.match(/^r#[a-zA-Z_$][a-zA-Z0-9_$]*/)) return "variableName";
     if (stream.match(/^(?:"(?:\\.|[^"\\])*"?|`(?:\\.|[^`\\])*`?)/)) return "string";
     if (
       stream.match(
-        /^(?:export|internal|import|from|trusted|type|struct|enum|impl|trait|opaque|self|fn|const|let|match|when|if|else|for|async|await|test|assert|true|false)\b/,
+        /^(?:export|internal|import|from|type|brand|struct|enum|impl|trait|self|fn|const|let|match|when|if|else|for|async|await|test|assert|throw|try|catch|finally|never|readonly|typeof|return|true|false)\b/,
       )
     )
       return "keyword";
     if (stream.match(/^[A-Z]\w*/)) return "typeName";
     if (stream.match(/^\d+(?:\.\d+)?/)) return "number";
-    if (stream.match(/^(?:\|>|->|=>|\?)/)) return "operator";
+    if (stream.match(/^(?:\|>\??|->|=>|[?=|&+*/%!-])/)) return "operator";
     if (!stream.match(/^\w+/)) stream.next();
     return null;
   },
