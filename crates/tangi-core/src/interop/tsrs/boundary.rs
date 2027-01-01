@@ -177,13 +177,42 @@ pub(super) fn resolve(
             }
         });
     }
-    candidates.retain(|name| {
-        !program.items.iter().any(|item| match &item.kind {
-            ItemKind::Function(function) => function.name == *name,
-            ItemKind::Const(decl) => decl.binding.binding_name() == *name,
-            _ => false,
-        })
-    });
+    // Imported bindings shadow ambient names. Querying globals for them
+    // switches the native project away from its incremental import snapshot.
+    for item in &program.items {
+        if candidates.is_empty() {
+            break;
+        }
+        match &item.kind {
+            ItemKind::Function(function) => {
+                candidates.remove(function.name.as_str());
+            }
+            ItemKind::Const(decl) => match &decl.binding {
+                ConstBinding::Name(name) => {
+                    candidates.remove(name.as_str());
+                }
+                ConstBinding::Tuple(names) => {
+                    for name in names {
+                        candidates.remove(name.as_str());
+                    }
+                }
+                ConstBinding::Object(fields) => {
+                    for field in fields {
+                        candidates.remove(field.bound_name());
+                    }
+                }
+            },
+            ItemKind::Import(decl) => {
+                if let Some(local) = &decl.default_import {
+                    candidates.remove(local.as_str());
+                }
+                for spec in &decl.specifiers {
+                    candidates.remove(spec.alias.as_ref().unwrap_or(&spec.name).as_str());
+                }
+            }
+            _ => {}
+        }
+    }
     if !candidates.is_empty() {
         let names = candidates.iter().copied().collect::<Vec<_>>().join(" ");
         match resolver.globals(&names, false) {

@@ -11,16 +11,18 @@ mod environments;
 struct Counts {
     graph_reads: usize,
     requests: usize,
+    snapshots_created: usize,
     declaration_emits: usize,
 }
 
 thread_local! {
-    static COUNTS: Cell<Counts> = const { Cell::new(Counts { graph_reads: 0, requests: 0, declaration_emits: 0 }) };
+    static COUNTS: Cell<Counts> = const { Cell::new(Counts { graph_reads: 0, requests: 0, snapshots_created: 0, declaration_emits: 0 }) };
 }
 
 pub(super) fn request(method: &str) {
     let mut counts = COUNTS.get();
     counts.requests += 1;
+    counts.snapshots_created += usize::from(method == "createSnapshot");
     counts.declaration_emits += usize::from(method == "emitToString");
     COUNTS.set(counts);
 }
@@ -29,6 +31,30 @@ pub(super) fn graph_read() {
     let mut counts = COUNTS.get();
     counts.graph_reads += 1;
     COUNTS.set(counts);
+}
+
+#[test]
+fn editing_an_imported_call_keeps_the_native_project_and_rechecks_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("sdk.ts"),
+        "export function read(n: number): number { return n; }",
+    )
+    .unwrap();
+    let compiler = PackageCompiler::new(root.into()).in_revision();
+    let file = root.join("main.tg");
+    let check = |value: &str| {
+        let source = format!(
+            "import {{ read as parseInt }} from \"./sdk\"\nexport fn run(): number {{ parseInt({value}) }}"
+        );
+        compiler.check_file(&file, &source)
+    };
+    assert!(check("42").is_empty());
+    COUNTS.take();
+    assert!(!check("\"42\"").is_empty());
+    assert!(check("43").is_empty());
+    assert_eq!(COUNTS.take().snapshots_created, 0);
 }
 
 fn measure(import: &str, expression: impl Fn(usize) -> String, config: Option<&str>) {
