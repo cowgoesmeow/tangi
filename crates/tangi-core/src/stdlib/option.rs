@@ -6,6 +6,7 @@ pub fn register(fns: &mut Vec<StdlibFn>) {
     let u = tv(1);
 
     fns.extend([
+        stdlib_fn!("Option", "orThrow", [option_of(t.clone()), fun(vec![], u.clone())], t.clone(), "$tangiOptionOrThrow"),
         stdlib_fn!("Option", "map", [option_of(t.clone()), fun(vec![t.clone()], u.clone())], option_of(u.clone()), "$0 !== undefined ? ($1)($0) : undefined"),
         stdlib_fn!("Option", "flatMap", [option_of(t.clone()), fun(vec![t.clone()], option_of(u.clone()))], option_of(u.clone()), "$0 !== undefined ? ($1)($0) : undefined"),
         stdlib_fn!("Option", "unwrapOr", [option_of(t.clone()), t.clone()], t.clone(), "$0 !== undefined ? $0 : $1"),
@@ -18,7 +19,7 @@ pub fn register(fns: &mut Vec<StdlibFn>) {
         stdlib_fn!("Option", "filter", [option_of(t.clone()), fun(vec![t.clone()], Type::Bool)], option_of(t.clone()), "$0 !== undefined && ($1)($0) ? $0 : undefined"),
         stdlib_fn!("Option", "or", [option_of(t.clone()), option_of(t.clone())], option_of(t.clone()), "$0 !== undefined ? $0 : $1"),
         stdlib_fn!("Option", "mapOr", [option_of(t.clone()), u.clone(), fun(vec![t.clone()], u.clone())], u.clone(), "$0 !== undefined ? ($2)($0) : $1"),
-        stdlib_fn!("Option", "zip", [option_of(t.clone()), option_of(u.clone())], option_of(Type::Tuple(vec![t.clone(), u.clone()])), "$0 !== undefined && $1 !== undefined ? [$0, $1] as const : undefined"),
+        stdlib_fn!("Option", "zip", [option_of(t.clone()), option_of(u.clone())], option_of(Type::Tuple(vec![t.clone(), u.clone()])), "$0 !== undefined && $1 !== undefined ? [$0, $1] satisfies [unknown, unknown] : undefined"),
         stdlib_fn!("Option", "inspect", [option_of(t.clone()), fun(vec![t.clone()], Type::Unit)], option_of(t.clone()), "($0 !== undefined ? ($1)($0) : undefined, $0)"),
         stdlib_fn!("Option", "toErr", [option_of(t.clone())], result_of(Type::Unit, t.clone()), "$0 !== undefined ? { ok: false as const, error: $0 } : { ok: true as const, value: undefined }"),
         stdlib_fn!("Option", "all", [array_of(option_of(t.clone()))], option_of(array_of(t.clone())), "(() => { const _a = $0; const _r = []; for (const _v of _a) { if (_v === undefined) return undefined; _r.push(_v); } return _r; })()"),

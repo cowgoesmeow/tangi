@@ -20,6 +20,12 @@ try {
   await writeFile(dependency, "export fn value(): number { 42 }\n");
   await writeFile(answer, 'import { value } from "./value"\nexport fn answer(): number { value() }\n');
   await writeFile(join(root, "src/view.tg"), 'export fn View(): JSX.Element { <div>Tangi JSX smoke</div> }\n');
+  await writeFile(join(root, "src/edge.ts"), `export class DomainError extends Error {}
+let calls = 0;
+export function failure(): Error { return new DomainError("mixed"); }
+export function tick(): number { return ++calls; }
+`);
+  await writeFile(join(root, "src/identity.tg"), 'import { failure, tick } from "./edge"\nexport fn failureFromTangi(): Error { failure() }\nexport fn tickFromTangi(): number { tick() }\n');
   const config = { root, configFile: false as const, plugins: [tangi()], logLevel: "silent" as const };
   server = await createServer({ ...config, server: { port: 0 } });
   await server.listen();
@@ -29,6 +35,11 @@ try {
   assert.ok(!transformed.code.includes("export fn answer"), "Tangi syntax must be compiled");
   const mixed = await server.ssrLoadModule("/src/mixed.ts");
   assert.equal(mixed.doubled(), 84, "TypeScript and extensionless Tangi resolution");
+  const edge = await server.ssrLoadModule("/src/edge.ts");
+  const identity = await server.ssrLoadModule("/src/identity.tg");
+  assert.ok(identity.failureFromTangi() instanceof edge.DomainError, "direct .tg imports must retain the host class");
+  assert.equal(identity.tickFromTangi(), 1);
+  assert.equal(edge.tick(), 2, "direct .tg imports must share host singleton state");
   const raw = await server.transformRequest("/src/answer.tg?raw");
   assert.ok(raw?.code.includes("export fn answer"), "raw imports must remain raw");
 
@@ -102,7 +113,7 @@ try {
   }));
   await writeFile(join(peer, "web.ts"), 'export const side = "web";');
   await writeFile(join(peer, "server.ts"), 'export const side = "server";');
-  await writeFile(answer, 'import trusted { side } from "runtime-peer"\nexport fn answer(): string { side }\n');
+  await writeFile(answer, 'import { side } from "runtime-peer"\nexport fn answer(): string { side }\n');
   server = await createServer({ ...config, server: { port: 0 }, optimizeDeps: { exclude: ["runtime-peer"] } });
   await server.listen();
   const client = await server.transformRequest("/src/answer.tg");

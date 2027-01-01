@@ -33,6 +33,76 @@ const current = existsSync(feed) ? authenticate(readFileSync(feed, "utf8")) : un
         <a href="/releases/stable.json">Signed checksums</a>
       </section>
     )}
+    <section id="v0.51.0">
+      <h2>0.51.0 · Put the boundary where it belongs</h2>
+      <p>
+        A settings form reads text, calls a JavaScript service and saves one field.{" "}
+        <a href="/tutorials/boundaries/">Choose which failures become values</a>, then{" "}
+        <a href="/language/dispatch/">save the edit without overwriting a colleague’s work</a>.
+      </p>
+      <ul>
+        <li>
+          <a href="/projects/interop/#capture-failure-at-the-boundary">
+            Native JavaScript and npm calls
+          </a>{" "}
+          preserve the API’s return value and exception behavior. Capture only the operation you
+          choose with <code>Result.try</code>, including promise rejection and an optional error
+          mapper.
+        </li>
+        <li>
+          <a href="/tutorials/boundaries/#keep-unexpected-failures-exceptional">
+            Native exceptions and never
+          </a>{" "}
+          support throwing, cleanup and expression-level recovery. Lazy <code>Option.orThrow</code>,{" "}
+          <code>Result.orThrow</code> and <code>Error.fromUnknown</code> make exceptional boundaries
+          explicit.
+        </li>
+        <li>
+          <a href="/language/data/#choose-what-can-change">Mutable records and readonly fields</a>{" "}
+          distinguish editable state from stable facts; optional record fields may be omitted while
+          explicit null remains present.
+        </li>
+        <li>
+          <a href="/language/data/#describe-the-values-a-field-can-hold">
+            Native unions and type reflection
+          </a>{" "}
+          describe alternatives with <code>T | U</code> and inspect keys, values, fields or runtime
+          membership with <code>Type</code>.
+        </li>
+        <li>
+          <a href="/tutorials/boundaries/#reject-a-half-written-number">Strict primitive parsing</a>{" "}
+          returns a Result from Number, BigInt and Boolean parsing instead of accepting a misleading
+          partial value or applying truthiness.
+        </li>
+        <li>
+          <a href="/language/dispatch/#replay-the-edit-against-the-latest-route">
+            Mutation and change history
+          </a>{" "}
+          separate sparse assign/clear intent from before-and-after history.{" "}
+          <a href="/language/dispatch/#send-a-mutation-over-the-wire">Derived mutation codecs</a>{" "}
+          keep transport validation beside the record’s edit policy.
+        </li>
+        <li>
+          <a href="/projects/modules/#choose-who-owns-local-dependencies">
+            Explicit dependency ownership
+          </a>{" "}
+          preserves the host graph by default, or emits local dependencies for a standalone
+          artifact.{" "}
+          <a href="/projects/inspection/#see-the-order-of-lowered-operations">Inspect MIR</a> to
+          review ordered lowering operations without executing the module. Compare the result with{" "}
+          <a href="/language/data/#check-what-a-hot-loop-actually-emits">optimization reports</a>
+          to see which calls were simplified and why others stayed in place.
+        </li>
+      </ul>
+      <p>
+        <strong>Upgrading?</strong> Remove import trust modifiers and explicitly capture calls whose
+        failures your caller handles. The CLI no longer includes <code>tangi migrate</code>.{" "}
+        <a href="/tutorials/migration/">Upgrade manually</a> and run the same consumer tests.{" "}
+        <a href="/tutorials/cookbook/">Work through the cookbook</a> ·{" "}
+        <a href="/reference.md">Agent reference</a> ·{" "}
+        <a href="https://github.com/cowgoesmeow/tangi/releases/tag/v0.51.0">Release assets</a>
+      </p>
+    </section>
     <section id="v0.50.0">
       <h2>0.50.0 · Keep domain values distinct</h2>
       <p>

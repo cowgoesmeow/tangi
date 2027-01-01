@@ -1,4 +1,39 @@
 {
+  "Try Catch Finally": {
+    "prefix": "try",
+    "body": ["try {", "\t${1:operation()}", "} catch (${2:error}) {", "\t${3:handle(error)}", "} finally {", "\t$0", "}"],
+    "description": "Handle an exception and always run cleanup"
+  },
+  "Throw": {
+    "prefix": "throw",
+    "body": ["throw ${0:error}"],
+    "description": "Raise an exception"
+  },
+  "Literal Union": {
+    "prefix": "union",
+    "body": ["type ${1:State} = \"${2:ready}\" | \"${0:done}\""],
+    "description": "Literal union type"
+  },
+  "Readonly Value": {
+    "prefix": "readonly",
+    "body": ["readonly ${0:value}"],
+    "description": "Readonly literal or type"
+  },
+  "Indexed Assignment": {
+    "prefix": "setindex",
+    "body": ["${1:values}[${2:index}] = ${0:value}"],
+    "description": "Write an indexed collection element"
+  },
+  "Type Reflection": {
+    "prefix": "typeinfo",
+    "body": ["Type.keys<${0:Type}>()"],
+    "description": "Reflect on a type"
+  },
+  "Standard Library": {
+    "prefix": "std",
+    "body": ["Std.${0:Array}"],
+    "description": "Access the standard library namespace"
+  },
   "Brand": {
     "prefix": "brand",
     "body": ["brand ${1:UserId} = ${0:string}"],

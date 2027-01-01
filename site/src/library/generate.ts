@@ -1,90 +1,10 @@
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
+import { initSync, stdlib_signatures } from "../../.compiler/tangi_wasm.js";
 
-// Read the compiler registry rather than maintaining a second API inventory.
-const root = resolve(process.env.TANGI_ROOT ?? "..", "crates/tangi-core/src/stdlib/");
-function split(text: string): string[] {
-  const parts: string[] = [];
-  let depth = 0,
-    quoted = false,
-    escaped = false,
-    start = 0;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (quoted) {
-      if (escaped) escaped = false;
-      else if (c === "\\") escaped = true;
-      else if (c === '"') quoted = false;
-    } else if (c === '"') quoted = true;
-    else if ("([{".includes(c)) depth++;
-    else if (")]}".includes(c)) depth--;
-    else if (c === "," && depth === 0) {
-      parts.push(text.slice(start, i).trim());
-      start = i + 1;
-    }
-  }
-  const last = text.slice(start).trim();
-  if (last) parts.push(last);
-  return parts;
-}
-function type(expression: string): string {
-  const s = expression.trim();
-  const primitives: Record<string, string> = {
-    "Type::Number": "number",
-    "Type::String": "string",
-    "Type::Bool": "boolean",
-    "Type::Unit": "()",
-    "Type::Unknown": "unknown",
-    "Type::Null": "null",
-    "t.clone()": "T",
-    "u.clone()": "U",
-    t: "T",
-    key: "number | string",
-    "key.clone()": "number | string",
-    comparator: "(T, T) -> number",
-    "comparator.clone()": "(T, T) -> number",
-    signal: "AbortSignal",
-    "signal.clone()": "AbortSignal",
-    worker: "(T, AbortSignal) -> Promise<U>",
-    "worker.clone()": "(T, AbortSignal) -> Promise<U>",
-    task: "(AbortSignal) -> Promise<T>",
-    "task.clone()": "(AbortSignal) -> Promise<T>",
-    "response.clone()": "Response",
-    "error.clone()": "Error",
-    "re()": "RegExp",
-    "url()": "URL",
-    "usp()": "URLSearchParams",
-    "pair()": "(string, string)",
-  };
-  if (primitives[s]) return primitives[s];
-  const generic = /^tv\((\d+)\)$/.exec(s);
-  if (generic) return ["T", "U", "V"][Number(generic[1])];
-  const named = /^Type::Named\("([^"]+)"\.to_string\(\)\)$/.exec(s);
-  if (named) return named[1];
-  const tuple = /^Type::(Tuple|TsUnion)\(vec!\[([\s\S]*)\]\)$/.exec(s);
-  if (tuple) {
-    const items = split(tuple[2]).map(type);
-    return tuple[1] === "Tuple" ? `(${items.join(", ")})` : items.join(" | ");
-  }
-  const fn = /^fun\(vec!\[([\s\S]*)\],\s*([\s\S]*)\)$/.exec(s);
-  if (fn) return `(${split(fn[1]).map(type).join(", ")}) -> ${type(fn[2])}`;
-  const wrapper =
-    /^(array_of|option_of|result_of|map_of|record_of|set_of|promise_of)\(([\s\S]*)\)$/.exec(s);
-  if (wrapper) {
-    const names: Record<string, string> = {
-      array_of: "Array",
-      option_of: "Option",
-      result_of: "Result",
-      map_of: "Map",
-      record_of: "Record",
-      set_of: "Set",
-      promise_of: "Promise",
-    };
-    return `${names[wrapper[1]]}<${split(wrapper[2]).map(type).join(", ")}>`;
-  }
-  throw new Error(`Unknown compiler type: ${s}`);
-}
+initSync({ module: readFileSync(new URL("../../.compiler/tangi_wasm_bg.wasm", import.meta.url)) });
 const descriptions: Record<string, string> = {
+  touches: "Check for an own key, including an explicit clear.",
+  pick: "Keep only the selected keys that are present.",
   explore:
     "Explore every reachable state in breadth-first order. Return the number visited or throw with a shortest failing action list.",
   replay:
@@ -285,7 +205,33 @@ const overrides: Record<string, string> = {
   "Math.log": "Return the natural logarithm.",
   "Http.get": "Send GET. Network exceptions become Err; HTTP error statuses remain Ok responses.",
   "Number.parse":
-    "Parse a number; blank or NaN input becomes Err(ParseError). JavaScript numeric syntax is accepted.",
+    "Parse a finite decimal, including a decimal exponent. Reject trailing text, hexadecimal input and infinities.",
+  "Number.parseInteger": "Parse a signed decimal integer within JavaScript's safe integer range.",
+  "BigInt.parse": "Parse a signed decimal integer without rounding large identifiers.",
+  "Boolean.parse":
+    "Read true or false, ignoring case and surrounding whitespace. Reject numbers and other strings.",
+  "Error.fromUnknown": "Preserve an Error by identity or wrap a thrown value as its cause.",
+  "Error.message": "Read the error message.",
+  "Error.name": "Read the error name.",
+  "Option.orThrow":
+    "Return the present value or throw. The optional error factory runs only on None.",
+  "Result.orThrow":
+    "Return the success value or throw an Error. Supply a mapper for non-Error failures.",
+  "Result.try":
+    "Call a thunk, capturing throws and promise rejections. An optional mapErr converts the unknown failure.",
+  "Mutation.merge":
+    "Combine sparse edits. A key in the second edit overrides the first, even when clearing.",
+  "Changes.forward": "Use each changed field’s after value to replay the edit.",
+  "Changes.reverse": "Use the before values to undo an edit.",
+  "Changes.compose":
+    "Combine successive histories, keeping the earliest before and latest after values.",
+  "Change.forward": "Read a single field’s after value.",
+  "Change.reverse": "Read a single field’s before value.",
+  "FieldMutation.assign": "Request an explicit replacement.",
+  "FieldMutation.clear": "Request removal of an optional field.",
+  "FieldMutation.unchanged": "Leave the field alone.",
+  "FieldMutation.fromOption":
+    "Assign a present value. For None, explicitly choose clear or unchanged.",
   "JSON.parse":
     "Parse JSON as the inferred type T; syntax errors become Err(ParseError). This does not validate T's shape at runtime.",
   "URL.parse": "Parse an absolute URL; invalid input becomes Err(ParseError).",
@@ -322,50 +268,24 @@ const overrides: Record<string, string> = {
   "Bool.guard": "If true invoke the third argument; if false return the second argument.",
 };
 const entries: { module: string; name: string; signature: string; description: string }[] = [];
-for (const file of readdirSync(root)
-  .filter((f) => f.endsWith(".rs") && f !== "mod.rs")
-  .sort()) {
-  const source = readFileSync(resolve(root, file), "utf8");
-  for (const match of source.matchAll(/stdlib_fn!\(/g)) {
-    const start = match.index! + match[0].length;
-    let depth = 1,
-      quoted = false,
-      escaped = false,
-      end = start;
-    for (; end < source.length; end++) {
-      const c = source[end];
-      if (quoted) {
-        if (escaped) escaped = false;
-        else if (c === "\\") escaped = true;
-        else if (c === '"') quoted = false;
-      } else if (c === '"') quoted = true;
-      else if (c === "(") depth++;
-      else if (c === ")" && --depth === 0) break;
-    }
-    const args = split(source.slice(start, end));
-    const module = JSON.parse(args[0]) as string,
-      name = JSON.parse(args[1]) as string;
-    const variadic = args.length === 4;
-    const parameters = variadic ? "...args" : split(args[2].slice(1, -1)).map(type).join(", ");
-    const signature = `${module}.${name}(${parameters}) -> ${type(args[variadic ? 2 : 3])}`;
-    const description = overrides[`${module}.${name}`] ?? descriptions[name];
-    if (!description) throw new Error(`Missing description: ${module}.${name}`);
-    const lifted =
-      (module === "Result" || module === "Option") &&
-      (["map", "flatMap", "orElse"].includes(name) || (module === "Result" && name === "mapErr"));
-    if (lifted) {
-      entries.push({
-        module,
-        name,
-        signature,
-        description:
-          description +
-          " Dot calls are supported. A promised receiver or callback result lifts the container into a promise.",
-      });
-      continue;
-    }
-    entries.push({ module, name, signature, description });
+for (const [module, name, signature] of stdlib_signatures() as [string, string, string][]) {
+  const description = overrides[`${module}.${name}`] ?? descriptions[name];
+  if (!description) throw new Error(`Missing description: ${module}.${name}`);
+  const lifted =
+    (module === "Result" || module === "Option") &&
+    (["map", "flatMap", "orElse"].includes(name) || (module === "Result" && name === "mapErr"));
+  if (lifted) {
+    entries.push({
+      module,
+      name,
+      signature,
+      description:
+        description +
+        " Dot calls are supported. A promised receiver or callback result lifts the container into a promise.",
+    });
+    continue;
   }
+  entries.push({ module, name, signature, description });
 }
 writeFileSync(
   new URL("../../.compiler/api.json", import.meta.url),

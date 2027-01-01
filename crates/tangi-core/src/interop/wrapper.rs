@@ -6,6 +6,7 @@ use std::sync::Arc;
 mod optional_parameter_tests;
 
 use super::{TsType, Type};
+
 use crate::type_layout;
 
 fn wrap_parameter(param: &TsType, optional: bool) -> Type {
@@ -35,7 +36,9 @@ fn wrap_boundary_type_at(ts_type: &TsType, patch: bool) -> Type {
             "string" => Type::String,
             "number" => Type::Number,
             "boolean" => Type::Bool,
-            "void" | "never" => Type::Unit,
+            "bigint" => Type::Named("bigint".to_string()),
+            "void" => Type::Unit,
+            "never" => Type::Never,
             _ => Type::Unknown,
         },
 
@@ -129,13 +132,10 @@ fn wrap_boundary_type_at(ts_type: &TsType, patch: bool) -> Type {
 
         TsType::Tuple(parts) => Type::Tuple(parts.iter().map(wrap).collect()),
 
-        // String/number/boolean literal types carry discriminator information.
-        // `StringLiteral` maps to Tangi's `Type::StringLiteral` so union discrimination
-        // (e.g. `"GET" | "POST"`) survives. Numeric/boolean literals don't have a
-        // dedicated Tangi variant — widen to the underlying primitive.
+        // Literal constraints must survive the boundary for discriminants and calls.
         TsType::StringLiteral(s) => Type::StringLiteral(s.clone()),
-        TsType::NumberLiteral(_) => Type::Number,
-        TsType::BooleanLiteral(_) => Type::Bool,
+        TsType::NumberLiteral(value) => Type::NumberLiteral(value.to_string()),
+        TsType::BooleanLiteral(value) => Type::BoolLiteral(*value),
 
         // Indexed access `Obj["key"]` — evaluate the lookup when the
         // shape is concrete enough, else fall back to Unknown. Earlier
@@ -291,6 +291,22 @@ fn wrap_union_boundary_at(parts: &[TsType], patch: bool) -> Type {
                 members.push(member);
             }
         }
+        if members.contains(&Type::Bool)
+            || (members.contains(&Type::BoolLiteral(true))
+                && members.contains(&Type::BoolLiteral(false)))
+        {
+            let mut seen_boolean = false;
+            members.retain_mut(|member| {
+                if matches!(member, Type::Bool | Type::BoolLiteral(_)) {
+                    if seen_boolean {
+                        return false;
+                    }
+                    *member = Type::Bool;
+                    seen_boolean = true;
+                }
+                true
+            });
+        }
         if members.len() == 1 {
             members.remove(0)
         } else {
@@ -356,6 +372,19 @@ fn try_merge_object_union(parts: &[&TsType], patch: bool) -> Option<Type> {
                 any_optional |= field.optional;
                 field_types.push(field.ty.clone());
             }
+        }
+        // A common literal tag links each alternative to its own payload.
+        // Flattening it here would leave nothing to narrow in a guard.
+        if !any_optional
+            && field_types.iter().all(|ty| {
+                matches!(
+                    ty,
+                    TsType::StringLiteral(_) | TsType::NumberLiteral(_) | TsType::BooleanLiteral(_)
+                )
+            })
+            && field_types.windows(2).any(|pair| pair[0] != pair[1])
+        {
+            return None;
         }
         // Deduplicate identical types
         field_types.dedup();
@@ -479,5 +508,22 @@ fn unwrap_set_state_action(ty: &TsType) -> &TsType {
         &args[0]
     } else {
         ty
+    }
+}
+#[cfg(test)]
+mod required_property_tests {
+    use super::*;
+    #[test]
+    fn required_undefined_property_retains_option_payload() {
+        let ty = wrap_boundary_type(&TsType::Object(vec![super::super::ObjectField {
+            name: "value".into(),
+            ty: TsType::Union(vec![TsType::Primitive("string".into()), TsType::Undefined]),
+            optional: false,
+        }]));
+        let Type::Record(fields) = ty else {
+            panic!("expected record")
+        };
+        let (_, value) = fields.iter().find(|(name, _)| name == "value").unwrap();
+        assert_eq!(*value, Type::option_of(Type::String));
     }
 }

@@ -2,7 +2,7 @@
 // global one. Codegen writes `import type { JSX } from "react"` into every
 // emitted file that names `JSX.Element`, in the `.ts` and in the `.d.ts`.
 // See #1498.
-import trusted { useState } from "react"
+import { useState } from "react"
 
 struct CardProps {
     title: string,

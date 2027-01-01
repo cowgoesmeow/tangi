@@ -322,20 +322,12 @@ pub(crate) fn annotation(
         Type::Unit => named(crate::type_layout::TYPE_UNIT, &[])?,
         Type::Never => named("never", &[])?,
         Type::Named(name) | Type::Opaque { name, .. } => named(name, &[])?,
+        Type::Applied { name, args } if name == "__MutationField" => {
+            let payload = args.first()?;
+            named("Option", &[payload.option_inner().unwrap_or(payload)])?
+        }
         Type::Applied { name, args } => named(name, &args.iter().collect::<Vec<_>>())?,
-        Type::Foreign { name, args, .. }
-            if args.is_empty()
-                && name.split('.').all(|part| {
-                    !matches!(part, "any" | "_")
-                        && !part.is_empty()
-                        && part.chars().enumerate().all(|(i, ch)| {
-                            ch == '_'
-                                || ch == '$'
-                                || ch.is_alphabetic()
-                                || (i > 0 && ch.is_ascii_digit())
-                        })
-                }) =>
-        {
+        Type::Foreign { name, args, .. } if args.is_empty() && annotation_name(name) => {
             named(name, &[])?
         }
         Type::Var(_) => TypeExprKind::Named {
@@ -396,6 +388,8 @@ pub(crate) fn annotation(
             return_type: Box::new(annotation(return_type, span, generic)?),
         },
         Type::StringLiteral(value) => TypeExprKind::StringLiteral(value.clone()),
+        Type::NumberLiteral(value) => named(value, &[])?,
+        Type::BoolLiteral(value) => named(&value.to_string(), &[])?,
         Type::Unknown
         | Type::Error
         | Type::Foreign { .. }
@@ -403,6 +397,16 @@ pub(crate) fn annotation(
         | Type::Function { .. } => return None,
     };
     Some(TypeExpr { kind, span })
+}
+
+fn annotation_name(name: &str) -> bool {
+    name.split('.').all(|part| {
+        !matches!(part, "any" | "_")
+            && !part.is_empty()
+            && part.chars().enumerate().all(|(i, ch)| {
+                ch == '_' || ch == '$' || ch.is_alphabetic() || (i > 0 && ch.is_ascii_digit())
+            })
+    })
 }
 
 #[cfg(test)]

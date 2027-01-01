@@ -1,8 +1,8 @@
-import trusted { string as textSchema } from "valibot"
+import { string as textSchema } from "valibot"
 import { parse } from "valibot"
 
 export fn validatedTitle(title: string): Result<string, Error> {
-    parse(textSchema(), title)
+    Result.try(() => parse(textSchema(), title), mapErr: Error.fromUnknown)
 }
 
 export fn ValidatorView(): JSX.Element {

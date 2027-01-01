@@ -34,7 +34,7 @@ try {
   await writeFile(join(root, "tangi.jsonc"), '{"runtime":"browser"}');
   await writeFile(join(root, "src/nested.tg"), "export fn title(): string { document.title }\n");
   const source = join(root, "entry.tg");
-  const good = 'import trusted { value } from "@fixture/library"\nexport fn answer(): number { value() }\n';
+  const good = 'import { value } from "@fixture/library"\nexport fn answer(): number { value() }\n';
   await writeFile(source, good);
   let onUpdate: ((file: string) => void) | undefined;
   const observer = { name: "observe-hmr", handleHotUpdate({ file }: { file: string }) { onUpdate?.(file); } };

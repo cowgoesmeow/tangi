@@ -14,7 +14,7 @@ export function inspect(product: Product): number { return product.stock; }
 "#,
     )
     .unwrap();
-    let source = format!("import trusted {{ inspect }} from \"./foreign\"\n{body}");
+    let source = format!("import {{ inspect }} from \"./foreign\"\n{body}");
     fs::write(root.join("main.tg"), &source).unwrap();
     let compiled = PackageCompiler::new(root.to_owned())
         .in_revision()

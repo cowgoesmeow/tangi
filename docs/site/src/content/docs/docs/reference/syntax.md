@@ -104,7 +104,7 @@ enum Shape { Circle(number), Rectangle(number, number), Named { width: number, h
 enum OrderId { OrderId(number), }
 
 // String literal union (for npm interop)
-type HttpMethod = OneOf<"GET", "POST", "PUT", "DELETE">
+type HttpMethod = "GET" | "POST" | "PUT" | "DELETE"
 
 // Structural alias
 type Name = string
@@ -373,7 +373,7 @@ word may also name a **value**.
 
 | Role | Words | May name a value |
 |---|---|---|
-| Binding | `type`, `opaque`, `trusted`, `collect`, `parse`, `mock`, `todo`, `unreachable`, `clear`, `unchanged` | Yes |
+| Binding | `type`, `opaque`, `collect`, `parse`, `mock`, `todo`, `unreachable`, `clear`, `unchanged` | Yes |
 | Property only | `for`, `enum`, `class`, `throw`, `null`, `undefined`, `any`, `as`, `void`, `function`, `return` | No binding; `null` is a literal and singleton type |
 | Keyword | `const`, `let`, `fn`, `if`, `else`, `match`, `struct`, `impl`, `when`, `self`, `import`, `export`, `trait`, and the rest | No: Tangi reserves it |
 
@@ -390,7 +390,6 @@ etc.). Outside those positions they parse as ordinary identifiers.
 |---|---|
 | `type` | Starts an item (`type X = ...`) |
 | `opaque` | Precedes `type` |
-| `trusted` | Modifies an `import` (`import trusted { ... }`) |
 | `deriving` | Tails a record type (`... deriving (Display)`) |
 | `mock`, `parse` | Followed by `<` (e.g. `parse<User>(value)`) |
 | `collect` | Followed by `{` (`collect { ... }`) |
@@ -514,23 +513,13 @@ import { name } from "module"
 import { name as alias } from "module"
 import { a, b, c } from "module"
 
-// npm imports are untrusted by default — auto-wrapped in Result<T, Error>
+// All imports use native JavaScript call behavior.
 import { parseYaml } from "yaml-lib"
-const result = parseYaml(input)   // Result<T, Error> — auto-wrapped
-
-// trusted imports — safe to call directly, no wrapping
-import trusted { useState } from "react"
+const result = Result.try(() => parseYaml(input), mapErr: Error.fromUnknown)
+import { useState } from "react"
 const (count, setCount) = useState(0)
-
-// `type` is a contextual value binding, not a type-only import modifier
-import trusted { type } from "arktype"
-const User = type({ name: "string" })
-import trusted { type as arkType } from "arktype"
-// Reserved export names need a legal local alias
-import trusted { default as factory } from "some-lib"
-
-// Per-function trusted
-import { trusted capitalize, fetchData } from "some-lib"
+import { type as arkType } from "arktype"
+import { default as factory } from "some-lib"
 
 // Import impl-block functions by type
 import { for User } from "./helpers"
@@ -587,3 +576,44 @@ Some(inner)           // option
 "/users/{id}"         // string pattern with captures
 _ when x > 10        // guard
 ```
+
+## Mutation, readonly literals and exceptions
+
+`const` fixes a binding, not the contents of its object. Records and arrays are
+mutable by default. Write `readonly { ... }` or `readonly [ ... ]` to reject
+writes through the resulting value; this is static checking, not `Object.freeze`.
+
+```tangi
+fn renamed() {
+  const profile = { name: "Ada" }
+  profile.name = "Grace"
+  profile
+}
+const fixedProfile = readonly { name: "Ada" }
+const fixedNumbers = readonly [1, 2]
+// fixedProfile.name = "Grace" // rejected: readonly field
+// fixedNumbers[0] = 3        // rejected: readonly element
+```
+
+Use ordinary unions, including `type Input = string | number`. `never` means
+that an expression cannot complete normally; `throw` is such an expression.
+`try`/`catch` is an expression; `finally` performs cleanup without replacing its
+normal result. Catch bindings are unknown, not automatically Error.
+
+```tangi
+fn failureMessage(): string {
+  try {
+    throw "missing"
+  } catch (cause) {
+    Error.fromUnknown(cause).message
+  } finally {
+    Console.log("finished")
+  }
+}
+```
+
+All imported calls use native JavaScript exceptions, including npm calls.
+`Result.try(() => operation(), mapErr: Error.fromUnknown)` explicitly catches
+the chosen thunk; omit `mapErr` to retain unknown error values. A promise-returning
+thunk produces `Promise<Result<...>>`: use `.await?` to await and propagate.
+Neither `?` alone nor `parse<T>(operation())` catches the operation's exceptions.

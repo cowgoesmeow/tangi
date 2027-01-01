@@ -22,80 +22,145 @@ impl<'a> TypeScriptGenerator<'a> {
         }
     }
 
+    fn emit_named_type_operator(&mut self, name: &str, type_args: &[TypedTypeExpr]) -> Document {
+        if name == "__Indexed" && type_args.len() == 2 {
+            return pretty::concat([
+                self.emit_type_expr_at(&type_args[0], 4),
+                pretty::str("["),
+                self.emit_type_expr(&type_args[1]),
+                pretty::str("]"),
+            ]);
+        }
+        if matches!(name, "KeyOf" | "ElementOf" | "ValueOf") && type_args.len() == 1 {
+            let target = self.emit_type_expr(&type_args[0]);
+            return match name {
+                "KeyOf" => pretty::concat([pretty::str("keyof ("), target, pretty::str(")")]),
+                "ElementOf" => pretty::concat([pretty::str("("), target, pretty::str(")[number]")]),
+                _ => pretty::concat([
+                    pretty::str("("),
+                    target.clone(),
+                    pretty::str(")[keyof ("),
+                    target,
+                    pretty::str(")]"),
+                ]),
+            };
+        }
+        if name == "Override" && type_args.len() == 2 {
+            return pretty::concat([
+                pretty::str("Omit<"),
+                self.emit_type_expr(&type_args[0]),
+                pretty::str(", keyof ("),
+                self.emit_type_expr(&type_args[1]),
+                pretty::str(")> & "),
+                self.emit_type_expr_at(&type_args[1], 2),
+            ]);
+        }
+
+        // React 19 declares no global `JSX`, so the emitted file
+        // has to import the namespace it names. Record the use
+        // here, and `generate` writes the import. See #1498.
+        if name == type_layout::TYPE_JSX_ELEMENT {
+            self.wrote_jsx_element = true;
+        }
+
+        pretty::concat([pretty::str(name), self.emit_type_args(type_args)])
+    }
+
+    fn emit_named_type(&mut self, name: &str, type_args: &[TypedTypeExpr]) -> Document {
+        if name == "ParseError" && self.ctx.type_binding(name) == name {
+            return pretty::str("{ message: string }");
+        }
+        if name == "FieldMutation" {
+            let value = Self::doc_to_string(&self.emit_type_arg_or_unknown(type_args, 0));
+            return pretty::str(format!(
+                "{{ tag: 'Assign'; value: {value} }} | {{ tag: 'Clear' }} | {{ tag: 'Unchanged' }}"
+            ));
+        }
+        if matches!(name, "Mutation" | "Changes")
+            && let Some(arg) = type_args.first()
+            && let TypeExprKind::Named {
+                name: owner,
+                type_args: params,
+                ..
+            } = &arg.kind
+        {
+            return pretty::concat([
+                pretty::str(format!("{}.{name}", self.ctx.type_binding(owner))),
+                self.emit_type_args(params),
+            ]);
+        }
+        if name == "Change" {
+            let value = Self::doc_to_string(&self.emit_type_arg_or_unknown(type_args, 0));
+            return pretty::str(format!("{{ before: {value}; after: {value} }}"));
+        }
+        // `Option`, `Settable` and `Result` match on the name alone,
+        // and a missing argument means `unknown`. The checker
+        // decides these three the same way, in
+        // `Checker::resolve_named_type`, which reads the name and
+        // defaults every absent argument to `Type::Unknown`.
+        //
+        // Matching on the arity as well used to part the two
+        // passes: the checker read a bare `Option` as
+        // `Option<Unknown>` and codegen emitted the bare name
+        // `Option`, which TypeScript does not declare. See #1521.
+        if name == type_layout::TYPE_OPTION || name == type_layout::TYPE_SETTABLE {
+            return pretty::concat([
+                type_args.first().map_or_else(
+                    || pretty::str(type_layout::TYPE_UNKNOWN),
+                    |arg| self.emit_type_expr_at(arg, 2),
+                ),
+                pretty::str(if name == type_layout::TYPE_OPTION {
+                    " | undefined"
+                } else {
+                    " | null | undefined"
+                }),
+            ]);
+        }
+        if name == type_layout::TYPE_RESULT {
+            return pretty::concat([
+                pretty::str(format!("{{ {OK_FIELD}: true; {VALUE_FIELD}: ")),
+                self.emit_type_arg_or_unknown(type_args, 0),
+                pretty::str(format!(" }} | {{ {OK_FIELD}: false; {ERROR_FIELD}: ")),
+                self.emit_type_arg_or_unknown(type_args, 1),
+                pretty::str(" }"),
+            ]);
+        }
+        // Collection annotations use the checker's unknown defaults too.
+        if type_args.is_empty() {
+            match name {
+                type_layout::TYPE_MAP => return pretty::str("Map<unknown, unknown>"),
+                type_layout::TYPE_SET => return pretty::str("Set<unknown>"),
+                _ => {}
+            }
+        }
+        if name == type_layout::TYPE_UNIT {
+            return pretty::str("void");
+        }
+
+        if name == type_layout::TYPE_ONE_OF {
+            return if type_args.is_empty() {
+                pretty::str("never")
+            } else {
+                self.emit_type_joined(type_args, " | ")
+            };
+        }
+
+        if name == type_layout::TYPE_INTERSECT {
+            return if type_args.is_empty() {
+                pretty::str("unknown")
+            } else {
+                self.emit_type_joined(type_args, " & ")
+            };
+        }
+
+        self.emit_named_type_operator(name, type_args)
+    }
+
     fn emit_type_expr_inner(&mut self, type_expr: &TypedTypeExpr) -> Document {
         match &type_expr.kind {
             TypeExprKind::Named {
                 name, type_args, ..
-            } => {
-                // `Option`, `Settable` and `Result` match on the name alone,
-                // and a missing argument means `unknown`. The checker
-                // decides these three the same way, in
-                // `Checker::resolve_named_type`, which reads the name and
-                // defaults every absent argument to `Type::Unknown`.
-                //
-                // Matching on the arity as well used to part the two
-                // passes: the checker read a bare `Option` as
-                // `Option<Unknown>` and codegen emitted the bare name
-                // `Option`, which TypeScript does not declare. See #1521.
-                if name == type_layout::TYPE_OPTION || name == type_layout::TYPE_SETTABLE {
-                    return pretty::concat([
-                        type_args.first().map_or_else(
-                            || pretty::str(type_layout::TYPE_UNKNOWN),
-                            |arg| self.emit_type_expr_at(arg, 2),
-                        ),
-                        pretty::str(if name == type_layout::TYPE_OPTION {
-                            " | undefined"
-                        } else {
-                            " | null | undefined"
-                        }),
-                    ]);
-                }
-                if name == type_layout::TYPE_RESULT {
-                    return pretty::concat([
-                        pretty::str(format!("{{ {OK_FIELD}: true; {VALUE_FIELD}: ")),
-                        self.emit_type_arg_or_unknown(type_args, 0),
-                        pretty::str(format!(" }} | {{ {OK_FIELD}: false; {ERROR_FIELD}: ")),
-                        self.emit_type_arg_or_unknown(type_args, 1),
-                        pretty::str(" }"),
-                    ]);
-                }
-                // Collection annotations use the checker's unknown defaults too.
-                if type_args.is_empty() {
-                    match name.as_str() {
-                        type_layout::TYPE_MAP => return pretty::str("Map<unknown, unknown>"),
-                        type_layout::TYPE_SET => return pretty::str("Set<unknown>"),
-                        _ => {}
-                    }
-                }
-                if name == type_layout::TYPE_UNIT {
-                    return pretty::str("void");
-                }
-
-                if name == type_layout::TYPE_ONE_OF {
-                    return if type_args.is_empty() {
-                        pretty::str("never")
-                    } else {
-                        self.emit_type_joined(type_args, " | ")
-                    };
-                }
-
-                if name == type_layout::TYPE_INTERSECT {
-                    return if type_args.is_empty() {
-                        pretty::str("unknown")
-                    } else {
-                        self.emit_type_joined(type_args, " & ")
-                    };
-                }
-
-                // React 19 declares no global `JSX`, so the emitted file
-                // has to import the namespace it names. Record the use
-                // here, and `generate` writes the import. See #1498.
-                if name == type_layout::TYPE_JSX_ELEMENT {
-                    self.wrote_jsx_element = true;
-                }
-
-                pretty::concat([pretty::str(name), self.emit_type_args(type_args)])
-            }
+            } => self.emit_named_type(name, type_args),
             TypeExprKind::Record(fields) => self.emit_record_type(fields),
             TypeExprKind::Function {
                 params,
@@ -118,7 +183,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 pretty::concat([self.emit_type_expr_at(inner, 4), pretty::str("[]")])
             }
             TypeExprKind::Tuple(types) => {
-                let mut docs = vec![pretty::str("readonly [")];
+                let mut docs = vec![pretty::str("[")];
                 for (i, t) in types.iter().enumerate() {
                     if i > 0 {
                         docs.push(pretty::str(", "));

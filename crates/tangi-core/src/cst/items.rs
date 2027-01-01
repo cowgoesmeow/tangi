@@ -188,7 +188,17 @@ impl<'src> CstParser<'src> {
             _ => {
                 self.builder
                     .start_node_at(checkpoint, SyntaxKind::EXPR_ITEM.into());
+                let expression = self.builder.checkpoint();
                 self.parse_expr();
+                self.eat_trivia();
+                if self.at(&TokenKind::Equal) {
+                    self.builder
+                        .start_node_at(expression, SyntaxKind::ASSIGNMENT.into());
+                    self.bump();
+                    self.eat_trivia();
+                    self.parse_expr();
+                    self.builder.finish_node();
+                }
                 self.builder.finish_node();
             }
         }
@@ -231,12 +241,6 @@ impl<'src> CstParser<'src> {
         self.expect(&TokenKind::Import);
         self.eat_trivia();
 
-        // `import trusted { ... }` — module-level trusted
-        if self.at(&TokenKind::Trusted) {
-            self.bump(); // trusted
-            self.eat_trivia();
-        }
-
         if self.at(&TokenKind::LeftBrace) {
             self.bump(); // {
             self.eat_trivia();
@@ -246,7 +250,7 @@ impl<'src> CstParser<'src> {
         } else if matches!(self.current_kind(), Some(TokenKind::Identifier(_)))
             && !self.at(&TokenKind::From)
         {
-            // Default import: `import [trusted] Ident from "..."`
+            // Default import: `import Ident from "..."`
             self.builder.start_node(SyntaxKind::IMPORT_SPECIFIER.into());
             self.bump(); // ident
             self.builder.finish_node();
@@ -336,16 +340,6 @@ impl<'src> CstParser<'src> {
 
     fn parse_import_specifier(&mut self) {
         self.builder.start_node(SyntaxKind::IMPORT_SPECIFIER.into());
-        // `trusted foo` — per-specifier trusted
-        if self.at(&TokenKind::Trusted)
-            && self.peek_nth_non_trivia_kind(1).is_some_and(|kind| {
-                kind.can_name_member()
-                    && kind != TokenKind::Banned(crate::lexer::token::BannedKeyword::As)
-            })
-        {
-            self.bump(); // trusted
-            self.eat_trivia();
-        }
         // The exported name is a property; only the local binding must be legal.
         // Remap it to IDENT so lowering, formatting and symbol indexing retain it.
         if self.peek_nth_non_trivia_kind(1)
@@ -743,10 +737,7 @@ impl<'src> CstParser<'src> {
         } else {
             if self.at(&TokenKind::VerticalBar)
                 || self.is_ident()
-                    && (self.peek_is(&TokenKind::LeftParen)
-                        || self.peek_is(&TokenKind::LeftBrace)
-                        || self.peek_is(&TokenKind::VerticalBar)
-                            && !matches!(self.peek_nth_non_trivia_kind(2), Some(TokenKind::Null)))
+                    && (self.peek_is(&TokenKind::LeftParen) || self.peek_is(&TokenKind::LeftBrace))
             {
                 self.error("declare tagged variants with `enum Name { A, B(value) }`");
             }
@@ -938,6 +929,10 @@ impl<'src> CstParser<'src> {
     fn parse_record_field(&mut self) {
         self.builder.start_node(SyntaxKind::RECORD_FIELD.into());
         self.parse_attributes();
+        if self.at_identifier("readonly") && !self.peek_is(&TokenKind::Colon) {
+            self.bump();
+            self.eat_trivia();
+        }
         self.expect_property_name();
         self.eat_trivia();
         self.expect(&TokenKind::Colon);

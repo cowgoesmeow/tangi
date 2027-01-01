@@ -189,7 +189,7 @@ console.log(JSON.stringify(inputs.map(value => [direct(value).ok, piped(value).o
     fn literal_membership_and_tuple_positions_are_exact() {
         let output = compile_and_run(
             r#"
-type Method = OneOf<"GET", "POST">
+type Method = "GET" | "POST"
 type Pair = (Method, Array<number>)
 export fn decode(raw: unknown) { parse<Pair>(raw) }
 "#,

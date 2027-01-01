@@ -16,9 +16,8 @@ fn environment(runtime: Runtime) -> Environment {
 fn declarations_do_not_authorize_node_or_bun_modules() {
     for runtime in [Runtime::Es, Runtime::Browser, Runtime::Worker] {
         for module in ["node:fs", "fs", "fs/promises", "bun", "bun:sqlite"] {
-            let source = format!(
-                "import trusted {{ value }} from \"{module}\"\nexport const result = value\n"
-            );
+            let source =
+                format!("import {{ value }} from \"{module}\"\nexport const result = value\n");
             let program = Parser::new(&source).parse_program().unwrap();
             let diagnostics = runtime_diagnostics(&program, &environment(runtime));
             assert_eq!(diagnostics.len(), 1, "{runtime:?}: {module}");
@@ -30,7 +29,7 @@ fn declarations_do_not_authorize_node_or_bun_modules() {
 
 #[test]
 fn node_cannot_import_bun_but_bun_can_import_node() {
-    let source = "import trusted { value } from \"bun:sqlite\"\nimport trusted { other } from \"node:fs\"\nexport const first = value\nexport const second = other\n";
+    let source = "import { value } from \"bun:sqlite\"\nimport { other } from \"node:fs\"\nexport const first = value\nexport const second = other\n";
     let program = Parser::new(source).parse_program().unwrap();
     let node = runtime_diagnostics(&program, &environment(Runtime::Node));
     assert_eq!(node.len(), 1);
@@ -51,15 +50,18 @@ fn reexports_obey_the_same_runtime_policy_as_imports() {
 
 #[test]
 fn ordinary_packages_are_not_confused_with_runtime_modules() {
-    let program = Parser::new("import trusted { value } from \"bun-plugin\"\nimport trusted { other } from \"@scope/fs\"\nexport const first = value\nexport const second = other\n")
+    let program = Parser::new("import { value } from \"bun-plugin\"\nimport { other } from \"@scope/fs\"\nexport const first = value\nexport const second = other\n")
         .parse_program().unwrap();
     assert!(runtime_diagnostics(&program, &environment(Runtime::Browser)).is_empty());
 }
 
 #[test]
 fn erased_imports_do_not_require_the_runtime() {
-    let program = Parser::new("import trusted { Stats } from \"node:fs\"\nexport fn identity(value: Stats): Stats { value }\n")
-        .parse_program().unwrap();
+    let program = Parser::new(
+        "import { Stats } from \"node:fs\"\nexport fn identity(value: Stats): Stats { value }\n",
+    )
+    .parse_program()
+    .unwrap();
     assert!(runtime_diagnostics(&program, &environment(Runtime::Browser)).is_empty());
 }
 

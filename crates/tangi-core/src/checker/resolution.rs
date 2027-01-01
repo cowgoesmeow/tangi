@@ -24,19 +24,6 @@ impl Checker {
     }
 
     pub(super) fn record_alias(&mut self, value: &Expr, span: Span) {
-        // A successful value from a caught foreign call remains an
-        // untrusted receiver even when its native type projects structurally.
-        if let ExprKind::Unwrap(inner) = &value.kind {
-            let hir = self.expr_types.resolution_mut();
-            if hir
-                .calls
-                .get(&inner.id)
-                .is_some_and(|call| call.boundary == Boundary::Catch)
-            {
-                hir.imports.insert(span, Boundary::Catch);
-            }
-            return;
-        }
         let ExprKind::Identifier(name) = &value.kind else {
             return;
         };
@@ -65,12 +52,17 @@ impl Checker {
         callee: &Expr,
         args: &[Arg],
         result: &Type,
-        untrusted: bool,
         piped: bool,
     ) {
         let signature = self.expr_types.get(&callee.id).cloned();
         let foreign_overload = self.selected_probes.remove(&callee.id);
         let hir = self.expr_types.resolution_mut();
+        if self.foreign_constructs.contains(&callee.id) {
+            hir.constructors.insert(
+                expr.id,
+                crate::hir::Constructor::Foreign { construct: true },
+            );
+        }
         let mut boundary = Boundary::Native;
         let target = if let Some(id) = hir.dispatch.get(&callee.id).and_then(|d| d.callable) {
             id
@@ -91,16 +83,9 @@ impl Checker {
             };
             CallableId(hir.binding(name, Some(callee.span)))
         };
-        if untrusted {
-            boundary = if matches!(result, Type::Promise(_)) {
-                Boundary::CatchPromise
-            } else {
-                Boundary::Catch
-            };
-        } else if foreign_overload.is_some()
-            || matches!(signature.as_deref(), Some(Type::Foreign { .. }))
+        if foreign_overload.is_some() || matches!(signature.as_deref(), Some(Type::Foreign { .. }))
         {
-            boundary = Boundary::Trusted;
+            boundary = Boundary::Foreign;
         }
         let receiver = usize::from(
             hir.dispatch

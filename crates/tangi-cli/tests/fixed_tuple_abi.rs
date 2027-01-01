@@ -43,7 +43,7 @@ export function reversed<const T extends readonly string[]>(a: string[], b: T): 
   return b.length;
 }
 "#).unwrap();
-    fs::write(root.join("main.tg"), r#"import trusted { tuple, distinct, both, reversed } from "./foreign"
+    fs::write(root.join("main.tg"), r#"import { tuple, distinct, both, reversed } from "./foreign"
 export fn empty(): boolean { tuple([{ label: None }, { label: None }]) }
 export fn present(): boolean { distinct([{ count: Some(0) }, { enabled: Some(false), note: Some("") }]) }
 export fn repeated(): number { ["left", "right"] |> both(_, _) }
@@ -120,7 +120,7 @@ fn fixed_tuple_rejects_arrays_with_guidance_and_wrong_lengths() {
         ),
     ] {
         fs::write(root.join("bad.tg"), format!(
-            "import trusted {{ {callee} }} from \"./foreign\"\nexport fn bad(): boolean {{\nconst values = [{{ label: None }}, {{ label: None }}]\n{callee}({argument})\n}}\n"
+            "import {{ {callee} }} from \"./foreign\"\nexport fn bad(): boolean {{\nconst values = [{{ label: None }}, {{ label: None }}]\n{callee}({argument})\n}}\n"
         )).unwrap();
         let output = Command::new(env!("CARGO_BIN_EXE_tangi"))
             .current_dir(root)

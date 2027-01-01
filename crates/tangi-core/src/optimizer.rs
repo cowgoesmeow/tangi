@@ -127,7 +127,7 @@ pub(crate) fn with_source<R>(path: &Path, build: impl FnOnce() -> R) -> R {
     build()
 }
 
-fn record(
+pub(crate) fn record(
     span: Span,
     optimization: &'static str,
     decision: &'static str,

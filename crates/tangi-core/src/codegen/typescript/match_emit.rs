@@ -114,6 +114,7 @@ impl<'a> TypeScriptGenerator<'a> {
                     bindings.retain(|(name, _)| name == result);
                 }
                 for (name, access) in bindings {
+                    let name = self.binding_name(&name);
                     docs.push(pretty::str(format!("const {name} = {access}; ")));
                 }
                 if let Some(guard) = &arm.guard {
@@ -352,6 +353,7 @@ impl<'a> TypeScriptGenerator<'a> {
             let (condition, bindings) = self.emit_pattern(subject, &arm.pattern);
             out.push_str(&format!("if ({}) {{ ", Self::doc_to_string(&condition)));
             for (name, access) in bindings {
+                let name = self.binding_name(&name);
                 out.push_str(&format!("const {name} = {access}; "));
             }
             if let Some(guard) = &arm.guard {
@@ -602,6 +604,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 s.push_str("(() => { ");
             }
             for (name, access) in bindings {
+                let name = self.binding_name(name);
                 s.push_str(&format!("const {name} = {access}; "));
             }
             self.append_match_body(body, &mut s);

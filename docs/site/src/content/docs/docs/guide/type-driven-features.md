@@ -55,7 +55,7 @@ The compiler validates the type it resolved, not the name you wrote. A
 | Nominal and structural records | Check required own fields recursively; an absent Option field means `None` |
 | `Array<T>` | `Array.isArray` + element validation loop |
 | Tuple types | `Array.isArray` + length check + element validation |
-| `OneOf<"GET", "POST">` | Exact literal membership |
+| `"GET" | "POST"` | Exact literal membership |
 | `Option<T>` | Accept undefined as None; otherwise validate `T`, including null only when `T` permits it |
 | `type X = ...` | Resolve the alias first, then validate the target |
 | `brand X = ...` | Construct from the checked representation; never bypass a validator |

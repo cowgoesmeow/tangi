@@ -136,14 +136,13 @@ module.exports = grammar({
     import_declaration: ($) =>
       seq(
         "import",
-        optional("trusted"),
         optional(seq("{", commaSep1(choice($.import_specifier, $.import_for_specifier)), optional(","), "}")),
         "from",
         $.string,
       ),
 
     import_specifier: ($) =>
-      seq(optional("trusted"), choice($.identifier, $.type_identifier), optional(seq("as", choice($.identifier, $.type_identifier)))),
+      seq(choice($.identifier, $.type_identifier), optional(seq("as", choice($.identifier, $.type_identifier)))),
 
     import_for_specifier: ($) =>
       seq("for", field("type", choice($.type_identifier, $.identifier))),
@@ -330,6 +329,7 @@ module.exports = grammar({
     record_field: ($) =>
       seq(
         repeat($.attribute),
+        optional("readonly"),
         field("name", $._field_name),
         ":",
         field("type", $._type_expression),
@@ -359,6 +359,7 @@ module.exports = grammar({
         "const",
         "class",
         "throw",
+        "new",
         "null",
         "undefined",
         "any",
@@ -390,7 +391,11 @@ module.exports = grammar({
         "type",
         "brand",
         "opaque",
-        "trusted",
+        "try",
+        "catch",
+        "finally",
+        "readonly",
+        "never",
         "collect",
         "parse",
         "mock",
@@ -418,6 +423,11 @@ module.exports = grammar({
         $.intersection_type,
         $.string,
         $.string_union_type,
+        $.literal_union_type,
+        $.number,
+        $.boolean,
+        $.readonly_type,
+        $.typeof_type,
       ),
 
     nullable_type: ($) => prec.left(1, seq($._type_expression, "|", "null")),
@@ -431,8 +441,13 @@ module.exports = grammar({
     qualified_type: ($) =>
       seq($.type_identifier, ".", $.type_identifier),
 
-    primitive_type: ($) =>
-      choice("number", "string", "bool", "boolean", "unknown", "null"),
+    literal_union_type: ($) => prec.left(1, seq($._type_expression, "|", $._type_expression)),
+
+    readonly_type: ($) => prec.right(3, seq("readonly", $._type_expression)),
+
+    typeof_type: ($) => seq("typeof", choice($.identifier, $.type_identifier)),
+
+    primitive_type: ($) => choice("number", "string", "bool", "boolean", "unknown", "null", "never"),
 
     type_identifier: ($) => /[A-Z][a-zA-Z0-9]*/,
 
@@ -443,7 +458,6 @@ module.exports = grammar({
 
     type_arguments: ($) =>
       seq(alias($._less_than, "<"), commaSep1($._type_expression), optional(","), ">"),
-
     type_parameters: ($) =>
       seq("<", commaSep1($.type_identifier), ">"),
 
@@ -589,11 +603,17 @@ module.exports = grammar({
         $.todo,
         $.unreachable,
         $.mock_expression,
+        $.throw_expression,
+        $.try_expression,
+        $.readonly_expression,
+        $.typeof_expression,
+        $.new_expression,
         $.self,
         $.underscore,
+        $.reflection_expression,
       ),
 
-    identifier: ($) => /[a-z_$][a-zA-Z0-9_$]*/,
+    identifier: ($) => /(?:r#[a-zA-Z_$]|[a-z_$])[a-zA-Z0-9_$]*/,
 
     number: ($) =>
       choice(
@@ -621,7 +641,6 @@ module.exports = grammar({
 
     template_interpolation: ($) =>
       seq("${", $._expression, "}"),
-
     boolean: ($) => choice("true", "false"),
 
     null: ($) => "null",
@@ -965,7 +984,25 @@ module.exports = grammar({
       ),
 
     jsx_attribute_name: ($) => /[a-zA-Z_$][a-zA-Z0-9_$-]*/,
+    throw_expression: ($) => prec.right(seq("throw", $._expression)),
 
+    try_expression: ($) => seq(
+      "try", $.block,
+      choice(
+        seq("catch", optional(choice(seq("(", field("binding", $.identifier), ")"), field("binding", $.identifier))), $.block, optional(seq("finally", $.block))),
+        seq("finally", $.block),
+      ),
+    ),
+
+    readonly_expression: ($) => prec("unary", seq("readonly", $._expression)),
+
+    typeof_expression: ($) => prec("unary", seq("typeof", $._expression)),
+
+    new_expression: ($) => prec("unary", seq("new", $._expression)),
+
+    reflection_expression: ($) => prec("call", seq(
+      "Type", ".", field("method", $.identifier), $.type_arguments, $.argument_list,
+    )),
     jsx_attribute: ($) =>
       choice(
         seq(
@@ -994,7 +1031,7 @@ module.exports = grammar({
       prec.right(seq("return", optional($._expression))),
 
     assignment_statement: ($) =>
-      prec.right("assign", seq(field("left", $.identifier), "=", field("right", $._expression))),
+      prec.right("assign", seq(field("left", choice($.identifier, $.member_expression, $.index_expression)), "=", field("right", $._expression))),
 
     collect_expression: ($) =>
       seq("collect", $.block),

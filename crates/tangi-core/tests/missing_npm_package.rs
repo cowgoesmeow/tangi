@@ -89,7 +89,7 @@ fn codes(diagnostics: &[Diagnostic]) -> Vec<String> {
 fn an_absent_package_fails_the_check() {
     let diagnostics = diagnose(
         r#"
-import trusted { shout } from "absent-package"
+import { shout } from "absent-package"
 export fn main(): string { shout("hello") }
 "#,
         &[],
@@ -113,7 +113,7 @@ fn an_installed_package_without_declarations_passes_the_check() {
     // symbol, so it warns W004, and the check still exits 0.
     let diagnostics = diagnose(
         r#"
-import trusted { whisper } from "present-package"
+import { whisper } from "present-package"
 export fn main(): string { whisper("hello") }
 "#,
         &["present-package"],
@@ -143,7 +143,7 @@ export fn main(): string { whisper("hello") }
 fn a_subpath_import_reads_the_package_directory() {
     let diagnostics = diagnose(
         r#"
-import trusted { format } from "present-package/format"
+import { format } from "present-package/format"
 export fn main(): string { format("today") }
 "#,
         &["present-package"],
@@ -191,7 +191,7 @@ fn removing_a_package_invalidates_a_clean_cached_check() {
     )
     .unwrap();
     std::fs::create_dir_all(root.join("src")).expect("src");
-    let source = "import trusted { whisper } from \"present-package\"\nexport fn main(): string { whisper(\"hello\") }\n";
+    let source = "import { whisper } from \"present-package\"\nexport fn main(): string { whisper(\"hello\") }\n";
     let module = root.join("src/main.tg");
     std::fs::write(&module, source).expect("write module");
 
@@ -238,7 +238,7 @@ fn removing_a_package_invalidates_a_clean_cached_check() {
 fn a_bare_node_builtin_is_not_a_missing_package() {
     let diagnostics = diagnose_in(
         r#"
-import trusted { readFileSync } from "fs"
+import { readFileSync } from "fs"
 export fn main(): string { readFileSync("a.txt") }
 "#,
         &["@types/node"],
@@ -257,7 +257,7 @@ export fn main(): string { readFileSync("a.txt") }
 fn a_node_subpath_import_is_not_a_missing_package() {
     let diagnostics = diagnose_in(
         r##"
-import trusted { helper } from "#lib/helper"
+import { helper } from "#lib/helper"
 export fn main(): string { helper() }
 "##,
         &[],

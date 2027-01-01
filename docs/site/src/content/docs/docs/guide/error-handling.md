@@ -163,8 +163,8 @@ for nullable data. `Some(null)` is present in `Option<T | null>`.
 `Some(x)` and `Value(x)` compile to `x`. Their payload must be distinguishable from
 absence. For example, `Some(None)`, `Some(())` and `Value(Clear)` are errors, even
 without annotations. Wrap the payload in a record or use a tagged union to
-preserve those states. For partial updates, use `Settable<string>`: `Unchanged`
-omits the field, `Clear` writes `null` and `Value("")` writes an empty string.
+preserve those states. For partial updates, use `Mutation<User>`: omit a key to
+preserve it, supply None to clear an Option field, or assign a value directly.
 
 ```tangi
 fn findUser(id: string): Option<User> {
@@ -199,17 +199,63 @@ The boundary wrapping also converts:
 - `T | null | undefined` to `Option<T | null>`
 - `any` to `unknown`
 
-npm imports are untrusted by default -- calls are auto-wrapped in `Result<T, Error>`. Use `trusted` to mark safe imports that can be called directly:
+## Explicit exception boundaries
+
+All calls use native JavaScript behavior, including npm and relative TypeScript
+imports. A sync throw escapes; a rejected promise stays rejected. There are no
+trusted imports and no implicit Result wrappers. Argument checking still uses
+installed TypeScript declarations. `?` propagates an existing Option or Result;
+it does not catch exceptions or await promises.
+
+Use a thunk to choose exactly what gets caught:
 
 ```tangi
-import { parseYaml } from "yaml-lib"                // untrusted (default)
-const data = parseYaml(input)?                       // Result<T, Error>, ? unwraps
+import { parseYaml } from "yaml-lib"
 
-import trusted { useState } from "react"             // trusted = direct call
-const (count, setCount) = useState(0)
+fn decode(text: string) {
+  Result.try(() => parseYaml(text), mapErr: Error.fromUnknown)
+}
 ```
 
-This means npm libraries work transparently with Tangi's type system.
+Without `mapErr`, `Result.try(() => operation())` returns `Result<T, unknown>`.
+With `mapErr: Error.fromUnknown`, it returns `Result<T, Error>`. Only code executed
+inside the thunk is caught, including argument expressions placed there. A throw
+in the error mapper itself is not a successful recovery.
+
+For a promise-returning thunk, the result is `Promise<Result<T, E>>`; invocation
+throws and promise rejections become Err. Await before propagating:
+
+```tangi
+import { readFile } from "node:fs/promises"
+
+export async fn loadText(path: string): Result<string, Error> {
+  const text = Result.try(() => readFile(path, "utf8"), mapErr: Error.fromUnknown).await?
+  Ok(text)
+}
+```
+
+Do not start the operation before entering the thunk. `Result.try(() => pending)`
+cannot catch a throw that already happened while creating `pending`.
+
+Native `throw`, `try`/`catch`/`finally` are also available. A catch value is
+`unknown`; normalize it before reading Error properties. A throw has type `never`.
+`finally` runs for normal completion and abrupt exits; its value is not the
+value of the try expression.
+
+```tangi
+fn fail(message: string): never { throw Error(message) }
+
+fn message(): string {
+  try { fail("missing") } catch (cause) { Error.fromUnknown(cause).message }
+}
+```
+
+`Option.orThrow(option, () => Error("missing"))` calls its factory only for None.
+`Result.orThrow(result)` throws the original Err value;
+`Result.orThrow(result, (cause) => Error.fromUnknown(cause))` maps only Err.
+`Some(null)` is present and must not invoke an Option fallback. Normalization
+with `Error.fromUnknown` preserves an existing Error's identity; thrown values
+need not already be Errors.
 
 ## `todo` and `unreachable`
 
@@ -260,4 +306,4 @@ For runtime type validation with `parse<T>`, see [Type-Driven Features](/docs/gu
 | `try/catch` | `Result<T, E>` |
 | `?.` optional chain | `match` on `Option` |
 | `!` non-null assertion | Not available (handle the case) |
-| `throw new Error()` | `Err(...)` |
+| `throw new Error()` | `throw Error(...)`, or use `Result.try` at a chosen boundary |

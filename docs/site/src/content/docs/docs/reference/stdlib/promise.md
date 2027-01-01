@@ -83,36 +83,63 @@ Behavior:
 
 Both forms compile to the same `async function` in TypeScript.
 
-## Untrusted imports
+## Explicit exception boundaries
 
-npm imports are untrusted by default. The compiler wraps calls in try/catch and returns `Result<T, Error>`:
+All calls use native JavaScript behavior, including npm and relative TypeScript
+imports. A sync throw escapes; a rejected promise stays rejected. There are no
+trusted imports and no implicit Result wrappers. Argument checking still uses
+installed TypeScript declarations. `?` propagates an existing Option or Result;
+it does not catch exceptions or await promises.
 
-- **Sync functions**: wrapped in sync try/catch → `Result<T, Error>`
-- **Async functions** (returns `Promise<T>`): wrapped in async try/catch → `Promise<Result<T, Error>>` — use `|> await` to unwrap the Promise
+Use a thunk to choose exactly what gets caught:
 
 ```tangi
-// Sync npm function — Result<T, Error> directly
 import { parseYaml } from "yaml-lib"
-const result = parseYaml(text)
-// Result<Config, Error> — no await needed
 
-// Async npm function — Promise<Result<T, Error>>, needs |> await
-import { transitionIssue } from "jira-api"
-const result = transitionIssue(id, tid) |> await
-// Result<(), Error>
-
-match result {
-    Ok(_) -> Console.log("Moved!"),
-    Err(e) -> Console.error("Failed:", e),
+fn decode(text: string) {
+  Result.try(() => parseYaml(text), mapErr: Error.fromUnknown)
 }
 ```
 
-| Tool | For | Does |
-|---|---|---|
-| `|> await` | Tangi async functions | Unwrap `Promise<T>` |
-| Untrusted imports (default) | npm sync functions | Wrap in `Result<T, Error>` |
-| Untrusted imports (default) | npm async functions | Wrap in `Promise<Result<T, Error>>` — use `|> await` |
-| `trusted` imports | npm functions known to be safe | Direct calls, no wrapping |
+Without `mapErr`, `Result.try(() => operation())` returns `Result<T, unknown>`.
+With `mapErr: Error.fromUnknown`, it returns `Result<T, Error>`. Only code executed
+inside the thunk is caught, including argument expressions placed there. A throw
+in the error mapper itself is not a successful recovery.
+
+For a promise-returning thunk, the result is `Promise<Result<T, E>>`; invocation
+throws and promise rejections become Err. Await before propagating:
+
+```tangi
+import { readFile } from "node:fs/promises"
+
+export async fn loadText(path: string): Result<string, Error> {
+  const text = Result.try(() => readFile(path, "utf8"), mapErr: Error.fromUnknown).await?
+  Ok(text)
+}
+```
+
+Do not start the operation before entering the thunk. `Result.try(() => pending)`
+cannot catch a throw that already happened while creating `pending`.
+
+Native `throw`, `try`/`catch`/`finally` are also available. A catch value is
+`unknown`; normalize it before reading Error properties. A throw has type `never`.
+`finally` runs for normal completion and abrupt exits; its value is not the
+value of the try expression.
+
+```tangi
+fn fail(message: string): never { throw Error(message) }
+
+fn message(): string {
+  try { fail("missing") } catch (cause) { Error.fromUnknown(cause).message }
+}
+```
+
+`Option.orThrow(option, () => Error("missing"))` calls its factory only for None.
+`Result.orThrow(result)` throws the original Err value;
+`Result.orThrow(result, (cause) => Error.fromUnknown(cause))` maps only Err.
+`Some(null)` is present and must not invoke an Option fallback. Normalization
+with `Error.fromUnknown` preserves an existing Error's identity; thrown values
+need not already be Errors.
 
 ## Examples
 

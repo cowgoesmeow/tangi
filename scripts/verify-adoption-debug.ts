@@ -16,9 +16,9 @@ try {
   );
   writeFileSync(
     join(producer, "src/index.tg"),
-    'import trusted { fail } from "./foreign"\nexport fn invoke(): number { fail() }\nexport fn answer(): number { 42 }\n',
+    'import { fail } from "./foreign"\nexport fn invoke(): number { fail() }\nexport fn answer(): number { 42 }\n',
   );
-  execFileSync("tangi", ["build", "src", "--emit", "js", "--out-dir", "dist"], {
+  execFileSync("tangi", ["build", "src", "--emit", "js", "--dependencies", "emit", "--out-dir", "dist"], {
     cwd: producer,
     stdio: "inherit",
   });

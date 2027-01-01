@@ -1,4 +1,4 @@
-import trusted { classify, increment, later } from "../native/index.cjs"
+import { classify, increment, later } from "../native/index.cjs"
 
 export fn direct(input: string): string {
     classify(input).value

@@ -1,7 +1,7 @@
 ===
 Example imports, exports and generic references
 ===
-import trusted { Suspense, use as reactUse } from "react"
+import { Suspense, use as reactUse } from "react"
 import from "./helpers"
 export struct Row { ...Base, type: string, match: number, }
 export fn build(): Array<Row> {

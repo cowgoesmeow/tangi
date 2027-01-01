@@ -53,7 +53,7 @@ fn independent_ts_tangi_ts_packages_work_without_workspace_or_sources() {
 fn reject_public_declaration_mismatches(root: &std::path::Path) {
     fs::write(
         root.join("accepted.tg"),
-        r#"import trusted { tree, boxedTree, combined, makeAccountId, select, oneSelection, allSelection } from "@qualification/library"
+        r#"import { tree, boxedTree, combined, makeAccountId, select, oneSelection, allSelection } from "@qualification/library"
 const id = makeAccountId("account:42")
 tree(id)
 boxedTree(id)
@@ -75,7 +75,7 @@ oneSelection('account:42', true);
 allSelection(3, 'yes');
 "#;
     let tg = r#"
-import trusted { tree, select, combined, makeAccountId, oneSelection, allSelection } from "@qualification/library"
+import { tree, select, combined, makeAccountId, oneSelection, allSelection } from "@qualification/library"
 tree("account:42")
 select({ kind: "one", id: makeAccountId("account:42") })
 select({ kind: "all", limit: 3 })
@@ -137,11 +137,9 @@ allSelection(3, "yes")
 }
 
 #[test]
-fn native_grouped_type_alias_is_rejected_instead_of_losing_parentheses() {
+fn native_grouped_type_alias_preserves_union_precedence() {
     let root = tempfile::tempdir().unwrap();
-    package(root.path(), "grouped-alias-negative", true);
-    // Keep this grouped type in the SDK and use its typed factories instead.
-    // Native Tangi type-expression syntax does not yet admit grouped unions.
+    package(root.path(), "grouped-alias", false);
     fs::write(
         root.path().join("grouped.tg"),
         "struct Label { label: string }\n\
@@ -149,9 +147,8 @@ fn native_grouped_type_alias_is_rejected_instead_of_losing_parentheses() {
          export type Grouped = (Label | Count) & { enabled: boolean }\n",
     )
     .unwrap();
-    let output = tangi(root.path(), &["check", "grouped.tg"]);
-    assert!(!output.status.success(), "{output:?}");
-    let diagnostics = String::from_utf8_lossy(&output.stderr);
-    assert!(diagnostics.contains("expected Null"), "{diagnostics}");
-    assert!(diagnostics.contains("grouped.tg:3:37"), "{diagnostics}");
+    let output = tangi(root.path(), &["build", "--emit-stdout", "grouped.tg"]);
+    assert!(output.status.success(), "{output:?}");
+    let code = String::from_utf8_lossy(&output.stdout);
+    assert!(code.contains("(Label | Count) &"), "{code}");
 }

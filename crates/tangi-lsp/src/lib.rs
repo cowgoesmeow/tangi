@@ -414,7 +414,6 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("let", "let ${1:name} = ${0:value}"),
     ("for", "for "),
     ("async", "async "),
-    ("trusted", "trusted "),
     ("from", "from "),
     ("type", "type ${1:Name} = ${0:Type}"),
     ("trait", "trait ${1:Name} {\n\t$0\n}"),

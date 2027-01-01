@@ -8,7 +8,7 @@ Tangi is a statically typed language that compiles to readable TypeScript. Compo
 
 [Guide](https://tangi.cowgoesmoo.org/) · [Agent reference](https://tangi.cowgoesmoo.org/reference.md) · [Moving from Floe](tangi-roadmap/COMPATIBILITY.md#upgrade-and-rollback)
 
-Install with `mise use github:cowgoesmeow/tangi@0.50.0`, then run `mise exec -- tangi --version`. [Download the compiler, checksums and VSIX](https://github.com/cowgoesmeow/tangi/releases/tag/v0.50.0) or install [Tangi on Open VSX](https://open-vsx.org/extension/cowgoesmoo/tangi).
+Install with `mise use github:cowgoesmeow/tangi@0.51.0`, then run `mise exec -- tangi --version`. [Download the compiler, checksums and VSIX](https://github.com/cowgoesmeow/tangi/releases/tag/v0.51.0) or install [Tangi on Open VSX](https://open-vsx.org/extension/cowgoesmoo/tangi).
 
 Build this checkout with `bun install --frozen-lockfile` and `cargo build --locked -p tangi`. Run `target/debug/tangi check examples/todo-app/src`. For [local Linux packages](docs/site/src/content/docs/docs/reference/cli.md#local-linux-packages), use `bun run dist:verify` on Linux x64 glibc.
 
@@ -36,7 +36,7 @@ const label = if age < 13 {
 Conditions must be boolean; braced branches and a final `else` are required.
 
 ```tangi
-import trusted { useState } from "react"
+import { useState } from "react"
 
 struct User {
   name: string,
@@ -78,11 +78,10 @@ Structural aliases use `type Name = RHS`; nominal records use `struct Name { ...
 and tagged variants use `enum Name { A, B(T), }`. Inherent methods use
 `impl Name { fn method(self) { ... } }`, callable by dot or pipe.
 
-**Upgrading Floe 0.35 source:** First rename `.fl` files to `.tg`, then preview `tangi migrate --from-035 --dry-run <path>`,
-then run `tangi migrate --from-035 <path>` and review before formatting.
-Old nominal `type` declarations must become `struct`/`enum`, not structural
-`type` aliases. Trait `impl Trait for Name` and `import { for Name }` stay unchanged.
-See the [data and methods guide](site/src/content/docs/language/data.md).
+JavaScript and npm calls are direct: exceptions and promise rejections propagate.
+Use `Result.try(() => operation(), mapErr: Error.fromUnknown)` for an explicit
+Result boundary, and `.await?` to await and propagate async Results. There is no
+`tangi migrate` command; port source manually and check each changed module.
 
 ## Develop the documentation
 

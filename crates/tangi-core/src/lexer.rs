@@ -259,6 +259,21 @@ impl<'src> Lexer<'src> {
             // Numbers
             b'0'..=b'9' => self.scan_number(start.start),
 
+            // Raw identifiers retain their source spelling in the CST while
+            // bypassing keyword recognition.
+            b'r' if self.peek() == Some(b'#')
+                && self.bytes.get(self.pos + 1).is_some_and(|c| {
+                    c.is_ascii_alphabetic() || matches!(c, b'_' | b'$') || *c >= UTF8_MULTIBYTE_FLAG
+                }) =>
+            {
+                self.advance();
+                while !self.is_at_end()
+                    && (self.bytes[self.pos] >= UTF8_MULTIBYTE_FLAG || self.peek_is_ident_char())
+                {
+                    self.advance();
+                }
+                TokenKind::Identifier(self.source[start.start..self.pos].to_string())
+            }
             // Identifiers and keywords (including _ as standalone)
             b'_' if !self.peek_is_ident_char() => TokenKind::Underscore,
             b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'$' => self.scan_identifier(start.start),
@@ -628,6 +643,20 @@ mod tests {
     }
 
     #[test]
+    fn raw_identifiers_bypass_keywords_and_contextual_syntax() {
+        assert_eq!(
+            lex("r#class r#use r#λ r#_"),
+            vec![
+                TokenKind::Identifier("r#class".into()),
+                TokenKind::Identifier("r#use".into()),
+                TokenKind::Identifier("r#λ".into()),
+                TokenKind::Identifier("r#_".into()),
+                TokenKind::Eof,
+            ],
+        );
+    }
+
+    #[test]
     fn attribute_start_requires_adjacent_delimiters() {
         assert_eq!(
             lex("#[x] # ["),
@@ -805,7 +834,7 @@ mod tests {
             tokens,
             vec![
                 TokenKind::Banned(BannedKeyword::Class),
-                TokenKind::Banned(BannedKeyword::Throw),
+                TokenKind::Throw,
                 TokenKind::Banned(BannedKeyword::Undefined),
                 TokenKind::Banned(BannedKeyword::Any),
                 TokenKind::Banned(BannedKeyword::As),

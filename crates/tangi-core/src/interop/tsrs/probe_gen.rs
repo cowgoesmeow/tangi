@@ -6,7 +6,7 @@
 //! **Warning:** every string literal in this file emits TypeScript, not Tangi.
 //! Use `=>` for function/lambda arrows and `?:` for conditional types — do not
 //! migrate them to Tangi's `->` syntax. If the probe emits invalid TS, tsrs
-//! silently returns empty types and every trusted-import user gets `unknown`.
+//! silently returns empty types and every foreign-import user gets `unknown`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -403,24 +403,33 @@ pub(super) fn plan_probe(
         return Probe::default();
     }
 
-    // Emit import statements
+    // Probe imports and re-exports must obey verbatimModuleSyntax too.
+    let value_names = crate::codegen::collect_value_used_names(program);
+    let modifier = |name: &str| {
+        if value_names.contains(name) {
+            ""
+        } else {
+            "type "
+        }
+    };
     for (decl, _) in &external_imports {
         let names: Vec<String> = decl
             .specifiers
             .iter()
             .map(|s| {
+                let prefix = modifier(s.alias.as_deref().unwrap_or(&s.name));
                 if let Some(alias) = &s.alias {
-                    format!("{} as {}", s.name, alias)
+                    format!("{prefix}{} as {}", s.name, alias)
                 } else if s.name == "type" {
-                    "type as type".to_string()
+                    format!("{prefix}type as type")
                 } else {
-                    s.name.clone()
+                    format!("{prefix}{}", s.name)
                 }
             })
             .collect();
         let module = serde_json::Value::from(decl.source.as_str());
         if let Some(name) = &decl.default_import {
-            lines.push(format!("import {name} from {module};"));
+            lines.push(format!("import {}{name} from {module};", modifier(name)));
         }
         if !names.is_empty() {
             lines.push(format!("import {{ {} }} from {module};", names.join(", ")));
@@ -693,7 +702,10 @@ pub(super) fn plan_probe(
     let mut sorted_import_names: Vec<_> = imported_names.keys().cloned().collect();
     sorted_import_names.sort();
     for name in sorted_import_names {
-        lines.push(format!("export {{ {name} as _r{probe_index} }};"));
+        lines.push(format!(
+            "export {}{{ {name} as _r{probe_index} }};",
+            modifier(&name)
+        ));
         export_origins.insert(format!("_r{probe_index}"), import_origins[&name]);
         if !escaped.contains(&name)
             && let Some(fields) = fields.remove(&name)
@@ -2375,52 +2387,7 @@ fn type_expr_to_ts_inner(ty: &TypeExpr) -> String {
     match &ty.kind {
         TypeExprKind::Named {
             name, type_args, ..
-        } => {
-            let ts_name = match name.as_str() {
-                "()" => "void",
-                "undefined" => "undefined",
-                "never" => "never",
-                "Option" => {
-                    let inner = type_args
-                        .first()
-                        .map_or_else(|| "unknown".into(), type_expr_to_ts);
-                    return format!("TangiOption<{inner}>");
-                }
-                "Settable" => {
-                    let inner = type_args
-                        .first()
-                        .map_or_else(|| "unknown".into(), |ty| type_expr_to_ts_at(ty, 2));
-                    return format!("({inner} | null | undefined)");
-                }
-                "OneOf" | "Intersect" => {
-                    let separator = if name == "OneOf" { " | " } else { " & " };
-                    let parts: Vec<_> = type_args
-                        .iter()
-                        .map(|ty| type_expr_to_ts_at(ty, if name == "Intersect" { 3 } else { 2 }))
-                        .collect();
-                    return format!("({})", parts.join(separator));
-                }
-                "Result" => {
-                    // Result<T, E> → discriminated union matching Tangi's codegen.
-                    // Missing arguments use the same unknown defaults.
-                    let ok = type_args
-                        .first()
-                        .map_or_else(|| "unknown".into(), type_expr_to_ts);
-                    let err = type_args
-                        .get(1)
-                        .map_or_else(|| "unknown".into(), type_expr_to_ts);
-                    return format!("{{ ok: true, value: {ok} }} | {{ ok: false, error: {err} }}");
-                }
-                other => other,
-            };
-            let ts_name = probe_type_name(ts_name);
-            if type_args.is_empty() {
-                ts_name.to_string()
-            } else {
-                let args: Vec<String> = type_args.iter().map(type_expr_to_ts).collect();
-                format!("{ts_name}<{}>", args.join(", "))
-            }
-        }
+        } => named_type_expr_to_ts(name, type_args),
         TypeExprKind::Record(fields) => {
             let fs: Vec<String> = fields
                 .iter()
@@ -2447,7 +2414,7 @@ fn type_expr_to_ts_inner(ty: &TypeExpr) -> String {
         }
         TypeExprKind::Tuple(parts) => {
             let ps: Vec<String> = parts.iter().map(type_expr_to_ts).collect();
-            format!("readonly [{}]", ps.join(", "))
+            format!("[{}]", ps.join(", "))
         }
         TypeExprKind::TypeOf(name) => format!("typeof {name}"),
         TypeExprKind::Intersection(types) => {
@@ -2455,6 +2422,79 @@ fn type_expr_to_ts_inner(ty: &TypeExpr) -> String {
             parts.join(" & ")
         }
         TypeExprKind::StringLiteral(value) => serde_json::Value::from(value.as_str()).to_string(),
+    }
+}
+
+fn named_type_expr_to_ts(name: &str, type_args: &[TypeExpr]) -> String {
+    if let [target] = type_args {
+        let target = type_expr_to_ts(target);
+        match name {
+            "KeyOf" => return format!("keyof ({target})"),
+            "ElementOf" => return format!("({target})[number]"),
+            "ValueOf" => return format!("({target})[keyof ({target})]"),
+            _ => {}
+        }
+    }
+    if let [target, index] = type_args {
+        if name == "__Indexed" {
+            return format!(
+                "{}[{}]",
+                type_expr_to_ts_at(target, 4),
+                type_expr_to_ts(index)
+            );
+        }
+        if name == "Override" {
+            return format!(
+                "Omit<{}, keyof ({})> & {}",
+                type_expr_to_ts(target),
+                type_expr_to_ts(index),
+                type_expr_to_ts_at(index, 3)
+            );
+        }
+    }
+    let ts_name = match name {
+        "()" => "void",
+        "undefined" => "undefined",
+        "never" => "never",
+        "Option" => {
+            let inner = type_args
+                .first()
+                .map_or_else(|| "unknown".into(), type_expr_to_ts);
+            return format!("TangiOption<{inner}>");
+        }
+        "Settable" => {
+            let inner = type_args
+                .first()
+                .map_or_else(|| "unknown".into(), |ty| type_expr_to_ts_at(ty, 2));
+            return format!("({inner} | null | undefined)");
+        }
+        "OneOf" | "Intersect" => {
+            let separator = if name == "OneOf" { " | " } else { " & " };
+            let parts: Vec<_> = type_args
+                .iter()
+                .map(|ty| type_expr_to_ts_at(ty, if name == "Intersect" { 3 } else { 2 }))
+                .collect();
+            return format!("({})", parts.join(separator));
+        }
+        "Result" => {
+            // Result<T, E> → discriminated union matching Tangi's codegen.
+            // Missing arguments use the same unknown defaults.
+            let ok = type_args
+                .first()
+                .map_or_else(|| "unknown".into(), type_expr_to_ts);
+            let err = type_args
+                .get(1)
+                .map_or_else(|| "unknown".into(), type_expr_to_ts);
+            return format!("{{ ok: true, value: {ok} }} | {{ ok: false, error: {err} }}");
+        }
+        other => other,
+    };
+    let ts_name = probe_type_name(ts_name);
+    if type_args.is_empty() {
+        ts_name.to_string()
+    } else {
+        let args: Vec<String> = type_args.iter().map(type_expr_to_ts).collect();
+        format!("{ts_name}<{}>", args.join(", "))
     }
 }
 

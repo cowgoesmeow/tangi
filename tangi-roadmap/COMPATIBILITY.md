@@ -2,7 +2,11 @@
 
 ## Upgrade and rollback
 
-In 0.50, an exported non-opaque struct adds a callable value and an `Input` type to the TypeScript API. Existing consumers can upgrade without calling them. Once a client uses `Greeting(input)` or `Greeting.Input`, roll that client back with its package and compiler: 0.49 exports only the `Greeting` type. The Wavelength rehearsal checks that exact reverse-API difference, then restores the old declarations and runs the original consumer.
+For 0.51, remove `trusted` from imports. Previously unmarked calls that relied on automatic `Result` wrapping now need explicit `Result.try` at the failure boundary. Review integrations that use `diff`: it returns before/after history. Use `Changes.forward(history)` to replay it. When a separate deployment needs copies of handwritten dependencies, build with `--dependencies emit`; the default preserves their identity instead. Give each Tangi implementation a distinct basename from its TypeScript facade.
+
+The Wavelength rehearsal stages both packages outside the checkout. It checks the public API in both directions, exercises the previous and candidate build layouts and restores the original imports on rollback. Restore sources, dependencies, compiler and generated outputs together.
+
+In 0.50, an exported non-opaque struct adds a callable value and an `Input` type to the TypeScript API. Existing consumers can upgrade without calling them. Once a client uses `Greeting(input)` or `Greeting.Input`, roll that client back with its package and compiler: 0.49 exports only the `Greeting` type.
 
 Tangi 0.39 uses the same language syntax as [Floe 0.38](https://github.com/cowgoesmeow/floe-releases/releases/tag/v0.38.0-privfloe.1), with new project and tool identities. Migrate a clean copy. Keep the original checkout, lockfile, compiler and built application together until the new build passes.
 

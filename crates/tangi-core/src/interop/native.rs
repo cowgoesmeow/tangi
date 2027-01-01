@@ -663,6 +663,97 @@ impl Snapshot<'_> {
         )))
     }
 
+    pub(crate) fn receiver_sensitive(&self, byte: usize) -> Result<bool, String> {
+        let ty = self.type_at(byte)?;
+        let signatures = self.query("getSignaturesOfType", json!({"type":ty.id,"kind":0}))?;
+        for signature in signatures.as_array().into_iter().flatten() {
+            if !signature["thisParameter"].is_null() {
+                let symbol = self.query(
+                    "getThisParameterOfSignature",
+                    json!({"objectId":signature["id"]}),
+                )?;
+                let receiver = self.symbol_type(&symbol["reference"])?;
+                if receiver.flags & u64::from(tsrs_checker::TypeFlags::Void.bits()) == 0 {
+                    return Ok(true);
+                }
+                continue;
+            }
+            let Some(declaration) = signature["declaration"].as_str() else {
+                continue;
+            };
+            let data = self
+                .session
+                .snapshot_data(self.id)
+                .map_err(|e| e.to_string())?;
+            let program = data
+                .get_program(tsrs_project::Handle(self.project))
+                .map_err(|e| e.to_string())?;
+            let node = self
+                .session
+                .resolve_node_handle(program, &Self::request_handle(declaration)?)
+                .map_err(|e| e.to_string())?;
+            if matches!(
+                node.kind(),
+                tsrs_ast::Kind::MethodDeclaration | tsrs_ast::Kind::MethodSignature
+            ) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Select construction from the actual value signature, never capitalization.
+    pub(crate) fn implicit_construct(&self, end: usize) -> Result<Option<usize>, String> {
+        let data = self
+            .session
+            .snapshot_data(self.id)
+            .map_err(|e| e.to_string())?;
+        let program = data
+            .get_program(tsrs_project::Handle(self.project))
+            .map_err(|e| e.to_string())?;
+        let file = program
+            .get_source_file(self.file.to_str().ok_or("non-UTF8 virtual file")?)
+            .ok_or("missing virtual source file")?;
+        let close = u32::try_from(end)
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .ok_or("invalid foreign call end")?;
+        let node = tsrs_ast::get_node_at_position(file, close, false);
+        if node.kind() != tsrs_ast::Kind::CallExpression {
+            return Ok(None);
+        }
+        let expression = node.as_call_expression().expression();
+        let location = self
+            .session
+            .node_handle_from(expression)
+            .map_err(|e| e.to_string())?;
+        let ty = self.query(
+            "getTypeAtLocation",
+            json!({"location":Self::request_handle(&location)?}),
+        )?;
+        let calls = self.query("getSignaturesOfType", json!({"type":ty["id"],"kind":0}))?;
+        if calls.as_array().is_some_and(|s| !s.is_empty()) {
+            return Ok(None);
+        }
+        let constructs = self.query("getSignaturesOfType", json!({"type":ty["id"],"kind":1}))?;
+        if !constructs.as_array().is_some_and(|s| !s.is_empty()) {
+            return Ok(None);
+        }
+        let mut start = expression
+            .pos()
+            .source_offset()
+            .ok_or("missing callee offset")? as usize;
+        while self
+            .source
+            .as_bytes()
+            .get(start)
+            .is_some_and(u8::is_ascii_whitespace)
+        {
+            start += 1;
+        }
+        Ok(Some(start))
+    }
+
     /// Leave the result in this snapshot until the caller selects what crosses the boundary.
     pub(crate) fn call_signature<'a>(
         &self,
@@ -697,8 +788,10 @@ impl Snapshot<'_> {
             .and_then(|n| n.checked_sub(1))
             .ok_or("invalid foreign call end")?;
         let node = tsrs_ast::get_node_at_position(file, close, false);
-        if node.kind() != tsrs_ast::Kind::CallExpression
-            || node.end().source_offset() != Some(close + 1)
+        if !matches!(
+            node.kind(),
+            tsrs_ast::Kind::CallExpression | tsrs_ast::Kind::NewExpression
+        ) || node.end().source_offset() != Some(close + 1)
         {
             return Err("missing foreign call node".into());
         }
@@ -716,7 +809,7 @@ impl Snapshot<'_> {
             json!({"objectId":signature["id"]}),
         )?;
         // TSRS checked arity. Unsupplied options may refer to a library's entire type graph.
-        let arguments = node.as_call_expression().arguments().nodes();
+        let arguments = node.arguments();
         for ((symbol, arg), argument) in symbols
             .as_array()
             .into_iter()

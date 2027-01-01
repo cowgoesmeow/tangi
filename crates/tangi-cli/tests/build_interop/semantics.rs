@@ -164,7 +164,7 @@ fn partial_application_captures_fixed_arguments_once() {
         ("counter.ts", RECORDER),
         (
             "main.tg",
-            r#"import trusted { record } from "./counter"
+            r#"import { record } from "./counter"
 fn add(a: number, b: number): number { a + b }
 export fn run(): number {
     const next = add(record(1), _)
@@ -187,7 +187,7 @@ fn captured_values_and_multiple_holes_do_not_alias_user_names() {
         ("counter.ts", RECORDER),
         (
             "main.tg",
-            r#"import trusted { record } from "./counter"
+            r#"import { record } from "./counter"
 fn digits(a: number, b: number, c: number, d: number): number { a * 1000 + b * 100 + c * 10 + d }
 export fn run(_x: number): number {
     const f = digits(_, _, record(_x), _)
@@ -212,7 +212,7 @@ fn intrinsic_expansion_evaluates_operands_once_in_source_order() {
         ("counter.ts", RECORDER),
         (
             "main.tg",
-            r#"import trusted { record } from "./counter"
+            r#"import { record } from "./counter"
 export fn last(): Option<number> { [record(1), record(2)] |> Array.last }
 export fn prepend(): Array<number> { [record(3)] |> Array.prepend(record(4)) }
 export fn defaulted(): number { Some(record(5)) |> Option.unwrapOr(record(6)) }
@@ -233,7 +233,7 @@ fn selected_trait_call_preserves_the_receiver_and_argument_order() {
         ("counter.ts", RECORDER),
         (
             "main.tg",
-            r#"import trusted { record } from "./counter"
+            r#"import { record } from "./counter"
 trait Sum {
     fn combine(self, first: number, second: number): number
 }
@@ -340,7 +340,7 @@ fn only_selected_expressions_run_and_result_failure_returns_early() {
         ("counter.ts", RECORDER),
         (
             "main.tg",
-            r#"import trusted { record } from "./counter"
+            r#"import { record } from "./counter"
 export fn choose(flag: boolean): boolean { flag && record(1) == 1 }
 export fn other(flag: boolean): boolean { flag || record(2) == 2 }
 export fn finish(input: Result<number, string>): Result<number, string> {
@@ -374,7 +374,7 @@ fn source_order_precedes_named_and_placeholder_argument_permutation() {
         ("counter.ts", RECORDER),
         (
             "main.tg",
-            r#"import trusted { record } from "./counter"
+            r#"import { record } from "./counter"
 fn join(a: number, b: number): number { a * 10 + b }
 export fn named(): number { join(b: record(1), a: record(2)) }
 export fn piped(): number { record(3) |> join(record(4), _) }
@@ -395,7 +395,7 @@ fn evaluation_audit_keeps_inference_separate_from_runtime_order() {
         ("counter.ts", RECORDER),
         (
             "main.tg",
-            r#"import trusted { record } from "./counter"
+            r#"import { record } from "./counter"
 enum Event { Received(number), Empty, }
 fn compose<A, B>(consume: (B) -> number, produce: (A) -> B, input: A): number {
     consume(produce(input))
@@ -499,7 +499,7 @@ console.log(JSON.stringify(users.map(x => user(x).ok)));
 fn literal_validation_requires_exact_membership() {
     let dir = fixture(&[(
         "main.tg",
-        r#"type Method = OneOf<"GET", "POST">
+        r#"type Method = "GET" | "POST"
 export fn method(raw: unknown): Result<Method, Error> { parse<Method>(raw) }
 "#,
     )]);
@@ -541,8 +541,8 @@ fn invalid_native_operations_are_located_and_publish_nothing() {
             "parse<T>(x)",
         ),
         (
-            "export fn bad(xs: Array<number>): number { xs.push(1) }",
-            "E021",
+            "export fn bad(xs: Readonly<Array<number>>): number { xs.push(1) }",
+            "E060",
             "xs.push",
         ),
         (
@@ -594,7 +594,7 @@ export fn first<T>(value: Chain<T>, fallback: T): T {
         ),
         (
             "main.tg",
-            r#"import trusted { record } from "./counter"
+            r#"import { record } from "./counter"
 import { token, read, first, Chain } from "./model"
 struct Row { value: number, label: string }
 fn positive(value: number): Result<number, string> {
@@ -676,7 +676,16 @@ void main();
     super::success(
         Command::new(env!("CARGO_BIN_EXE_tangi"))
             .current_dir(root)
-            .args(["build", "main.tg", "--emit", "js", "--out-dir", "esm"])
+            .args([
+                "build",
+                "main.tg",
+                "--emit",
+                "js",
+                "--dependencies",
+                "emit",
+                "--out-dir",
+                "esm",
+            ])
             .output()
             .unwrap(),
     );

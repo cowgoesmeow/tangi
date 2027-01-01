@@ -20,6 +20,42 @@ fn record(output: &Output) -> Value {
 }
 
 #[test]
+fn lowering_preserves_source_order_separately_from_parameter_order() {
+    let root = tempfile::tempdir().unwrap();
+    let source = "fn sub(a: number, b: number): number { a - b }\n\
+        export fn run(next: () -> number): number { sub(b: next(), a: next()) }\n";
+    std::fs::write(root.path().join("main.tg"), source).unwrap();
+    let result = record(&inspect(
+        root.path(),
+        &["main.tg", "--mir", "--function", "run"],
+    ));
+    let bodies = result["bodies"].as_array().unwrap();
+    assert_eq!(bodies.len(), 1);
+    assert_eq!(bodies[0]["function"], "run");
+    let call = bodies[0]["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|op| op["slots"].as_array().is_some_and(|slots| slots.len() == 2))
+        .unwrap();
+    assert_eq!(
+        call["slots"],
+        serde_json::json!([{"Argument": 1}, {"Argument": 0}])
+    );
+    let captures = call["bindings"].as_array().unwrap();
+    assert!(captures.ends_with(&[
+        serde_json::json!({"Argument": 0}),
+        serde_json::json!({"Argument": 1})
+    ]));
+    assert!(
+        !inspect(root.path(), &["main.tg", "--mir", "--function", "missing"])
+            .status
+            .success()
+    );
+    assert!(!root.path().join(".tangi").exists());
+}
+
+#[test]
 fn checks_the_lexical_scope_without_running_the_project() {
     let root = tempfile::tempdir().unwrap();
     let source = "// λ\nfn double(n: number): number { n + n }\nfn title(s: string): string { s }\nconst amount: number = 23\nconst total = double(amount)\n";
@@ -122,7 +158,7 @@ fn forward_functions_respect_scope_and_top_level_identity() {
             visible,
             "{report}"
         );
-        assert_eq!(report["declarations"][0]["type"], "number");
+        assert_eq!(report["declarations"][0]["type"], "23");
         assert_eq!(report["declarations"][0]["uses"], serde_json::json!([]));
     }
 }

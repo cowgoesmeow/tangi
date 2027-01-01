@@ -41,7 +41,7 @@ match arr {
 `let` declares a mutable local inside a function body. Reassign it with a standalone
 `name = expression` statement; assignment is not an expression. Module bindings and
 exports use `const` or `fn`. Parameters and `const` bindings cannot be reassigned;
-record fields and array elements remain immutable.
+record fields and array elements are mutable by default. `const` only prevents rebinding the name; readonly literals restrict writes.
 
 Functions remain first-class values. This example stores a named function, then
 replaces it with a closure of the same function type:

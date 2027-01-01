@@ -80,9 +80,9 @@ export fn probe(): number {
     },
     Case {
         name: "generic_imported_callback",
-        valid: r#"import trusted { mapOne } from "foreign"
+        valid: r#"import { mapOne } from "foreign"
 export fn probe(): number { mapOne(4, (x) => x + 1) }"#,
-        invalid: r#"import trusted { mapOne } from "foreign"
+        invalid: r#"import { mapOne } from "foreign"
 export fn probe(): number { mapOne(4, (x) => x + true) }"#,
         anchor: "x + true",
     },
@@ -164,14 +164,14 @@ export fn probe(x: LeftItem, y: RightItem): LeftItem { y }"#,
     },
     Case {
         name: "nullable_foreign_call",
-        valid: r#"import trusted { maybe } from "foreign"
+        valid: r#"import { maybe } from "foreign"
 export fn probe(): number {
     match maybe() {
         Some(value) -> value
         None -> 0
     }
 }"#,
-        invalid: r#"import trusted { maybe } from "foreign"
+        invalid: r#"import { maybe } from "foreign"
 export fn probe(): number { maybe() + 1 }"#,
         anchor: "maybe() + 1",
     },

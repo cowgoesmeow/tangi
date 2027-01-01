@@ -83,8 +83,8 @@ fn mixed_project() -> tempfile::TempDir {
     dir
 }
 
-const IMPORTS: &str = "import trusted { record } from \"./counter\"\n\
-                       import trusted { dequal } from \"dequal\"\n";
+const IMPORTS: &str = "import { record } from \"./counter\"\n\
+                       import { dequal } from \"dequal\"\n";
 
 #[test]
 fn mixed_imports_preserve_values_and_evaluation_order() {
@@ -341,7 +341,13 @@ fn bundler_checks_against_hoisted_package_signatures() {
     fs::create_dir(&app).unwrap();
     fs::write(app.join("package.json"), "{}").unwrap();
     let request = |ty: &str| {
-        fs::write(app.join("main.tg"), format!("import trusted {{ dequal }} from \"dequal\"\nexport fn same(): {ty} {{ dequal(1, 1) }}\n")).unwrap();
+        fs::write(
+            app.join("main.tg"),
+            format!(
+                "import {{ dequal }} from \"dequal\"\nexport fn same(): {ty} {{ dequal(1, 1) }}\n"
+            ),
+        )
+        .unwrap();
         Command::new(env!("CARGO_BIN_EXE_tangi"))
             .current_dir(&app)
             .args(["build", "--module-json", "main.tg"])
@@ -476,7 +482,7 @@ fn guarded_match_evaluates_its_subject_once() {
         ("counter.ts", RECORDER),
         (
             "main.tg",
-            r#"import trusted { record } from "./counter"
+            r#"import { record } from "./counter"
 enum Choice { Hit(number), Miss(number), }
 fn subject(): Choice { Hit(record(4)) }
 export fn pick(): number {
@@ -505,7 +511,7 @@ fn match_guards_keep_bindings_scoped_and_subject_effects_once() {
         ("counter.ts", RECORDER),
         (
             "main.tg",
-            r#"import trusted { record } from "./counter"
+            r#"import { record } from "./counter"
 enum Choice { Hit(number), Miss(number), }
 export fn scoped(): number {
     const n = 20
@@ -547,7 +553,7 @@ fn match_guards_preserve_async_subject_guard_and_fallthrough() {
         ),
         (
             "main.tg",
-            r#"import trusted { later } from "./counter"
+            r#"import { later } from "./counter"
 export async fn pick(): number {
     const n = 20
     match (later(4) |> await) {
@@ -659,7 +665,7 @@ fn expect_ts_errors(output: &Output, code: &str, count: usize) {
 }
 
 #[test]
-fn untrusted_calls_convert_values_throws_and_rejections() {
+fn explicit_result_try_converts_values_throws_and_rejections() {
     let dir = fixture(&[
         ("counter.ts", RECORDER),
         (
@@ -679,15 +685,15 @@ fn untrusted_calls_convert_values_throws_and_rejections() {
         (
             "main.tg",
             r#"import { sync, later } from "risky"
-import trusted { record } from "./counter"
-export fn call(n: number): Result<number, Error> { sync(record(n)) }
-export async fn delay(n: number): Result<number, Error> { later(record(n)) |> await }
+import { record } from "./counter"
+export fn call(n: number): Result<number, Error> { Result.try(() => sync(record(n)), mapErr: Error.fromUnknown) }
+export async fn delay(n: number): Result<number, Error> { Result.try(() => later(record(n)), mapErr: Error.fromUnknown).await }
 "#,
         ),
         (
             "trusted.tg",
-            r#"import trusted { sync } from "risky"
-import trusted { record } from "./counter"
+            r#"import { sync } from "risky"
+import { record } from "./counter"
 export fn direct(n: number): number { sync(record(n)) }
 "#,
         ),
@@ -733,7 +739,7 @@ fn namespace_member_is_callable() {
         ),
         (
             "main.tg",
-            "import trusted { MathBox } from \"./math\"\n\
+            "import { MathBox } from \"./math\"\n\
                      export fn run(n: number): number { MathBox.double(n) }\n",
         ),
     ]);

@@ -5,8 +5,8 @@ source_root=$(realpath -e "${1:?pass the floe-test workspace}")
 [[ $source_root == "$(realpath -e "$HOME/hobby/floe-test")" ]]
 script_root=$(cd "$(dirname "$0")" && pwd)
 candidate=$(realpath -e "${2:?pass the candidate compiler}")
-[[ $("$candidate" --version) == "tangi 0.50.0" ]] || {
-  echo 'Pass the Tangi 0.50.0 candidate compiler' >&2
+[[ $("$candidate" --version) == "tangi 0.51.0" ]] || {
+  echo 'Pass the Tangi 0.51.0 candidate compiler' >&2
   exit 1
 }
 work=$(mktemp -d)

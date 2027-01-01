@@ -15,6 +15,7 @@ fn build_js(root: &Path) -> Output {
         .env_remove("TANGI_INLINE_SOURCES")
         .env("PATH", std::env::join_paths(paths).expect("tool path"))
         .args(["build", "src", "--emit", "js", "--out-dir", "dist"])
+        .args(["--dependencies", "emit"])
         .output()
         .expect("build prebuilt ESM")
 }
@@ -27,7 +28,7 @@ fn commonjs_requests_cannot_escape_and_reenter_the_output_root() {
             ("package.json", r#"{"type":"module"}"#),
             (
                 "src/main.tg",
-                "import trusted { compute } from \"./loader.cjs\"\nexport fn answer(): number { compute() }\n",
+                "import { compute } from \"./loader.cjs\"\nexport fn answer(): number { compute() }\n",
             ),
             ("src/loader.cjs", &loader),
             (
@@ -57,6 +58,8 @@ fn commonjs_requests_cannot_escape_and_reenter_the_output_root() {
                     ".",
                     "--emit",
                     "js",
+                    "--dependencies",
+                    "emit",
                     "--out-dir",
                     "dist",
                 ])
@@ -86,7 +89,7 @@ fn commonjs_static_member_and_template_requests_deploy_source_free() {
         ("package.json", r#"{"type":"module"}"#),
         (
             "src/main.tg",
-            "import trusted { compute } from \"./nested/loader.cjs\"\nexport fn answer(): number { compute() }\n",
+            "import { compute } from \"./nested/loader.cjs\"\nexport fn answer(): number { compute() }\n",
         ),
         (
             "src/nested/loader.cjs",
@@ -159,7 +162,7 @@ fn commonjs_companion_type_edges_need_only_declaration_files() {
         ("package.json", r#"{"type":"module"}"#),
         (
             "src/main.tg",
-            "import trusted { compute } from \"./loader.cjs\"\nexport fn answer(): number { compute({ value: 42 }) }\n",
+            "import { compute } from \"./loader.cjs\"\nexport fn answer(): number { compute({ value: 42 }) }\n",
         ),
         (
             "src/loader.cjs",
@@ -245,7 +248,7 @@ fn commonjs_deferred_requires_are_not_protected_by_the_exporting_try() {
             ("package.json", r#"{"type":"module"}"#),
             (
                 "src/main.tg",
-                "import trusted { load } from \"./loader.cjs\"\nexport fn answer(): number { load() }\n",
+                "import { load } from \"./loader.cjs\"\nexport fn answer(): number { load() }\n",
             ),
             ("src/loader.cjs", loader),
             (
@@ -275,7 +278,7 @@ fn commonjs_class_definition_loads_keep_their_enclosing_catch() {
             ("package.json", r#"{"type":"module"}"#),
             (
                 "src/main.tg",
-                "import trusted { load } from \"./loader.cjs\"\nexport fn answer(): number { load() }\n",
+                "import { load } from \"./loader.cjs\"\nexport fn answer(): number { load() }\n",
             ),
             ("src/loader.cjs", loader),
             (
@@ -296,7 +299,7 @@ fn commonjs_helper_named_loader_does_not_collide_with_generated_helpers() {
         ),
         (
             "src/main.tg",
-            "import trusted { compute } from \"./tangi-helpers.cjs\"\nexport fn answer(): number { compute() }\n",
+            "import { compute } from \"./tangi-helpers.cjs\"\nexport fn answer(): number { compute() }\n",
         ),
         ("src/tangi-helpers.cjs", "exports.compute = () => 42;\n"),
         (
@@ -333,7 +336,7 @@ fn commonjs_symlinked_loader_alias_is_rejected_instead_of_emitting_a_broken_path
         ("package.json", r#"{"type":"module"}"#),
         (
             "src/main.tg",
-            "import trusted { compute } from \"./alias.cjs\"\nexport fn answer(): number { compute() }\n",
+            "import { compute } from \"./alias.cjs\"\nexport fn answer(): number { compute() }\n",
         ),
         ("src/actual.cjs", "exports.compute = () => 42;\n"),
         (
@@ -362,7 +365,7 @@ fn commonjs_loaders_keep_runtime_paths_and_typed_companions() {
         ("package.json", r#"{"type":"module"}"#),
         (
             "src/app/main.tg",
-            "import trusted { twice } from \"../native/index.cjs\"\nexport fn answer(): number { twice(21) }\n",
+            "import { twice } from \"../native/index.cjs\"\nexport fn answer(): number { twice(21) }\n",
         ),
         (
             "src/native/index.cjs",
@@ -445,7 +448,7 @@ fn commonjs_deployment_rejects_loaders_outside_root_and_output_collisions() {
         ("package.json", r#"{"type":"module"}"#),
         (
             "src/app/main.tg",
-            "import trusted { value } from \"../native/index.cjs\"\nexport fn answer(): number { value() }\n",
+            "import { value } from \"../native/index.cjs\"\nexport fn answer(): number { value() }\n",
         ),
         ("src/native/index.cjs", "exports.value = () => 42;\n"),
         (
@@ -461,6 +464,8 @@ fn commonjs_deployment_rejects_loaders_outside_root_and_output_collisions() {
             "src/app/main.tg",
             "--emit",
             "js",
+            "--dependencies",
+            "emit",
             "--out-dir",
             "dist",
             "--root-dir",
@@ -560,7 +565,7 @@ fn project() -> tempfile::TempDir {
         ("package.json", r#"{"type":"module"}"#),
         (
             "src/nested/main.tg",
-            "import { inc } from \"../math\"\nimport trusted { twice } from \"../foreign/scale\"\nexport fn compute(n: number): number { twice(inc(n)) }\n",
+            "import { inc } from \"../math\"\nimport { twice } from \"../foreign/scale\"\nexport fn compute(n: number): number { twice(inc(n)) }\n",
         ),
         (
             "src/math.tg",
@@ -850,6 +855,8 @@ fn transitive_foreign_dependency_cannot_escape_the_js_output_root() {
                 "src",
                 "--emit",
                 "js",
+                "--dependencies",
+                "emit",
                 "--root-dir",
                 ".",
                 "--out-dir",

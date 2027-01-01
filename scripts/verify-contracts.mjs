@@ -90,19 +90,23 @@ function build(compiler, success) {
     assert.ok(Number.isFinite(ms) && ms >= 0);
   }
 }
+const receiptLayouts = new Set();
 try {
-function checkStandalone(compiler, legacy) {
+function checkStandalone(compiler, legacy, tracksDependencies) {
   // No tsconfig, environment config or installed TypeScript: keep this graph cacheable.
   const invoke = (...args) => execFileSync(compiler, args, { cwd: cached });
   const floe = execFileSync(compiler, ['--version'], { encoding: 'utf8' }).startsWith('floe ');
   const ext = floe ? 'fl' : 'tg';
+  // 0.51 adds dependency mode to the receipt slot. Preserve the old slot
+  // across upgrade and require rollback to reuse it, not allocate a third.
+  if (!floe) receiptLayouts.add(tracksDependencies ? 'dependency-aware' : 'legacy');
   for (const suffix of ['fl', 'tg']) rmSync(join(cached, `src/index.${suffix}`), { force: true });
   rmSync(join(cached, 'out'), { recursive: true, force: true });
   for (const factor of [2, 2, 3, 2]) {
     writeFileSync(join(cached, `src/index.${ext}`), `${legacy ? "export let scale(n: number) -> number =" : "export fn scale(n: number): number"} { n * ${factor} }\n`);
     invoke('build', 'src', '--emit', 'js', '--out-dir', 'out');
     const stamps = readdirSync(join(cached, `${floe ? '.floe' : '.tangi'}/cache`)).filter(file => /^standalone-.*\.stamp$/.test(file));
-    assert.equal(stamps.length, 1, 'expected a standalone build receipt');
+    assert.equal(stamps.length, floe ? 1 : receiptLayouts.size, 'expected one receipt per cache layout');
     const actual = execFileSync(process.execPath, ['--input-type=module', '-e',
       'import { scale } from "./out/index.js"; console.log(scale(3))'], { cwd: cached, encoding: 'utf8' });
     assert.equal(Number(actual), 3 * factor, 'stale standalone implementation');
@@ -197,13 +201,12 @@ if (!isNone(undefined) || isSome(undefined) || unwrapOr(undefined, 3) !== 3
     const client = major === 0 && minor < 27 ? 'legacy'
       : major === 0 && minor < 35 ? 'consumer' : 'modern';
     rmSync(join(root, 'lib'), { recursive: true, force: true });
-    cpSync('tests/compatibility/0.12/src', join(root, 'lib'), { recursive: true });
+    cpSync(`tests/compatibility/${major > 0 || minor >= 36 ? '0.36' : '0.12'}/src`, join(root, 'lib'), { recursive: true });
     // Keep ownership manifests isolated while testing the same public package.
     if (step) rmSync(join(root, 'output'), { recursive: true });
     migrate(floe ? 'floe' : 'tangi');
     const manifest = read('package.json');
     if (!legacy) run(compiler, 'check', 'lib', '--fix');
-    if (major > 0 || minor >= 36) run(compiler, 'migrate', '--from-035', 'lib');
     const sample = read(`lib/sample.${extension}`);
     const entry = read(`lib/index.${extension}`);
     build(compiler, true);
@@ -221,7 +224,7 @@ if (!isNone(undefined) || isSome(undefined) || unwrapOr(undefined, 3) !== 3
     }
     run(process.execPath, tsc, '--strict', '--module', 'nodenext', '--target', 'es2022', '--exactOptionalPropertyTypes', '--noUncheckedIndexedAccess', `${client}.mts`);
     run(process.execPath, `${client}.mjs`);
-    checkStandalone(compiler, legacy);
+    checkStandalone(compiler, legacy, major > 0 || minor >= 51);
     // The configured package also needs to replace its implementation through public exports.
     write(`lib/index.${extension}`, entry.replace('scale(_, 2)', 'scale(_, 3)'));
     build(compiler, true);

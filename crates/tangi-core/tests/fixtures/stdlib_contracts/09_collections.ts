@@ -1,4 +1,4 @@
-const pairs: (readonly [number, string])[] = [[2, 'old'], [1, 'one'], [2, 'new']];
+const pairs: [number, string][] = [[2, 'old'], [1, 'one'], [2, 'new']];
 const map = mapFrom(pairs);
 equal([...map], [[2, 'new'], [1, 'one']]);
 assert(sameMap(map, new Map([[1, 'one'], [2, 'new']])));

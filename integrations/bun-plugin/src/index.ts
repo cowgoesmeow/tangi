@@ -23,7 +23,9 @@ export default function tangi(options: TangiOptions = {}): BunPlugin {
         // Bun runtime skips onResolve for imports emitted by onLoad. Ask the
         // compiler to rewrite only module-request spans, including aliases.
         const { code } = await loadModule(args.path, projectRoot, { ...options, platform }, true);
-        return { contents: code, loader: "tsx" };
+        // Host imports must resolve beside the original .tg module, never the
+        // project root or a generated-output directory.
+        return { contents: code, loader: "tsx", resolveDir: dirname(args.path) };
       });
     },
   };

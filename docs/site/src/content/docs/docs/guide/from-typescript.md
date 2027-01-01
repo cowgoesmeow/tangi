@@ -23,7 +23,7 @@ Tangi is designed to be familiar to TypeScript developers.
 | `let` / `const` | `let` / `const` | `let` is mutable and allowed only inside function bodies |
 | `===` | `==` | `==` compiles to `===` |
 | `switch` | `match` | Exhaustive, no fall-through |
-| `try/catch` | Untrusted imports (default) | `import { parseYaml } from "yaml-lib"` (auto-wrapped in Result) |
+| `try/catch` | Native `try`/`catch`, or explicit `Result.try` | `Result.try(() => operation(), mapErr: Error.fromUnknown)` |
 | `{x && <Comp />}` | `Option.map` | `{x \|> Option.map((v) => <Comp v={v} />)}` |
 | `T \| null` | `T \| null` | `null` is present; `Option.fromNullable` deliberately collapses it |
 | `throw` | `Result<T, E>` | `Ok(value)` / `Err(error)` |
@@ -72,14 +72,13 @@ for a complete function-value reassignment example.
 
 Tangi separates structural aliases from nominal data:
 
-- `type Name = RHS` names an existing **structural** type: record shapes, function types, generic applications, intersections, `typeof`, nullable types and `OneOf<"a", "b">` string unions.
+- `type Name = RHS` names an existing **structural** type: record shapes, function types, generic applications, intersections, `typeof`, nullable types and `"a" | "b"` string unions.
 - `struct Name<T> { field: T }` declares a **nominal record**, constructed with `Name { field: value }`. There is no `=`.
 - `enum Name<T> { A, B(T), C { value: T }, }` declares **nominal variants**, separated by commas. A single-variant wrapper is `enum Id { Id(string), }`.
 - `brand Name = string` gives a string its own identity. Place `#[opaque]` before a brand, struct or enum to restrict construction and representation access to its module.
 
 **Upgrading from 0.35:** old `type` records and tagged sums must become `struct` and `enum`, not structural aliases. Rename old `typealias` to `type`, and inherent `for Foo` blocks to `impl Foo`. Trait implementations (`impl Trait for Foo`) and imports (`import { for Foo }`) do not change. There are no legacy syntax aliases.
 
-Preview the explicit one-time source migration with `tangi migrate --from-035 --dry-run <path>`, then run `tangi migrate --from-035 <path>`. Review the changes before formatting. Run this once, only on original 0.35 `.tg` files: `type A = { ... }` is valid in both versions and the migration treats it as an old nominal record.
 
 The migration qualifies resolvable local inherent struct calls: `display(user)` becomes `User.display(user)`, and an associated `create()` becomes `User.create()`. Existing qualified calls remain unchanged. Ordinary functions, imports, lexical bindings, trait methods and nonstruct extensions keep their calling convention. If multiple local structs own the same bare method name, migration stops before writing any file and lists explicit qualifications; choose the intended owner and rerun. A binding that shadows the required owner also needs a manual rename or qualification. Dry-run performs the same resolution and ambiguity checks without changing files. Run `tangi check` afterward, especially for imported methods and method values that need manual qualification.
 

@@ -33,7 +33,9 @@ export struct Line { id: ProductId, ...Flags }
         "{text}"
     );
     assert!(
-        text.contains("type Line.Patch = {\n    gift?: boolean,\n}"),
+        text.contains("type Line.Mutation = {\n    gift?: boolean,\n}")
+            && text.contains("type Line.Changes = {\n    gift?: Change<boolean>,\n}")
+            && text.contains("fn Line.patchWithChanges("),
         "{text}"
     );
     assert!(text.contains("fn Line.eq(") && !text.contains("fn ProductId("));

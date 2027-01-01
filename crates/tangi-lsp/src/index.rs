@@ -1220,6 +1220,8 @@ fn expr_to_short_string(expr: &TypedExpr) -> String {
             let op_str = match op {
                 UnaryOp::Neg => "-",
                 UnaryOp::Not => "!",
+                UnaryOp::Readonly => "readonly ",
+                UnaryOp::New => "new ",
             };
             format!("{}{}", op_str, expr_to_short_string(operand))
         }
@@ -1457,21 +1459,33 @@ fn generated_symbols(
     }
     if patch {
         generated.push((
-            "Patch",
+            "Mutation",
             SymbolKind::TYPE_PARAMETER,
-            format!("type {owner}.Patch — omitted fields remain unchanged"),
+            format!("type {owner}.Mutation — omit to keep, assign to replace, use None to clear an optional field"),
             false,
+        ));
+        generated.push((
+            "Changes",
+            SymbolKind::TYPE_PARAMETER,
+            format!("type {owner}.Changes — previous and next values of fields that changed"),
+            false,
+        ));
+        generated.push((
+            "patchWithChanges",
+            SymbolKind::FUNCTION,
+            format!("fn {owner}.patchWithChanges(self: {owner}, mutation: {owner}.Mutation): {{ value: {owner}, changes: {owner}.Changes }}"),
+            true,
         ));
         generated.push((
             "diff",
             SymbolKind::FUNCTION,
-            format!("fn {owner}.diff(self: {owner}, other: {owner}): {owner}.Patch"),
+            format!("fn {owner}.diff(self: {owner}, other: {owner}): {owner}.Changes"),
             true,
         ));
         generated.push((
             "patch",
             SymbolKind::FUNCTION,
-            format!("fn {owner}.patch(self: {owner}, changes: {owner}.Patch): {owner}"),
+            format!("fn {owner}.patch(self: {owner}, mutation: {owner}.Mutation): {owner}"),
             true,
         ));
     }

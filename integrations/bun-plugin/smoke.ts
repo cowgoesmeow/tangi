@@ -32,15 +32,26 @@ try {
   await writeFile(join(src, "native.ts"), "export const native = () => 7;\n");
   await writeFile(join(src, "javascript.tg"), "export fn javascript(): number { 999 }\n");
   await writeFile(join(src, "javascript.js"), "export const javascript = () => 8;\n");
+  await writeFile(join(src, "edge.ts"), `export class DomainError extends Error {}
+let calls = 0;
+export function failure(): Error { return new DomainError("mixed"); }
+export function tick(): number { return ++calls; }
+`);
+  await writeFile(join(src, "identity.tg"), 'import { failure, tick } from "./edge"\nexport fn failureFromTangi(): Error { failure() }\nexport fn tickFromTangi(): number { tick() }\n');
+  const identity = `import { DomainError, tick } from "./edge.ts";
+import { failureFromTangi, tickFromTangi } from "./identity.tg";
+if (!(failureFromTangi() instanceof DomainError)) throw new Error("split host class identity");
+if (tickFromTangi() !== 1 || tick() !== 2) throw new Error("split host singleton identity");
+`;
   const entry = join(src, "entry.ts");
-  await writeFile(entry, `import { answer } from "./answer.tg";
+  await writeFile(entry, `${identity}import { answer } from "./answer.tg";
 import { answer as extensionless } from "./answer";
 import { native } from "./native";
 import { javascript } from "./javascript";
 console.log(JSON.stringify([answer(), extensionless(), native(), javascript()]));
 `);
   const runtimeEntry = join(src, "runtime-entry.ts");
-  await writeFile(runtimeEntry, `import { answer } from "./answer.tg";
+  await writeFile(runtimeEntry, `${identity}import { answer } from "./answer.tg";
 import { native } from "./native";
 import { javascript } from "./javascript";
 console.log(JSON.stringify([answer(), native(), javascript()]));`);

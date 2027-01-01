@@ -6,7 +6,7 @@ const names = todos.map(($projection0) => $projection0.text);
 
 const active = todos.filter(($projection1) => (($projection1.done) === (false)));
 
-const byName = (<$T extends unknown>($array: $T[], $key: ($item: $T) => number | string): $T[] => [...$array].sort(($a, $b) => { const $left = $key($a); const $right = $key($b); return $left < $right ? -1 : $left > $right ? 1 : 0; }))(users, ($projection2) => $projection2.name);
+const byName = (<$T extends unknown>($array: readonly $T[], $key: ($item: $T) => number | string): $T[] => [...$array].sort(($a, $b) => { const $left = $key($a); const $right = $key($b); return $left < $right ? -1 : $left > $right ? 1 : 0; }))(users, ($projection2) => $projection2.name);
 
 const found = items.filter(($projection3) => (($projection3.id) !== (id)));
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## [Tangi 0.51.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.51.0)
+
+- **Breaking:** [JavaScript imports](https://tangi.cowgoesmoo.org/projects/interop/#capture-failure-at-the-boundary) now return their declared values and propagate exceptions. Remove `trusted`. Wrap just the operation you want to recover from with `Result.try`; use `Error.fromUnknown` when you need an `Error`.
+- [Parse text and handle failures](https://tangi.cowgoesmoo.org/tutorials/boundaries/) with strict numeric and Boolean parsers, native `throw`, `try`/`catch`/`finally`, `never` and `orThrow`.
+- [Model alternatives](https://tangi.cowgoesmoo.org/language/data/#describe-the-values-a-field-can-hold) with native unions and literal types. Derive keys, values and field metadata from the types you already maintain.
+- [Choose what can change](https://tangi.cowgoesmoo.org/language/data/#choose-what-can-change) with mutable collections, checked tuple indexes and explicit readonly contracts. An optional field can be absent; `null` is a present value.
+- [Save only changed fields](https://tangi.cowgoesmoo.org/language/dispatch/) with sparse `Mutation<T>`, `patchWithChanges`, typed entries and boundary codecs. Keep the previous values for audits without sending a whole replacement record.
+- [Integrate with TypeScript](https://tangi.cowgoesmoo.org/projects/interop/) using native constructor signatures and shared dependencies. Inspect evaluation order with `tangi inspect --mir` and optimization decisions with `tangi build --explain-optimizations`.
+- **Breaking:** `tangi migrate` is no longer shipped. Follow the [manual upgrade guide](https://tangi.cowgoesmoo.org/tutorials/migration/) and test the JavaScript boundaries of your application.
+
 ## [Tangi 0.50.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.50.0)
 
 [Build a dispatch queue](https://tangi.cowgoesmoo.org/language/dispatch/) to see these features work together, or [review the upgrade steps](https://tangi.cowgoesmoo.org/language/dispatch/#upgrade-a-form-from-049) before migrating a project.

@@ -1,4 +1,4 @@
-import trusted { Product, shipping } from "@everyday/catalog"
+import { Product, shipping } from "@everyday/catalog"
 import { subtotal } from "./pricing"
 
 struct Inventory<K> {

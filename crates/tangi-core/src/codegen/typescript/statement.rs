@@ -4,9 +4,9 @@ use crate::checker::Type;
 use crate::parser::ast::{
     BinOp, ConstBinding, ExprKind, ImportDecl, ImportSpecifier, ItemKind, ObjectDestructureField,
     ParamDestructure, ReExportDecl, TestStatement, TypeDef, TypeExprKind, TypeParam,
-    TypedConstDecl, TypedForBlock, TypedFunctionDecl, TypedItem, TypedParam, TypedRecordEntry,
-    TypedRecordField, TypedRecordSpread, TypedTestBlock, TypedTypeDecl, TypedTypeExpr,
-    TypedVariant,
+    TypedConstDecl, TypedExpr, TypedForBlock, TypedFunctionDecl, TypedItem, TypedParam,
+    TypedRecordEntry, TypedRecordField, TypedRecordSpread, TypedTestBlock, TypedTypeDecl,
+    TypedTypeExpr, TypedVariant,
 };
 use crate::pretty::{self, Document};
 use crate::type_layout;
@@ -23,11 +23,24 @@ impl<'a> TypeScriptGenerator<'a> {
         match &item.kind {
             ItemKind::Import(decl) => self.emit_import(decl),
             ItemKind::ReExport(decl) => self.emit_reexport(decl),
-            ItemKind::DefaultExport(decl) => {
-                pretty::str(format!("export {{ {} as default }};", decl.name))
-            }
+            ItemKind::DefaultExport(decl) => pretty::str(format!(
+                "export {{ {} as default }};",
+                self.binding_name(&decl.name)
+            )),
             ItemKind::Const(decl) => self.emit_const(decl),
-            ItemKind::Assign { name, value, .. } => self.emit_to(value, Destination::Assign(name)),
+            ItemKind::Assign {
+                place: Some(place),
+                value,
+                ..
+            } => pretty::concat([
+                self.emit_expr(place),
+                pretty::str(" = "),
+                self.emit_expr(value),
+                pretty::str(";"),
+            ]),
+            ItemKind::Assign { name, value, .. } => {
+                self.emit_to(value, Destination::Assign(&self.binding_name(name)))
+            }
             ItemKind::Function(decl) if !self.collect_scopes.is_empty() => {
                 self.emit_collect_function(item, decl)
             }
@@ -65,6 +78,67 @@ impl<'a> TypeScriptGenerator<'a> {
     }
 
     // ── Import ───────────────────────────────────────────────────
+
+    /// Escape only identifiers in binding/reference positions. A property or
+    /// public export still has the spelling from the source language.
+    pub(super) fn binding_name<'n>(&self, name: &'n str) -> std::borrow::Cow<'n, str> {
+        if !matches!(
+            name,
+            "await"
+                | "break"
+                | "case"
+                | "catch"
+                | "class"
+                | "const"
+                | "continue"
+                | "debugger"
+                | "default"
+                | "delete"
+                | "do"
+                | "else"
+                | "enum"
+                | "export"
+                | "extends"
+                | "false"
+                | "finally"
+                | "for"
+                | "function"
+                | "if"
+                | "implements"
+                | "import"
+                | "in"
+                | "instanceof"
+                | "interface"
+                | "let"
+                | "new"
+                | "null"
+                | "package"
+                | "private"
+                | "protected"
+                | "public"
+                | "return"
+                | "static"
+                | "super"
+                | "switch"
+                | "this"
+                | "throw"
+                | "true"
+                | "try"
+                | "typeof"
+                | "var"
+                | "void"
+                | "while"
+                | "with"
+                | "yield"
+        ) {
+            return name.into();
+        }
+        let mut local = format!("$raw${name}");
+        while self.reserved_capture_names.contains(&local) {
+            local.push('$');
+        }
+        local.into()
+    }
 
     fn emit_import(&mut self, decl: &ImportDecl) -> Document {
         let mut helpers = Vec::new();
@@ -278,7 +352,7 @@ impl<'a> TypeScriptGenerator<'a> {
             .collect();
 
         if let Some(ref default_name) = decl.default_import {
-            let mut s = format!("import {default_name}");
+            let mut s = format!("import {}", self.binding_name(default_name));
             if !kept.is_empty() {
                 s.push_str(", { ");
                 let mut first = true;
@@ -291,9 +365,10 @@ impl<'a> TypeScriptGenerator<'a> {
                         s.push_str("type ");
                     }
                     s.push_str(&spec.name);
-                    if let Some(alias) = &spec.alias {
+                    let local = self.binding_name(spec.alias.as_deref().unwrap_or(&spec.name));
+                    if spec.alias.is_some() || local != spec.name {
                         s.push_str(" as ");
-                        s.push_str(alias);
+                        s.push_str(&local);
                     } else if spec.name == "type" && !type_only_names.contains(&spec.name) {
                         s.push_str(" as type");
                     }
@@ -311,9 +386,10 @@ impl<'a> TypeScriptGenerator<'a> {
                 name.push_str("type ");
             }
             name.push_str(&spec.name);
-            if let Some(alias) = &spec.alias {
+            let local = self.binding_name(spec.alias.as_deref().unwrap_or(&spec.name));
+            if spec.alias.is_some() || local != spec.name {
                 name.push_str(" as ");
-                name.push_str(alias);
+                name.push_str(&local);
             } else if spec.name == "type" && !type_only_names.contains(&spec.name) {
                 // Disambiguate the contextual TypeScript type-only modifier.
                 name.push_str(" as type");
@@ -460,8 +536,28 @@ impl<'a> TypeScriptGenerator<'a> {
     }
 
     fn emit_const(&mut self, decl: &TypedConstDecl) -> Document {
+        if crate::lowering::returns::has_native_try(&decl.value) {
+            let plan = self
+                .ctx
+                .lowering
+                .returns
+                .plan(&decl.value)
+                .expect("native try plan");
+            let statements = self.emit_return_plan(&plan);
+            let mut decl = decl.clone();
+            decl.value = plan.value;
+            return pretty::concat([statements, self.emit_const(&decl)]);
+        }
         let mut docs = Vec::new();
-        if decl.exported {
+        let region = self.statement_region(&decl.value, &mut docs);
+        let alias = match &decl.binding {
+            ConstBinding::Name(name) if decl.exported => {
+                let local = self.binding_name(name);
+                (local != *name).then(|| format!("\nexport {{ {local} as {name} }};"))
+            }
+            _ => None,
+        };
+        if decl.exported && alias.is_none() {
             docs.push(pretty::str("export "));
         }
         docs.push(pretty::str(if decl.mutable { "let " } else { "const " }));
@@ -500,7 +596,7 @@ impl<'a> TypeScriptGenerator<'a> {
         if widen_union {
             let annotation = self.emit_type_expr(decl.type_ann.as_ref().expect("annotated union"));
             docs.push(pretty::str("(("));
-            docs.push(self.emit_expr(&decl.value));
+            docs.push(region.unwrap_or_else(|| self.emit_expr(&decl.value)));
             docs.push(pretty::str(") satisfies "));
             docs.push(annotation.clone());
             docs.push(pretty::str(") as "));
@@ -515,40 +611,40 @@ impl<'a> TypeScriptGenerator<'a> {
             {
                 self.capture_context = CaptureContext::ControlFlow;
             }
-            docs.push(self.emit_expr(&decl.value));
+            docs.push(region.unwrap_or_else(|| self.emit_expr(&decl.value)));
             self.capture_context = previous;
         }
         docs.push(pretty::str(";"));
+        if let Some(alias) = alias {
+            docs.push(pretty::str(alias));
+        }
         pretty::concat(docs)
     }
 
-    #[allow(clippy::unused_self)]
     pub(super) fn emit_binding(&mut self, binding: &ConstBinding) -> Document {
         match binding {
-            ConstBinding::Name(name) => pretty::str(name),
-            ConstBinding::Tuple(names) => pretty::str(format!("[{}]", names.join(", "))),
-            ConstBinding::Object(fields) => {
-                let mut s = String::from("{ ");
-                for (i, f) in fields.iter().enumerate() {
-                    if i > 0 {
-                        s.push_str(", ");
-                    }
-                    s.push_str(&f.field);
-                    if let Some(alias) = &f.alias {
-                        s.push_str(": ");
-                        s.push_str(alias);
-                    }
-                }
-                s.push_str(" }");
-                pretty::str(s)
-            }
+            ConstBinding::Name(name) => pretty::str(self.binding_name(name)),
+            ConstBinding::Tuple(names) => pretty::str(format!("[{}]", self.tuple_bindings(names))),
+            ConstBinding::Object(fields) => pretty::str(format!(
+                "{{ {} }}",
+                self.emit_object_destructure_fields(fields)
+            )),
         }
     }
 
     // ── Function ─────────────────────────────────────────────────
 
     fn emit_function(&mut self, decl: &TypedFunctionDecl) -> Document {
-        self.emit_function_named(decl, &decl.name, false)
+        let local = self.binding_name(&decl.name);
+        if decl.exported && local != decl.name {
+            let mut private = decl.clone();
+            private.exported = false;
+            return pretty::concat([
+                self.emit_function_named(&private, &local, false),
+                pretty::str(format!("\nexport {{ {local} as {} }};", decl.name)),
+            ]);
+        }
+        self.emit_function_named(decl, &local, false)
     }
 
     pub(super) fn emit_function_named(
@@ -870,12 +966,21 @@ impl<'a> TypeScriptGenerator<'a> {
                 s.push_str(", ");
             }
             s.push_str(&f.field);
-            if let Some(alias) = &f.alias {
+            let local = self.binding_name(f.bound_name());
+            if f.alias.is_some() || local != f.field {
                 s.push_str(": ");
-                s.push_str(alias);
+                s.push_str(&local);
             }
         }
         s
+    }
+
+    fn tuple_bindings(&self, names: &[String]) -> String {
+        names
+            .iter()
+            .map(|name| self.binding_name(name))
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     pub(super) fn emit_params(&mut self, params: &[TypedParam]) -> Document {
@@ -899,7 +1004,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 )));
             }
             Some(ParamDestructure::Array(fields)) => {
-                docs.push(pretty::str(format!("[{}]", fields.join(", "))));
+                docs.push(pretty::str(format!("[{}]", self.tuple_bindings(fields))));
             }
             None if param.name == "_" => {
                 let mut name = format!("_$discard{}", param.span.start);
@@ -912,7 +1017,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 }
             }
             None => {
-                docs.push(pretty::str(&param.name));
+                docs.push(pretty::str(self.binding_name(&param.name)));
             }
         }
         if let Some(type_ann) = &param.type_ann {
@@ -1554,16 +1659,21 @@ impl<'a> TypeScriptGenerator<'a> {
             if i > 0 {
                 docs.push(pretty::str("; "));
             }
+            let (annotation, readonly) = Self::field_annotation(&field.type_ann);
+            if readonly {
+                docs.push(pretty::str("readonly "));
+            }
             docs.push(pretty::str(&field.name));
-            if field
-                .default
-                .as_ref()
-                .is_some_and(|default| matches!(default.kind, ExprKind::Unchanged))
+            if self.optional_field(annotation)
+                || field
+                    .default
+                    .as_ref()
+                    .is_some_and(|default| matches!(default.kind, ExprKind::Unchanged))
             {
                 docs.push(pretty::str("?"));
             }
             docs.push(pretty::str(": "));
-            docs.push(self.emit_type_expr(&field.type_ann));
+            docs.push(self.emit_type_expr(annotation));
         }
         docs.push(pretty::str(" }"));
         pretty::concat(docs)
@@ -1952,6 +2062,85 @@ impl TypeScriptGenerator<'_> {
         self.emit_return_steps(&plan.steps)
     }
 
+    fn emit_exception_plan_block(
+        &mut self,
+        plan: &crate::lowering::returns::Plan,
+        target: Option<&str>,
+    ) -> Document {
+        let statements = self.emit_return_plan(plan);
+        let dest = target.map_or(
+            super::control_flow::Destination::Discard,
+            super::control_flow::Destination::Assign,
+        );
+        let value = self.emit_to(&plan.value, dest);
+        Self::function_block(None, pretty::concat([pretty::line(), statements, value]))
+    }
+
+    fn emit_return_short_circuit(
+        &mut self,
+        name: &str,
+        left: &TypedExpr,
+        op: BinOp,
+        right: &crate::lowering::returns::Plan,
+        docs: &mut Vec<Document>,
+    ) {
+        let statements = self.emit_return_plan(right);
+        let value = self.emit_expr(&right.value);
+        docs.push(pretty::concat([
+            pretty::str(format!("let {name} = ")),
+            self.emit_expr(left),
+            pretty::str(";"),
+            pretty::line(),
+            pretty::str(format!(
+                "if ({}{name}) {{",
+                if op == crate::parser::ast::BinOp::Or {
+                    "!"
+                } else {
+                    ""
+                }
+            )),
+            pretty::nest(
+                2,
+                pretty::concat([
+                    pretty::line(),
+                    statements,
+                    pretty::line(),
+                    pretty::str(format!("{name} = ")),
+                    value,
+                    pretty::str(";"),
+                ]),
+            ),
+            pretty::line(),
+            pretty::str("}"),
+        ]));
+    }
+
+    fn emit_return_try(
+        &mut self,
+        binding: (&str, &Type),
+        body: &crate::lowering::returns::Plan,
+        catch: Option<&(Option<String>, crate::lowering::returns::Plan)>,
+        finally: Option<&crate::lowering::returns::Plan>,
+        docs: &mut Vec<Document>,
+    ) {
+        let (name, ty) = binding;
+        docs.push(self.emit_control_flow_binding(name, ty));
+        docs.push(pretty::line());
+        docs.push(pretty::str("try "));
+        docs.push(self.emit_exception_plan_block(body, Some(name)));
+        if let Some((binding, handler)) = catch {
+            docs.push(pretty::str(match binding {
+                Some(binding) => format!(" catch ({}) ", self.binding_name(binding)),
+                None => " catch ".to_owned(),
+            }));
+            docs.push(self.emit_exception_plan_block(handler, Some(name)));
+        }
+        if let Some(cleanup) = finally {
+            docs.push(pretty::str(" finally "));
+            docs.push(self.emit_exception_plan_block(cleanup, None));
+        }
+    }
+
     fn emit_return_steps(&mut self, steps: &[crate::lowering::returns::Step]) -> Document {
         use crate::lowering::returns::Step;
         let outer_context =
@@ -1983,6 +2172,21 @@ impl TypeScriptGenerator<'_> {
                     self.emit_unwrap(name, binding.as_deref().unwrap_or(name), value, &mut docs);
                 }
                 Step::Item(item) => docs.push(self.emit_item(item)),
+                Step::Try {
+                    name,
+                    ty,
+                    body,
+                    catch,
+                    finally,
+                } => {
+                    self.emit_return_try(
+                        (name, ty),
+                        body,
+                        catch.as_ref(),
+                        finally.as_deref(),
+                        &mut docs,
+                    );
+                }
                 Step::Scope { name, body } => {
                     docs.push(self.emit_return_scope(name, body));
                 }
@@ -1992,35 +2196,7 @@ impl TypeScriptGenerator<'_> {
                     op,
                     right,
                 } => {
-                    let statements = self.emit_return_plan(right);
-                    let value = self.emit_expr(&right.value);
-                    docs.push(pretty::concat([
-                        pretty::str(format!("let {name} = ")),
-                        self.emit_expr(left),
-                        pretty::str(";"),
-                        pretty::line(),
-                        pretty::str(format!(
-                            "if ({}{name}) {{",
-                            if *op == crate::parser::ast::BinOp::Or {
-                                "!"
-                            } else {
-                                ""
-                            }
-                        )),
-                        pretty::nest(
-                            2,
-                            pretty::concat([
-                                pretty::line(),
-                                statements,
-                                pretty::line(),
-                                pretty::str(format!("{name} = ")),
-                                value,
-                                pretty::str(";"),
-                            ]),
-                        ),
-                        pretty::line(),
-                        pretty::str("}"),
-                    ]));
+                    self.emit_return_short_circuit(name, left, *op, right, &mut docs);
                 }
                 Step::If {
                     name,
@@ -2047,21 +2223,14 @@ impl TypeScriptGenerator<'_> {
 
     fn emit_return_scope(&mut self, name: &str, body: &crate::lowering::returns::Plan) -> Document {
         let statements = self.emit_return_plan(body);
-        let value = self.emit_expr(&body.value);
+        let value = self.emit_to(&body.value, Destination::Assign(name));
         pretty::concat([
             self.emit_control_flow_binding(name, &body.value.ty),
             pretty::line(),
             pretty::str("{"),
             pretty::nest(
                 2,
-                pretty::concat([
-                    pretty::line(),
-                    statements,
-                    pretty::line(),
-                    pretty::str(format!("{name} = ")),
-                    value,
-                    pretty::str(";"),
-                ]),
+                pretty::concat([pretty::line(), statements, pretty::line(), value]),
             ),
             pretty::line(),
             pretty::str("}"),

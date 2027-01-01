@@ -10,10 +10,7 @@ type Contracts = [
   Assert<Equal<typeof api.forbidden, () => Promise<string>>>,
   Assert<Equal<typeof api.zodUser, (name: string, age: number) => Result<{ name: string; age: number }>>>,
   Assert<Equal<typeof api.arkUser, (name: string, age: number) => Result<{ name: string; age: number }>>>,
-  Assert<Equal<typeof api.valibotEvent, (title: string) => (
-    { ok: true; value: { title: string }; error?: undefined } |
-    { ok: false; error: Error; value?: undefined }
-  )>>,
+  Assert<Equal<typeof api.valibotEvent, (title: string) => Result<{ title: string }>>>,
 ];
 // @ts-expect-error ISO dates must not widen to numeric timestamps
 api.validEvent("Meeting", 0);

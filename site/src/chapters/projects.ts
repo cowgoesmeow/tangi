@@ -5,6 +5,26 @@ export interface Exercise {
 }
 
 export const projects: Record<string, Exercise[]> = {
+  boundaries: [
+    {
+      task: 'Predict copies("2"), copies("0") and copies("2 boxes"), then run each input.',
+      checkpoint:
+        "Two copies succeed, zero fails the domain rule, and a partial number fails parsing before the rule runs.",
+      hint: "A strict parser must not quietly accept the numeric prefix of a longer input.",
+    },
+    {
+      task: "Run valid and broken JSON through the same consumer, then make the async adapter throw before returning its promise.",
+      checkpoint:
+        "Captured operations return Err for both a synchronous throw and asynchronous rejection; successful JSON remains unknown until validated.",
+      hint: "Put the operation inside Result.try's callback. Creating the promise before capture leaves an earlier throw outside it.",
+    },
+    {
+      task: "Choose which failures a settings screen should show as data and which should leave the operation exceptionally.",
+      checkpoint:
+        "You can explain why a small capture preserves useful error context and why cleanup belongs in finally.",
+      hint: "Do not disguise every programming error as invalid JSON. Await and propagation do not by themselves catch rejection.",
+    },
+  ],
   readings: [
     {
       task: "Write down the accepted sensor range and decide what an empty batch should do before implementing it.",

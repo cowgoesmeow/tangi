@@ -23,7 +23,6 @@ use super::render::{render_type_args, render_variants as render};
 struct NamedBinding<'a> {
     name: &'a str,
     annotation: Option<&'a crate::parser::ast::TypeExpr>,
-    propagated: bool,
 }
 
 struct Call<'a> {
@@ -32,6 +31,9 @@ struct Call<'a> {
     args: super::render::Arguments<'a>,
     callee: ExprId,
     member: Option<&'a str>,
+    function: ExprId,
+    construct: bool,
+    receiver: &'a Expr,
     span: Span,
     end: usize,
 }
@@ -46,9 +48,11 @@ struct Plan<'a> {
     nested: HashMap<ExprId, usize>,
     pipe_results: HashSet<ExprId>,
     reads: FieldReads<'a>,
-    caught_imports: HashSet<&'a str>,
     unit_variants: Vec<&'a str>,
     globals: HashSet<&'a str>,
+    explicit_new: HashSet<ExprId>,
+    used_imports: HashSet<ExprId>,
+    extracted: Vec<(&'a Expr, usize)>,
     local_type_names: Vec<&'a str>,
 }
 
@@ -148,15 +152,66 @@ pub(super) fn resolve(
     let mut candidates = HashSet::new();
     for item in &program.items {
         walk_item(item, &mut |expr| {
-            if let ExprKind::Call { callee, .. } = &expr.kind
-                && let ExprKind::Member { object, .. } = &callee.kind
-                && let ExprKind::Identifier(name) = &object.kind
-                && !stdlib.is_module(name)
+            let (mut root, member) = match &expr.kind {
+                ExprKind::Call { callee, .. } => (
+                    callee.as_ref(),
+                    matches!(callee.kind, ExprKind::Member { .. }),
+                ),
+                ExprKind::Construct { type_name, .. } => {
+                    if !matches!(&item.kind, ItemKind::Function(f) if f.params.iter().any(|p| p.name == *type_name))
+                    {
+                        candidates.insert(type_name.as_str());
+                    }
+                    return;
+                }
+                _ => return,
+            };
+            while let ExprKind::Member { object, .. } = &root.kind {
+                root = object;
+            }
+            if let ExprKind::Identifier(name) = &root.kind
+                && !(member && stdlib.is_module(name))
                 && !matches!(&item.kind, ItemKind::Function(f) if f.params.iter().any(|p| p.name == *name))
             {
                 candidates.insert(name.as_str());
             }
         });
+    }
+    // Imported bindings shadow ambient names. Querying globals for them
+    // switches the native project away from its incremental import snapshot.
+    for item in &program.items {
+        if candidates.is_empty() {
+            break;
+        }
+        match &item.kind {
+            ItemKind::Function(function) => {
+                candidates.remove(function.name.as_str());
+            }
+            ItemKind::Const(decl) => match &decl.binding {
+                ConstBinding::Name(name) => {
+                    candidates.remove(name.as_str());
+                }
+                ConstBinding::Tuple(names) => {
+                    for name in names {
+                        candidates.remove(name.as_str());
+                    }
+                }
+                ConstBinding::Object(fields) => {
+                    for field in fields {
+                        candidates.remove(field.bound_name());
+                    }
+                }
+            },
+            ItemKind::Import(decl) => {
+                if let Some(local) = &decl.default_import {
+                    candidates.remove(local.as_str());
+                }
+                for spec in &decl.specifiers {
+                    candidates.remove(spec.alias.as_ref().unwrap_or(&spec.name).as_str());
+                }
+            }
+            _ => {}
+        }
     }
     if !candidates.is_empty() {
         let names = candidates.iter().copied().collect::<Vec<_>>().join(" ");
@@ -194,7 +249,9 @@ pub(super) fn resolve(
         }
         return Some(result);
     }
-    if !direct {
+    // A type-only dependency needs its declaration shape, not just a
+    // placeholder name beside the selected property occurrences.
+    if !direct || (plan.calls.is_empty() && plan.used_imports.is_empty() && !imports.is_empty()) {
         return None;
     }
     let root = &resolver.project_dir;
@@ -218,6 +275,19 @@ pub(super) fn resolve(
         result
             .diagnostics
             .push(Diagnostic::error(message, span).with_code("E059"));
+    }
+    // Plain imported data bindings use the symbol view. It projects demanded
+    // fields first and retains sibling labels for editor completions. Detached
+    // methods still need the occurrence-specific signature and this warning.
+    if plan.calls.is_empty()
+        && result.diagnostics.is_empty()
+        && !plan.extracted.is_empty()
+        && plan.extracted.iter().all(|(expr, _)| {
+            matches!(&expr.kind, ExprKind::Member { object, .. } if plan.used_imports.contains(&object.id))
+                && !matches!(result.calls.get(&expr.id), Some(TsType::Function { .. }))
+        })
+    {
+        return None;
     }
     if result
         .diagnostics
@@ -244,6 +314,7 @@ impl<'a> Plan<'a> {
         paths: &TsconfigPaths,
     ) -> Option<Imports<'a>> {
         let mut imports = HashMap::new();
+        let value_names = crate::codegen::collect_value_used_names(program);
         for item in &program.items {
             let ItemKind::Import(decl) = &item.kind else {
                 continue;
@@ -288,17 +359,15 @@ impl<'a> Plan<'a> {
                 {
                     return None;
                 }
-                let trusted = decl.trusted
-                    || decl.specifiers.iter().any(|spec| {
-                        spec.alias.as_ref().unwrap_or(&spec.name) == local && spec.trusted
-                    });
-                if !trusted && !decl.source.starts_with("./") && !decl.source.starts_with("../") {
-                    self.caught_imports.insert(local);
-                }
                 let start = self.source.len();
                 writeln!(
                     self.source,
-                    "import {{ {} as {local} }} from {};",
+                    "import {}{{ {} as {local} }} from {};",
+                    if value_names.contains(local) {
+                        ""
+                    } else {
+                        "type "
+                    },
                     exported,
                     serde_json::Value::from(decl.source.as_str())
                 )
@@ -319,7 +388,14 @@ impl<'a> Plan<'a> {
             && matches!(decl.binding, crate::parser::ast::ConstBinding::Name(_))
             && matches!(
                 decl.value.kind,
-                ExprKind::Call { .. } | ExprKind::Pipe { .. }
+                ExprKind::Call { .. }
+                    | ExprKind::Construct { .. }
+                    | ExprKind::Member { .. }
+                    | ExprKind::Unary {
+                        op: crate::parser::ast::UnaryOp::New,
+                        ..
+                    }
+                    | ExprKind::Pipe { .. }
             )
         {
             return Some(Vec::new());
@@ -436,7 +512,6 @@ impl<'a> Plan<'a> {
         }
         self.source
             .push_str("type TangiOption<T> = T | undefined;\n");
-        self.source.push_str("type $Result<T> = { ok: true; value: T } | { ok: false; error: Error };\ndeclare function $caught<T>(value: T): [T] extends [Promise<infer U>] ? Promise<$Result<U>> : $Result<T>;\n");
         let mut bindings: Vec<_> = imports.keys().copied().collect();
         self.declare_locals(program, &mut bindings)?;
         let bare_variants =
@@ -480,16 +555,17 @@ impl<'a> Plan<'a> {
             let ConstBinding::Name(name) = &decl.binding else {
                 return None;
             };
-            let (value, propagated) = match &decl.value.kind {
-                ExprKind::Unwrap(inner) => (inner.as_ref(), true),
-                _ => (&decl.value, false),
-            };
             Some((
-                value.id,
+                match &decl.value.kind {
+                    ExprKind::Unary {
+                        op: crate::parser::ast::UnaryOp::New,
+                        operand,
+                    } => operand.id,
+                    _ => decl.value.id,
+                },
                 NamedBinding {
                     name,
                     annotation: decl.type_ann.as_ref(),
-                    propagated,
                 },
             ))
         }
@@ -548,6 +624,12 @@ impl<'a> Plan<'a> {
         } else {
             write!(self.source, "const $result{} = ", expr.id.0).ok()?;
         }
+        self.source
+            .push_str(if self.explicit_new.contains(&call.id) {
+                "new "
+            } else {
+                "    "
+            });
         let args = match &call.kind {
             ExprKind::Call {
                 callee,
@@ -611,50 +693,8 @@ impl<'a> Plan<'a> {
         })
     }
 
-    fn render_binding(
-        &mut self,
-        expr: &Expr,
-        binding: Option<NamedBinding<'_>>,
-        scope: &[&str],
-        generic: bool,
-        guarded: bool,
-    ) -> Option<usize> {
-        // Every guarded binding describes the caught Result, while the query
-        // must still return the raw call type. Propagation selects that raw type.
-        if guarded
-            && let Some(NamedBinding {
-                name,
-                annotation,
-                propagated: false,
-            }) = binding
-        {
-            let end = self.render_call(expr, None, scope, generic)?;
-            let start = self.source.len();
-            write!(self.source, "const {name}").ok()?;
-            if let Some(annotation) = annotation {
-                write!(self.source, ":{}", type_expr_to_ts(annotation)).ok()?;
-            }
-            writeln!(self.source, " = $caught($result{});", expr.id.0).ok()?;
-            self.regions.push((start..self.source.len(), expr.span));
-            return Some(end);
-        }
-        self.render_call(expr, binding, scope, generic)
-    }
-
-    // The native query sees a successful foreign return before automatic
-    // Result wrapping. Local Result/Option operations need full projection.
-    fn propagates_foreign_call(inner: &Expr, caught: &[&str]) -> bool {
-        matches!(inner.kind, ExprKind::Call { .. })
-            && call_root(inner).is_some_and(|root| caught.contains(&root))
-    }
-
-    fn probe_root<'e>(
-        expr: &'e Expr,
-        binding: &'e Expr,
-        references: &mut HashSet<ExprId>,
-    ) -> Option<&'e str> {
+    fn probe_root<'e>(expr: &'e Expr, binding: &'e Expr) -> Option<&'e str> {
         if let ExprKind::Construct { type_name, .. } = &expr.kind {
-            references.insert(expr.id);
             Some(type_name)
         } else {
             call_root(binding)
@@ -696,6 +736,7 @@ impl<'a> Plan<'a> {
     }
 
     fn direct_import(
+        &mut self,
         binding: &Expr,
         root: &str,
         import: Option<(&'a str, &'a str)>,
@@ -703,14 +744,19 @@ impl<'a> Plan<'a> {
         references: &mut HashSet<ExprId>,
     ) -> Option<(&'a str, &'a str)> {
         let import = import?;
+        let mut base = binding;
+        while let ExprKind::Member { object, .. } = &base.kind {
+            base = object;
+        }
         if !matches!(
-            binding.kind,
+            base.kind,
             ExprKind::Identifier(_) | ExprKind::Construct { .. }
         ) {
             return None;
         }
         unused.remove(root);
-        references.insert(binding.id);
+        references.insert(base.id);
+        self.used_imports.insert(base.id);
         Some(import)
     }
 
@@ -719,106 +765,204 @@ impl<'a> Plan<'a> {
         let mut unused: HashSet<_> = imports.keys().copied().collect();
         let mut bindings = self.declare_module(program, imports)?;
         let declared = bindings.len();
-        let mut caught: Vec<_> = self.caught_imports.iter().copied().collect();
         let mut valid = true;
         for (index, item) in program.items.iter().enumerate() {
-            let names = Self::binding_names(&item.kind);
-            let mut pipe_stages = HashMap::new();
-            let module_scope = matches!(item.kind, ItemKind::Const(_));
-            let inherited = bindings.len();
-            let inherited_reads = self.reads.bindings.len();
-            let inherited_caught = caught.len();
-            self.reads.enter_scope(&item.kind);
-            let generic = matches!(&item.kind, ItemKind::Function(f) if !f.type_params.is_empty());
-            let mut scope = None;
-            walk_item(item, &mut |expr| {
-                if let ExprKind::Jsx(element) = &expr.kind {
-                    if let Some(names) =
-                        self.scope(&mut scope, &item.kind, index, imports, &bindings)
-                    {
-                        self.check_element(element, names, imports);
-                    }
-                    return;
-                }
-                if let ExprKind::Unwrap(inner) = &expr.kind {
-                    valid &= Self::propagates_foreign_call(inner, &caught);
-                    return;
-                }
-                let stage = expr;
-                let Some((expr, input)) = self.observe_stage(
-                    stage,
-                    imports,
-                    &mut references,
-                    &names,
-                    module_scope,
-                    &mut pipe_stages,
-                ) else {
-                    return;
-                };
-                let Some((binding, member, args)) = Self::call_parts(stage, imports) else {
-                    return;
-                };
-                let Some(root) = Self::probe_root(expr, binding, &mut references) else {
-                    return;
-                };
-                let import = imports.get(root).copied();
-                if import.is_none()
-                    && !bindings[declared..].contains(&root)
-                    && !(member.is_some() && Self::foreign_receiver(&item.kind, root, imports))
-                    && (!self.globals.contains(root)
-                        || self.reads.bindings.iter().any(|(name, _)| *name == root)
-                        || self
-                            .reads
-                            .callbacks
-                            .iter()
-                            .any(|(_, params)| params.iter().any(|p| p.name == root)))
-                {
-                    return;
-                }
-                let direct =
-                    Self::direct_import(binding, root, import, &mut unused, &mut references);
+            valid &= self.collect_item_calls(
+                (index, item),
+                imports,
+                (&mut bindings, declared),
+                (&mut unused, &mut references),
+            );
+        }
+        valid.then_some(())?;
+        self.all_imports_accounted_for(program, &unused, references.len())
+    }
+
+    fn collect_item_calls(
+        &mut self,
+        (index, item): (usize, &'a crate::parser::ast::Item),
+        imports: &Imports<'a>,
+        (bindings, declared): (&mut Vec<&'a str>, usize),
+        (unused, references): (&mut HashSet<&'a str>, &mut HashSet<ExprId>),
+    ) -> bool {
+        let mut valid = true;
+        let names = Self::binding_names(&item.kind);
+        let mut pipe_stages = HashMap::new();
+        let module_scope = matches!(item.kind, ItemKind::Const(_));
+        let inherited = bindings.len();
+        let inherited_reads = self.reads.bindings.len();
+        self.reads.enter_scope(&item.kind);
+        let generic = matches!(&item.kind, ItemKind::Function(f) if !f.type_params.is_empty());
+        let mut scope = None;
+        walk_item(item, &mut |expr| {
+            if self.observe_noncall(expr, &mut scope, (&item.kind, index), imports, bindings) {
+                return;
+            }
+            let stage = expr;
+            let Some((expr, input)) = self.observe_stage(
+                stage,
+                imports,
+                references,
+                &names,
+                module_scope,
+                &mut pipe_stages,
+            ) else {
+                return;
+            };
+            if matches!(stage.kind, ExprKind::Member { .. })
+                && let Some(binding) = names.get(&stage.id).copied()
+                && let Some(root) = call_root(stage)
+                && (imports.contains_key(root)
+                    || bindings[declared..].contains(&root)
+                    || Self::foreign_receiver(&item.kind, root, imports))
+            {
                 valid &= (|| {
-                    let scope = self.scope(&mut scope, &item.kind, index, imports, &bindings)?;
-                    let args = super::render::Arguments::new(args, input)?;
-                    let name = names.get(&expr.id).copied();
-                    let guarded = caught.contains(&root);
-                    let end = self
-                        .attempt(|plan| plan.render_binding(expr, name, scope, generic, guarded))?;
-                    if let Some(NamedBinding { name, .. }) = name {
-                        scope.push(name);
-                        bindings.push(name);
-                        if guarded {
-                            caught.push(name);
-                        }
-                    }
-                    if input.is_some() && name.is_none() && !guarded {
-                        self.pipe_results.insert(expr.id);
-                    }
-                    self.calls.push(Call {
-                        id: expr.id,
-                        import: direct,
-                        args,
-                        callee: binding.id,
-                        member,
-                        span: expr.span,
-                        end,
-                    });
-                    Some(())
+                    let scope = self.scope(&mut scope, &item.kind, index, imports, bindings)?;
+                    self.extract_member(
+                        (stage, binding, root),
+                        scope,
+                        imports,
+                        bindings,
+                        unused,
+                        references,
+                    )
                 })()
                 .is_some();
-            });
-            if module_scope {
-                continue;
+                return;
             }
+            let parts = Self::call_parts(stage, imports).or_else(|| self.global_construct(stage));
+            let Some((binding, member, args)) = parts else {
+                return;
+            };
+            let Some(root) = Self::probe_root(expr, binding) else {
+                return;
+            };
+            let import = imports.get(root).copied();
+            if import.is_none()
+                && !bindings[declared..].contains(&root)
+                && !(member.is_some() && Self::foreign_receiver(&item.kind, root, imports))
+                && self.global_shadowed(root)
+            {
+                return;
+            }
+            let direct = self.direct_import(binding, root, import, unused, references);
+            valid &= (|| {
+                let scope = self.scope(&mut scope, &item.kind, index, imports, bindings)?;
+                let args = super::render::Arguments::new(args, input)?;
+                let name = names.get(&expr.id).copied();
+                let end = self.attempt(|plan| plan.render_call(expr, name, scope, generic))?;
+                if let Some(NamedBinding { name, .. }) = name {
+                    scope.push(name);
+                    bindings.push(name);
+                }
+                if input.is_some() && name.is_none() {
+                    self.pipe_results.insert(expr.id);
+                }
+                self.calls.push(Call {
+                    id: expr.id,
+                    import: direct,
+                    args,
+                    callee: binding.id,
+                    receiver: binding,
+                    function: match &stage.kind {
+                        ExprKind::Call { callee, .. } => callee.id,
+                        _ => binding.id,
+                    },
+                    construct: self.explicit_new.contains(&stage.id),
+                    member,
+                    span: expr.span,
+                    end,
+                });
+                Some(())
+            })()
+            .is_some();
+        });
+        if !module_scope {
             bindings.truncate(inherited);
             self.reads.bindings.truncate(inherited_reads);
-            caught.truncate(inherited_caught);
             if scope.is_some() {
                 self.source.push_str("}\n");
             }
         }
-        valid.then_some(())?;
-        self.all_imports_accounted_for(program, &unused, references.len())
+        valid
+    }
+
+    fn observe_noncall(
+        &mut self,
+        expr: &'a Expr,
+        scope: &mut Option<Vec<&'a str>>,
+        (item, index): (&'a ItemKind, usize),
+        imports: &Imports<'a>,
+        bindings: &[&'a str],
+    ) -> bool {
+        if let ExprKind::Unary {
+            op: crate::parser::ast::UnaryOp::New,
+            operand,
+        } = &expr.kind
+        {
+            self.explicit_new.insert(operand.id);
+        }
+        if let ExprKind::Jsx(element) = &expr.kind {
+            if let Some(names) = self.scope(scope, item, index, imports, bindings) {
+                self.check_element(element, names, imports);
+            }
+            return true;
+        }
+        false
+    }
+
+    fn extract_member(
+        &mut self,
+        (stage, binding, root): (&'a Expr, NamedBinding<'a>, &'a str),
+        scope: &mut Vec<&'a str>,
+        imports: &Imports<'a>,
+        bindings: &mut Vec<&'a str>,
+        unused: &mut HashSet<&'a str>,
+        references: &mut HashSet<ExprId>,
+    ) -> Option<()> {
+        let start = self.source.len();
+        write!(self.source, "const {} = ", binding.name).ok()?;
+        render(
+            &mut self.source,
+            stage,
+            scope,
+            &mut self.nested,
+            &mut self.regions,
+            &self.unit_variants,
+            &mut Some(&mut self.bound_args),
+        )?;
+        self.extracted.push((stage, self.source.len() - 1));
+        self.source.push_str(";\n");
+        self.regions.push((start..self.source.len(), stage.span));
+        self.direct_import(stage, root, imports.get(root).copied(), unused, references);
+        scope.push(binding.name);
+        bindings.push(binding.name);
+        Some(())
+    }
+
+    fn global_construct(&self, stage: &'a Expr) -> Option<(&'a Expr, Option<&'a str>, &'a [Arg])> {
+        if let ExprKind::Construct {
+            type_name,
+            args,
+            spread: None,
+            syntax: crate::parser::ast::ConstructSyntax::Paren,
+        } = &stage.kind
+            && self.globals.contains(type_name.as_str())
+        {
+            Some((stage, None, args.as_slice()))
+        } else {
+            None
+        }
+    }
+
+    fn global_shadowed(&self, root: &str) -> bool {
+        !self.globals.contains(root)
+            || self.reads.bindings.iter().any(|(name, _)| *name == root)
+            || self
+                .reads
+                .callbacks
+                .iter()
+                .any(|(_, params)| params.iter().any(|p| p.name == root))
     }
 
     fn all_imports_accounted_for(
@@ -827,9 +971,9 @@ impl<'a> Plan<'a> {
         unused: &HashSet<&str>,
         reference_count: usize,
     ) -> Option<()> {
-        (!self.calls.is_empty()
+        ((!self.calls.is_empty() || !self.extracted.is_empty())
             && unused.iter().all(|name| references_type(program, name))
-            && self.calls.iter().filter(|c| c.import.is_some()).count() == reference_count)
+            && self.used_imports.len() == reference_count)
             .then_some(())
     }
 
@@ -1067,13 +1211,52 @@ impl<'a> Plan<'a> {
         dir: &Path,
         result: &mut TsrsResult,
     ) -> Result<(), (Span, String)> {
-        let fallback = self.calls[0].span;
+        let fallback = self
+            .calls
+            .first()
+            .map_or_else(|| self.extracted[0].0.span, |call| call.span);
         let file = dir.join(".tangi-foreign.ts");
         let project = Project::acquire(native, root).map_err(|e| (fallback, e))?;
         let mut snapshot = project
             .snapshot_in_revision(&file, &self.source)
             .map_err(|e| (fallback, e))?;
         let mut adjusted: Option<String> = None;
+        // A callable/constructible value uses its ordinary call signature.
+        // Only construct-only values acquire an implicit `new`.
+        let mut constructed: HashSet<_> = self
+            .calls
+            .iter()
+            .filter(|call| call.construct)
+            .map(|call| call.callee)
+            .collect();
+        for _ in 0..self.calls.len() {
+            let mut construction_source = None;
+            for call in &self.calls {
+                if constructed.contains(&call.callee) {
+                    continue;
+                }
+                if let Some(start) = snapshot
+                    .implicit_construct(call.end)
+                    .map_err(|e| (call.span, e))?
+                {
+                    let source = construction_source.get_or_insert_with(|| {
+                        adjusted.as_deref().unwrap_or(&self.source).to_owned()
+                    });
+                    if start < 4 || &source[start - 4..start] != "    " {
+                        return Err((call.span, "missing foreign construction prefix".into()));
+                    }
+                    source.replace_range(start - 4..start, "new ");
+                    constructed.insert(call.callee);
+                }
+            }
+            let Some(source) = construction_source else {
+                break;
+            };
+            adjusted = Some(source);
+            snapshot = project
+                .snapshot_in_revision(&file, adjusted.as_deref().unwrap_or(&self.source))
+                .map_err(|e| (fallback, e))?;
+        }
         let mut problems = snapshot.diagnostics().map_err(|e| (fallback, e))?;
         // Optional None fields may be omitted under exact optional types.
         for _ in 0..self.regions.len() {
@@ -1120,9 +1303,60 @@ impl<'a> Plan<'a> {
                 .diagnostics
                 .push(Diagnostic::error(message, span).with_code(format!("TS{}", problem.code)));
         }
-        if !result.diagnostics.is_empty() {
+        if result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.severity == crate::diagnostic::Severity::Error)
+        {
             return Ok(());
         }
+        self.project_extracted(&snapshot, result)?;
+        self.project_calls(&snapshot, &constructed, result)?;
+        self.project_contextual_reads(&snapshot, result)
+    }
+
+    fn project_extracted(
+        &self,
+        snapshot: &crate::interop::native::Snapshot<'_>,
+        result: &mut TsrsResult,
+    ) -> Result<(), (Span, String)> {
+        for &(expr, byte) in &self.extracted {
+            let (id, span) = (expr.id, expr.span);
+            if snapshot.receiver_sensitive(byte).map_err(|e| (span, e))? {
+                result.diagnostics.push(Diagnostic::warning(
+                    "extracting this JavaScript method loses its receiver; use an explicit forwarding callback",
+                    span,
+                ).with_code("W021"));
+            }
+            let receiver = snapshot.type_at(byte).map_err(|e| (span, e))?;
+            let ty = self.project_result(id, span, &receiver, result)?;
+            result.calls.insert(id, ty);
+            // Non-callable member results are checked through their receiver.
+            // Carry that occurrence's native fields as well as the extracted
+            // value, rather than leaving an opaque imported binding behind.
+            if !matches!(result.calls.get(&id), Some(TsType::Function { .. }))
+                && let ExprKind::Member { object, .. } = &expr.kind
+                // Aliases are projected via their original producer, not here:
+                // eagerly expanding them would demand unrelated SDK fields.
+                && self.reads.by_source.contains_key(&object.id)
+                && let Some((range, _)) = self.regions.iter().find(|(_, span)| *span == object.span)
+            {
+                let receiver = snapshot
+                    .type_at(range.end - 1)
+                    .map_err(|e| (object.span, e))?;
+                let ty = self.project_result(object.id, object.span, &receiver, result)?;
+                result.calls.insert(object.id, ty);
+            }
+        }
+        Ok(())
+    }
+
+    fn project_calls(
+        &self,
+        snapshot: &crate::interop::native::Snapshot<'_>,
+        constructed: &HashSet<ExprId>,
+        result: &mut TsrsResult,
+    ) -> Result<(), (Span, String)> {
         for call in &self.calls {
             let (params, returned) = snapshot
                 .call_signature(call.end, call.args.iter())
@@ -1132,6 +1366,11 @@ impl<'a> Plan<'a> {
                 params,
                 return_type: Box::new(value),
             };
+            // A nested path uses this invocation's selected overload, not a
+            // second lookup through an incomplete outer object projection.
+            if call.function != call.callee {
+                result.calls.insert(call.function, ts_type.clone());
+            }
             // Only project the requested namespace member, not the entire
             // package (which can be recursive or contain unrelated overloads).
             let ts_type = if let Some(name) = call.member {
@@ -1144,17 +1383,31 @@ impl<'a> Plan<'a> {
                 ts_type
             };
             if let Some((module, export)) = call.import {
+                let mut export_type = ts_type.clone();
+                let mut receiver = call.receiver;
+                while let ExprKind::Member { object, field } = &receiver.kind {
+                    export_type = TsType::Object(vec![ObjectField {
+                        name: field.clone(),
+                        ty: export_type,
+                        optional: false,
+                    }]);
+                    receiver = object;
+                }
                 let exports = result.exports.entry(module.into()).or_default();
                 if !exports.iter().any(|e| e.name == export) {
                     exports.push(DtsExport {
                         name: export.into(),
-                        ts_type: ts_type.clone(),
+                        ts_type: export_type,
                     });
                 }
             }
             result.calls.insert(call.callee, ts_type);
+            if constructed.contains(&call.callee) {
+                result.constructs.insert(call.callee);
+                result.constructs.insert(call.function);
+            }
         }
-        self.project_contextual_reads(&snapshot, result)
+        Ok(())
     }
 
     fn project_contextual_reads(

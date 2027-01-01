@@ -29,6 +29,21 @@ fn build_index(source: &str) -> SymbolIndex {
 }
 
 #[test]
+fn primitive_parse_editor_types_preserve_results_and_error_members() {
+    let source = "fn inspect(text: string, error: ParseError) {\nconst decimal = Number.parse(text)\nconst integer = Number.parseInteger(text)\nconst large = BigInt.parse(text)\nconst flag = Boolean.parse(text)\nconst message = error.message\nmessage\n}";
+    let analysed = analyse::analyse_module(source, ModuleInputs::default());
+    assert!(!analysed.diagnostics.iter().any(|d| d.severity == Severity::Error), "{:?}", analysed.diagnostics);
+    let index = build_index(source);
+    let visible = index.completions_at(source.rfind("message").unwrap());
+    for (name, ty) in [("decimal", "number"), ("integer", "number"), ("large", "bigint"), ("flag", "boolean")] {
+        let symbol = visible.iter().find(|symbol| symbol.name == name).expect("parsed binding");
+        assert!(symbol.detail.contains("Result") && symbol.detail.contains(ty) && symbol.detail.contains("ParseError"), "{:?}", symbol.detail);
+    }
+    let symbol = visible.iter().find(|symbol| symbol.name == "message").expect("error message binding");
+    assert!(symbol.detail.contains("string"), "{:?}", symbol.detail);
+}
+
+#[test]
 fn contract_completion_scopes_result_to_each_postcondition() {
     let source = "fn identity(value: number): number\nrequires value >= 0\nensures result == value\ninvariant value >= 0\nensures result >= value\n{ value }\nconst outside = 0";
     let index = build_index(source);
@@ -125,7 +140,7 @@ fn tuple_pattern_editor_diagnostic_targets_nested_pattern() {
 #[test]
 fn required_undefined_editor_diagnostic_targets_the_real_field() {
     use tangi_core::interop::{DtsExport, FunctionParam, ObjectField, TsType};
-    let source = "import trusted { mixed } from \"sdk\"\nconst result = mixed({ label: None, required: None })";
+    let source = "import { mixed } from \"sdk\"\nconst result = mixed({ label: None, required: None })";
     let mut inputs = ModuleInputs::default();
     inputs.externs.dts_imports.insert("sdk".into(), vec![DtsExport {
         name: "mixed".into(),
@@ -354,7 +369,7 @@ fn generic_record_diagnostics_reject_bad_payload_without_unbound_parameter() {
     assert!(
         diagnostics
             .iter()
-            .any(|d| d.message.contains("number") && d.message.contains("string")),
+            .any(|d| d.message.contains("number") && d.message.contains("\"wrong\"")),
         "{diagnostics:?}"
     );
 }
@@ -413,7 +428,7 @@ fn type_mismatches_preserve_offending_values_and_actionable_help() {
         );
         assert!(diagnostic.message.contains("`number`"), "{diagnostic:?}");
         assert!(
-            diagnostic.message.contains("found `string`"),
+            diagnostic.message.contains(if value == "\"bad\"" { "found `\"bad\"`" } else { "found `string`" }),
             "{diagnostic:?}"
         );
         assert!(diagnostic.message.contains(help), "{diagnostic:?}");
@@ -505,7 +520,7 @@ fn imported_union_alias_diagnostics_keep_payload_checks() {
     assert!(
         diagnostics
             .iter()
-            .any(|d| d.message.contains("boolean") && d.range.start.line == 2),
+            .any(|d| d.message.contains("found `true`") && d.range.start.line == 2),
         "{diagnostics:?}"
     );
 }
@@ -632,8 +647,8 @@ fn word_prefix_at_offset_empty() {
 }
 
 #[test]
-fn banned_keyword_produces_parse_error() {
-    let source = "var x = 42";
+fn invalid_binding_produces_parse_error() {
+    let source = "const = 42";
     let parse_result = Parser::new(source).parse_program();
     assert!(parse_result.is_err());
     let errs = parse_result.unwrap_err();
@@ -644,7 +659,7 @@ fn banned_keyword_produces_parse_error() {
 
 #[test]
 fn reserved_named_imports_index_local_names() {
-    let source = "import trusted { type, type as arkType, default as factory } from \"pkg\"\n\
+    let source = "import { type, type as arkType, default as factory } from \"pkg\"\n\
                   export fn build() { (type(\"string\"), arkType(\"number\"), factory()) }";
     let index = build_index(source);
     for name in ["type", "arkType", "factory"] {
@@ -1035,8 +1050,8 @@ fn hover_simple_const_debug() {
     let detail = hover.unwrap();
     eprintln!("HOVER for pee: {detail}");
     assert!(
-        detail.contains("string"),
-        "should show string type, got: {detail}"
+        detail == "const pee: \"test\"",
+        "should show string literal type, got: {detail}"
     );
 }
 
@@ -1069,8 +1084,8 @@ fn hover_const_shows_inferred_type() {
     assert!(hover.is_some());
     let detail = hover.unwrap();
     assert!(
-        detail.contains("number"),
-        "hover for const x = 42 should show 'number', got: {detail}"
+        detail == "const x: 42",
+        "hover for const x = 42 should show its literal type, got: {detail}"
     );
 }
 
@@ -1092,8 +1107,8 @@ fn hover_const_string_shows_type() {
     assert!(hover.is_some());
     let detail = hover.unwrap();
     assert!(
-        detail.contains("string"),
-        "hover for const msg = \"hello\" should show 'string', got: {detail}"
+        detail == "const msg: \"hello\"",
+        "hover for const msg should show its literal type, got: {detail}"
     );
 }
 
@@ -1103,8 +1118,8 @@ fn hover_const_bool_shows_type() {
     assert!(hover.is_some());
     let detail = hover.unwrap();
     assert!(
-        detail.contains("boolean"),
-        "hover for const flag = true should show 'boolean', got: {detail}"
+        detail == "const flag: true",
+        "hover for const flag should show its literal type, got: {detail}"
     );
 }
 
@@ -1172,8 +1187,8 @@ fn unannotated_const_detail_includes_inferred_type() {
     let (index, type_map) = build_index_and_types(source);
     let syms = index.find_by_name("x");
     assert_eq!(syms.len(), 1);
-    assert_eq!(syms[0].detail, "const x: number");
-    assert_eq!(type_map.get("x").map(|s| s.as_str()), Some("number"));
+    assert_eq!(syms[0].detail, "const x: 42");
+    assert_eq!(type_map.get("x").map(|s| s.as_str()), Some("42"));
 }
 
 #[test]
@@ -1188,8 +1203,8 @@ fn outer() {
 "#;
     let hover = simulate_hover(source, "s");
     assert!(
-        hover.as_ref().is_some_and(|h| h.contains("string")),
-        "let s inside nested fn should show type, got: {:?}",
+        hover.as_ref().is_some_and(|h| h == "const s: \"hello\""),
+        "const s inside nested fn should show its literal type, got: {:?}",
         hover
     );
 }
@@ -1421,13 +1436,13 @@ fn imported_private_record_intersection_reports_missing_member_at_argument() {
              export declare function combined(value: Combined): Combined;\n",
         )],
     );
-    let valid = "import trusted { combined } from \"intersection-sdk\"\n\
+    let valid = "import { combined } from \"intersection-sdk\"\n\
                  combined({ label: \"packed\", count: 42 })\n";
     let (diagnostics, _) = enrich(valid, dir.path());
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let argument = "{ label: \"missing count\" }";
     let source = format!(
-        "import trusted {{ combined }} from \"intersection-sdk\"\ncombined({argument})\n"
+        "import {{ combined }} from \"intersection-sdk\"\ncombined({argument})\n"
     );
     let (diagnostics, _) = enrich(&source, dir.path());
     let start = source.find(argument).unwrap();
@@ -1462,7 +1477,7 @@ fn exports_without_a_types_condition_reports_no_diagnostic() {
     );
 
     let (diags, index) = enrich(
-        r#"import trusted { toZonedTime } from "zoned"
+        r#"import { toZonedTime } from "zoned"
 export fn show(): string { toZonedTime("today", "UTC") }"#,
         root,
     );
@@ -1501,7 +1516,7 @@ fn a_package_without_any_declaration_file_is_not_e013() {
     );
 
     let (diags, _) = enrich(
-        r#"import trusted { value } from "jsonly"
+        r#"import { value } from "jsonly"
 const _copy = value"#,
         root,
     );
@@ -1511,7 +1526,7 @@ const _copy = value"#,
         diags.iter().map(|d| &d.message).collect::<Vec<_>>()
     );
 
-    let program = Parser::new(r#"import trusted { value } from "jsonly""#)
+    let program = Parser::new(r#"import { value } from "jsonly""#)
         .parse_program()
         .unwrap();
     let missing = tangi_core::interop::packages::find_missing_packages(
@@ -1549,7 +1564,7 @@ fn a_hoisted_node_modules_resolves_from_a_nested_project_directory() {
     std::fs::create_dir_all(&nested).expect("create the nested project directory");
 
     let (diags, index) = enrich(
-        r#"import trusted { shout } from "hoisted"
+        r#"import { shout } from "hoisted"
 export fn run(): string { shout("hello") }"#,
         &nested,
     );
@@ -1912,7 +1927,7 @@ fn fluent_method_hover_uses_the_instantiated_receiver() {
     "#,
     )
     .unwrap();
-    let source = r#"import trusted { decoder } from "./sdk"
+    let source = r#"import { decoder } from "./sdk"
 export fn read(input: string): string {
     const schema = decoder("example").min(2)
     schema.parse(input)
@@ -5396,7 +5411,7 @@ async fn code_actions_allow_unrelated_project_pending_inputs() {
         }
         let actions = server.handle_code_action(params).await.unwrap().unwrap();
         let expected = if kind == "quickfix" {
-            "Change type to `string`"
+            "Change type to `\"hello\"`"
         } else {
             "Add inferred type annotation"
         };

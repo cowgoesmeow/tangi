@@ -27,6 +27,13 @@ pub struct Arm {
 
 #[derive(Debug)]
 pub enum Step {
+    Try {
+        name: String,
+        ty: std::sync::Arc<crate::checker::Type>,
+        body: Box<Plan>,
+        catch: Option<(Option<String>, Plan)>,
+        finally: Option<Box<Plan>>,
+    },
     Bind {
         name: String,
         value: TypedExpr,
@@ -147,6 +154,26 @@ impl Builder<'_> {
         Self::reference(expr, name)
     }
 
+    fn capture_record_spread(&mut self, expr: &TypedExpr, steps: &mut Vec<Step>) -> TypedExpr {
+        let inner = self.capture(expr, steps);
+        let spread = TypedExpr::synthetic_with_type(
+            ExprKind::Spread(Box::new(inner)),
+            expr.ty.clone(),
+            expr.span,
+        );
+        let snapshot = TypedExpr::synthetic_with_type(
+            ExprKind::Object(vec![(String::new(), spread)]),
+            expr.ty.clone(),
+            expr.span,
+        );
+        let name = self.name();
+        steps.push(Step::Bind {
+            name: name.clone(),
+            value: snapshot,
+        });
+        Self::reference(expr, name)
+    }
+
     fn call_parts(
         &mut self,
         expr: &TypedExpr,
@@ -205,10 +232,52 @@ impl Builder<'_> {
         value
     }
 
+    fn capture_place(&mut self, place: &TypedExpr, steps: &mut Vec<Step>) -> TypedExpr {
+        let mut place = place.clone();
+        match &mut place.kind {
+            ExprKind::Member { object, .. } => **object = self.capture(object, steps),
+            ExprKind::Index { object, index } => {
+                **object = self.capture(object, steps);
+                **index = self.capture(index, steps);
+            }
+            ExprKind::Grouped(inner) => **inner = self.capture_place(inner, steps),
+            _ => {}
+        }
+        place
+    }
+
     fn block(&mut self, expr: &TypedExpr, items: &[TypedItem]) -> Plan {
         let mut body_steps = Vec::new();
         let mut result = TypedExpr::synthetic_with_type(ExprKind::Unit, expr.ty.clone(), expr.span);
         for (index, item) in items.iter().enumerate() {
+            let initializer = match &item.kind {
+                ItemKind::Expr(value) | ItemKind::Assign { value, .. } => Some(value),
+                ItemKind::Const(decl) => Some(&decl.value),
+                _ => None,
+            };
+            if let Some(value) =
+                initializer.filter(|value| matches!(value.ty.as_ref(), crate::checker::Type::Never))
+            {
+                if let ItemKind::Assign {
+                    place: Some(place), ..
+                } = &item.kind
+                {
+                    self.capture_place(place, &mut body_steps);
+                }
+                let plan = self.lower(value);
+                body_steps.extend(plan.steps);
+                // Later declarations can be called before this exit through
+                // hoisting, but unreachable value initializers must not emit.
+                body_steps.extend(
+                    items[index + 1..]
+                        .iter()
+                        .filter(|item| matches!(item.kind, ItemKind::Function(_)))
+                        .cloned()
+                        .map(Step::Item),
+                );
+                result = plan.value;
+                break;
+            }
             match &item.kind {
                 ItemKind::Const(decl) => {
                     let mut plan = self.lower(&decl.value);
@@ -236,7 +305,15 @@ impl Builder<'_> {
                     name,
                     target,
                     value,
+                    place,
                 } => {
+                    let place = place.as_ref().map(|place| {
+                        if needs_plan(value) || needs_plan(place) {
+                            Box::new(self.capture_place(place, &mut body_steps))
+                        } else {
+                            place.clone()
+                        }
+                    });
                     let plan = self.lower(value);
                     body_steps.extend(plan.steps);
                     body_steps.push(Step::Item(TypedItem {
@@ -244,6 +321,7 @@ impl Builder<'_> {
                             name: name.clone(),
                             target: *target,
                             value: plan.value,
+                            place,
                         },
                         span: item.span,
                     }));
@@ -303,6 +381,25 @@ impl Builder<'_> {
         let mut steps = Vec::new();
         let mut value = expr.clone();
         match &expr.kind {
+            ExprKind::Try {
+                body,
+                catch,
+                finally,
+            } => {
+                let name = self.name();
+                steps.push(Step::Try {
+                    name: name.clone(),
+                    ty: expr.ty.clone(),
+                    body: Box::new(self.lower(body)),
+                    catch: catch
+                        .as_ref()
+                        .map(|(binding, handler)| (binding.clone(), self.lower(handler))),
+                    finally: finally
+                        .as_ref()
+                        .map(|cleanup| Box::new(self.lower(cleanup))),
+                });
+                value = Self::reference(expr, name);
+            }
             ExprKind::Unwrap(inner) => {
                 let inner_plan = self.lower(inner);
                 steps.extend(inner_plan.steps);
@@ -361,6 +458,18 @@ impl Builder<'_> {
                 });
                 value = Self::reference(expr, name);
             }
+            _ => return self.lower_value(expr, value, steps),
+        }
+        Plan { steps, value }
+    }
+
+    fn lower_value(
+        &mut self,
+        expr: &TypedExpr,
+        mut value: TypedExpr,
+        mut steps: Vec<Step>,
+    ) -> Plan {
+        match &expr.kind {
             ExprKind::Call { .. } => value = self.call_parts(expr, None, &mut steps),
             ExprKind::Pipe { left, right } => {
                 let left = self.capture(left, &mut steps);
@@ -383,6 +492,47 @@ impl Builder<'_> {
                     right: Box::new(right),
                 };
             }
+            ExprKind::Construct { spread, args, .. } => {
+                if let ExprKind::Construct {
+                    spread: target_spread,
+                    args: target_args,
+                    ..
+                } = &mut value.kind
+                {
+                    *target_spread = spread
+                        .as_ref()
+                        .map(|source| Box::new(self.capture_record_spread(source, &mut steps)));
+                    for (target, arg) in target_args.iter_mut().zip(args) {
+                        let (Arg::Positional(source) | Arg::Named { value: source, .. }) = arg;
+                        let captured = if let ExprKind::Spread(inner) = &source.kind {
+                            let mut spread = source.clone();
+                            spread.kind = ExprKind::Spread(Box::new(
+                                self.capture_record_spread(inner, &mut steps),
+                            ));
+                            spread
+                        } else {
+                            self.capture(source, &mut steps)
+                        };
+                        let (Arg::Positional(target) | Arg::Named { value: target, .. }) = target;
+                        *target = captured;
+                    }
+                }
+            }
+            ExprKind::Object(fields) => {
+                if let ExprKind::Object(targets) = &mut value.kind {
+                    for ((_, target), (_, source)) in targets.iter_mut().zip(fields) {
+                        *target = if let ExprKind::Spread(inner) = &source.kind {
+                            let mut spread = source.clone();
+                            spread.kind = ExprKind::Spread(Box::new(
+                                self.capture_record_spread(inner, &mut steps),
+                            ));
+                            spread
+                        } else {
+                            self.capture(source, &mut steps)
+                        };
+                    }
+                }
+            }
             _ => {
                 // The shared walker visits children in evaluation order. Each
                 // child becomes a leaf, so it cannot descend into it twice.
@@ -401,7 +551,8 @@ impl Builder<'_> {
 /// which would add suspension points and assimilate promise-valued arms.
 pub(crate) fn needs_plan(expr: &TypedExpr) -> bool {
     contains_control_flow(expr, |value| {
-        matches!(value.kind, ExprKind::Unwrap(_))
+        matches!(value.kind, ExprKind::Unwrap(_) | ExprKind::Try { .. })
+            || matches!(value.ty.as_ref(), crate::checker::Type::Never)
             || matches!(value.kind, ExprKind::Match { .. })
                 && crate::checker::body_has_promise_await(value)
             || match &value.kind {
@@ -425,6 +576,10 @@ pub(crate) fn has_unwrap(expr: &TypedExpr) -> bool {
     contains_control_flow(expr, |value| matches!(value.kind, ExprKind::Unwrap(_)))
 }
 
+pub(crate) fn has_native_try(expr: &TypedExpr) -> bool {
+    contains_control_flow(expr, |value| matches!(value.kind, ExprKind::Try { .. }))
+}
+
 fn contains_control_flow(expr: &TypedExpr, predicate: fn(&TypedExpr) -> bool) -> bool {
     if predicate(expr) {
         return true;
@@ -436,9 +591,21 @@ fn contains_control_flow(expr: &TypedExpr, predicate: fn(&TypedExpr) -> bool) ->
     };
     let part_contains = |part: &crate::parser::ast::TypedTemplatePart| matches!(part, TemplatePart::Expr(value) if contains(value));
     match &expr.kind {
+        ExprKind::Try {
+            body,
+            catch,
+            finally,
+        } => {
+            contains(body)
+                || catch.as_ref().is_some_and(|(_, handler)| contains(handler))
+                || finally.as_ref().is_some_and(|cleanup| contains(cleanup))
+        }
         ExprKind::Block(items) => items.iter().any(|item| match &item.kind {
             ItemKind::Const(decl) => contains(&decl.value),
-            ItemKind::Expr(value) | ItemKind::Assign { value, .. } => contains(value),
+            ItemKind::Expr(value) => contains(value),
+            ItemKind::Assign { value, place, .. } => {
+                contains(value) || place.as_deref().is_some_and(contains)
+            }
             _ => false,
         }),
         ExprKind::Binary { left, right, .. } | ExprKind::Pipe { left, right } => {
@@ -446,6 +613,7 @@ fn contains_control_flow(expr: &TypedExpr, predicate: fn(&TypedExpr) -> bool) ->
         }
         ExprKind::Unary { operand, .. } => contains(operand),
         ExprKind::Unwrap(inner)
+        | ExprKind::Throw(inner)
         | ExprKind::Value(inner)
         | ExprKind::Grouped(inner)
         | ExprKind::Spread(inner) => contains(inner),

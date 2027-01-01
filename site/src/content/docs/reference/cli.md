@@ -8,21 +8,22 @@ Run `tangi help` to list commands and `tangi help build` for flags. Examples ass
 
 For editor integration, `tangi check --diagnostics-json src/` writes one JSON object per source diagnostic to stderr. Look for `"type": "diagnostic"`. Both `line` and the UTF-8 byte `column` start at 1. Check the exit status too: failures outside a source file can still be plain text.
 
-| Command                                 | Purpose                                                     |
-| --------------------------------------- | ----------------------------------------------------------- |
-| `tangi fmt --check src/`                | Check formatting without writing.                           |
-| `tangi check src/`                      | Check types without emitting modules.                       |
-| `tangi check --fix src/`                | Apply safe corrections, including unambiguous field typos.  |
-| `tangi build src/`                      | Build using the package output settings.                    |
-| `tangi build src/ --emit js -o dist`    | Generate deployable ESM.                                    |
-| `tangi watch src/`                      | Recompile on edits.                                         |
-| `tangi test`                            | Run generated suites on configured hosts.                   |
-| `tangi doctor`                          | Inspect settings, imports and integrations without writing. |
-| `tangi lsp`                             | Start the language server.                                  |
-| `tangi inspect src/checkout.tg`         | Show declarations, diagnostics and local repairs.           |
-| `tangi docs Promise.retry`              | Search this release’s signatures and examples offline.      |
-| `tangi impact src/delivery.tg`          | List affected modules, tests and exports without execution. |
-| `tangi test --expect-error E001 bad.tg` | Check exactly the expected compiler errors.                 |
+| Command                                                          | Purpose                                                     |
+| ---------------------------------------------------------------- | ----------------------------------------------------------- |
+| `tangi fmt --check src/`                                         | Check formatting without writing.                           |
+| `tangi check src/`                                               | Check types without emitting modules.                       |
+| `tangi check --fix src/`                                         | Apply safe corrections, including unambiguous field typos.  |
+| `tangi build src/`                                               | Build using the package output settings.                    |
+| `tangi build src/ --emit js -o dist`                             | Generate deployable ESM.                                    |
+| `tangi watch src/`                                               | Recompile on edits.                                         |
+| `tangi test`                                                     | Run generated suites on configured hosts.                   |
+| `tangi doctor`                                                   | Inspect settings, imports and integrations without writing. |
+| `tangi lsp`                                                      | Start the language server.                                  |
+| `tangi inspect src/checkout.tg`                                  | Show declarations, diagnostics and local repairs.           |
+| `tangi inspect src/checkout.tg --mir --function checkout --json` | Inspect ordered lowering operations without execution.      |
+| `tangi docs Promise.retry`                                       | Search this release’s signatures and examples offline.      |
+| `tangi impact src/delivery.tg`                                   | List affected modules, tests and exports without execution. |
+| `tangi test --expect-error E001 bad.tg`                          | Check exactly the expected compiler errors.                 |
 
 [Trace a pricing change](/projects/change/) before changing a shared module. Deployment maps omit source bodies unless you set `TANGI_INLINE_SOURCES=1`. Bundler inputs still carry source for debugging.
 
@@ -62,17 +63,15 @@ A numeric condition instead gets guidance to compare explicitly, such as `count 
 
 ## Project changes
 
-`tangi init` scaffolds a project. `tangi add` integrates tools into an existing one. Preview either with `--dry-run`. Use `tangi migrate` for supported TypeScript modules: it writes a sibling `.tg` candidate. Keep the original until you've checked the candidate and switched its callers. Don't emit both siblings to the same JavaScript path.
+`tangi init` scaffolds a project. `tangi add` integrates tools into an existing one. Preview either with `--dry-run`, then review the generated files. Neither replaces behavioral checks of your application.
 
-Run `tangi migrate src --analyze` to check readiness without writing files. Supported optional data properties keep missing keys absent. Module initializers can call local functions when dependency order preserves constant evaluation. Review foreign and indirect initializer calls manually: catching an exception could change whether the module loads.
-
-A returning guard followed by a final fallback return can become one conditional. Preview it with `tangi migrate input.ts --dry-run`. Keep strict absence checks on nullable generic inputs and multi-statement branches containing `await` in TypeScript when conversion could merge `null` with `undefined` or change when a promise settles.
-
-`tangi migrate` accepts local type-only export lists such as `export type { Reading }`. Keep renamed or mixed exports in a TypeScript facade.
+For an existing TypeScript application, replace one module manually and keep its original implementation available for rollback. Select the candidate explicitly in its callers, compare declarations and run the same consumer tests before switching the package entry. Do not emit both implementations to the same JavaScript path. The [cookbook](/tutorials/cookbook/) walks through this process; there is no migration command.
 
 Imported record defaults run in their defining module. If a browser build starts pulling in a server-only dependency, move the default into a shared module or pass the field explicitly. Rebuild both modules and test the browser bundle.
 
-Check which keys survive an object spread. A required `Settable` field initialized with `Unchanged` has its own key with value `undefined`. Defaulted fields still allow omission.
+Check which keys survive an object spread. An `Option<T>` record field may be omitted, while a nullable field remains present. For sparse mutations, omission preserves the old value and an own `None` clears an optional field. Plain JSON drops undefined properties; use the mutation codec at the transport boundary.
+
+Mixed builds default to `--dependencies preserve`, keeping imported host modules in the application graph. For a standalone local dependency tree, use `tangi build src/ --emit js --dependencies emit --root-dir . --out-dir dist`, and adjust entry mappings for that root layout. Set `"tangi": { "dependencies": "emit" }` in `package.json` to persist the choice; a CLI flag overrides it. npm packages remain external in either mode. See [dependency ownership](/projects/modules/#choose-who-owns-local-dependencies) before deploying a mixed graph.
 
 ## Public API checks
 

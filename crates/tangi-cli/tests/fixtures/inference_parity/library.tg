@@ -1,4 +1,4 @@
-import trusted {
+import {
     identity,
     transform,
     apply,

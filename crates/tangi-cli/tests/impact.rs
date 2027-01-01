@@ -54,7 +54,11 @@ fn extensionless_import_follows_runtime_even_with_a_declaration_companion() {
     for extension in ["js", "mjs"] {
         let root = fixture();
         let src = root.path().join("src");
-        std::fs::write(src.join("main.tg"), "import trusted { compute } from \"./loader\"\nexport fn answer(): number { compute() }\n").unwrap();
+        std::fs::write(
+            src.join("main.tg"),
+            "import { compute } from \"./loader\"\nexport fn answer(): number { compute() }\n",
+        )
+        .unwrap();
         std::fs::write(
             src.join("loader.d.ts"),
             "export declare function compute(): number;",

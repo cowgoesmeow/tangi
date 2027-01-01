@@ -1,4 +1,4 @@
-import trusted { Product } from "@everyday/catalog"
+import { Product } from "@everyday/catalog"
 
 internal fn subtotal({ cents, stock }: Product, quantity: number): Result<number, string> {
     if quantity <= 0 {

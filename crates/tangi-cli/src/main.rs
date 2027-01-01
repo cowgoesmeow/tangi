@@ -10,9 +10,6 @@ mod fixes;
 mod helpers;
 mod impact;
 mod inspect;
-mod migrate;
-mod migrate_035;
-mod migrate_050;
 mod navigate;
 mod neovim;
 mod project;
@@ -178,6 +175,9 @@ enum Command {
         /// Emit bundler TypeScript or ESM with declarations and source maps
         #[arg(long, value_enum)]
         emit: Option<Emit>,
+        /// Preserve host module identity (default), or emit standalone dependencies
+        #[arg(long, value_enum, conflicts_with_all = ["emit_stdout", "module_json"])]
+        dependencies: Option<emit::Dependencies>,
         /// Code generation backend (Oxc)
         #[arg(long, default_value = "oxc", value_parser = ["oxc"])]
         backend: String,
@@ -212,6 +212,9 @@ enum Command {
         /// Emit bundler TypeScript or ESM with declarations and source maps
         #[arg(long, value_enum)]
         emit: Option<Emit>,
+        /// Preserve host module identity (default), or emit standalone dependencies
+        #[arg(long, value_enum)]
+        dependencies: Option<emit::Dependencies>,
     },
     /// Create a standalone app, package or React 19 project
     Init {
@@ -257,8 +260,6 @@ enum Command {
     /// Capture and compare public package declarations (explicit opt-in)
     #[command(subcommand)]
     Api(api::ApiCommand),
-    /// Convert TypeScript to Tangi, or upgrade Tangi 0.35 declarations in place
-    Migrate(migrate::Options),
     /// Resolve saved Tangi and TypeScript locations for editors (JSON)
     Navigate {
         #[arg(value_parser = ["definition", "references", "generated"])]
@@ -448,6 +449,7 @@ fn run(command: Command) -> Result<()> {
             platform,
             environment,
             emit,
+            dependencies,
             no_optimize,
             explain_optimizations,
             json,
@@ -464,7 +466,14 @@ fn run(command: Command) -> Result<()> {
                 },
                 || {
                     if !module_json {
-                        return build_output(path, out_dir, root_dir, emit, emit_stdout);
+                        return build_output(
+                            path,
+                            out_dir,
+                            root_dir,
+                            emit,
+                            dependencies,
+                            emit_stdout,
+                        );
                     }
                     let env = environment.as_deref();
                     if module_session {
@@ -503,7 +512,6 @@ fn run(command: Command) -> Result<()> {
             ..
         } => fixes::check(path, watch, fix, dry_run),
         Command::Api(command) => command.run(),
-        Command::Migrate(options) => options.run(),
         Command::Navigate {
             kind,
             source,
@@ -534,8 +542,9 @@ fn run(command: Command) -> Result<()> {
             out_dir,
             root_dir,
             emit,
+            dependencies,
         } => watch::run(
-            &Project::build(path, out_dir, emit, root_dir)?,
+            &Project::build(path, out_dir, emit, root_dir, dependencies)?,
             &watch::Mode::Build,
         ),
         Command::Init {
@@ -573,6 +582,7 @@ fn build_output(
     out_dir: Option<PathBuf>,
     root_dir: Option<PathBuf>,
     emit: Option<Emit>,
+    dependencies: Option<emit::Dependencies>,
     emit_stdout: bool,
 ) -> Result<()> {
     let stdin = path.as_deref() == Some(Path::new("-"));
@@ -587,7 +597,10 @@ fn build_output(
     } else if emit_stdout {
         cmd_build_file_stdout(path.as_deref().context("--emit-stdout requires a file")?)
     } else {
-        cmd_build(&Project::build(path, out_dir, emit, root_dir)?, None)
+        cmd_build(
+            &Project::build(path, out_dir, emit, root_dir, dependencies)?,
+            None,
+        )
     }
 }
 
@@ -747,6 +760,7 @@ fn cmd_build_file_stdout(path: &Path) -> Result<()> {
         emit::OutputLayout {
             prefix: Path::new(""),
             directory: &cwd,
+            dependencies: emit::Dependencies::Preserve,
         },
     )?;
     let body = artifacts
@@ -947,6 +961,7 @@ fn build_project(
             emit::OutputLayout {
                 prefix: &project.prefix,
                 directory: &project.output,
+                dependencies: project.dependencies,
             },
             cache.changed(),
             cache.take_artifacts(),
@@ -967,6 +982,7 @@ fn build_project(
                     emit::OutputLayout {
                         prefix: &project.prefix,
                         directory: &project.output,
+                        dependencies: project.dependencies,
                     },
                 )?;
                 stamp = receipt

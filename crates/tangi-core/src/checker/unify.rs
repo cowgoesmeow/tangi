@@ -37,7 +37,6 @@ pub fn unify(a: &Type, b: &Type) -> Result<(), UnifyError> {
     unify_slot(a, b, false)
 }
 
-#[allow(clippy::too_many_lines)]
 fn unify_slot(a: &Type, b: &Type, invariant: bool) -> Result<(), UnifyError> {
     // Fast-path: follow `Link` chains so the outer match never sees them.
     let a = a.resolved();
@@ -53,8 +52,45 @@ fn unify_slot(a: &Type, b: &Type, invariant: bool) -> Result<(), UnifyError> {
     if !invariant && (matches!(a, Type::Unknown) || matches!(b, Type::Unknown)) {
         return Ok(());
     }
+    // An inferred slot owns the actual value's complete type, including a
+    // readonly element nested inside a container. A Readonly<T> formal below
+    // still peels its wrapper before constraining T.
+    if let Type::Var(var) = &a
+        && matches!(type_var::snapshot(var), TypeVar::Unbound { .. })
+    {
+        if matches!(&b, Type::Var(other) if Arc::ptr_eq(var, other)) {
+            return Ok(());
+        }
+        if occurs_in(var, &b) {
+            return Err(UnifyError::InfiniteType);
+        }
+        type_var::set(var, TypeVar::Link { type_: Arc::new(b) });
+        return Ok(());
+    }
+    if let Some(inner) = a.readonly_inner().or_else(|| a.readonly_field_inner()) {
+        return unify_slot(inner, b.without_readonly(), invariant);
+    }
+    if let Some(inner) = b.readonly_inner().or_else(|| b.readonly_field_inner()) {
+        return unify_slot(a.without_readonly(), inner, invariant);
+    }
+    if let (Type::Array(element), Type::Tuple(items)) | (Type::Tuple(items), Type::Array(element)) =
+        (&a, &b)
+    {
+        if element.is_unbound() && !items.is_empty() {
+            let evidence = super::Checker::union_members(items.clone());
+            return unify_slot(element, &evidence, invariant);
+        }
+        for item in items {
+            unify_slot(element, item, invariant)?;
+        }
+        return Ok(());
+    }
+    unify_constructors(&a, &b)
+}
 
-    match (&a, &b) {
+#[allow(clippy::too_many_lines)]
+fn unify_constructors(a: &Type, b: &Type) -> Result<(), UnifyError> {
+    match (a, b) {
         // Two vars: same allocation → already equal.
         (Type::Var(va), Type::Var(vb)) if Arc::ptr_eq(va, vb) => Ok(()),
 
@@ -120,8 +156,10 @@ fn unify_slot(a: &Type, b: &Type, invariant: bool) -> Result<(), UnifyError> {
         // Concrete types: match by constructor.
         // A string literal unifies with `String` (widen): useful when a literal
         // flows into a param typed `String`.
-        (Type::Number, Type::Number)
-        | (Type::Bool, Type::Bool)
+        (Type::Number | Type::NumberLiteral(_), Type::Number)
+        | (Type::Number, Type::NumberLiteral(_))
+        | (Type::Bool | Type::BoolLiteral(_), Type::Bool)
+        | (Type::Bool, Type::BoolLiteral(_))
         | (Type::String | Type::StringLiteral(_), Type::String)
         | (Type::String, Type::StringLiteral(_))
         | (Type::Unit, Type::Unit)
@@ -131,6 +169,8 @@ fn unify_slot(a: &Type, b: &Type, invariant: bool) -> Result<(), UnifyError> {
         | (_, Type::Foreign { .. }) => Ok(()),
 
         (Type::StringLiteral(x), Type::StringLiteral(y)) if x == y => Ok(()),
+        (Type::NumberLiteral(x), Type::NumberLiteral(y)) if x == y => Ok(()),
+        (Type::BoolLiteral(x), Type::BoolLiteral(y)) if x == y => Ok(()),
 
         (Type::Named(x) | Type::Union { name: x, .. }, Type::Named(y))
         | (Type::Named(x), Type::Union { name: y, .. })

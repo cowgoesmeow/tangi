@@ -225,6 +225,7 @@ impl Receipt {
             &project.output,
             &project.prefix,
             project.emit == Emit::Js,
+            project.dependencies,
             helpers,
         )
             .hash(&mut key);
@@ -284,6 +285,13 @@ impl Receipt {
                 let mut targets = BTreeSet::new();
                 crate::emit::deployment_target(&file, name.as_str(), &mut targets).ok()?;
                 let target = targets.first()?;
+                if project.dependencies == crate::emit::Dependencies::Preserve
+                    && !roots.contains(target)
+                {
+                    // Host sources remain checked by the native compiler; this
+                    // deployment-only receipt cannot attest to their diagnostics.
+                    return None;
+                }
                 // TS output keeps directory requests unchanged. Native resolution
                 // can prefer a sibling declaration over the Tangi directory.
                 let stem = name.as_str().strip_suffix(".js").unwrap_or(name.as_str());
@@ -391,6 +399,7 @@ impl Standalone {
             &project.output,
             &project.prefix,
             project.emit == Emit::Js,
+            project.dependencies,
         ));
         let path = project
             .root
@@ -885,6 +894,7 @@ mod tests {
             source: root.to_owned(),
             output: root.join("dist"),
             emit: Emit::Ts,
+            dependencies: crate::emit::Dependencies::Emit,
             manifest: None,
             tsconfig: None,
             config: None,

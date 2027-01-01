@@ -122,14 +122,9 @@ where
                 },
             }
         }
-        Type::Foreign {
-            name,
-            args,
-            untrusted,
-        } if !args.is_empty() => Type::Foreign {
+        Type::Foreign { name, args } if !args.is_empty() => Type::Foreign {
             name: name.clone(),
             args: args.iter().map(|arg| map_children(arg, f)).collect(),
-            untrusted: *untrusted,
         },
         Type::Promise(inner) => Type::Promise(Arc::new(map_children(inner, f))),
         Type::Array(inner) => Type::Array(Arc::new(map_children(inner, f))),

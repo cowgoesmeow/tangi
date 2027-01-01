@@ -4,7 +4,6 @@ use super::{
     Arg, Checker, ConstBinding, ConstDecl, DefaultExportDecl, DtsExport, ErrorCode, Expr, ExprKind,
     ForBlock, FunctionDecl, Item, ItemKind, JsxChild, JsxElement, JsxElementKind, JsxProp,
     ObjectDestructureField, Program, Span, TestBlock, TestStatement, Type, TypeExprKind, interop,
-    type_layout,
 };
 
 struct FunctionHeader {
@@ -229,9 +228,15 @@ impl Checker {
             }
             ItemKind::Const(decl) => self.check_const(decl, item.span),
             ItemKind::Assign {
+                place: Some(place),
+                value,
+                ..
+            } => self.check_collection_write(place, value),
+            ItemKind::Assign {
                 name,
                 target,
                 value,
+                place: None,
             } => self.check_assignment(name, *target, value),
             ItemKind::Function(decl) => self.check_function(decl, item.span),
             ItemKind::TypeDecl(decl) => self.validate_type_decl_annotations(decl),
@@ -265,6 +270,9 @@ impl Checker {
     }
 
     fn check_assignment(&mut self, name: &str, target: Span, value: &Expr) {
+        if let Some(def) = self.env.lookup_def_span(name) {
+            self.collection_lengths.remove(&def);
+        }
         let Some((def, written)) = self.env.lookup_def_span(name).and_then(|def| {
             self.unused
                 .mutable
@@ -301,6 +309,9 @@ impl Checker {
     }
 
     pub(crate) fn check_const(&mut self, decl: &ConstDecl, span: Span) {
+        if matches!(decl.value.kind, ExprKind::Identifier(_)) {
+            self.collection_lengths.clear();
+        }
         if decl.mutable {
             if decl.exported
                 || (self.ctx.current_return_type.is_none() && self.ctx.callback.is_none())
@@ -329,9 +340,10 @@ impl Checker {
             self.ctx.expected_type = Some(dt.clone());
         }
 
-        let value_type = if declared_type
-            .as_ref()
-            .is_some_and(Type::is_string_literal_union)
+        let value_type = if !decl.mutable
+            || declared_type
+                .as_ref()
+                .is_some_and(Type::is_string_literal_union)
         {
             self.check_literal_result(&decl.value)
         } else {
@@ -350,8 +362,10 @@ impl Checker {
             self.expr_types
                 .insert(decl.value.id, std::sync::Arc::new(declared.clone()));
         }
-        // The TS probe models an invocation, not the closure created by holes.
+        // The TS probe models the raw call, before partial application or
+        // propagation. Its return type must not overwrite the checked payload.
         let tsrs_type = self.find_and_consume_tsrs_probe(&decl.binding)
+            .filter(|_| !matches!(decl.value.kind, ExprKind::Unwrap(_)))
             .filter(|_| !matches!(&decl.value.kind, ExprKind::Call { args, .. } if args.iter().any(super::expr::is_hole)))
             .map(|ty| {
             // The tsrs probe generates the raw call expression without `await`,
@@ -372,25 +386,18 @@ impl Checker {
             &decl.value,
             span,
         );
-
-        // A mutable initializer describes the first value, not every future write.
-        if decl.mutable
-            && declared_type.is_none()
-            && (final_type.is_string_literal_union()
-                || matches!(final_type, Type::StringLiteral(_)))
-        {
-            final_type = Type::String;
+        if let (ConstBinding::Name(_), ExprKind::Array(items)) = (&decl.binding, &decl.value.kind) {
+            self.collection_lengths.insert(span, items.len());
         }
 
-        // If the checker inferred Result (untrusted import wrapping) but the tsrs probe
-        // resolved to a concrete unwrapped type, re-wrap so the Result isn't lost.
-        if value_type.is_result() && !final_type.is_result() {
+        // A mutable initializer describes the first value, not every future write.
+        if decl.mutable && declared_type.is_none() {
             final_type = match final_type {
-                Type::Promise(inner) => Type::Promise(Arc::new(Type::result_of(
-                    inner.as_ref().clone(),
-                    Type::Named(type_layout::TYPE_ERROR.to_string()),
-                ))),
-                other => Type::result_of(other, Type::Named(type_layout::TYPE_ERROR.to_string())),
+                Type::NumberLiteral(_) => Type::Number,
+                Type::BoolLiteral(_) => Type::Bool,
+                Type::StringLiteral(_) => Type::String,
+                other if other.is_string_literal_union() => Type::String,
+                other => other,
             };
         }
 
@@ -507,7 +514,7 @@ impl Checker {
         value_expr: &Expr,
         span: Span,
     ) -> Type {
-        if let Some(tsrs_ty) = tsrs_type {
+        let value_type = if let Some(tsrs_ty) = tsrs_type {
             if matches!(tsrs_ty, Type::Unknown)
                 && (!value_type.is_undetermined() || matches!(value_type.resolved(), Type::Error))
             {
@@ -547,7 +554,10 @@ impl Checker {
             } else {
                 tsrs_ty.clone()
             }
-        } else if let Some(declared) = declared_type {
+        } else {
+            value_type
+        };
+        if let Some(declared) = declared_type {
             if matches!(value_type, Type::Unknown) && !matches!(declared, Type::Unknown) {
                 self.emit_error_with_help(
                     format!(
@@ -1142,6 +1152,7 @@ impl Checker {
         let prev_return_type = self.ctx.current_return_type.take();
         let outer_callback = self.ctx.callback.take();
         let outer_collect = std::mem::take(&mut self.ctx.inside_collect);
+        let outer_catches = std::mem::take(&mut self.ctx.native_catch_depth);
         let outer_errors = self.ctx.collect_err_type.take();
         let outer_propagation = self.ctx.propagation.take();
         let prev_expected = self.ctx.expected_type.take();
@@ -1419,6 +1430,7 @@ impl Checker {
         self.ctx.current_return_type = prev_return_type;
         self.ctx.callback = outer_callback;
         self.ctx.inside_collect = outer_collect;
+        self.ctx.native_catch_depth = outer_catches;
         self.ctx.collect_err_type = outer_errors;
         self.ctx.propagation = outer_propagation;
         self.ctx.expected_type = prev_expected;
@@ -1658,6 +1670,7 @@ impl Checker {
         let outer_callback = self.ctx.callback.take();
         let outer_propagation = self.ctx.propagation.take();
         let outer_collect = std::mem::take(&mut self.ctx.inside_collect);
+        let outer_catches = std::mem::take(&mut self.ctx.native_catch_depth);
         let prev_expected = self.ctx.expected_type.take();
         let is_async = func.async_fn || super::body_has_promise_await(&func.body);
         // For Promise<T> return types, unwrap so ? sees the inner type
@@ -1752,6 +1765,7 @@ impl Checker {
         self.ctx.callback = outer_callback;
         self.ctx.propagation = outer_propagation;
         self.ctx.inside_collect = outer_collect;
+        self.ctx.native_catch_depth = outer_catches;
         self.ctx.expected_type = prev_expected;
         self.env.function_cutoff = outer_function_cutoff;
     }

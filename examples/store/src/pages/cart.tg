@@ -1,4 +1,4 @@
-import trusted { useState } from "react"
+import { useState } from "react"
 import { CartItem, Product, ProductId, OrderStatus, OrderId, productIdValue } from "../types"
 import { for Array, formatPrice } from "../product"
 

@@ -14,7 +14,7 @@ export function ticket(label: string): Ticket { return new Ticket(label); }
 export function describe(ticket: Ticket): string { return ticket.describe(); }
 "#,
         r#"
-import trusted { Ticket, ticket, describe } from "@qualification/sdk"
+import { Ticket, ticket, describe } from "@qualification/sdk"
 export type PublicTicket = Ticket
 export fn open(label: string) { ticket(label) }
 export fn label(value: PublicTicket) { describe(value) }

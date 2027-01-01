@@ -7,7 +7,17 @@ function processPayment(amount: number): number {
 }
 
 function describe(n: number): string {
-  switch (n) { case 1: return "one"; case 2: return "two"; default: throw new Error("unreachable"); } 
+  const $return0 = n;
+  if ($return0 === 1) {
+    return "one";
+  }
+  if ($return0 === 2) {
+    return "two";
+  }
+  {
+    throw new Error("unreachable");
+  }
+  
 }
 
 const placeholder = (() => { throw new Error("not implemented"); })();

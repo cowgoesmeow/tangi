@@ -6,7 +6,7 @@ Tangi compiles `.tg` modules to TypeScript. These pairs implement the same behav
 
 ## Functions and bindings
 
-Named functions use `fn name(params): Return { body }`; return annotations are optional. A binding stays private to its module until marked `export`. The last expression in a block supplies its value. Use `const` for immutable values and `let` only for mutable locals inside a function. Closures use `=>`; match arms and function types keep `->`.
+Named functions use `fn name(params): Return { body }`; return annotations are optional. A binding stays private to its module until marked `export`. The last expression in a block supplies its value. Use `const` for a binding that will not be reassigned and `let` for a reassigned local inside a function. Record and collection contents are mutable by default; use `readonly` deliberately when callers must not edit them. Closures use `=>`; match arms and function types keep `->`.
 
 For example, `type Transform = (number) -> number` describes a function type, while `(value) => value + 1` creates a closure.
 

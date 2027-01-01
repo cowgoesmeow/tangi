@@ -38,7 +38,7 @@ function __tangiEq(a: unknown, b: unknown): boolean {
 
 const _sorted = [...[3, 1, 2]].sort((a, b) => a - b);
 
-const _sorted_by = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[3, 1, 2]], ($arg0) => ((<$T extends unknown>($array: $T[], $key: ($item: $T) => number | string): $T[] => [...$array].sort(($a, $b) => { const $left = $key($a); const $right = $key($b); return $left < $right ? -1 : $left > $right ? 1 : 0; }))($arg0, (n) => n)));
+const _sorted_by = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[3, 1, 2]], ($arg0) => ((<$T extends unknown>($array: readonly $T[], $key: ($item: $T) => number | string): $T[] => [...$array].sort(($a, $b) => { const $left = $key($a); const $right = $key($b); return $left < $right ? -1 : $left > $right ? 1 : 0; }))($arg0, (n) => n)));
 
 const _mapped = [1, 2, 3].map((n) => n * 2);
 
@@ -50,7 +50,7 @@ const _found_idx = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k
 
 const _flat_mapped = [1, 2].flatMap((n) => [n, n * 10]);
 
-const _at = [1, 2, 3][1];
+const _at = [1, 2, 3].at(1);
 
 const _has = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[1, 2, 3]], ($arg0) => ($arg0.some((_item) => __tangiEq(_item, 2))));
 
@@ -68,7 +68,7 @@ const _reduced = [1, 2, 3].reduce(0, (acc, n) => acc + n);
 
 const _len = [1, 2, 3].length;
 
-const _zipped = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[1, 2], ["a", "b"]], ($arg0, $arg1) => ((() => { const $array = $arg0; const $other = $arg1; const $count = Math.min($array.length, $other.length); const $pairs = []; for (let $index = 0; $index < $count; $index++) $pairs.push([$array[$index], $other[$index]] as const); return $pairs; })()));
+const _zipped = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[1, 2], ["a", "b"]], ($arg0, $arg1) => ((() => { const $array = $arg0; const $other = $arg1; const $count = Math.min($array.length, $other.length); const $pairs = []; for (let $index = 0; $index < $count; $index++) $pairs.push([$array[$index], $other[$index]] as [(typeof $array)[number], (typeof $other)[number]]); return $pairs; })()));
 
 const _opt_mapped = 42 !== undefined ? ((n) => n * 2)(42) : undefined;
 
@@ -104,7 +104,7 @@ const _res_or = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(..
 
 const _res_values = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[{ ok: true as const, value: 1 }, { ok: false as const, error: "x" }, { ok: true as const, value: 3 }]], ($arg0) => ((() => { const _a = $arg0; const _r = []; const _n = _a.length; for (let _i = 0; _i < _n; _i++) { if (!(_i in _a)) continue; const _v = _a[_i]!; if (_v.ok) _r.push(_v.value); } return _r; })()));
 
-const _res_partition = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[{ ok: true as const, value: 1 }, { ok: false as const, error: "x" }, { ok: true as const, value: 3 }]], ($arg0) => ((() => { const _a = $arg0; const _ok = []; const _err = []; const _n = _a.length; for (let _i = 0; _i < _n; _i++) { if (!(_i in _a)) continue; const _v = _a[_i]!; if (_v.ok) _ok.push(_v.value); else _err.push(_v.error); } return [_ok, _err] as const; })()));
+const _res_partition = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[{ ok: true as const, value: 1 }, { ok: false as const, error: "x" }, { ok: true as const, value: 3 }]], ($arg0) => ((() => { const _a = $arg0; const _ok = []; const _err = []; const _n = _a.length; for (let _i = 0; _i < _n; _i++) { if (!(_i in _a)) continue; const _v = _a[_i]!; if (_v.ok) _ok.push(_v.value); else _err.push(_v.error); } return [_ok, _err] satisfies [unknown, unknown]; })()));
 
 const _trimmed = "  hello  ".trim();
 
@@ -136,7 +136,7 @@ const _pad_e = "hi".padEnd(5, "!");
 
 const _repeated = "ha".repeat(3);
 
-const _parsed = (() => { const _n = Number("42"); return Number.isNaN(_n) || "42".trim() === "" ? { ok: false as const, error: { message: `Failed to parse "${"42"}" as number` } } : { ok: true as const, value: _n }; })();
+const _parsed = ((_input: string) => { const _text = _input.trim(); if (!/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(_text)) return { ok: false as const, error: { message: `Expected a finite signed decimal number; received "${_input}"` } }; const _value = globalThis.Number(_text); return globalThis.Number.isFinite(_value) ? { ok: true as const, value: _value } : { ok: false as const, error: { message: `Expected a finite signed decimal number; received "${_input}"` } }; })("42");
 
 const _clamped = Math.min(Math.max(15, 0), 10);
 
@@ -246,6 +246,6 @@ const _pipe_opt = 10 !== undefined ? ((n) => n + 1)(10) : undefined;
 
 const _pipe_str = "  hello  ".trim();
 
-const _pipe_num = (() => { const _n = Number("42"); return Number.isNaN(_n) || "42".trim() === "" ? { ok: false as const, error: { message: `Failed to parse "${"42"}" as number` } } : { ok: true as const, value: _n }; })();
+const _pipe_num = ((_input: string) => { const _text = _input.trim(); if (!/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(_text)) return { ok: false as const, error: { message: `Expected a finite signed decimal number; received "${_input}"` } }; const _value = globalThis.Number(_text); return globalThis.Number.isFinite(_value) ? { ok: true as const, value: _value } : { ok: false as const, error: { message: `Expected a finite signed decimal number; received "${_input}"` } }; })("42");
 
 const _pipe_date = new Date().toISOString();

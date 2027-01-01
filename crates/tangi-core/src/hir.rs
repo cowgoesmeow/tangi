@@ -1,4 +1,5 @@
 //! Checker decisions for one module. IDs are local to this analysis, never cache keys.
+pub(crate) mod codec;
 pub mod constructors;
 pub use constructors::Constructor;
 
@@ -41,9 +42,7 @@ pub struct Declaration {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Boundary {
     Native,
-    Trusted,
-    Catch,
-    CatchPromise,
+    Foreign,
 }
 
 /// The argument index is in source order. Slots are in declaration order.
@@ -76,6 +75,8 @@ pub struct Resolution {
     /// Validated generator shapes, including imported aliases, keyed by parameter span.
     pub(crate) property_schemas: HashMap<Span, String>,
     pub references: HashMap<ExprId, SymbolId>,
+    pub(crate) reflection: HashMap<ExprId, (String, bool)>,
+    pub(crate) codecs: HashMap<ExprId, codec::CodecPlan>,
     pub constructors: HashMap<ExprId, Constructor>,
     pub calls: HashMap<ExprId, ResolvedCall>,
     pub dispatch: HashMap<ExprId, Dispatch>,
@@ -276,7 +277,7 @@ impl Resolution {
                     }
                 }
             }
-            let mut bind = |name: &str, local: &str, span, trusted| {
+            let mut bind = |name: &str, local: &str, span| {
                 let (module, def) = origin(name);
                 let id = self.intern(module, name, def);
                 self.bindings
@@ -285,10 +286,8 @@ impl Resolution {
                     .insert(local.into(), id);
                 let boundary = if source.is_some() {
                     Boundary::Native
-                } else if trusted || import.source.starts_with('.') {
-                    Boundary::Trusted
                 } else {
-                    Boundary::Catch
+                    Boundary::Foreign
                 };
                 self.imports.insert(span, boundary);
                 if source.is_some_and(|m| m.type_decls.iter().any(|t| t.name == name)) {
@@ -296,14 +295,13 @@ impl Resolution {
                 }
             };
             if let Some(local) = &import.default_import {
-                bind("default", local, item.span, import.trusted);
+                bind("default", local, item.span);
             }
             for spec in &import.specifiers {
                 bind(
                     &spec.name,
                     spec.alias.as_deref().unwrap_or(&spec.name),
                     spec.span,
-                    import.trusted || spec.trusted,
                 );
             }
         }
@@ -368,8 +366,8 @@ fn useLocal(load: (number) -> number): number { load(3) }
         let export = hir.declaration(calls[0].target.0);
         assert_eq!(export.name, "read");
         assert_eq!(export.module, Module::External("io".into()));
-        assert_eq!(calls[0].boundary, Boundary::Catch);
-        assert_eq!(calls[1].boundary, Boundary::Catch);
+        assert_eq!(calls[0].boundary, Boundary::Foreign);
+        assert_eq!(calls[1].boundary, Boundary::Foreign);
         assert_ne!(calls[1].target, calls[2].target);
         assert_eq!(calls[2].boundary, Boundary::Native);
         assert_eq!(hir.declaration(calls[2].target.0).span.unwrap().line, 6);
@@ -410,7 +408,7 @@ export const x = choose(c: "last", a: 2)
             "export const n = 1\nexport const broken = missing(2)",
             Default::default(),
         );
-        assert_eq!(module.name_types["n"], "number");
+        assert_eq!(module.name_types["n"], "1");
         assert!(!module.program.recovery.is_empty());
         let output = Codegen::new().preview_lowering(&module.program);
         assert!(output.code.is_empty());

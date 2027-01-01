@@ -1,4 +1,4 @@
-import trusted {
+import {
     routerPath,
     queryValue,
     formValue,
@@ -8,8 +8,8 @@ import trusted {
     elysiaValue,
     honoValue,
 } from "./sdk"
-import trusted { stringWidth } from "bun"
-import trusted { z } from "zod"
+import { stringWidth } from "bun"
+import { z } from "zod"
 
 const userSchema = z.object({ label: z.string().trim().min(2), age: z.number() })
 

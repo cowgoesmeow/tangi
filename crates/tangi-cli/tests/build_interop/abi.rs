@@ -69,7 +69,7 @@ exports.patch = value => { if (Object.hasOwn(value, 'value') && value.value === 
         ),
         (
             "main.tg",
-            r#"import trusted { quoted, nullable, undef, optional, nested, patch } from "wire"
+            r#"import { quoted, nullable, undef, optional, nested, patch } from "wire"
 import { later } from "wire"
 export fn quotedSlot(): Option<string> { quoted() }
 export fn nullSlot(value: Option<number | null>): Option<number | null> { Option.fromNullable(nullable(Option.toNullable(value))) }
@@ -79,7 +79,7 @@ export fn undefinedSlot(value: Option<number>): Option<number> { undef(value) }
 export fn optionalSlots(first: Option<number>, second: Option<number>): number { optional(first, second) }
 export fn nestedSlots(values: Array<number | null>): Array<number | null> { nested<number>(values) }
 export fn patchSlot(value: Settable<number>) { patch({ value: value }) }
-export async fn delayed(value: Option<number | null>): Result<Option<number>, Error> { Ok(Option.fromNullable((later(Option.toNullable(value)) |> await)?)) }
+export async fn delayed(value: Option<number | null>): Result<Option<number>, Error> { Ok(Option.fromNullable(Result.try(() => later(Option.toNullable(value)), mapErr: Error.fromUnknown).await?)) }
 "#,
         ),
     ]);
@@ -128,7 +128,7 @@ fn nullable_rest_after_required_prefix_is_strict_with_values_call_first() {
 
 fn check_nullable_rest(calls: &str) {
     let source = format!(
-        "import trusted {{ sum }} from \"wire\"\n\
+        "import {{ sum }} from \"wire\"\n\
          export fn check(): (number, number) {{\n{calls}\n(empty, values)\n}}"
     );
     let dir = fixture(&[

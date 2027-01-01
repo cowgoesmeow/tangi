@@ -331,9 +331,10 @@ impl Project {
                 }
             }
         }
-        if !graph.paths.is_empty() {
-            config["compilerOptions"]["paths"] = json!(graph.paths);
-        }
+        graph.configure(&mut config);
+        // Explicit source identities remain legal during validation. Native JS
+        // emission must rewrite them before deployment rebases preserved hosts.
+        config["compilerOptions"]["rewriteRelativeImportExtensions"] = json!(true);
         files.extend(graph.files);
         let selected = selected.map(|selected| {
             selected

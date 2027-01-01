@@ -82,7 +82,7 @@ fn exports_without_a_types_condition_type_checks_its_calls() {
     let (diags, types) = check_with_packages(
         root,
         r#"
-import trusted { toZonedTime } from "zoned"
+import { toZonedTime } from "zoned"
 const _shifted = toZonedTime("2024-01-01", "Asia/Tokyo")
 "#,
     );
@@ -113,7 +113,7 @@ fn a_subpath_import_type_checks_its_calls() {
     let (diags, types) = check_with_packages(
         root,
         r#"
-import trusted { toZonedTime } from "zoned/toZonedTime"
+import { toZonedTime } from "zoned/toZonedTime"
 const _shifted = toZonedTime("2024-01-01", "Asia/Tokyo")
 "#,
     );
@@ -144,7 +144,7 @@ fn a_target_that_names_a_directory_stays_unresolved() {
     assert!(find_package_dts(root, "dirpkg").is_none());
     #[cfg(feature = "native")]
     for expr in ["shout", "shout(\"hey\")"] {
-        let source = format!("import trusted {{ shout }} from \"dirpkg\"\nconst _loud = {expr}");
+        let source = format!("import {{ shout }} from \"dirpkg\"\nconst _loud = {expr}");
         let diagnostics = tangi_core::build::PackageCompiler::new(root.into())
             .check_file(&root.join("main.tg"), &source);
         assert!(
@@ -222,7 +222,7 @@ fn explicit_types_conditions_still_type_check_their_calls() {
     let (diags, types) = check_with_packages(
         root,
         r#"
-import trusted { addDays } from "dates"
+import { addDays } from "dates"
 const _later = addDays("2024-01-01", 1)
 "#,
     );

@@ -34,9 +34,9 @@ function mixedProducer(cli: string) {
   write(dir, "sdk.ts", `export type Box<T> = { value: T };
 export function read<T>(box: Box<T>): T { return box.value; }
 export function plusOne(n: number): number { return n + 1; }`);
-  write(dir, "control.tg", 'import trusted { plusOne } from "./sdk"\nexport fn control(n: number): number { plusOne(n) }\n');
+  write(dir, "control.tg", 'import { plusOne } from "./sdk"\nexport fn control(n: number): number { plusOne(n) }\n');
   run(dir, cli, "check", "control.tg");
-  const source = `import trusted { Box, read, plusOne } from "./sdk"
+  const source = `import { Box, read, plusOne } from "./sdk"
 export fn answer(box: Box<number>): number { plusOne(read(box)) }
 `;
   write(dir, "main.tg", source);
@@ -73,12 +73,12 @@ function configuredConsumers(cli: string) {
   write(dir, "extra.d.ts", "type ReleaseNumber = number;");
   write(dir, "bridge.ts", "export function read(value: ReleaseNumber): number { return value; }");
   for (const target of ["server", "client"]) {
-    write(dir, `entry.${target}.tg`, `import trusted { selected } from "@example/targets"
-import trusted { read } from "./bridge"
+    write(dir, `entry.${target}.tg`, `import { selected } from "@example/targets"
+import { read } from "./bridge"
 export fn answer(): number { read(selected()) }
 `);
     run(dir, cli, "check", `entry.${target}.tg`);
-    run(dir, cli, "build", `entry.${target}.tg`, "--emit", "js", "--out-dir", `lib-${target}`);
+    run(dir, cli, "build", `entry.${target}.tg`, "--emit", "js", "--dependencies", "emit", "--out-dir", `lib-${target}`);
     const map = json(dir, `lib-${target}/bridge.js.map`);
     assert.deepEqual(map.sources, ["../bridge.ts"]);
   }
@@ -102,7 +102,7 @@ const wrong: string = client();`);
   `);
   assert.equal(run(dir, node, "bundle.mjs"), "42");
   assert(existsSync(join(dir, "client/client.mjs")));
-  write(dir, "invalid.client.tg", 'import trusted { basename } from "node:path"\nexport fn name(): string { basename("example") }\n');
+  write(dir, "invalid.client.tg", 'import { basename } from "node:path"\nexport fn name(): string { basename("example") }\n');
   const invalid = spawnSync(cli, ["check", "invalid.client.tg"], { cwd: dir, encoding: "utf8", timeout: 30_000,
     env: { HOME: sandbox, PATH: join(dir, "node_modules/.bin") } });
   assert.equal(invalid.status, 1, invalid.stderr);
@@ -188,11 +188,11 @@ try {
   mkdirSync(nested, { recursive: true });
   write(app, "tsconfig.json", JSON.stringify({ compilerOptions: { strict: true, module: "esnext",
     moduleResolution: "bundler", paths: { "#math": ["./src/math.tg"] } } }));
-  write(nested, "entry.tg", 'import { inc } from "#math"\nimport trusted { twice } from "@example/scale"\nexport fn compute(n: number): number { twice(inc(n)) }\n');
+  write(nested, "entry.tg", 'import { inc } from "#math"\nimport { twice } from "@example/scale"\nexport fn compute(n: number): number { twice(inc(n)) }\n');
   run(nested, cli, "check", "entry.tg");
   run(nested, cli, "build", "entry.tg", "--out-dir", "generated");
   assert(existsSync(join(nested, "generated/entry.ts")));
-  write(app, "src/main.tg", 'import { inc } from "./math"\nimport trusted { twice } from "@example/scale"\nexport fn answer(): number { twice(inc(20)) }\n');
+  write(app, "src/main.tg", 'import { inc } from "./math"\nimport { twice } from "@example/scale"\nexport fn answer(): number { twice(inc(20)) }\n');
   run(app, cli, "check", "src");
   const build = () => run(app, cli, "build", "src", "--emit", "js", "--out-dir", "lib");
   build();

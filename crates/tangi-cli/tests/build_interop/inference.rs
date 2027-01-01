@@ -1078,7 +1078,7 @@ fn correctness_foreign_signature_wins_over_unrelated_transitive_type() {
         (
             "producer.tg",
             r#"
-import trusted { Person, read } from "./sdk"
+import { Person, read } from "./sdk"
 import { one } from "./native"
 export fn count(): number { one() }
 export fn loadPerson(): Person<string> { read() }
@@ -1111,7 +1111,7 @@ export const person: Person = {text: 'foreign'};
 export function read(): Person { return person; }
 "#;
     let producer = r#"
-import trusted { Person, read } from "./sdk"
+import { Person, read } from "./sdk"
 export fn loadPerson(): Person { read() }
 "#;
     let consumer = "import { loadPerson } from \"./producer\"\nexport const item = loadPerson()\n";
@@ -1228,7 +1228,7 @@ export function apply<T,U>(cb:(entry:T)=>U, x:T):U { return cb(x) }
         (
             "main.tg",
             r#"
-import trusted { transform, apply } from "./sdk"
+import { transform, apply } from "./sdk"
 export fn sizes(xs: Array<string>) {
     xs |> transform((word) => word.length) |> transform((n) => n + 1)
 }
@@ -1252,7 +1252,7 @@ console.log(values.join(",") + ":" + single);
     std::fs::write(
         dir.path().join("bad.tg"),
         r#"
-import trusted { transform } from "./sdk"
+import { transform } from "./sdk"
 export fn bad(xs: Array<string>) {
     xs |> transform((word) => word.length) |> transform((n) => n.missing)
 }
@@ -1645,7 +1645,7 @@ fn foreign_pipe_probes_reuse_results_and_keep_boundary_context() {
     let chain = " |> add(_, _)".repeat(25);
     let source = format!(
         r#"
-import trusted {{ add, read, inc, fetchRow, consume }} from "./sdk"
+import {{ add, read, inc, fetchRow, consume }} from "./sdk"
 export fn twice(x: number): number {{ x{chain} }}
 export fn next(x: Option<number>): number {{ x |> read(_) |> inc(_) }}
 export fn name(x: number): string {{
@@ -1701,7 +1701,7 @@ export function readNull(x:number|null):number {
         (
             "main.tg",
             r#"
-import trusted { lookupNull, lookupUndefined, readUndefined, readNull } from "./sdk"
+import { lookupNull, lookupUndefined, readUndefined, readNull } from "./sdk"
 export fn toUndefined(x: number): number {
     x |> lookupNull(_) |> Option.fromNullable |> readUndefined(_)
 }
@@ -1737,7 +1737,7 @@ export function pick(x:string|null):number|boolean { return x === null }
         (
             "main.tg",
             r#"
-import trusted { read, pick } from "./sdk"
+import { read, pick } from "./sdk"
 export fn selected(x: number): boolean { x |> read() |> pick() }
 "#,
         ),
@@ -1771,7 +1771,7 @@ export function consume(a:number|undefined,b:number|undefined):number {
         (
             "main.tg",
             r#"
-import trusted { lookup, consume } from "./sdk"
+import { lookup, consume } from "./sdk"
 export fn bound(n: number): number {
     const x = lookup(n) |> Option.fromNullable
     consume(x, x)

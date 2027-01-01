@@ -10,7 +10,7 @@ assert(seen.length === 4 && seen[0] === undefined && seen[2] === undefined);
 const visits: number[] = [];
 equal(folded(sparse, (acc, n) => { visits.push(n); return acc + n; }), 14);
 equal(visits, [2, 2]);
-assert(indexed(xs, -1) === undefined && indexed([], 0) === undefined);
+assert(indexed(xs, -1) === 2 && indexed([], 0) === undefined);
 assert(indexed(xs, 0) === 2);
 // Object.groupBy requires a host with that API; absence is a real host error,
 // not an invitation to install a hidden polyfill in the generated program.

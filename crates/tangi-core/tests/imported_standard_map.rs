@@ -50,7 +50,7 @@ export function choose(mode: "read" | "write"): string { return mode; }
     .unwrap();
     let result = compile(
         dir.path(),
-        r#"import trusted { add, choose } from "./calls""#,
+        r#"import { add, choose } from "./calls""#,
         r#"
 export async fn run(p: Promise<number>): number { 1 |> add(p |> await) }
 export async fn ordered(p: Promise<number>): number { add(1, 2) |> add(p |> await) }
@@ -84,7 +84,7 @@ export function reset() { needle = 1; }
     .unwrap();
     let result = compile(
         dir.path(),
-        r#"import trusted { data, needle } from "./search""#,
+        r#"import { data, needle } from "./search""#,
         r#"
 export fn position(): Option<number> { Array.indexOf(data, needle) }
 export fn present(): boolean { data |> Array.contains(needle) }
@@ -115,7 +115,7 @@ export function change(): string { prices = { free: 2 }; return 'free'; }"#,
     .unwrap();
     let result = compile(
         dir.path(),
-        r#"import trusted { prices, change } from "./prices""#,
+        r#"import { prices, change } from "./prices""#,
         r#"
 export fn price(key: string): Option<number> { prices |> Record.get(key) }
 export fn present(key: string): boolean { Record.has(prices, key) }

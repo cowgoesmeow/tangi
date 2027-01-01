@@ -1,6 +1,33 @@
 use super::*;
 use crate::parser::Parser;
 
+#[path = "native_exception_tests.rs"]
+mod native_exception_tests;
+
+#[test]
+fn beagle_optional_record_runtime_preserves_present_null_and_defaults() {
+    let output = run_projection_checked(
+        "export struct BeagleOptions { description: Option<string | null>, title: string = \"Beagle\" }\nexport const absent = BeagleOptions { description: None }\nexport const present = BeagleOptions { description: Some(null) }\nexport const omitted = BeagleOptions {}",
+        "console.log(Object.hasOwn(absent, 'description'), Object.hasOwn(present, 'description'), present.description === null, Object.hasOwn(omitted, 'description'), omitted.title);",
+    );
+    assert_eq!(output.trim(), "false true true false Beagle");
+}
+
+#[test]
+fn native_option_record_properties_are_optional_and_omit_only_undefined() {
+    let source = "export struct BeagleOptions<T> { description: Option<string>, value: T }\nexport const options = BeagleOptions { description: None, value: Some(\"present\") }";
+    let output = emit(source);
+    assert!(output.contains("description?: string"), "{output}");
+    assert!(output.contains("value: T"), "{output}");
+    let runtime = run_projection_checked(
+        source,
+        r#"let reads = 0;
+const item = BeagleOptions({ get description() { reads++; return "kept"; }, value: undefined });
+console.log(Object.hasOwn(options, "description"), options.value, reads, item.description, Object.hasOwn(item, "value"));"#,
+    );
+    assert_eq!(runtime.trim(), "false present 1 kept true");
+}
+
 fn emit(input: &str) -> String {
     // Structural fixtures may intentionally leave external names unresolved,
     // but dispatch and layout still come from the checker.
@@ -401,7 +428,7 @@ export fn other(source: () -> number): number {
         (
             "imported.ts",
             r#"
-import trusted { $projection0 } from "./dependency"
+import { $projection0 } from "./dependency"
 export fn imported(source: () -> number): number {
     match source() { 0 -> $projection0, _ -> 8 }
 }
@@ -837,7 +864,7 @@ fn import_named() {
     // Both names used in value positions → regular import
     assert_eq!(
         emit(
-            r#"import trusted { useState, useEffect } from "react"
+            r#"import { useState, useEffect } from "react"
 const x = useState(0)
 const y = useEffect"#
         ),
@@ -1048,7 +1075,7 @@ fn settable_value_emits_value() {
     let result = emit(
         r#"
         struct Dto { name: Settable<string> = Unchanged }
-        const d = Dto(name: Value("Ryan"))
+        const d = Dto { name: Value("Ryan") }
         "#,
     );
     assert!(result.contains(r#"name: "Ryan""#));
@@ -1059,7 +1086,7 @@ fn settable_clear_emits_null() {
     let result = emit(
         r#"
         struct Dto { name: Settable<string> = Unchanged }
-        const d = Dto(name: Clear)
+        const d = Dto { name: Clear }
         "#,
     );
     assert!(result.contains("name: null"));
@@ -1070,7 +1097,7 @@ fn settable_unchanged_omits_field() {
     let result = emit(
         r#"
         struct Dto { name: Settable<string> = Unchanged, age: Settable<number> = Unchanged }
-        const d = Dto(name: Value("Ryan"))
+        const d = Dto { name: Value("Ryan") }
         "#,
     );
     // Constructor line should have name but not age
@@ -1084,7 +1111,7 @@ fn settable_all_unchanged_empty_object() {
     let result = emit(
         r#"
         struct Dto { name: Settable<string> = Unchanged }
-        const d = Dto()
+        const d = Dto {}
         "#,
     );
     assert!(result.contains("{  }"));
@@ -1281,8 +1308,7 @@ fn jsx_element_return_type_imports_the_namespace() {
 /// import would be a duplicate identifier, so the written one wins.
 #[test]
 fn written_jsx_import_wins_over_the_emitted_one() {
-    let code =
-        emit_typed("import trusted { JSX } from \"react\"\n\nfn Badge(): JSX.Element { <span /> }");
+    let code = emit_typed("import { JSX } from \"react\"\n\nfn Badge(): JSX.Element { <span /> }");
     assert_eq!(
         code.matches("from \"react\"").count(),
         1,
@@ -1340,7 +1366,7 @@ fn generic_function_codegen() {
 fn generic_function_multi_params_codegen() {
     assert_eq!(
         emit("fn pair<A, B>(a: A, b: B): (A, B) { (a, b) }"),
-        "function pair<A, B>(a: A, b: B): readonly [A, B] {\n  return [a, b];\n}"
+        "function pair<A, B>(a: A, b: B): [A, B] {\n  return ([a, b] satisfies [unknown, unknown]);\n}"
     );
 }
 
@@ -1809,7 +1835,9 @@ export fn read(load: () -> Option<string>): string {
     let output = Codegen::new().preview_lowering(&analysed.program).code;
     assert!(!output.contains("??"), "{output}");
     assert!(
-        output.contains("[load(), fallback]") && output.matches("fallback").count() == 2,
+        output.matches("fallback").count() == 2
+            && output.matches("load()").count() == 1
+            && output.find("load()").unwrap() < output.rfind("fallback").unwrap(),
         "{output}"
     );
 }
@@ -2017,7 +2045,7 @@ fn stdlib_number_clamp() {
 #[test]
 fn stdlib_number_parse() {
     let result = emit(r#"Number.parse("42")"#);
-    assert!(result.contains("Number.isNaN"));
+    assert!(result.contains("Number.isFinite"));
     assert!(result.contains("ok: true"));
     assert!(result.contains("ok: false"));
 }
@@ -2248,14 +2276,14 @@ fn tuple_destructuring() {
 #[test]
 fn tuple_type_annotation() {
     let result = emit("const p: (number, string) = (1, \"a\")");
-    assert!(result.contains("readonly [number, string]"));
+    assert!(result.contains(": [number, string]"));
     assert!(result.contains("[1, \"a\"]"));
 }
 
 #[test]
 fn tuple_return_type() {
     let result = emit("fn f(a: number): (number, string) { (a, \"x\") }");
-    assert!(result.contains("readonly [number, string]"));
+    assert!(result.contains(": [number, string]"));
 }
 
 // ── Pipe: tap ───────────────────────────────────────────────
@@ -3485,19 +3513,19 @@ fn run(): Option<number> {
 }
 
 #[test]
-fn untrusted_call_uses_checked_boundary() {
+fn explicit_result_try_uses_checked_boundary() {
     let result = emit_typed(
         r#"
 import { someFn } from "untrusted-pkg"
 
 export fn wrap(): Result<number, Error> {
-    someFn()
+    Result.try(() => someFn(), mapErr: Error.fromUnknown)
 }
 "#,
     );
     assert!(
         result.contains("try {") && result.contains("catch"),
-        "untrusted call should be wrapped in try/catch, got: {result}"
+        "explicit Result.try should catch exceptions, got: {result}"
     );
 }
 
@@ -3968,7 +3996,7 @@ fn a_for_block_on_a_foreign_npm_type_keeps_its_mangled_name() {
         "export declare class Router { path: string }\n",
         "router",
         r#"
-import trusted { Router } from "router"
+import { Router } from "router"
 
 impl Router {
     export fn describe(self): string { "a router" }
@@ -3989,7 +4017,7 @@ fn a_parameter_shadows_a_for_block_function_on_a_foreign_npm_type() {
         "export declare class Router { path: string }\n",
         "router",
         r#"
-import trusted { Router } from "router"
+import { Router } from "router"
 
 impl Router {
     export fn describe(self): string { "a router" }
@@ -4222,13 +4250,14 @@ export async fn route(s: string): number {
 }
 
 #[test]
-fn untrusted_call_keeps_awaiting_arguments_outside_the_boundary() {
+fn explicit_result_try_keeps_awaiting_arguments_outside_the_boundary() {
     let result = emit_typed(
         r#"
 import { someFn } from "untrusted-pkg"
 
 export async fn wrap(input: Promise<number>): Result<number, Error> {
-    someFn(input |> Promise.await)
+    const value = input |> Promise.await
+    Result.try(() => someFn(value), mapErr: Error.fromUnknown)
 }
 "#,
     );

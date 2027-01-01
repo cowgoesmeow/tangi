@@ -80,9 +80,9 @@ def test_type_correction_rechecks(lsp):
     diagnostics = open_doc(lsp, URI, source).all
     diagnostic = next(d for d in diagnostics if "binding annotation" in d["message"])
     actions = actions_for(lsp, URI, diagnostic)
-    action = next(a for a in actions if a["title"] == "Change type to `string`")
+    action = next(a for a in actions if a["title"] == 'Change type to `"hello"`')
     fixed = apply_action(source, URI, action)
-    assert 'value: string' in fixed
+    assert 'value: "hello"' in fixed
     assert not open_doc(lsp, URI, fixed).errors
     assert actions_for(lsp, URI, diagnostic) == []
 
@@ -146,7 +146,7 @@ fn choose(value: Choice): number {
     ("enum Choice { Ready(boolean), Done, }\n", "Choice", "Ready(true) -> 1, Ready(false) -> 2", "Done -> todo", "Ready(_) -> todo"),
     ("enum Choice { Ready(Option<boolean>), Done, }\n", "Choice", "Ready(Some(true)) -> 1, Done -> 0", "Ready(_) -> todo", "Done -> todo"),
     ("", "boolean", "true when false -> 1, false -> 0", "true -> todo", "false -> todo"),
-    ('type Choice = OneOf<"yes", "no">\n', "Choice", '"yes" when false -> 1, "no" -> 0', '"yes" -> todo', '"no" -> todo'),
+    ('type Choice = "yes" | "no"\n', "Choice", '"yes" when false -> 1, "no" -> 0', '"yes" -> todo', '"no" -> todo'),
 ])
 def test_missing_match_branches_cover_restrictive_payloads(lsp, declaration, subject, arms, generated, covered):
     source = f"{declaration}fn choose(value: {subject}): number {{ match value {{ {arms} }} }}\n"
@@ -239,7 +239,7 @@ def test_match_fix_preserves_trailing_comments(lsp, tail):
     r'"\u{8}"', r'"\u{c}"', r'"\\b"', r'"\\f"',
 ])
 def test_match_fix_escapes_string_union_values(lsp, literal):
-    source = f'type Choice = OneOf<"covered", {literal}>\nfn choose(value: Choice): number {{ match value {{ "covered" -> 1 }} }}\n'
+    source = f'type Choice = "covered" | {literal}\nfn choose(value: Choice): number {{ match value {{ "covered" -> 1 }} }}\n'
     diagnostic = next(d for d in open_doc(lsp, URI, source).all if "non-exhaustive" in d["message"])
     fixed = apply_action(source, URI, actions_for(lsp, URI, diagnostic)[0])
     assert f"{literal} -> todo" in fixed
