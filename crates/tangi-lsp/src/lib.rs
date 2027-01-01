@@ -1039,6 +1039,8 @@ impl TangiLsp {
         enrich_from_imports(&mut index, &foreign);
 
         index.add_imported_for_blocks(&typed_program, &analysed.resolved_imports);
+        // Published indexes are immutable for the lifetime of the snapshot.
+        index.symbols.shrink_to_fit();
         let imported_fields = Self::imported_fields(&analysed.resolved_imports);
         let imported_match_decls = Self::imported_match_decls(analysed.resolved_imports);
 

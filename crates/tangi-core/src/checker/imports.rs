@@ -243,7 +243,7 @@ impl Checker {
             if let Some(function) = resolved
                 .as_ref()
                 .and_then(|module| module.function_decls.iter().find(|f| f.name == spec.name))
-                && let Some((parameter, target)) = &function.predicate
+                && let Some((parameter, target)) = function.predicate.as_deref()
                 && let Some(index) = function.params.iter().position(|p| &p.name == parameter)
             {
                 self.checked_predicates.insert(

@@ -3,17 +3,92 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use serde_json::{Value, json};
+use serde::{Deserialize, Deserializer, Serialize};
+#[cfg(test)]
+use serde_json::json;
 
 const MANIFEST: &str = ".tangi-manifest.json";
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct Entry {
     scope: PathBuf,
     // Reconstruct source-relative names for partial builds even after a layout change.
+    #[serde(default)]
     prefix: PathBuf,
     fingerprint: String,
+    #[serde(
+        default,
+        deserialize_with = "helper_marker",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
     helper: bool,
+}
+
+fn helper_marker<'de, D: Deserializer<'de>>(input: D) -> Result<bool, D::Error> {
+    match bool::deserialize(input)? {
+        true => Ok(true),
+        false => Err(serde::de::Error::custom(
+            "invalid manifest helper ownership",
+        )),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    version: u32,
+    #[serde(deserialize_with = "manifest_files")]
+    files: BTreeMap<PathBuf, Entry>,
+}
+
+fn manifest_files<'de, D: Deserializer<'de>>(
+    input: D,
+) -> Result<BTreeMap<PathBuf, Entry>, D::Error> {
+    struct Files;
+    impl<'de> serde::de::Visitor<'de> for Files {
+        type Value = BTreeMap<PathBuf, Entry>;
+
+        fn expecting(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            out.write_str("a map of unique output paths to ownership records")
+        }
+
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Self::Value, A::Error> {
+            use serde::de::Error;
+            let mut files = BTreeMap::new();
+            while let Some(path) = map.next_key::<PathBuf>()? {
+                let entry = map.next_value_seed(Object::<Entry>(std::marker::PhantomData))?;
+                if files.insert(path, entry).is_some() {
+                    return Err(A::Error::custom("duplicate output path in Tangi manifest"));
+                }
+            }
+            Ok(files)
+        }
+    }
+    input.deserialize_map(Files)
+}
+
+// Serde's derived struct decoder also accepts positional arrays. Ownership
+// records must be objects with explicit field names, even on JSON input.
+struct Object<T>(std::marker::PhantomData<T>);
+
+impl<'de, T: Deserialize<'de>> serde::de::DeserializeSeed<'de> for Object<T> {
+    type Value = T;
+    fn deserialize<D: Deserializer<'de>>(self, input: D) -> Result<T, D::Error> {
+        input.deserialize_map(self)
+    }
+}
+impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for Object<T> {
+    type Value = T;
+    fn expecting(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("a named object")
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<T, A::Error> {
+        T::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+    }
 }
 
 fn relative(path: &Path, empty: bool) -> Result<()> {
@@ -136,46 +211,20 @@ fn load_manifest(root: &Path) -> Result<BTreeMap<PathBuf, Entry>> {
 }
 
 fn parse_manifest(bytes: &[u8]) -> Result<BTreeMap<PathBuf, Entry>> {
-    let value: Value = serde_json::from_slice(bytes).context("invalid Tangi output manifest")?;
-    let object = value.as_object().context("invalid Tangi output manifest")?;
-    if object.len() != 2 || object.get("version") != Some(&json!(1)) {
+    use serde::de::DeserializeSeed;
+    let mut input = serde_json::Deserializer::from_slice(bytes);
+    let manifest = Object::<Manifest>(std::marker::PhantomData)
+        .deserialize(&mut input)
+        .context("invalid Tangi output manifest")?;
+    input.end()?;
+    if manifest.version != 1 {
         bail!("unsupported Tangi output manifest");
     }
-    let entries = object
-        .get("files")
-        .and_then(Value::as_object)
-        .context("invalid manifest files")?;
-    let mut result = BTreeMap::new();
-    for (name, value) in entries {
-        let path = PathBuf::from(name);
-        relative(&path, false)?;
-        let entry = value.as_object().context("invalid manifest entry")?;
-        let helper = match entry.get("helper") {
-            None => false,
-            Some(Value::Bool(true)) => true,
-            _ => bail!("invalid manifest helper ownership"),
-        };
-        let metadata_fields = usize::from(helper);
-        let prefix = match entry.get("prefix") {
-            None if entry.len() == 2 + metadata_fields => PathBuf::new(),
-            Some(Value::String(prefix)) if entry.len() == 3 + metadata_fields => {
-                PathBuf::from(prefix)
-            }
-            _ => bail!("invalid manifest entry"),
-        };
-        relative(&prefix, true)?;
-        let scope = PathBuf::from(
-            entry
-                .get("scope")
-                .and_then(Value::as_str)
-                .context("invalid manifest scope")?,
-        );
-        relative(&scope, true)?;
-        let fingerprint = entry
-            .get("fingerprint")
-            .and_then(Value::as_str)
-            .context("invalid manifest fingerprint")?
-            .to_owned();
+    for (path, entry) in &manifest.files {
+        relative(path, false)?;
+        relative(&entry.prefix, true)?;
+        relative(&entry.scope, true)?;
+        let fingerprint = &entry.fingerprint;
         let valid_fingerprint = fingerprint.split_once(':').is_some_and(|(length, hash)| {
             length.parse::<usize>().is_ok()
                 && hash.len() == 16
@@ -184,20 +233,8 @@ fn parse_manifest(bytes: &[u8]) -> Result<BTreeMap<PathBuf, Entry>> {
         if !valid_fingerprint {
             bail!("invalid manifest fingerprint");
         }
-        result.insert(
-            path,
-            Entry {
-                scope,
-                prefix,
-                fingerprint,
-                helper,
-            },
-        );
     }
-    if result.len() != entries.len() {
-        bail!("duplicate output path in Tangi manifest");
-    }
-    Ok(result)
+    Ok(manifest.files)
 }
 
 // Read-only checks can overlap while the publisher holds the directory lock.
@@ -443,19 +480,15 @@ fn prepare_manifest<'a>(
 }
 
 fn encode_manifest(next: &BTreeMap<PathBuf, Entry>) -> Result<Vec<u8>> {
-    let mut files = serde_json::Map::new();
-    for (path, entry) in next {
-        let name = path.to_str().context("non-UTF8 output path")?;
-        let mut metadata =
-            json!({"scope":entry.scope,"prefix":entry.prefix,"fingerprint":entry.fingerprint});
-        if entry.helper {
-            metadata["helper"] = json!(true);
-        }
-        files.insert(name.to_owned(), metadata);
+    #[derive(Serialize)]
+    struct Output<'a> {
+        version: u32,
+        files: &'a BTreeMap<PathBuf, Entry>,
     }
-    Ok(serde_json::to_vec_pretty(
-        &json!({"version": 1, "files": files}),
-    )?)
+    Ok(serde_json::to_vec_pretty(&Output {
+        version: 1,
+        files: next,
+    })?)
 }
 
 /// Publish a complete build scope without taking ownership of pre-existing files.
@@ -998,7 +1031,11 @@ fn publish_prepared(
 
             validate_destination(&target, old.get(path))?;
             let staged = fresh.join(index.to_string());
-            inspect(&staged)?;
+            // The destination check just walked root and all its ancestors.
+            // Check the remaining components of the source of this rename.
+            inspect_component(&staging)?;
+            inspect_component(&fresh)?;
+            inspect_component(&staged)?;
             fs::rename(staged, &target)?;
             installed.push(target);
         }
@@ -1510,6 +1547,18 @@ mod tests {
         )?;
         assert!(publish(root, Path::new(""), &BTreeMap::new()).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn malformed_ownership_records_cannot_authorize_overwrites() {
+        for record in [
+            r#"["","","0:0000000000000000",true]"#,
+            r#"{"scope":"","fingerprint":"0:0000000000000000","helper":false}"#,
+        ] {
+            let input = format!(r#"{{"version":1,"files":{{"out.js":{record}}}}}"#);
+            assert!(parse_manifest(input.as_bytes()).is_err());
+        }
+        assert!(parse_manifest(br#"[1,{}]"#).is_err());
     }
 
     #[test]

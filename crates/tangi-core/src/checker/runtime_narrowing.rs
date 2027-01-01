@@ -29,7 +29,7 @@ impl Checker {
             let ItemKind::Function(function) = &item.kind else {
                 continue;
             };
-            let Some((parameter, annotation)) = &function.predicate else {
+            let Some((parameter, annotation)) = function.predicate.as_deref() else {
                 continue;
             };
             let target = self.resolve_type(annotation);

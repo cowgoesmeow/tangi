@@ -199,7 +199,10 @@ impl Attacher<'_> {
             name: decl.name,
             type_params: decl.type_params,
             params: decl.params.into_iter().map(|p| self.param(p)).collect(),
-            predicate: decl.predicate.map(|(name, ty)| (name, self.type_expr(ty))),
+            predicate: decl.predicate.map(|predicate| {
+                let (name, ty) = *predicate;
+                Box::new((name, self.type_expr(ty)))
+            }),
             return_type: self
                 .types
                 .resolution

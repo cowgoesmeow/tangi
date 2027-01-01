@@ -285,7 +285,7 @@ impl TypeScriptGenerator<'_> {
             }
         }
         docs.push(pretty::str(")"));
-        if let Some((parameter, target)) = &function.predicate {
+        if let Some((parameter, target)) = function.predicate.as_deref() {
             docs.push(pretty::str(format!(": {parameter} is ")));
             docs.push(self.emit_type_expr(target));
         } else if let Some(result) = &function.return_type {

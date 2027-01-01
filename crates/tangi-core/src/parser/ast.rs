@@ -341,7 +341,7 @@ pub struct FunctionDecl<T = ()> {
     pub type_params: Vec<TypeParam>,
     pub params: Vec<Param<T>>,
     pub return_type: Option<TypeExpr<T>>,
-    pub predicate: Option<(String, TypeExpr<T>)>,
+    pub predicate: Option<Box<(String, TypeExpr<T>)>>,
     #[serde(default = "Vec::new")]
     pub contracts: Vec<Contract<T>>,
     pub body: Box<Expr<T>>,

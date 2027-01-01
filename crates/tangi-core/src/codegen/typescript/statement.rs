@@ -762,7 +762,7 @@ impl<'a> TypeScriptGenerator<'a> {
             |rt| matches!(&rt.kind, TypeExprKind::Named { name, .. } if name == type_layout::TYPE_UNIT),
         );
 
-        if let Some((parameter, target)) = &decl.predicate {
+        if let Some((parameter, target)) = decl.predicate.as_deref() {
             docs.push(pretty::str(format!(
                 ": {} is ",
                 self.binding_name(parameter)

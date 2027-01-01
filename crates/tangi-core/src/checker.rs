@@ -930,7 +930,7 @@ impl Checker {
         self.local_names = crate::parser::ast::file_scope_names(&program.items);
         for item in &program.items {
             if let ItemKind::Function(function) = &item.kind
-                && let Some((parameter, target)) = &function.predicate
+                && let Some((parameter, target)) = function.predicate.as_deref()
                 && let Some(index) = function.params.iter().position(|p| &p.name == parameter)
             {
                 self.checked_predicates.insert(

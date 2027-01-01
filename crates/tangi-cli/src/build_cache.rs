@@ -181,10 +181,10 @@ fn read_outputs(root: &Path, paths: &[PathBuf]) -> Option<Files> {
                 inspection.inspect(&path).ok()?;
                 Some((relative.clone(), fs::read_to_string(path).ok()?))
             })
-            .collect::<Option<Files>>()
+            .collect::<Option<Vec<_>>>()
     };
     if paths.len() < 256 {
-        return read(paths);
+        return Some(read(paths)?.into_iter().collect());
     }
     std::thread::scope(|scope| {
         let mut batches = paths.chunks(paths.len().div_ceil(4));
@@ -196,11 +196,12 @@ fn read_outputs(root: &Path, paths: &[PathBuf]) -> Option<Files> {
                     .ok()
             })
             .collect::<Option<Vec<_>>>()?;
-        let mut files = read(first)?;
+        let mut files = Vec::with_capacity(paths.len());
+        files.extend(read(first)?);
         for worker in workers {
-            files.append(&mut worker.join().ok()??);
+            files.extend(worker.join().ok()??);
         }
-        Some(files)
+        Some(files.into_iter().collect())
     })
 }
 
@@ -448,7 +449,18 @@ impl Standalone {
         let mut inspection = publish::Inspection::default();
         for file in files {
             inspection.inspect(file).ok()?;
-            let canonical = file.canonicalize().ok()?;
+            // Inspection already checked every ancestor and leaf for links.
+            // A normalized absolute Unix path needs no second filesystem walk.
+            let canonical = if cfg!(unix)
+                && file.is_absolute()
+                && !file
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+            {
+                file.clone()
+            } else {
+                file.canonicalize().ok()?
+            };
             if project.root.join(file) != canonical {
                 return None;
             }

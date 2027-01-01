@@ -537,7 +537,7 @@ pub struct ImportedFunction {
     #[serde(default)]
     pub contracts: Vec<crate::parser::ast::Contract>,
     pub return_type: Option<TypeExpr>,
-    pub predicate: Option<(String, TypeExpr)>,
+    pub predicate: Option<Box<(String, TypeExpr)>>,
 }
 
 impl From<&FunctionDecl> for ImportedFunction {

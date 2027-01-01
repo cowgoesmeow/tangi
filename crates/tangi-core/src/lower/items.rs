@@ -320,7 +320,7 @@ impl Lowerer<'_> {
                             let parameter = self.lower_type_expr(&parts.next()?)?;
                             let target = self.lower_type_expr(&parts.next()?)?;
                             let parameter = parameter.base_name()?;
-                            predicate = Some((parameter, target));
+                            predicate = Some(Box::new((parameter, target)));
                             return_type = Some(crate::parser::ast::TypeExpr {
                                 kind: crate::parser::ast::TypeExprKind::Named {
                                     name: "boolean".into(),
