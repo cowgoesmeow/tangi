@@ -89,6 +89,12 @@ impl<'a> TypeScriptGenerator<'a> {
                 self.emit_type_args(params),
             ]);
         }
+        if name == type_layout::TYPE_SECRET && type_args.len() == 1 {
+            let value = Self::doc_to_string(&self.emit_type_arg_or_unknown(type_args, 0));
+            return pretty::str(format!(
+                "{{ reveal(): {value}; toJSON(): string; toString(): string }}"
+            ));
+        }
         if name == "Change" {
             let value = Self::doc_to_string(&self.emit_type_arg_or_unknown(type_args, 0));
             return pretty::str(format!("{{ before: {value}; after: {value} }}"));

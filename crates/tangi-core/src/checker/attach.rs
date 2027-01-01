@@ -32,6 +32,16 @@ static EMPTY_INVALID: LazyLock<HashSet<ExprId>> = LazyLock::new(HashSet::new);
 /// Shared empty shadowed-keyword map for shallow import converters.
 static EMPTY_SHADOWED: LazyLock<HashMap<ExprId, &'static str>> = LazyLock::new(HashMap::new);
 
+pub(crate) fn typed_annotation(expr: TypeExpr) -> TypeExpr<Arc<Type>> {
+    Attacher {
+        recovery: Default::default(),
+        types: &EMPTY_TYPES,
+        invalid_exprs: &EMPTY_INVALID,
+        shadowed_keywords: &EMPTY_SHADOWED,
+    }
+    .type_expr(expr)
+}
+
 /// Convert an untyped program into a typed program, attaching each
 /// expression's resolved type from `types`. Expressions whose IDs
 /// appear in `invalid_exprs` are replaced with `ExprKind::Invalid`
@@ -165,6 +175,7 @@ impl Attacher<'_> {
 
     fn const_decl(&self, decl: ConstDecl<()>) -> ConstDecl<Arc<Type>> {
         ConstDecl {
+            satisfies: decl.satisfies,
             exported: decl.exported,
             internal: decl.internal,
             mutable: decl.mutable,
@@ -180,12 +191,15 @@ impl Attacher<'_> {
         }
         FunctionDecl {
             inline: decl.inline,
+            overload: decl.overload,
+            satisfies: decl.satisfies,
             exported: decl.exported,
             internal: decl.internal,
             async_fn: decl.async_fn || self.types.resolution.implicit_async.contains(&decl.body.id),
             name: decl.name,
             type_params: decl.type_params,
             params: decl.params.into_iter().map(|p| self.param(p)).collect(),
+            predicate: decl.predicate.map(|(name, ty)| (name, self.type_expr(ty))),
             return_type: self
                 .types
                 .resolution
@@ -229,6 +243,9 @@ impl Attacher<'_> {
     fn type_decl(&self, decl: TypeDecl<()>) -> TypeDecl<Arc<Type>> {
         TypeDecl {
             attrs: crate::parser::ast::TypeAttributes {
+                class: decl.attrs.class,
+                satisfies: decl.attrs.satisfies,
+                private_fields: decl.attrs.private_fields,
                 brand: decl.attrs.brand,
                 sensitive: decl.attrs.sensitive,
                 eq: decl.attrs.eq,
@@ -595,6 +612,17 @@ impl Attacher<'_> {
             ExprKind::Unreachable => ExprKind::Unreachable,
             ExprKind::Unit => ExprKind::Unit,
             ExprKind::Jsx(el) => ExprKind::Jsx(self.jsx_element(el)),
+            ExprKind::For {
+                bindings,
+                iterable,
+                body,
+                is_async,
+            } => ExprKind::For {
+                bindings,
+                iterable: self.boxed_expr(iterable),
+                body: self.boxed_expr(body),
+                is_async,
+            },
             ExprKind::Block(items) => {
                 ExprKind::Block(items.into_iter().map(|i| self.item(i)).collect())
             }

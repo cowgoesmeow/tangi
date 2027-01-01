@@ -131,6 +131,8 @@ impl TypeScriptGenerator<'_> {
                 }
                 let function = crate::parser::ast::TypedFunctionDecl {
                     inline: false,
+                    overload: false,
+                    satisfies: Vec::new(),
                     exported: false,
                     internal: false,
                     async_fn: *async_fn,
@@ -141,10 +143,12 @@ impl TypeScriptGenerator<'_> {
                         .map(|name| crate::parser::ast::TypeParam {
                             name: name.clone(),
                             bounds: Vec::new(),
+                            default: None,
                         })
                         .collect(),
                     params,
                     return_type: None,
+                    predicate: None,
                     contracts: Vec::new(),
                     body: body.clone(),
                 };

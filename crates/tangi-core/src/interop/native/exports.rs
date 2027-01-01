@@ -79,6 +79,60 @@ impl Snapshot<'_> {
         Ok(names)
     }
 
+    /// A named type may reappear after awaiting a local callback or narrowing
+    /// a union. Retain its declaration in the same revision as the call probes,
+    /// even when the receiver itself was never a foreign call expression.
+    pub(crate) fn resolve_imported_types(
+        &self,
+        exports: &mut HashMap<String, Vec<DtsExport>>,
+    ) -> Result<(), String> {
+        if exports.is_empty() {
+            return Ok(());
+        }
+        let data = self
+            .session
+            .snapshot_data(self.id)
+            .map_err(|e| e.to_string())?;
+        let program = data
+            .get_program(tsrs_project::Handle(self.project))
+            .map_err(|e| e.to_string())?;
+        let file = program
+            .get_source_file(self.file.to_str().ok_or("non-UTF8 virtual path")?)
+            .ok_or("TSRS: missing virtual module")?;
+        let Some(locals) = file.locals() else {
+            return Ok(());
+        };
+        let mut checker = program.get_type_checker(&Default::default());
+        for binding in exports.values_mut().flatten() {
+            let TsType::Named(local) = &binding.ts_type else {
+                continue;
+            };
+            let Some(alias) = locals.lookup(local) else {
+                continue;
+            };
+            let symbol = checker.skip_alias(alias);
+            if !symbol
+                .flags()
+                .intersects(SymbolFlags::TypeAlias | SymbolFlags::Interface)
+                || !checker
+                    .get_local_type_parameters_of_class_or_interface_or_type_alias_exported(symbol)
+                    .is_empty()
+            {
+                continue;
+            }
+            let declared = checker.get_declared_type_of_symbol_exported(symbol);
+            let mut view = View::global(&mut checker);
+            // An imported annotation describes incoming values, including
+            // required and optional fields on nested object aliases.
+            view.input = true;
+            if let Ok(ty @ (TsType::Object(_) | TsType::Union(_))) = view.project_checked(declared)
+            {
+                binding.ts_type = ty;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn exports(
         &self,
         defaults: &mut HashMap<String, Vec<GenericParamInfo>>,
@@ -161,6 +215,14 @@ pub(super) struct View<'a> {
 }
 
 impl<'a> View<'a> {
+    pub(super) fn project_checked(&mut self, ty: P<Type>) -> Result<TsType, String> {
+        let projected = self.project(ty, 0);
+        match self.unsupported.take() {
+            Some(message) => Err(message),
+            None => Ok(projected),
+        }
+    }
+
     pub(super) fn global(checker: &'a mut Checker) -> Self {
         Self {
             checker,
@@ -173,6 +235,9 @@ impl<'a> View<'a> {
     }
 
     fn defaults(&mut self, symbol: P<Symbol>, out: &mut HashMap<String, Vec<GenericParamInfo>>) {
+        // An empty parameter list still identifies a declaration in TS's type
+        // namespace (not a runtime constant whose value happens to be literal).
+        out.entry(symbol.name().to_owned()).or_default();
         let params = self
             .checker
             .get_local_type_parameters_of_class_or_interface_or_type_alias_exported(symbol);

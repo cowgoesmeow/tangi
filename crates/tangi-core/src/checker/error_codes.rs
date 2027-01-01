@@ -161,6 +161,7 @@ pub enum ErrorCode {
     SensitiveLogging,
     UnsafeFinallyExit,
     ThrowBypassesResult,
+    KnownUnhandledException,
 }
 
 // The forward mapping stays exhaustive; adding a variant requires an explanation.
@@ -175,6 +176,7 @@ macro_rules! diagnostics {
                 match code {
                     $($code => Some($help),)*
                     "W001" => Some("Remove the unused binding or use it. Preserve any side effects of its initializer."),
+                    "W012" => Some("Declare the public function's return type. Complete contextual contracts and inferred overloads are exempt. Automatic edits require a nameable type and unchanged checked semantics."),
                     _ => None,
                 }
             }
@@ -250,6 +252,7 @@ diagnostics! {
     SensitiveLogging => "W010", "Use Debug.inspect for redacted presentation or explicitly project public fields.";
     UnsafeFinallyExit => "E063", "Cleanup must not explicitly throw or propagate with ?. Such an exit replaces a pending return or exception. Move the fallible operation outside finally.";
     ThrowBypassesResult => "W011", "A native throw does not become Err. Catch it explicitly or return Err to use the declared Result error channel.";
+    KnownUnhandledException => "W013", "Catch identifiable failures, explicitly convert them to Result, or expose them at an exported boundary. Foreign failure inference is intentionally incomplete.";
 }
 
 impl fmt::Display for ErrorCode {

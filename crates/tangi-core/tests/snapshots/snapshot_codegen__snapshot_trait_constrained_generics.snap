@@ -16,7 +16,7 @@ return DrizzleRepo__make(self);
 }
 namespace DrizzleRepo {
 export type Input = {
-"db": string;
+db: string;
 };
 }
 

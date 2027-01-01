@@ -18,6 +18,6 @@ return self;
 }
 namespace ButtonProps {
 export type Input = {
-"onClick": () => void;
+onClick: () => void;
 };
 }

@@ -15,7 +15,7 @@ return self;
 }
 namespace CardProps {
 export type Input = {
-"title": string;
+title: string;
 };
 }
 
@@ -36,8 +36,9 @@ type CardProps = {
 declare function CardProps($input: CardProps.Input): CardProps;
 declare namespace CardProps {
     type Input = {
-        "title": string;
+        title: string;
     };
 }
 export declare function Card(props: CardProps): JSX.Element;
 export {};
+//# sourceMappingURL=main.d.ts.map

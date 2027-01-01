@@ -119,6 +119,7 @@ impl<'src> Formatter<'src> {
             SyntaxKind::USE_DECL => self.fmt_use_decl(node),
             SyntaxKind::TYPE_DECL => self.fmt_type_decl(node),
             SyntaxKind::BLOCK_EXPR => self.fmt_block(node),
+            SyntaxKind::FOR_EXPR => self.fmt_for(node),
             SyntaxKind::PIPE_EXPR => self.fmt_pipe(node),
             SyntaxKind::MATCH_EXPR => self.fmt_match(node),
             SyntaxKind::IF_EXPR => self.fmt_if(node),

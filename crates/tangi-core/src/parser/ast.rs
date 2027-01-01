@@ -245,6 +245,8 @@ pub struct DefaultExportDecl {
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ConstDecl<T = ()> {
+    #[serde(default)]
+    pub satisfies: Vec<String>,
     pub exported: bool,
     /// Package-visible bindings are emitted between modules but are not public API.
     pub internal: bool,
@@ -305,6 +307,8 @@ pub struct TypeParam {
     pub name: String,
     /// Trait names this parameter must implement (e.g. `["SnippetRepository"]`).
     pub bounds: Vec<String>,
+    #[serde(default)]
+    pub default: Option<TypeExpr>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -325,6 +329,10 @@ pub struct Contract<T = ()> {
 pub struct FunctionDecl<T = ()> {
     #[serde(default)]
     pub inline: bool,
+    #[serde(default)]
+    pub overload: bool,
+    #[serde(default)]
+    pub satisfies: Vec<String>,
     pub exported: bool,
     /// Package-visible bindings are emitted between modules but are not public API.
     pub internal: bool,
@@ -333,6 +341,7 @@ pub struct FunctionDecl<T = ()> {
     pub type_params: Vec<TypeParam>,
     pub params: Vec<Param<T>>,
     pub return_type: Option<TypeExpr<T>>,
+    pub predicate: Option<(String, TypeExpr<T>)>,
     #[serde(default = "Vec::new")]
     pub contracts: Vec<Contract<T>>,
     pub body: Box<Expr<T>>,
@@ -352,6 +361,29 @@ pub struct Param<T = ()> {
 /// Returns `true` if the first element of `params` is named `self`.
 pub fn params_have_self<T>(params: &[Param<T>]) -> bool {
     params.first().is_some_and(|p| p.name == "self")
+}
+
+/// A class constructor hook is exclusively an explicit base-argument mapping.
+pub fn constructor_super_args<T>(body: &Expr<T>) -> Option<&[Arg<T>]> {
+    let ExprKind::Block(items) = &body.kind else {
+        return None;
+    };
+    let [item] = items.as_slice() else {
+        return None;
+    };
+    let ItemKind::Expr(expr) = &item.kind else {
+        return None;
+    };
+    let ExprKind::Call {
+        callee,
+        args,
+        type_args,
+    } = &expr.kind
+    else {
+        return None;
+    };
+    (type_args.is_empty() && matches!(&callee.kind, ExprKind::Identifier(name) if name == "super"))
+        .then_some(args)
 }
 
 /// Destructuring pattern for a function/lambda parameter.
@@ -382,6 +414,13 @@ pub struct Validator<T = ()> {
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TypeAttributes<T = ()> {
+    /// `Some("")` is a class without a base; nonempty values name its base.
+    #[serde(default)]
+    pub class: Option<String>,
+    #[serde(default)]
+    pub satisfies: Vec<String>,
+    #[serde(default)]
+    pub private_fields: Vec<String>,
     pub brand: bool,
     pub sensitive: bool,
     pub eq: bool,
@@ -392,6 +431,9 @@ pub struct TypeAttributes<T = ()> {
 impl<T> Default for TypeAttributes<T> {
     fn default() -> Self {
         Self {
+            class: None,
+            satisfies: Vec::new(),
+            private_fields: Vec::new(),
             brand: false,
             sensitive: false,
             eq: false,
@@ -908,6 +950,13 @@ pub enum ExprKind<T = ()> {
     // -- Blocks --
     /// Block expression: `{ stmt1; stmt2; expr }`
     Block(Vec<Item<T>>),
+    /// Live JavaScript iteration, optionally awaiting an async iterable.
+    For {
+        bindings: Vec<String>,
+        iterable: Box<Expr<T>>,
+        body: Box<Expr<T>>,
+        is_async: bool,
+    },
     /// Collect block: `collect { ... }` — accumulates errors from `?` instead of short-circuiting
     Collect(Vec<Item<T>>),
 
@@ -990,6 +1039,7 @@ pub enum BinOp {
     Mod,
     Eq,
     NotEq,
+    Is,
     Lt,
     Gt,
     LtEq,

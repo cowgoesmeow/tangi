@@ -99,9 +99,7 @@ impl TypeScriptGenerator<'_> {
             let mut input = vec![pretty::str("{\n")];
             for field in &fields {
                 let (annotation, _) = Self::field_annotation(&field.type_ann);
-                input.push(pretty::str(
-                    serde_json::to_string(&field.name).expect("field name"),
-                ));
+                input.push(pretty::str(super::expression::property_key(&field.name)));
                 input.push(pretty::str(
                     if field.default.is_some() || self.optional_field(annotation) {
                         "?: "
@@ -135,6 +133,14 @@ impl TypeScriptGenerator<'_> {
                 } else {
                     self.ctx.resolution.factory_names.get(name).unwrap_or(name)
                 };
+                if self
+                    .ctx
+                    .type_attrs
+                    .get(name)
+                    .is_some_and(|attrs| attrs.class.is_some())
+                {
+                    docs.push(pretty::str("new "));
+                }
                 docs.push(pretty::str(constructor));
                 if !type_args.is_empty() {
                     docs.push(pretty::str("<"));

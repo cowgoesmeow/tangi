@@ -459,6 +459,36 @@ impl Checker {
                 Type::Named(type_layout::TYPE_JSX_ELEMENT.to_string())
             }
             ExprKind::Collect(items) => self.check_collect(items),
+            ExprKind::For { bindings, iterable, body, is_async } => {
+                let source = self.check_expr_with_expected(iterable, None).resolved();
+                let source = self.resolve_type_to_concrete(&source);
+                if bindings.len() == 2 && bindings[0] == bindings[1] {
+                    self.emit_error("iteration bindings must have distinct names", expr.span, ErrorCode::TypeMismatch, "choose a different name for the second binding");
+                }
+                let item = self.foreign_calls.get(&expr.id).map(interop::wrap_boundary_type)
+                    .or_else(|| source.iterable_element(*is_async)).unwrap_or_else(|| {
+                    self.emit_error("value is not an iterable", iterable.span, ErrorCode::TypeMismatch, "use an iterable collection or iterator");
+                    Type::Error
+                });
+                self.in_scope(|this| {
+                    let types = if bindings.len() == 1 {
+                        vec![item]
+                    } else if let Type::Tuple(items) = item {
+                        if items.len() != bindings.len() {
+                            this.emit_error("iteration binding does not match the entry tuple", expr.span, ErrorCode::TypeMismatch, "bind the complete entry or a key/value pair");
+                        }
+                        items
+                    } else {
+                        this.emit_error("paired iteration requires tuple entries", expr.span, ErrorCode::TypeMismatch, "use one binding for this iterable");
+                        vec![Type::Error; bindings.len()]
+                    };
+                    for (name, ty) in bindings.iter().zip(types) {
+                        this.env.define_with_span(name, ty, expr.span);
+                    }
+                    this.check_expr_with_expected(body, None);
+                });
+                Type::Unit
+            }
             ExprKind::Block(items) => self.in_scope(|this| {
                 let mut last_type = Type::Unit;
                 let mut diverges = false;
@@ -984,7 +1014,10 @@ impl Checker {
     }
 
     fn check_member(&mut self, id: ExprId, object: &Expr, field: &str, span: Span) -> Type {
-        if let Some(raw @ interop::TsType::Function { .. }) = self.foreign_calls.get(&id).cloned() {
+        // The native query belongs to this member occurrence, including its
+        // control-flow-narrowed receiver. Reprojecting the receiver can erase
+        // a discriminated payload relationship even for primitive fields.
+        if let Some(raw) = self.foreign_calls.get(&id).cloned() {
             self.check_selected_foreign_receiver(object);
             let ty = interop::wrap_boundary_type(&raw);
             self.expr_types
@@ -1555,12 +1588,57 @@ impl Checker {
             self.check_arm_pattern(&arm.pattern, pattern_ty);
             // Type-check guard expression if present
             if let Some(guard) = &arm.guard {
+                let test = match &guard.kind {
+                    ExprKind::Binary {
+                        left,
+                        op: BinOp::And,
+                        ..
+                    } => left.as_ref(),
+                    _ => guard,
+                };
+                if let ExprKind::Binary {
+                    left,
+                    op: BinOp::Is,
+                    right,
+                } = &test.kind
+                    && let ExprKind::Identifier(binding) = &left.kind
+                    && binding.starts_with("$is")
+                    && let ExprKind::Identifier(subject_name) = &subject.kind
+                    && let Some(target) = self.runtime_test_type(right)
+                {
+                    let narrowed = self.runtime_refinement(&subject_ty, &target, true);
+                    self.refine_immutable(subject_name, narrowed);
+                }
                 self.check_boolean_condition(guard, "match guard");
+                self.narrow_null_condition(guard, true);
             }
             let arm_type = self.check_branch_value(&arm.body);
+            if self.dispatch_matches.contains(&span) {
+                self.env.pop_scope();
+                result_type = Some(match result_type {
+                    None => arm_type,
+                    Some(previous) => Self::union_members(vec![previous, arm_type]),
+                });
+                continue;
+            }
             self.env.pop_scope();
             if arm.guard.is_none() {
                 remaining = self.exclude_null_pattern(&remaining, &arm.pattern);
+            }
+            if let PatternKind::Binding(binding) = &arm.pattern.kind
+                && binding.starts_with("$is")
+                && let Some(Expr {
+                    kind:
+                        ExprKind::Binary {
+                            op: BinOp::Is,
+                            right,
+                            ..
+                        },
+                    ..
+                }) = &arm.guard
+                && let Some(target) = self.runtime_test_type(right)
+            {
+                remaining = self.runtime_refinement(&remaining, &target, false);
             }
 
             self.merge_branch_result(
@@ -1788,12 +1866,41 @@ impl Checker {
     }
 
     fn narrow_null_condition(&mut self, condition: &Expr, truth: bool) {
+        if let ExprKind::Grouped(inner) = &condition.kind {
+            self.narrow_null_condition(inner, truth);
+            return;
+        }
+        if let ExprKind::Unary {
+            op: UnaryOp::Not,
+            operand,
+        } = &condition.kind
+        {
+            self.narrow_null_condition(operand, !truth);
+            return;
+        }
+        if let Some((name, target)) = self.predicate_call_target(condition) {
+            if let Some(source) = self.env.lookup(&name).cloned() {
+                let narrowed = self.runtime_refinement(&source, &target, truth);
+                self.refine_immutable(&name, narrowed);
+            }
+            return;
+        }
         let ExprKind::Binary { left, op, right } = &condition.kind else {
             return;
         };
         if (*op == BinOp::And && truth) || (*op == BinOp::Or && !truth) {
             self.narrow_null_condition(left, truth);
             self.narrow_null_condition(right, truth);
+            return;
+        }
+        if *op == BinOp::Is {
+            if let ExprKind::Identifier(name) = &left.kind
+                && let Some(target) = self.runtime_test_type(right)
+                && let Some(source) = self.env.lookup(name).cloned()
+            {
+                let narrowed = self.runtime_refinement(&source, &target, truth);
+                self.refine_immutable(name, narrowed);
+            }
             return;
         }
         if !matches!(op, BinOp::Eq | BinOp::NotEq) {
@@ -2058,7 +2165,28 @@ impl Checker {
                 _ => None,
             });
         for el in elements {
-            let ty = self.check_expr_with_expected(el, expected.clone());
+            let ty = if let ExprKind::Spread(inner) = &el.kind {
+                let source = self.check_expr_with_expected(inner, None).resolved();
+                let source = self.resolve_type_to_concrete(&source);
+                let item = self
+                    .foreign_calls
+                    .get(&el.id)
+                    .map(interop::wrap_boundary_type)
+                    .or_else(|| source.iterable_element(false))
+                    .unwrap_or_else(|| {
+                        self.emit_error(
+                            "array spread requires an iterable",
+                            el.span,
+                            ErrorCode::TypeMismatch,
+                            "spread an iterable value",
+                        );
+                        Type::Error
+                    });
+                self.expr_types.insert(el.id, Arc::new(source));
+                item
+            } else {
+                self.check_expr_with_expected(el, expected.clone())
+            };
             let ty = self
                 .record_input_type(Some(el), &ty, RecordInputPurpose::Validation)
                 .into_owned();
@@ -2372,6 +2500,9 @@ impl Checker {
                 let (Arg::Positional(e) | Arg::Named { value: e, .. }) = arg;
                 if !is_hole(arg) && !matches!(e.kind, ExprKind::Arrow { .. }) {
                     let actual_ty = self.check_stdlib_value(e, inst_params.get(i));
+                    if i == 0 {
+                        self.check_stdlib_mutation_receiver(module, field, &actual_ty, e.span);
+                    }
                     let actual_ty = if liftable {
                         self.lift_argument(&mut lift, i, actual_ty, inst_params.get(i), e.span)
                     } else {
@@ -2700,33 +2831,87 @@ impl Checker {
         // `Generic` vars so multiple calls to a polymorphic function can use
         // different types without the first call fixing the second.
         let declared = match (method, &target.kind) {
-            (Some(method), _) => Some(&method.generics),
-            (None, ExprKind::Identifier(name)) => self.imported_fn_type_params.get(name),
+            (Some(method), _) => Some(method.generics.clone()),
+            (None, ExprKind::Identifier(name)) => self.imported_fn_type_params.get(name).cloned(),
             _ => None,
         };
+        let defaults = match &target.kind {
+            ExprKind::Identifier(name) if method.is_none() => {
+                self.fn_generic_defaults.get(name).cloned()
+            }
+            _ => None,
+        };
+        let inference_templates = match &target.kind {
+            ExprKind::Identifier(name) if method.is_none() => {
+                self.fn_inference_params.get(name).cloned()
+            }
+            _ => None,
+        };
+        let constrained = declared.as_ref().is_some_and(|params| {
+            params
+                .iter()
+                .filter_map(Type::var_id)
+                .any(|id| self.generic_constraints.contains_key(&id))
+        });
+        let mut invocation_constraints = Vec::new();
+        let mut invocation_inference = None;
+        let mut invocation_defaults = Vec::new();
         let callee_ty = if matches!(callee_ty, Type::Function { .. })
-            && !resolved_type_args.is_empty()
+            && (!resolved_type_args.is_empty()
+                || constrained
+                || inference_templates.is_some()
+                || defaults
+                    .as_ref()
+                    .is_some_and(|defaults| defaults.iter().any(Option::is_some)))
             && !self.foreign_calls.contains_key(&callee.id)
-            && declared.is_some_and(|params| !params.is_empty())
+            && declared.as_ref().is_some_and(|params| !params.is_empty())
         {
             let mut substitutions: HashMap<_, _> = declared
+                .as_ref()
                 .into_iter()
                 .flatten()
                 .filter_map(Type::var_id)
                 .zip(resolved_type_args.iter().cloned())
                 .collect();
             let mut trailing = Vec::new();
-            let mut remaining_explicit =
-                resolved_type_args.iter().skip(declared.map_or(0, Vec::len));
+            let mut remaining_explicit = resolved_type_args
+                .iter()
+                .skip(declared.as_ref().map_or(0, Vec::len));
             // Instantiate once, retaining the shared inference variables so the
             // typed call can emit the missing trailing type arguments.
-            if let Some(declared) = declared {
+            if let Some(declared) = &declared {
                 for param in declared.iter().skip(resolved_type_args.len()) {
                     if let Some(id) = param.var_id() {
                         let fresh = Type::unbound(self.next_var);
                         self.next_var += 1;
                         trailing.push(fresh.clone());
                         substitutions.insert(id, fresh);
+                    }
+                }
+            }
+            if let (Some(declared), Some(defaults)) = (&declared, &defaults) {
+                for (parameter, default) in
+                    declared.iter().zip(defaults).skip(resolved_type_args.len())
+                {
+                    if let (Some(id), Some(default)) = (parameter.var_id(), default) {
+                        let default = super::type_var::map_children(default, &mut |ty| {
+                            ty.var_id().and_then(|id| substitutions.get(&id).cloned())
+                        });
+                        invocation_defaults.push((substitutions[&id].clone(), default));
+                    }
+                }
+            }
+            if let Some(declared) = &declared {
+                for parameter in declared {
+                    if let Some(id) = parameter.var_id()
+                        && let Some(bounds) = self.generic_constraints.get(&id)
+                    {
+                        for bound in bounds {
+                            let bound = super::type_var::map_children(bound, &mut |ty| {
+                                ty.var_id().and_then(|id| substitutions.get(&id).cloned())
+                            });
+                            invocation_constraints.push((substitutions[&id].clone(), bound));
+                        }
                     }
                 }
             }
@@ -2749,6 +2934,18 @@ impl Checker {
                         })
                         .clone(),
                 )
+            });
+            invocation_inference = inference_templates.as_ref().map(|templates| {
+                templates
+                    .iter()
+                    .map(|template| {
+                        template.as_ref().map(|template| {
+                            super::type_var::map_children(template, &mut |ty| {
+                                ty.var_id().and_then(|id| substitutions.get(&id).cloned())
+                            })
+                        })
+                    })
+                    .collect::<Vec<_>>()
             });
             if !trailing.is_empty() {
                 self.expr_types.resolution_mut().pending_type_args.insert(
@@ -2782,8 +2979,20 @@ impl Checker {
                 // Native signatures describe this invocation, not the import's
                 // first use (which may have supplied no rest arguments).
                 let call_variadic = self.foreign_calls.get(&callee.id).map(|raw| {
+                    // Foreign calls carry their own rest metadata.
                     matches!(raw, interop::TsType::Function { params, .. }
                         if params.last().is_some_and(|p| matches!(p.ty, interop::TsType::Rest(_))))
+                });
+                let call_variadic = call_variadic.or_else(|| {
+                    let ExprKind::Member { object, field } = &callee.kind else {
+                        return None;
+                    };
+                    (matches!(field.as_str(), "push" | "unshift" | "splice")
+                        && self
+                            .expr_types
+                            .get(&object.id)
+                            .is_some_and(|ty| matches!(ty.without_readonly(), Type::Array(_))))
+                    .then_some(true)
                 });
                 if method.is_none()
                     && call_variadic.unwrap_or_else(|| {
@@ -2799,6 +3008,14 @@ impl Checker {
                 }
 
                 let declared_signature = self.has_declared_signature(callee_name);
+                let return_type = if method.is_none()
+                    && !(self.dispatch_functions.is_empty() && self.imported_dispatch.is_empty())
+                {
+                    self.dispatch_result(callee_name, args, &arg_types, context_offset)
+                        .unwrap_or(return_type)
+                } else {
+                    return_type
+                };
                 let required_params =
                     if method.is_none() && declared_signature && call_variadic.is_none() {
                         self.fn_required_params
@@ -2886,6 +3103,14 @@ impl Checker {
                 };
                 let param_at =
                     |i: usize| params.get(source_slots.as_ref().map_or(i, |slots| slots[i]));
+                let inference_param_at = |i: usize| {
+                    let slot = source_slots.as_ref().map_or(i, |slots| slots[i]);
+                    invocation_inference
+                        .as_ref()
+                        .and_then(|templates| templates.get(slot))
+                        .and_then(Option::as_ref)
+                        .or_else(|| params.get(slot))
+                };
                 // Refine all supplied arguments before ordinary/partial checking
                 // and generic inference. Pipe holes carry the input's evidence.
                 for (index, actual) in arg_types.iter_mut().enumerate() {
@@ -2953,7 +3178,7 @@ impl Checker {
                             });
                         if !deferred
                             && !is_partial_hole(i)
-                            && let Some(param_ty) = param_at(i)
+                            && let Some(param_ty) = inference_param_at(i)
                         {
                             let _ = unify::unify(param_ty, arg_ty);
                         }
@@ -2984,7 +3209,7 @@ impl Checker {
                                 return_type: Arc::new(resolved_ret),
                                 required_params: fn_params.len(),
                             };
-                            if let Some(expected) = param_at(i + param_offset) {
+                            if let Some(expected) = inference_param_at(i + param_offset) {
                                 let _ = unify::unify(expected, &resolved);
                             }
                             self.expr_types
@@ -3039,7 +3264,7 @@ impl Checker {
                         // A callback's result can constrain a later callback's input.
                         // Keep the final compatibility check: failed unification
                         // must still report incompatible annotations or returns.
-                        if let Some(param_ty) = param_at(idx) {
+                        if let Some(param_ty) = inference_param_at(idx) {
                             let _ = unify::unify(param_ty, &actual_ty);
                         }
                         if !pending.is_empty()
@@ -3065,9 +3290,33 @@ impl Checker {
                         .enumerate()
                         .filter(|(i, _)| !is_partial_hole(*i))
                         .filter_map(|(i, arg)| param_at(i).map(|param| (i, arg, param)));
-                    for (_, arg_ty, param_ty) in pairs.clone() {
+                    for (i, arg_ty, _) in pairs.clone() {
+                        let param_ty = inference_param_at(i).expect("known parameter");
                         let evidence = self.nullable_argument_evidence(param_ty, arg_ty);
                         let _ = unify::unify(param_ty, &evidence);
+                    }
+                    // Defaults supply missing solutions, not inference evidence.
+                    for (variable, default) in &invocation_defaults {
+                        if variable.resolved().is_undetermined() {
+                            let _ = unify::unify(variable, &default.deep_resolved());
+                        }
+                    }
+                    for (variable, bound) in &invocation_constraints {
+                        let actual = variable.deep_resolved();
+                        let bound = bound.deep_resolved();
+                        if actual.is_undetermined() {
+                            let _ = unify::unify(variable, &bound);
+                        } else if !self.types_compatible(&bound, &actual) {
+                            self.emit_error_with_help(
+                                format!(
+                                    "type argument `{actual}` does not satisfy constraint `{bound}`"
+                                ),
+                                span,
+                                ErrorCode::TypeMismatch,
+                                "generic constraint is not satisfied",
+                                "pass a type satisfying the declared constraint",
+                            );
+                        }
                     }
                     for (i, arg_ty, param_ty) in pairs.clone() {
                         let slot = source_slots.as_ref().map_or(i, |slots| slots[i]);
@@ -3079,6 +3328,19 @@ impl Checker {
                             });
                         self.check_native_required_fields(callee, slot, arg_ty, argument_span);
                         let resolved_param = param_ty.deep_resolved();
+                        let refined_arg = if resolved_param.has_string_literal_constraint() {
+                            i.checked_sub(param_offset)
+                                .and_then(|index| args.get(index))
+                                .map(|arg| {
+                                    self.refine_literal_result(
+                                        crate::lowering::value(arg),
+                                        arg_ty.clone(),
+                                    )
+                                })
+                        } else {
+                            None
+                        };
+                        let arg_ty = refined_arg.as_ref().unwrap_or(arg_ty);
                         let wrong_owner = slot == 0
                             && method.is_some_and(|m| m.takes_self())
                             && !arg_ty.is_undetermined()
@@ -3447,10 +3709,35 @@ impl Checker {
 
     fn check_binary(&mut self, left: &Expr, op: BinOp, right: &Expr, span: Span) -> Type {
         let left_ty = self.check_expr_with_expected(left, None);
+        if op == BinOp::Is {
+            if let Some(name) = crate::runtime_narrowing::target_name(right) {
+                self.unused.used_names.insert(name.clone());
+                if let Some(definition) = self.env.lookup_def_span(&name) {
+                    self.references.record(definition, right.span);
+                }
+            }
+            if self.runtime_test_type(right).is_none() {
+                self.emit_error(
+                    "type has no runtime identity",
+                    right.span,
+                    ErrorCode::TypeMismatch,
+                    "use a primitive or a concrete class; use a codec for structural validation",
+                );
+            }
+            return Type::Bool;
+        }
         let expected = (matches!(op, BinOp::Eq | BinOp::NotEq)
             && (left_ty.is_result() || left_ty.is_option()))
         .then(|| left_ty.clone());
-        let right_ty = self.check_expr_with_expected(right, expected);
+        let right_ty = if matches!(op, BinOp::And | BinOp::Or) {
+            self.env.push_scope();
+            self.narrow_null_condition(left, op == BinOp::And);
+            let ty = self.check_expr_with_expected(right, expected);
+            self.env.pop_scope();
+            ty
+        } else {
+            self.check_expr_with_expected(right, expected)
+        };
         self.check_binary_types(left_ty, op, &right_ty, left.span, right.span, span)
     }
 
@@ -3530,6 +3817,7 @@ impl Checker {
                 Type::Bool
             }
             BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq => Type::Bool,
+            BinOp::Is => Type::Bool,
             BinOp::And | BinOp::Or => {
                 let op_str = if op == BinOp::And { "&&" } else { "||" };
                 let left_concrete = self.resolve_type_to_concrete(&left_ty);
@@ -3612,6 +3900,7 @@ impl Checker {
             }
             // Logical operands have their own truthiness diagnostics.
             BinOp::And | BinOp::Or => true,
+            BinOp::Is => true,
         };
         if !valid {
             if matches!(op, BinOp::Eq | BinOp::NotEq) {
@@ -4093,6 +4382,9 @@ impl Checker {
     fn resolve_record_spread(&mut self, mut ty: Type) -> Type {
         let mut aliases = std::collections::HashSet::new();
         loop {
+            if let Some(fields) = self.class_spread_fields(&ty) {
+                return fields;
+            }
             if let Type::Named(name) | Type::Applied { name, .. } = &ty
                 && self
                     .env
@@ -4136,6 +4428,16 @@ impl Checker {
         span: Span,
         syntax: ConstructSyntax,
     ) -> Type {
+        if let Some(info) = self.env.lookup_type(type_name).cloned() {
+            if info.attrs.class.is_some()
+                && self.lexical_class.as_deref() != Some(type_name)
+                && let Some(field) = info.def.record_fields().find(|field| {
+                    info.attrs.private_fields.contains(&field.name) && field.default.is_none()
+                })
+            {
+                self.emit_error(format!("cannot construct `{type_name}` outside its class: private field `{}` requires initialization", field.name), span, ErrorCode::TypeMismatch, "use an associated construction function");
+            }
+        }
         if !type_name.contains('.') {
             self.check_variant_ambiguity(type_name, span);
         }
@@ -6312,6 +6614,13 @@ impl Checker {
     }
 
     fn stdlib_compatible(&self, expected: &Type, actual: &Type) -> bool {
+        // Native Map identity comes from TSRS's StandardMap projection, not
+        // the spelling or structural members of an arbitrary foreign type.
+        if matches!(expected.resolved().without_readonly(), Type::Map { .. })
+            && matches!(actual.resolved().without_readonly(), Type::Foreign { .. })
+        {
+            return false;
+        }
         // A callback may ignore arguments supplied by the library.
         if let (
             Type::Function {
@@ -6368,6 +6677,43 @@ impl Checker {
         }
     }
 
+    fn check_stdlib_mutation_receiver(
+        &mut self,
+        module: &str,
+        name: &str,
+        receiver: &Type,
+        span: Span,
+    ) {
+        let writes = match module {
+            "Array" => matches!(
+                name,
+                "sort"
+                    | "reverse"
+                    | "push"
+                    | "pop"
+                    | "shift"
+                    | "unshift"
+                    | "splice"
+                    | "fill"
+                    | "copyWithin"
+            ),
+            "Map" => matches!(
+                name,
+                "set" | "delete" | "clear" | "getOrInsert" | "getOrInsertComputed"
+            ),
+            "Set" => matches!(name, "add" | "delete" | "clear"),
+            _ => false,
+        };
+        if writes && receiver.resolved().readonly_inner().is_some() {
+            self.emit_error(
+                "cannot mutate a readonly collection",
+                span,
+                ErrorCode::InvalidAssignment,
+                "this method writes to its receiver",
+            );
+        }
+    }
+
     /// Validate a stdlib function call in a pipe, checking the first parameter type,
     /// resolving generic return types, and checking additional arguments.
     fn validate_stdlib_pipe_call(
@@ -6412,6 +6758,14 @@ impl Checker {
         } else {
             left_ty
         };
+        if prefix == 1 || call_args.first().is_some_and(is_hole) {
+            self.check_stdlib_mutation_receiver(
+                stdlib_fn.module,
+                stdlib_fn.name,
+                left_ty,
+                right.span,
+            );
+        }
         if prefix == 1
             && let Some(first_param) = inst_params.first()
         {
@@ -6452,6 +6806,14 @@ impl Checker {
                     self.ctx.lambda_param_hints = params.iter().map(|p| p.resolved()).collect();
                 }
                 let actual_ty = self.check_stdlib_value(e, inst_param);
+                if i + prefix == 0 {
+                    self.check_stdlib_mutation_receiver(
+                        stdlib_fn.module,
+                        stdlib_fn.name,
+                        &actual_ty,
+                        e.span,
+                    );
+                }
                 let actual_ty = if liftable {
                     self.lift_argument(&mut lift, i + prefix, actual_ty, inst_param, e.span)
                 } else {
@@ -7082,6 +7444,23 @@ impl Checker {
 
     #[allow(clippy::too_many_lines)]
     pub(super) fn resolve_member_type(&mut self, obj_ty: &Type, field: &str, span: Span) -> Type {
+        if let Some(id) = obj_ty.var_id()
+            && let Some(bounds) = self.generic_constraints.get(&id).cloned()
+        {
+            for bound in bounds {
+                let bound = self.resolve_type_to_concrete(&bound);
+                if let Type::Record(fields) = &bound
+                    && fields.iter().any(|(name, _)| name == field)
+                {
+                    return self.check_record_field_access(fields, field, &bound, span);
+                }
+            }
+        }
+        if matches!(obj_ty, Type::Named(_) | Type::Applied { .. }) {
+            if let Some(member) = self.class_member(obj_ty, field, span) {
+                return member;
+            }
+        }
         if let Type::TsUnion(members) = obj_ty {
             let mut values = Vec::new();
             for member in members {
@@ -7173,6 +7552,8 @@ impl Checker {
                     | "add"
                     | "delete"
                     | "clear"
+                    | "getOrInsert"
+                    | "getOrInsertComputed"
             ) {
                 self.emit_error(
                     "cannot mutate a readonly collection",
@@ -7436,6 +7817,17 @@ impl Checker {
             ParamDestructure::Object(fields) => {
                 if let Type::Record(ref rec_fields) = concrete_ty {
                     for f in fields {
+                        if self.class_private_storage(ty, Some(&f.field)) {
+                            self.emit_error(
+                                format!("private field `{}` cannot be destructured", f.field),
+                                f.binding_span,
+                                ErrorCode::TypeMismatch,
+                                "access private storage through a class method",
+                            );
+                            self.env
+                                .define_with_span(f.bound_name(), Type::Error, f.binding_span);
+                            continue;
+                        }
                         if self.sensitive_field(ty, &f.field, &mut std::collections::HashSet::new())
                         {
                             self.sensitive_bindings

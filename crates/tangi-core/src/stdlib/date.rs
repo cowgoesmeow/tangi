@@ -3,7 +3,7 @@ use super::{StdlibFn, Type, stdlib_fn};
 #[rustfmt::skip]
 pub fn register(fns: &mut Vec<StdlibFn>) {
     fns.extend([
-        stdlib_fn!("Date", "now", [], Type::Named("Date".to_string()), "new Date()"),
+        stdlib_fn!("Date", "now", [], Type::Number, "Date.now()"),
         stdlib_fn!("Date", "from", [Type::String], Type::Named("Date".to_string()), "new Date($0)"),
         stdlib_fn!("Date", "fromMillis", [Type::Number], Type::Named("Date".to_string()), "new Date($0)"),
         stdlib_fn!("Date", "year", [Type::Named("Date".to_string())], Type::Number, "$0.getFullYear()"),

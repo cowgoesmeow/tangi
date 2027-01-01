@@ -18,6 +18,7 @@ pub(super) struct SourceGraph {
     fingerprint: DefaultHasher,
     configuration: DefaultHasher,
     deployment: bool,
+    deployment_roots: HashSet<PathBuf>,
     conditions: Vec<String>,
 }
 
@@ -61,6 +62,7 @@ impl SourceGraph {
     ) -> Result<Self, String> {
         let mut graph = Self {
             deployment: true,
+            deployment_roots: sources.keys().map(|path| root.join(path)).collect(),
             conditions: environment.map_or_else(Vec::new, |env| env.effective_conditions()),
             ..Self::default()
         };
@@ -344,6 +346,41 @@ impl SourceGraph {
             let module = literal.value.as_str();
             let relative = self.track_specifier(module);
             if query && self.deployment && relative {
+                // Companion builds retain source requests. Point TSRS at the
+                // virtual sibling without shifting any later source offsets.
+                let explicit = module.strip_suffix(".tg");
+                if explicit.is_some() || Path::new(module).extension().is_none() {
+                    let requested = dir.join(module);
+                    let sibling = if explicit.is_some() {
+                        requested.clone()
+                    } else if requested.with_extension("tg").is_file() {
+                        requested.with_extension("tg")
+                    } else {
+                        requested.join("index.tg")
+                    };
+                    if !sibling.is_file() {
+                        continue;
+                    }
+                    let target = sibling
+                        .canonicalize()
+                        .map_err(|e| format!("{module}: {e}"))?;
+                    let projected = crate::environment::absolute(&sibling.with_extension("tsx"));
+                    if !self
+                        .deployment_roots
+                        .contains(&projected.with_extension("ts"))
+                        && !self.deployment_roots.contains(&projected)
+                        && self.seen.insert(projected.clone())
+                    {
+                        self.load(&target, &projected, true)?;
+                    }
+                    if let Some(stem) = explicit {
+                        replacements.push((
+                            literal.span,
+                            serde_json::to_string(&format!("{stem}.js"))
+                                .map_err(|e| e.to_string())?,
+                        ));
+                    }
+                }
                 continue;
             }
             let target = Self::source_target(dir, module, relative, &aliases, &self.conditions)?;
@@ -406,7 +443,7 @@ impl SourceGraph {
                 self.load(&target, &projected, tangi)?;
             }
         }
-        if !query && !replacements.is_empty() {
+        if !replacements.is_empty() {
             let mut rewritten = source.to_owned();
             for (span, target) in replacements.into_iter().rev() {
                 rewritten.replace_range(span.start as usize..span.end as usize, &target);

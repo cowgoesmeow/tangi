@@ -88,6 +88,7 @@ impl Checker {
                                 "arithmetic"
                             }
                             BinOp::And | BinOp::Or => "logical operation",
+                            BinOp::Is => "runtime identity test",
                             BinOp::Eq | BinOp::NotEq => unreachable!(),
                         };
                         self.emit_error_with_help(
@@ -147,6 +148,7 @@ impl Checker {
                         generics.push(TypeParam {
                             name: name.clone(),
                             bounds: Vec::new(),
+                            default: None,
                         });
                         name
                     })
@@ -225,6 +227,83 @@ impl Checker {
         );
     }
 
+    pub(super) fn warn_public_return(
+        &mut self,
+        decl: &FunctionDecl,
+        return_type: &Type,
+        span: Span,
+    ) {
+        if decl.internal || decl.return_type.is_some() || decl.overload {
+            return;
+        }
+        if !decl.satisfies.is_empty()
+            && self.contract_types(&decl.satisfies, span).iter().any(|contract| {
+                matches!(contract, Type::Function { params, .. } if params.len() == decl.params.len())
+            })
+        {
+            return;
+        }
+        // Adding a result context must not freeze inferred input generics.
+        // Project only types whose names resolve in this declaration's scope.
+        let annotation = if decl
+            .params
+            .iter()
+            .all(|param| param.type_ann.is_some() || param.name == "self")
+        {
+            let ty = return_type.deep_resolved();
+            let ty = if decl.async_fn {
+                match &ty {
+                    Type::Promise(inner) => inner.as_ref(),
+                    _ => &ty,
+                }
+            } else {
+                &ty
+            };
+            let names = &self.expr_types.resolution().generic_names;
+            let mut missing = false;
+            let annotation = annotation(ty, span, &mut |id| {
+                names
+                    .get(&id)
+                    .filter(|name| decl.type_params.iter().any(|param| &param.name == *name))
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        missing = true;
+                        String::new()
+                    })
+            });
+            annotation.filter(|_| !missing).and_then(|annotation| {
+                return_annotation(
+                    &annotation,
+                    0,
+                    &|name| {
+                        if decl.type_params.iter().any(|param| param.name == name) {
+                            return true;
+                        }
+                        self.env.lookup_type(name).is_some()
+                    },
+                    &|name| decl.type_params.iter().any(|param| param.name == name),
+                )
+            })
+        } else {
+            None
+        };
+        let help = annotation.map_or_else(
+            || "automatic return annotation withheld: the inferred signature requires contextual, generic, nominal or foreign type validation; add an explicit return type deliberately".to_owned(),
+            |ty| format!("add return annotation `{ty}`"),
+        );
+        self.problems.push(
+            crate::diagnostic::Diagnostic::warning(
+                format!(
+                    "public function `{}` is missing a return annotation",
+                    decl.name
+                ),
+                span,
+            )
+            .with_code("W012")
+            .with_help(help),
+        );
+    }
+
     fn record_inferred_return(
         &mut self,
         decl: &FunctionDecl,
@@ -296,6 +375,105 @@ impl Checker {
             }
         }
     }
+}
+
+fn return_annotation(
+    ty: &TypeExpr,
+    depth: usize,
+    in_scope: &impl Fn(&str) -> bool,
+    shadowed: &impl Fn(&str) -> bool,
+) -> Option<String> {
+    if depth > 16 {
+        return None;
+    }
+    let nested = |ty| return_annotation(ty, depth + 1, in_scope, shadowed);
+    match &ty.kind {
+        TypeExprKind::Named {
+            name, type_args, ..
+        } if name == "()" && type_args.is_empty() => Some("()".into()),
+        TypeExprKind::Named {
+            name, type_args, ..
+        } => {
+            let primitive = matches!(
+                name.as_str(),
+                "number" | "string" | "boolean" | "null" | "undefined" | "never" | "Unit"
+            );
+            let builtin = matches!(
+                name.as_str(),
+                "Array" | "Promise" | "Option" | "Result" | "Map" | "Set" | "Record" | "OneOf"
+            );
+            if builtin && shadowed(name) {
+                return None;
+            }
+            if !primitive && !(builtin && !shadowed(name)) && !in_scope(name) {
+                return None;
+            }
+            if !annotation_name(name) {
+                return None;
+            }
+            let args = type_args.iter().map(nested).collect::<Option<Vec<_>>>()?;
+            Some(if name == "Unit" {
+                "()".into()
+            } else if args.is_empty() {
+                name.clone()
+            } else {
+                format!("{name}<{}>", args.join(", "))
+            })
+        }
+        TypeExprKind::Tuple(items) => Some(format!(
+            "({})",
+            items
+                .iter()
+                .map(nested)
+                .collect::<Option<Vec<_>>>()?
+                .join(", ")
+        )),
+        TypeExprKind::StringLiteral(value) => serde_json::to_string(value).ok(),
+        // Function/record contexts can change nested callback inference. Keep
+        // those diagnostic-only rather than treating assignability as equality.
+        _ => None,
+    }
+}
+
+/// Checked expression types and public overload arms, independent of source
+/// offsets and alpha-renaming of inference variables. Fix clients compare this
+/// before and after the complete overlay, not just the absence of new errors.
+pub fn return_fix_semantics(program: &crate::parser::ast::TypedProgram) -> Vec<String> {
+    fn canonical(ty: &Type, names: &mut HashMap<u64, u64>) -> Type {
+        super::type_var::map_children(ty, &mut |node| {
+            let Type::Var(_) = node else { return None };
+            let resolved = node.resolved();
+            let Some(id) = resolved.var_id() else {
+                return Some(canonical(&resolved, names));
+            };
+            let next = names.len() as u64;
+            let id = *names.entry(id).or_insert(next);
+            Some(if resolved.is_generic_var() {
+                Type::generic(id)
+            } else {
+                Type::unbound(id)
+            })
+        })
+    }
+    let mut names = HashMap::new();
+    let mut types = Vec::new();
+    crate::walk::walk_program(program, &mut |expr| {
+        // Full structural debug retains foreign inference arguments; Type's
+        // compatibility equality intentionally ignores them and compares vars
+        // by allocation identity, neither of which is appropriate here.
+        types.push(format!("{:?}", canonical(&expr.ty, &mut names)));
+        if let Some(result) = program.resolution.public_returns.get(&expr.id) {
+            types.push(format!("public:{:?}", canonical(result, &mut names)));
+        }
+        if let Some(overload) = program.resolution.overloads.get(&expr.id) {
+            types.push(format!("overload-slot:{}", overload.slot));
+            for (input, output) in &overload.cases {
+                types.push(format!("{:?}", canonical(input, &mut names)));
+                types.push(format!("{:?}", canonical(output, &mut names)));
+            }
+        }
+    });
+    types
 }
 
 pub(crate) fn annotation(

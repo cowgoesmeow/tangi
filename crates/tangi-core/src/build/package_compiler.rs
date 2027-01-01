@@ -43,6 +43,8 @@ pub struct CompiledFile {
     pub source_path: PathBuf,
     pub dependencies: std::collections::HashSet<PathBuf>,
     pub code: String,
+    #[serde(default)]
+    pub declaration_code: Option<String>,
     pub has_jsx: bool,
     pub diagnostics: Vec<Diagnostic>,
     pub source: String,
@@ -207,17 +209,39 @@ impl PackageCompiler {
                         source_path: path.to_path_buf(),
                         dependencies: pass.dep_paths,
                         code: String::new(),
+                        declaration_code: None,
                         has_jsx: false,
                         diagnostics: pass.analysed.diagnostics,
                         source,
                     };
                 }
+                let before = crate::optimizer::applied();
                 let output = crate::backend::generate(
                     &pass.analysed.program,
                     &pass.analysed.resolved_imports,
                     path,
                     &source,
                 );
+                let declaration_code = (crate::optimizer::applied() != before)
+                    .then(|| {
+                        crate::optimizer::with_options(
+                            crate::optimizer::Options {
+                                enabled: false,
+                                explain: false,
+                            },
+                            || {
+                                crate::backend::generate(
+                                    &pass.analysed.program,
+                                    &pass.analysed.resolved_imports,
+                                    path,
+                                    &source,
+                                )
+                            },
+                        )
+                        .0
+                        .code
+                    })
+                    .filter(|code| code != &output.code);
                 // Codegen's own diagnostics ride with the checker's, so a
                 // file that codegen could not emit reports it and fails
                 // the build (#1493).
@@ -228,6 +252,7 @@ impl PackageCompiler {
                     source_path: path.to_path_buf(),
                     dependencies: pass.dep_paths,
                     code: output.code,
+                    declaration_code,
                     has_jsx: output.has_jsx,
                     diagnostics,
                     source,
@@ -237,6 +262,7 @@ impl PackageCompiler {
                 source_path: path.to_path_buf(),
                 dependencies: Default::default(),
                 code: String::new(),
+                declaration_code: None,
                 has_jsx: false,
                 diagnostics,
                 source,
@@ -596,6 +622,9 @@ impl PackageCompiler {
         if crate::timings::enabled() {
             crate::timings::record_path("checked", &crate::environment::absolute(path));
         }
+        #[cfg(feature = "native")]
+        let contract_probe =
+            crate::interop::tsrs::contracts::ContractProbe::plan(&program, &resolved);
         let mut analysed = analyse::analyse_at(
             program,
             ModuleInputs {
@@ -613,6 +642,41 @@ impl PackageCompiler {
             self.query_offset,
         );
         analysed.diagnostics.extend(graph_diagnostics);
+        #[cfg(feature = "native")]
+        if let Some(probe) = contract_probe {
+            match self
+                .with_resolver(target, |resolver| {
+                    resolver.check_overload_contracts(&source_dir, probe, &analysed.program)
+                })
+                .and_then(std::convert::identity)
+            {
+                Ok(diagnostics) => analysed.diagnostics.extend(diagnostics),
+                Err(message) => analysed
+                    .diagnostics
+                    .push(Diagnostic::error(message, analysed.program.span).with_code("E059")),
+            }
+        }
+        #[cfg(feature = "native")]
+        match self
+            .with_resolver(target, |resolver| {
+                resolver.check_class_contracts(
+                    &source_dir,
+                    &analysed.program,
+                    &analysed.resolved_imports,
+                )
+            })
+            .and_then(std::convert::identity)
+        {
+            Ok(diagnostics) => analysed.diagnostics.extend(diagnostics),
+            Err(message) => analysed
+                .diagnostics
+                .push(Diagnostic::error(message, analysed.program.span).with_code("E059")),
+        }
+        crate::lint::apply(
+            source,
+            &mut analysed.diagnostics,
+            selection.map(|(config, _)| &config.lints),
+        );
         AnalysePass {
             foreign,
             analysed,

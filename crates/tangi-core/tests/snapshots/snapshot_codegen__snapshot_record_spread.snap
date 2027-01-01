@@ -11,8 +11,8 @@ return self;
 }
 namespace BaseProps {
 export type Input = {
-"className": string;
-"disabled": boolean;
+className: string;
+disabled: boolean;
 };
 }
 
@@ -27,10 +27,10 @@ return self;
 }
 namespace ButtonProps {
 export type Input = {
-"className": string;
-"disabled": boolean;
-"onClick": () => void;
-"label": string;
+className: string;
+disabled: boolean;
+onClick: () => void;
+label: string;
 };
 }
 
@@ -42,7 +42,7 @@ return self;
 }
 namespace A {
 export type Input = {
-"x": number;
+x: number;
 };
 }
 
@@ -54,7 +54,7 @@ return self;
 }
 namespace B {
 export type Input = {
-"y": string;
+y: string;
 };
 }
 
@@ -68,8 +68,8 @@ return self;
 }
 namespace C {
 export type Input = {
-"x": number;
-"y": string;
-"z": boolean;
+x: number;
+y: string;
+z: boolean;
 };
 }

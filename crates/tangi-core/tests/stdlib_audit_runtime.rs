@@ -1064,16 +1064,16 @@ for (const filter of [ordered, orderedPipe]) {
 fn stdlib_audit_maps_and_sets_keep_identity_and_insertion_order() {
     strict_run(
         r#"
-export fn removeKey(xs: Map<number, string>, key: number) { xs |> Map.remove(key) }
-export fn removeItem(xs: Set<number>, item: number) { xs |> Set.remove(item) }
+export fn removeKey(xs: Map<number, string>, key: number) { xs |> Map.without(key) }
+export fn removeItem(xs: Set<number>, item: number) { xs |> Set.without(item) }
 export fn values(xs: Map<string, number>): Map<string, string> { xs |> Map.mapValues((v, k) => `${k}:${v}`) }
 export fn selected(xs: Map<string, number>) { xs |> Map.filter((v, k) => v > 1 && k != "skip") }
 export fn mapped(xs: Set<number>): Set<string> { xs |> Set.map((v) => if v > 1 { "many" } else { "one" }) }
 export fn filtered(xs: Set<number>) { xs |> Set.filter((v) => v > 1) }
 export fn direct(xs: Map<string, number>) { Map.mapValues(xs, (v, k) => `${k}:${v}`) }
 export fn bare(xs: Set<number>) { xs |> map((v) => v + 1) |> filter((v) => v > 2) }
-export fn removeGeneric<K, V>(xs: Map<K, V>, key: K): Map<K, V> { xs |> Map.remove(key) }
-export fn removeGenericItem<T>(xs: Set<T>, item: T): Set<T> { xs |> Set.remove(item) }
+export fn removeGeneric<K, V>(xs: Map<K, V>, key: K): Map<K, V> { xs |> Map.without(key) }
+export fn removeGenericItem<T>(xs: Set<T>, item: T): Set<T> { xs |> Set.without(item) }
 type Scores = Map<string, number>
 export fn aliasValues(xs: Scores) { xs |> Map.mapValues((v, k) => `${k}:${v}`) }
 "#,
@@ -1234,8 +1234,8 @@ fn stdlib_audit_collection_templates_do_not_capture_source_names() {
         r#"
 export fn zipNames(_a: Array<number>, _b: Array<string>) { Array.zip(_a, _b) }
 export fn chunkNames(_a: Array<number>, _n: number) { Array.chunk(_a, _n) }
-export fn removeMapName(_m: Map<string, number>, key: string) { Map.remove(_m, key) }
-export fn removeSetName(_s: Set<number>, value: number) { Set.remove(_s, value) }
+export fn removeMapName(_m: Map<string, number>, key: string) { Map.without(_m, key) }
+export fn removeSetName(_s: Set<number>, value: number) { Set.without(_s, value) }
 export fn mappedCapture(xs: Map<string, number>, _k: string, _v: number) {
     xs |> Map.mapValues((value, key) => `${_k}:${_v}:${key}:${value}`)
 }

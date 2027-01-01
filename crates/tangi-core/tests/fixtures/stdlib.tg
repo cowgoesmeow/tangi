@@ -96,8 +96,8 @@ const _json_parsed = JSON.parse("{}")
 // ── Set ────────────────────────────────────────────────────
 const _set = Set.fromArray([1, 2, 3])
 const _set_arr = Set.toArray(_set)
-const _set_added = Set.add(_set, 4)
-const _set_removed = Set.remove(_set, 2)
+const _set_added = Set.with(_set, 4)
+const _set_removed = Set.without(_set, 2)
 const _set_has = Set.has(_set, 1)
 const _set_size = Set.size(_set)
 const _set_empty = Set.isEmpty(_set)
@@ -107,7 +107,7 @@ const _set_inter = Set.intersect(_set, _set2)
 const _set_diff = Set.diff(_set, _set2)
 
 // ── Date ──────────────────────────────────────────────────
-const _date_now = Date.now()
+const _date_now = Date.fromMillis(Date.now())
 const _date_from = Date.from("2024-01-15")
 const _date_from_ms = Date.fromMillis(1705276800000)
 const _date_year = Date.year(_date_now)
@@ -129,4 +129,4 @@ const _pipe_chain = [1, 2, 3, 4, 5]
 const _pipe_opt = Some(10) |> Option.map((n) => n + 1)
 const _pipe_str = "  hello  " |> String.trim
 const _pipe_num = "42" |> Number.parse
-const _pipe_date = Date.now() |> Date.toIso
+const _pipe_date = Date.fromMillis(Date.now()) |> Date.toIso

@@ -36,17 +36,17 @@ function __tangiEq(a: unknown, b: unknown): boolean {
   });
 }
 
-const _sorted = [...[3, 1, 2]].sort((a, b) => a - b);
+const _sorted = [3, 1, 2].sort();
 
 const _sorted_by = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[3, 1, 2]], ($arg0) => ((<$T extends unknown>($array: readonly $T[], $key: ($item: $T) => number | string): $T[] => [...$array].sort(($a, $b) => { const $left = $key($a); const $right = $key($b); return $left < $right ? -1 : $left > $right ? 1 : 0; }))($arg0, (n) => n)));
 
 const _mapped = [1, 2, 3].map((n) => n * 2);
 
-const _filtered = [1, 2, 3, 4].filter((n) => n > 2);
+const _filtered = [1, 2, 3, 4].filter((n): boolean => n > 2);
 
-const _found = [1, 2, 3].find((n) => (((n) as number) === (2)));
+const _found = [1, 2, 3].find((n): boolean => (((n) as number) === (2)));
 
-const _found_idx = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[1, 2, 3]], ($arg0) => ((() => { const _i = $arg0.findIndex((n) => (((n) as number) === (2))); return _i === -1 ? undefined : _i; })()));
+const _found_idx = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[1, 2, 3]], ($arg0) => ((() => { const _i = $arg0.findIndex((n): boolean => (((n) as number) === (2))); return _i === -1 ? undefined : _i; })()));
 
 const _flat_mapped = [1, 2].flatMap((n) => [n, n * 10]);
 
@@ -62,7 +62,7 @@ const _taken = [1, 2, 3, 4, 5].slice(0, 3);
 
 const _dropped = [1, 2, 3, 4, 5].slice(2);
 
-const _reversed = [...[1, 2, 3]].reverse();
+const _reversed = [1, 2, 3].reverse();
 
 const _reduced = [1, 2, 3].reduce(0, (acc, n) => acc + n);
 
@@ -198,7 +198,7 @@ const _set = new Set([1, 2, 3]);
 
 const _set_arr = [..._set];
 
-const _set_added = new Set([..._set, 4]);
+const _set_added = new Set(_set).add(4);
 
 const _set_removed = (() => { const $set = new Set(_set); $set.delete(2); return $set; })();
 
@@ -216,7 +216,7 @@ const _set_inter = new Set([..._set].filter(x => _set2.has(x)));
 
 const _set_diff = new Set([..._set].filter(x => !_set2.has(x)));
 
-const _date_now = new Date();
+const _date_now = new Date(Date.now());
 
 const _date_from = new Date("2024-01-15");
 
@@ -238,9 +238,9 @@ const _date_millis = _date_now.getTime();
 
 const _date_iso = _date_now.toISOString();
 
-const _piped = [...[3, 1, 2]].sort((a, b) => a - b);
+const _piped = [3, 1, 2].sort();
 
-const _pipe_chain = [...[1, 2, 3, 4, 5].filter((n) => n > 2).map((n) => n * 10)].reverse();
+const _pipe_chain = [1, 2, 3, 4, 5].filter((n): boolean => n > 2).map((n) => n * 10).reverse();
 
 const _pipe_opt = 10 !== undefined ? ((n) => n + 1)(10) : undefined;
 
@@ -248,4 +248,4 @@ const _pipe_str = "  hello  ".trim();
 
 const _pipe_num = ((_input: string) => { const _text = _input.trim(); if (!/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(_text)) return { ok: false as const, error: { message: `Expected a finite signed decimal number; received "${_input}"` } }; const _value = globalThis.Number(_text); return globalThis.Number.isFinite(_value) ? { ok: true as const, value: _value } : { ok: false as const, error: { message: `Expected a finite signed decimal number; received "${_input}"` } }; })("42");
 
-const _pipe_date = new Date().toISOString();
+const _pipe_date = new Date(Date.now()).toISOString();

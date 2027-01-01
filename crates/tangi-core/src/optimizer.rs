@@ -50,6 +50,7 @@ struct Session {
     options: Options,
     report: Vec<Decision>,
     source: Option<PathBuf>,
+    applied: usize,
 }
 thread_local! { static SESSION: RefCell<Session> = RefCell::default(); }
 
@@ -106,6 +107,10 @@ pub fn with_options<R>(options: Options, build: impl FnOnce() -> R) -> (R, Repor
 pub fn options() -> Options {
     SESSION.with(|s| s.borrow().options)
 }
+
+pub(crate) fn applied() -> usize {
+    SESSION.with(|s| s.borrow().applied)
+}
 /// Nondefault builds cannot reuse artifacts or a service with different options.
 pub fn requires_fresh_build() -> bool {
     let o = options();
@@ -136,6 +141,9 @@ pub(crate) fn record(
 ) {
     SESSION.with(|s| {
         let mut s = s.borrow_mut();
+        if decision == "applied" {
+            s.applied += 1;
+        }
         if !s.options.explain {
             return;
         }

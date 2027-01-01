@@ -7,6 +7,7 @@ use super::{
 };
 
 struct FunctionHeader {
+    contracts: Vec<Type>,
     parameters: Vec<Type>,
     result: Type,
     required: usize,
@@ -138,6 +139,58 @@ impl Checker {
                 _ => None,
             })
             .collect();
+
+        for item in &program.items {
+            if let ItemKind::Function(function) = &item.kind
+                && (function.exported || defaults.iter().any(|export| export.name == function.name))
+                && !self.has_error_within_span(item.span)
+                && let Some(Type::Function { return_type, .. }) =
+                    self.env.lookup(&function.name).cloned()
+            {
+                self.warn_public_return(function, &return_type, item.span);
+                self.expr_types
+                    .resolution_mut()
+                    .public_returns
+                    .insert(function.body.id, return_type);
+            }
+            if let ItemKind::ForBlock(block) = &item.kind
+                && let Some(owner) = block.type_name.base_name()
+                && block.trait_name.is_none()
+            {
+                for function in &block.functions {
+                    if !function.exported
+                        || function.internal
+                        || self.has_error_within_span(function.body.span)
+                        || matches!(
+                            self.contract_method(&owner, &function.name, function.body.span),
+                            Some(Type::Function { .. })
+                        )
+                    {
+                        continue;
+                    }
+                    let signature = self
+                        .struct_methods
+                        .get(&function.name)
+                        .and_then(|methods| methods.get(&owner))
+                        .map(|method| method.signature.clone())
+                        .or_else(|| {
+                            self.for_block_overloads
+                                .get(&function.name)
+                                .and_then(|methods| {
+                                    methods.iter().find(|(receiver, _)| receiver == &owner)
+                                })
+                                .map(|(_, signature)| signature.clone())
+                        });
+                    if let Some(Type::Function { return_type, .. }) = signature {
+                        self.warn_public_return(function, &return_type, function.body.span);
+                        self.expr_types
+                            .resolution_mut()
+                            .public_returns
+                            .insert(function.body.id, return_type);
+                    }
+                }
+            }
+        }
 
         for decl in defaults.iter().skip(1) {
             self.emit_error_with_help(
@@ -333,9 +386,15 @@ impl Checker {
         }
         // Resolve the type annotation first so we can use it for bidirectional inference
         let declared_type = decl.type_ann.as_ref().map(|t| self.resolve_type(t));
+        let contracts = self.contract_types(&decl.satisfies, span);
 
         // Propagate the declared type as expected_type for Ok/Err inference
         let prev_expected = self.ctx.expected_type.take();
+        if declared_type.is_none()
+            && let [contract] = contracts.as_slice()
+        {
+            self.ctx.expected_type = Some(contract.clone());
+        }
         if let Some(ref dt) = declared_type {
             self.ctx.expected_type = Some(dt.clone());
         }
@@ -352,6 +411,7 @@ impl Checker {
 
         self.ctx.expected_type = prev_expected;
 
+        self.verify_contracts(&contracts, &value_type, span);
         // Refine None: if value is Option<Unknown> and declared type is Option<T>,
         // Refine None: record the concrete Option type for hover
         if let Some(ref declared) = declared_type
@@ -686,6 +746,16 @@ impl Checker {
         }
 
         for f in fields {
+            if self.class_private_storage(final_type, Some(&f.field)) {
+                self.emit_error(
+                    format!("private field `{}` cannot be destructured", f.field),
+                    span,
+                    ErrorCode::TypeMismatch,
+                    "access private storage through a class method",
+                );
+                self.define_const_binding(f.bound_name(), Type::Error, false, span);
+                continue;
+            }
             if self.sensitive_field(final_type, &f.field, &mut std::collections::HashSet::new()) {
                 self.sensitive_bindings
                     .entry(span)
@@ -993,7 +1063,11 @@ impl Checker {
         {
             let mut hydrator = super::hydrator::Hydrator::new();
             for tp in &decl.type_params {
-                if !tp.bounds.is_empty() {
+                if tp
+                    .bounds
+                    .iter()
+                    .any(|bound| self.traits.trait_defs.contains_key(bound.as_str()))
+                {
                     continue;
                 }
                 let g = hydrator.generic_for(&tp.name, &mut self.next_var);
@@ -1012,33 +1086,21 @@ impl Checker {
                 .collect(),
         );
 
-        // Register generic type parameters so they're recognized during type resolution
+        // Trait bounds keep their dispatch path; structural constraints share
+        // the same metadata registration as imported generic signatures.
         for tp in &decl.type_params {
             self.env.define(&tp.name, Type::Named(tp.name.clone()));
-            if !tp.bounds.is_empty() {
-                // Validate each bound is a known trait
-                for bound in &tp.bounds {
-                    if !self.traits.trait_defs.contains_key(bound.as_str()) {
-                        self.emit_error_with_help(
-                            format!("unknown trait `{bound}`"),
-                            decl.params
-                                .first()
-                                .and_then(|p| p.type_ann.as_ref())
-                                .map(|t| t.span)
-                                .unwrap_or(span),
-                            ErrorCode::UnknownTrait,
-                            "not defined",
-                            "check the spelling or define this trait",
-                        );
-                    } else {
-                        // Mark the trait name as used (not flagged as unused import)
-                        self.unused.used_names.insert(bound.clone());
-                    }
+            for bound in &tp.bounds {
+                if self.traits.trait_defs.contains_key(bound.as_str()) {
+                    self.unused.used_names.insert(bound.clone());
                 }
+            }
+            if !tp.bounds.is_empty() {
                 self.env
                     .define_type_param_bounds(&tp.name, tp.bounds.clone());
             }
         }
+        self.register_generic_metadata(&decl.name, &decl.type_params, &decl.params, span);
 
         for param in &decl.params {
             if let Some(type_ann) = &param.type_ann
@@ -1089,13 +1151,20 @@ impl Checker {
         };
 
         // Define function in outer scope before checking body
+        let contracts = self.contract_types(&decl.satisfies, span);
+        let contextual = match contracts.as_slice() {
+            [Type::Function { params, .. }] => Some(params),
+            _ => None,
+        };
         let param_types: Vec<_> = decl
             .params
             .iter()
-            .map(|p| {
+            .enumerate()
+            .map(|(index, p)| {
                 p.type_ann
                     .as_ref()
                     .map(|t| self.resolve_type(t))
+                    .or_else(|| contextual.and_then(|types| types.get(index)).cloned())
                     .unwrap_or_else(|| self.fresh_type_var())
             })
             .collect();
@@ -1132,6 +1201,7 @@ impl Checker {
             parameters: param_types,
             result: return_type,
             required: required_params,
+            contracts,
             generics: std::mem::replace(&mut self.active_type_params, prev_type_params),
         }
     }
@@ -1139,6 +1209,7 @@ impl Checker {
     #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
     fn check_function_body(&mut self, decl: &FunctionDecl, span: Span, header: FunctionHeader) {
         let FunctionHeader {
+            contracts,
             parameters: param_types,
             result: return_type,
             required: required_params,
@@ -1207,6 +1278,7 @@ impl Checker {
         }
 
         // Check body
+        let dispatch = self.prepare_dispatch(decl, &param_types);
         self.ctx.propagation = decl.return_type.is_none().then(super::Propagation::default);
         let body_type =
             if self.ctx.current_return_type.as_ref().is_some_and(|ty| {
@@ -1217,6 +1289,9 @@ impl Checker {
                 self.check_expr(&decl.body)
             };
         let uses_await = super::body_has_promise_await(&decl.body);
+        if let Some(slot) = dispatch {
+            self.finish_dispatch(decl, slot, span, decl.async_fn || uses_await);
+        }
         let body_type = self.finish_propagation(&decl.body, body_type, decl.async_fn || uses_await);
         // An explicit async payload contract constrains a still-unknown value
         // before adoption turns it into a deferred `Awaited` application.
@@ -1253,6 +1328,27 @@ impl Checker {
         } else {
             body_type.clone()
         };
+        if !contracts.is_empty() {
+            let actual = Type::Function {
+                params: param_types.clone(),
+                required_params,
+                return_type: Arc::new(effective_body_type.clone()),
+            };
+            for (name, contract) in decl.satisfies.iter().zip(&contracts) {
+                // Native contracts compare the entire overload set, not TSRS's first projected signature.
+                if decl.overload
+                    && self.env.lookup_def_span(name).is_some_and(|id| {
+                        self.expr_types
+                            .resolution()
+                            .foreign_imports
+                            .contains_key(&id)
+                    })
+                {
+                    continue;
+                }
+                self.verify_contracts(std::slice::from_ref(contract), &actual, span);
+            }
+        }
         if let Err(super::unify::UnifyError::InfiniteType) =
             super::unify::unify(&return_type, &effective_body_type)
         {

@@ -4,7 +4,16 @@ use super::{
 };
 
 impl Lowerer<'_> {
-    pub(super) fn lower_match_arm(&mut self, node: &SyntaxNode) -> Option<MatchArm> {
+    pub(super) fn lower_match_arms(&mut self, node: &SyntaxNode, arms: &mut Vec<MatchArm>) {
+        // Lower each alternative independently: expression IDs must not alias.
+        for pattern in node.children().filter(|n| n.kind() == SyntaxKind::PATTERN) {
+            if let Some(arm) = self.lower_match_arm(node, &pattern) {
+                arms.push(arm);
+            }
+        }
+    }
+
+    fn lower_match_arm(&mut self, node: &SyntaxNode, selected: &SyntaxNode) -> Option<MatchArm> {
         let span = self.node_span(node);
         let mut pattern = None;
         let mut guard = None;
@@ -13,7 +22,7 @@ impl Lowerer<'_> {
         for child in node.children() {
             match child.kind() {
                 SyntaxKind::PATTERN => {
-                    if pattern.is_none() {
+                    if &child == selected {
                         pattern = self.lower_pattern(&child);
                     }
                 }
@@ -31,6 +40,44 @@ impl Lowerer<'_> {
         // If body wasn't found in child nodes, check tokens after ->
         if body.is_none() {
             body = self.lower_token_expr_after_arrow(node);
+        }
+        if let Some(target) = selected
+            .children()
+            .find(|n| n.kind() == SyntaxKind::TYPE_EXPR)
+        {
+            let name = format!("$is{}", span.start);
+            let ty = self.lower_type_expr(&target)?;
+            let target = self.expr(
+                crate::parser::ast::ExprKind::Identifier(crate::parser::ast::type_expr_to_string(
+                    &ty,
+                )),
+                self.node_span(&target),
+            );
+            let value = self.expr(crate::parser::ast::ExprKind::Identifier(name.clone()), span);
+            let test = self.expr(
+                crate::parser::ast::ExprKind::Binary {
+                    left: Box::new(value),
+                    op: crate::parser::ast::BinOp::Is,
+                    right: Box::new(target),
+                },
+                span,
+            );
+            guard = Some(if let Some(guard) = guard {
+                self.expr(
+                    crate::parser::ast::ExprKind::Binary {
+                        left: Box::new(test),
+                        op: crate::parser::ast::BinOp::And,
+                        right: Box::new(guard),
+                    },
+                    span,
+                )
+            } else {
+                test
+            });
+            pattern = Some(Pattern {
+                kind: PatternKind::Binding(name),
+                span,
+            });
         }
 
         Some(MatchArm {

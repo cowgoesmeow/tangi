@@ -27,6 +27,12 @@ pub struct Arm {
 
 #[derive(Debug)]
 pub enum Step {
+    For {
+        bindings: Vec<String>,
+        iterable: TypedExpr,
+        body: Box<Plan>,
+        is_async: bool,
+    },
     Try {
         name: String,
         ty: std::sync::Arc<crate::checker::Type>,
@@ -381,6 +387,22 @@ impl Builder<'_> {
         let mut steps = Vec::new();
         let mut value = expr.clone();
         match &expr.kind {
+            ExprKind::For {
+                bindings,
+                iterable,
+                body,
+                is_async,
+            } => {
+                let iterable = self.capture(iterable, &mut steps);
+                let body = Box::new(self.lower(body));
+                steps.push(Step::For {
+                    bindings: bindings.clone(),
+                    iterable,
+                    body,
+                    is_async: *is_async,
+                });
+                value.kind = ExprKind::Unit;
+            }
             ExprKind::Try {
                 body,
                 catch,
@@ -591,6 +613,7 @@ fn contains_control_flow(expr: &TypedExpr, predicate: fn(&TypedExpr) -> bool) ->
     };
     let part_contains = |part: &crate::parser::ast::TypedTemplatePart| matches!(part, TemplatePart::Expr(value) if contains(value));
     match &expr.kind {
+        ExprKind::For { iterable, body, .. } => contains(iterable) || contains(body),
         ExprKind::Try {
             body,
             catch,

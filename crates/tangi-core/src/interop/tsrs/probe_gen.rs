@@ -40,18 +40,23 @@ pub(super) fn generate_probe(
     plan_probe(program, resolved_imports, ts_imports).source
 }
 
-fn function_type_params_to_ts(params: &[crate::parser::ast::TypeParam]) -> String {
+pub(super) fn function_type_params_to_ts(params: &[crate::parser::ast::TypeParam]) -> String {
     if params.is_empty() {
         return String::new();
     }
     let parameters = params
         .iter()
         .map(|param| {
-            if param.bounds.is_empty() {
-                param.name.clone()
-            } else {
-                format!("{} extends {}", param.name, param.bounds.join(" & "))
+            let mut rendered = param.name.clone();
+            if !param.bounds.is_empty() {
+                rendered.push_str(" extends ");
+                rendered.push_str(&param.bounds.join(" & "));
             }
+            if let Some(default) = &param.default {
+                rendered.push_str(" = ");
+                rendered.push_str(&type_expr_to_ts(default));
+            }
+            rendered
         })
         .collect::<Vec<_>>();
     format!("<{}>", parameters.join(", "))
@@ -120,7 +125,7 @@ pub(super) fn imported_type_context(
                 serde_json::Value::from(module),
             ));
         }
-        source.push_str(&format!("namespace $producer{index} {{\n"));
+        source.push_str(&format!("declare namespace $producer{index} {{\n"));
         for (dependency, (_, import)) in scope.foreign_imports.iter().enumerate() {
             for spec in &import.specifiers {
                 let local = spec.alias.as_deref().unwrap_or(&spec.name);
@@ -136,8 +141,12 @@ pub(super) fn imported_type_context(
         }
         for decl in &scope.declarations {
             source.push_str("export ");
-            source.push_str(&type_decl_to_ts(decl));
-            source.push('\n');
+            // The namespace is already ambient. Its generated constructor
+            // declarations must not add another 'declare' modifier (TS1038).
+            for line in type_decl_to_ts(decl).lines() {
+                source.push_str(line.strip_prefix("declare ").unwrap_or(line));
+                source.push('\n');
+            }
         }
         source.push_str("}\n");
     }
@@ -1882,6 +1891,10 @@ fn collect_member_accesses_expr(
     accesses: &mut Vec<(String, String)>,
 ) {
     match &expr.kind {
+        ExprKind::For { iterable, body, .. } => {
+            collect_member_accesses_expr(iterable, imported_names, accesses);
+            collect_member_accesses_expr(body, imported_names, accesses);
+        }
         ExprKind::Member { object, field } => {
             if let ExprKind::Identifier(name) = &object.kind
                 && imported_names.contains_key(name)
@@ -2429,6 +2442,9 @@ fn named_type_expr_to_ts(name: &str, type_args: &[TypeExpr]) -> String {
     if let [target] = type_args {
         let target = type_expr_to_ts(target);
         match name {
+            "Secret" => {
+                return format!("{{ reveal(): {target}; toJSON(): string; toString(): string }}");
+            }
             "KeyOf" => return format!("keyof ({target})"),
             "ElementOf" => return format!("({target})[number]"),
             "ValueOf" => return format!("({target})[keyof ({target})]"),
@@ -2579,7 +2595,7 @@ fn expr_to_ts_approx(expr: &Expr) -> String {
             {
                 let args_str: Vec<String> = args.iter().map(arg_to_ts_approx).collect();
                 match (module.as_str(), field.as_str()) {
-                    ("Date", "now") => return "new Date()".to_string(),
+                    ("Date", "now") => return "Date.now()".to_string(),
                     ("Date", "from" | "fromMillis") if args_str.len() == 1 => {
                         return format!("new Date({})", args_str[0]);
                     }
@@ -2628,7 +2644,7 @@ fn expr_to_ts_approx(expr: &Expr) -> String {
 }
 
 /// Check if a name is a Tangi stdlib module (Date, Console, Math, etc.)
-/// whose methods compile to different TypeScript (e.g. Date.now() → new Date()).
+/// whose convenience methods compile to different TypeScript (for example Date.from).
 fn is_stdlib_module(name: &str) -> bool {
     matches!(name, "Date" | "Console" | "Math" | "JSON")
 }

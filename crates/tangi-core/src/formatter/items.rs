@@ -336,8 +336,7 @@ impl Formatter<'_> {
         pretty::concat(parts)
     }
 
-    #[allow(clippy::unused_self)]
-    fn fmt_type_params(&self, node: &SyntaxNode) -> Document {
+    fn fmt_type_params(&mut self, node: &SyntaxNode) -> Document {
         let mut in_angle = false;
         let mut started = false;
         let mut parts = Vec::new();
@@ -365,6 +364,9 @@ impl Formatter<'_> {
                     SyntaxKind::COLON if in_angle => {
                         parts.push(pretty::str(": "));
                     }
+                    SyntaxKind::EQUAL if in_angle => {
+                        parts.push(pretty::str(" = "));
+                    }
                     SyntaxKind::COMMA if in_angle => {
                         comma = true;
                     }
@@ -372,6 +374,13 @@ impl Formatter<'_> {
                     SyntaxKind::L_PAREN if !started => return pretty::nil(),
                     _ => {}
                 }
+            } else if in_angle
+                && let Some(child) = token.as_node()
+                && let Some(default) = child
+                    .children()
+                    .find(|node| node.kind() == SyntaxKind::TYPE_EXPR)
+            {
+                parts.push(self.fmt_type_expr(&default));
             }
         }
         pretty::nil()
@@ -697,6 +706,22 @@ impl Formatter<'_> {
 
     #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
     pub(crate) fn fmt_type_expr(&mut self, node: &SyntaxNode) -> Document {
+        if node
+            .children_with_tokens()
+            .filter_map(|child| child.into_token())
+            .any(|token| token.kind() == SyntaxKind::IDENT && token.text() == "is")
+        {
+            let mut types = node
+                .children()
+                .filter(|child| child.kind() == SyntaxKind::TYPE_EXPR);
+            if let (Some(parameter), Some(target)) = (types.next(), types.next()) {
+                return pretty::concat([
+                    self.fmt_type_expr(&parameter),
+                    pretty::str(" is "),
+                    self.fmt_type_expr(&target),
+                ]);
+            }
+        }
         if self.has_token(node, SyntaxKind::NUMBER) || self.has_token(node, SyntaxKind::BOOL) {
             return pretty::str(
                 node.children_with_tokens()

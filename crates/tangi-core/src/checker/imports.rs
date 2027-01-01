@@ -99,6 +99,10 @@ impl Checker {
 
         for spec in &decl.specifiers {
             let effective_name = spec.alias.as_deref().unwrap_or(&spec.name);
+            if let Some(params) = self.dts_generic_params.get(&spec.name).cloned() {
+                self.dts_generic_params
+                    .insert(effective_name.to_string(), params);
+            }
             // Trait imports: plain `import { Display }` now activates
             // every `impl Display for T { ... }` in the import's transitive
             // closure. No separate `import { for Display }` needed.
@@ -116,6 +120,14 @@ impl Checker {
                 if let Some(ty) = self.lookup_resolved_symbol(&decl.source, &spec.name, resolved) {
                     if let Some(params) = self.imported_fn_type_params.get(&spec.name).cloned() {
                         self.imported_fn_type_params
+                            .insert(effective_name.to_string(), params);
+                    }
+                    if let Some(defaults) = self.fn_generic_defaults.get(&spec.name).cloned() {
+                        self.fn_generic_defaults
+                            .insert(effective_name.to_string(), defaults);
+                    }
+                    if let Some(params) = self.fn_inference_params.get(&spec.name).cloned() {
+                        self.fn_inference_params
                             .insert(effective_name.to_string(), params);
                     }
                     ty
@@ -208,6 +220,35 @@ impl Checker {
                 self.fn_param_names.insert(
                     alias.clone(),
                     f.params.iter().map(|p| p.name.clone()).collect(),
+                );
+            }
+            if let Some(dispatch) = resolved
+                .as_ref()
+                .and_then(|module| module.function_decls.iter().find(|f| f.name == spec.name))
+                .and_then(|f| f.dispatch.as_ref())
+            {
+                let cases = dispatch
+                    .cases
+                    .iter()
+                    .map(|(key, value)| (self.resolve_type(key), self.resolve_type(value)))
+                    .collect();
+                self.imported_dispatch.insert(
+                    spec.span,
+                    super::overload::DispatchSignature {
+                        slot: dispatch.slot,
+                        cases,
+                    },
+                );
+            }
+            if let Some(function) = resolved
+                .as_ref()
+                .and_then(|module| module.function_decls.iter().find(|f| f.name == spec.name))
+                && let Some((parameter, target)) = &function.predicate
+                && let Some(index) = function.params.iter().position(|p| &p.name == parameter)
+            {
+                self.checked_predicates.insert(
+                    effective_name.to_owned(),
+                    (spec.span, index, parameter.clone(), target.clone()),
                 );
             }
             self.env.define_with_span(effective_name, ty, spec.span);

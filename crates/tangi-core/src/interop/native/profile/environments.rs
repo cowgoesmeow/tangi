@@ -86,6 +86,7 @@ impl Group<'_> {
                 project: self.handles[index],
                 file,
                 source: text,
+                revision: None,
             };
             let diagnostics = snapshot.diagnostics().unwrap();
             self.queries += 1;

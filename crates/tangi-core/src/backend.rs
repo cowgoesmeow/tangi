@@ -34,19 +34,47 @@ pub(crate) fn generate(
 // A template can expand one expression into several target nodes. Scope
 // markers restore the enclosing origin after each nested expression, even
 // when lowering emits operands in a different order than they were written.
-struct Origins {
+struct Origins<'a> {
     marks: Vec<(usize, Origin)>,
     has_integers: bool,
+    source: &'a str,
+    tokens: Vec<Origin>,
 }
 
-impl Origins {
+impl Origins<'_> {
     fn lookup(&self, offset: usize) -> Origin {
         let index = self.marks.partition_point(|(start, _)| *start <= offset);
         self.marks[index - 1].1
     }
+
+    fn identifier(&self, name: &str, generated: Span) -> Span {
+        let origin = self.lookup(generated.start as usize);
+        let first = self
+            .tokens
+            .partition_point(|token| token.end <= origin.start);
+        self.tokens[first..]
+            .iter()
+            .take_while(|token| token.start < origin.end)
+            .find(|token| self.source.get(token.start..token.end) == Some(name))
+            .map_or_else(|| at(origin), |token| at(*token))
+    }
 }
 
-impl VisitMut<'_> for Origins {
+impl VisitMut<'_> for Origins<'_> {
+    fn visit_binding_identifier(&mut self, identifier: &mut oxc_ast::ast::BindingIdentifier<'_>) {
+        identifier.span = self.identifier(identifier.name.as_str(), identifier.span);
+    }
+
+    fn visit_identifier_name(&mut self, identifier: &mut oxc_ast::ast::IdentifierName<'_>) {
+        identifier.span = self.identifier(identifier.name.as_str(), identifier.span);
+    }
+
+    fn visit_identifier_reference(
+        &mut self,
+        identifier: &mut oxc_ast::ast::IdentifierReference<'_>,
+    ) {
+        identifier.span = self.identifier(identifier.name.as_str(), identifier.span);
+    }
     fn visit_numeric_literal(&mut self, literal: &mut oxc_ast::ast::NumericLiteral<'_>) {
         self.has_integers |= readable_integer(literal.value) && literal.value % 1000.0 == 0.0;
         self.visit_span(&mut literal.span);
@@ -262,10 +290,6 @@ pub(crate) fn emit(
     let ast = AstBuilder::new(&arena);
     let kind = SourceType::ts().with_jsx(has_jsx);
     let module_span = Origin::new(0, source.len(), 1, 1);
-    let mut origins = Origins {
-        marks: vec![(0, module_span)],
-        has_integers: false,
-    };
     let mut stack = Vec::new();
     // Index real token endpoints once: CST expression spans can include comments,
     // and Oxc maps closing tokens to span.end.
@@ -278,10 +302,17 @@ pub(crate) fn emit(
         }
         tokens.push(token.span);
     }
+    let mut origins = Origins {
+        marks: vec![(0, module_span)],
+        has_integers: false,
+        source,
+        tokens,
+    };
     let mut text = String::with_capacity(source.len());
     for (origin, fragment) in fragments {
         origins.marks.push((text.len(), origin));
         let mut current = origin;
+        let tokens = &origins.tokens;
         fragment.render_mapped(&mut text, |out, mark| {
             current = if let Some(mut inner) = mark {
                 // Preserve origins inside a single token (e.g. template

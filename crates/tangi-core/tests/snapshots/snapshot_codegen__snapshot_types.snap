@@ -12,9 +12,9 @@ return self;
 }
 namespace User {
 export type Input = {
-"id": string;
-"name": string;
-"email": string;
+id: string;
+name: string;
+email: string;
 };
 }
 

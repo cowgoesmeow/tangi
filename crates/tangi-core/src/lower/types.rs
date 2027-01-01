@@ -131,8 +131,13 @@ impl Lowerer<'_> {
     pub(super) fn lower_record_field(&mut self, node: &SyntaxNode) -> Option<RecordField> {
         let span = self.node_span(node);
         let idents = self.collect_idents_direct(node);
-        let readonly = idents.len() > 1 && idents.first().is_some_and(|name| name == "readonly");
-        let name = idents.get(usize::from(readonly))?.clone();
+        let modifiers = idents
+            .iter()
+            .take(idents.len().saturating_sub(1))
+            .take_while(|name| matches!(name.as_str(), "readonly" | "private"))
+            .count();
+        let readonly = idents[..modifiers].iter().any(|name| name == "readonly");
+        let name = idents.get(modifiers)?.clone();
 
         let mut type_ann = None;
         for child in node.children() {

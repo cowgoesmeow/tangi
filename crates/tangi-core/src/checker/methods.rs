@@ -72,6 +72,9 @@ impl Checker {
             .collect();
         let receiver = self.resolve_type(&block.type_name);
         for func in &block.functions {
+            if func.name == "constructor" && info.attrs.class.is_some() {
+                continue;
+            }
             if matches!(&info.def, TypeDef::Union(variants) if variants.iter().any(|variant| variant.name == func.name))
             {
                 self.emit_error(
@@ -85,7 +88,11 @@ impl Checker {
                 );
                 continue;
             }
-            if !imported {
+            if !imported
+                && self
+                    .contract_method(name, &func.name, func.body.span)
+                    .is_none()
+            {
                 self.validate_non_self_params_have_types(&func.params, "impl method", &func.name);
             }
             if func.params.iter().skip(1).any(|p| p.name == "self") {
@@ -163,16 +170,40 @@ impl Checker {
         imported: bool,
         span: super::Span,
     ) -> Type {
+        let expected = match receiver {
+            Type::Named(owner) | Type::Applied { name: owner, .. } => {
+                self.contract_method(owner, &func.name, span)
+            }
+            _ => None,
+        };
+        let contextual = match &expected {
+            Some(Type::Function {
+                params,
+                return_type,
+                ..
+            }) => Some((params, return_type)),
+            _ => None,
+        };
         let params = func
             .params
             .iter()
-            .map(|p| {
+            .enumerate()
+            .map(|(index, p)| {
                 if p.name == "self" {
                     receiver.clone()
                 } else {
                     p.type_ann
                         .as_ref()
                         .map(|t| self.resolve_type(t))
+                        .or_else(|| {
+                            contextual
+                                .and_then(|(params, _)| {
+                                    params.get(index.saturating_sub(usize::from(
+                                        func.params.first().is_some_and(|p| p.name == "self"),
+                                    )))
+                                })
+                                .cloned()
+                        })
                         .unwrap_or(Type::Unknown)
                 }
             })
@@ -181,6 +212,7 @@ impl Checker {
             .return_type
             .as_ref()
             .map(|t| self.resolve_type(t))
+            .or_else(|| contextual.map(|(_, result)| result.as_ref().clone()))
             .unwrap_or_else(|| {
                 if imported {
                     Type::Unknown
@@ -223,8 +255,18 @@ impl Checker {
         {
             return false;
         }
+        let outer_class = self.lexical_class.replace(name.clone());
         let outer = std::mem::take(&mut self.active_type_params);
         for func in &block.functions {
+            if func.name == "constructor"
+                && self
+                    .env
+                    .lookup_type(name)
+                    .is_some_and(|info| info.attrs.class.is_some())
+            {
+                self.check_class_constructor(name, func);
+                continue;
+            }
             let Some(method) = self
                 .struct_methods
                 .get(&func.name)
@@ -249,7 +291,30 @@ impl Checker {
                 ..
             } = &method.signature
             {
+                for (param, ty) in func.params.iter().zip(params) {
+                    if param.type_ann.is_none() && param.name != "self" {
+                        if let Some(annotation) =
+                            super::inferred_type_annotation(ty, param.span, &mut |id| {
+                                format!("T{id}")
+                            })
+                        {
+                            self.expr_types
+                                .resolution_mut()
+                                .inferred_params
+                                .insert(param.span, annotation);
+                        }
+                    }
+                }
                 self.check_method_body(func, params, return_type);
+                if func.return_type.is_none()
+                    && self
+                        .contract_method(name, &func.name, func.body.span)
+                        .is_some()
+                    && let Some(actual) = self.expr_types.get(&func.body.id).cloned()
+                    && !self.types_compatible(return_type, actual.as_ref())
+                {
+                    self.emit_error(format!("method `{name}.{}` does not return the result required by its contract", func.name), func.body.span, ErrorCode::TypeMismatch, "return a value matching the contextual return type");
+                }
                 self.record_inferred_method_return(func, return_type);
             }
             for param in &func.type_params {
@@ -257,6 +322,7 @@ impl Checker {
             }
         }
         self.active_type_params = outer;
+        self.lexical_class = outer_class;
         true
     }
 }

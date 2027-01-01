@@ -518,9 +518,17 @@ pub struct ImportTypeScope {
     pub foreign_type_names: Vec<String>,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ImportedDispatch {
+    pub slot: usize,
+    pub cases: Vec<(TypeExpr, TypeExpr)>,
+}
+
 /// An imported callable carries its contract, never its implementation tree.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ImportedFunction {
+    #[serde(default)]
+    pub dispatch: Option<ImportedDispatch>,
     pub exported: bool,
     pub async_fn: bool,
     pub name: String,
@@ -529,6 +537,7 @@ pub struct ImportedFunction {
     #[serde(default)]
     pub contracts: Vec<crate::parser::ast::Contract>,
     pub return_type: Option<TypeExpr>,
+    pub predicate: Option<(String, TypeExpr)>,
 }
 
 impl From<&FunctionDecl> for ImportedFunction {
@@ -540,7 +549,9 @@ impl From<&FunctionDecl> for ImportedFunction {
             type_params: decl.type_params.clone(),
             params: decl.params.clone(),
             contracts: decl.contracts.clone(),
+            dispatch: None,
             return_type: decl.return_type.clone(),
+            predicate: decl.predicate.clone(),
         }
     }
 }
@@ -1524,10 +1535,11 @@ fn resolve_from_source<'a>(
         ItemKind::TypeDecl(decl) => decl.attrs.brand && !decl.attrs.validators.is_empty(),
         ItemKind::Function(decl) => {
             decl.exported
-                && ((decl.return_type.is_none()
-                    && (decl.async_fn
-                        || crate::checker::body_has_promise_await(&decl.body)
-                        || may_return_literal(&decl.body, false)))
+                && (decl.overload
+                    || (decl.return_type.is_none()
+                        && (decl.async_fn
+                            || crate::checker::body_has_promise_await(&decl.body)
+                            || may_return_literal(&decl.body, false)))
                     || decl.params.iter().any(|param| param.type_ann.is_none()))
         }
         ItemKind::ForBlock(block) => block
@@ -1556,11 +1568,37 @@ fn resolve_from_source<'a>(
                 let resolution = types.resolution();
                 if !decl.exported
                     || !(decl.params.iter().any(|param| param.type_ann.is_none())
+                        || decl.overload
                         || resolution.inferred_returns.contains_key(&decl.body.id))
                 {
                     return None;
                 }
                 let mut function = ImportedFunction::from(decl);
+                if let Some(dispatch) = resolution.overloads.get(&decl.body.id) {
+                    let convert = |ty| {
+                        crate::checker::inferred_type_annotation(ty, decl.body.span, &mut |id| {
+                            resolution
+                                .generic_names
+                                .get(&id)
+                                .cloned()
+                                .unwrap_or_default()
+                        })
+                    };
+                    let cases = dispatch
+                        .cases
+                        .iter()
+                        .map(|(input, output)| Some((convert(input)?, convert(output)?)))
+                        .collect::<Option<Vec<_>>>()?;
+                    if function.return_type.is_none() && !function.async_fn {
+                        function.return_type = convert(&crate::checker::Type::TsUnion(
+                            dispatch.cases.iter().map(|(_, ty)| ty.clone()).collect(),
+                        ));
+                    }
+                    function.dispatch = Some(ImportedDispatch {
+                        slot: dispatch.slot,
+                        cases,
+                    });
+                }
                 if let Some(generics) = resolution.inferred_generics.get(&decl.body.id) {
                     function.type_params.extend(generics.iter().cloned());
                 }

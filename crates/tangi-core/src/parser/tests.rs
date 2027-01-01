@@ -1519,7 +1519,6 @@ fn legacy_declarations_and_malformed_enums_are_rejected() {
         ("typealias Shape = string", "type Name"),
         ("type Shape = | Circle(number) | Square(number)", "enum"),
         ("type SnippetId = SnippetId(number)", "enum"),
-        ("for User { fn id(self) { self.id } }", "impl"),
         ("enum Empty {}", "variant"),
         ("type Row = { count: number = 1 }", "struct"),
     ] {

@@ -207,8 +207,36 @@ impl Type {
         }
     }
 
-    /// JavaScript members available without an import-name probe. These are
-    /// distinct from the immutable Tangi Map and Number module operations.
+    pub(crate) fn iterable_element(&self, is_async: bool) -> Option<Type> {
+        let item = match self.without_readonly() {
+            Type::Array(element) | Type::Set { element } => (**element).clone(),
+            Type::Tuple(elements) => Type::TsUnion(elements.clone()),
+            Type::Map { key, value } => Type::Tuple(vec![(**key).clone(), (**value).clone()]),
+            Type::String | Type::StringLiteral(_) => Type::String,
+            Type::Foreign { name, args } | Type::Applied { name, args }
+                if matches!(
+                    name.as_str(),
+                    "Iterable"
+                        | "IterableIterator"
+                        | "ArrayIterator"
+                        | "MapIterator"
+                        | "SetIterator"
+                        | "Generator"
+                ) || (is_async
+                    && matches!(
+                        name.as_str(),
+                        "AsyncIterable" | "AsyncIterableIterator" | "AsyncGenerator"
+                    )) =>
+            {
+                args.first().cloned().unwrap_or(Type::Unknown)
+            }
+            Type::Error => Type::Error,
+            _ => return None,
+        };
+        Some(if is_async { item.awaited_type() } else { item })
+    }
+
+    /// JavaScript members available without an import-name probe.
     pub(super) fn native_member_type(&self, field: &str) -> Option<Type> {
         if let Some(inner) = self.readonly_inner() {
             if matches!(
@@ -226,6 +254,8 @@ impl Type {
                     | "add"
                     | "delete"
                     | "clear"
+                    | "getOrInsert"
+                    | "getOrInsertComputed"
             ) {
                 return None;
             }
@@ -236,10 +266,32 @@ impl Type {
                 "push" | "unshift" => (vec![(**element).clone()], Type::Number),
                 "pop" | "shift" => (vec![], Type::option_of((**element).clone())),
                 "reverse" => (vec![], self.clone()),
+                "splice" => (
+                    vec![Type::Number, Type::Number, (**element).clone()],
+                    self.clone(),
+                ),
+                "fill" => (
+                    vec![(**element).clone(), Type::Number, Type::Number],
+                    self.clone(),
+                ),
+                "copyWithin" => (vec![Type::Number, Type::Number, Type::Number], self.clone()),
+                "sort" => (
+                    vec![Type::Function {
+                        params: vec![(**element).clone(), (**element).clone()],
+                        required_params: 2,
+                        return_type: Arc::new(Type::Number),
+                    }],
+                    self.clone(),
+                ),
                 _ => return (field == "length").then_some(Type::Number),
             };
             return Some(Type::Function {
-                required_params: params.len(),
+                required_params: match field {
+                    "sort" | "push" | "unshift" => 0,
+                    "splice" | "fill" => 1,
+                    "copyWithin" => 2,
+                    _ => params.len(),
+                },
                 params,
                 return_type: Arc::new(result),
             });
@@ -253,6 +305,13 @@ impl Type {
                 "values" | "keys" => (
                     vec![],
                     Type::foreign_application("SetIterator".into(), vec![(**element).clone()]),
+                ),
+                "entries" => (
+                    vec![],
+                    Type::foreign_application(
+                        "SetIterator".into(),
+                        vec![Type::Tuple(vec![(**element).clone(), (**element).clone()])],
+                    ),
                 ),
                 _ => return None,
             };
@@ -289,6 +348,18 @@ impl Type {
             "get" => (vec![(**key).clone()], Type::option_of((**value).clone())),
             "has" | "delete" => (vec![(**key).clone()], Type::Bool),
             "set" => (vec![(**key).clone(), (**value).clone()], self.clone()),
+            "getOrInsert" => (vec![(**key).clone(), (**value).clone()], (**value).clone()),
+            "getOrInsertComputed" => (
+                vec![
+                    (**key).clone(),
+                    Type::Function {
+                        params: vec![(**key).clone()],
+                        required_params: 1,
+                        return_type: Arc::new((**value).clone()),
+                    },
+                ],
+                (**value).clone(),
+            ),
             "clear" => (vec![], Type::Unit),
             "keys" | "values" | "entries" => {
                 let item = match field {

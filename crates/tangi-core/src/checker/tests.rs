@@ -7248,10 +7248,13 @@ fn for_block_same_fn_name_different_types_no_conflict() {
             internal: false,
             async_fn: false,
             inline: false,
+            overload: false,
+            satisfies: Vec::new(),
             name: "fromRow".to_string(),
             type_params: vec![],
             contracts: vec![],
             params: vec![],
+            predicate: None,
             return_type: Some(TypeExpr {
                 kind: TypeExprKind::Named {
                     name: "Accent".to_string(),
@@ -10683,7 +10686,7 @@ fn foreign_import_const_keeps_declared_return_type() {
     let program = crate::parser::Parser::new(
         r#"
 import { addSeconds } from "date-fns"
-const now = Date.now()
+const now = Date.fromMillis(Date.now())
 const expiresAt = addSeconds(now, 5)
 const _x = expiresAt
 "#,
@@ -10820,7 +10823,7 @@ fn foreign_import_without_probe_keeps_declared_return() {
     let program = crate::parser::Parser::new(
         r#"
 import { addSeconds } from "date-fns"
-const now = Date.now()
+const now = Date.fromMillis(Date.now())
 const expiresAt = addSeconds(now, 5)
 const _x = expiresAt
 "#,
@@ -12976,7 +12979,7 @@ fn an_ambient_global_does_not_replace_a_stdlib_module() {
         Type::Record(vec![("now".to_string(), Type::String)]),
     ));
 
-    let source = "export fn f(): Date { Date.now() }";
+    let source = "export fn f(): number { Date.now() }";
     let program = Parser::new(source).parse_program().expect("parse");
     let checker = Checker::from_context(Default::default(), HashMap::new(), Some(ambient));
     let diags = checker.check(&program);
