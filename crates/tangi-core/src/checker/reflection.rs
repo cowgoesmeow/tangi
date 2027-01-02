@@ -53,14 +53,14 @@ impl Checker {
                         .collect::<Vec<_>>()
                         .join(", ")
                 );
-                (source, Type::Array(member_union(values).into()))
+                (source, Type::Tuple(values))
             })
         } else {
             self.reflection_fields(&type_args[0], &ty).map(|fields| {
                 let names = fields.iter().map(|(name, _, _, _, _)| name.clone()).collect::<Vec<_>>();
                 if field == "keys" {
                     let source = format!("[{}]", names.iter().map(|s| quote(s)).collect::<Vec<_>>().join(", "));
-                    (source, Type::Array(literal_union(names).into()))
+                    (source, Type::Tuple(names.into_iter().map(Type::StringLiteral).collect()))
                 } else {
                     let source = format!("[{}]", fields.iter().map(|(name, optional, nullable, readonly, default)| format!(
                         "{{ name: {}, optional: {optional}, nullable: {nullable}, readonly: {readonly}, hasDefault: {default} }}", quote(name)
@@ -272,6 +272,9 @@ fn primitive_test(ty: &Type) -> Option<String> {
         Type::StringLiteral(value) => format!("__value === {}", quote(value)),
         Type::NumberLiteral(value) => format!("__value === {value}"),
         Type::BoolLiteral(value) => format!("__value === {value}"),
+        Type::Array(inner) if matches!(inner.as_ref(), Type::Unknown) => {
+            "globalThis.Array.isArray(__value)".into()
+        }
         Type::TsUnion(parts) => {
             let tests = parts
                 .iter()
@@ -313,6 +316,104 @@ mod tests {
             "{diagnostics:?}"
         );
         types
+    }
+
+    #[test]
+    fn catalog_projections_and_reflection_keep_exact_positions() {
+        analyze(
+            "type Settings = { zebra: \"Z\", alpha: \"A\" }\n\
+             export fn keys(): [\"zebra\", \"alpha\"] { Type.keys<Settings>() }\n\
+             export fn values(): [\"Z\", \"A\"] { Type.values<Type.Value<Settings>>() }\n\
+             export fn key(value: Type.Key<Settings>): Type.Key<Settings> { value }\n\
+             export fn element(value: Type.Element<[\"Z\", \"A\"]>): \"Z\" | \"A\" { value }\n\
+             export fn indexed(value: Settings[\"zebra\"]): \"Z\" { value }\n\
+             export fn projected<K: Type.Key<Settings>>(value: Settings[K]): Settings[K] { value }\n\
+             export fn selected(): \"Z\" { projected<\"zebra\">(\"Z\") }\n\
+             export fn empty(): {} { {} }\n\
+             export fn map(): Map<string, number> { Map.empty<string, number>() }\n\
+             export fn set(): Set<string> { Set.empty<string>() }\n\
+             export fn inferredMap(): Map<string, number> { Map.empty() }\n\
+             export fn inferredSet(): Set<string> { Set.empty() }",
+        );
+    }
+
+    #[test]
+    fn readonly_catalog_shape_preserves_union_field_projections() {
+        analyze(
+            "struct Metadata { title: string }\n\
+             struct Definition { key: string, metadata: Metadata }\n\
+             #[satisfies(ReadonlyArray<Definition>)]\n\
+             export const catalog = readonly [\n\
+                 { key: \"home\", metadata: { title: \"Home\" } },\n\
+                 { key: \"settings\", metadata: { title: \"Settings\" } },\n\
+             ]\n\
+             type Entry = Type.Element<typeof catalog>\n\
+             type Key = Entry[\"key\"]\n\
+             export fn key(value: Key): \"home\" | \"settings\" { value }",
+        );
+    }
+
+    #[test]
+    fn readonly_catalog_shape_does_not_make_mutable_collections_readonly() {
+        let source = "struct Definition { values: Array<number> }\n\
+            #[satisfies(ReadonlyArray<Definition>)]\n\
+            export const catalog = readonly [{ values: [1, 2] }]";
+        let program = Parser::new(source).parse_program().unwrap();
+        let diagnostics = Checker::new().check(&program);
+        assert!(
+            diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.severity == Severity::Error
+                    && diagnostic.message.contains("does not satisfy"))
+        );
+    }
+
+    #[test]
+    fn empty_payloads_and_structural_dictionary_values_are_checked() {
+        analyze(
+            "export const empty: Record<string, never> = {}\n\
+             export const numeric: Record<string, number> = {}\n\
+             export const optional: Option<Record<string, unknown>> = Some({ field: \"value\" })\n\
+             export const finite: Record<\"first\" | \"second\", number> = { first: 1, second: 2 }",
+        );
+        for source in [
+            "export const invalid: Record<string, never> = { field: 1 }",
+            "export const invalid: Record<string, number> = { field: \"bad\" }",
+            "export const invalid: Record<\"required\", number> = {}",
+            "export const invalid: Option<Record<string, number>> = Some({ field: \"bad\" })",
+        ] {
+            let program = Parser::new(source).parse_program().unwrap();
+            assert!(
+                Checker::new()
+                    .check(&program)
+                    .iter()
+                    .any(|diagnostic| diagnostic.severity == Severity::Error),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn array_runtime_evidence_does_not_claim_element_types() {
+        assert_eq!(
+            primitive_test(&Type::Array(Type::Unknown.into())).as_deref(),
+            Some("globalThis.Array.isArray(__value)")
+        );
+        assert!(primitive_test(&Type::Array(Type::String.into())).is_none());
+    }
+
+    #[test]
+    fn catalog_index_rejects_unknown_key() {
+        let program = Parser::new(
+            "type Settings = { home: string }\nexport fn invalid(value: Settings[\"missing\"]) { value }",
+        ).parse_program().unwrap();
+        assert!(
+            Checker::new()
+                .check(&program)
+                .iter()
+                .any(|diagnostic| diagnostic.severity == Severity::Error
+                    && diagnostic.message.contains("indexed type key"))
+        );
     }
 
     #[test]

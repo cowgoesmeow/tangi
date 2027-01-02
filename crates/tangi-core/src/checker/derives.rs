@@ -362,6 +362,8 @@ impl Checker {
         methods.insert(
             owner.to_owned(),
             Arc::new(StructMethod {
+                overload_body: None,
+                defaults: Vec::new(),
                 signature: Type::Function {
                     required_params: params.len(),
                     params,
