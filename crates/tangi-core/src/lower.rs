@@ -98,12 +98,88 @@ impl Lowerer<'_> {
                 _ => {}
             }
         }
+        self.group_overload_items(&mut items);
 
         Program {
             items,
             span,
             resolution: Default::default(),
             recovery: Vec::new(),
+        }
+    }
+
+    pub(super) fn group_overload_items(&mut self, items: &mut Vec<Item>) {
+        let mut grouped = Vec::with_capacity(items.len());
+        let mut pending: Vec<FunctionDecl> = Vec::new();
+        for mut item in std::mem::take(items) {
+            if let ItemKind::Function(function) = &mut item.kind {
+                if function.signature_only {
+                    if pending
+                        .first()
+                        .is_some_and(|first| first.name != function.name)
+                    {
+                        self.missing_overload_body(&pending);
+                        pending.clear();
+                    }
+                    pending.push(match item.kind {
+                        ItemKind::Function(function) => function,
+                        _ => unreachable!(),
+                    });
+                    continue;
+                }
+                if !pending.is_empty() {
+                    if pending[0].name == function.name {
+                        for signature in &pending {
+                            if signature.exported != function.exported
+                                || signature.internal != function.internal
+                            {
+                                self.errors.push(ParseError {
+                                    message: "overload signatures and body must have identical explicit visibility".into(),
+                                    span: signature.body.span,
+                                    kind: crate::parser::ParseErrorKind::General,
+                                });
+                            }
+                            if (signature.return_type.is_none() && signature.name != "constructor")
+                                || signature.params.iter().any(|p| {
+                                    p.name != "self" && !p.field_binding && p.type_ann.is_none()
+                                })
+                            {
+                                self.errors.push(ParseError {
+                                    message:
+                                        "overload signatures require parameter and return types"
+                                            .into(),
+                                    span: signature.body.span,
+                                    kind: crate::parser::ParseErrorKind::General,
+                                });
+                            }
+                        }
+                        function.overload = true;
+                        function.overload_signatures = std::mem::take(&mut pending);
+                    } else {
+                        self.missing_overload_body(&pending);
+                        pending.clear();
+                    }
+                }
+            } else if !pending.is_empty() {
+                self.missing_overload_body(&pending);
+                pending.clear();
+            }
+            grouped.push(item);
+        }
+        self.missing_overload_body(&pending);
+        *items = grouped;
+    }
+
+    fn missing_overload_body(&mut self, signatures: &[FunctionDecl]) {
+        if let Some(signature) = signatures.first() {
+            self.errors.push(ParseError {
+                message: format!(
+                    "overload signatures for `{}` require an adjacent implementation",
+                    signature.name
+                ),
+                span: signature.body.span,
+                kind: crate::parser::ParseErrorKind::General,
+            });
         }
     }
 
@@ -536,6 +612,7 @@ impl Lowerer<'_> {
                             current = Some(TypeParam {
                                 name,
                                 bounds: Vec::new(),
+                                constraint: None,
                                 default: None,
                             });
                         }
@@ -543,14 +620,34 @@ impl Lowerer<'_> {
                     _ => {}
                 }
             } else if in_angle
-                && after_equal
+                && (after_equal || after_colon)
                 && let Some(child) = element.as_node()
                 && let Some(param) = &mut current
             {
-                param.default = child
-                    .children()
-                    .find(|node| node.kind() == SyntaxKind::TYPE_EXPR)
-                    .and_then(|node| self.lower_type_expr(&node));
+                if after_equal {
+                    param.default = child
+                        .children()
+                        .find(|node| node.kind() == SyntaxKind::TYPE_EXPR)
+                        .and_then(|node| self.lower_type_expr(&node));
+                } else {
+                    param.constraint = self.lower_type_expr(child);
+                    fn trait_names(ty: &TypeExpr, names: &mut Vec<String>) {
+                        match &ty.kind {
+                            TypeExprKind::Named {
+                                name, type_args, ..
+                            } if type_args.is_empty() => names.push(name.clone()),
+                            TypeExprKind::Intersection(parts) => {
+                                for part in parts {
+                                    trait_names(part, names);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    if let Some(constraint) = &param.constraint {
+                        trait_names(constraint, &mut param.bounds);
+                    }
+                }
             }
         }
         params
@@ -756,6 +853,7 @@ impl Lowerer<'_> {
                 match token.kind() {
                     SyntaxKind::BANG => return Some(UnaryOp::Not),
                     SyntaxKind::MINUS => return Some(UnaryOp::Neg),
+                    SyntaxKind::QUESTION => return Some(UnaryOp::Optional),
                     SyntaxKind::IDENT if token.text() == "readonly" => {
                         return Some(UnaryOp::Readonly);
                     }

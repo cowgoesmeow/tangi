@@ -67,6 +67,20 @@ pub struct ResolvedCall {
     pub foreign_overload: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct OverloadCandidate {
+    pub declaration_span: Span,
+    pub signature: String,
+    pub selected: bool,
+    pub rejection: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OverloadCall {
+    pub callee_span: Span,
+    pub candidates: Vec<OverloadCandidate>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Resolution {
     pub(crate) unstable_bindings: std::collections::HashSet<Span>,
@@ -80,6 +94,8 @@ pub struct Resolution {
     pub constructors: HashMap<ExprId, Constructor>,
     pub calls: HashMap<ExprId, ResolvedCall>,
     pub dispatch: HashMap<ExprId, Dispatch>,
+    pub selected_overloads: HashMap<ExprId, Vec<Span>>,
+    pub overload_calls: HashMap<ExprId, OverloadCall>,
     /// Source spelling of rigid function parameters used by contextual callbacks.
     pub(crate) generic_names: HashMap<u64, String>,
     /// Checked annotations for parameters omitted in source, keyed by their binding span.

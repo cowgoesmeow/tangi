@@ -70,7 +70,9 @@ impl<'src> CstParser<'src> {
         self.builder.start_node(SyntaxKind::TYPE_EXPR.into());
 
         // Function type: (params) -> ReturnType or () -> ReturnType
-        if self.at(&TokenKind::LeftParen) && self.is_paren_function_type() {
+        if self.at(&TokenKind::LessThan)
+            || (self.at(&TokenKind::LeftParen) && self.is_paren_function_type())
+        {
             self.parse_function_type();
         }
         // Unit type: ()
@@ -163,6 +165,13 @@ impl<'src> CstParser<'src> {
     }
 
     fn parse_function_type(&mut self) {
+        if self.at(&TokenKind::LessThan) {
+            self.bump();
+            self.eat_trivia();
+            self.parse_comma_separated(Self::parse_type_param, &TokenKind::GreaterThan);
+            self.expect(&TokenKind::GreaterThan);
+            self.eat_trivia();
+        }
         self.expect(&TokenKind::LeftParen);
         self.eat_trivia();
         self.parse_comma_separated(Self::parse_fn_type_param, &TokenKind::RightParen);
@@ -177,6 +186,10 @@ impl<'src> CstParser<'src> {
     ///   `IDENT ':' TYPE_EXPR` (labelled) or `TYPE_EXPR` (bare).
     fn parse_fn_type_param(&mut self) {
         self.builder.start_node(SyntaxKind::FN_TYPE_PARAM.into());
+        if self.at(&TokenKind::DotDotDot) {
+            self.bump();
+            self.eat_trivia();
+        }
         if self.at_property_name() && self.peek_is(&TokenKind::Colon) {
             self.expect_property_name();
             self.eat_trivia();
@@ -184,6 +197,16 @@ impl<'src> CstParser<'src> {
             self.eat_trivia();
         }
         self.parse_type_expr();
+        self.eat_trivia();
+        if self.at(&TokenKind::Equal) {
+            self.bump();
+            self.eat_trivia();
+            if self.at_identifier("None") {
+                self.bump();
+            } else {
+                self.error("callable parameter omission is written `= None`");
+            }
+        }
         self.builder.finish_node();
     }
 }
