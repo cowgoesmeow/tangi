@@ -271,7 +271,12 @@ pub(super) fn run(project: &Project, dry_run: bool) -> Result<()> {
         };
         // A correction must leave a genuinely checked module, not merely remove
         // the original diagnostic while introducing a different error.
-        let checked = PackageCompiler::new(root).check_file(file, &candidate);
+        // Other files may be fixed in the same plan. Check generated dependencies
+        // only after their proposed sources are visible in the combined overlay.
+        let checked = match PackageCompiler::new(root).analyse_path(file, &candidate) {
+            Ok(pass) => pass.analysed.diagnostics,
+            Err(errors) => errors,
+        };
         if errors(&checked) {
             eprintln!(
                 "{}: corrections withheld: proposed module still has errors",
@@ -371,10 +376,10 @@ fn check_overlay(
         Err(_) => return tangi_core::analyse::analyse_module(source, Default::default()),
     };
     let compiler = PackageCompiler::new(tangi_core::find_project_dir(file));
-    compiler
-        .analyse_editor(file, source, program, |path| overlays.get(path).copied())
-        .0
-        .analysed
+    let overlay = |path: &Path| overlays.get(path).copied();
+    let (mut pass, _) = compiler.analyse_editor(file, source, program, overlay);
+    compiler.validate_overlay(file, source, &mut pass, overlay);
+    pass.analysed
 }
 
 pub(super) fn replace(path: &Path, expected: &str, replacement: &str) -> Result<()> {
