@@ -234,32 +234,14 @@ pub(super) fn resolve(
     let mut plan = Plan::default();
     let stdlib = crate::stdlib::StdlibRegistry::new();
     let mut candidates = HashSet::new();
+    let mut receiver_access = false;
     for item in &program.items {
-        if Plan::binding_names(item).is_some_and(|names| {
-            let mut native = false;
-            walk_item(item, &mut |expr| {
-                native |= names.contains_key(&expr.id)
-                    && matches!(
-                        expr.kind,
-                        ExprKind::Array(_)
-                            | ExprKind::String(_)
-                            | ExprKind::Number(_)
-                            | ExprKind::Bool(_)
-                    );
-            });
-            native
-        }) {
-            candidates.insert("Object");
-        }
-        if let ItemKind::Function(function) = &item.kind
-            && function
-                .params
-                .iter()
-                .any(|param| param.type_ann.as_ref().is_some_and(native_receiver))
-        {
-            candidates.insert("Object");
-        }
+        // A primitive annotation isn't a use of the ambient `Object` value.
+        // Only plan receiver probes for members; resolving a synthetic global
+        // would displace the incremental import snapshot on every edit.
+        let mut member_access = false;
         walk_item(item, &mut |expr| {
+            member_access |= matches!(expr.kind, ExprKind::Member { .. });
             let (mut root, member) = match &expr.kind {
                 ExprKind::Call { callee, .. } => (
                     callee.as_ref(),
@@ -286,6 +268,11 @@ pub(super) fn resolve(
                 candidates.insert(name.as_str());
             }
         });
+        if member_access && !receiver_access {
+            receiver_access = matches!(&item.kind, ItemKind::Function(function)
+                if function.params.iter().any(|param| param.type_ann.as_ref().is_some_and(native_receiver)))
+                || Plan::binding_names(item).is_some_and(|names| !names.is_empty());
+        }
     }
     // Imported bindings shadow ambient names. Querying globals for them
     // switches the native project away from its incremental import snapshot.
@@ -349,6 +336,9 @@ pub(super) fn resolve(
         }
     }
     let imports = plan.collect_imports(program, resolved, dir, paths)?;
+    if imports.is_empty() && plan.globals.is_empty() && !receiver_access {
+        return None;
+    }
     // A native call can be the only foreign reference in a Tangi module.
     // Keep synthesized declarations local even without any TS imports.
     if imports.is_empty() {
@@ -549,7 +539,7 @@ impl<'a> Plan<'a> {
                 self.regions.push((start..self.source.len(), span));
             }
         }
-        (!imports.is_empty() || !self.globals.is_empty()).then_some(imports)
+        Some(imports)
     }
 
     fn open_scope<'s>(

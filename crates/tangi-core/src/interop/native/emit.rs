@@ -400,6 +400,7 @@ impl Project {
             },
             session: std::sync::Arc::clone(&self.session),
             query_fingerprint: shape,
+            editor_globals: Default::default(),
         };
         let params = json!({"snapshot":revision.id,"project":revision.project});
         drop(setup);

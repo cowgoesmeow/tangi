@@ -571,7 +571,7 @@ impl TangiLsp {
 
         let mut seen: std::collections::HashSet<String> =
             items.iter().map(|item| item.label.clone()).collect();
-        for name in &doc.environment_globals {
+        for name in doc.environment_globals.iter() {
             if name.starts_with(&*prefix) && seen.insert(name.clone()) {
                 items.push(CompletionItem {
                     label: name.clone(),

@@ -7,16 +7,33 @@ def test_generated_call_error_is_mapped_and_clears_on_unsaved_edit(lsp, tmp_path
     uri = (tmp_path / "schema.tg").as_uri()
     invalid = '// 𐐀\nexport fn decode(input: unknown) { StandardSchema.validate(42, input) }'
     diagnostics = open_doc(lsp, uri, invalid)
-    error = next(d for d in diagnostics.errors if d["code"] == "TS2345")
+    errors = diagnostics.errors or diag_errors(
+        lsp.collect_notifications("textDocument/publishDiagnostics", uri=uri, timeout=10)
+    )
+    error = next(d for d in errors if d["code"] == "TS2345")
     assert error["range"]["start"]["line"] == 1, error
     lsp.drop_notifications("textDocument/publishDiagnostics")
     lsp.send("textDocument/didChange", {
         "textDocument": {"uri": uri, "version": 2},
         "contentChanges": [{"text": "export fn decode(input: string): string { input }"}],
     }, notification=True)
-    recovered = lsp.collect_notifications("textDocument/publishDiagnostics", uri=uri)
+    recovered = lsp.collect_notifications("textDocument/publishDiagnostics", uri=uri, settle=0.5)
     assert recovered and not diag_errors(recovered), recovered
     assert not (tmp_path / "schema.ts").exists()
+
+
+def test_generated_error_cannot_replace_a_newer_clean_edit(lsp, tmp_path):
+    uri = (tmp_path / "superseded.tg").as_uri()
+    lsp.open_doc(uri, "export fn decode(x: unknown) { StandardSchema.validate(42, x) }")
+    lsp.send("textDocument/didChange", {
+        "textDocument": {"uri": uri, "version": 2},
+        "contentChanges": [{"text": "export fn decode(x: string): string { x }"}],
+    }, notification=True)
+    notifications = lsp.collect_notifications(
+        "textDocument/publishDiagnostics", uri=uri, timeout=10, settle=0.5
+    )
+    assert notifications and notifications[-1]["params"]["version"] == 2, notifications
+    assert not diag_errors(notifications), notifications
 
 
 def signature_help(lsp, uri, source, marker):
@@ -156,3 +173,14 @@ def test_promise_instance_members_are_receiver_specific(lsp, tmp_path):
     assert {"then", "catch", "finally"} <= set(labels), labels
     labels = completion_labels(lsp.completion(uri, *at(source, "value.toString", offset=len("value."))))
     assert not {"then", "catch", "finally"} & set(labels), labels
+
+
+def test_import_probe_locals_do_not_leak_into_global_completion(lsp, tmp_path):
+    (tmp_path / "host.ts").write_text("export function read(): number { return 1 }")
+    (tmp_path / "tsconfig.json").write_text('{"compilerOptions":{"strict":true,"types":[]}}')
+    uri = (tmp_path / "scope.tg").as_uri()
+    source = 'import { read } from "./host"\nexport fn fetchCount() { read() }\n'
+    assert not open_doc(lsp, uri, source).errors
+    labels = completion_labels(lsp.completion(uri, 2, 0))
+    assert "read" in labels and "fetchCount" in labels
+    assert "TangiOption" not in labels

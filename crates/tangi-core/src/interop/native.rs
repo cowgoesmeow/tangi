@@ -228,6 +228,7 @@ struct Revision {
     project: u64,
     session: Arc<SharedSession>,
     query_fingerprint: Option<u64>,
+    editor_globals: std::sync::OnceLock<Arc<[String]>>,
 }
 
 pub struct Snapshot<'p> {
@@ -572,6 +573,7 @@ impl Project {
                 id: number(&next, "snapshot")?,
                 project: 0,
                 query_fingerprint: Some(query_fingerprint),
+                editor_globals: Default::default(),
             };
             // Updates enumerate changed projects only. An unchanged query keeps
             // its project handle in the successor, unlike a fresh snapshot.

@@ -14,6 +14,7 @@ mod refactor;
 mod rename;
 mod resolution;
 mod stdlib_hover;
+mod validation;
 mod watch;
 
 #[cfg(test)]
@@ -269,7 +270,7 @@ struct Document {
     /// Owns the dependency registrations of this published snapshot, even if
     /// the next edit selects a different project.
     owner: Option<Arc<Project>>,
-    pub(crate) environment_globals: Vec<String>,
+    pub(crate) environment_globals: Arc<[String]>,
     environment_label: Option<String>,
     index: SymbolIndex,
     /// Type map from the checker: variable/function name -> inferred type display name.
@@ -615,6 +616,7 @@ impl Input {
 
 #[derive(Default)]
 struct Inputs {
+    validation: validation::Queue,
     open: HashMap<Url, Input>,
     // Readers share an immutable revision. Only overlapping writes copy the map.
     overlays: Arc<HashMap<Url, Arc<str>>>,
@@ -764,7 +766,7 @@ pub struct TangiLsp {
     // Metadata only: never held while analysing a project.
     projects: Mutex<Projects>,
     // Input acceptance and publication share a short gate, never analysis.
-    inputs: Mutex<Inputs>,
+    inputs: Arc<Mutex<Inputs>>,
     code_action_support: std::sync::OnceLock<code_actions::ClientSupport>,
     refactor_roots: std::sync::OnceLock<Vec<PathBuf>>,
     /// Reverse-dependency index: canonical file path → open documents
@@ -922,7 +924,7 @@ impl TangiLsp {
             refactor_roots: std::sync::OnceLock::new(),
             documents: Arc::new(RwLock::new(HashMap::new())),
             projects: Mutex::default(),
-            inputs: Mutex::default(),
+            inputs: Arc::default(),
             reverse_deps: Arc::new(RwLock::new(HashMap::new())),
         }
     }
@@ -1024,6 +1026,26 @@ impl TangiLsp {
         version: i32,
         cancelled: impl Fn() -> bool,
     ) -> Option<(Document, Vec<Diagnostic>)> {
+        Self::analyse_snapshot(
+            compiler_cache,
+            overlays,
+            uri,
+            source,
+            version,
+            cancelled,
+            true,
+        )
+    }
+
+    fn analyse_snapshot(
+        compiler_cache: &mut Option<(AmbientFingerprint, PackageCompiler)>,
+        overlays: &HashMap<Url, Arc<str>>,
+        uri: &Url,
+        source: &Arc<str>,
+        version: i32,
+        cancelled: impl Fn() -> bool,
+        validate: bool,
+    ) -> Option<(Document, Vec<Diagnostic>)> {
         if cancelled() {
             return None;
         }
@@ -1036,7 +1058,7 @@ impl TangiLsp {
         drop(errors);
 
         let mut foreign = HashMap::new();
-        let mut environment_globals = Vec::new();
+        let mut environment_globals = Arc::default();
         let mut environment_label = None;
         let path = uri.to_file_path().ok();
         let config_path = path
@@ -1062,7 +1084,7 @@ impl TangiLsp {
                         .map(AsRef::as_ref)
                 };
                 let (mut pass, symbols) = compiler.analyse_editor(path, source, program, overlay);
-                if full_parse_ok && !cancelled() {
+                if validate && full_parse_ok && !cancelled() {
                     compiler.validate_overlay(path, source, &mut pass, overlay);
                 }
                 foreign = symbols;
@@ -1419,13 +1441,14 @@ impl TangiLsp {
             {
                 *cache = None;
             }
-            let result = Self::analyse_document(
+            let result = Self::analyse_snapshot(
                 &mut cache,
                 &overlays,
                 &worker_uri,
                 &source,
                 version,
                 || *cancellation.borrow(),
+                false,
             );
             // Only imported overlays can affect publication validation.
             // Release unrelated buffers before waiting for the input gate.
@@ -1538,10 +1561,16 @@ impl TangiLsp {
                 input.project.finish_analysis(cache, true);
                 continue;
             }
+            let validate = diagnostics
+                .iter()
+                .all(|d| d.severity != Some(DiagnosticSeverity::ERROR));
             let retired = self
                 .publish_document(&mut inputs, &uri, &input.project, document, diagnostics)
                 .await;
             requests.completed.store(covered, Relaxed);
+            if validate {
+                self.schedule_validation(&mut inputs, &uri, &input, covered);
+            }
             drop(inputs);
             input.project.finish_analysis(cache, false);
             if let Some(retired) = retired {

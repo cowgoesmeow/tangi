@@ -133,7 +133,9 @@ When upgrading an explicit constructor from 0.52, replace the object argument in
 
 ## Run the whole request
 
-Run `tangi check dispatch.tg` and `tangi build dispatch.tg`. Save this as `try.ts` and run `bun try.ts`.
+Run `tangi check dispatch.tg` before connecting the form. Your editor shows Tangi errors as you type, then checks the generated TypeScript when you pause. The command waits for both, so it can catch a mismatch between the form and the schema even if you just finished editing. Fix the `.tg` source at the reported call, not the generated file.
+
+Run `tangi build dispatch.tg`. Save this as `try.ts` and run `bun try.ts`.
 
 ```ts
 import assert from "node:assert/strict";

@@ -179,12 +179,13 @@ impl TsrsResolver {
     pub(crate) fn editor_globals(
         &self,
         source: &str,
+        callable_members: bool,
         symbols: &mut HashMap<String, super::native::EditorSymbol>,
-    ) -> Result<std::collections::BTreeSet<String>, String> {
+    ) -> Result<std::sync::Arc<[String]>, String> {
         self.native
             .as_ref()
             .ok_or("TSRS: missing editor revision")?
-            .editor_globals(source, symbols)
+            .editor_globals(source, callable_members, symbols)
     }
 
     pub(crate) fn globals(

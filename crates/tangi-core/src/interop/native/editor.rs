@@ -39,6 +39,14 @@ impl super::TypeReference {
             flags: self.flags,
             tuple: self.tuple,
         };
+        // Native containers already have Tangi-owned completion surfaces.
+        // Do not register their synthetic generic method symbols a second time.
+        if !matches!(self.flags, 1_048_576 | 268_435_456 | 134_217_728)
+            || self.tuple
+            || snapshot.query("isArrayType", serde_json::json!({"type":self.id}))? == true
+        {
+            return Ok(None);
+        }
         let callable = snapshot
             .query(
                 "getSignaturesOfType",
@@ -46,13 +54,7 @@ impl super::TypeReference {
             )?
             .as_array()
             .is_some_and(|signatures| !signatures.is_empty());
-        // Native containers already have Tangi-owned completion surfaces.
-        // Do not register their synthetic generic method symbols a second time.
-        if !matches!(self.flags, 1_048_576 | 268_435_456 | 134_217_728)
-            || self.tuple
-            || snapshot.query("isArrayType", serde_json::json!({"type":self.id}))? == true
-            || (!callable && ty.project_declaration()?.is_some())
-        {
+        if !callable && ty.project_declaration()?.is_some() {
             return Ok(None);
         }
         let signature =
@@ -131,11 +133,11 @@ impl Project {
     pub(crate) fn editor_globals(
         &self,
         source: &str,
+        callable_members: bool,
         symbols: &mut HashMap<String, EditorSymbol>,
-    ) -> Result<std::collections::BTreeSet<String>, String> {
-        let mut names = std::collections::BTreeSet::new();
+    ) -> Result<std::sync::Arc<[String]>, String> {
         let Some(revision) = self.ambient.as_ref().or(self.current.as_ref()) else {
-            return Ok(names);
+            return Ok(Default::default());
         };
         let data = self
             .session
@@ -148,18 +150,45 @@ impl Project {
             .get_source_file(revision.file.to_str().ok_or("non-UTF8 virtual path")?)
             .ok_or("TSRS: missing globals module")?;
         let mut checker = program.get_type_checker(&Default::default());
-        let used: std::collections::HashSet<_> = source
+        let mut used: std::collections::HashSet<_> = source
             .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$')
             .collect();
         let meaning =
             SymbolFlags::Value | SymbolFlags::Type | SymbolFlags::Namespace | SymbolFlags::Alias;
-        for symbol in checker.get_symbols_in_scope_exported(file.as_node(), meaning) {
-            let name = symbol.name();
-            if symbol.declarations().is_empty() || name.starts_with('"') || name == "exports" {
+        // The global scope belongs to the revision, not the current edit.
+        // A probe file also has locals (imports and generated bindings), which
+        // must never appear in other documents' runtime completions.
+        let names = revision.editor_globals.get_or_init(|| {
+            let mut names: Vec<_> = checker
+                .get_symbols_in_scope_exported(file.as_node(), meaning)
+                .into_iter()
+                .filter(|s| {
+                    !s.declarations().is_empty()
+                        && !s.name().starts_with('"')
+                        && s.name() != "exports"
+                })
+                .filter(|s| {
+                    checker
+                        .get_global_symbol_exported(s.name(), meaning, None)
+                        .is_some()
+                })
+                .map(|s| s.name().to_owned())
+                .collect();
+            names.sort_unstable();
+            names.dedup();
+            names.into()
+        });
+        if callable_members {
+            used.insert("CallableFunction");
+        }
+        for name in used {
+            if name.is_empty() || symbols.contains_key(name) {
                 continue;
             }
-            names.insert(name.to_owned());
-            if (!used.contains(name) && name != "CallableFunction") || symbols.contains_key(name) {
+            let Some(symbol) = checker.get_global_symbol_exported(name, meaning, None) else {
+                continue;
+            };
+            if symbol.declarations().is_empty() {
                 continue;
             }
             let target = checker.skip_alias(symbol);
@@ -203,7 +232,7 @@ impl Project {
             };
             symbols.insert(name.to_owned(), info);
         }
-        Ok(names)
+        Ok(names.clone())
     }
 
     /// Resolve (exported, local) names only once per module in this revision.

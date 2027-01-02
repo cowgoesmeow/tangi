@@ -24,6 +24,60 @@ mod shared;
 mod validation;
 pub use validation::CheckBatch;
 
+// A closed expression cannot read a host value or type. Avoid opening a
+// second TSRS project just to discover ambient names for such modules.
+fn independent_of_globals(program: &Program) -> bool {
+    use crate::parser::ast::{Expr, ExprKind, Param, TypeExpr, TypeExprKind};
+
+    fn primitive(ty: &TypeExpr) -> bool {
+        matches!(&ty.kind, TypeExprKind::Named { name, type_args, bounds }
+            if type_args.is_empty() && bounds.is_empty()
+                && matches!(name.as_str(), "string" | "number" | "boolean" | "unknown" | "never"))
+    }
+
+    fn closed(expr: &Expr, params: &[Param]) -> bool {
+        match &expr.kind {
+            ExprKind::Number(_)
+            | ExprKind::String(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Null
+            | ExprKind::Unit => true,
+            ExprKind::Identifier(name) => params.iter().any(|param| &param.name == name),
+            ExprKind::Grouped(inner) | ExprKind::Unary { operand: inner, .. } => {
+                closed(inner, params)
+            }
+            ExprKind::Binary { left, right, .. } => closed(left, params) && closed(right, params),
+            ExprKind::Block(items) => items
+                .iter()
+                .all(|item| matches!(&item.kind, ItemKind::Expr(expr) if closed(expr, params))),
+            _ => false,
+        }
+    }
+
+    program.items.iter().all(|item| match &item.kind {
+        ItemKind::Function(f) => {
+            f.type_params.is_empty()
+                && f.overload_signatures.is_empty()
+                && f.satisfies.is_empty()
+                && f.contracts.is_empty()
+                && f.predicate.is_none()
+                && f.return_type.as_ref().is_none_or(primitive)
+                && f.params.iter().all(|p| {
+                    p.destructure.is_none()
+                        && p.default.is_none()
+                        && p.type_ann.as_ref().is_none_or(primitive)
+                })
+                && closed(&f.body, &f.params)
+        }
+        ItemKind::Const(c) => {
+            c.satisfies.is_empty()
+                && c.type_ann.as_ref().is_none_or(primitive)
+                && closed(&c.value, &[])
+        }
+        _ => false,
+    })
+}
+
 /// External suites may also carry an environment suffix (`math.test.web.tg`).
 pub fn is_test_module(path: &Path) -> bool {
     path.extension().is_some_and(|ext| ext == "tg")
@@ -366,11 +420,15 @@ impl PackageCompiler {
         HashMap<String, crate::interop::native::EditorSymbol>,
     ) {
         let mut symbols: Option<HashMap<String, crate::interop::native::EditorSymbol>> = None;
-        let mut globals: Option<std::collections::BTreeSet<String>> = None;
+        let mut globals: Option<std::sync::Arc<[String]>> = None;
         // Only native callable member candidates need ambient editor contracts.
         // Ordinary native-only buffers retain their no-TSRS fast path.
         let callable_members = source.match_indices('.').any(|(index, _)| {
             let tail = &source[index + 1..];
+            // A relative import path is not a request for member completion.
+            if tail.starts_with(['/', '.']) {
+                return false;
+            }
             let end = tail
                 .find(|c: char| !c.is_alphanumeric() && c != '_' && c != '$')
                 .unwrap_or(tail.len());
@@ -390,9 +448,13 @@ impl PackageCompiler {
                 } else {
                     HashMap::new()
                 };
-                let names = resolver.editor_globals(source, &mut current)?;
+                let names = resolver.editor_globals(source, callable_members, &mut current)?;
                 if let Some(shared) = &mut globals {
-                    shared.retain(|name| names.contains(name));
+                    *shared = shared
+                        .iter()
+                        .filter(|name| names.binary_search(name).is_ok())
+                        .cloned()
+                        .collect();
                 } else {
                     globals = Some(names);
                 }
@@ -408,7 +470,7 @@ impl PackageCompiler {
                 Ok(())
             },
         );
-        pass.environment_globals = globals.into_iter().flatten().collect();
+        pass.environment_globals = globals.unwrap_or_default();
         if let Ok(Some(config)) = &self.config
             && let Ok(selection) = config.explain(path)
         {
@@ -636,7 +698,11 @@ impl PackageCompiler {
                     .extend(crate::interop::packages::runtime_diagnostics(&program, env));
             }
             let mut ambient = None;
-            if self.ambient || target.is_some() || class_ambient || callable_members {
+            if target.is_some()
+                || class_ambient
+                || callable_members
+                || (self.ambient && !independent_of_globals(&program))
+            {
                 match resolver.globals(&ambient_source, result.queried) {
                     Ok(declarations) => ambient = Some(declarations),
                     Err(message) => {
@@ -745,7 +811,7 @@ impl PackageCompiler {
             analysed,
             dep_paths,
             resolution_edges,
-            environment_globals: Vec::new(),
+            environment_globals: Default::default(),
             environment_label: None,
         }
     }
@@ -760,7 +826,7 @@ pub struct AnalysePass {
     pub dep_paths: std::collections::HashSet<PathBuf>,
     resolution_edges: resolve::ResolutionEdges,
     /// Globals present in every selected ambient scope, for editor completion.
-    pub environment_globals: Vec<String>,
+    pub environment_globals: std::sync::Arc<[String]>,
     pub environment_label: Option<String>,
 }
 
@@ -805,7 +871,7 @@ impl AnalysePass {
             analysed,
             dep_paths: Default::default(),
             resolution_edges: Default::default(),
-            environment_globals: Vec::new(),
+            environment_globals: Default::default(),
             environment_label: None,
         }
     }
