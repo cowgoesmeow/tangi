@@ -29,6 +29,10 @@ export fn promised(promise: Promise<number>, cleanup: () -> ()): Promise<number>
 export async fn immediate(cleanup: () -> ()): number {
     try { 5 } finally { cleanup() }
 }
+export async fn publish(pending: Promise<number>, mark: (string) -> ()): () {
+    try { pending.await } finally { mark("cleanup") }
+    mark("published")
+}
 "#;
     let program = Parser::new(source).parse_program().unwrap();
     let diagnostics = Checker::new().check(&program);
@@ -65,6 +69,15 @@ let rejectedClean = false;
 try {{ await awaited(Promise.reject(identity), () => {{ rejectedClean = true; }}); throw Error('missing rejection'); }}
 catch (error) {{ if (error !== identity || !rejectedClean) throw Error('rejection identity or cleanup'); }}
 if (await catchAwait(Promise.reject(identity)) !== 19) throw Error('await rejection not caught');
+const order: string[] = [];
+const job = publish(Promise.resolve(1), step => {{ order.push(step); }});
+queueMicrotask(() => order.push("replacement"));
+await job;
+if (order.join() !== "cleanup,published,replacement") throw Error(order.join());
+const rejected: string[] = [];
+try {{ await publish(Promise.reject(identity), step => {{ rejected.push(step); }}); }}
+catch (error) {{ if (error !== identity) throw error; }}
+if (rejected.join() !== "cleanup") throw Error(rejected.join());
 "#)).unwrap();
     let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../node_modules/typescript/bin/tsc");

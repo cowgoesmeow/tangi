@@ -1,6 +1,8 @@
 use super::*;
 use crate::parser::Parser;
 
+#[path = "loop_tests.rs"]
+mod loop_tests;
 #[path = "native_exception_tests.rs"]
 mod native_exception_tests;
 #[path = "runtime_narrowing_tests.rs"]
@@ -639,8 +641,8 @@ greet(name: "world")
 "#;
     let output = emit_typed(source);
     assert!(
-        output.contains(r#"greet("world", undefined)"#),
-        "missing default param should be evaluated by greet; got:\n{output}"
+        output.contains(r#"greet("world")"#),
+        "trailing defaults should be omitted and evaluated by greet; got:\n{output}"
     );
 }
 

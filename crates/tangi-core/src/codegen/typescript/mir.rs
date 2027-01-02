@@ -20,6 +20,16 @@ impl TypeScriptGenerator<'_> {
         expr: &TypedExpr,
         before: &mut Vec<Document>,
     ) -> Option<Document> {
+        if crate::lowering::returns::has_loops(expr) {
+            let plan = self
+                .ctx
+                .lowering
+                .returns
+                .plan(expr)
+                .expect("loop statement plan");
+            before.push(self.emit_return_plan(&plan));
+            return Some(self.emit_expr(&plan.value));
+        }
         let ctx = self.ctx;
         let region = Region::lower(expr, &ctx.resolution, &ctx.lowering);
         let call = if region.is_none() {

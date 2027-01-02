@@ -1,6 +1,4 @@
-use super::{
-    StdlibFn, Type, array_of, err_value, fun, ok_value, promise_of, result_of, stdlib_fn, tv,
-};
+use super::{StdlibFn, Type, array_of, fun, promise_of, stdlib_fn, tv};
 
 // Each operation owns its controller. Parent listeners are removed on every exit,
 // and handlers remain attached to abandoned promises so late rejection is observed.
@@ -79,17 +77,17 @@ pub fn register(fns: &mut Vec<StdlibFn>) {
         stdlib_fn!(
             "Promise", "allSettled",
             [array_of(promise_of(t.clone()))],
-            promise_of(array_of(result_of(t.clone(), Type::Named("Error".to_string())))),
-            concat!(
-                "Promise.allSettled($0).then(_a => _a.map(_v => _v.status === \"fulfilled\" ? ",
-                ok_value!("_v.value"),
-                " : ",
-                err_value!("_v.reason instanceof Error ? _v.reason : new Error(String(_v.reason))"),
-                "))"
-            )
+            promise_of(array_of(Type::TsUnion(vec![
+                Type::Record(vec![("status".into(), Type::StringLiteral("fulfilled".into())), ("value".into(), t.clone())]),
+                Type::Record(vec![("status".into(), Type::StringLiteral("rejected".into())), ("reason".into(), Type::Unknown)]),
+            ]))),
+            "Promise.allSettled($0)"
         ),
         stdlib_fn!("Promise", "resolve", [t.clone()], promise_of(t.clone()), "Promise.resolve($0)"),
         stdlib_fn!("Promise", "reject", [u.clone()], promise_of(t.clone()), "Promise.reject($0)"),
+        stdlib_fn!("Promise", "props", [t.clone()], promise_of(t.clone()), "Promise.props($0)"),
+        stdlib_fn!("Promise", "ignore", [promise_of(t.clone())], Type::Unit, "void $0.catch(() => {})"),
+        stdlib_fn!("Promise", "detach", [promise_of(t.clone()), fun(vec![Type::Unknown], Type::Unknown)], Type::Unit, "void $0.catch($1).catch(_error => { queueMicrotask(() => { throw _error; }); })"),
         stdlib_fn!("AbortSignal", "aborted", [signal.clone()], Type::Bool, "$0.aborted"),
         stdlib_fn!("AbortSignal", "throwIfAborted", [signal.clone()], Type::Unit, "$0.throwIfAborted()"),
         stdlib_fn!("Promise", "delay", [Type::Number], promise_of(Type::Unit), "new Promise(_r => setTimeout(_r, $0))"),

@@ -98,7 +98,7 @@ const fixed = true
 export const narrowed = if fixed { 1 } else if fixed { 2 } else { 3 }
 export fn guardedUnit(flag: boolean, guard: (number) -> boolean, effect: (number) -> ()): () {
     match flag {
-        true when guard(1) -> {},
+        true when guard(1) -> (),
         true when guard(2) -> { const ignored = effect(2) },
         _ -> effect(3),
     }
@@ -107,7 +107,7 @@ export fn nestedGuardedUnit(flag: boolean, guard: (number) -> boolean, effect: (
     match flag {
         true when guard(0) -> {
             match flag {
-                true when guard(1) -> {},
+                true when guard(1) -> (),
                 _ -> effect(2),
             }
         },

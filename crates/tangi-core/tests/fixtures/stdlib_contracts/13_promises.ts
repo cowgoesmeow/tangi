@@ -16,9 +16,9 @@ async function exercise(): Promise<void> {
     equal(await all([]), []); equal(await settled([]), []);
     const failure = new Error('transport');
     const results = await settled([Promise.resolve(0), Promise.reject(failure), Promise.reject('primitive')]);
-    assert(results[0].ok && results[0].value === 0);
-    assert(!results[1].ok && results[1].error === failure);
-    assert(!results[2].ok && results[2].error instanceof Error && results[2].error.message === 'primitive');
+    assert(results[0].status === "fulfilled" && results[0].value === 0);
+    assert(results[1].status === "rejected" && results[1].reason === failure);
+    assert(results[2].status === "rejected" && results[2].reason === "primitive");
     for (const run of [() => all([Promise.reject(failure)]), () => sequential(() => Promise.reject(failure), async () => { throw Error('unreachable'); })]) {
         let caught: unknown; try { await run(); } catch (error) { caught = error; }
         assert(caught === failure);
