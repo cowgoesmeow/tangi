@@ -36,6 +36,19 @@ def test_generated_error_cannot_replace_a_newer_clean_edit(lsp, tmp_path):
     assert not diag_errors(notifications), notifications
 
 
+def test_other_files_in_workspace_edit_do_not_drop_generated_errors(lsp, tmp_path):
+    schema = (tmp_path / "schema.tg").as_uri()
+    peer = (tmp_path / "peer.tg").as_uri()
+    lsp.open_doc(schema, "export fn decode(x: unknown) { StandardSchema.validate(42, x) }")
+    lsp.open_doc(peer, "export fn read(): number { 1 }")
+    peer_results = lsp.collect_notifications("textDocument/publishDiagnostics", uri=peer)
+    assert peer_results and not diag_errors(peer_results)
+    results = lsp.collect_notifications(
+        "textDocument/publishDiagnostics", uri=schema, timeout=10, settle=0.6
+    )
+    assert any(d["code"] == "TS2345" for d in diag_errors(results)), results
+
+
 def signature_help(lsp, uri, source, marker):
     line, character = at(source, marker, nth=source.count(marker) - 1, offset=len(marker))
     response = lsp.wait_response(lsp.send("textDocument/signatureHelp", {

@@ -165,17 +165,45 @@ fn annotated_receiver_owner<'a>(
     doc: &'a Document,
     member: &tangi_core::analyse::MemberAccess,
 ) -> Option<&'a str> {
-    let receiver = doc
-        .content
-        .get(member.receiver_span.start..member.receiver_span.end)?
-        .trim();
-    let binding = doc
-        .index
-        .completions_at(member.receiver_span.start)
-        .into_iter()
-        .find(|symbol| symbol.name == receiver)?;
+    let mut span = member.receiver_span;
+    let mut fields = Vec::new();
+    // Structural aliases are expanded by the checker. Follow only the
+    // actual member chain back to its binding, not a same-named local.
+    while let Some(parent) = doc.member_at_offset(span.end)
+        && parent.span == span
+    {
+        fields.push(word_at_offset(&doc.content, span.end));
+        span = parent.receiver_span;
+    }
+    let receiver = doc.content.get(span.start..span.end)?.trim();
+    let binding = if receiver == "_" {
+        // The typed tree has already lowered the pipe. Require a tracked
+        // binding at the input, rather than looking up a bare name by text.
+        let pipe = doc.content.get(..span.start)?.rfind("|>")?;
+        let left = doc.content[..pipe].trim_end();
+        let position = left.char_indices().next_back()?.0;
+        let definition = doc.references.definition_at_offset(position)?;
+        let name = word_at_offset(left, position);
+        doc.index.symbols.iter().find(|symbol| {
+            symbol.name == name && symbol.start <= definition.start && definition.end <= symbol.end
+        })?
+    } else {
+        doc.index
+            .completions_at(span.start)
+            .into_iter()
+            .find(|symbol| symbol.name == receiver)?
+    };
     let (_, annotation) = binding.detail.split_once(": ")?;
-    Some(super::completion::base_type_name(annotation))
+    let mut owner = super::completion::base_type_name(annotation);
+    for field in fields.into_iter().rev() {
+        let property = doc.index.symbols.iter().find(|symbol| {
+            symbol.kind == tower_lsp::lsp_types::SymbolKind::PROPERTY
+                && symbol.owner_type.as_deref() == Some(owner)
+                && symbol.name == field
+        })?;
+        owner = super::completion::base_type_name(property.detail.split_once(": ")?.1);
+    }
+    Some(owner)
 }
 
 fn find_def_in_doc(

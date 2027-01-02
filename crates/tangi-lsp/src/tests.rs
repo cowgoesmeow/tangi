@@ -1667,7 +1667,7 @@ impl Array<Todo> {
     let syms = index.find_by_name("remaining");
     assert!(!syms.is_empty());
     assert_eq!(
-        syms[0].detail, "fn remaining(self: Array<Todo>): number",
+        syms[0].detail, "export fn remaining(self: Array<Todo>): number",
         "for-block function should show clean signature, not wrapped in for {{ }}"
     );
 }
@@ -4123,7 +4123,7 @@ async fn pipe_projections_offer_typed_fields_hover_and_definition() {
                 })
                 .await
                 .unwrap()
-                .unwrap();
+                .unwrap_or_else(|| panic!("missing projected field definition for {keyword}: {statement}"));
             let GotoDefinitionResponse::Scalar(location) = definition else {
                 panic!("expected field location")
             };

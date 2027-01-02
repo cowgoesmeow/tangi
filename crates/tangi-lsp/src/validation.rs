@@ -16,10 +16,14 @@ pub(super) struct Queue {
     running: bool,
 }
 
+const QUIET: Duration = Duration::from_millis(180);
+
 struct Job {
     owner: Weak<AnalysisRequests>,
     request: u64,
     due: Instant,
+    publications: usize,
+    deadline: Instant,
 }
 
 impl Job {
@@ -43,11 +47,14 @@ impl TangiLsp {
         request: u64,
     ) {
         let queue = &mut state.validation;
-        let due = Instant::now() + Duration::from_millis(180);
+        let now = Instant::now();
+        let due = now + QUIET;
         let job = Job {
             owner: Arc::downgrade(&input.requests),
             request,
             due,
+            publications: input.project.publications.load(Relaxed),
+            deadline: now + Duration::from_secs(5),
         };
         if let Some(previous) = queue.pending.get_mut(uri) {
             *previous = job;
@@ -75,17 +82,34 @@ impl TangiLsp {
                     }
                     std::mem::take(&mut queue.pending)
                 };
-                for (uri, job) in batch {
-                    let (input, overlays) = {
+                for (uri, mut job) in batch {
+                    let (source, version, cancelled, requests, overlays) = {
                         let mut state = inputs.lock().await;
                         let Some(input) = job.current(&state, &uri) else {
                             continue;
                         };
+                        // Opening a project or applying a workspace edit can
+                        // publish many different files in one burst. Don't
+                        // launch a second checker while that project is busy.
+                        // Bound the delay for a stable file in an active root.
+                        let publications = input.project.publications.load(Relaxed);
+                        if publications != job.publications {
+                            job.publications = publications;
+                            job.due = (Instant::now() + QUIET).min(job.deadline);
+                        }
                         if job.due > Instant::now() {
                             state.validation.pending.entry(uri).or_insert(job);
                             continue;
                         }
-                        (input.clone(), state.overlays.clone())
+                        // Don't keep the project's export index or foreground
+                        // compiler alive after the last buffer closes.
+                        (
+                            input.source.clone(),
+                            input.version,
+                            input.cancelled.subscribe(),
+                            input.requests.clone(),
+                            state.overlays.clone(),
+                        )
                     };
                     let path = uri.clone();
                     let request = job.request;
@@ -94,12 +118,9 @@ impl TangiLsp {
                             &mut None,
                             &overlays,
                             &path,
-                            &input.source,
-                            input.version,
-                            || {
-                                *input.cancelled.borrow()
-                                    || input.requests.requested.load(Relaxed) != request
-                            },
+                            &source,
+                            version,
+                            || *cancelled.borrow() || requests.requested.load(Relaxed) != request,
                         )
                         .map(|(_, diagnostics)| diagnostics)
                     })
