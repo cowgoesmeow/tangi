@@ -34,9 +34,9 @@ SUMS
     curl -fsSL "https://github.com/cowgoesmeow/tangi/releases/download/v$previous/$archive" -o "$archive"
   done
   cat > SHA256SUMS <<'SUMS'
-09c22eb255ad8dd6e83b8dc1f530e8e7b9e7e75bdcfdcb9e7e374122c994d4c3  tangi-linux-arm64.tar.gz
-e85adfb29ad22558699e5b375f73d0edb64a9000b9f5abb8d409d1ed9953d9d4  tangi-linux-x64.tar.gz
-b23697f5920ecdc90c92545c4b8a356438c24dbaafc99464be4d68749a3ddf7e  tangi-windows-x64.zip
+0989be7a3c23e8d69ecb94801596c92a67dfd9e093f700bcac92b28d52cd1fa4  tangi-linux-arm64.tar.gz
+c3997eaf09b16cc9c7edb061279ce4df8ab6c21ea2157e8b1dd7b04bbf25b1e0  tangi-linux-x64.tar.gz
+91a077d3e98d1584aeaf0afb17f63f502563c9b4ac80195b12cbc32ea4f8d3ca  tangi-windows-x64.zip
 SUMS
   sha256sum -c SHA256SUMS
 )
