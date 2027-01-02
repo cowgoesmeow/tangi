@@ -6,6 +6,50 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use super::{Project, number, request};
+use crate::diagnostic::Diagnostic;
+use crate::lexer::span::Span;
+
+type Problems = Vec<(PathBuf, Diagnostic)>;
+
+struct Validation<'a> {
+    problems: Problems,
+    previous: &'a mut Option<std::sync::Arc<super::Revision>>,
+}
+
+fn validation_shape(files: &serde_json::Map<String, Value>, config: &Value) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    for name in files.keys() {
+        name.hash(&mut hash);
+    }
+    config.hash(&mut hash);
+    hash.finish()
+}
+
+// Use the ambient contract of the query project, without inheriting build
+// settings such as noEmit, declarationDir or a different output module kind.
+fn ambient_options(root: &Path, options: &mut Value) -> Result<(), String> {
+    crate::resolve::with_compiler_options(root, |project| {
+        if let Some(libs) = &project.lib {
+            let names: Vec<_> = libs
+                .iter()
+                .map(|name| {
+                    name.strip_prefix("lib.")
+                        .and_then(|name| name.strip_suffix(".d.ts"))
+                        .unwrap_or(name)
+                })
+                .collect();
+            options["lib"] = json!(names);
+        }
+        if let Some(roots) = &project.type_roots {
+            options["typeRoots"] = json!(roots);
+        }
+        options["types"] = project
+            .types
+            .as_ref()
+            .map_or_else(|| json!(["*"]), |types| json!(types));
+    })
+}
 
 fn check(diagnostics: &Value, files: &serde_json::Map<String, Value>) -> Result<(), String> {
     if diagnostics.is_null() {
@@ -18,7 +62,7 @@ fn check(diagnostics: &Value, files: &serde_json::Map<String, Value>) -> Result<
         let filename = d["fileName"].as_str().unwrap_or("TSRS");
         let location = d["pos"].as_u64().and_then(|pos| {
             let code = files.get(filename)?.as_str()?;
-            diagnostic_location(filename, code, pos as usize)
+            diagnostic_location(filename, code, pos as usize).map(|p| p.0)
         });
         return Err(format!(
             "{} TS{}: {}",
@@ -31,7 +75,11 @@ fn check(diagnostics: &Value, files: &serde_json::Map<String, Value>) -> Result<
 }
 
 // TSRS's JSON protocol and source maps both use UTF-16 coordinates.
-fn diagnostic_location(filename: &str, code: &str, position: usize) -> Option<String> {
+fn diagnostic_location(
+    filename: &str,
+    code: &str,
+    position: usize,
+) -> Option<(String, Option<Span>)> {
     let mut remaining = position;
     let mut line = 0;
     let mut column = 0;
@@ -80,12 +128,60 @@ fn diagnostic_location(filename: &str, code: &str, position: usize) -> Option<St
         if units != 0 {
             return None;
         }
-        Some(format!(
-            "{source}:{}:{byte_column} (generated TypeScript: {generated})",
-            token.get_src_line() + 1,
+        let line = token.get_src_line() as usize + 1;
+        let start = content
+            .split_inclusive('\n')
+            .take(line - 1)
+            .map(str::len)
+            .sum::<usize>()
+            + byte_column
+            - 1;
+        let end = start
+            + content
+                .get(start..)?
+                .chars()
+                .next()
+                .map_or(0, char::len_utf8);
+        Some((
+            format!("{source}:{line}:{byte_column} (generated TypeScript: {generated})"),
+            Some(Span::new(start, end, line, byte_column)),
         ))
     })();
-    Some(mapped.unwrap_or(generated))
+    Some(mapped.unwrap_or((generated, None)))
+}
+
+fn collect_problems(
+    result: &Value,
+    files: &serde_json::Map<String, Value>,
+    problems: &mut Problems,
+) -> Result<(), String> {
+    if result.is_null() {
+        return Ok(());
+    }
+    for d in result.as_array().ok_or("TSRS: malformed diagnostics")? {
+        let filename = d["fileName"].as_str().unwrap_or("TSRS");
+        let (location, span) = d["pos"]
+            .as_u64()
+            .and_then(|pos| {
+                diagnostic_location(filename, files.get(filename)?.as_str()?, pos as usize)
+            })
+            .unwrap_or_else(|| (filename.to_owned(), None));
+        let context = if span.is_some() {
+            "generated TypeScript"
+        } else {
+            "TypeScript dependency"
+        };
+        let diagnostic = Diagnostic::error(
+            format!(
+                "{context}: {} ({location})",
+                d["text"].as_str().unwrap_or("invalid output")
+            ),
+            span.unwrap_or_else(|| Span::new(0, 0, 1, 1)),
+        )
+        .with_code(format!("TS{}", d["code"]));
+        problems.push((PathBuf::from(filename), diagnostic));
+    }
+    Ok(())
 }
 
 impl Project {
@@ -125,6 +221,50 @@ impl Project {
         originals: &BTreeMap<PathBuf, PathBuf>,
         javascript: bool,
         selected: Option<&BTreeSet<PathBuf>>,
+    ) -> Result<BTreeMap<PathBuf, String>, String> {
+        self.process_sources(
+            companion_roots,
+            sources,
+            originals,
+            javascript,
+            selected,
+            None,
+        )
+    }
+
+    /// Validate the same virtual project as deployment without generating artifacts.
+    pub fn validate_sources<'a>(
+        slot: &mut Option<Self>,
+        root: &Path,
+        sources: impl IntoIterator<Item = (&'a PathBuf, &'a str)>,
+        originals: &BTreeMap<PathBuf, PathBuf>,
+    ) -> Result<Problems, String> {
+        let project = Self::acquire(slot, root)?;
+        // The emit graph uses disk-backed imports, unlike query overlays.
+        // Retire it when a previously consumed host dependency changed.
+        if project.source_updates_pending {
+            *project = Self::open(root)?;
+        }
+        let view = Self::in_session(
+            project.root.clone(),
+            std::sync::Arc::clone(&project.session),
+        );
+        let mut validation = Validation {
+            problems: Vec::new(),
+            previous: &mut project.current,
+        };
+        view.process_sources(None, sources, originals, false, None, Some(&mut validation))?;
+        Ok(validation.problems)
+    }
+
+    fn process_sources<'a>(
+        self,
+        companion_roots: Option<(&Path, &Path)>,
+        sources: impl IntoIterator<Item = (&'a PathBuf, &'a str)>,
+        originals: &BTreeMap<PathBuf, PathBuf>,
+        javascript: bool,
+        selected: Option<&BTreeSet<PathBuf>>,
+        mut validation: Option<&mut Validation<'_>>,
     ) -> Result<BTreeMap<PathBuf, String>, String> {
         let setup = crate::timings::NATIVE_SETUP.start();
         let mut groups = BTreeMap::<
@@ -171,7 +311,13 @@ impl Project {
                 None => Self::in_session(self.root.clone(), std::sync::Arc::clone(&self.session)),
             };
             let emitted = project
-                .emit_batch_in(&inputs, javascript, selected, companion_roots)
+                .emit_batch_in(
+                    &inputs,
+                    javascript,
+                    selected,
+                    companion_roots,
+                    validation.as_deref_mut(),
+                )
                 .map_err(|error| {
                     if name.is_empty() {
                         error
@@ -204,6 +350,7 @@ impl Project {
         config: &Value,
         selected: Option<&BTreeSet<PathBuf>>,
         javascript: bool,
+        mut validation: Option<&mut Validation<'_>>,
     ) -> Result<Value, String> {
         let _emit = crate::timings::EMIT.start();
         let config_path = self.root.join(".tangi-emit.json");
@@ -212,20 +359,63 @@ impl Project {
             config_path.to_str().ok_or("non-UTF8 config path")?.into(),
             Value::String(config.to_string()),
         );
-        let opened = request(
-            &self.session,
-            "createSnapshot",
-            &json!({"openProjects":[config_path],
-            "fileSystem":{"kind":"layer","files":files}}),
-        )?;
+        // Only retain one checked graph. A change to a root, environment,
+        // dependency set or compiler option must not inherit stale overlays.
+        let shape = validation
+            .as_ref()
+            .map(|_| validation_shape(&files, config));
+        let previous = validation
+            .as_mut()
+            .and_then(|state| state.previous.take())
+            .filter(|old| old.query_fingerprint == shape);
+        let opened = if let Some(old) = &previous {
+            request(
+                &self.session,
+                "updateSnapshot",
+                &json!({
+                    "snapshot": old.id, "changes": { "ensurePrograms": true,
+                    "fileSystem": { "kind": "layer", "files": files } }
+                }),
+            )?
+        } else {
+            request(
+                &self.session,
+                "createSnapshot",
+                &json!({
+                    "openProjects": [config_path], "fileSystem": { "kind": "layer", "files": files }
+                }),
+            )?
+        };
         let revision = super::Revision {
             file: config_path,
             id: number(&opened, "snapshot")?,
-            project: number(&opened["projects"][0], "handle")?,
+            project: match opened["projects"].as_array().and_then(|list| list.first()) {
+                Some(project) => number(project, "handle")?,
+                None => {
+                    previous
+                        .as_ref()
+                        .ok_or("TSRS did not open the emit project")?
+                        .project
+                }
+            },
             session: std::sync::Arc::clone(&self.session),
+            query_fingerprint: shape,
         };
         let params = json!({"snapshot":revision.id,"project":revision.project});
         drop(setup);
+        if let Some(validation) = validation {
+            let _diagnostics = crate::timings::NATIVE_DIAGNOSTICS.start();
+            for method in [
+                "getSyntacticDiagnostics",
+                "getSemanticDiagnostics",
+                "getDeclarationDiagnostics",
+            ] {
+                let result = request(&self.session, method, &params)?;
+                collect_problems(&result, &files, &mut validation.problems)?;
+            }
+            *validation.previous = Some(std::sync::Arc::new(revision));
+            return Ok(Value::Null);
+        }
         let Some(selected) = selected else {
             // This native operation combines diagnostics and both emitters.
             // Keep it visibly opaque instead of attributing it to JS alone.
@@ -283,7 +473,7 @@ impl Project {
         javascript: bool,
         selected: Option<&BTreeSet<PathBuf>>,
     ) -> Result<BTreeMap<PathBuf, String>, String> {
-        self.emit_batch_in(sources, javascript, selected, None)
+        self.emit_batch_in(sources, javascript, selected, None, None)
     }
 
     fn emit_batch_in(
@@ -292,6 +482,7 @@ impl Project {
         javascript: bool,
         selected: Option<&BTreeSet<PathBuf>>,
         companion_roots: Option<(&Path, &Path)>,
+        validation: Option<&mut Validation<'_>>,
     ) -> Result<BTreeMap<PathBuf, String>, String> {
         let setup = crate::timings::NATIVE_SETUP.start();
         let out = self.root.join(".tangi-emit");
@@ -311,7 +502,12 @@ impl Project {
         // TSRS must see the peer sources under rootDir, but the consumer owns
         // only its own output subtree. No producer files are published here.
         let mut base = self.root.as_path();
-        for dep in &graph.dependencies {
+        for dep in graph
+            .dependencies
+            .iter()
+            .map(PathBuf::as_path)
+            .chain(files.keys().map(Path::new))
+        {
             while !dep.starts_with(base) {
                 base = base
                     .parent()
@@ -322,7 +518,7 @@ impl Project {
         let owned = out.join(package);
         let mut config = json!({"files":files.keys().collect::<Vec<_>>(), "include":[], "compilerOptions":{
             "target":"es2022", "module":"esnext", "moduleResolution":"bundler", "strict":true,
-            "jsx":"react-jsx", "skipLibCheck":true, "rootDir":base, "outDir":out,
+            "jsx":"react-jsx", "moduleDetection":"force", "skipLibCheck":true, "rootDir":base, "outDir":out,
             "declaration":true, "declarationMap":true, "emitDeclarationOnly":!javascript, "sourceMap":javascript,
             "inlineSources":javascript, "noEmitOnError":true, "newLine":"lf"
         }});
@@ -342,6 +538,8 @@ impl Project {
                     inputs.push(json!(declaration));
                 }
             }
+        } else {
+            ambient_options(&self.root, &mut config["compilerOptions"])?;
         }
         graph.configure(&mut config);
         // Host adapters can import back through the tree being generated.
@@ -362,7 +560,12 @@ impl Project {
                 .collect()
         });
         drop(setup);
-        let result = self.emit_virtual(files, &config, selected.as_ref(), javascript)?;
+        let checking = validation.is_some();
+        let result =
+            self.emit_virtual(files, &config, selected.as_ref(), javascript, validation)?;
+        if checking {
+            return Ok(BTreeMap::new());
+        }
         if result["emitSkipped"] != false {
             return Err("TSRS skipped emit".into());
         }
@@ -446,6 +649,22 @@ mod tests {
             assert!(error.contains("source.ts:2:14"), "{error}");
             assert!(error.contains("TS2322"), "{error}");
         }
+        let problems = Project::validate_sources(
+            &mut Some(project),
+            directory.path(),
+            sources.iter().map(|(path, code)| (path, code.as_str())),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        let (_, diagnostic) = problems
+            .iter()
+            .find(|(_, d)| d.code.as_deref() == Some("TS2322"))
+            .expect("same type error during check");
+        assert_eq!((diagnostic.span.line, diagnostic.span.column), (3, 14));
+        assert_eq!(
+            diagnostic.span.start as usize,
+            original.find("bad").unwrap()
+        );
     }
 
     #[test]

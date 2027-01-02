@@ -39,24 +39,48 @@ impl super::TypeReference {
             flags: self.flags,
             tuple: self.tuple,
         };
+        let callable = snapshot
+            .query(
+                "getSignaturesOfType",
+                serde_json::json!({"type":self.id,"kind":0}),
+            )?
+            .as_array()
+            .is_some_and(|signatures| !signatures.is_empty());
         // Native containers already have Tangi-owned completion surfaces.
         // Do not register their synthetic generic method symbols a second time.
         if !matches!(self.flags, 1_048_576 | 268_435_456 | 134_217_728)
             || self.tuple
             || snapshot.query("isArrayType", serde_json::json!({"type":self.id}))? == true
-            || ty.project_declaration()?.is_some()
+            || (!callable && ty.project_declaration()?.is_some())
         {
             return Ok(None);
         }
         let signature =
             snapshot.query("typeToString", serde_json::json!({"type":ty.id,"flags":0}))?;
-        let properties =
+        let mut properties =
             snapshot.query("getPropertiesOfType", serde_json::json!({"type":ty.id}))?;
+        let properties = properties
+            .as_array_mut()
+            .ok_or("TSRS: missing completion properties")?;
+        // Callable augmentation is intentionally absent from getPropertiesOfType.
+        // Ask TSRS for its inherited Function members rather than maintaining
+        // another call/apply/bind contract in the editor.
+        if callable {
+            for name in ["call", "apply", "bind"] {
+                if properties.iter().any(|property| property["name"] == name) {
+                    continue;
+                }
+                let property = snapshot.query(
+                    "getPropertyOfType",
+                    serde_json::json!({"type":ty.id,"name":name}),
+                )?;
+                if !property.is_null() {
+                    properties.push(property);
+                }
+            }
+        }
         let mut fields = Vec::new();
-        for property in properties
-            .as_array()
-            .ok_or("TSRS: missing completion properties")?
-        {
+        for property in properties {
             let name = property["name"]
                 .as_str()
                 .ok_or("TSRS: missing completion property name")?;
@@ -110,7 +134,7 @@ impl Project {
         symbols: &mut HashMap<String, EditorSymbol>,
     ) -> Result<std::collections::BTreeSet<String>, String> {
         let mut names = std::collections::BTreeSet::new();
-        let Some(revision) = &self.ambient else {
+        let Some(revision) = self.ambient.as_ref().or(self.current.as_ref()) else {
             return Ok(names);
         };
         let data = self
@@ -135,23 +159,48 @@ impl Project {
                 continue;
             }
             names.insert(name.to_owned());
-            if !used.contains(name) || symbols.contains_key(name) {
+            if (!used.contains(name) && name != "CallableFunction") || symbols.contains_key(name) {
                 continue;
             }
-            let Some(mut info) = symbol
+            let target = checker.skip_alias(symbol);
+            if checker.is_unknown_symbol(target) || target.flags().intersects(SymbolFlags::Alias) {
+                continue;
+            }
+            let Some(mut info) = target
                 .value_declaration()
-                .or_else(|| symbol.declarations().first().copied())
+                .or_else(|| target.declarations().first().copied())
                 .and_then(declaration_info)
             else {
                 continue;
             };
-            let target = checker.skip_alias(symbol);
             let ty = if target.flags().intersects(SymbolFlags::Value) {
                 checker.get_type_of_symbol_exported(target)
             } else {
                 checker.get_declared_type_of_symbol_exported(target)
             };
-            info.ts_type = View::global(&mut checker).project(ty, 0);
+            info.ts_type = if name == "CallableFunction" {
+                // Native Tangi callables have no foreign expression reference.
+                // Keep TSRS's ambient callable contracts available for them too.
+                let fields = checker
+                    .get_properties_of_type_exported(ty)
+                    .into_iter()
+                    .filter(|property| matches!(property.name(), "call" | "apply" | "bind"))
+                    .filter_map(|property| {
+                        let declaration = property
+                            .value_declaration()
+                            .or_else(|| property.declarations().first().copied())?;
+                        let member = declaration_info(declaration)?;
+                        Some(crate::interop::ObjectField {
+                            name: property.name().to_owned(),
+                            ty: TsType::Named(member.signature),
+                            optional: false,
+                        })
+                    })
+                    .collect();
+                TsType::Object(fields)
+            } else {
+                View::global(&mut checker).project(ty, 0)
+            };
             symbols.insert(name.to_owned(), info);
         }
         Ok(names)
@@ -195,7 +244,9 @@ impl Project {
                     continue;
                 };
                 let symbol = checker.skip_alias(export);
-                if checker.is_unknown_symbol(symbol) {
+                if checker.is_unknown_symbol(symbol)
+                    || symbol.flags().intersects(SymbolFlags::Alias)
+                {
                     continue;
                 }
                 let Some(declaration) = symbol

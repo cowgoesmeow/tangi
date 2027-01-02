@@ -279,6 +279,19 @@ impl<'a> View<'a> {
             return name.map_or(TsType::Unknown, |n| TsType::Named(n.into()));
         }
         self.remaining -= 1;
+        if name == Some("Awaited")
+            && let Some(alias) = alias
+            && alias.symbol()
+                == self
+                    .checker
+                    .get_global_symbol_exported("Awaited", SymbolFlags::Type, None)
+            && alias.type_arguments().len() == 1
+        {
+            return TsType::Generic {
+                name: crate::type_layout::TYPE_AWAITED.into(),
+                args: self.list(alias.type_arguments(), depth),
+            };
+        }
         if let (Some(a), Some(n @ ("Dispatch" | "SetStateAction" | "TangiOption" | "Record"))) =
             (alias, name)
         {
@@ -330,6 +343,9 @@ impl<'a> View<'a> {
         if flags.intersects(F::TypeParameter) && t.as_type_parameter().is_this_type() {
             return TsType::This;
         }
+        if flags.intersects(F::TypeParameter) {
+            return name.map_or(TsType::Unknown, |name| TsType::TypeParameter(name.into()));
+        }
         if flags.intersects(F::IndexedAccess) {
             let access = t.as_indexed_access_type();
             if let (Some(object), Some(index)) = (access.object_type(), access.index_type()) {
@@ -363,12 +379,28 @@ impl<'a> View<'a> {
                     self.unsupported = Some(message);
                     return TsType::Unknown;
                 }
-                return TsType::Tuple(self.list(args, depth));
+                let tuple = TsType::Tuple(self.list(args, depth));
+                return if super::projection::readonly_sequence(t) {
+                    TsType::Generic {
+                        name: "Readonly".into(),
+                        args: vec![tuple],
+                    }
+                } else {
+                    tuple
+                };
             }
             if self.checker.is_array_type_exported(t)
                 && let Some(&item) = args.first()
             {
-                return TsType::Array(Box::new(self.project(item, depth + 1)));
+                let element = self.project(item, depth + 1);
+                return if super::projection::readonly_sequence(t) {
+                    TsType::Generic {
+                        name: "ReadonlyArray".into(),
+                        args: vec![element],
+                    }
+                } else {
+                    TsType::Array(Box::new(element))
+                };
             }
             // Use the reference's actual symbol, not its alias or spelling:
             // local Map interfaces and ReadonlyMap are not mutable stdlib Maps.
@@ -620,6 +652,7 @@ fn map_argument_preserves_representation(ty: &TsType) -> bool {
         }
         TsType::Named(_)
         | TsType::TangiNamed(_)
+        | TsType::TypeParameter(_)
         | TsType::NamedIntersection { .. }
         | TsType::StringLiteral(_) => true,
     }

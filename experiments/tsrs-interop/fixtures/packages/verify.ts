@@ -123,14 +123,24 @@ const wrong: string = api.state(1);
   assert.equal(api.reading(42), 42);
   for (const [name, detail] of [
     ["unsupported", "bigint"], ["unknownValue", "any or unknown"],
-    ["anyValue", "any or unknown"], ["symbolValue", "symbol"], ["bigintValue", "bigint"],
-    ["uniqueSymbol", "unique symbol"], ["recursiveValue", "recursive or oversized"],
+    ["anyValue", "any or unknown"], ["bigintValue", "bigint"],
+    ["recursiveValue", "recursive or oversized"],
   ] as const) {
     writeFileSync(join(workspace, "invalid.tg"), `import { ${name} } from "./sdk"\nexport fn invalid(): number { ${name}() }\n`);
     const output = run(cli, ["check", "invalid.tg"], 1);
     assert(output.includes("[E059]") && output.includes(detail) && output.includes("invalid.tg:2:"), output);
     assert(output.includes("wrapper"), output);
     if (name === "unsupported") assert(output.includes("field `payload`: field `count`"), output);
+  }
+  // Symbols now cross the native value boundary. Neither ordinary nor
+  // unique symbols may silently satisfy a numeric return contract.
+  for (const name of ["symbolValue", "uniqueSymbol"]) {
+    const source = `import { ${name} } from "./sdk"\nexport fn key(): symbol { ${name}() }\n`;
+    writeFileSync(join(workspace, "key.tg"), source);
+    run(cli, ["check", "key.tg"]);
+    writeFileSync(join(workspace, "invalid.tg"), source.replace(": symbol", ": number"));
+    const output = run(cli, ["check", "invalid.tg"], 1);
+    assert(output.includes("[E001]") && output.includes("found `symbol`") && output.includes("invalid.tg:2:"), output);
   }
   for (const [call, invalid] of [
     ['parseISO("2026-12-25")', 'parseISO(42)'],

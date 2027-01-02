@@ -48,7 +48,10 @@ pub(super) fn function_type_params_to_ts(params: &[crate::parser::ast::TypeParam
         .iter()
         .map(|param| {
             let mut rendered = param.name.clone();
-            if !param.bounds.is_empty() {
+            if let Some(constraint) = &param.constraint {
+                rendered.push_str(" extends ");
+                rendered.push_str(&type_expr_to_ts(constraint));
+            } else if !param.bounds.is_empty() {
                 rendered.push_str(" extends ");
                 rendered.push_str(&param.bounds.join(" & "));
             }
@@ -138,6 +141,9 @@ pub(super) fn imported_type_context(
         for (local, module, exported, params) in &scope.type_bindings {
             source.push_str("export ");
             source.push_str(&probe_type_alias(local, indices[module], exported, params));
+        }
+        for (name, ty) in &scope.constants {
+            source.push_str(&format!("const {name}: {};\n", type_expr_to_ts(ty)));
         }
         for decl in &scope.declarations {
             source.push_str("export ");
@@ -1799,6 +1805,7 @@ fn collect_typeof_names(type_expr: &TypeExpr, callback: &mut dyn FnMut(&str)) {
         TypeExprKind::Function {
             params,
             return_type,
+            ..
         } => {
             for p in params {
                 collect_typeof_names(&p.type_ann, callback);
@@ -1843,6 +1850,7 @@ pub(super) fn type_expr_references_imports(
         TypeExprKind::Function {
             params,
             return_type,
+            ..
         } => {
             params
                 .iter()
@@ -1891,6 +1899,16 @@ fn collect_member_accesses_expr(
     accesses: &mut Vec<(String, String)>,
 ) {
     match &expr.kind {
+        ExprKind::While { condition, body } => {
+            collect_member_accesses_expr(condition, imported_names, accesses);
+            collect_member_accesses_expr(body, imported_names, accesses);
+        }
+        ExprKind::Loop { body } => collect_member_accesses_expr(body, imported_names, accesses),
+        ExprKind::Break(value) => {
+            if let Some(value) = value {
+                collect_member_accesses_expr(value, imported_names, accesses);
+            }
+        }
         ExprKind::For { iterable, body, .. } => {
             collect_member_accesses_expr(iterable, imported_names, accesses);
             collect_member_accesses_expr(body, imported_names, accesses);
@@ -2277,7 +2295,10 @@ pub(super) fn type_decl_with_variants_to_ts(
             let fs: Vec<String> = entries
                 .iter()
                 .filter_map(|e| e.as_field())
-                .map(|f| format!("  {}: {};", f.name, type_expr_to_ts(&f.type_ann)))
+                .map(|field| {
+                    let readonly = matches!(&field.type_ann.kind, TypeExprKind::Named { name, .. } if name == "__ReadonlyField");
+                    format!("  {}{}: {};", if readonly { "readonly " } else { "" }, field.name, type_expr_to_ts(&field.type_ann))
+                })
                 .collect();
             let spreads: Vec<String> = entries
                 .iter()
@@ -2400,27 +2421,41 @@ fn type_expr_to_ts_inner(ty: &TypeExpr) -> String {
     match &ty.kind {
         TypeExprKind::Named {
             name, type_args, ..
+        } if name == "__ReadonlyField" && type_args.len() == 1 => type_expr_to_ts(&type_args[0]),
+        TypeExprKind::Named {
+            name, type_args, ..
         } => named_type_expr_to_ts(name, type_args),
         TypeExprKind::Record(fields) => {
             let fs: Vec<String> = fields
                 .iter()
-                .map(|f| format!("{}: {}", f.name, type_expr_to_ts(&f.type_ann)))
+                .map(|field| {
+                    let readonly = matches!(&field.type_ann.kind, TypeExprKind::Named { name, .. } if name == "__ReadonlyField");
+                    format!("{}{}: {}", if readonly { "readonly " } else { "" }, field.name, type_expr_to_ts(&field.type_ann))
+                })
                 .collect();
             format!("{{ {} }}", fs.join("; "))
         }
         TypeExprKind::Function {
             params,
             return_type,
+            type_params,
         } => {
             let ps: Vec<String> = params
                 .iter()
                 .enumerate()
                 .map(|(i, p)| {
                     let name = p.label.clone().unwrap_or_else(|| format!("_p{i}"));
-                    format!("{name}: {}", type_expr_to_ts(&p.type_ann))
+                    let rest = if p.rest { "..." } else { "" };
+                    let optional = if p.optional { "?" } else { "" };
+                    format!("{rest}{name}{optional}: {}", type_expr_to_ts(&p.type_ann))
                 })
                 .collect();
-            format!("({}) => {}", ps.join(", "), type_expr_to_ts(return_type))
+            format!(
+                "{}({}) => {}",
+                function_type_params_to_ts(type_params),
+                ps.join(", "),
+                type_expr_to_ts(return_type)
+            )
         }
         TypeExprKind::Array(inner) => {
             format!("{}[]", type_expr_to_ts_at(inner, 4))
@@ -2442,6 +2477,14 @@ fn named_type_expr_to_ts(name: &str, type_args: &[TypeExpr]) -> String {
     if let [target] = type_args {
         let target = type_expr_to_ts(target);
         match name {
+            "StandardSchema.Input" | "StandardSchema.Output" => {
+                let key = if name == "StandardSchema.Input" {
+                    "input"
+                } else {
+                    "output"
+                };
+                return format!("NonNullable<({target})[\"~standard\"][\"types\"]>[\"{key}\"]");
+            }
             "Secret" => {
                 return format!("{{ reveal(): {target}; toJSON(): string; toString(): string }}");
             }

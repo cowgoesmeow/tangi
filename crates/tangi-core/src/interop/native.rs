@@ -227,6 +227,7 @@ struct Revision {
     id: u64,
     project: u64,
     session: Arc<SharedSession>,
+    query_fingerprint: Option<u64>,
 }
 
 pub struct Snapshot<'p> {
@@ -530,49 +531,63 @@ impl Project {
                 .to_owned(),
             json!(source),
         );
-        let next = if let Some(old) = previous {
-            let mut params = json!({
-                "snapshot":old.id, "changes":{"ensurePrograms":true,
-                    "fileSystem":{"kind":"layer"}
+        // Dependency edits enter this key through refresh_sources; discovery,
+        // compilation target and resolution changes replace the project.
+        use std::hash::{Hash, Hasher};
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        for (path, contents) in &files {
+            path.hash(&mut hash);
+            contents.as_str().hash(&mut hash);
+        }
+        let query_fingerprint = hash.finish();
+        let unchanged =
+            previous.is_some_and(|current| current.query_fingerprint == Some(query_fingerprint));
+        if !unchanged {
+            let next = if let Some(old) = previous {
+                let mut params = json!({
+                    "snapshot":old.id, "changes":{"ensurePrograms":true,
+                        "fileSystem":{"kind":"layer"}
+                    }
+                });
+                params["changes"]["fileSystem"]["files"] = Value::Object(files);
+                request(&self.session, "updateSnapshot", &params)?
+            } else {
+                let config = self.query_config(file, &graph)?;
+                files.insert(
+                    config_path
+                        .to_str()
+                        .ok_or("non-UTF8 config path")?
+                        .to_owned(),
+                    json!(config.to_string()),
+                );
+                let mut params = json!({
+                    "openProjects":[config_path], "fileSystem":{"kind":"layer"}
+                });
+                params["fileSystem"]["files"] = Value::Object(files);
+                request(&self.session, "createSnapshot", &params)?
+            };
+            let mut revision = Revision {
+                file: file.to_owned(),
+                session: Arc::clone(&self.session),
+                id: number(&next, "snapshot")?,
+                project: 0,
+                query_fingerprint: Some(query_fingerprint),
+            };
+            // Updates enumerate changed projects only. An unchanged query keeps
+            // its project handle in the successor, unlike a fresh snapshot.
+            revision.project = match next["projects"].as_array().and_then(|list| {
+                list.iter()
+                    .find(|p| p["configFileName"].as_str().map(Path::new) == Some(&config_path))
+            }) {
+                Some(project) => number(project, "handle")?,
+                None => {
+                    previous
+                        .ok_or("TSRS did not open the virtual project")?
+                        .project
                 }
-            });
-            params["changes"]["fileSystem"]["files"] = Value::Object(files);
-            request(&self.session, "updateSnapshot", &params)?
-        } else {
-            let config = self.query_config(file, &graph)?;
-            files.insert(
-                config_path
-                    .to_str()
-                    .ok_or("non-UTF8 config path")?
-                    .to_owned(),
-                json!(config.to_string()),
-            );
-            let mut params = json!({
-                "openProjects":[config_path], "fileSystem":{"kind":"layer"}
-            });
-            params["fileSystem"]["files"] = Value::Object(files);
-            request(&self.session, "createSnapshot", &params)?
-        };
-        let mut revision = Revision {
-            file: file.to_owned(),
-            session: Arc::clone(&self.session),
-            id: number(&next, "snapshot")?,
-            project: 0,
-        };
-        // Updates enumerate changed projects only. An unchanged query keeps
-        // its project handle in the successor, unlike a fresh snapshot.
-        revision.project = match next["projects"].as_array().and_then(|list| {
-            list.iter()
-                .find(|p| p["configFileName"].as_str().map(Path::new) == Some(&config_path))
-        }) {
-            Some(project) => number(project, "handle")?,
-            None => {
-                previous
-                    .ok_or("TSRS did not open the virtual project")?
-                    .project
-            }
-        };
-        self.current = Some(Arc::new(revision));
+            };
+            self.current = Some(Arc::new(revision));
+        }
         self.source_updates_pending = false;
         let current = self.current.as_ref().unwrap();
         Ok(Snapshot {
@@ -649,6 +664,49 @@ impl Snapshot<'_> {
             .collect()
     }
 
+    /// Ask the owning checker whether an argument lost a required fixed length.
+    pub(crate) fn array_to_fixed_tuple_argument(&self, start: usize) -> Result<bool, String> {
+        let data = self
+            .session
+            .snapshot_data(self.id)
+            .map_err(|e| e.to_string())?;
+        let program = data
+            .get_program(tsrs_project::Handle(self.project))
+            .map_err(|e| e.to_string())?;
+        let file = program
+            .get_source_file(self.file.to_str().ok_or("non-UTF8 virtual path")?)
+            .ok_or("TSRS: missing virtual module")?;
+        let position = u32::try_from(start).map_err(|e| e.to_string())?;
+        let mut node = tsrs_ast::get_node_at_position(file, position, false);
+        loop {
+            if node.kind() == tsrs_ast::Kind::CallExpression {
+                for (index, argument) in node.arguments().iter().enumerate() {
+                    if argument
+                        .pos()
+                        .source_offset()
+                        .is_some_and(|pos| pos <= position)
+                        && argument
+                            .end()
+                            .source_offset()
+                            .is_some_and(|end| position < end)
+                    {
+                        let mut checker = program.get_type_checker(&Default::default());
+                        let expected =
+                            checker.get_contextual_type_for_argument_at_index_exported(node, index);
+                        let actual = checker.get_type_at_location(*argument);
+                        return Ok(
+                            expected.is_tuple_type() && checker.is_array_type_exported(actual)
+                        );
+                    }
+                }
+            }
+            let Some(parent) = node.parent() else {
+                return Ok(false);
+            };
+            node = parent;
+        }
+    }
+
     fn parameter_modifiers(&self, symbol: &Value) -> Result<Option<(bool, bool)>, String> {
         let Some(handle) = symbol["valueDeclaration"]
             .as_str()
@@ -678,8 +736,7 @@ impl Snapshot<'_> {
         )))
     }
 
-    pub(crate) fn receiver_sensitive(&self, byte: usize) -> Result<bool, String> {
-        let ty = self.type_at(byte)?;
+    pub(crate) fn receiver_sensitive(&self, ty: &ForeignType<'_>) -> Result<bool, String> {
         let signatures = self.query("getSignaturesOfType", json!({"type":ty.id,"kind":0}))?;
         for signature in signatures.as_array().into_iter().flatten() {
             if !signature["thisParameter"].is_null() {
@@ -767,6 +824,50 @@ impl Snapshot<'_> {
             start += 1;
         }
         Ok(Some(start))
+    }
+
+    pub(crate) fn call_predicate(
+        &self,
+        end: usize,
+    ) -> Result<Option<(usize, crate::interop::TsType)>, String> {
+        let data = self
+            .session
+            .snapshot_data(self.id)
+            .map_err(|e| e.to_string())?;
+        let program = data
+            .get_program(tsrs_project::Handle(self.project))
+            .map_err(|e| e.to_string())?;
+        let file = program
+            .get_source_file(self.file.to_str().ok_or("non-UTF8 virtual file")?)
+            .ok_or("missing virtual source file")?;
+        let close = u32::try_from(end)
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .ok_or("invalid foreign call end")?;
+        let node = tsrs_ast::get_node_at_position(file, close, false);
+        let location = self
+            .session
+            .node_handle_from(node)
+            .map_err(|e| e.to_string())?;
+        let signature = self.query(
+            "getResolvedSignature",
+            json!({"location":Self::request_handle(&location)?}),
+        )?;
+        let predicate = self.query(
+            "getTypePredicateOfSignature",
+            json!({"signature":signature["id"]}),
+        )?;
+        if predicate["kind"].as_u64() != Some(1) {
+            return Ok(None);
+        }
+        let index = predicate["parameterIndex"]
+            .as_u64()
+            .ok_or("missing predicate parameter")?;
+        let narrowed = self.foreign(&predicate["type"])?;
+        Ok(Some((
+            usize::try_from(index).map_err(|e| e.to_string())?,
+            narrowed.project()?,
+        )))
     }
 
     /// Leave the result in this snapshot until the caller selects what crosses the boundary.
@@ -894,6 +995,35 @@ impl Snapshot<'_> {
         self.foreign(&self.query(
             "getTypeAtPosition",
             json!({"file":self.file,"position":pos}),
+        )?)
+    }
+
+    pub(crate) fn index_type_at_end(&self, end: usize) -> Result<ForeignType<'_>, String> {
+        let data = self
+            .session
+            .snapshot_data(self.id)
+            .map_err(|e| e.to_string())?;
+        let program = data
+            .get_program(tsrs_project::Handle(self.project))
+            .map_err(|e| e.to_string())?;
+        let file = program
+            .get_source_file(self.file.to_str().ok_or("non-UTF8 virtual file")?)
+            .ok_or("missing virtual source file")?;
+        let end = u32::try_from(end).map_err(|e| e.to_string())?;
+        let close = end.checked_sub(1).ok_or("invalid index expression end")?;
+        let mut node = tsrs_ast::get_node_at_position(file, close, false);
+        while node.kind() != tsrs_ast::Kind::ElementAccessExpression
+            || node.end().source_offset() != Some(end)
+        {
+            node = node.parent().ok_or("missing foreign index expression")?;
+        }
+        let location = self
+            .session
+            .node_handle_from(node)
+            .map_err(|e| e.to_string())?;
+        self.foreign(&self.query(
+            "getTypeAtLocation",
+            json!({"location":Self::request_handle(&location)?}),
         )?)
     }
 
@@ -1304,3 +1434,6 @@ mod tests {
         assert_eq!(&source[problems[0].start..problems[0].end], "wrong");
     }
 }
+
+#[cfg(test)]
+mod foreign_queries;

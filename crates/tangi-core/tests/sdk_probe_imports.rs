@@ -4,6 +4,132 @@ use std::fs;
 use tangi_core::build::PackageCompiler;
 
 #[test]
+fn finite_dictionaries_from_foreign_calls_check_entries_not_inherited_methods() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("host.ts"), r#"
+        export function labels<K extends string, V>(items: ReadonlyArray<readonly [K, V]>): Record<K, V> {
+            return Object.fromEntries(items) as Record<K, V>;
+        }
+    "#).unwrap();
+    let path = root.join("main.tg");
+    let compiler = PackageCompiler::new(root.to_owned()).in_revision();
+    for (keys, value, valid) in [
+        ("\"a\" | \"b\"", "string", true),
+        ("\"a\" | \"b\" | \"c\"", "string", false),
+        ("\"a\" | \"b\"", "number", false),
+    ] {
+        let source = format!(
+            r#"import {{ labels }} from "./host"
+            type Key = "a" | "b"
+            export fn render(entries: Array<(Key, string)>): Record<{keys}, {value}> {{
+                labels(entries)
+            }}"#
+        );
+        fs::write(&path, &source).unwrap();
+        let diagnostics = compiler.check_file(&path, &source);
+        assert_eq!(
+            diagnostics
+                .iter()
+                .all(|d| d.severity != tangi_core::diagnostic::Severity::Error),
+            valid,
+            "{diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn native_spreads_preserve_enclosing_generic_binders_with_ambient_calls() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let path = root.join("copy.tg");
+    let compiler = PackageCompiler::new(root.to_owned()).in_revision();
+    let source = r#"export fn copy<T>(items: Array<T>): Array<T> { [...items] }
+export fn fresh(): Date { new Date() }
+"#;
+    fs::write(&path, source).unwrap();
+    let good = compiler.compile_file(&path, source.into());
+    assert!(!good.has_errors(), "{:?}", good.diagnostics);
+    let invalid = source
+        .replace("copy<T>", "copy<T, U>")
+        .replace("): Array<T>", "): Array<U>");
+    fs::write(&path, &invalid).unwrap();
+    assert!(compiler.compile_file(&path, invalid).has_errors());
+}
+
+#[test]
+fn repeated_catalog_projections_charge_the_result_not_the_entire_table() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let rows = (0..20)
+        .map(|i| format!(r#"{{ key: "key{i}", label: "Label {i}", rank: {i} }}"#))
+        .collect::<Vec<_>>()
+        .join(", ");
+    fs::write(root.join("catalog.tg"), format!(
+        "const rows = readonly [{rows}]\ntype Row = Type.Element<typeof rows>\nexport type Key = Row[\"key\"]"
+    )).unwrap();
+    let fields = (0..40)
+        .map(|i| format!("channel{i}: Key"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let source =
+        format!("import {{ Key }} from \"./catalog\"\nexport type Channels = {{ {fields} }}");
+    let path = root.join("main.tg");
+    fs::write(&path, &source).unwrap();
+    let good = PackageCompiler::new(root.to_owned())
+        .in_revision()
+        .compile_file(&path, source);
+    assert!(!good.has_errors(), "{:?}", good.diagnostics);
+    let root_source = "import { Channels } from \"./main\"\nexport type ChannelsByZone = { a: Channels, b: Channels, c: Channels }";
+    let root_path = root.join("zones.tg");
+    fs::write(&root_path, root_source).unwrap();
+    let nested = PackageCompiler::new(root.to_owned())
+        .in_revision()
+        .compile_file(&root_path, root_source.into());
+    assert!(!nested.has_errors(), "{:?}", nested.diagnostics);
+}
+
+#[test]
+fn foreign_calls_use_the_producer_catalog_even_when_a_consumer_shadows_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("catalog.tg"),
+        r#"
+const routes = readonly [{ name: "red" }, { name: "blue" }]
+type Route = Type.Element<typeof routes>
+export type Channel = Route["name"]
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("sdk.ts"),
+        r#"
+export function publish(channel: "red" | "blue"): number { return channel.length; }
+export function green(channel: "green"): number { return channel.length; }
+"#,
+    )
+    .unwrap();
+    let source = r#"import { Channel } from "./catalog"
+import { publish } from "./sdk"
+const routes = readonly [{ name: "green" }]
+export fn send(channel: Channel): number { publish(channel) }
+"#;
+    let path = root.join("main.tg");
+    let compiler = PackageCompiler::new(root.to_owned()).in_revision();
+    fs::write(&path, source).unwrap();
+    let compiled = compiler.compile_file(&path, source.into());
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+    let invalid = source.replace("publish", "green");
+    fs::write(&path, &invalid).unwrap();
+    let rejected = compiler.compile_file(&path, invalid);
+    assert!(
+        rejected.has_errors(),
+        "consumer catalog leaked into producer type"
+    );
+}
+
+#[test]
 fn foreign_throwers_can_terminate_a_value_branch() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -450,4 +576,59 @@ fn barrels_keep_distinct_producer_foreign_namespaces() {
         "{:?}",
         rejected.diagnostics
     );
+}
+
+#[test]
+fn exported_mapped_catalog_values_keep_producer_types_across_imports() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let producer_path = root.join("catalog.tg");
+    let producer = r#"
+const channels = readonly [
+    { key: "red", label: "Red" },
+    { key: "blue", label: "Blue" },
+]
+export const channelKeys = channels.map((entry) => entry.key)
+export const channelLabels = channels.map((entry) => entry.label)
+"#;
+    fs::write(&producer_path, producer).unwrap();
+    fs::write(
+        root.join("bridge.tg"),
+        "export { channelKeys as keys, channelLabels as labels } from \"./catalog\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("sdk.ts"),
+        "export function publish(channel: 'red' | 'blue'): number { return channel.length; }\n",
+    )
+    .unwrap();
+    let source = r#"
+import { keys, labels } from "./bridge"
+import { publish } from "./sdk"
+export fn channels(): Array<"red" | "blue"> { keys }
+export fn names(): Array<"Red" | "Blue"> { labels }
+export fn publishAll(): Array<number> { Array.map(keys, (channel) => publish(channel)) }
+"#;
+    let path = root.join("main.tg");
+    fs::write(&path, source).unwrap();
+    let compiler = PackageCompiler::new(root.to_owned()).in_revision();
+    let good = compiler.compile_file(&path, source.into());
+    assert!(!good.has_errors(), "{:?}", good.diagnostics);
+    let rejected_source = source.replace("Array<\"red\" | \"blue\">", "Array<\"missing\">");
+    fs::write(&path, &rejected_source).unwrap();
+    let rejected = compiler.compile_file(&path, rejected_source);
+    assert!(
+        rejected.has_errors(),
+        "mapped catalog results lost their literal values"
+    );
+    fs::write(&path, source).unwrap();
+    fs::write(&producer_path, producer.replace("\"red\"", "\"green\"")).unwrap();
+    let changed = compiler.compile_file(&path, source.into());
+    assert!(
+        changed.has_errors(),
+        "a changed producer catalog reused stale mapped value types"
+    );
+    fs::write(&producer_path, producer).unwrap();
+    let recovered = compiler.compile_file(&path, source.into());
+    assert!(!recovered.has_errors(), "{:?}", recovered.diagnostics);
 }

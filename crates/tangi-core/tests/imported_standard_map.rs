@@ -458,7 +458,7 @@ local.set("ready", "no") }
 }
 
 #[test]
-fn extracted_native_map_methods_keep_their_receiver_and_evaluate_it_once() {
+fn extracted_native_map_methods_remain_unbound_and_evaluate_receiver_once() {
     let dir = fixture();
     fs::write(
         dir.path().join("factory.ts"),
@@ -503,15 +503,19 @@ import { count } from "./factory.ts";
 import { fakeGet } from "./fake.ts";
 const map = new Map([["ready", "yes"]]);
 const get = getter(map);
-if (get("ready") !== "yes" || get("missing") !== undefined) throw Error("extracted get");
-if (!has(map)("ready") || direct(map) !== "yes") throw Error("has/direct");
-if (setter(map)("ready", "changed") !== map || get("ready") !== "changed") throw Error("extracted set");
-if (!remove(map)("ready") || get("ready") !== undefined) throw Error("extracted delete");
-setter(map)("other", "value");
-clear(map)();
-if (map.size !== 0) throw Error("extracted clear");
+if (get !== Map.prototype.get || setter(map) !== Map.prototype.set || has(map) !== Map.prototype.has) throw Error("extracted identity");
+let unbound = false;
+try { get("ready"); } catch (error) { unbound = error instanceof TypeError; }
+if (!unbound) throw Error("extracted get must not be automatically bound");
+if (get.call(map, "ready") !== "yes" || direct(map) !== "yes") throw Error("explicit receiver");
+if (!has(map).call(map, "ready")) throw Error("has");
+if (setter(map).call(map, "ready", "changed") !== map || get.call(map, "ready") !== "changed") throw Error("set");
+if (!remove(map).call(map, "ready")) throw Error("delete");
+setter(map).call(map, "other", "value");
+clear(map).call(map);
+if (map.size !== 0) throw Error("clear");
 const factoryGet = factoryGetter();
-if (count() !== 1 || factoryGet("ready") !== "factory" || factoryGet("ready") !== "factory" || count() !== 1) throw Error("receiver evaluation");
+if (count() !== 1 || factoryGet !== Map.prototype.get || factoryGet.call(new Map([["ready", "other"]]), "ready") !== "other" || count() !== 1) throw Error("receiver evaluation");
 if (structuralGetter() !== fakeGet) throw Error("structural function identity");
 "#,
     );
