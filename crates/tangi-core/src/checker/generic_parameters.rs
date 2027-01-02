@@ -18,6 +18,13 @@ impl Checker {
         let actual = self
             .resolve_named_to_concrete(actual)
             .unwrap_or_else(|| actual.clone());
+        // A tuple pack satisfies an array bound element by element. Keep its
+        // actual tuple type so forwarding does not grant push/pop permission.
+        if let (Type::Array(element), Type::Tuple(items)) = (&expected, &actual) {
+            return items
+                .iter()
+                .all(|item| self.types_compatible(element, item));
+        }
         if let (Type::Record(requirements), Type::Record(fields)) = (&expected, &actual) {
             return requirements.iter().all(|(name, required)| {
                 fields

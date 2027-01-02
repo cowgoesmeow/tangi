@@ -134,7 +134,7 @@ impl<'src> CstParser<'src> {
             while self.at(&TokenKind::Dot) {
                 self.bump();
                 self.eat_trivia();
-                self.expect_ident();
+                self.expect_property_name();
                 self.eat_trivia();
             }
         }
@@ -147,7 +147,7 @@ impl<'src> CstParser<'src> {
             while self.at(&TokenKind::Dot) {
                 self.bump();
                 self.eat_trivia();
-                self.expect_ident();
+                self.expect_property_name();
                 self.eat_trivia();
             }
 

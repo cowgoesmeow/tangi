@@ -147,6 +147,17 @@ fn alias_type(source: &str) -> TypeExpr {
     ty
 }
 
+#[test]
+fn qualified_type_paths_accept_keywords_as_properties() {
+    let value = alias_type("type Label = Type.Value<Catalog>");
+    assert!(
+        matches!(value.kind, TypeExprKind::Named { name, type_args, .. }
+        if name == "ValueOf" && type_args.len() == 1)
+    );
+    let property = alias_type("type Label = typeof catalog.default");
+    assert!(matches!(property.kind, TypeExprKind::TypeOf(name) if name == "catalog.default"));
+}
+
 fn nullable_payload(ty: &TypeExpr) -> &TypeExpr {
     let TypeExprKind::Named {
         name, type_args, ..

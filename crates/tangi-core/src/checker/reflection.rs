@@ -81,7 +81,14 @@ impl Checker {
                 .resolution_mut()
                 .reflection
                 .insert(call.id, (source, predicate));
-            Some(result)
+            // Reflection creates a fresh literal. Contextualize it like an
+            // array literal without widening a tuple already held by a caller.
+            match result {
+                Type::Tuple(items) if matches!(self.ctx.expected_type, Some(Type::Array(_))) => {
+                    Some(Type::Array(member_union(items).into()))
+                }
+                other => Some(other),
+            }
         } else {
             self.emit_error(
                 format!(
