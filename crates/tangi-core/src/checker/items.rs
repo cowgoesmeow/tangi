@@ -1263,6 +1263,9 @@ impl Checker {
                 .unwrap_or_default();
             let mut merged_types: super::HashMap<crate::parser::ast::ExprId, Vec<Type>> =
                 super::HashMap::new();
+            // Each reachable branch shares one emitted body. Keep its slot
+            // order independent of which contract happens to be checked last.
+            let mut layouts = super::HashMap::new();
             for (contract, signature) in contracts.into_iter().zip(&decl.overload_signatures) {
                 let mut implementation = decl.clone();
                 implementation.overload = false;
@@ -1295,6 +1298,20 @@ impl Checker {
                     },
                 );
                 crate::walk::walk_expr(&implementation.body, &mut |expr| {
+                    if let Some(call) = self.expr_types.resolution().calls.get(&expr.id)
+                        && expr.id != crate::parser::ast::ExprId::SYNTHETIC
+                        && layouts
+                            .entry(expr.id)
+                            .or_insert_with(|| call.arguments.clone())
+                            != &call.arguments
+                    {
+                        self.emit_error(
+                            "ambiguous named overload argument positions",
+                            expr.span,
+                            ErrorCode::TypeMismatch,
+                            "narrow the arguments to one contract before using named arguments",
+                        );
+                    }
                     if let Some(ty) = self.expr_types.get(&expr.id) {
                         merged_types
                             .entry(expr.id)

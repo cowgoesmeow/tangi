@@ -14,6 +14,45 @@ fn errors(source: &str) -> Vec<String> {
 }
 
 #[test]
+fn forwarding_overloads_cannot_change_a_shared_calls_named_positions() {
+    let source = r#"
+fn pick(flag: true, left: string, right: string): string;
+fn pick(flag: false, right: string, left: string): string;
+fn pick(flag, first, second) { if flag { first } else { second } }
+fn wrap(flag: true): string;
+fn wrap(flag: false): string;
+fn wrap(flag) { pick(flag, left: "L", right: "R") }
+"#;
+    let messages = errors(source);
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("ambiguous named overload argument positions")),
+        "{messages:?}"
+    );
+    let stable = source.replace(
+        "false, right: string, left: string",
+        "false, left: string, right: string",
+    );
+    assert!(errors(&stable).is_empty(), "{:?}", errors(&stable));
+}
+
+#[test]
+fn ordinary_receiver_does_not_inherit_free_overload_contracts() {
+    let messages = errors(
+        r#"
+struct Box { value: number }
+impl Box { fn read(self): number { self.value } }
+fn read(value: true): number;
+fn read(value: false): number;
+fn read(value) { if value { 1 } else { 0 } }
+fn inspect(box: Box): number { box.read() }
+"#,
+    );
+    assert!(messages.is_empty(), "{messages:?}");
+}
+
+#[test]
 fn written_signatures_are_grouped_without_exposing_a_second_body() {
     let source = "export fn choose(value: true): number;\nexport fn choose(value: false): string;\nexport fn choose(value) { match value { true -> 1, false -> \"no\" } }";
     let program = Parser::new(source).parse_program().unwrap();

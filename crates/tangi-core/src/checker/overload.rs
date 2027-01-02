@@ -610,8 +610,13 @@ impl Checker {
                     .and_then(|id| self.expr_types.resolution().overloads.get(&id))
                     .map(|set| set.contracts.clone())
             })
-            .or_else(|| self.explicit_overload_contracts(name))
-            .or_else(|| self.value_overload_contracts(callee, name, span))?;
+            .or_else(|| {
+                if self.expr_types.resolution().dispatch.contains_key(&callee) {
+                    return None;
+                }
+                self.explicit_overload_contracts(name)
+                    .or_else(|| self.value_overload_contracts(callee, name, span))
+            })?;
         let mut actual = actual.to_vec();
         for (index, arg) in args.iter().enumerate() {
             let (Arg::Positional(value) | Arg::Named { value, .. }) = arg;

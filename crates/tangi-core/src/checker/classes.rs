@@ -824,10 +824,21 @@ impl Checker {
                     }
                 }
                 if let Some(finally) = finally {
-                    let reachable = success.reachable;
-                    success.reachable = true;
-                    self.check_constructor_flow(owner, finally, &mut success);
-                    success.reachable &= reachable;
+                    // A throwing initializer or super call enters finally
+                    // without establishing the corresponding success facts.
+                    let mut exit = flow.clone();
+                    exit.possibly_super_called |= success.possibly_super_called;
+                    exit.possibly_initialized
+                        .extend(success.possibly_initialized.iter().cloned());
+                    self.check_constructor_flow(owner, finally, &mut exit);
+                    // Only normally completed paths continue after the try.
+                    success.reachable &= exit.reachable;
+                    success.super_called |= exit.super_called;
+                    success.possibly_super_called |= exit.possibly_super_called;
+                    success.initialized.extend(exit.initialized);
+                    success
+                        .possibly_initialized
+                        .extend(exit.possibly_initialized);
                 }
                 *flow = success;
                 self.expr_types.insert(expr.id, Arc::new(Type::Unit));

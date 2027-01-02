@@ -16,6 +16,43 @@ fn errors(source: &str) -> Vec<String> {
 }
 
 #[test]
+fn constructor_finally_must_allow_for_failed_initialization() {
+    let source = r#"
+fn load(): string { "ok" }
+fn consume(code: string): () { () }
+#[class(Error)]
+struct Fault { code: string }
+impl Fault {
+    fn constructor() {
+        super("fault")
+        try { self.code = load() } finally { consume(self.code) }
+    }
+}
+"#;
+    let messages = errors(source);
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("read before initialization")),
+        "{messages:?}"
+    );
+    let safe = source.replace(
+        "try { self.code = load() }",
+        "self.code = load()\n        try { () }",
+    );
+    assert!(errors(&safe).is_empty(), "{:?}", errors(&safe));
+    let before_super = source.replace(
+        "super(\"fault\")\n        try {",
+        "try { super(\"fault\")\n",
+    );
+    assert!(
+        errors(&before_super)
+            .iter()
+            .any(|m| m.contains("before super"))
+    );
+}
+
+#[test]
 fn class_contract_methods_are_contextual_and_live_on_the_prototype() {
     let source = r#"
 type Greeting = { greet: (string) -> string }
@@ -168,10 +205,10 @@ fn positional_constructor_parameters_are_not_implicitly_storage() {
     let source = r#"
 #[class(Error)]
 export struct ServiceError {
-    readonly code: string
-    details: Option<string>
-    name: string = "Error"
-    private values: Array<number> = []
+    readonly code: string,
+    details: Option<string>,
+    name: string = "Error",
+    private values: Array<number> = [],
 }
 impl ServiceError {
     fn constructor(self.code, message: string, self.details = None) {
@@ -397,14 +434,14 @@ fn strict_foreign_abstract_bases_require_runtime_method_implementations() {
 #[class(AbstractBase)]
 export struct Concrete { code: string }
 impl Concrete {
-    fn constructor(code) { super(code) }
+    fn constructor(self.code) { super(code) }
     export fn read(self): string { self.code }
 }
 "#;
     let checked = strict_consumer(
         complete,
         prelude,
-        "const value: AbstractBase = new Concrete({ code: \"ok\" }); const result: string = value.read();",
+        "const value: AbstractBase = new Concrete(\"ok\"); const result: string = value.read();",
     );
     assert!(
         checked.status.success(),
@@ -415,13 +452,9 @@ impl Concrete {
     let incomplete = r#"
 #[class(AbstractBase)]
 export struct Concrete { code: string }
-impl Concrete { fn constructor(code) { super(code) } }
+impl Concrete { fn constructor(self.code) { super(code) } }
 "#;
-    let rejected = strict_consumer(
-        incomplete,
-        prelude,
-        "new Concrete({ code: \"no method\" });",
-    );
+    let rejected = strict_consumer(incomplete, prelude, "new Concrete(\"no method\");");
     assert!(
         !rejected.status.success(),
         "a concrete subclass must implement its inherited abstract method"
