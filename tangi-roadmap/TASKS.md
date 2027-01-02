@@ -2,7 +2,7 @@
 
 [Roadmap](README.md) · [Frozen decisions and simplification review](BEAGLE.md) · [0.52.0 plan and results](https://github.com/cowgoesmeow/tangi/blob/v0.52.0/tangi-roadmap/TASKS.md) · [Performance baseline](BASELINE.md)
 
-**Scope frozen, implementation not started.** A passing check must cover the code we actually emit. A Tangi implementation should replace a TypeScript adapter without forcing its callers to change arguments, inferred results, error identity or observable ordering. The numbers in parentheses refer to the twelve Beagle findings, not separate releases.
+**0.53.0 release candidate.** [Qualification and outstanding risks](https://github.com/cowgoesmeow/tangi/pull/36) · [Upgrade and rollback](COMPATIBILITY.md#upgrade-and-rollback). A passing check must cover the code we actually emit. A Tangi implementation should replace a TypeScript adapter without forcing its callers to change arguments, inferred results, error identity or observable ordering. The numbers in parentheses refer to the twelve Beagle findings, not separate releases.
 
 ## Implementation order
 
@@ -30,3 +30,9 @@ The control is the **fresh manual** 0.52 port of Beagle `6f7839c9e996`, not the 
 3. Preserve all 510 bidirectional public-shape probes including five generic samples, plus rejected calls, runtime class identity and actual source navigation. Repeat the 609 application/runner tests, 1,358 service-free server tests, 1,150 roster oracle cases, 7,538 differential comparisons and 13 announcement boundary cases. Explain any changed inventory; do not weaken the oracle. No database or live Discord dependency.
 4. From clean output, check schemas, build frontend and standalone, verify the 385-site ArkType control with zero fallbacks, run a sibling Tangi import, and navigate TS/TSX through generated declaration maps. Check cold, warm, edited and recovered builds; no stale results after a failed dependency, rename or removal. Measure incremental latency, cache retention and clean performance against the released control using the existing budgets.
 5. Publish the evidence only after qualification. Document migration from object-backed explicit constructors, arm-derived overloads and ambiguous nested absence. Release notes and the website should link to worked examples; agent references must specify resolution order, diagnostics, unsafe rewrites to avoid and emitted call shapes. No release, deployment or downstream updates are authorized by this plan.
+
+### Results on the fresh port
+
+The candidate checked and built 140 Tangi modules. All 510 public-shape probes passed, including the numeric limit that initially inferred too narrowly. The TypeScript consumer checked 1,316 files, and navigation from a caller resolved back to `.tg` source. The sibling package, frontend, standalone server and all 385 ArkType sites passed without a schema fallback. The behavioral comparisons covered 7,538 inputs, 13 boundary cases, 609 application tests, 1,358 isolated server tests and 1,150 roster cases.
+
+Positional error classes, Standard Schema decoding, generic admission wrappers, literal catalogs, promise joins and queue loops moved out of adapters. Nine host imports remain. Some isolate clocks, timers and calendar behavior; others cover dynamic key checks, open record composition and exhaustive record construction. A key being present is insufficient evidence of an open record's variant. Keep a discriminator or validate its shape before reading variant-specific data.

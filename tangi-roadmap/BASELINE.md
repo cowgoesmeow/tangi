@@ -1,5 +1,7 @@
 # Local performance baseline
 
+On Linux x64 (CPUs 0,1), packaged 0.53.0 vs installed 0.52.0 passed all nine fast budgets (18 alternating pairs) and 16 calibrated budgets (six pairs). Median cold build fell from 17.29 to 1.93 ms and peak RSS from 53,090 to 51,514 KiB. Checking 25 files rose from 17.86 to 19.74 ms. With 64 buffers open, peak memory was 0.995× and burst edit latency 1.069× the control after deferring background validation during workspace edits. [Release evidence](https://github.com/cowgoesmeow/tangi/pull/36).
+
 On Linux x64, 0.47.0 vs 0.46.0 passed 9 fast budgets (18 pairs) and 16 calibrated budgets (six pairs). Median cold build: 16.83 vs 16.88 ms; median peak RSS: 50,214 vs 50,538 KiB. [Release evidence](https://github.com/cowgoesmeow/tangi/pull/23).
 
 On Linux x64, 0.46.0 vs 0.45.0 passed 9 fast budgets (18 pairs) and 16 calibrated budgets (six pairs). Median cold build: 17.03 vs 17.02 ms; median peak RSS: 50,374 vs 50,212 KiB. [Release evidence](https://github.com/cowgoesmeow/tangi/pull/21).
