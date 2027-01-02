@@ -36,6 +36,7 @@ pub(crate) fn scope_default_initializers(decl: &mut TypeDecl, scope: &std::path:
             TypeExprKind::Function {
                 params,
                 return_type,
+                ..
             } => {
                 for param in params {
                     ty(&mut param.type_ann, scope);
@@ -73,6 +74,7 @@ pub(crate) fn binding<T: Clone>(
     let mut renamed = declaration.clone();
     renamed.name = name.to_owned();
     if declaration.name != name
+        && declaration.attrs.class.is_none()
         && let TypeDef::Record(entries) = &renamed.def
     {
         renamed.def = TypeDef::Alias(TypeExpr {
@@ -84,12 +86,7 @@ pub(crate) fn binding<T: Clone>(
             ),
             span,
         });
-    } else if declaration.name != name
-        && matches!(
-            renamed.def,
-            TypeDef::Union(_) | TypeDef::StringLiteralUnion(_)
-        )
-    {
+    } else if declaration.name != name && matches!(renamed.def, TypeDef::Union(_)) {
         renamed.def = TypeDef::Alias(TypeExpr {
             kind: TypeExprKind::Named {
                 name: declaration.name.clone(),
@@ -283,6 +280,9 @@ pub(crate) fn capture<T: Clone>(
     declaration: &TypeDecl<T>,
     lookup: impl Fn(&str) -> Option<TypeDecl<T>>,
 ) -> Result<Option<TypeDecl<T>>, ExpansionLimit> {
+    if matches!(declaration.def, TypeDef::StringLiteralUnion(_)) {
+        return Ok(Some(declaration.clone()));
+    }
     let span = match &declaration.def {
         TypeDef::Alias(target) => target.span,
         TypeDef::Record(entries) => entries.first().map_or(
@@ -325,23 +325,80 @@ pub(crate) fn capture<T: Clone>(
     let mut captured = declaration.clone();
     if opaque {
         captured.opaque = true;
+    } else if matches!(declaration.def, TypeDef::Alias(_)) {
+        captured.def = TypeDef::Alias(target);
     } else if let TypeExprKind::Record(fields) = target.kind {
-        captured.def = match &declaration.def {
-            TypeDef::Alias(_) => TypeDef::Alias(TypeExpr {
-                kind: TypeExprKind::Record(fields),
-                span,
-            }),
-            _ => TypeDef::Record(
-                fields
-                    .into_iter()
-                    .map(|field| RecordEntry::Field(Box::new(field)))
-                    .collect(),
-            ),
-        };
+        captured.def = TypeDef::Record(
+            fields
+                .into_iter()
+                .map(|field| RecordEntry::Field(Box::new(field)))
+                .collect(),
+        );
     } else {
         return Ok(None);
     }
     Ok(Some(captured))
+}
+
+// Once a producer's literal catalog is captured, retain only the requested
+// column. Otherwise every intermediate record embeds the entire table for
+// each reference. Leave computed keys and missing fields to the checker.
+fn literal_column<T: Clone>(args: &[TypeExpr<T>]) -> Option<TypeExprKind<T>> {
+    fn wrapped<'a, T>(ty: &'a TypeExpr<T>, wrapper: &str) -> Option<&'a TypeExprKind<T>> {
+        let TypeExprKind::Named {
+            name, type_args, ..
+        } = &ty.kind
+        else {
+            return None;
+        };
+        let [inner] = type_args.as_slice() else {
+            return None;
+        };
+        (name == wrapper).then_some(&inner.kind)
+    }
+
+    let [element, key] = args else { return None };
+    let TypeExprKind::StringLiteral(key) = &key.kind else {
+        return None;
+    };
+    let TypeExprKind::Named {
+        name, type_args, ..
+    } = &element.kind
+    else {
+        return None;
+    };
+    if name != "ElementOf" {
+        return None;
+    }
+    let [catalog] = type_args.as_slice() else {
+        return None;
+    };
+    let TypeExprKind::Tuple(rows) = wrapped(catalog, "Readonly")? else {
+        return None;
+    };
+    let mut keys = HashSet::new();
+    let mut values = Vec::new();
+    for row in rows {
+        let TypeExprKind::Record(fields) = wrapped(row, "Readonly")? else {
+            return None;
+        };
+        let field = &fields.iter().find(|field| &field.name == key)?.type_ann;
+        let TypeExprKind::StringLiteral(value) = &field.kind else {
+            return None;
+        };
+        if keys.insert(value) {
+            values.push(field.clone());
+        }
+    }
+    match values.len() {
+        0 => None,
+        1 => Some(values.remove(0).kind),
+        _ => Some(TypeExprKind::Named {
+            name: "OneOf".to_owned(),
+            type_args: values,
+            bounds: Vec::new(),
+        }),
+    }
 }
 
 fn capture_expr<T: Clone>(
@@ -358,6 +415,12 @@ fn capture_expr<T: Clone>(
         } => {
             for arg in type_args.iter_mut() {
                 capture_expr(arg, lookup, parameters, active, remaining)?;
+            }
+            if name == "__Indexed"
+                && let Some(column) = literal_column(type_args)
+            {
+                target.kind = column;
+                return Ok(false);
             }
             if parameters.contains(name.as_str()) || active.contains(name) {
                 return Ok(false);
@@ -403,7 +466,21 @@ fn capture_expr<T: Clone>(
                         span: target.span,
                     }
                 }
-                TypeDef::Union(_) | TypeDef::StringLiteralUnion(_) => return Ok(false),
+                TypeDef::StringLiteralUnion(values) => TypeExpr {
+                    kind: TypeExprKind::Named {
+                        name: "OneOf".to_owned(),
+                        type_args: values
+                            .into_iter()
+                            .map(|value| TypeExpr {
+                                kind: TypeExprKind::StringLiteral(value),
+                                span: target.span,
+                            })
+                            .collect(),
+                        bounds: Vec::new(),
+                    },
+                    span: target.span,
+                },
+                TypeDef::Union(_) => return Ok(false),
             };
             active.insert(name.clone());
             let opaque = capture_expr(&mut expanded, lookup, parameters, active, remaining)?;
@@ -419,11 +496,14 @@ fn capture_expr<T: Clone>(
         TypeExprKind::Function {
             params,
             return_type,
+            type_params,
         } => {
+            let mut parameters = parameters.clone();
+            parameters.extend(type_params.iter().map(|p| p.name.as_str()));
             for param in params {
-                capture_expr(&mut param.type_ann, lookup, parameters, active, remaining)?;
+                capture_expr(&mut param.type_ann, lookup, &parameters, active, remaining)?;
             }
-            capture_expr(return_type, lookup, parameters, active, remaining)?;
+            capture_expr(return_type, lookup, &parameters, active, remaining)?;
         }
         TypeExprKind::Array(inner) => {
             capture_expr(inner, lookup, parameters, active, remaining)?;
@@ -664,6 +744,7 @@ fn charge_expr<T>(expr: &TypeExpr<T>, remaining: &mut usize) -> Result<(), Expan
         TypeExprKind::Function {
             params,
             return_type,
+            ..
         } => {
             for param in params {
                 charge_expr(&param.type_ann, remaining)?;
@@ -710,11 +791,17 @@ fn substitute<T: Clone>(
         TypeExprKind::Function {
             params,
             return_type,
+            type_params,
         } => {
+            let args = args
+                .iter()
+                .filter(|(name, _)| !type_params.iter().any(|p| p.name == **name))
+                .map(|(name, ty)| (*name, *ty))
+                .collect();
             for param in params {
-                substitute(&mut param.type_ann, args, remaining)?;
+                substitute(&mut param.type_ann, &args, remaining)?;
             }
-            substitute(return_type, args, remaining)?;
+            substitute(return_type, &args, remaining)?;
         }
         TypeExprKind::Array(inner) => substitute(inner, args, remaining)?,
         TypeExprKind::Tuple(parts) | TypeExprKind::Intersection(parts) => {

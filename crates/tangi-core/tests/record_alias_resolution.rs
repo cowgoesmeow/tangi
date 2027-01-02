@@ -520,6 +520,58 @@ if (read(value) !== 3 || read(forwarded) !== 4) throw Error('union alias identit
 }
 
 #[test]
+fn import_and_renamed_reexport_keep_one_symbol_and_native_intersection_members() {
+    compile_fixture(
+        &[
+            (
+                "model",
+                r#"
+export enum Schedule { Ready(number), Waiting, }
+export type Boss<T> = { id: T, completed: boolean }
+export type Progress<T> = Boss<T> & { missingUserIds: Array<string> }
+"#,
+            ),
+            (
+                "forwarder",
+                "export { Schedule as PublicSchedule, Progress } from \"./model\"",
+            ),
+            (
+                "barrel",
+                r#"
+import { Schedule as PublicSchedule } from "./model"
+export { PublicSchedule, Progress } from "./forwarder"
+export fn count(value: PublicSchedule): number {
+    match value { Ready(count) -> count, Waiting -> 0 }
+}
+"#,
+            ),
+            (
+                "consumer",
+                r#"
+import { Schedule as Direct } from "./model"
+import { PublicSchedule as Forwarded, Progress, count } from "./barrel"
+export fn forward(value: Direct): Forwarded { value }
+export fn id(value: Progress<string>): string { value.id }
+export fn completed(value: Progress<string>): boolean { value.completed }
+export fn missing(value: Progress<string>): Array<string> { value.missingUserIds }
+export fn read(value: Forwarded): number { count(value) }
+export const scheduled: Direct = Ready(3)
+"#,
+            ),
+        ],
+        r#"
+import { forward, id, completed, missing, read, scheduled } from './consumer.ts';
+const progress = { id: 'one', completed: true, missingUserIds: ['two'] };
+if (id(progress) !== 'one' || !completed(progress) || missing(progress)[0] !== 'two')
+    throw Error('generic intersection lost members');
+if (read(forward(scheduled)) !== 3) throw Error('reexport identity');
+// @ts-expect-error generic identity must not erase the id requirement
+id({ ...progress, id: 3 });
+"#,
+    );
+}
+
+#[test]
 fn nested_opaque_inputs_keep_their_producer_identity() {
     let producer = r#"
 #[opaque] struct Secret { value: string }
@@ -637,4 +689,248 @@ if (roundtrip(actual) !== actual || forwarded.node.value !== 3) throw Error('for
             "{diagnostics:?}"
         );
     }
+}
+
+#[test]
+fn private_literal_unions_and_composite_aliases_keep_producer_meaning() {
+    let dir = compile_fixture(
+        &[
+            (
+                "producer",
+                r#"
+type State = "open" | "closed"
+type Action = { tag: "text", text: string } | { tag: "count", count: number }
+export type Snapshot = { state: State, id: string }
+export type Command = Action & { trace: string }
+export fn snapshot(): Snapshot { { state: "open", id: "one" } }
+"#,
+            ),
+            (
+                "barrel",
+                r#"
+export { Snapshot as ForwardedSnapshot, Command as ForwardedCommand, snapshot } from "./producer"
+"#,
+            ),
+            (
+                "main",
+                r#"
+import { ForwardedSnapshot, ForwardedCommand, snapshot } from "./barrel"
+type State = number
+type Action = number
+export fn open(value: ForwardedSnapshot): boolean { value.state == "open" }
+export fn trace(value: ForwardedCommand): string { value.trace }
+export const value = snapshot()
+"#,
+            ),
+        ],
+        r#"
+import { value, open, trace } from './main.ts';
+if (!open(value) || trace({ tag: 'text', text: 'hello', trace: 'id' }) !== 'id')
+    throw Error('producer alias meaning changed');
+if (trace({ tag: 'count', count: 3, trace: 'number' }) !== 'number')
+    throw Error('intersection lost a union alternative');
+// @ts-expect-error a forwarded intersection retains each branch's field requirements
+trace({ tag: 'text', text: 3, trace: 'id' });
+// @ts-expect-error common intersection fields are required
+trace({ tag: 'count', count: 1 });
+"#,
+    );
+    let diagnostics = PackageCompiler::new(dir.path().to_owned()).in_revision().check_file(
+        &dir.path().join("invalid.tg"),
+        "import { ForwardedSnapshot } from \"./barrel\"\nexport const invalid: ForwardedSnapshot = { state: \"unknown\", id: \"one\" }",
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| { diagnostic.severity == tangi_core::diagnostic::Severity::Error }),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn omitted_generic_record_members_are_replaced_without_losing_native_identity() {
+    compile_fixture(
+        &[
+            (
+                "model",
+                r#"
+type Window = "early" | "late"
+type Entry<T> = { id: string, value: T }
+type Group<T> = {
+    id: string,
+    window: Window,
+    entries: Array<Entry<T>>,
+    byId: Record<string, Entry<T>>,
+}
+type TextGroup = Group<string>
+type CompleteEntry = Entry<string> & { complete: boolean }
+export type CompleteGroup = Omit<TextGroup, "entries" | "byId"> & {
+    entries: Array<CompleteEntry>,
+    byId: Record<string, CompleteEntry>,
+    completeCount: number,
+}
+type PendingEntry = Entry<string> & { pendingIds: Array<string> }
+export type PendingGroup = Omit<TextGroup, "entries" | "byId"> & {
+    entries: Array<PendingEntry>,
+    byId: Record<string, PendingEntry>,
+    pendingIds: Array<string>,
+}
+export type Snapshot = { groups: Array<CompleteGroup>, pending: Array<PendingGroup> }
+export fn snapshot(): Snapshot {
+    {
+        groups: [{
+            id: "group", window: "early", completeCount: 1,
+            entries: [{ id: "entry", value: "text", complete: true }],
+            byId: { entry: { id: "entry", value: "text", complete: true } },
+        }],
+        pending: [{
+            id: "group", window: "late", pendingIds: ["user"],
+            entries: [{ id: "entry", value: "text", pendingIds: ["user"] }],
+            byId: { entry: { id: "entry", value: "text", pendingIds: ["user"] } },
+        }],
+    }
+}
+"#,
+            ),
+            (
+                "barrel",
+                "export { CompleteGroup, PendingGroup, Snapshot, snapshot } from \"./model\"",
+            ),
+            (
+                "main",
+                r#"
+import { CompleteGroup, PendingGroup, snapshot } from "./barrel"
+type TextGroup = number
+type Window = number
+export fn ids(): Array<string> {
+    Array.map(snapshot().groups, .id)
+}
+export fn total(): number {
+    Array.reduce(snapshot().groups, (total, group) => total + group.completeCount + group.entries.length, 0)
+}
+export fn pending(window: string, id: string): Array<PendingGroup> {
+    const byWindow = Array.filter(snapshot().pending, .window == window)
+    Array.filter(byWindow, .id == id)
+}
+export fn first(group: CompleteGroup): string {
+    match group.entries[0] { Some(entry) -> entry.value, None -> "" }
+}
+"#,
+            ),
+        ],
+        r#"
+import { ids, total, pending, first } from './main.ts';
+if (ids()[0] !== 'group' || total() !== 2 || pending('late', 'group').length !== 1)
+    throw Error('native utility intersection lost readable members');
+if (first({ id: 'group', window: 'early', completeCount: 0,
+    entries: [{ id: 'entry', value: 'text', complete: false }], byId: {} }) !== 'text')
+    throw Error('generic member replacement lost its specialization');
+// @ts-expect-error replacement fields retain their specialized element contract
+first({ id: 'group', window: 'early', completeCount: 0, entries: [{ id: 'entry', value: 3, complete: false }], byId: {} });
+"#,
+    );
+}
+
+#[test]
+fn nested_async_factory_contracts_share_imported_snapshot_alias_identity() {
+    compile_fixture(
+        &[
+            (
+                "model",
+                r#"
+type Category = "first" | "second" | "third" | "fourth"
+type Entry = {
+    id: string, category: Category, at: Date, changed: Date,
+    title: string, description: string, weight: number, rank: number,
+}
+type Complete = Entry & { complete: boolean, finished: Date | null }
+type GroupBase = { id: string, category: Category, title: string, rank: number, at: Date }
+type GroupWithEntries = GroupBase & {
+    entryIds: Array<string>, entries: Array<Entry>,
+    byCategory: Record<Category, Array<Entry>>,
+}
+type Group = Omit<GroupWithEntries, "entries" | "byCategory"> & {
+    entries: Array<Complete>, byCategory: Record<Category, Array<Complete>>,
+    completeIds: Array<string>, pendingIds: Array<string>, completeCount: number,
+}
+type Section = { category: Category, groupIds: Array<string>, groups: Array<Group>, count: number }
+export type Snapshot = {
+    id: string, label: Option<string | null>, sections: Array<Section>,
+    groups: Array<Group>, byId: Record<string, Group>,
+    completeIds: Array<string>, pendingIds: Array<string>, ratio: number,
+}
+"#,
+            ),
+            (
+                "provider",
+                r#"
+import { Snapshot } from "./model"
+export fn build(): Snapshot {
+    { id: "one", label: None, sections: [], groups: [], byId: {}, completeIds: [], pendingIds: [], ratio: 0 }
+}
+"#,
+            ),
+            (
+                "main",
+                r#"
+import { Snapshot } from "./model"
+import { build } from "./provider"
+type Loaded = { present: boolean, snapshot: Snapshot }
+export type Api = { get: () -> Promise<Snapshot | null>, required: () -> Promise<Snapshot> }
+export fn create(): Api {
+    async fn load(): Loaded { { present: true, snapshot: build() } }
+    async fn get(): Snapshot | null {
+        const loaded = load() |> await
+        if loaded.present { loaded.snapshot } else { null }
+    }
+    async fn required(): Snapshot {
+        const loaded = load() |> await
+        loaded.snapshot
+    }
+    { get, required }
+}
+"#,
+            ),
+        ],
+        r#"
+import { create } from './main.ts';
+const api = create();
+if ((await api.get())?.id !== 'one' || (await api.required()).id !== 'one')
+    throw Error('nested async alias identity changed');
+"#,
+    );
+}
+
+#[test]
+fn constrained_generic_alias_options_preserve_present_values_and_null() {
+    compile_fixture(
+        &[(
+            "main",
+            r#"
+type PathPatch<P> = {
+    primaryPathCode: Option<P | null>,
+    secondaryPathCode: Option<P | null>,
+}
+export fn setForMember<P: string>(
+    upsert: (PathPatch<P>) -> Promise<P>,
+    value: P,
+) {
+    const patch: PathPatch<P> = {
+        primaryPathCode: Some(value),
+        secondaryPathCode: Some(null),
+    }
+    upsert(patch)
+}
+"#,
+        )],
+        r#"
+import { setForMember } from './main.ts';
+const result = await setForMember(async patch => {
+    if (patch.primaryPathCode !== 'selected' || patch.secondaryPathCode !== null)
+        throw Error('generic alias collapsed a present payload or null to absence');
+    return patch.primaryPathCode;
+}, 'selected');
+if (result !== 'selected') throw Error('generic alias lost its constrained return');
+"#,
+    );
 }

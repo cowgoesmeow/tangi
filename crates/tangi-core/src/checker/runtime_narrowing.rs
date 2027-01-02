@@ -59,6 +59,15 @@ impl Checker {
         let ExprKind::Call { callee, args, .. } = &condition.kind else {
             return None;
         };
+        if let Some((index, narrowed)) = self.foreign_predicates.get(&condition.id) {
+            let Arg::Positional(argument) = args.get(*index)? else {
+                return None;
+            };
+            let ExprKind::Identifier(name) = &argument.kind else {
+                return None;
+            };
+            return Some((name.clone(), crate::interop::wrap_boundary_type(narrowed)));
+        }
         let ExprKind::Identifier(name) = &callee.kind else {
             return None;
         };
@@ -83,6 +92,9 @@ impl Checker {
     }
     pub(super) fn runtime_test_type(&self, target: &Expr) -> Option<Type> {
         let name = crate::runtime_narrowing::target_name(target)?;
+        if name == "Array<unknown>" {
+            return Some(Type::Array(Type::Unknown.into()));
+        }
         let primitive = match name.as_str() {
             "string" => Some(Type::String),
             "number" => Some(Type::Number),

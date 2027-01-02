@@ -269,6 +269,56 @@ fn repeated_alias_applications_are_not_recursive_back_edges() {
 }
 
 #[test]
+fn readonly_wrappers_cannot_hide_ambiguous_absence() {
+    for payload in [
+        "Readonly<Option<number>>",
+        "Readonly<unknown>",
+        "Readonly<()>",
+    ] {
+        assert_checked(
+            &format!("export fn pass(value: Option<{payload}>): Option<{payload}> {{ value }}"),
+            true,
+        );
+    }
+    assert_checked(
+        "export fn pass(value: Option<Readonly<{ value: unknown }>>): Option<Readonly<{ value: unknown }>> { value }",
+        false,
+    );
+}
+
+#[test]
+fn generic_absence_proofs_follow_structural_constraints() {
+    assert_checked(
+        "export fn keep<T: string>(value: T): Option<T> { Some(value) }",
+        false,
+    );
+    assert_checked(
+        "type Patch<P> = { path: Option<P | null> }\nexport fn patch<P: string>(value: P | null): Patch<P> { { path: Some(value) } }",
+        false,
+    );
+    assert_checked(
+        "export fn keep<T: { id: string }>(value: T): Option<T> { Some(value) }",
+        false,
+    );
+    assert_checked(
+        "export fn keep<T: unknown>(value: T): Option<T> { Some(value) }",
+        true,
+    );
+    assert_checked(
+        "export fn keep<T: Option<string>>(value: T): Option<T> { Some(value) }",
+        true,
+    );
+    assert_checked(
+        "export fn keep<T: string | null>(value: T): Option<T> { Some(value) }",
+        false,
+    );
+    assert_checked(
+        "export fn keep<T: string | null>(value: T): Settable<T> { Set(value) }",
+        true,
+    );
+}
+
+#[test]
 fn inferred_union_constructors_validate_every_specialized_variant() {
     for (wrapper, value, collision) in [
         ("Settable", "null", true),
