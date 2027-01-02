@@ -31,6 +31,16 @@ enum NativeReceiver<'a> {
     Module(&'static str),
 }
 
+fn literal_receiver(expr: &Expr) -> Option<NativeReceiver<'static>> {
+    Some(NativeReceiver::Module(match expr.kind {
+        ExprKind::Array(_) => "Array",
+        ExprKind::String(_) => "String",
+        ExprKind::Number(_) => "Number",
+        ExprKind::Bool(_) => "Boolean",
+        _ => return None,
+    }))
+}
+
 struct Call<'a> {
     id: ExprId,
     import: Option<(&'a str, &'a str)>,
@@ -66,6 +76,7 @@ struct Plan<'a> {
     indexed: Vec<&'a Expr>,
     record_checks: Vec<(&'a Expr, usize)>,
     foreign_bindings: HashSet<&'a str>,
+    module_literals: HashMap<&'a str, NativeReceiver<'a>>,
 }
 
 #[derive(Default)]
@@ -234,12 +245,11 @@ pub(super) fn resolve(
     let mut plan = Plan::default();
     let stdlib = crate::stdlib::StdlibRegistry::new();
     let mut candidates = HashSet::new();
-    let mut receiver_access = false;
+    let mut member_access = false;
     for item in &program.items {
         // A primitive annotation isn't a use of the ambient `Object` value.
         // Only plan receiver probes for members; resolving a synthetic global
         // would displace the incremental import snapshot on every edit.
-        let mut member_access = false;
         walk_item(item, &mut |expr| {
             member_access |= matches!(expr.kind, ExprKind::Member { .. });
             let (mut root, member) = match &expr.kind {
@@ -268,11 +278,6 @@ pub(super) fn resolve(
                 candidates.insert(name.as_str());
             }
         });
-        if member_access && !receiver_access {
-            receiver_access = matches!(&item.kind, ItemKind::Function(function)
-                if function.params.iter().any(|param| param.type_ann.as_ref().is_some_and(native_receiver)))
-                || Plan::binding_names(item).is_some_and(|names| !names.is_empty());
-        }
     }
     // Imported bindings shadow ambient names. Querying globals for them
     // switches the native project away from its incremental import snapshot.
@@ -336,7 +341,9 @@ pub(super) fn resolve(
         }
     }
     let imports = plan.collect_imports(program, resolved, dir, paths)?;
-    if imports.is_empty() && plan.globals.is_empty() && !receiver_access {
+    // A module binding can supply a receiver to a different item. The call
+    // planner below tracks scopes and shadowing, so only gate on syntax here.
+    if imports.is_empty() && plan.globals.is_empty() && !member_access {
         return None;
     }
     // A native call can be the only foreign reference in a Tangi module.
@@ -622,7 +629,7 @@ impl<'a> Plan<'a> {
         Some(())
     }
 
-    fn declare_locals<'s>(
+    fn declare_locals<'s: 'a>(
         &mut self,
         program: &'s Program,
         bindings: &mut Vec<&'s str>,
@@ -642,6 +649,14 @@ impl<'a> Plan<'a> {
                 )
                 .ok()?;
                 bindings.push(name);
+                if let Some(receiver) = literal_receiver(&decl.value) {
+                    self.module_literals.insert(
+                        name,
+                        decl.type_ann
+                            .as_ref()
+                            .map_or(receiver, NativeReceiver::Annotated),
+                    );
+                }
             }
             let ItemKind::Function(f) = &item.kind else {
                 continue;
@@ -1049,14 +1064,9 @@ impl<'a> Plan<'a> {
             else {
                 return;
             };
-            let module = match expr.kind {
-                ExprKind::Array(_) => "Array",
-                ExprKind::String(_) => "String",
-                ExprKind::Number(_) => "Number",
-                ExprKind::Bool(_) => "Boolean",
-                _ => return,
-            };
-            native_receivers.insert(binding.name, NativeReceiver::Module(module));
+            if let Some(receiver) = literal_receiver(expr) {
+                native_receivers.insert(binding.name, receiver);
+            }
         });
         let native_registry = crate::stdlib::StdlibRegistry::new();
         let mut pipe_stages = HashMap::new();
@@ -1110,6 +1120,16 @@ impl<'a> Plan<'a> {
                 return;
             }
             let stage = expr;
+            let module_receiver = call_root(stage).filter(|root| {
+                self.module_literals.contains_key(root)
+                    && !matches!(&item.kind, ItemKind::Function(f) if f.params.iter().any(|p| p.name == *root))
+                    && !bindings[declared..].contains(root)
+            });
+            if let Some(root) = module_receiver {
+                native_receivers
+                    .entry(root)
+                    .or_insert(self.module_literals[root]);
+            }
             if native_receiver_operation(stage, &native_receivers, imports, &native_registry) {
                 return;
             }
@@ -1133,6 +1153,10 @@ impl<'a> Plan<'a> {
                 )
                 && let Some(binding) = names.get(&stage.id).copied()
             {
+                // declare_locals already emitted the module's literal contract.
+                if module_scope && self.module_literals.contains_key(binding.name) {
+                    return;
+                }
                 valid &= (|| {
                     let scope = self.scope(&mut scope, &item.kind, index, imports, bindings)?;
                     self.extract_member(
@@ -1188,6 +1212,7 @@ impl<'a> Plan<'a> {
             let import = imports.get(root).copied();
             if import.is_none()
                 && !bindings[declared..].contains(&root)
+                && !(member.is_some() && module_receiver == Some(root))
                 && !(bindings.contains(&root) && matches!(member, Some("call" | "apply" | "bind")))
                 && !(member.is_some() && Self::foreign_receiver(&item.kind, root, imports))
                 && self.global_shadowed(root)

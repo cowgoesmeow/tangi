@@ -12,6 +12,28 @@ fn compile(root: &Path, source: &str) -> tangi_core::build::CompiledFile {
 }
 
 #[test]
+fn module_literal_receivers_use_the_host_signature_across_items() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "const text = \"abc\"\nexport fn first(): number { text.charCodeAt(0) }";
+    let valid = compile(dir.path(), source);
+    assert!(!valid.has_errors(), "{:?}", valid.diagnostics);
+    let invalid = compile(dir.path(), &source.replace("(0)", "(false)"));
+    assert!(
+        invalid
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("boolean") && d.message.contains("number")),
+        "{:?}",
+        invalid.diagnostics
+    );
+    let shadowed = compile(
+        dir.path(),
+        "const text = \"abc\"\nexport fn first(text: number): number { text.charCodeAt(0) }",
+    );
+    assert!(shadowed.has_errors());
+}
+
+#[test]
 fn connected_literal_and_symbol_properties_preserve_foreign_results() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
