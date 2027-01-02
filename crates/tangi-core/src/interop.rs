@@ -62,6 +62,7 @@ impl ForeignTypeEngine for HashMap<String, Vec<DtsExport>> {
             .map(|e| &e.ts_type)
     }
 }
+pub(crate) use wrapper::wrap_boundary_type_scoped;
 pub use wrapper::{
     IMPLICIT_OBJECT_METHOD_NAMES, inject_implicit_object_methods, is_implicit_object_method,
     wrap_boundary_type,

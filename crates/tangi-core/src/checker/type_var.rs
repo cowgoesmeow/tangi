@@ -112,6 +112,12 @@ where
     match ty {
         Type::Applied { name, args } => {
             let args: Arc<[Type]> = args.iter().map(|arg| map_children(arg, f)).collect();
+            if name == "__Indexed"
+                && let [target, index] = args.as_ref()
+                && let Some(projected) = indexed_projection(target, index)
+            {
+                return projected;
+            }
             match super::types::BuiltinGeneric::named(name) {
                 Some(builtin) => {
                     builtin.resolve(|index| args.get(index).cloned().unwrap_or(Type::Unknown))
@@ -170,6 +176,69 @@ where
         },
         _ => ty.clone(),
     }
+}
+
+/// Reduce a projection only after its generic key and receiver are known.
+fn indexed_projection(target: &Type, index: &Type) -> Option<Type> {
+    if any_nested(target, &|ty| matches!(ty, Type::Var(_)))
+        || any_nested(index, &|ty| matches!(ty, Type::Var(_)))
+    {
+        return None;
+    }
+    let target = target.without_readonly();
+    let union = |parts: Vec<Type>| {
+        let mut unique = Vec::new();
+        for part in parts {
+            if matches!(part, Type::Error) {
+                return Type::Error;
+            }
+            if !matches!(part, Type::Never) && !unique.contains(&part) {
+                unique.push(part);
+            }
+        }
+        match unique.len() {
+            0 => Type::Never,
+            1 => unique.pop().unwrap(),
+            _ => Type::TsUnion(unique),
+        }
+    };
+    Some(match (target, index) {
+        (_, Type::TsUnion(keys)) => union(
+            keys.iter()
+                .map(|key| indexed_projection(target, key).unwrap_or(Type::Error))
+                .collect(),
+        ),
+        (Type::TsUnion(targets), _) => union(
+            targets
+                .iter()
+                .map(|target| indexed_projection(target, index).unwrap_or(Type::Error))
+                .collect(),
+        ),
+        (Type::Record(fields), Type::StringLiteral(key)) => fields
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.clone())
+            .unwrap_or(Type::Error),
+        (Type::Array(element), Type::Number | Type::NumberLiteral(_)) => (**element).clone(),
+        (Type::Tuple(elements), Type::Number) => union(elements.clone()),
+        (Type::Tuple(elements), Type::NumberLiteral(index)) => index
+            .parse::<usize>()
+            .ok()
+            .and_then(|index| elements.get(index))
+            .cloned()
+            .unwrap_or(Type::Error),
+        (Type::RecordMap { key, value }, index)
+            if key.as_ref() == index
+                || matches!(
+                    (key.as_ref(), index),
+                    (Type::String, Type::StringLiteral(_)) | (Type::Number, Type::NumberLiteral(_))
+                ) =>
+        {
+            (**value).clone()
+        }
+        (_, Type::Never) => Type::Never,
+        _ => Type::Error,
+    })
 }
 
 /// True if `pred` holds at any node in `ty`'s tree (short-circuits). The
@@ -248,5 +317,59 @@ pub fn var_id(ty: &Type) -> Option<u64> {
         snapshot(var).id()
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod projection_tests {
+    use super::*;
+
+    #[test]
+    fn generic_index_projection_waits_for_the_selected_key() {
+        let variable = unbound(900);
+        let target = Type::Record(vec![
+            ("name".into(), Type::String),
+            ("count".into(), Type::Number),
+        ]);
+        let projected = Type::Applied {
+            name: "__Indexed".into(),
+            args: vec![target, Type::Var(variable.clone())].into(),
+        };
+        assert!(matches!(deep_resolve(&projected), Type::Applied { .. }));
+        set(
+            &variable,
+            TypeVar::Link {
+                type_: Arc::new(Type::StringLiteral("count".into())),
+            },
+        );
+        assert_eq!(deep_resolve(&projected), Type::Number);
+    }
+
+    #[test]
+    fn substituted_index_projection_rejects_missing_keys_and_preserves_tuple_slots() {
+        let projected = Type::Applied {
+            name: "__Indexed".into(),
+            args: vec![
+                Type::Tuple(vec![Type::String, Type::Number]),
+                Type::Named("K".into()),
+            ]
+            .into(),
+        };
+        assert_eq!(
+            substitute_params(
+                &projected,
+                &["K".into()],
+                &[Type::NumberLiteral("1".into())]
+            ),
+            Type::Number
+        );
+        assert_eq!(
+            substitute_params(
+                &projected,
+                &["K".into()],
+                &[Type::NumberLiteral("2".into())]
+            ),
+            Type::Error
+        );
     }
 }

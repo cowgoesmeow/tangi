@@ -61,7 +61,8 @@ const ROSTER: &str = r#"
 export type Team = "mobility" | "attack" | "defense"
 export struct Mobile { speed: number }
 export struct Flat { strength: number }
-#[overload]
+export fn createRoster(team: "mobility"): Mobile;
+export fn createRoster(team: "attack" | "defense"): Flat;
 export fn createRoster(team: Team) {
     match team {
         "mobility" -> Mobile { speed: 3 },
@@ -77,7 +78,8 @@ fn literal_calls_preserve_their_own_result_and_dynamic_calls_keep_the_union() {
     let source = format!(
         "{ROSTER}\n{}",
         r#"
-#[overload]
+export fn capacity(items: Array<Flat>, count: true): number;
+export fn capacity(items: Array<Flat>, count: false): Option<Flat>;
 export fn capacity(items: Array<Flat>, count: boolean) {
     match count { true -> items.length, false -> Array.head(items) }
 }
@@ -162,7 +164,10 @@ export interface Factory {
     .unwrap();
     let source = format!(
         "import {{ Factory }} from \"./contracts\"\n{}",
-        ROSTER.replace("#[overload]", "#[overload]\n#[satisfies(Factory)]")
+        ROSTER.replace(
+            "export fn createRoster(team: Team)",
+            "#[satisfies(Factory)]\nexport fn createRoster(team: Team)"
+        )
     );
     let valid = compiler.compile_file(&root.path().join("roster.tg"), source.clone());
     assert!(!valid.has_errors(), "{:?}", valid.diagnostics);
@@ -182,7 +187,7 @@ fn dispatch_rejects_ambiguous_or_incomplete_contracts_and_wrong_callers() {
         "#[overload]\nexport const mode = true".to_owned(),
         ROSTER.replace(" | \"defense\" ->", " ->"),
         ROSTER.replace("        \"attack\" |", "        \"mobility\" |"),
-        ROSTER.replace("\"mobility\" ->", "\"mobility\" when true ->"),
+        ROSTER.replace("export fn createRoster(team: \"mobility\"): Mobile;", "export fn createRoster(team: \"mobility\"): Mobile;\nexport fn createRoster(team: \"mobility\"): Flat;"),
         format!("{ROSTER}\nexport fn wrong(): Flat {{ createRoster(\"mobility\") }}"),
     ]
     .into_iter()

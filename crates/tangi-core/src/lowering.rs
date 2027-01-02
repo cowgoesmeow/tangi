@@ -233,6 +233,9 @@ impl Invocation {
         } else {
             (0..args.len()).map(source).collect()
         };
+        while slots.last() == Some(&Input::Default) {
+            slots.pop();
+        }
         if pipe.is_some() && !slots.contains(&Input::Pipe) {
             slots.insert(0, Input::Pipe);
         }

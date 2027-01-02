@@ -3,11 +3,55 @@ export interface LibraryExample {
   title: string;
   source: string;
   expected: string;
-  fixture?: "response" | "record";
+  fixture?: "response" | "record" | "schema";
+}
+
+// The same validator runs at build time and in the isolated browser runner.
+export function digitsSchema() {
+  return {
+    "~standard": {
+      version: 1,
+      vendor: "local",
+      validate: (input: unknown) =>
+        typeof input === "string" && /^[0-9]+$/.test(input)
+          ? { value: Number(input) }
+          : { issues: [{ message: "Enter a whole number" }] },
+    },
+  };
 }
 
 // Only these reviewed programs are compiled/executed. The reference has no code-input evaluator.
 export const examples: LibraryExample[] = [
+  {
+    module: "Object",
+    title: "Distinguish a missing stock count from a present zero",
+    source: `export fn sample(): boolean { Object.hasOwn({ tea: 0 }, "tea") }`,
+    expected: "true",
+  },
+  {
+    module: "Reflect",
+    title: "Count the fields supplied in an update, including symbol keys",
+    source: `export fn sample(): number { Array.length(Reflect.ownKeys({ tea: 0, coffee: 6 })) }`,
+    expected: "2",
+  },
+  {
+    module: "StandardSchema",
+    title: "Decode a form field with the schema the caller supplies",
+    source: `type Digits = Record<"~standard", {
+    version: 1,
+    vendor: string,
+    validate: (unknown) -> { value: number } | { issues: Array<{ message: string }> },
+}>
+
+export async fn sample(schema: Digits) {
+    match StandardSchema.validate(schema, "42") |> await {
+        Ok(count) -> count,
+        Err(_) -> 0,
+    }
+}`,
+    fixture: "schema",
+    expected: "42",
+  },
   {
     module: "Boolean",
     title: "Read a disabled feature flag without treating every string as true",

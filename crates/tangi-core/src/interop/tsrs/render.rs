@@ -89,6 +89,67 @@ pub(super) fn render_variants(
                 bound_args,
             )?;
         }
+        ExprKind::Unary {
+            op: crate::parser::ast::UnaryOp::Optional,
+            operand,
+        } => {
+            render_variants(
+                out,
+                operand,
+                scope,
+                nested,
+                regions,
+                unit_variants,
+                bound_args,
+            )?;
+            out.push_str("?.");
+        }
+        ExprKind::Unary { op, operand }
+            if matches!(
+                op,
+                crate::parser::ast::UnaryOp::Neg | crate::parser::ast::UnaryOp::Not
+            ) =>
+        {
+            out.push(if *op == crate::parser::ast::UnaryOp::Neg {
+                '-'
+            } else {
+                '!'
+            });
+            render_variants(
+                out,
+                operand,
+                scope,
+                nested,
+                regions,
+                unit_variants,
+                bound_args,
+            )?;
+        }
+        ExprKind::Unary {
+            op: crate::parser::ast::UnaryOp::Readonly,
+            operand,
+        } => {
+            let literal = matches!(operand.kind, ExprKind::Array(_) | ExprKind::Object(_));
+            out.push_str(if literal {
+                "("
+            } else {
+                "globalThis.Object.freeze("
+            });
+            render_variants(
+                out,
+                operand,
+                scope,
+                nested,
+                regions,
+                unit_variants,
+                bound_args,
+            )?;
+            if literal {
+                out.push_str(" as const");
+            }
+            out.push(')');
+        }
+        ExprKind::Unit => out.push_str("undefined"),
         ExprKind::Unwrap(inner) => render_variants(
             out,
             inner,
@@ -149,7 +210,9 @@ pub(super) fn render_variants(
                     )?;
                     render_type_args(out, type_args);
                 }
-                ExprKind::Construct { type_name, .. } if scope.contains(&type_name.as_str()) => {
+                ExprKind::Construct { type_name, .. }
+                    if scope.contains(&type_name.split('.').next()?) =>
+                {
                     out.push_str(type_name)
                 }
                 ExprKind::Construct { type_name, .. }
@@ -196,8 +259,38 @@ pub(super) fn render_variants(
                 unit_variants,
                 bound_args,
             )?;
-            out.push('.');
+            if !matches!(
+                &object.kind,
+                ExprKind::Unary {
+                    op: crate::parser::ast::UnaryOp::Optional,
+                    ..
+                }
+            ) {
+                out.push('.');
+            }
             out.push_str(field);
+        }
+        ExprKind::Index { object, index } => {
+            render_variants(
+                out,
+                object,
+                scope,
+                nested,
+                regions,
+                unit_variants,
+                bound_args,
+            )?;
+            out.push('[');
+            render_variants(
+                out,
+                index,
+                scope,
+                nested,
+                regions,
+                unit_variants,
+                bound_args,
+            )?;
+            out.push(']');
         }
         ExprKind::Binary { left, op, right } => {
             out.push('(');

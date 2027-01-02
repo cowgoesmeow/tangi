@@ -236,7 +236,7 @@ fn api_discovers_unbuilt_source_exports_and_subpaths() {
     fs::write(root.join("package.json"), r#"{"type":"module","exports":{".":{"source":"./src/index.tg","types":"./dist/index.d.ts","import":"./dist/index.js"},"./math":{"source":"./src/math.tg","types":"./dist/math.d.ts"}}}"#).unwrap();
     fs::write(root.join("src/index.tg"), concat!(
         "export fn identity(value: number): number { value }\n#[class]\nexport struct Profile { name: string }\nimpl Profile { export fn label(self): string { self.name } }\n#[derive(Patch)]\nexport struct Row { title: string }\n",
-        "export type Team = \"mobility\" | \"attack\" | \"defense\"\nexport struct Mobile { speed: number }\nexport struct Flat { strength: number }\n#[overload]\nexport fn createRoster(team: Team) { match team { \"mobility\" -> Mobile { speed: 3 }, \"attack\" | \"defense\" -> Flat { strength: 8 } } }\n"
+        "export type Team = \"mobility\" | \"attack\" | \"defense\"\nexport struct Mobile { speed: number }\nexport struct Flat { strength: number }\nexport fn createRoster(team: \"mobility\"): Mobile;\nexport fn createRoster(team: \"attack\" | \"defense\"): Flat;\nexport fn createRoster(team: Team) { match team { \"mobility\" -> Mobile { speed: 3 }, \"attack\" | \"defense\" -> Flat { strength: 8 } } }\n"
     )).unwrap();
     fs::write(
         root.join("src/math.tg"),

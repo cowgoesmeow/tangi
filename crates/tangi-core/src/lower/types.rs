@@ -4,6 +4,23 @@ use super::{
 };
 
 impl Lowerer<'_> {
+    /// Bounds and defaults also contain direct TYPE_EXPR children. Only a
+    /// type after the parameter-list delimiter can be the written result.
+    pub(super) fn function_return_annotation(&self, node: &SyntaxNode) -> Option<SyntaxNode> {
+        let mut after_parameters = false;
+        for element in node.children_with_tokens() {
+            if let Some(token) = element.as_token() {
+                after_parameters |= token.kind() == SyntaxKind::R_PAREN;
+            } else if after_parameters
+                && let Some(child) = element.into_node()
+                && child.kind() == SyntaxKind::TYPE_EXPR
+            {
+                return Some(child);
+            }
+        }
+        None
+    }
+
     pub(super) fn lower_type_def_record(&mut self, node: &SyntaxNode) -> TypeDef {
         let mut entries = Vec::new();
         for child in node.children() {
@@ -172,13 +189,18 @@ impl Lowerer<'_> {
 
     pub(super) fn lower_fn_type_param(&mut self, node: &SyntaxNode) -> Option<FnTypeParam> {
         let span = self.node_span(node);
-        let label = self.collect_idents_direct(node).first().cloned();
+        let label = self
+            .has_token(node, SyntaxKind::COLON)
+            .then(|| self.collect_idents_direct(node).first().cloned())
+            .flatten();
         let type_expr_node = node
             .children()
             .find(|c| c.kind() == SyntaxKind::TYPE_EXPR)?;
         let type_ann = self.lower_type_expr(&type_expr_node)?;
         Some(FnTypeParam {
             label,
+            optional: self.has_token(node, SyntaxKind::EQUAL),
+            rest: self.has_token(node, SyntaxKind::DOT_DOT_DOT),
             type_ann,
             span,
         })
@@ -331,15 +353,15 @@ impl Lowerer<'_> {
                 .filter(|c| c.kind() == SyntaxKind::FN_TYPE_PARAM)
                 .filter_map(|c| self.lower_fn_type_param(&c))
                 .collect();
-            let return_type = node
-                .children()
-                .find(|c| c.kind() == SyntaxKind::TYPE_EXPR)
+            let return_type = self
+                .function_return_annotation(node)
                 .and_then(|c| self.lower_type_expr(&c));
 
             if let Some(return_type) = return_type {
                 return Some(TypeExpr {
                     kind: TypeExprKind::Function {
                         params,
+                        type_params: self.collect_type_params(node),
                         return_type: Box::new(return_type),
                     },
                     span,
@@ -438,7 +460,12 @@ impl Lowerer<'_> {
         // Named type with optional type args
         if !idents.is_empty() {
             // Join dotted names
-            let name = idents.join(".");
+            let name = match idents.join(".").as_str() {
+                "Type.Key" => "KeyOf".to_owned(),
+                "Type.Value" => "ValueOf".to_owned(),
+                "Type.Element" => "ElementOf".to_owned(),
+                _ => idents.join("."),
+            };
 
             let type_args: Vec<TypeExpr> = node
                 .children()

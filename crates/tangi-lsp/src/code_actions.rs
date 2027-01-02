@@ -1409,7 +1409,15 @@ mod tests {
             let (doc, diagnostics) =
                 TangiLsp::analyse_document(&mut None, &overlays, &uri, &source, 7, || false)
                     .unwrap();
-            if !text.contains("absent") {
+            if text.contains("identity") {
+                // A standalone closure has no TypeScript contextual input.
+                // The fix must not silence implicit-any by guessing a type.
+                assert!(
+                    diagnostics
+                        .iter()
+                        .any(|d| d.code == Some(NumberOrString::String("TS7006".into())))
+                );
+            } else if !text.contains("absent") {
                 assert!(
                     diagnostics.iter().all(
                         |d| d.severity != Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR)

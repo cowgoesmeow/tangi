@@ -18,6 +18,7 @@ mod mutation;
 mod number;
 mod option;
 mod pipe;
+mod platform;
 mod primitive;
 mod promise;
 mod record;
@@ -122,6 +123,14 @@ impl StdlibRegistry {
         Some(&self.signatures[index])
     }
 
+    /// Discover native ownership without materializing mutable signature cells.
+    pub fn has_function(&self, module: &str, name: &str) -> bool {
+        let module = module.strip_prefix("Std.").unwrap_or(module);
+        self.functions
+            .iter()
+            .any(|function| function.module == module && function.name == name)
+    }
+
     /// Get all functions in a module (for autocomplete).
     pub fn module_functions(&self, module: &str) -> Vec<&StdlibFn> {
         let module = module.strip_prefix("Std.").unwrap_or(module);
@@ -190,6 +199,20 @@ fn option_of(t: Type) -> Type {
 }
 fn result_of(ok: Type, err: Type) -> Type {
     Type::result_of(ok, err)
+}
+
+pub(crate) fn standard_validation(output: Type) -> Type {
+    let key = Type::TsUnion(vec![
+        Type::String,
+        Type::Number,
+        Type::Named("symbol".into()),
+    ]);
+    let segment = Type::TsUnion(vec![key.clone(), Type::Record(vec![("key".into(), key)])]);
+    let issue = Type::Record(vec![
+        ("message".into(), Type::String),
+        ("path".into(), option_of(Type::readonly(array_of(segment)))),
+    ]);
+    promise_of(result_of(output, Type::readonly(array_of(issue))))
 }
 fn map_of(k: Type, v: Type) -> Type {
     Type::Map {
@@ -345,6 +368,7 @@ fn build_stdlib() -> Vec<StdlibFn> {
     promise::register(&mut fns);
     bool::register(&mut fns);
     pipe::register(&mut fns);
+    platform::register(&mut fns);
     json::register(&mut fns);
     url::register(&mut fns);
     url_search_params::register(&mut fns);
@@ -1187,9 +1211,7 @@ mod tests {
     fn lookup_promise_all_settled() {
         let reg = StdlibRegistry::new();
         let f = reg.lookup("Promise", "allSettled").unwrap();
-        assert!(f.codegen.contains("allSettled"));
-        assert!(f.codegen.contains("ok: true"));
-        assert!(f.codegen.contains("ok: false"));
+        assert_eq!(f.codegen, "Promise.allSettled($0)");
     }
 
     #[test]

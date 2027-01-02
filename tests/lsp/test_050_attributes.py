@@ -24,11 +24,18 @@ const user = User { name: "Ada" }
 """
 
 
-@pytest.mark.parametrize("prefix,label", [("#[cla", "class"), ("#[sati", "satisfies"), ("#[over", "overload"), ("#[opa", "opaque"), ("#[der", "derive"), ("#[derive(Pa", "Patch"), ("#[validate(fn(x) { true }, mes", "message")])
+@pytest.mark.parametrize("prefix,label", [("#[cla", "class"), ("#[sati", "satisfies"), ("#[opa", "opaque"), ("#[der", "derive"), ("#[derive(Pa", "Patch"), ("#[validate(fn(x) { true }, mes", "message")])
 def test_attribute_completion(lsp, tmp_path, prefix, label):
     uri = (tmp_path / "attribute.tg").as_uri()
     open_doc(lsp, uri, prefix)
     assert label in completion_labels(lsp.completion(uri, 0, len(prefix)))
+
+
+def test_removed_overload_attribute_is_not_suggested(lsp, tmp_path):
+    uri = (tmp_path / "removed_overload.tg").as_uri()
+    prefix = "#[over"
+    open_doc(lsp, uri, prefix)
+    assert "overload" not in completion_labels(lsp.completion(uri, 0, len(prefix)))
 
 
 def test_attribute_hover_explains_presentation_only(lsp, tmp_path):

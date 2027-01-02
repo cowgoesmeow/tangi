@@ -148,6 +148,7 @@ impl Checker {
                         generics.push(TypeParam {
                             name: name.clone(),
                             bounds: Vec::new(),
+                            constraint: None,
                             default: None,
                         });
                         name
@@ -504,15 +505,30 @@ pub(crate) fn annotation(
             let payload = args.first()?;
             named("Option", &[payload.option_inner().unwrap_or(payload)])?
         }
+        Type::Applied { name, args } if name == "__Overload" => TypeExprKind::Intersection(
+            args.iter()
+                .map(|signature| annotation(signature, span, generic))
+                .collect::<Option<_>>()?,
+        ),
         Type::Applied { name, args } => named(name, &args.iter().collect::<Vec<_>>())?,
         Type::Foreign { name, args, .. } if args.is_empty() && annotation_name(name) => {
             named(name, &[])?
         }
-        Type::Var(_) => TypeExprKind::Named {
-            name: generic(ty.var_id()?),
-            type_args: Vec::new(),
-            bounds: Vec::new(),
-        },
+        Type::Var(_) => {
+            let resolved = ty.resolved();
+            if !matches!(resolved, Type::Var(_)) {
+                return annotation(&resolved, span, generic);
+            }
+            let name = generic(resolved.var_id()?);
+            if name.is_empty() {
+                return None;
+            }
+            TypeExprKind::Named {
+                name,
+                type_args: Vec::new(),
+                bounds: Vec::new(),
+            }
+        }
         Type::Array(inner) => named(crate::type_layout::TYPE_ARRAY, &[inner])?,
         Type::Promise(inner) => named("Promise", &[inner])?,
         Type::Settable(inner) => named("Settable", &[inner])?,
@@ -552,13 +568,17 @@ pub(crate) fn annotation(
             params,
             required_params,
             return_type,
-        } if *required_params == params.len() => TypeExprKind::Function {
+        } => TypeExprKind::Function {
+            type_params: Vec::new(),
             params: params
                 .iter()
-                .map(|ty| {
+                .enumerate()
+                .map(|(index, ty)| {
                     Some(FnTypeParam {
                         label: None,
-                        type_ann: annotation(ty, span, generic)?,
+                        optional: index >= *required_params && ty.rest_tuple().is_none(),
+                        rest: ty.rest_tuple().is_some(),
+                        type_ann: annotation(ty.rest_tuple().unwrap_or(ty), span, generic)?,
                         span,
                     })
                 })
@@ -568,11 +588,7 @@ pub(crate) fn annotation(
         Type::StringLiteral(value) => TypeExprKind::StringLiteral(value.clone()),
         Type::NumberLiteral(value) => named(value, &[])?,
         Type::BoolLiteral(value) => named(&value.to_string(), &[])?,
-        Type::Unknown
-        | Type::Error
-        | Type::Foreign { .. }
-        | Type::Union { .. }
-        | Type::Function { .. } => return None,
+        Type::Unknown | Type::Error | Type::Foreign { .. } | Type::Union { .. } => return None,
     };
     Some(TypeExpr { kind, span })
 }

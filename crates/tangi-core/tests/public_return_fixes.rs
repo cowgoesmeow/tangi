@@ -110,7 +110,7 @@ fn named_default_exports_warn_but_private_and_internal_functions_do_not() {
 fn contextual_contracts_and_finite_overloads_do_not_get_detached_annotations() {
     for source in [
         "type Handler = (number) -> number\n#[satisfies(Handler)]\nexport fn handle(value) { value + 1 }",
-        "#[overload]\nexport fn choose(value: boolean) { match value { true -> 1, false -> \"no\" } }",
+        "export fn choose(value: true): number;\nexport fn choose(value: false): string;\nexport fn choose(value: boolean) { match value { true -> 1, false -> \"no\" } }",
     ] {
         let checked = analyse(source);
         assert!(

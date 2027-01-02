@@ -70,6 +70,16 @@ impl Lowerer<'_> {
                 self.invalid_attribute(&attr, "`#[satisfies]` requires at least one contract");
             }
             for arg in attr.children() {
+                if arg.kind() == SyntaxKind::TYPE_EXPR {
+                    let Some(contract) = self.lower_type_expr(&arg) else {
+                        continue;
+                    };
+                    let name = crate::parser::ast::type_expr_to_string(&contract);
+                    if !names.contains(&name) {
+                        names.push(name);
+                    }
+                    continue;
+                }
                 if let Some(Arg::Positional(expr)) = self.lower_arg(&arg) {
                     if let Some(name) = Self::contract_name(&expr) {
                         if !names.contains(&name) {

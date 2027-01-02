@@ -309,7 +309,7 @@ impl Checker {
                 expr.span,
                 ErrorCode::DiscardedPromise,
                 "this `Promise` is not used",
-                "await or return the promise; use `const _ignored = expression` to intentionally discard it (this does not handle rejection)",
+                "await or return the promise, pass it to `Promise.detach` with a rejection handler, or deliberately suppress rejection with `Promise.ignore`",
             );
         } else if ty.is_result() {
             self.emit_error_with_help(
@@ -411,7 +411,11 @@ impl Checker {
 
         self.ctx.expected_type = prev_expected;
 
-        self.verify_contracts(&contracts, &value_type, span);
+        for (name, contract) in decl.satisfies.iter().zip(&contracts) {
+            if !self.is_foreign_contract(name) {
+                self.verify_contracts(std::slice::from_ref(contract), &value_type, span);
+            }
+        }
         // Refine None: if value is Option<Unknown> and declared type is Option<T>,
         // Refine None: record the concrete Option type for hover
         if let Some(ref declared) = declared_type
@@ -491,6 +495,9 @@ impl Checker {
             ConstBinding::Name(name) => {
                 if !decl.mutable {
                     self.record_alias(&decl.value, span);
+                }
+                if final_type.overload_signatures().is_some() {
+                    self.record_overload_alias(&decl.value, span);
                 }
                 self.define_const_binding(name, final_type, decl.exported, span);
             }
@@ -704,7 +711,12 @@ impl Checker {
                 "add a type annotation or check that the import has type definitions",
             );
         }
-        self.name_types.insert(name.to_string(), ty.to_string());
+        let display = ty.to_string();
+        if !matches!(ty, Type::Error) {
+            self.references
+                .record_binding_display(span, display.clone());
+        }
+        self.name_types.insert(name.to_string(), display);
         self.env.define_with_span(name, ty, span);
         self.references.register_definition(name, span);
         self.unused
@@ -1171,6 +1183,39 @@ impl Checker {
 
         // Track required (non-default) parameter count
         let required_params = decl.params.iter().filter(|p| p.default.is_none()).count();
+        let (param_types, return_type, required_params) = if let Some((
+            inferred,
+            result,
+            required,
+        )) =
+            self.register_explicit_overloads(decl, span)
+        {
+            for (index, parameter) in decl.params.iter().enumerate() {
+                if parameter.type_ann.is_some()
+                    && inferred
+                        .get(index)
+                        .is_some_and(|ty| !self.types_compatible(&param_types[index], ty))
+                {
+                    self.emit_error(
+                        "implementation parameter annotation excludes an overload",
+                        parameter.span,
+                        ErrorCode::TypeMismatch,
+                        "accept every written contract in this parameter slot",
+                    );
+                }
+            }
+            (
+                inferred,
+                if decl.return_type.is_some() {
+                    return_type
+                } else {
+                    result
+                },
+                required,
+            )
+        } else {
+            (param_types, return_type, required_params)
+        };
         let fn_type = Type::Function {
             params: param_types.clone(),
             return_type: Arc::new(return_type.clone()),
@@ -1208,6 +1253,96 @@ impl Checker {
 
     #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
     fn check_function_body(&mut self, decl: &FunctionDecl, span: Span, header: FunctionHeader) {
+        if !decl.overload_signatures.is_empty() {
+            let contracts = self
+                .expr_types
+                .resolution()
+                .overloads
+                .get(&decl.body.id)
+                .map(|set| set.contracts.clone())
+                .unwrap_or_default();
+            let mut merged_types: super::HashMap<crate::parser::ast::ExprId, Vec<Type>> =
+                super::HashMap::new();
+            // Each reachable branch shares one emitted body. Keep its slot
+            // order independent of which contract happens to be checked last.
+            let mut layouts = super::HashMap::new();
+            for (contract, signature) in contracts.into_iter().zip(&decl.overload_signatures) {
+                let mut implementation = decl.clone();
+                implementation.overload = false;
+                implementation.overload_signatures.clear();
+                implementation.return_type = signature.return_type.clone();
+                let mut parameters = contract.params;
+                parameters.resize(decl.params.len(), Type::Undefined);
+                let names: Vec<_> = decl.params.iter().map(|p| p.name.clone()).collect();
+                super::overload::restrict_body(&mut implementation.body, &names, &parameters);
+                for (index, parameter) in parameters.iter_mut().enumerate() {
+                    if header.parameters.get(index).is_some_and(Type::is_option)
+                        && !parameter.is_option()
+                    {
+                        *parameter = Type::option_of(if *parameter == Type::Undefined {
+                            Type::Never
+                        } else {
+                            parameter.clone()
+                        });
+                    }
+                }
+                self.check_function_body(
+                    &implementation,
+                    span,
+                    FunctionHeader {
+                        contracts: Vec::new(),
+                        parameters,
+                        result: contract.result,
+                        required: contract.required,
+                        generics: header.generics.clone(),
+                    },
+                );
+                crate::walk::walk_expr(&implementation.body, &mut |expr| {
+                    if let Some(call) = self.expr_types.resolution().calls.get(&expr.id)
+                        && expr.id != crate::parser::ast::ExprId::SYNTHETIC
+                        && layouts
+                            .entry(expr.id)
+                            .or_insert_with(|| call.arguments.clone())
+                            != &call.arguments
+                    {
+                        self.emit_error(
+                            "ambiguous named overload argument positions",
+                            expr.span,
+                            ErrorCode::TypeMismatch,
+                            "narrow the arguments to one contract before using named arguments",
+                        );
+                    }
+                    if let Some(ty) = self.expr_types.get(&expr.id) {
+                        merged_types
+                            .entry(expr.id)
+                            .or_default()
+                            .push(ty.deep_resolved());
+                    }
+                });
+            }
+            for (id, types) in merged_types {
+                self.expr_types
+                    .insert(id, Arc::new(super::overload::overload_union(types)));
+            }
+            let signature = Type::Function {
+                params: header.parameters.clone(),
+                return_type: Arc::new(header.result.clone()),
+                required_params: header.required,
+            };
+            self.record_inferred_signature(decl, &signature);
+            self.name_types
+                .insert(decl.name.clone(), signature.to_string());
+            self.env.define(&decl.name, signature.clone());
+            let public_signature = self
+                .method_overload_type(Some(decl.body.id))
+                .unwrap_or_else(|| signature.clone());
+            for (name, contract) in decl.satisfies.iter().zip(&header.contracts) {
+                if !self.is_foreign_contract(name) {
+                    self.verify_contracts(std::slice::from_ref(contract), &public_signature, span);
+                }
+            }
+            return;
+        }
         let FunctionHeader {
             contracts,
             parameters: param_types,
@@ -1224,6 +1359,7 @@ impl Checker {
         let outer_callback = self.ctx.callback.take();
         let outer_collect = std::mem::take(&mut self.ctx.inside_collect);
         let outer_catches = std::mem::take(&mut self.ctx.native_catch_depth);
+        let outer_loops = std::mem::take(&mut self.ctx.loops);
         let outer_errors = self.ctx.collect_err_type.take();
         let outer_propagation = self.ctx.propagation.take();
         let prev_expected = self.ctx.expected_type.take();
@@ -1278,7 +1414,6 @@ impl Checker {
         }
 
         // Check body
-        let dispatch = self.prepare_dispatch(decl, &param_types);
         self.ctx.propagation = decl.return_type.is_none().then(super::Propagation::default);
         let body_type =
             if self.ctx.current_return_type.as_ref().is_some_and(|ty| {
@@ -1289,9 +1424,6 @@ impl Checker {
                 self.check_expr(&decl.body)
             };
         let uses_await = super::body_has_promise_await(&decl.body);
-        if let Some(slot) = dispatch {
-            self.finish_dispatch(decl, slot, span, decl.async_fn || uses_await);
-        }
         let body_type = self.finish_propagation(&decl.body, body_type, decl.async_fn || uses_await);
         // An explicit async payload contract constrains a still-unknown value
         // before adoption turns it into a deferred `Awaited` application.
@@ -1335,15 +1467,9 @@ impl Checker {
                 return_type: Arc::new(effective_body_type.clone()),
             };
             for (name, contract) in decl.satisfies.iter().zip(&contracts) {
-                // Native contracts compare the entire overload set, not TSRS's first projected signature.
-                if decl.overload
-                    && self.env.lookup_def_span(name).is_some_and(|id| {
-                        self.expr_types
-                            .resolution()
-                            .foreign_imports
-                            .contains_key(&id)
-                    })
-                {
+                // TSRS compares foreign contracts against their original identity,
+                // not a structural projection with inherited Object members.
+                if self.is_foreign_contract(name) {
                     continue;
                 }
                 self.verify_contracts(std::slice::from_ref(contract), &actual, span);
@@ -1467,14 +1593,18 @@ impl Checker {
             };
             // Promise annotations support implicit async payload bodies as well as
             // forwarding an existing promise without erasing its payload contract.
-            let effective_declared = match &resolved {
-                Type::Promise(inner) if !matches!(body_type.resolved(), Type::Promise(_)) => {
-                    inner.as_ref().clone()
+            let effective_declared = if decl.async_fn || uses_await {
+                resolved.awaited_type().deep_resolved()
+            } else {
+                match &resolved {
+                    Type::Promise(inner) if !matches!(body_type.resolved(), Type::Promise(_)) => {
+                        inner.as_ref().clone()
+                    }
+                    _ => resolved.clone(),
                 }
-                _ => resolved.clone(),
             };
-            if !self.types_compatible(&effective_declared, &body_type)
-                && !matches!(body_type, Type::Var(_) | Type::Error)
+            if !self.generic_return_compatible(&effective_declared, &body_type)
+                && (!matches!(body_type, Type::Var(_) | Type::Error) || body_type.is_generic_var())
             {
                 let (msg, label) = if let Some((annotation, lbl)) =
                     self.extra_mismatch_detail(&effective_declared, &body_type)
@@ -1527,6 +1657,7 @@ impl Checker {
         self.ctx.callback = outer_callback;
         self.ctx.inside_collect = outer_collect;
         self.ctx.native_catch_depth = outer_catches;
+        self.ctx.loops = outer_loops;
         self.ctx.collect_err_type = outer_errors;
         self.ctx.propagation = outer_propagation;
         self.ctx.expected_type = prev_expected;
@@ -1633,7 +1764,18 @@ impl Checker {
         for func in &block.functions {
             // For-block methods carry the same public-contract rules as
             // trait methods: `self` receiver + typed non-`self` params.
-            self.validate_non_self_params_have_types(&func.params, "impl method", &func.name);
+            if func.overload_signatures.is_empty() {
+                self.validate_non_self_params_have_types(&func.params, "impl method", &func.name);
+            }
+            let outer_generics = self.active_type_params.clone();
+            let generics = func
+                .type_params
+                .iter()
+                .map(|parameter| self.method_param(&parameter.name))
+                .collect::<Vec<_>>();
+            self.imported_fn_type_params
+                .insert(func.name.clone(), generics);
+            self.register_generic_metadata(&func.name, &func.type_params, &func.params, block.span);
 
             // Check each function, injecting `self` type for self params
             let return_type = func
@@ -1658,6 +1800,34 @@ impl Checker {
                 .collect();
 
             let required_params = param_types.len();
+            let (mut param_types, return_type, required_params) = self
+                .register_explicit_overloads(func, block.span)
+                .unwrap_or((param_types, return_type, required_params));
+            if !func.overload_signatures.is_empty()
+                && let Some(slot) = func
+                    .params
+                    .iter()
+                    .position(|parameter| parameter.name == "self")
+            {
+                param_types[slot] = for_type.clone();
+                if let Some(set) = self
+                    .expr_types
+                    .resolution_mut()
+                    .overloads
+                    .get_mut(&func.body.id)
+                {
+                    for contract in &mut set.contracts {
+                        contract.params[slot] = for_type.clone();
+                    }
+                    self.extension_overload_sets
+                        .entry(func.name.clone())
+                        .or_default()
+                        .insert(
+                            super::dispatch::receiver_name(&for_type).into_owned(),
+                            (func.body.id, block.span),
+                        );
+                }
+            }
             let fn_type = Type::Function {
                 params: param_types.clone(),
                 return_type: Arc::new(return_type.clone()),
@@ -1705,6 +1875,7 @@ impl Checker {
                 .push((func.name.clone(), block.span));
 
             self.check_method_body(func, &param_types, &return_type);
+            self.active_type_params = outer_generics;
         }
     }
 
@@ -1760,6 +1931,49 @@ impl Checker {
         param_types: &[Type],
         return_type: &Type,
     ) {
+        if !func.overload_signatures.is_empty() {
+            let contracts = self
+                .expr_types
+                .resolution()
+                .overloads
+                .get(&func.body.id)
+                .map(|set| set.contracts.clone())
+                .unwrap_or_default();
+            let mut merged: super::HashMap<crate::parser::ast::ExprId, Vec<Type>> =
+                super::HashMap::new();
+            for (contract, signature) in contracts.into_iter().zip(&func.overload_signatures) {
+                let mut implementation = func.clone();
+                implementation.overload = false;
+                implementation.overload_signatures.clear();
+                implementation.return_type = signature.return_type.clone();
+                let mut parameters = contract.params;
+                parameters.resize(func.params.len(), Type::Undefined);
+                let names: Vec<_> = func.params.iter().map(|p| p.name.clone()).collect();
+                super::overload::restrict_body(&mut implementation.body, &names, &parameters);
+                for (index, parameter) in parameters.iter_mut().enumerate() {
+                    if param_types.get(index).is_some_and(Type::is_option) && !parameter.is_option()
+                    {
+                        *parameter = Type::option_of(if *parameter == Type::Undefined {
+                            Type::Never
+                        } else {
+                            parameter.clone()
+                        });
+                    }
+                }
+                self.check_method_body(&implementation, &parameters, &contract.result);
+                crate::walk::walk_expr(&implementation.body, &mut |expr| {
+                    if let Some(ty) = self.expr_types.get(&expr.id) {
+                        merged.entry(expr.id).or_default().push(ty.deep_resolved());
+                    }
+                });
+            }
+            for (id, types) in merged {
+                self.expr_types
+                    .insert(id, Arc::new(super::overload::overload_union(types)));
+            }
+            self.record_inferred_method_return(func, return_type);
+            return;
+        }
         // Check the function body
         let outer_function_cutoff = std::mem::replace(&mut self.env.function_cutoff, usize::MAX);
         let prev_return_type = self.ctx.current_return_type.take();
@@ -1767,6 +1981,7 @@ impl Checker {
         let outer_propagation = self.ctx.propagation.take();
         let outer_collect = std::mem::take(&mut self.ctx.inside_collect);
         let outer_catches = std::mem::take(&mut self.ctx.native_catch_depth);
+        let outer_loops = std::mem::take(&mut self.ctx.loops);
         let prev_expected = self.ctx.expected_type.take();
         let is_async = func.async_fn || super::body_has_promise_await(&func.body);
         // For Promise<T> return types, unwrap so ? sees the inner type
@@ -1824,8 +2039,8 @@ impl Checker {
                     _ => resolved.clone(),
                 }
             };
-            if !self.types_compatible(&effective_declared, &body_type)
-                && !matches!(body_type, Type::Var(_))
+            if !self.generic_return_compatible(&effective_declared, &body_type)
+                && (!matches!(body_type, Type::Var(_)) || body_type.is_generic_var())
             {
                 let (msg, label) = if let Some((annotation, lbl)) =
                     self.extra_mismatch_detail(&effective_declared, &body_type)
@@ -1862,6 +2077,7 @@ impl Checker {
         self.ctx.propagation = outer_propagation;
         self.ctx.inside_collect = outer_collect;
         self.ctx.native_catch_depth = outer_catches;
+        self.ctx.loops = outer_loops;
         self.ctx.expected_type = prev_expected;
         self.env.function_cutoff = outer_function_cutoff;
     }

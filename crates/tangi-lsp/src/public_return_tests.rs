@@ -71,7 +71,7 @@ fn unsafe_return_annotation_is_a_disabled_action_with_a_reason() {
 fn explicit_return_annotations_and_overloads_have_no_redundant_action() {
     for source in [
         "export fn increment(value: number): number { value + 1 }\n",
-        "#[overload]\nexport fn choose(value: boolean) { match value { true -> 1, false -> \"no\" } }\n",
+        "export fn choose(value: true): number;\nexport fn choose(value: false): string;\nexport fn choose(value) { match value { true -> 1, false -> \"no\" } }\n",
     ] {
         assert!(actions(source).1.is_empty(), "{source}");
     }

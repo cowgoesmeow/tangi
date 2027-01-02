@@ -685,6 +685,26 @@ impl Formatter<'_> {
     }
 
     pub(crate) fn fmt_unary(&mut self, node: &SyntaxNode) -> Document {
+        if node
+            .children_with_tokens()
+            .any(|element| element.kind() == SyntaxKind::QUESTION)
+        {
+            let mut parts = Vec::new();
+            for element in node.children_with_tokens() {
+                match element {
+                    rowan::NodeOrToken::Node(child) => parts.push(self.fmt_node(&child)),
+                    rowan::NodeOrToken::Token(token) if token.kind() == SyntaxKind::QUESTION => {
+                        break;
+                    }
+                    rowan::NodeOrToken::Token(token) if !token.kind().is_trivia() => {
+                        parts.push(pretty::str(token.text()))
+                    }
+                    _ => {}
+                }
+            }
+            parts.push(pretty::str("?."));
+            return pretty::concat(parts);
+        }
         let mut parts = Vec::new();
         for t in node.children_with_tokens() {
             if let Some(tok) = t.as_token() {
@@ -1134,9 +1154,13 @@ impl Formatter<'_> {
         } else if let Some(text) = self.first_content_token(node) {
             parts.push(pretty::str(text));
         }
-        parts.push(pretty::str("."));
-
-        let mut found_dot = false;
+        let has_dot = node
+            .children_with_tokens()
+            .any(|element| element.kind() == SyntaxKind::DOT);
+        if has_dot {
+            parts.push(pretty::str("."));
+        }
+        let mut found_dot = !has_dot;
         for t in node.children_with_tokens() {
             if let Some(tok) = t.as_token() {
                 if tok.kind() == SyntaxKind::DOT {

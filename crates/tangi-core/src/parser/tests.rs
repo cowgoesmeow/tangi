@@ -1,5 +1,35 @@
 use super::*;
 
+#[test]
+fn constructor_field_parameters_survive_lowering_and_formatting() {
+    let source = "#[class(Error)]\nstruct Fault { readonly code: string, details: Option<string> }\nimpl Fault { fn constructor(self.code, message: string, self.details = None) { super(message) } }";
+    let program = parse_ok(source);
+    let ItemKind::ForBlock(block) = &program.items[1].kind else {
+        panic!("impl")
+    };
+    let params = &block.functions[0].params;
+    assert_eq!(params[0].name, "code");
+    assert!(params[0].field_binding);
+    assert_eq!(params[1].name, "message");
+    assert!(!params[1].field_binding);
+    assert_eq!(params[2].name, "details");
+    assert!(params[2].field_binding);
+    assert!(params[2].default.is_some());
+    let formatted = crate::formatter::format(source).expect("format");
+    assert!(formatted.contains("self.code"));
+    assert!(formatted.contains("self.details = None"));
+    assert_eq!(
+        crate::formatter::format(&formatted).as_deref(),
+        Some(formatted.as_str())
+    );
+    let reparsed = parse_ok(&formatted);
+    let ItemKind::ForBlock(block) = &reparsed.items[1].kind else {
+        panic!("impl")
+    };
+    assert!(block.functions[0].params[0].field_binding);
+    assert!(!block.functions[0].params[1].field_binding);
+}
+
 fn parse(input: &str) -> Result<Program, Vec<ParseError>> {
     Parser::new(input).parse_program()
 }
@@ -117,6 +147,17 @@ fn alias_type(source: &str) -> TypeExpr {
     ty
 }
 
+#[test]
+fn qualified_type_paths_accept_keywords_as_properties() {
+    let value = alias_type("type Label = Type.Value<Catalog>");
+    assert!(
+        matches!(value.kind, TypeExprKind::Named { name, type_args, .. }
+        if name == "ValueOf" && type_args.len() == 1)
+    );
+    let property = alias_type("type Label = typeof catalog.default");
+    assert!(matches!(property.kind, TypeExprKind::TypeOf(name) if name == "catalog.default"));
+}
+
 fn nullable_payload(ty: &TypeExpr) -> &TypeExpr {
     let TypeExprKind::Named {
         name, type_args, ..
@@ -159,6 +200,7 @@ fn nullable_aliases_lower_to_oneof() {
     let TypeExprKind::Function {
         params,
         return_type,
+        ..
     } = &nullable_payload(&ty).kind
     else {
         panic!("expected function");

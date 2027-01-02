@@ -1,4 +1,35 @@
 {
+  "While Loop": {
+    "prefix": "while",
+    "body": ["while ${1:condition} {", "\t$0", "}"],
+    "description": "Repeat while a condition is true"
+  },
+  "Value Loop": {
+    "prefix": "loop",
+    "body": ["loop {", "\t${0:break value}", "}"],
+    "description": "Repeat until break, optionally returning a value"
+  },
+  "Overload Set": {
+    "prefix": "overload",
+    "body": [
+      "fn ${1:name}(${2:value}: ${3:string}): ${4:number};",
+      "fn ${1:name}(${2:value}: ${4:number}): ${3:string};",
+      "fn ${1:name}(${2:value}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Written overload contracts with one implementation"
+  },
+  "Constructor Field": {
+    "prefix": "constructor",
+    "body": ["fn constructor(self.${1:field}, ${2:value}: ${3:string}) {", "\t$0", "}"],
+    "description": "Constructor binding declared storage separately from ordinary parameters"
+  },
+  "Generic Function": {
+    "prefix": "fngeneric",
+    "body": ["fn ${1:name}<${2:T}>(${3:value}: ${2:T}): ${2:T} {", "\t${0:value}", "}"],
+    "description": "Function with caller-selected type parameters"
+  },
   "Class-backed struct": {
     "prefix": "class",
     "body": ["#[class]", "struct ${1:Client} {", "\tprivate ${2:token}: ${3:Secret<string>},", "}", "$0"],

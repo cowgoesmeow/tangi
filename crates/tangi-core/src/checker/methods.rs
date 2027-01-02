@@ -7,6 +7,8 @@ pub(super) struct StructMethod {
     pub names: Vec<String>,
     pub generics: Vec<Type>,
     pub owner_params: usize,
+    pub defaults: Vec<Option<Type>>,
+    pub overload_body: Option<crate::parser::ast::ExprId>,
 }
 
 impl StructMethod {
@@ -73,6 +75,7 @@ impl Checker {
         let receiver = self.resolve_type(&block.type_name);
         for func in &block.functions {
             if func.name == "constructor" && info.attrs.class.is_some() {
+                self.register_class_constructor(name, func);
                 continue;
             }
             if matches!(&info.def, TypeDef::Union(variants) if variants.iter().any(|variant| variant.name == func.name))
@@ -89,6 +92,7 @@ impl Checker {
                 continue;
             }
             if !imported
+                && func.overload_signatures.is_empty()
                 && self
                     .contract_method(name, &func.name, func.body.span)
                     .is_none()
@@ -117,6 +121,7 @@ impl Checker {
                     generics.push(self.method_param(&param.name));
                 }
             }
+            self.register_generic_metadata(&func.name, &func.type_params, &func.params, block.span);
             let signature = self.struct_method_signature(func, &receiver, imported, block.span);
             if block.trait_name.as_deref() == Some("Eq")
                 && (func.name != "eq"
@@ -139,7 +144,13 @@ impl Checker {
                 signature,
                 names: func.params.iter().map(|p| p.name.clone()).collect(),
                 generics,
+                defaults: self
+                    .fn_generic_defaults
+                    .get(&func.name)
+                    .cloned()
+                    .unwrap_or_default(),
                 owner_params: owner_params.len(),
+                overload_body: (!func.overload_signatures.is_empty()).then_some(func.body.id),
             });
             for param in &func.type_params {
                 self.active_type_params.remove(&param.name);
@@ -170,6 +181,28 @@ impl Checker {
         imported: bool,
         span: super::Span,
     ) -> Type {
+        if let Some((mut params, result, required)) =
+            self.register_explicit_overloads(func, func.body.span)
+        {
+            if let Some(slot) = func.params.iter().position(|p| p.name == "self") {
+                params[slot] = receiver.clone();
+                if let Some(set) = self
+                    .expr_types
+                    .resolution_mut()
+                    .overloads
+                    .get_mut(&func.body.id)
+                {
+                    for contract in &mut set.contracts {
+                        contract.params[slot] = receiver.clone();
+                    }
+                }
+            }
+            return Type::Function {
+                params,
+                return_type: Arc::new(result),
+                required_params: required,
+            };
+        }
         let expected = match receiver {
             Type::Named(owner) | Type::Applied { name: owner, .. } => {
                 self.contract_method(owner, &func.name, span)

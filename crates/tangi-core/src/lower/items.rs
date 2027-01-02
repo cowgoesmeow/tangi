@@ -299,6 +299,7 @@ impl Lowerer<'_> {
         let mut body = None;
         let mut predicate = None;
         let mut contracts = Vec::new();
+        let return_annotation = self.function_return_annotation(node);
 
         for child in node.children() {
             match child.kind() {
@@ -307,7 +308,7 @@ impl Lowerer<'_> {
                         params.push(param);
                     }
                 }
-                SyntaxKind::TYPE_EXPR => {
+                SyntaxKind::TYPE_EXPR if return_annotation.as_ref() == Some(&child) => {
                     if return_type.is_none() {
                         if self
                             .collect_idents_direct(&child)
@@ -360,7 +361,9 @@ impl Lowerer<'_> {
 
         Some(FunctionDecl {
             inline: self.marker(item_node, "inline"),
-            overload: self.marker(item_node, "overload"),
+            overload: false,
+            overload_signatures: Vec::new(),
+            signature_only: body.is_none() && self.has_token(node, SyntaxKind::SEMICOLON),
             satisfies: self.contract_names(item_node),
             internal: self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
             exported: exported || self.has_keyword(item_node, SyntaxKind::KW_INTERNAL),
@@ -371,7 +374,9 @@ impl Lowerer<'_> {
             return_type,
             predicate,
             contracts,
-            body: Box::new(body?),
+            body: Box::new(body.unwrap_or_else(|| {
+                self.expr(super::ExprKind::Block(Vec::new()), self.node_span(node))
+            })),
         })
     }
 
@@ -420,6 +425,9 @@ impl Lowerer<'_> {
 
         Some(Param {
             name,
+            field_binding: self.has_token(node, SyntaxKind::KW_SELF)
+                && self.has_token(node, SyntaxKind::DOT),
+            rest: self.has_token(node, SyntaxKind::DOT_DOT_DOT),
             type_ann,
             default,
             destructure,
@@ -615,6 +623,21 @@ impl Lowerer<'_> {
                 },
             }
         }
+        let mut function_items = functions
+            .into_iter()
+            .map(|function| Item {
+                span: function.body.span,
+                kind: ItemKind::Function(function),
+            })
+            .collect();
+        self.group_overload_items(&mut function_items);
+        let functions = function_items
+            .into_iter()
+            .filter_map(|item| match item.kind {
+                ItemKind::Function(function) => Some(function),
+                _ => None,
+            })
+            .collect();
 
         Some(ForBlock {
             origin: None,
@@ -660,6 +683,7 @@ impl Lowerer<'_> {
         let mut params = Vec::new();
         let mut return_type = None;
         let mut body = None;
+        let return_annotation = self.function_return_annotation(node);
 
         for child in node.children() {
             match child.kind() {
@@ -668,7 +692,7 @@ impl Lowerer<'_> {
                         params.push(param);
                     }
                 }
-                SyntaxKind::TYPE_EXPR => {
+                SyntaxKind::TYPE_EXPR if return_annotation.as_ref() == Some(&child) => {
                     if return_type.is_none() {
                         return_type = self.lower_type_expr(&child);
                     }
@@ -682,6 +706,7 @@ impl Lowerer<'_> {
 
         Some(TraitMethod {
             name,
+            type_params: self.collect_type_params(node),
             params,
             return_type,
             body,
@@ -694,9 +719,11 @@ impl Lowerer<'_> {
 
         // Check if this is a `self` parameter
         let has_self = self.has_keyword(node, SyntaxKind::KW_SELF);
-        if has_self {
+        if has_self && !self.has_token(node, SyntaxKind::DOT) {
             return Some(Param {
                 name: "self".to_string(),
+                field_binding: false,
+                rest: false,
                 type_ann: None,
                 default: None,
                 destructure: None,

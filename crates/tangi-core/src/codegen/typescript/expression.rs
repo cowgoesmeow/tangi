@@ -63,6 +63,12 @@ impl<'a> TypeScriptGenerator<'a> {
                     ])
                 } else if name == "null" {
                     pretty::concat([pretty::str("(("), a, pretty::str(") === null)")])
+                } else if name == "Array<unknown>" {
+                    pretty::concat([
+                        pretty::str("globalThis.Array.isArray("),
+                        a,
+                        pretty::str(")"),
+                    ])
                 } else {
                     pretty::concat([
                         pretty::str("(("),
@@ -202,6 +208,23 @@ impl<'a> TypeScriptGenerator<'a> {
     #[allow(clippy::cognitive_complexity)]
     fn emit_expr_at(&mut self, expr: &TypedExpr, jsx_root: bool) -> Document {
         let ctx = self.ctx;
+        if matches!(
+            expr.kind,
+            ExprKind::Object(_) | ExprKind::Array(_) | ExprKind::Tuple(_)
+        ) && crate::optimizer::options().explain
+        {
+            crate::optimizer::record(
+                expr.span,
+                "static-literal",
+                if crate::optimizer::options().enabled {
+                    "preserved"
+                } else {
+                    "skipped"
+                },
+                "direct-literal",
+                "Keep the literal visible to static consumers without a runtime wrapper.",
+            );
+        }
         if let Some(plan) = ctx.resolution.codecs.get(&expr.id) {
             return pretty::str(super::codec::emit(self, plan));
         }
@@ -216,18 +239,10 @@ impl<'a> TypeScriptGenerator<'a> {
                     pretty::str(")"),
                 ]);
             }
-            if let ExprKind::Call {
-                callee, type_args, ..
-            } = &expr.kind
-                && matches!(&callee.kind, ExprKind::Member { field, .. } if field == "values")
-                && let Some(target) = type_args.first()
+            if let ExprKind::Call { callee, .. } = &expr.kind
+                && matches!(&callee.kind, ExprKind::Member { field, .. } if matches!(field.as_str(), "keys" | "values"))
             {
-                let target = self.emit_type_expr(target);
-                return pretty::concat([
-                    pretty::str(format!("({source} as Array<")),
-                    target,
-                    pretty::str(">)"),
-                ]);
+                return pretty::str(format!("({source} as {source})"));
             }
             return pretty::str(source.clone());
         }
@@ -397,6 +412,10 @@ impl<'a> TypeScriptGenerator<'a> {
                 op: UnaryOp::New,
                 operand,
             } => self.emit_expr(operand),
+            ExprKind::Unary {
+                op: UnaryOp::Optional,
+                operand,
+            } => pretty::concat([self.emit_operand(operand), pretty::str("?.")]),
             ExprKind::Unary {
                 op: UnaryOp::Readonly,
                 operand,
@@ -586,7 +605,11 @@ impl<'a> TypeScriptGenerator<'a> {
                 self.emit_expr(value),
                 pretty::str("; })()"),
             ]),
-            ExprKind::Try { .. } => {
+            ExprKind::Try { .. }
+            | ExprKind::While { .. }
+            | ExprKind::Loop { .. }
+            | ExprKind::Break(_)
+            | ExprKind::Continue => {
                 let plan = self
                     .ctx
                     .lowering
@@ -1099,6 +1122,14 @@ impl<'a> TypeScriptGenerator<'a> {
         if let Some(emitted_name) = self.projection_aliases.get(name) {
             return pretty::str(emitted_name);
         }
+        if matches!(
+            self.ctx.resolution.constructors.get(&id),
+            Some(crate::hir::Constructor::Foreign { .. })
+        ) {
+            // A constructor reference is the class value. Invocation owns `new`;
+            // constructing here would turn `new C(args)` into `new (new C())(args)`.
+            return pretty::str(self.binding_name(name));
+        }
         if self.ctx.resolution.constructors.contains_key(&id) {
             return self.emit_construct(name, None, &[], id);
         }
@@ -1128,6 +1159,16 @@ impl<'a> TypeScriptGenerator<'a> {
         field: &str,
         ty: &crate::checker::Type,
     ) -> Document {
+        if let ExprKind::Unary {
+            op: UnaryOp::Optional,
+            operand,
+        } = &object.kind
+        {
+            return pretty::concat([
+                self.emit_operand(operand),
+                pretty::str(format!("?.{field}")),
+            ]);
+        }
         if matches!(&object.kind, ExprKind::Identifier(name) if name == "self")
             && self
                 .lexical_class
@@ -1189,27 +1230,11 @@ impl<'a> TypeScriptGenerator<'a> {
                 pretty::str("]"),
             ]);
         }
-        if self.native_map_method(object, ty) {
-            return self.emit_bound_member(object, field);
-        }
         pretty::concat([
             self.emit_operand(object),
             pretty::str("."),
             pretty::str(field),
         ])
-    }
-
-    fn native_map_method(&self, object: &TypedExpr, ty: &crate::checker::Type) -> bool {
-        matches!(ty, crate::checker::Type::Function { .. })
-            && (matches!(
-                object.ty.without_readonly(),
-                crate::checker::Type::Map { .. }
-                    | crate::checker::Type::Set { .. }
-                    | crate::checker::Type::Array(_)
-            ) || matches!(
-                self.ctx.resolution.foreign_types.get(&object.id),
-                Some(crate::interop::TsType::StandardMap { .. })
-            ))
     }
 
     pub(super) fn emit_bound_member(&mut self, object: &TypedExpr, field: &str) -> Document {
@@ -1220,26 +1245,6 @@ impl<'a> TypeScriptGenerator<'a> {
             self.emit_expr(object),
             pretty::str(format!(", {field:?})")),
         ])
-    }
-
-    /// Direct native calls already retain their receiver; do not allocate a
-    /// bound function just to invoke it immediately.
-    pub(super) fn emit_direct_map_method(&mut self, callee: &TypedExpr) -> Option<Document> {
-        let mut callee = callee;
-        while let ExprKind::Grouped(inner) = &callee.kind {
-            callee = inner;
-        }
-        let ExprKind::Member { object, field } = &callee.kind else {
-            return None;
-        };
-        if !self.native_map_method(object, &callee.ty) {
-            return None;
-        }
-        Some(pretty::concat([
-            self.emit_expr(object),
-            pretty::str("."),
-            pretty::str(field),
-        ]))
     }
 
     // ── Stdlib Helpers ─────────────────────────────────────────
@@ -1501,8 +1506,17 @@ impl<'a> TypeScriptGenerator<'a> {
 
     fn emit_function_body(&mut self, expr: &TypedExpr, returns: bool) -> Document {
         let (declarations, contents) = self.in_projection_scope(|this| {
-            if returns && let Some(plan) = this.ctx.lowering.returns.plan(expr) {
-                return pretty::concat([pretty::line(), this.emit_return_tail_plan(&plan)]);
+            if let Some(plan) = this.ctx.lowering.returns.plan(expr) {
+                if returns {
+                    return pretty::concat([pretty::line(), this.emit_return_tail_plan(&plan)]);
+                }
+                // Discarding a value must not move its await or cleanup to an
+                // extra async frame. A unit function still owns all its exits.
+                return pretty::concat([
+                    pretty::line(),
+                    this.emit_return_plan(&plan),
+                    this.emit_to(&plan.value, Destination::Discard),
+                ]);
             }
             let dest = if returns {
                 Destination::Return

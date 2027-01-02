@@ -12,6 +12,23 @@ struct Schema {
 }
 
 impl Checker {
+    pub(super) fn schema_projection(&mut self, schema: &Type, key: &str) -> Type {
+        let mut current = schema.clone();
+        for field in ["~standard", "types", key] {
+            let ty = current.option_inner().unwrap_or(&current);
+            let Type::Record(fields) = self.resolve_type_to_concrete(ty) else {
+                // Native schema names can be opaque; the generated indexed
+                // access is validated against the original TSRS symbol.
+                return Type::Unknown;
+            };
+            let Some((_, next)) = fields.into_iter().find(|(name, _)| name == field) else {
+                return Type::Unknown;
+            };
+            current = next;
+        }
+        current
+    }
+
     pub(super) fn check_codec(
         &mut self,
         callee: &Expr,
@@ -22,6 +39,50 @@ impl Checker {
         let ExprKind::Member { object, field } = &callee.kind else {
             return None;
         };
+        if field == "validate"
+            && matches!(&object.kind, ExprKind::Identifier(name) if name == "StandardSchema")
+            && !self.env.has_local_binding("StandardSchema")
+        {
+            let [Arg::Positional(schema), Arg::Positional(input)] = args else {
+                self.emit_error(
+                    "expected StandardSchema.validate(schema, input)",
+                    call.span,
+                    ErrorCode::TypeMismatch,
+                    "expected two positional arguments",
+                );
+                return Some(Type::Error);
+            };
+            if !targets.is_empty() {
+                self.emit_error(
+                    "StandardSchema.validate infers its output from the schema",
+                    call.span,
+                    ErrorCode::TypeMismatch,
+                    "remove explicit type arguments",
+                );
+                return Some(Type::Error);
+            }
+            let schema = self.check_expr(schema);
+            self.check_expr(input);
+            let output = self.schema_projection(&schema, "output");
+            let result = crate::stdlib::standard_validation(output);
+            self.record_dispatch(
+                callee.id,
+                "StandardSchema",
+                "validate",
+                callee.span,
+                true,
+                None,
+            );
+            self.expr_types.insert(
+                callee.id,
+                Arc::new(Type::Function {
+                    params: vec![schema, Type::Unknown],
+                    required_params: 2,
+                    return_type: Arc::new(result.clone()),
+                }),
+            );
+            return Some(result);
+        }
         if field != "derive"
             || !matches!(&object.kind, ExprKind::Identifier(name) if name == "Codec")
             || self.env.has_local_binding("Codec")

@@ -203,6 +203,7 @@ impl<'src> CstParser<'src> {
             self.builder.start_node(SyntaxKind::ATTRIBUTE.into());
             self.bump();
             self.eat_trivia();
+            let type_contract = self.current_text() == "satisfies";
             if self.at_property_name() {
                 if !matches!(
                     self.current_text(),
@@ -212,7 +213,6 @@ impl<'src> CstParser<'src> {
                         | "patch"
                         | "sensitive"
                         | "inline"
-                        | "overload"
                         | "class"
                         | "satisfies"
                 ) {
@@ -226,7 +226,11 @@ impl<'src> CstParser<'src> {
             if self.at(&TokenKind::LeftParen) {
                 self.bump();
                 self.eat_trivia();
-                self.parse_comma_separated(Self::parse_call_arg, &TokenKind::RightParen);
+                if type_contract {
+                    self.parse_comma_separated(Self::parse_type_expr, &TokenKind::RightParen);
+                } else {
+                    self.parse_comma_separated(Self::parse_call_arg, &TokenKind::RightParen);
+                }
                 self.expect(&TokenKind::RightParen);
                 self.eat_trivia();
             }
@@ -567,6 +571,8 @@ impl<'src> CstParser<'src> {
         }
         if self.at(&TokenKind::LeftBrace) {
             self.parse_block_expr();
+        } else if self.at(&TokenKind::Semicolon) {
+            self.bump();
         } else if legacy_body {
             // Retain the expression boundary so check --fix can insert braces.
             self.builder.start_node(SyntaxKind::EXPR_ITEM.into());
@@ -629,6 +635,12 @@ impl<'src> CstParser<'src> {
         } else if self.at(&TokenKind::SelfKw) {
             self.bump(); // self
             self.eat_trivia();
+            if self.at(&TokenKind::Dot) {
+                self.bump();
+                self.eat_trivia();
+                self.expect_binding_name();
+                self.eat_trivia();
+            }
         } else if self.at(&TokenKind::Underscore) {
             self.bump(); // _
             self.eat_trivia();

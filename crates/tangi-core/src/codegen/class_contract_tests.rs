@@ -16,6 +16,43 @@ fn errors(source: &str) -> Vec<String> {
 }
 
 #[test]
+fn constructor_finally_must_allow_for_failed_initialization() {
+    let source = r#"
+fn load(): string { "ok" }
+fn consume(code: string): () { () }
+#[class(Error)]
+struct Fault { code: string }
+impl Fault {
+    fn constructor() {
+        super("fault")
+        try { self.code = load() } finally { consume(self.code) }
+    }
+}
+"#;
+    let messages = errors(source);
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("read before initialization")),
+        "{messages:?}"
+    );
+    let safe = source.replace(
+        "try { self.code = load() }",
+        "self.code = load()\n        try { () }",
+    );
+    assert!(errors(&safe).is_empty(), "{:?}", errors(&safe));
+    let before_super = source.replace(
+        "super(\"fault\")\n        try {",
+        "try { super(\"fault\")\n",
+    );
+    assert!(
+        errors(&before_super)
+            .iter()
+            .any(|m| m.contains("before super"))
+    );
+}
+
+#[test]
 fn class_contract_methods_are_contextual_and_live_on_the_prototype() {
     let source = r#"
 type Greeting = { greet: (string) -> string }
@@ -124,10 +161,10 @@ fn native_error_subclasses_map_super_arguments_and_keep_error_identity() {
 #[class(Error)]
 export struct MissingError { message: string, name: string = "MissingError" }
 impl MissingError {
-    fn constructor(message) { super(message) }
+    fn constructor(self.message) { super(message) }
     export fn describe(self): string { self.message }
 }
-export fn make(message: string): MissingError { MissingError { message } }
+export fn make(message: string): MissingError { MissingError(message) }
 "#;
     let output = run_projection_checked(
         source,
@@ -161,6 +198,167 @@ export const child = Child {}
         "console.log(child instanceof Child, child instanceof Base, child.read(), child.extra);",
     );
     assert_eq!(output.trim(), "true true base true");
+}
+
+#[test]
+fn positional_constructor_parameters_are_not_implicitly_storage() {
+    let source = r#"
+#[class(Error)]
+export struct ServiceError {
+    readonly code: string,
+    details: Option<string>,
+    name: string = "Error",
+    private values: Array<number> = [],
+}
+impl ServiceError {
+    fn constructor(self.code, message: string, self.details = None) {
+        super(message)
+        self.name = "ServiceError"
+    }
+    export fn count(self): number { self.values.length }
+    export fn add(self, value: number): number { self.values.push(value) }
+}
+export fn reordered(tick: (string) -> string): ServiceError {
+    ServiceError(message: tick("message"), code: tick("code"))
+}
+"#;
+    let output = run_projection_checked(
+        source,
+        r#"
+const events: string[] = [];
+const first = reordered(value => (events.push(value), value));
+const second = new ServiceError("E_IO", "read failed");
+first.add(1);
+console.log(first instanceof ServiceError, first instanceof Error, first.code, first.message,
+  first.name, first.details, first.count(), second.count(), events.join(), Object.keys(first).includes("values"));
+"#,
+    );
+    assert_eq!(
+        output.trim(),
+        "true true code message ServiceError undefined 1 0 message,code false"
+    );
+    let consumer = strict_consumer(
+        source,
+        "",
+        r#"
+const error: ServiceError = new ServiceError("E_IO", "read failed");
+const code: string = error.code;
+// @ts-expect-error explicit constructors are positional, not field objects
+new ServiceError({ code: "E_IO", message: "read failed" });
+// @ts-expect-error ordinary parameters retain their declared types
+new ServiceError("E_IO", 123);
+// @ts-expect-error code is readonly outside initialization
+error.code = "changed";
+"#,
+    );
+    assert!(
+        consumer.status.success(),
+        "{}",
+        String::from_utf8_lossy(&consumer.stdout)
+    );
+}
+
+#[test]
+fn constructor_definite_assignment_tracks_successful_branches_and_failure() {
+    let prefix = "#[class(Error)]\nstruct Fault { readonly code: string }\nimpl Fault { fn constructor(flag: boolean) { ";
+    for body in [
+        "super(\"failed\")\nif flag { self.code = \"A\" } else { self.code = \"B\" }",
+        "if flag { throw \"failed\" } else { super(\"failed\")\nself.code = \"B\" }",
+        "if flag { super(\"a\") } else { super(\"b\") }\nself.code = \"C\"",
+    ] {
+        let source = format!("{prefix}{body} }} }}");
+        assert!(
+            errors(&source).is_empty(),
+            "{source}\n{:?}",
+            errors(&source)
+        );
+    }
+    for (body, expected) in [
+        ("super(\"failed\")", "does not initialize field"),
+        (
+            "if flag { super(\"a\")\nself.code = \"A\" } else { 0 }",
+            "every successful path",
+        ),
+        ("self.code = \"A\"\nsuper(\"failed\")", "before super"),
+        ("super(self.code)\nself.code = \"A\"", "before super"),
+        (
+            "super(\"a\")\nsuper(\"b\")\nself.code = \"A\"",
+            "exactly once",
+        ),
+        (
+            "super(\"a\")\nself.code = \"A\"\nself.code = \"B\"",
+            "already initialized",
+        ),
+    ] {
+        let source = format!("{prefix}{body} }} }}");
+        let messages = errors(&source);
+        assert!(
+            messages.iter().any(|message| message.contains(expected)),
+            "{source}\n{messages:?}"
+        );
+    }
+}
+
+#[test]
+fn constructor_field_bindings_reject_unknown_duplicate_and_wrong_defaults() {
+    for (params, expected) in [
+        ("self.missing", "unknown constructor field"),
+        ("self.code, self.code", "duplicate constructor parameter"),
+        ("self.code = 123", "constructor default"),
+        ("code: string", "does not initialize field"),
+    ] {
+        let source = format!(
+            "#[class(Error)]\nstruct Fault {{ code: string }}\nimpl Fault {{ fn constructor({params}) {{ super(\"failed\") }} }}"
+        );
+        let messages = errors(&source);
+        assert!(
+            messages.iter().any(|message| message.contains(expected)),
+            "{source}\n{messages:?}"
+        );
+    }
+}
+
+#[test]
+fn inherited_positional_constructor_preserves_base_arguments_and_identity() {
+    let source = r#"
+#[class(Error)]
+export struct BaseFault { readonly code: string }
+impl BaseFault { fn constructor(self.code, message: string) { super(message) } }
+#[class(BaseFault)]
+export struct ChildFault { private values: Array<number> = [] }
+impl ChildFault { export fn size(self): number { self.values.length } }
+export fn child(): ChildFault { ChildFault("E_IO", "failed") }
+"#;
+    let output = run_projection_checked(
+        source,
+        r#"
+const error = child();
+console.log(error instanceof ChildFault, error instanceof BaseFault, error instanceof Error, error.code, error.message, error.size());
+"#,
+    );
+    assert_eq!(output.trim(), "true true true E_IO failed 0");
+    let invalid = source.replace("private values: Array<number> = []", "required: number");
+    let messages = errors(&invalid);
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("needs an explicit constructor")),
+        "{messages:?}"
+    );
+}
+
+#[test]
+fn r1_constructor_non_field_parameter_never_panics_and_retains_error_name() {
+    let source = r#"
+#[class(Error)]
+export struct PublicFault {}
+impl PublicFault { fn constructor(message: string) { super(message) } }
+"#;
+    let output = run_projection_checked(
+        source,
+        "const error = new PublicFault('failed'); console.log(error.message, error.name, error instanceof Error);",
+    );
+    assert_eq!(output.trim(), "failed Error true");
 }
 
 fn strict_consumer(source: &str, prelude: &str, consumer: &str) -> std::process::Output {
@@ -236,14 +434,14 @@ fn strict_foreign_abstract_bases_require_runtime_method_implementations() {
 #[class(AbstractBase)]
 export struct Concrete { code: string }
 impl Concrete {
-    fn constructor(code) { super(code) }
+    fn constructor(self.code) { super(code) }
     export fn read(self): string { self.code }
 }
 "#;
     let checked = strict_consumer(
         complete,
         prelude,
-        "const value: AbstractBase = new Concrete({ code: \"ok\" }); const result: string = value.read();",
+        "const value: AbstractBase = new Concrete(\"ok\"); const result: string = value.read();",
     );
     assert!(
         checked.status.success(),
@@ -254,13 +452,9 @@ impl Concrete {
     let incomplete = r#"
 #[class(AbstractBase)]
 export struct Concrete { code: string }
-impl Concrete { fn constructor(code) { super(code) } }
+impl Concrete { fn constructor(self.code) { super(code) } }
 "#;
-    let rejected = strict_consumer(
-        incomplete,
-        prelude,
-        "new Concrete({ code: \"no method\" });",
-    );
+    let rejected = strict_consumer(incomplete, prelude, "new Concrete(\"no method\");");
     assert!(
         !rejected.status.success(),
         "a concrete subclass must implement its inherited abstract method"

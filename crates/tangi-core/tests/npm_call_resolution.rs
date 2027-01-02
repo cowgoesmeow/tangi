@@ -1112,10 +1112,10 @@ fn callback_optional_and_rest_inputs_project_contextual_elements() {
     .unwrap();
     fs::write(dir.path().join("sdk.d.ts"), "export function optional(cb: (value?: number) => number): number;\nexport function rest(cb: (...values: number[]) => number): number;\nexport function mixed(cb: (first?: number, ...others: number[]) => number): number;").unwrap();
     let source = r#"import { optional, rest, mixed } from "./sdk"
-export fn first() { optional((value) => 0) }
-export fn second() { rest((value) => value * 2) }
-export fn third() { rest((left, right) => left + right) }
-export fn fourth() { mixed((first, second, third) => second * 2 + third) }
+export fn first(): number { optional((value) => 0) }
+export fn second(): number { rest((value) => value * 2) }
+export fn third(): number { rest((left, right) => left + right) }
+export fn fourth(): number { mixed((first, second, third) => second * 2 + third) }
 "#;
     let result = resolve(dir.path(), source);
     assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
@@ -1789,10 +1789,13 @@ fn symbol_imports_report_open_tuple_guidance_only_for_affected_exports() {
             .find(|e| e.name == "fixed")
             .unwrap()
             .ts_type,
-        TsType::Tuple(vec![
-            TsType::Primitive("string".into()),
-            TsType::Primitive("number".into()),
-        ])
+        TsType::Generic {
+            name: "Readonly".into(),
+            args: vec![TsType::Tuple(vec![
+                TsType::Primitive("string".into()),
+                TsType::Primitive("number".into()),
+            ])],
+        }
     );
 }
 

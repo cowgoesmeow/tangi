@@ -187,6 +187,63 @@ pub enum Type {
 }
 
 impl Type {
+    /// Public callable intersections retain complete signatures, not unions
+    /// of independent parameter slots or an implementation signature.
+    pub(crate) fn overloaded(signatures: Vec<Type>) -> Self {
+        Self::Applied {
+            name: "__Overload".into(),
+            args: signatures.into(),
+        }
+    }
+
+    pub(crate) fn overload_signatures(&self) -> Option<&[Type]> {
+        match self {
+            Self::Applied { name, args } if name == "__Overload" => Some(args),
+            _ => None,
+        }
+    }
+
+    /// Internal parameter-tuple splice. It is not a user-visible nominal type.
+    pub(crate) fn rest(tuple: Type) -> Self {
+        Self::Applied {
+            name: "__Rest".into(),
+            args: vec![tuple].into(),
+        }
+    }
+
+    pub(crate) fn rest_tuple(&self) -> Option<&Type> {
+        match self {
+            Self::Applied { name, args } if name == "__Rest" => args.first(),
+            _ => None,
+        }
+    }
+    pub(crate) fn optional_tuple_slot(value: Type) -> Self {
+        Self::Applied {
+            name: "__OptionalSlot".into(),
+            args: vec![value].into(),
+        }
+    }
+
+    pub(crate) fn tuple_slot_payload(&self) -> Option<&Type> {
+        match self {
+            Self::Applied { name, args } if name == "__OptionalSlot" => args.first(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn function_required(params: &[Type], required: usize) -> usize {
+        if let Some(tuple) = params.last().and_then(Self::rest_tuple)
+            && let Self::Tuple(elements) = tuple.resolved()
+        {
+            return params.len() - 1
+                + elements
+                    .iter()
+                    .take_while(|element| element.tuple_slot_payload().is_none())
+                    .count();
+        }
+        required
+    }
+
     /// Construct a fresh unbound type variable with the given id.
     pub fn unbound(id: u64) -> Type {
         Type::Var(type_var::unbound(id))
@@ -237,7 +294,27 @@ impl Type {
     }
 
     /// JavaScript members available without an import-name probe.
-    pub(super) fn native_member_type(&self, field: &str) -> Option<Type> {
+    pub fn native_member_type(&self, field: &str) -> Option<Type> {
+        if field == "map" {
+            let element = match self.without_readonly() {
+                Type::Array(element) => (**element).clone(),
+                Type::Tuple(elements) => super::overload::overload_union(elements.clone()),
+                _ => return None,
+            };
+            let output = Type::generic(u64::MAX - 5);
+            return Some(Type::Function {
+                params: vec![
+                    Type::Function {
+                        params: vec![element, Type::Number, self.clone()],
+                        required_params: 3,
+                        return_type: Arc::new(output.clone()),
+                    },
+                    Type::Unknown,
+                ],
+                required_params: 1,
+                return_type: Arc::new(Type::Array(Arc::new(output))),
+            });
+        }
         if let Some(inner) = self.readonly_inner() {
             if matches!(
                 field,
@@ -260,6 +337,93 @@ impl Type {
                 return None;
             }
             return inner.native_member_type(field);
+        }
+        if let Type::Promise(inner) = self {
+            let value = Type::generic(u64::MAX - 1);
+            let callback = |params: Vec<Type>, result: Type| Type::Function {
+                required_params: params.len(),
+                params,
+                return_type: Arc::new(result),
+            };
+            let (params, result, required_params) = match field {
+                "then" => (
+                    vec![callback(vec![(**inner).clone()], value.clone())],
+                    Type::Promise(Arc::new(value)),
+                    1,
+                ),
+                "catch" => (
+                    vec![callback(vec![Type::Unknown], value.clone())],
+                    Type::Promise(Arc::new(Type::TsUnion(vec![(**inner).clone(), value]))),
+                    1,
+                ),
+                "finally" => (vec![callback(vec![], Type::Unknown)], self.clone(), 1),
+                _ => return None,
+            };
+            return Some(Type::Function {
+                params,
+                return_type: Arc::new(result),
+                required_params,
+            });
+        }
+        if let Type::Function {
+            params,
+            return_type,
+            required_params,
+        } = self
+        {
+            let (params, result, required) = match field {
+                "call" => {
+                    let mut inputs = Vec::with_capacity(params.len() + 1);
+                    inputs.push(Type::Unknown);
+                    inputs.extend(params.iter().cloned());
+                    (inputs, (**return_type).clone(), required_params + 1)
+                }
+                "apply" => {
+                    let tuples: Vec<_> = (*required_params..=params.len())
+                        .map(|count| Type::Tuple(params[..count].to_vec()))
+                        .collect();
+                    let arguments = if tuples.len() == 1 {
+                        tuples.into_iter().next().unwrap()
+                    } else {
+                        Type::TsUnion(tuples)
+                    };
+                    (
+                        vec![Type::Unknown, arguments],
+                        (**return_type).clone(),
+                        if *required_params == 0 { 1 } else { 2 },
+                    )
+                }
+                "bind" => {
+                    let mut inputs = Vec::with_capacity(params.len() + 1);
+                    inputs.push(Type::Unknown);
+                    inputs.extend(params.iter().cloned());
+                    (inputs, self.clone(), 1)
+                }
+                _ => return None,
+            };
+            return Some(Type::Function {
+                params,
+                return_type: Arc::new(result),
+                required_params: required,
+            });
+        }
+        if field == "slice" {
+            let result = match self {
+                Type::Array(_) => self.clone(),
+                Type::Tuple(elements) => Type::Array(Arc::new(match elements.as_slice() {
+                    [] => Type::Never,
+                    [element] => element.clone(),
+                    _ => Type::TsUnion(elements.clone()),
+                })),
+                Type::String | Type::StringLiteral(_) => Type::String,
+                _ => return None,
+            };
+            let bound = Type::TsUnion(vec![Type::Number, Type::Undefined]);
+            return Some(Type::Function {
+                params: vec![bound.clone(), bound],
+                required_params: 0,
+                return_type: Arc::new(result),
+            });
         }
         if let Type::Array(element) = self {
             let (params, result) = match field {

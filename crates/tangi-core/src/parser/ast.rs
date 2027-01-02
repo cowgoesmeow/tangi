@@ -308,6 +308,8 @@ pub struct TypeParam {
     /// Trait names this parameter must implement (e.g. `["SnippetRepository"]`).
     pub bounds: Vec<String>,
     #[serde(default)]
+    pub constraint: Option<TypeExpr>,
+    #[serde(default)]
     pub default: Option<TypeExpr>,
 }
 
@@ -331,6 +333,11 @@ pub struct FunctionDecl<T = ()> {
     pub inline: bool,
     #[serde(default)]
     pub overload: bool,
+    /// Written public contracts; the implementation signature is never callable.
+    #[serde(default = "Vec::new")]
+    pub overload_signatures: Vec<FunctionDecl<T>>,
+    #[serde(default)]
+    pub signature_only: bool,
     #[serde(default)]
     pub satisfies: Vec<String>,
     pub exported: bool,
@@ -350,6 +357,11 @@ pub struct FunctionDecl<T = ()> {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Param<T = ()> {
     pub name: String,
+    /// Constructor parameter that initializes the declared field of the same name.
+    #[serde(default)]
+    pub field_binding: bool,
+    #[serde(default)]
+    pub rest: bool,
     pub type_ann: Option<TypeExpr<T>>,
     pub default: Option<Box<Expr<T>>>,
     /// Destructuring pattern for this parameter: `|{ x, y }| ...`
@@ -361,29 +373,6 @@ pub struct Param<T = ()> {
 /// Returns `true` if the first element of `params` is named `self`.
 pub fn params_have_self<T>(params: &[Param<T>]) -> bool {
     params.first().is_some_and(|p| p.name == "self")
-}
-
-/// A class constructor hook is exclusively an explicit base-argument mapping.
-pub fn constructor_super_args<T>(body: &Expr<T>) -> Option<&[Arg<T>]> {
-    let ExprKind::Block(items) = &body.kind else {
-        return None;
-    };
-    let [item] = items.as_slice() else {
-        return None;
-    };
-    let ItemKind::Expr(expr) = &item.kind else {
-        return None;
-    };
-    let ExprKind::Call {
-        callee,
-        args,
-        type_args,
-    } = &expr.kind
-    else {
-        return None;
-    };
-    (type_args.is_empty() && matches!(&callee.kind, ExprKind::Identifier(name) if name == "super"))
-        .then_some(args)
 }
 
 /// Destructuring pattern for a function/lambda parameter.
@@ -575,6 +564,8 @@ pub struct TraitDecl<T = ()> {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TraitMethod<T = ()> {
     pub name: String,
+    #[serde(default)]
+    pub type_params: Vec<TypeParam>,
     pub params: Vec<Param<T>>,
     pub return_type: Option<TypeExpr<T>>,
     /// If Some, this is a default implementation.
@@ -691,6 +682,7 @@ pub fn type_expr_to_string<T>(ty: &TypeExpr<T>) -> String {
         TypeExprKind::Function {
             params,
             return_type,
+            type_params,
         } => {
             let ps: Vec<String> = params
                 .iter()
@@ -699,8 +691,20 @@ pub fn type_expr_to_string<T>(ty: &TypeExpr<T>) -> String {
                     None => type_expr_to_string(&p.type_ann),
                 })
                 .collect();
+            let generics = if type_params.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "<{}>",
+                    type_params
+                        .iter()
+                        .map(|p| p.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            };
             format!(
-                "({}) -> {}",
+                "{generics}({}) -> {}",
                 ps.join(", "),
                 type_expr_to_string(return_type)
             )
@@ -739,6 +743,8 @@ pub enum TypeExprKind<T = ()> {
     /// documentation only and never affect structural assignability.
     Function {
         params: Vec<FnTypeParam<T>>,
+        #[serde(default)]
+        type_params: Vec<TypeParam>,
         return_type: Box<TypeExpr<T>>,
     },
     /// Array type: `Array<T>`
@@ -756,6 +762,11 @@ pub enum TypeExprKind<T = ()> {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FnTypeParam<T = ()> {
     pub label: Option<String>,
+    /// Omission is a property of the parameter, not of its value type.
+    #[serde(default)]
+    pub optional: bool,
+    #[serde(default)]
+    pub rest: bool,
     pub type_ann: TypeExpr<T>,
     pub span: Span,
 }
@@ -819,6 +830,23 @@ impl Expr<std::sync::Arc<crate::checker::Type>> {
     }
 }
 
+impl<T> Expr<T> {
+    /// Parentheses deliberately end a JavaScript optional chain.
+    pub fn has_optional_chain(&self) -> bool {
+        match &self.kind {
+            ExprKind::Unary {
+                op: UnaryOp::Optional,
+                ..
+            } => true,
+            ExprKind::Call { callee, .. } => callee.has_optional_chain(),
+            ExprKind::Member { object, .. } | ExprKind::Index { object, .. } => {
+                object.has_optional_chain()
+            }
+            _ => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ExprKind<T = ()> {
     // -- Literals --
@@ -847,7 +875,10 @@ pub enum ExprKind<T = ()> {
         right: Box<Expr<T>>,
     },
     /// Unary operation: `!x`, `-x`
-    Unary { op: UnaryOp, operand: Box<Expr<T>> },
+    Unary {
+        op: UnaryOp,
+        operand: Box<Expr<T>>,
+    },
     /// Pipe: `a |> f(b)`
     Pipe {
         left: Box<Expr<T>>,
@@ -884,7 +915,10 @@ pub enum ExprKind<T = ()> {
         syntax: ConstructSyntax,
     },
     /// Member access: `a.b`
-    Member { object: Box<Expr<T>>, field: String },
+    Member {
+        object: Box<Expr<T>>,
+        field: String,
+    },
     /// Index access: `a[0]`
     Index {
         object: Box<Expr<T>>,
@@ -957,6 +991,15 @@ pub enum ExprKind<T = ()> {
         body: Box<Expr<T>>,
         is_async: bool,
     },
+    While {
+        condition: Box<Expr<T>>,
+        body: Box<Expr<T>>,
+    },
+    Loop {
+        body: Box<Expr<T>>,
+    },
+    Break(Option<Box<Expr<T>>>),
+    Continue,
     /// Collect block: `collect { ... }` — accumulates errors from `?` instead of short-circuiting
     Collect(Vec<Item<T>>),
 
@@ -1055,6 +1098,9 @@ pub enum UnaryOp {
     Readonly,
     /// Explicit JavaScript construction of the enclosed call.
     New,
+    /// Short-circuit the following native member, index or invocation.
+    /// Kept on the receiver so invocation never loses JavaScript `this`.
+    Optional,
 }
 
 // ── Match ────────────────────────────────────────────────────────

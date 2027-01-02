@@ -42,7 +42,6 @@ fn irrefutable(pattern: &Pattern) -> bool {
     match &pattern.kind {
         PatternKind::Wildcard | PatternKind::Binding(_) => true,
         PatternKind::Tuple(patterns) => patterns.iter().all(irrefutable),
-        PatternKind::Record { fields } => fields.iter().all(|(_, pattern)| irrefutable(pattern)),
         _ => false,
     }
 }
@@ -301,8 +300,11 @@ impl Coverage<'_> {
                     TupleSlotValue::Record(
                         fields
                             .iter()
-                            .map(|(name, _)| name.clone())
                             .zip(values)
+                            // Optional fields may be absent, so their presence
+                            // cannot prove coverage of the enclosing record.
+                            .filter(|((_, ty), _)| !ty.is_option())
+                            .map(|((name, _), value)| (name.clone(), value))
                             .collect(),
                     )
                 })

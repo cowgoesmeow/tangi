@@ -16,7 +16,8 @@ const summaries: Record<string, string> = {
     "Inspect an intermediate value without changing it. Fields marked #[sensitive] are hidden in the log.",
   Http: "Fetch and read responses with Promise<Result<…>>. Network failures are values; HTTP status codes still need checking.",
   JSON: "JSON serialization and parsing. Parsing catches syntax errors, not mismatches with an inferred type.",
-  Map: "Typed key–value collections. Updates return new maps; keys use JavaScript Map equality.",
+  Map: "Typed key–value collections. Use set to mutate a map or with to copy it. Keys use JavaScript Map equality.",
+  Object: "Check own properties and inspect plain records before reading data from JavaScript.",
   Math: "JavaScript's numerical functions, in a pipe-friendly surface. Angles are measured in radians.",
   Number: "Parse, constrain, inspect, and format numbers.",
   Option:
@@ -24,13 +25,16 @@ const summaries: Record<string, string> = {
   Pipe: "Observe a value in a pipeline without changing what flows through it.",
   Promise:
     "Work with the host's promises. Await infers an async enclosing function; rejected promises still reject unless handled.",
+  Reflect: "Read a computed property or enumerate own keys, including symbols.",
   Record:
     "Read string-keyed dictionaries. Record<K, V> is distinct from a structural record such as { name: string }.",
   RegExp:
     "Compile patterns safely, then work with native RegExp values. Global and sticky patterns remain stateful.",
   Result:
     "Make recoverable errors part of the type: Ok(value) or Err(error). Transform either side without throwing.",
-  Set: "Typed unique collections with immutable updates. Membership uses JavaScript Set equality, not structural equality.",
+  Set: "Typed unique collections. Use add to mutate a set or with to copy it. Membership uses JavaScript Set equality.",
+  StandardSchema:
+    "Validate an unknown input with an existing schema. Await a Result containing the transformed output or the original issues.",
   String: "Trim, split, transform, and search text using JavaScript string semantics.",
   URL: "Parse absolute URLs without throwing. Successful values are native URL objects, ready for TypeScript interop.",
   URLSearchParams:
@@ -142,7 +146,9 @@ const summaries: Record<string, string> = {
                   <code>
                     {example.fixture === "response"
                       ? 'new Response("A local response")'
-                      : "{ tea: 4, coffee: 6 }"}
+                      : example.fixture === "schema"
+                        ? "a local Standard Schema that parses decimal digits"
+                        : "{ tea: 4, coffee: 6 }"}
                   </code>{" "}
                   from JavaScript.
                 </p>

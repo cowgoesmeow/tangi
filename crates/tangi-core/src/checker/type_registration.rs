@@ -194,6 +194,7 @@ fn alias_references<'a>(ty: &'a TypeExpr, params: &[String], names: &mut Vec<&'a
         TypeExprKind::Function {
             params: fields,
             return_type,
+            ..
         } => {
             for field in fields {
                 alias_references(&field.type_ann, params, names);
@@ -428,7 +429,21 @@ impl Checker {
                 // in the value namespace.
             }
             TypeDef::Alias(type_expr) => {
-                let mut ty = self.resolve_type(type_expr);
+                // Forward references are not complete until every declaration
+                // in the producer scope has been registered.
+                let mut ty = if self.registering_types {
+                    if let TypeExprKind::Named {
+                        name, type_args, ..
+                    } = &type_expr.kind
+                        && type_args.is_empty()
+                    {
+                        Type::Named(name.clone())
+                    } else {
+                        Type::Named(decl.name.clone())
+                    }
+                } else {
+                    self.resolve_type(type_expr)
+                };
                 // If tsrs resolved a type probe for this alias, use it.
                 // This handles conditional/mapped types from npm packages
                 // (e.g. VariantProps<T> which uses Extract<...> internally).
@@ -446,7 +461,11 @@ impl Checker {
                 {
                     ty = existing.clone();
                 }
-                self.env.define(&decl.name, ty);
+                if self.registering_types {
+                    self.env.define(&decl.name, ty);
+                } else {
+                    self.env.define_type_alias(&decl.name, ty);
+                }
             }
         }
         if decl.attrs.brand {
@@ -484,6 +503,7 @@ impl Checker {
                 TypeExprKind::Function {
                     params,
                     return_type,
+                    ..
                 } => {
                     params.iter().any(|p| has_intersection(&p.type_ann))
                         || has_intersection(return_type)
@@ -665,6 +685,14 @@ impl Checker {
             return;
         }
         let previous_type_params = std::mem::take(&mut self.active_type_params);
+        let previous_alias_parameters = std::mem::replace(
+            &mut self.alias_template_parameters,
+            if matches!(decl.def, TypeDef::Alias(_)) {
+                decl.type_params.clone()
+            } else {
+                Vec::new()
+            },
+        );
         for name in &decl.type_params {
             self.active_type_params
                 .insert(name.clone(), Type::Named(name.clone()));
@@ -729,14 +757,15 @@ impl Checker {
             }
             TypeDef::Alias(type_expr) => {
                 let ty = self.resolve_type(type_expr);
-                // typeof aliases resolved to Unknown in the first pass (bindings
-                // weren't registered yet). Now that bindings exist, update the env.
-                if matches!(type_expr.kind, TypeExprKind::TypeOf(_)) {
-                    self.env.define(&decl.name, ty);
+                // Publish only checked aliases; registration-time placeholders
+                // must never become canonical projections.
+                if !decl.attrs.brand && decl.type_params.is_empty() {
+                    self.env.define_type_alias(&decl.name, ty);
                 }
             }
         }
         self.active_type_params = previous_type_params;
+        self.alias_template_parameters = previous_alias_parameters;
     }
 
     fn validate_record_initializers(&mut self, decl: &TypeDecl) -> bool {

@@ -1,6 +1,6 @@
 {
   "name": "@tangilang/bun-plugin",
-  "version": "0.52.0",
+  "version": "0.53.0",
   "description": "Native Bun runtime and bundler plugin for Tangi",
   "type": "module",
   "main": "dist/index.js",

@@ -233,7 +233,11 @@ impl Formatter<'_> {
 
         parts.push(self.fmt_type_params(node));
 
-        let return_type = node.children().find(|c| c.kind() == SyntaxKind::TYPE_EXPR);
+        let return_type = node
+            .children_with_tokens()
+            .skip_while(|element| element.kind() != SyntaxKind::R_PAREN)
+            .filter_map(|element| element.into_node())
+            .find(|child| child.kind() == SyntaxKind::TYPE_EXPR);
         let block = node.children().find(|c| c.kind() == SyntaxKind::BLOCK_EXPR);
 
         let mut sig = vec![self.fmt_list_body(node, "(", ")", false)];
@@ -270,6 +274,31 @@ impl Formatter<'_> {
         }
         if let Some(block) = &block {
             parts.push(self.fmt_block(block));
+        } else if let Some(semicolon) = node
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .find(|token| token.kind() == SyntaxKind::SEMICOLON)
+        {
+            // A declaration terminator is part of the call contract, not
+            // optional statement punctuation. Its preceding comments belong
+            // to this signature rather than the next overload.
+            let mut previous = semicolon
+                .prev_token()
+                .expect("signature precedes semicolon");
+            while previous.kind().is_trivia() {
+                previous = previous.prev_token().expect("signature precedes trivia");
+            }
+            let from = u32::from(previous.text_range().end());
+            let to = u32::from(semicolon.text_range().start());
+            self.emit_gap(&mut parts, from, to, false);
+            if self
+                .between(from, to)
+                .last()
+                .is_some_and(|&span| self.text(span).starts_with("//"))
+            {
+                parts.push(pretty::line());
+            }
+            parts.push(pretty::str(";"));
         }
 
         pretty::concat(parts)
@@ -374,13 +403,15 @@ impl Formatter<'_> {
                     SyntaxKind::L_PAREN if !started => return pretty::nil(),
                     _ => {}
                 }
-            } else if in_angle
-                && let Some(child) = token.as_node()
-                && let Some(default) = child
+            } else if in_angle && let Some(child) = token.as_node() {
+                if child.kind() == SyntaxKind::TYPE_EXPR {
+                    parts.push(self.fmt_type_expr(child));
+                } else if let Some(default) = child
                     .children()
                     .find(|node| node.kind() == SyntaxKind::TYPE_EXPR)
-            {
-                parts.push(self.fmt_type_expr(&default));
+                {
+                    parts.push(self.fmt_type_expr(&default));
+                }
             }
         }
         pretty::nil()
@@ -388,6 +419,9 @@ impl Formatter<'_> {
 
     pub(crate) fn fmt_param(&mut self, node: &SyntaxNode) -> Document {
         let mut parts = Vec::new();
+        if self.has_token(node, SyntaxKind::DOT_DOT_DOT) {
+            parts.push(pretty::str("..."));
+        }
 
         let has_lbrace = self.has_token(node, SyntaxKind::L_BRACE);
         let has_lparen = self.has_paren_destructuring(node);
@@ -399,6 +433,12 @@ impl Formatter<'_> {
 
         if has_self {
             parts.push(pretty::str("self"));
+            if self.has_token(node, SyntaxKind::DOT) {
+                parts.push(pretty::str("."));
+                if let Some(name) = self.first_ident(node) {
+                    parts.push(pretty::str(name));
+                }
+            }
         } else if has_lbrace {
             let fields = self.collect_destructure_fields(node);
             parts.push(pretty::str("{ "));
@@ -528,18 +568,22 @@ impl Formatter<'_> {
             parts.push(self.fmt_attribute(&attr));
             parts.push(pretty::str(" "));
         }
-        let idents: Vec<_> = node
+        // Contextual modifiers and property names share IDENT tokens. Keep
+        // every significant token before the colon, including `private`,
+        // instead of mistaking the first modifier for the field's name.
+        let mut name = String::new();
+        for token in node
             .children_with_tokens()
             .filter_map(|element| element.into_token())
-            .filter(|token| token.kind() == SyntaxKind::IDENT)
-            .collect();
-        let readonly = idents.len() > 1 && idents[0].text() == "readonly";
-        if readonly {
-            parts.push(pretty::str("readonly "));
-            parts.push(pretty::str(idents[1].text()));
-        } else if let Some(name) = self.first_ident(node) {
-            parts.push(pretty::str(name));
+            .take_while(|token| token.kind() != SyntaxKind::COLON)
+            .filter(|token| !token.kind().is_trivia())
+        {
+            if !name.is_empty() {
+                name.push(' ');
+            }
+            name.push_str(token.text());
         }
+        parts.push(pretty::str(name));
         parts.push(pretty::str(": "));
         if let Some(type_expr) = node.children().find(|c| c.kind() == SyntaxKind::TYPE_EXPR) {
             parts.push(self.fmt_type_expr(&type_expr));
@@ -691,15 +735,24 @@ impl Formatter<'_> {
     // ── Type Expressions ────────────────────────────────────────
 
     pub(crate) fn fmt_fn_type_param(&mut self, node: &SyntaxNode) -> Document {
-        let label = self.collect_idents(node).into_iter().next();
+        let label = self
+            .has_token(node, SyntaxKind::COLON)
+            .then(|| self.collect_idents(node).into_iter().next())
+            .flatten();
         let type_expr = node.children().find(|c| c.kind() == SyntaxKind::TYPE_EXPR);
         let mut parts = Vec::new();
+        if self.has_token(node, SyntaxKind::DOT_DOT_DOT) {
+            parts.push(pretty::str("..."));
+        }
         if let Some(label) = label {
             parts.push(pretty::str(label));
             parts.push(pretty::str(": "));
         }
         if let Some(te) = type_expr {
             parts.push(self.fmt_type_expr(&te));
+        }
+        if self.has_token(node, SyntaxKind::EQUAL) {
+            parts.push(pretty::str(" = None"));
         }
         pretty::concat(parts)
     }
@@ -824,7 +877,11 @@ impl Formatter<'_> {
 
         // Function type: (params) -> ReturnType
         if has_function_arrow {
-            let mut parts = vec![self.fmt_list(node, "(", ")", false), pretty::str(" -> ")];
+            let mut parts = vec![
+                self.fmt_type_params(node),
+                self.fmt_list(node, "(", ")", false),
+                pretty::str(" -> "),
+            ];
             if let Some(ret) = child_type_exprs.last() {
                 parts.push(self.fmt_type_expr(ret));
             }

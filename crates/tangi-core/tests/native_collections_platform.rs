@@ -61,12 +61,22 @@ const set = new Set([1]);
 if (api.addValue(set) !== set || !set.has(2)) throw Error('Set.add identity');
 if (!api.withItem(set).has(3) || set.has(3)) throw Error('Set.with alias');
 if (api.withoutItem(set).has(1) || !set.has(1)) throw Error('Set.without alias');
-if (api.extractedAdd(set)(4) !== set || !set.has(4)) throw Error('bound Set.add');
+const add = api.extractedAdd(set);
+if (add !== set.add) throw Error('Set.add was rebound');
+let addLostReceiver = false;
+try { add(4); } catch (error) { if (!(error instanceof TypeError)) throw error; addLostReceiver = true; }
+if (!addLostReceiver || set.has(4)) throw Error('Set.add retained an implicit receiver');
+if (add.call(set, 4) !== set || !set.has(4)) throw Error('explicit Set.add receiver');
 const array = [2, 10];
 if (api.pushValue(array) !== 3 || api.popValue(array) !== 2) throw Error('Array push/pop');
 if (api.sortValues(array) !== array || array.join() !== '10,2') throw Error('native sort');
 if (api.reverseValues(array) !== array || array.join() !== '2,10') throw Error('native reverse');
-if (api.extractedPush(array)(5) !== 3 || array[2] !== 5) throw Error('bound Array.push');
+const push = api.extractedPush(array);
+if (push !== array.push) throw Error('Array.push was rebound');
+let pushLostReceiver = false;
+try { push(5); } catch (error) { if (!(error instanceof TypeError)) throw error; pushLostReceiver = true; }
+if (!pushLostReceiver || array.length !== 2) throw Error('Array.push retained an implicit receiver');
+if (push.call(array, 5) !== 3 || array[2] !== 5) throw Error('explicit Array.push receiver');
 "#,
     );
 }
@@ -487,4 +497,33 @@ export fn foreignMethod(): Option<number> { readonlyMap.get("key") }
 "#,
     );
     assert!(!result.has_errors(), "{:?}", result.diagnostics);
+}
+
+#[test]
+fn indexed_foreign_elements_keep_their_own_method_authority() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("mapper.ts"),
+        r#"
+export interface Mapper {
+    map<T extends "number" | "string">(key: T): T extends "number" ? number : string;
+}
+"#,
+    )
+    .unwrap();
+    let source = r#"
+import { Mapper } from "./mapper"
+export fn select(items: Array<Mapper>): Option<number> { Some((items[0]?).map("number")) }
+"#;
+    let good = compile(dir.path(), source);
+    assert!(!good.has_errors(), "{:?}", good.diagnostics);
+    let bad = compile(
+        dir.path(),
+        &source.replace("map(\"number\")", "map(\"string\")"),
+    );
+    assert!(
+        bad.has_errors(),
+        "an indexed SDK map is not the native Array.map: {:?}",
+        bad.diagnostics
+    );
 }

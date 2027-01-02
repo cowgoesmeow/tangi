@@ -162,6 +162,7 @@ pub enum ErrorCode {
     UnsafeFinallyExit,
     ThrowBypassesResult,
     KnownUnhandledException,
+    AsyncVoidCallback,
 }
 
 // The forward mapping stays exhaustive; adding a variant requires an explanation.
@@ -248,11 +249,12 @@ diagnostics! {
     InvalidAssignment => "E060", "Assign only to mutable bindings; create a new binding for a derived value.";
     UnnecessaryMutability => "W008", "Use an immutable binding when the value is never reassigned.";
     SparseArrayWrite => "W020", "Write within the known length, append at length, or use push to keep arrays dense.";
-    DiscardedPromise => "W009", "Await or return the promise, or retain it in a binding. Use const _ignored = expression to intentionally discard it; this does not catch rejection or wait for completion.";
+    DiscardedPromise => "W009", "Await or return the promise, use Promise.detach with a rejection handler, or deliberately suppress rejection with Promise.ignore.";
     SensitiveLogging => "W010", "Use Debug.inspect for redacted presentation or explicitly project public fields.";
     UnsafeFinallyExit => "E063", "Cleanup must not explicitly throw or propagate with ?. Such an exit replaces a pending return or exception. Move the fallible operation outside finally.";
     ThrowBypassesResult => "W011", "A native throw does not become Err. Catch it explicitly or return Err to use the declared Result error channel.";
     KnownUnhandledException => "W013", "Catch identifiable failures, explicitly convert them to Result, or expose them at an exported boundary. Foreign failure inference is intentionally incomplete.";
+    AsyncVoidCallback => "W014", "This callback's caller discards its returned promise. Use a promise-aware API, or a synchronous callback that explicitly transfers ownership with Promise.detach or Promise.ignore.";
 }
 
 impl fmt::Display for ErrorCode {

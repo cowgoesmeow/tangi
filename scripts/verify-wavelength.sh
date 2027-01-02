@@ -5,8 +5,8 @@ script_root=$(cd "$(dirname "$0")" && pwd)
 source_root=$(realpath -e "${1:?pass the wavelength-floe workspace}")
 [[ $source_root == "$(realpath -e "$HOME/hobby/wavelength-floe")" ]]
 previous=$(realpath -e "${2:?pass the previous compiler}")
-[[ $("$previous" --version) == "tangi 0.51.0" ]] || {
-  echo 'The control must be the published Tangi 0.51.0 compiler' >&2
+[[ $("$previous" --version) == "tangi 0.52.0" ]] || {
+  echo 'The control must be the published Tangi 0.52.0 compiler' >&2
   exit 1
 }
 stages=(install)
@@ -15,8 +15,8 @@ if [[ -n ${3:-} ]]; then
   candidate=$(realpath -e "$3")
   previous_version=$("$previous" --version)
   candidate_version=$("$candidate" --version)
-  if [[ $candidate_version != "tangi 0.52.0" ]]; then
-    echo 'Pass the Tangi 0.52.0 candidate for the upgrade rehearsal' >&2
+  if [[ $candidate_version != "tangi 0.53.0" ]]; then
+    echo 'Pass the Tangi 0.53.0 candidate for the upgrade rehearsal' >&2
     exit 1
   fi
   stages+=(upgrade mixed rollback)

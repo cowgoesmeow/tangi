@@ -1,5 +1,7 @@
 """Tests for LSP diagnostics: valid files produce no errors, invalid files produce correct error codes."""
 
+from pathlib import Path
+
 import pytest
 
 from .conftest import URI, open_doc
@@ -195,7 +197,6 @@ VALID_SOURCES = [
     ("use bind forms", F.USE_BIND),
     ("use as identifier", F.USE_AS_IDENT),
     ("reserved words as field names", F.RESERVED_WORD_FIELDS),
-    ("Tangi keywords as property names", F.TANGI_KEYWORD_PROPERTIES),
     ("comparator sort", F.SORT_WITH),
 ]
 
@@ -204,6 +205,13 @@ VALID_SOURCES = [
 def test_valid_file_no_errors(lsp, name, source):
     result = open_doc(lsp, URI, source)
     assert result.errors == [], f"Expected no errors for '{name}', got: {[e.get('message','') for e in result.errors]}"
+
+
+def test_keywords_as_record_keys_and_jsx_props(lsp, tmp_path):
+    root = Path(__file__).resolve().parents[2]
+    (tmp_path / "node_modules").symlink_to(root / "node_modules", target_is_directory=True)
+    result = open_doc(lsp, (tmp_path / "view.tg").as_uri(), F.TANGI_KEYWORD_PROPERTIES)
+    assert not result.errors, result.errors
 
 
 # ── Error detection ──────────────────────────────────────────────

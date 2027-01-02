@@ -15,13 +15,25 @@ pub(super) fn require_fixed_tuple_length(is_literal: bool) -> Result<(), String>
     }
 }
 
+/// Both callers have already proved an actual TSRS array/tuple identity.
+pub(super) fn readonly_sequence(native: tsrs_core::P<tsrs_checker::Type>) -> bool {
+    if native.is_tuple_type() {
+        native
+            .target()
+            .unwrap_or(native)
+            .as_tuple_type()
+            .is_readonly()
+    } else {
+        native
+            .symbol()
+            .is_some_and(|symbol| symbol.name() == "ReadonlyArray")
+    }
+}
+
 // The protocol flags are from the pinned TSRS TypeFlags, not JS compiler enums.
 // A query that only selects a property never walks the owner's other members.
 impl<'a> ForeignType<'a> {
     pub(crate) fn project(&self) -> Result<TsType, String> {
-        if let Some(map) = self.standard_map()? {
-            return Ok(map);
-        }
         self.materialize(&mut Vec::new(), &mut 128, &[])
     }
 
@@ -64,16 +76,74 @@ impl<'a> ForeignType<'a> {
     }
 
     pub(crate) fn project_preserving(&self, names: &[&str]) -> Result<TsType, String> {
-        if let Some(map) = self.standard_map()? {
-            return Ok(map);
-        }
         self.materialize(&mut Vec::new(), &mut 128, names)
     }
 
-    /// Keep a proven native Map reference nominal even when demand projection
-    /// would otherwise retain only its selected methods.
-    pub(crate) fn standard_map(&self) -> Result<Option<TsType>, String> {
-        self.native_reference(&["Map"])
+    pub(crate) fn validate_record_input(&self) -> Result<(), String> {
+        if self.flags == u64::from(tsrs_checker::TypeFlags::Union.bits()) {
+            for member in self.members()? {
+                member.validate_record_input()?;
+            }
+            return Ok(());
+        }
+        let data = self
+            .snapshot
+            .session
+            .snapshot_data(self.snapshot.id)
+            .map_err(|e| e.to_string())?;
+        let project = tsrs_project::Handle(self.snapshot.project);
+        let native = data
+            .checker_state
+            .registry
+            .resolve_type(
+                project,
+                u32::try_from(self.id).map_err(|e| e.to_string())?,
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        let program = data.get_program(project).map_err(|e| e.to_string())?;
+        use tsrs_core::context::{CheckerLifetime, Context, with_checker_lifetime};
+        let context = with_checker_lifetime(&Context::background(), CheckerLifetime::API);
+        let mut checker = program.get_type_checker(&context);
+        let indexes = checker.get_index_infos_of_type_exported(native);
+        if !indexes.is_empty()
+            && !(indexes.len() == 1
+                && indexes[0].key_type().flags() == tsrs_checker::TypeFlags::String
+                && checker.get_properties_of_type_exported(native).is_empty())
+        {
+            return Err("Record operations require a pure string index signature; numeric or mixed indexed objects retain their foreign contract".into());
+        }
+        Ok(())
+    }
+
+    /// Keep globally resolved native instances nominal, not reconstructed records.
+    pub(crate) fn standard_reference(&self) -> Result<Option<TsType>, String> {
+        self.native_reference(&[])
+    }
+
+    pub(crate) fn standard_reference_preserving(
+        &self,
+        names: &[&str],
+    ) -> Result<Option<TsType>, String> {
+        let Some(reference) = self.standard_reference()? else {
+            return Ok(None);
+        };
+        // The global reference establishes Promise identity, but its payload
+        // still needs the caller's nominal Tangi identity, proven by TSRS.
+        if !names.is_empty()
+            && matches!(&reference, TsType::Generic { name, .. } if name == "Promise")
+        {
+            let awaited = self
+                .snapshot
+                .query("getAwaitedType", json!({"type": self.id}))?;
+            if !awaited.is_null() && awaited["id"] != self.id {
+                return Ok(Some(TsType::Generic {
+                    name: "Promise".into(),
+                    args: vec![self.snapshot.foreign(&awaited)?.project_preserving(names)?],
+                }));
+            }
+        }
+        Ok(Some(reference))
     }
 
     fn native_reference(&self, names: &[&str]) -> Result<Option<TsType>, String> {
@@ -102,14 +172,30 @@ impl<'a> ForeignType<'a> {
         let Some(symbol) = native.symbol() else {
             return Ok(None);
         };
-        if !native.object_flags().intersects(ObjectFlags::Reference)
-            || !names.contains(&symbol.name())
+        if names.is_empty()
+            && (!symbol
+                .flags()
+                .intersects(SymbolFlags::Interface | SymbolFlags::Class)
+                || matches!(
+                    symbol.name(),
+                    "Object" | "Function" | "Array" | "ReadonlyArray"
+                ))
         {
+            return Ok(None);
+        }
+        if !names.is_empty() && !names.contains(&symbol.name()) {
             return Ok(None);
         }
         let program = data.get_program(project).map_err(|e| e.to_string())?;
         let context = with_checker_lifetime(&Context::background(), CheckerLifetime::API);
         let mut checker = program.get_type_checker(&context);
+        if names.is_empty()
+            && !matches!(symbol.name(), "Map" | "Promise")
+            && native.object_flags().intersects(ObjectFlags::Reference)
+            && !checker.get_type_arguments_exported(native).is_empty()
+        {
+            return Ok(None);
+        }
         if native.symbol()
             != checker.get_global_symbol_exported(symbol.name(), SymbolFlags::Type, None)
         {
@@ -120,6 +206,24 @@ impl<'a> ForeignType<'a> {
             return Ok(Some(projected));
         }
         Ok(matches!(projected, TsType::StandardMap { .. }).then_some(projected))
+    }
+
+    fn sequence_is_readonly(&self) -> Result<bool, String> {
+        let data = self
+            .snapshot
+            .session
+            .snapshot_data(self.snapshot.id)
+            .map_err(|e| e.to_string())?;
+        let native = data
+            .checker_state
+            .registry
+            .resolve_type(
+                tsrs_project::Handle(self.snapshot.project),
+                u32::try_from(self.id).map_err(|e| e.to_string())?,
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(readonly_sequence(native))
     }
 
     pub(crate) fn can_select_fields(&self) -> bool {
@@ -172,7 +276,12 @@ impl<'a> ForeignType<'a> {
         elements: &[crate::parser::ast::Expr],
     ) -> Result<TsType, String> {
         use crate::parser::ast::ExprKind;
-        let mut projected = self.project()?;
+        let mut projected = match self.project()? {
+            // A fresh mutable literal can satisfy a readonly tuple formal.
+            // Keep its positional context without turning the source readonly.
+            TsType::Generic { name, mut args } if name == "Readonly" => args.remove(0),
+            projected => projected,
+        };
         if let TsType::Tuple(parts) = &mut projected {
             for (part, element) in parts.iter_mut().zip(elements) {
                 if matches!(part, TsType::StringLiteral(_))
@@ -342,6 +451,27 @@ impl<'a> ForeignType<'a> {
         use crate::parser::ast::ExprKind;
         if let ExprKind::Grouped(inner) = &expr.kind {
             return self.project_literal(inner, optional);
+        }
+        if let ExprKind::Unary {
+            op: crate::parser::ast::UnaryOp::Readonly,
+            operand,
+        } = &expr.kind
+        {
+            // TSRS has accepted this fresh literal in the selected call.
+            // Its instantiated formal can be mutable; retain the explicit
+            // Tangi argument view instead of rechecking away its readonlyness.
+            let projected = self.project_literal(operand, optional)?;
+            return Ok(match projected {
+                TsType::Generic { ref name, .. }
+                    if matches!(name.as_str(), "Readonly" | "ReadonlyArray") =>
+                {
+                    projected
+                }
+                projected => TsType::Generic {
+                    name: "Readonly".into(),
+                    args: vec![projected],
+                },
+            });
         }
         // A supplied arrow selects the callable arm of an optional callback
         // or a callback/sentinel union. Project that arm using the declared
@@ -516,12 +646,99 @@ impl<'a> ForeignType<'a> {
         ])))
     }
 
+    fn callable_signature(
+        &self,
+        sig: &serde_json::Value,
+        stack: &mut Vec<u64>,
+        remaining: &mut usize,
+        names: &[&str],
+    ) -> Result<(Vec<FunctionParam>, TsType), String> {
+        let snapshot = self.snapshot;
+        let mut parameters = Vec::new();
+        // Compact signature references do not carry a complete file symbol ID.
+        let symbols = snapshot.query("getParametersOfSignature", json!({"objectId":sig["id"]}))?;
+        for symbol in symbols.as_array().into_iter().flatten() {
+            let ty = snapshot
+                .symbol_type(&symbol["reference"])?
+                .materialize(stack, remaining, names)?;
+            let (optional, rest) = snapshot.parameter_modifiers(symbol)?.unwrap_or_default();
+            parameters.push(FunctionParam {
+                ty: if rest {
+                    match ty {
+                        TsType::Array(inner) => TsType::Rest(inner),
+                        ty => ty,
+                    }
+                } else {
+                    ty
+                },
+                optional,
+            });
+        }
+        let returned = snapshot.query("getReturnTypeOfSignature", json!({"objectId":sig["id"]}))?;
+        let result = snapshot
+            .foreign(&returned)?
+            .materialize(stack, remaining, names)?;
+        Ok((parameters, result))
+    }
+
+    /// Local arguments can prevent a direct query. Only expose a callable
+    /// when every applicable declaration agrees at this arity; the generated
+    /// consumer check still resolves the actual call with TSRS.
+    pub(crate) fn common_call(&self, arity: usize) -> Result<TsType, String> {
+        let signatures = self
+            .snapshot
+            .query("getSignaturesOfType", json!({"type":self.id,"kind":0}))?;
+        let mut common = None;
+        let mut remaining = 128;
+        for signature in signatures.as_array().ok_or("TSRS: missing signatures")? {
+            let (mut params, result) =
+                self.callable_signature(signature, &mut Vec::new(), &mut remaining, &[])?;
+            if params.iter().any(|p| matches!(p.ty, TsType::Rest(_))) {
+                return Err(
+                    "a variadic method needs a directly typed receiver and arguments".into(),
+                );
+            }
+            if arity > params.len() || params[arity..].iter().any(|p| !p.optional) {
+                continue;
+            }
+            params.truncate(arity);
+            // At a supplied slot, month: number and month?: number agree
+            // on the present payload (lib.es5 and lib.es2017.date).
+            for param in &mut params {
+                if param.optional
+                    && let TsType::Union(parts) = &mut param.ty
+                {
+                    parts.retain(|part| *part != TsType::Undefined);
+                    if parts.len() == 1 {
+                        param.ty = parts.remove(0);
+                    }
+                }
+                param.optional = false;
+            }
+            let signature = TsType::Function {
+                params,
+                return_type: Box::new(result),
+            };
+            if common
+                .as_ref()
+                .is_some_and(|previous| previous != &signature)
+            {
+                return Err("ambiguous static method; give the arguments explicit types".into());
+            }
+            common = Some(signature);
+        }
+        common.ok_or_else(|| format!("no static method signature accepts {arity} arguments"))
+    }
+
     fn materialize(
         &self,
         stack: &mut Vec<u64>,
         remaining: &mut usize,
         names: &[&str],
     ) -> Result<TsType, String> {
+        if let Some(reference) = self.standard_reference_preserving(names)? {
+            return Ok(reference);
+        }
         if matches!(self.flags, 1_048_576 | 268_435_456 | 134_217_728)
             && let Some(local) = self.preserved_named_type(names)?
         {
@@ -538,6 +755,9 @@ impl<'a> ForeignType<'a> {
             16 => TsType::Primitive("void".into()),
             32 => TsType::Primitive("string".into()),
             64 => TsType::Primitive("number".into()),
+            // Unique-symbol identity stays in the TSRS reference and connected
+            // operation. The native value view must still accept symbol keys.
+            512 | 16_384 => TsType::Named("symbol".into()),
             2048 => {
                 let display = self
                     .snapshot
@@ -578,7 +798,7 @@ impl<'a> ForeignType<'a> {
                 let name = self
                     .snapshot
                     .query("typeToString", json!({"type":self.id,"flags":0}))?;
-                TsType::Named(name.as_str().ok_or("missing type parameter name")?.into())
+                TsType::TypeParameter(name.as_str().ok_or("missing type parameter name")?.into())
             }
             // TSRS exposes callable builders and their methods as intersections.
             1_048_576 | 268_435_456 => self.object(stack, remaining, names)?,
@@ -608,6 +828,10 @@ impl<'a> ForeignType<'a> {
             1 => TsType::Any,
             2 => TsType::Unknown,
             _ => {
+                if let Some(reference) = self.preserved_named_type(&[])? {
+                    stack.pop();
+                    return Ok(reference);
+                }
                 let display = self
                     .snapshot
                     .query("typeToString", json!({"type": self.id, "flags": 0}))?;
@@ -643,12 +867,28 @@ impl<'a> ForeignType<'a> {
                 .map(|arg| snapshot.foreign(arg)?.materialize(stack, remaining, names))
                 .collect::<Result<Vec<_>, String>>()?;
             if self.tuple {
-                return Ok(TsType::Tuple(types));
+                let tuple = TsType::Tuple(types);
+                return Ok(if self.sequence_is_readonly()? {
+                    TsType::Generic {
+                        name: "Readonly".into(),
+                        args: vec![tuple],
+                    }
+                } else {
+                    tuple
+                });
             }
             if types.len() != 1 {
                 return Err("TSRS: expected an array element type".into());
             }
-            return Ok(TsType::Array(Box::new(types.remove(0))));
+            let element = types.remove(0);
+            return Ok(if self.sequence_is_readonly()? {
+                TsType::Generic {
+                    name: "ReadonlyArray".into(),
+                    args: vec![element],
+                }
+            } else {
+                TsType::Array(Box::new(element))
+            });
         }
         let awaited = snapshot.query("getAwaitedType", params.clone())?;
         if !awaited.is_null() && awaited["id"] != self.id {
@@ -677,33 +917,7 @@ impl<'a> ForeignType<'a> {
         {
             [] => {}
             [sig] => {
-                let mut parameters = Vec::new();
-                // Compact signature references do not carry a complete file symbol ID.
-                let symbols =
-                    snapshot.query("getParametersOfSignature", json!({"objectId":sig["id"]}))?;
-                for symbol in symbols.as_array().into_iter().flatten() {
-                    let ty = snapshot
-                        .symbol_type(&symbol["reference"])?
-                        .materialize(stack, remaining, names)?;
-                    let (optional, rest) =
-                        snapshot.parameter_modifiers(symbol)?.unwrap_or_default();
-                    parameters.push(FunctionParam {
-                        ty: if rest {
-                            match ty {
-                                TsType::Array(inner) => TsType::Rest(inner),
-                                ty => ty,
-                            }
-                        } else {
-                            ty
-                        },
-                        optional,
-                    });
-                }
-                let returned =
-                    snapshot.query("getReturnTypeOfSignature", json!({"objectId":sig["id"]}))?;
-                let result = snapshot
-                    .foreign(&returned)?
-                    .materialize(stack, remaining, names)?;
+                let (parameters, result) = self.callable_signature(sig, stack, remaining, names)?;
                 return Ok(TsType::Function {
                     params: parameters,
                     return_type: Box::new(result),
@@ -770,6 +984,23 @@ impl<'a> ForeignType<'a> {
                 None,
             )
             .map_err(|e| e.to_string())?;
+        if let Some(alias) = native.alias()
+            && let Some(symbol) = alias.symbol()
+            && symbol.name() == "Awaited"
+            && alias.type_arguments().len() == 1
+        {
+            use tsrs_core::context::{CheckerLifetime, Context, with_checker_lifetime};
+            let program = data.get_program(project).map_err(|e| e.to_string())?;
+            let context = with_checker_lifetime(&Context::background(), CheckerLifetime::API);
+            let mut checker = program.get_type_checker(&context);
+            if Some(symbol)
+                == checker.get_global_symbol_exported("Awaited", tsrs_ast::SymbolFlags::Type, None)
+            {
+                return Ok(Some(
+                    super::exports::View::global(&mut checker).project(native, 1),
+                ));
+            }
+        }
         if native
             .alias()
             .is_some_and(|alias| !alias.type_arguments().is_empty())

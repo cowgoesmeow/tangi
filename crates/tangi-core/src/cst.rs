@@ -765,7 +765,7 @@ impl<'src> CstParser<'src> {
         if self.at(&TokenKind::Colon) {
             self.bump(); // :
             self.eat_trivia();
-            self.expect_ident(); // trait name
+            self.parse_type_expr();
             self.eat_trivia();
         }
         if self.at(&TokenKind::Equal) {

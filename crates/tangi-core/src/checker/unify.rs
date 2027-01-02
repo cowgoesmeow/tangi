@@ -223,9 +223,36 @@ fn unify_constructors(a: &Type, b: &Type) -> Result<(), UnifyError> {
             Type::Function {
                 params: p2,
                 return_type: r2,
-                ..
+                required_params: required2,
             },
         ) => {
+            if let Some(tuple) = p1.last().and_then(Type::rest_tuple)
+                && p2.last().and_then(Type::rest_tuple).is_none()
+                && p2.len() >= p1.len() - 1
+            {
+                let fixed = p1.len() - 1;
+                for (x, y) in p1[..fixed].iter().zip(&p2[..fixed]) {
+                    unify(x, y)?;
+                }
+                let elements = p2[fixed..]
+                    .iter()
+                    .enumerate()
+                    .map(|(index, ty)| {
+                        if fixed + index >= *required2 {
+                            Type::optional_tuple_slot(ty.clone())
+                        } else {
+                            ty.clone()
+                        }
+                    })
+                    .collect();
+                unify(tuple, &Type::Tuple(elements))?;
+                return unify(r1, r2);
+            }
+            if p2.last().and_then(Type::rest_tuple).is_some()
+                && p1.last().and_then(Type::rest_tuple).is_none()
+            {
+                return unify(&b, &a);
+            }
             if p1.len() != p2.len() {
                 return Err(UnifyError::FunctionArity {
                     expected: p1.len(),

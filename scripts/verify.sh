@@ -31,9 +31,13 @@ verify() {
   "${tests[@]}" -p tangi-core --test npm_call_resolution -E 'test(=private_record_intersections_preserve_every_parameter_field)'
   "${tests[@]}" -p tangi-lsp --lib -E 'test(=tests::imported_private_record_intersection_reports_missing_member_at_argument)'
   "${tests[@]}" -p tangi-core --lib -E 'test(runtime_narrowing_tests) | test(class_contract_tests) | test(checker::inspection::tests)'
+  "${tests[@]}" -p tangi-core --lib -E 'test(loop_tests) | test(generated_consumer_checks) | test(conditional_records_may_choose) | test(native_exceptions_preserve) | test(emit_failures_)'
   "${tests[@]}" -p tangi-lsp --lib -E 'test(public_return_tests) | test(class_contract_tests) | test(foreign_completion_tests)'
   for suite in snapshot_errors parse_runtime npm_exports_resolution concurrency_runtime \
     checked_boundaries class_contracts native_collections_platform generic_parameter_fidelity \
+    formatter_safety structural_records catalog_runtime schema_contract \
+    record_alias_resolution native_intersection_resolution \
+    foreign_authority sdk_probe_imports erased_payloads generic_call_contracts explicit_overloads promise_adoption promise_ownership_runtime \
     foreign_type_fidelity public_contract_declarations public_return_fixes \
     pattern_admissibility array_pattern_coverage named_variant_pattern_labels \
     function_contract_codegen function_contract_runtime \

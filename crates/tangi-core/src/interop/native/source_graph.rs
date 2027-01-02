@@ -417,7 +417,13 @@ impl SourceGraph {
                 continue;
             }
             let projected = if tangi {
-                target.with_extension("tg.tsx")
+                // A workspace export may name a live, unsaved document already
+                // in the virtual graph. Do not compile a second copy from disk.
+                ["ts", "tsx"]
+                    .into_iter()
+                    .map(|ext| target.with_extension(ext))
+                    .find(|path| self.deployment_roots.contains(path))
+                    .unwrap_or_else(|| target.with_extension("tg.tsx"))
             } else {
                 target.clone()
             };
@@ -439,7 +445,7 @@ impl SourceGraph {
                         .map_err(|e| e.to_string())?,
                 ));
             }
-            if self.seen.insert(target.clone()) {
+            if !self.deployment_roots.contains(&projected) && self.seen.insert(target.clone()) {
                 self.load(&target, &projected, tangi)?;
             }
         }
