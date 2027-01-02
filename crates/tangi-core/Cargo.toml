@@ -46,5 +46,9 @@ xxhash-rust = { version = "0.8.15", features = ["xxh3"] }
 insta.workspace = true
 tempfile.workspace = true
 
+[[bench]]
+name = "formatter"
+harness = false
+
 [lints]
 workspace = true
