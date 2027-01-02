@@ -21,6 +21,8 @@ use super::cache::{CacheStore, ModuleInterface};
 
 mod checks;
 mod shared;
+mod validation;
+pub use validation::CheckBatch;
 
 /// External suites may also carry an environment suffix (`math.test.web.tg`).
 pub fn is_test_module(path: &Path) -> bool {
@@ -69,6 +71,8 @@ pub struct PackageCompiler {
     cache: Option<CacheStore>,
     syntax: RefCell<resolve::ResolveCache>,
     checks: RefCell<checks::Checks>,
+    #[cfg(feature = "native")]
+    validation: RefCell<Option<crate::interop::native::Project>>,
     config: Result<Option<Config>, String>,
     emit_target: Option<String>,
     resolvers: Option<RefCell<HashMap<String, TsrsResolver>>>,
@@ -97,6 +101,8 @@ impl PackageCompiler {
             cache: None,
             syntax: RefCell::default(),
             checks: RefCell::default(),
+            #[cfg(feature = "native")]
+            validation: RefCell::default(),
             resolvers: None,
             query_offset: None,
         }
@@ -130,6 +136,10 @@ impl PackageCompiler {
             && self.tsconfig == next.tsconfig
         {
             next.resolvers = self.resolvers;
+            #[cfg(feature = "native")]
+            {
+                next.validation = self.validation;
+            }
         }
         next
     }
@@ -215,33 +225,7 @@ impl PackageCompiler {
                         source,
                     };
                 }
-                let before = crate::optimizer::applied();
-                let output = crate::backend::generate(
-                    &pass.analysed.program,
-                    &pass.analysed.resolved_imports,
-                    path,
-                    &source,
-                );
-                let declaration_code = (crate::optimizer::applied() != before)
-                    .then(|| {
-                        crate::optimizer::with_options(
-                            crate::optimizer::Options {
-                                enabled: false,
-                                explain: false,
-                            },
-                            || {
-                                crate::backend::generate(
-                                    &pass.analysed.program,
-                                    &pass.analysed.resolved_imports,
-                                    path,
-                                    &source,
-                                )
-                            },
-                        )
-                        .0
-                        .code
-                    })
-                    .filter(|code| code != &output.code);
+                let (output, declaration_code) = pass.generate(path, &source);
                 // Codegen's own diagnostics ride with the checker's, so a
                 // file that codegen could not emit reports it and fails
                 // the build (#1493).
@@ -270,10 +254,7 @@ impl PackageCompiler {
         }
     }
 
-    /// Check one file without invoking codegen. Returns the diagnostics
-    /// only. When a cache is attached and the file's fingerprints match
-    /// the last clean analyse, skips the full pipeline and returns an
-    /// empty diagnostic list.
+    /// Only successful source and target checks may create a clean receipt.
     pub fn check_file(&self, path: &Path, source: &str) -> Vec<Diagnostic> {
         if self.resolvers.is_some() && self.checked(path, source) {
             return Vec::new();
@@ -286,16 +267,14 @@ impl PackageCompiler {
         }
         match self.analyse_path(path, source) {
             Ok(mut pass) => {
+                self.validate_pass(path, source, &mut pass);
                 if self.resolvers.is_some() {
                     self.remember_check(path, source, &mut pass);
                 }
-                if !pass.foreign && pass.analysed.diagnostics.is_empty() {
-                    self.write_cache(
-                        path,
-                        source,
-                        &pass.dep_paths,
-                        pass.analysed.resolved_imports,
-                    );
+                if let Some((relative, interface)) = self.receipt(path, source, &mut pass)
+                    && let Some(cache) = &self.cache
+                {
+                    let _ = cache.write(&relative, &interface);
                 }
                 pass.analysed.diagnostics
             }
@@ -322,31 +301,35 @@ impl PackageCompiler {
         Some(interface.resolved_imports)
     }
 
-    /// Persist the freshly-analysed interface so the next run can skip
-    /// re-analyse. Writes are best-effort — a failure here just means
-    /// the next run re-analyses, which is the same state we're in now.
-    fn write_cache(
+    /// Only closed Tangi graphs can prove freshness from source hashes alone.
+    fn receipt(
         &self,
         path: &Path,
         source: &str,
-        dep_paths: &std::collections::HashSet<PathBuf>,
-        resolved_imports: HashMap<String, ResolvedImports>,
-    ) {
-        let Some(cache) = &self.cache else { return };
-        let Some(relative) = self.relative_source(path) else {
-            return;
-        };
-        let Some(dependency_hashes) = resolve::dependency_hashes(&self.syntax.borrow(), dep_paths)
-        else {
-            return;
-        };
-        let interface = ModuleInterface {
-            source_hash: ModuleInterface::fingerprint(source.as_bytes()),
-            dependency_hashes,
-            had_errors: false,
-            resolved_imports,
-        };
-        let _ = cache.write(&relative, &interface);
+        pass: &mut AnalysePass,
+    ) -> Option<(PathBuf, ModuleInterface)> {
+        self.cache.as_ref()?;
+        if pass.foreign
+            || !pass.analysed.diagnostics.is_empty()
+            || pass
+                .analysed
+                .resolved_imports
+                .values()
+                .any(|module| !module.npm_imports.is_empty())
+        {
+            return None;
+        }
+        let relative = self.relative_source(path)?;
+        let dependency_hashes = resolve::dependency_hashes(&self.syntax.borrow(), &pass.dep_paths)?;
+        Some((
+            relative,
+            ModuleInterface {
+                source_hash: ModuleInterface::fingerprint(source.as_bytes()),
+                dependency_hashes,
+                had_errors: false,
+                resolved_imports: std::mem::take(&mut pass.analysed.resolved_imports),
+            },
+        ))
     }
 
     /// Compute a stable cache key for `path`. Strips the project dir
@@ -384,11 +367,23 @@ impl PackageCompiler {
     ) {
         let mut symbols: Option<HashMap<String, crate::interop::native::EditorSymbol>> = None;
         let mut globals: Option<std::collections::BTreeSet<String>> = None;
+        // Only native callable member candidates need ambient editor contracts.
+        // Ordinary native-only buffers retain their no-TSRS fast path.
+        let callable_members = source.match_indices('.').any(|(index, _)| {
+            let tail = &source[index + 1..];
+            let end = tail
+                .find(|c: char| !c.is_alphanumeric() && c != '_' && c != '$')
+                .unwrap_or(tail.len());
+            ["call", "apply", "bind"]
+                .iter()
+                .any(|name| name.starts_with(&tail[..end]))
+        });
         let mut pass = self.analyse_with(
             path,
             source,
             program,
             overlay,
+            callable_members,
             |resolver, program, queried| {
                 let mut current = if queried {
                     resolver.editor_symbols(program)?
@@ -463,7 +458,7 @@ impl PackageCompiler {
         program: Program,
         overlay: impl Fn(&Path) -> Option<&'a str>,
     ) -> AnalysePass {
-        self.analyse_with(path, source, program, overlay, |_, _, _| Ok(()))
+        self.analyse_with(path, source, program, overlay, false, |_, _, _| Ok(()))
     }
 
     fn analyse_with<'a>(
@@ -472,10 +467,21 @@ impl PackageCompiler {
         source: &str,
         program: Program,
         overlay: impl Fn(&Path) -> Option<&'a str>,
+        callable_members: bool,
         mut inspect: impl FnMut(&TsrsResolver, &Program, bool) -> Result<(), String>,
     ) -> AnalysePass {
         let config = match &self.config {
-            Ok(None) => return self.analyse_target(path, source, program, overlay, inspect, None),
+            Ok(None) => {
+                return self.analyse_target(
+                    path,
+                    source,
+                    program,
+                    overlay,
+                    callable_members,
+                    inspect,
+                    None,
+                );
+            }
             Ok(Some(config)) => config,
             Err(message) => return AnalysePass::invalid(program, message.clone()),
         };
@@ -503,6 +509,7 @@ impl PackageCompiler {
                 source,
                 program,
                 &overlay,
+                callable_members,
                 &mut inspect,
                 Some((config, target)),
             )
@@ -542,6 +549,7 @@ impl PackageCompiler {
         source: &str,
         program: Program,
         overlay: impl Fn(&Path) -> Option<&'a str>,
+        callable_members: bool,
         inspect: impl FnOnce(&TsrsResolver, &Program, bool) -> Result<(), String>,
         selection: Option<(&Config, &Environment)>,
     ) -> AnalysePass {
@@ -563,6 +571,60 @@ impl PackageCompiler {
             ItemKind::ReExport(decl) => !resolved.contains_key(&decl.source),
             _ => false,
         });
+        let mut class_ambient = false;
+        let mut ambient_source = std::borrow::Cow::Borrowed(source);
+        for item in &program.items {
+            match &item.kind {
+                ItemKind::TypeDecl(decl) if decl.attrs.class.is_some() => class_ambient = true,
+                ItemKind::Import(import) => {
+                    let Some(module) = resolved.get(&import.source) else {
+                        continue;
+                    };
+                    for spec in &import.specifiers {
+                        if !module
+                            .type_decls
+                            .iter()
+                            .any(|decl| decl.name == spec.name && decl.attrs.class.is_some())
+                            && !module
+                                .record_bindings
+                                .get(&spec.name)
+                                .is_some_and(|decl| decl.attrs.class.is_some())
+                        {
+                            continue;
+                        }
+                        class_ambient = true;
+                        // Imported constructor annotations remain in the producer's
+                        // contract even when the caller never spells their names.
+                        for constructor in module
+                            .for_blocks
+                            .iter()
+                            .filter(|block| {
+                                block.type_name.base_name().as_deref() == Some(spec.name.as_str())
+                            })
+                            .flat_map(|block| &block.functions)
+                            .filter(|function| function.name == "constructor")
+                        {
+                            for signature in
+                                std::iter::once(constructor).chain(&constructor.overload_signatures)
+                            {
+                                for annotation in signature
+                                    .params
+                                    .iter()
+                                    .filter_map(|param| param.type_ann.as_ref())
+                                {
+                                    let context = ambient_source.to_mut();
+                                    context.push(' ');
+                                    context.push_str(&crate::parser::ast::type_expr_to_string(
+                                        annotation,
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
         let query = self.with_resolver(target, |resolver| {
             let _probes = crate::timings::NATIVE_PROBES.start();
             let mut result =
@@ -574,8 +636,8 @@ impl PackageCompiler {
                     .extend(crate::interop::packages::runtime_diagnostics(&program, env));
             }
             let mut ambient = None;
-            if self.ambient || target.is_some() {
-                match resolver.globals(source, result.queried) {
+            if self.ambient || target.is_some() || class_ambient || callable_members {
+                match resolver.globals(&ambient_source, result.queried) {
                     Ok(declarations) => ambient = Some(declarations),
                     Err(message) => {
                         ambient = Some(Default::default());
@@ -585,7 +647,7 @@ impl PackageCompiler {
                     }
                 }
             }
-            if (result.queried || target.is_some() && ambient.is_some())
+            if (result.queried || (target.is_some() || callable_members) && ambient.is_some())
                 && let Err(message) = inspect(resolver, &program, result.queried)
             {
                 result
@@ -632,6 +694,7 @@ impl PackageCompiler {
                 externs: ExternTypes {
                     dts_imports: tsrs_result.exports,
                     foreign_calls: tsrs_result.calls,
+                    foreign_predicates: tsrs_result.predicates,
                     foreign_constructs: tsrs_result.constructs,
                     foreign_diagnostics: tsrs_result.diagnostics,
                     dts_generic_params: tsrs_result.generic_param_defs,
@@ -702,6 +765,37 @@ pub struct AnalysePass {
 }
 
 impl AnalysePass {
+    fn generate(
+        &self,
+        path: &Path,
+        source: &str,
+    ) -> (crate::codegen::CodegenOutput, Option<String>) {
+        let generate = || {
+            crate::backend::generate(
+                &self.analysed.program,
+                &self.analysed.resolved_imports,
+                path,
+                source,
+            )
+        };
+        let before = crate::optimizer::applied();
+        let output = generate();
+        let declaration = (crate::optimizer::applied() != before)
+            .then(|| {
+                crate::optimizer::with_options(
+                    crate::optimizer::Options {
+                        enabled: false,
+                        explain: false,
+                    },
+                    generate,
+                )
+                .0
+                .code
+            })
+            .filter(|code| code != &output.code);
+        (output, declaration)
+    }
+
     fn invalid(program: Program, message: String) -> Self {
         let error = Diagnostic::error(message, program.span).with_code("E060");
         let mut analysed = analyse::analyse_parsed(program, ModuleInputs::default());

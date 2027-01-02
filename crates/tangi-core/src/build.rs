@@ -57,6 +57,8 @@ pub fn watch_program_signature(program: &crate::parser::ast::Program) -> Option<
                 let crate::parser::ast::FunctionDecl {
                     inline: _,
                     overload: _,
+                    overload_signatures,
+                    signature_only,
                     satisfies,
                     exported,
                     internal,
@@ -72,6 +74,8 @@ pub fn watch_program_signature(program: &crate::parser::ast::Program) -> Option<
                 serde_json::json!({
                     "kind": { "Function": {
                         "satisfies": satisfies,
+                        "overload_signatures": overload_signatures,
+                        "signature_only": signature_only,
                         "exported": exported,
                         "internal": internal,
                         "async_fn": async_fn,

@@ -1108,8 +1108,9 @@ fn cmd_check(project: &Project, mut inputs: Option<&mut watch::Inputs>, cache: b
     // One session per package: sibling tsconfig paths must not leak into each other.
     let mut compilers = Compilers::default();
     let mut service = service::Client::connect(inputs.is_none());
+    let mut batches = std::collections::BTreeMap::new();
 
-    let mut checked = 0;
+    let mut checked = 0usize;
     let mut errors = 0;
 
     for file in &files {
@@ -1142,7 +1143,8 @@ fn cmd_check(project: &Project, mut inputs: Option<&mut watch::Inputs>, cache: b
         let filename = file.to_string_lossy();
         let diagnostics = if let Some(inputs) = &mut inputs {
             match compiler.analyse_path(file, &source) {
-                Ok(pass) => {
+                Ok(mut pass) => {
+                    compiler.validate_pass(file, &source, &mut pass);
                     let dependencies =
                         watch::Dependencies::discover(pass.dep_paths.iter().cloned());
                     inputs.observe_dependencies(&dependencies)?;
@@ -1180,12 +1182,23 @@ fn cmd_check(project: &Project, mut inputs: Option<&mut watch::Inputs>, cache: b
                 Err(diagnostics) => diagnostics,
             }
         } else {
-            compiler.check_file(file, &source)
+            let root = compiler.project_root();
+            compiler.check_into(file, &source, batches.entry(root.to_owned()).or_default())
         };
         if report_diagnostics(&filename, &source, &diagnostics) {
             errors += 1;
         } else {
             checked += 1;
+        }
+    }
+    for (root, batch) in batches {
+        let failures = compilers.packages[&root].finish_checks(batch);
+        for (path, diagnostics) in failures {
+            let source = read_fl_file(&path)?;
+            if report_diagnostics(&path.to_string_lossy(), &source, &diagnostics) {
+                checked = checked.saturating_sub(1);
+                errors += 1;
+            }
         }
     }
 
@@ -1236,6 +1249,11 @@ fn cmd_fmt(path: &Path, implicit: bool, check_only: bool) -> Result<()> {
                             .into(),
                         "move the comment to its own line, then run tangi fmt again",
                     ),
+                    tangi_core::formatter::FormatError::UnsafeStructure { offset, reason } => (
+                        offset,
+                        format!("unsafe program change: {reason}"),
+                        "keep the original source and report this formatter defect",
+                    ),
                 };
                 let before = &source[..offset.min(source.len())];
                 let line = before.bytes().filter(|&b| b == b'\n').count() + 1;
@@ -1275,7 +1293,7 @@ fn cmd_fmt(path: &Path, implicit: bool, check_only: bool) -> Result<()> {
         println!("{total} file(s) formatted");
     }
     if skipped > 0 {
-        eprintln!("{skipped} file(s) skipped");
+        bail!("{skipped} file(s) skipped; refused formatting left their source unchanged");
     }
     Ok(())
 }

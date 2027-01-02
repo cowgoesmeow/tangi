@@ -29,7 +29,8 @@ fn measurements_follow_actual_work_without_polluting_artifacts() {
     for phase in ["parse", "resolve", "check"] {
         assert!(check[phase].as_f64().unwrap() > 0.0);
     }
-    assert_eq!(check["codegen"], 0.0);
+    // Check validates generated bodies in memory, without writing artifacts.
+    assert!(check["codegen"].as_f64().unwrap() > 0.0);
     let (body, build) = profile(
         &["build", "main.tg", "--emit-stdout", "--timings=json"],
         true,
