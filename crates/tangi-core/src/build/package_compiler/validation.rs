@@ -31,7 +31,9 @@ impl CheckBatch {
         self.dependencies.extend(
             pass.dep_paths
                 .iter()
+                // Config affects invalidation but is never a runtime module.
                 .filter(|p| p.extension().is_some_and(|ext| ext == "tg"))
+                .filter(|p| !crate::environment::is_config_file(p))
                 .cloned(),
         );
         let (output, declaration) = pass.generate(path, source);
