@@ -412,6 +412,12 @@ fn collect_const(
         .type_ann
         .as_ref()
         .map(|t| format!(": {}", type_expr_to_string(t)))
+        .or_else(|| {
+            (matches!(decl.binding, ConstBinding::Name(_))
+                && !decl.value.ty.is_undetermined()
+                && !matches!(decl.value.ty.as_ref(), Type::Error))
+            .then(|| format!(": {}", decl.value.ty))
+        })
         .unwrap_or_default();
     symbols.push(Symbol {
         name: name.clone(),
@@ -541,17 +547,8 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                 let type_params = if decl.type_params.is_empty() {
                     String::new()
                 } else {
-                    let parts: Vec<String> = decl
-                        .type_params
-                        .iter()
-                        .map(|tp| {
-                            if tp.bounds.is_empty() {
-                                tp.name.clone()
-                            } else {
-                                format!("{}: {}", tp.name, tp.bounds.join(" + "))
-                            }
-                        })
-                        .collect();
+                    let parts: Vec<String> =
+                        decl.type_params.iter().map(format_type_param).collect();
                     format!("<{}>", parts.join(", "))
                 };
 
@@ -561,16 +558,24 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                     start: item.span.start,
                     end: item.span.end,
                     import_source: None,
-                    detail: format!(
-                        "{vis}{async_kw}fn {}{type_params}({}){ret}",
-                        decl.name,
-                        params.join(", ")
-                    ),
+                    detail: if decl.overload_signatures.is_empty() {
+                        format!(
+                            "{vis}{async_kw}fn {}{type_params}({}){ret}",
+                            decl.name,
+                            params.join(", ")
+                        )
+                    } else {
+                        decl.overload_signatures
+                            .iter()
+                            .map(function_detail)
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    },
                     first_param_type: None,
                     owner_type: None,
                     has_receiver: false,
                     variant_shape: None,
-                    infer_return: decl.return_type.is_none(),
+                    infer_return: decl.return_type.is_none() && decl.overload_signatures.is_empty(),
                 });
 
                 for param in &decl.params {
@@ -902,22 +907,25 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
 
                 // Index trait methods
                 for method in &decl.methods {
-                    let params: Vec<String> = method
-                        .params
-                        .iter()
-                        .map(|p| {
-                            if let Some(ty) = &p.type_ann {
-                                format!("{}: {}", p.name, type_expr_to_string(ty))
-                            } else {
-                                p.name.clone()
-                            }
-                        })
-                        .collect();
+                    let params: Vec<String> = method.params.iter().map(format_param).collect();
                     let ret = method
                         .return_type
                         .as_ref()
                         .map(|t| format!(": {}", type_expr_to_string(t)))
                         .unwrap_or_default();
+                    let generics = if method.type_params.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            "<{}>",
+                            method
+                                .type_params
+                                .iter()
+                                .map(format_type_param)
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                    };
 
                     symbols.push(Symbol {
                         name: method.name.clone(),
@@ -926,7 +934,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                         end: method.span.end,
                         import_source: None,
                         detail: format!(
-                            "{}.fn {}({}){ret}",
+                            "{}.fn {}{generics}({}){ret}",
                             decl.name,
                             method.name,
                             params.join(", ")
@@ -993,6 +1001,12 @@ fn collect_expr(expr: &TypedExpr, symbols: &mut Vec<Symbol>) {
             }
             collect_expr(otherwise, symbols);
         }
+        ExprKind::While { condition, body } => {
+            collect_expr(condition, symbols);
+            collect_expr(body, symbols);
+        }
+        ExprKind::Loop { body } => collect_expr(body, symbols),
+        ExprKind::Break(Some(value)) => collect_expr(value, symbols),
         ExprKind::Match { subject, arms } => {
             collect_expr(subject, symbols);
             for arm in arms {
@@ -1198,7 +1212,14 @@ fn push_param_symbol(param: &TypedParam, symbols: &mut Vec<Symbol>) {
         start: param.span.start,
         end: param.span.end,
         import_source: None,
-        detail: format!("parameter {}{type_ann}", param.name),
+        detail: format!(
+            "parameter {}{type_ann}",
+            if param.field_binding {
+                format!("self.{}", param.name)
+            } else {
+                param.name.clone()
+            }
+        ),
         first_param_type: None,
         owner_type: None,
         has_receiver: false,
@@ -1208,7 +1229,7 @@ fn push_param_symbol(param: &TypedParam, symbols: &mut Vec<Symbol>) {
 }
 
 /// Convert a simple expression to a short display string for default values.
-fn expr_to_short_string(expr: &TypedExpr) -> String {
+fn expr_to_short_string<T>(expr: &tangi_core::parser::ast::Expr<T>) -> String {
     match &expr.kind {
         ExprKind::Number(n) => n.clone(),
         ExprKind::String(s) => format!("\"{s}\""),
@@ -1222,6 +1243,7 @@ fn expr_to_short_string(expr: &TypedExpr) -> String {
                 UnaryOp::Not => "!",
                 UnaryOp::Readonly => "readonly ",
                 UnaryOp::New => "new ",
+                UnaryOp::Optional => return format!("{}?.", expr_to_short_string(operand)),
             };
             format!("{}{}", op_str, expr_to_short_string(operand))
         }
@@ -1230,8 +1252,12 @@ fn expr_to_short_string(expr: &TypedExpr) -> String {
 }
 
 /// Format a function parameter including type annotation and default value.
-fn format_param(p: &TypedParam) -> String {
-    let mut s = p.name.clone();
+fn format_param<T>(p: &tangi_core::parser::ast::Param<T>) -> String {
+    let mut s = if p.field_binding {
+        format!("self.{}", p.name)
+    } else {
+        p.name.clone()
+    };
     if let Some(ty) = &p.type_ann {
         s.push_str(&format!(": {}", type_expr_to_string(ty)));
     }
@@ -1239,6 +1265,58 @@ fn format_param(p: &TypedParam) -> String {
         s.push_str(&format!(" = {}", expr_to_short_string(default)));
     }
     s
+}
+
+fn format_type_param(param: &tangi_core::parser::ast::TypeParam) -> String {
+    let mut text = param.name.clone();
+    if !param.bounds.is_empty() {
+        text.push_str(": ");
+        text.push_str(&param.bounds.join(" & "));
+    }
+    if let Some(default) = &param.default {
+        text.push_str(" = ");
+        text.push_str(&type_expr_to_string(default));
+    }
+    text
+}
+
+pub(super) fn function_detail<T>(function: &FunctionDecl<T>) -> String {
+    let visibility = if function.exported {
+        "export "
+    } else if function.internal {
+        "internal "
+    } else {
+        ""
+    };
+    let async_keyword = if function.async_fn { "async " } else { "" };
+    let generics = if function.type_params.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<{}>",
+            function
+                .type_params
+                .iter()
+                .map(format_type_param)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    let result = function
+        .return_type
+        .as_ref()
+        .map(|ty| format!(": {}", type_expr_to_string(ty)))
+        .unwrap_or_default();
+    format!(
+        "{visibility}{async_keyword}fn {}{generics}({}){result}",
+        function.name,
+        function
+            .params
+            .iter()
+            .map(format_param)
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
 }
 
 pub(super) fn alias_kind_tag<T>(ty: &TypeExpr<T>) -> String {
@@ -1268,28 +1346,10 @@ fn for_block_function_symbol<T>(
     import_source: Option<String>,
 ) -> Symbol {
     let block_type_str = type_expr_to_string(block_type);
-    let params: Vec<String> = func
-        .params
-        .iter()
-        .map(|p| {
-            if p.name == "self" {
-                format!("self: {block_type_str}")
-            } else if let Some(ty) = &p.type_ann {
-                format!("{}: {}", p.name, type_expr_to_string(ty))
-            } else {
-                p.name.clone()
-            }
-        })
-        .collect();
 
     let source_suffix = import_source
         .as_ref()
         .map(|src| format!(" (from \"{src}\")"))
-        .unwrap_or_default();
-    let ret = func
-        .return_type
-        .as_ref()
-        .map(|t| format!(": {}", type_expr_to_string(t)))
         .unwrap_or_default();
 
     let first_param_type = if func.params.first().is_some_and(|p| p.name == "self") {
@@ -1307,16 +1367,29 @@ fn for_block_function_symbol<T>(
         start,
         end,
         import_source,
-        detail: format!(
-            "fn {}({}){ret}{source_suffix}",
-            func.name,
-            params.join(", ")
-        ),
+        detail: if func.overload_signatures.is_empty() {
+            let detail = function_detail(func);
+            let detail =
+                if func.params.first().is_some_and(|parameter| {
+                    parameter.name == "self" && parameter.type_ann.is_none()
+                }) {
+                    detail.replacen("(self", &format!("(self: {block_type_str}"), 1)
+                } else {
+                    detail
+                };
+            format!("{detail}{source_suffix}")
+        } else {
+            func.overload_signatures
+                .iter()
+                .map(function_detail)
+                .collect::<Vec<_>>()
+                .join("\n")
+        },
         first_param_type,
         owner_type: inherent.then(|| block_type.base_name().unwrap_or(block_type_str)),
         has_receiver: func.params.first().is_some_and(|p| p.name == "self"),
         variant_shape: None,
-        infer_return: func.return_type.is_none(),
+        infer_return: func.return_type.is_none() && func.overload_signatures.is_empty(),
     }
 }
 

@@ -99,10 +99,20 @@ try {
   count++;
   for (const page of globSync("src/content/docs/**/*.md")) {
     const text = readFileSync(page, "utf8");
-    if (page.endsWith("/tutorials/roster.md") || page.endsWith("/tutorials/updates.md")) {
+    if (/\/tutorials\/(roster|updates|dispatch)\.md$/.test(page)) {
       const cwd = mkdtempSync(join(suite, "board-"));
       const snippets = [...text.matchAll(/^```tg\n([\s\S]*?)^```/gm)];
-      const file = page.endsWith("/roster.md") ? "roster.tg" : "board.tg";
+      const dispatch = page.endsWith("/dispatch.md");
+      if (dispatch) {
+        const schema = text.match(/^```ts title="schema.ts"\n([\s\S]*?)^```/m)?.[1];
+        assert.ok(schema);
+        writeFileSync(join(cwd, "schema.ts"), schema);
+      }
+      const file = dispatch
+        ? "dispatch.tg"
+        : page.endsWith("/roster.md")
+          ? "roster.tg"
+          : "board.tg";
       const run = build(cwd, file, snippets.map(([, code]) => code).join("\n"));
       const caller = [...text.matchAll(/^```ts\n([\s\S]*?)^```/gm)]
         .map(([, code]) => code)

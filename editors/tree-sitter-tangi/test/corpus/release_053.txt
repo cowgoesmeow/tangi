@@ -1,0 +1,383 @@
+==================
+Written overload contracts and implementation
+==================
+fn read(value: string): number;
+fn read(value: number): string;
+fn read(value) { value }
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (identifier)
+        (primitive_type)))
+    (primitive_type))
+  (function_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (identifier)
+        (primitive_type)))
+    (primitive_type))
+  (function_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (identifier)))
+    (block
+      (expression_statement
+        (primary_expression
+          (identifier))))))
+
+==================
+Constructor fields are not ordinary parameters
+==================
+impl Failure {
+  fn constructor(self.code, message: string, self.details = None) { self.name = message }
+}
+
+---
+
+(source_file
+  (impl_block
+    (type_identifier)
+    (function_declaration
+      (identifier)
+      (parameter_list
+        (parameter
+          (constructor_field
+            (self)
+            (identifier)))
+        (parameter
+          (identifier)
+          (primitive_type))
+        (parameter
+          (constructor_field
+            (self)
+            (identifier))
+          (primary_expression
+            (type_identifier))))
+      (block
+        (assignment_statement
+          (member_expression
+            (primary_expression
+              (self))
+            (identifier))
+          (primary_expression
+            (identifier)))))))
+
+==================
+Nested loop control and value breaks
+==================
+fn repeat() {
+  while true { continue }
+  loop { while false { break } break 42 }
+}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list)
+    (block
+      (expression_statement
+        (while_expression
+          (primary_expression
+            (boolean))
+          (block
+            (expression_statement
+              (continue_statement)))))
+      (expression_statement
+        (loop_expression
+          (block
+            (expression_statement
+              (while_expression
+                (primary_expression
+                  (boolean))
+                (block
+                  (expression_statement
+                    (break_statement)))))
+            (expression_statement
+              (break_statement
+                (primary_expression
+                  (number))))))))))
+
+==================
+Generic defaults constraints callbacks and calls
+==================
+fn choose<T: HasId & Named = User>(value: T): T { value }
+type Callback = <T>((T) -> T) -> T
+const result = choose<User>(user)
+const empty = Map.empty<string, number>()
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (type_parameters
+      (type_identifier)
+      (intersection_type
+        (type_identifier)
+        (type_identifier))
+      (type_identifier))
+    (parameter_list
+      (parameter
+        (identifier)
+        (type_identifier)))
+    (type_identifier)
+    (block
+      (expression_statement
+        (primary_expression
+          (identifier)))))
+  (type_declaration
+    (type_identifier)
+    (function_type
+      (type_parameters
+        (type_identifier))
+      (function_type_param
+        (function_type
+          (function_type_param
+            (type_identifier))
+          (type_identifier)))
+      (type_identifier)))
+  (const_declaration
+    (identifier)
+    (call_expression
+      (primary_expression
+        (generic_function
+          (identifier)
+          (type_arguments
+            (type_identifier))))
+      (argument_list
+        (argument
+          (primary_expression
+            (identifier))))))
+  (const_declaration
+    (identifier)
+    (call_expression
+      (member_expression
+        (primary_expression
+          (type_identifier))
+        (generic_function
+          (identifier)
+          (type_arguments
+            (primitive_type)
+            (primitive_type))))
+      (argument_list))))
+
+==================
+R1 control ordinary function and for comprehension
+==================
+fn identity<T>(value: T): T { value }
+const doubled = for value in [1, 2] { value * 2 }
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (type_parameters
+      (type_identifier))
+    (parameter_list
+      (parameter
+        (identifier)
+        (type_identifier)))
+    (type_identifier)
+    (block
+      (expression_statement
+        (primary_expression
+          (identifier)))))
+  (const_declaration
+    (identifier)
+    (for_expression
+      (identifier)
+      (primary_expression
+        (array_literal
+          (primary_expression
+            (number))
+          (primary_expression
+            (number))))
+      (block
+        (expression_statement
+          (binary_expression
+            (primary_expression
+              (identifier))
+            (operator)
+            (primary_expression
+              (number))))))))
+
+==================
+Optional invocations members and indexes
+==================
+const result = callback?.(value)
+const field = receiver?.method?.(value)
+const indexed = receiver?.[key]
+
+---
+
+(source_file
+  (const_declaration
+    (identifier)
+    (call_expression
+      (primary_expression
+        (identifier))
+      (argument_list
+        (argument
+          (primary_expression
+            (identifier))))))
+  (const_declaration
+    (identifier)
+    (call_expression
+      (member_expression
+        (primary_expression
+          (identifier))
+        (identifier))
+      (argument_list
+        (argument
+          (primary_expression
+            (identifier))))))
+  (const_declaration
+    (identifier)
+    (index_expression
+      (primary_expression
+        (identifier))
+      (primary_expression
+        (identifier)))))
+
+==================
+Indexed and qualified generic types
+==================
+type Field = Settings["field"]
+type Input = StandardSchema.Input<typeof schema>
+fn lookup<K>(settings: Settings, key: K): Settings[K] { settings[key] }
+
+---
+
+(source_file
+  (type_declaration
+    (type_identifier)
+    (indexed_type
+      (type_identifier)
+      (string
+        (string_content))))
+  (type_declaration
+    (type_identifier)
+    (qualified_type
+      (type_identifier)
+      (type_identifier)
+      (type_arguments
+        (typeof_type
+          (identifier)))))
+  (function_declaration
+    (identifier)
+    (type_parameters
+      (type_identifier))
+    (parameter_list
+      (parameter
+        (identifier)
+        (type_identifier))
+      (parameter
+        (identifier)
+        (type_identifier)))
+    (indexed_type
+      (type_identifier)
+      (type_identifier))
+    (block
+      (expression_statement
+        (index_expression
+          (primary_expression
+            (identifier))
+          (primary_expression
+            (identifier)))))))
+
+==================
+Loop keywords remain property names
+==================
+const record = { while: 1, loop: 2, break: 3, continue: 4 }
+const value = record.break
+consume(continue: record.continue)
+
+---
+
+(source_file
+  (const_declaration
+    (identifier)
+    (primary_expression
+      (object_literal
+        (brace_construct_field
+          (keyword_property)
+          (primary_expression
+            (number)))
+        (brace_construct_field
+          (keyword_property)
+          (primary_expression
+            (number)))
+        (brace_construct_field
+          (keyword_property)
+          (primary_expression
+            (number)))
+        (brace_construct_field
+          (keyword_property)
+          (primary_expression
+            (number))))))
+  (const_declaration
+    (identifier)
+    (member_expression
+      (primary_expression
+        (identifier))
+      (keyword_property)))
+  (expression_statement
+    (call_expression
+      (primary_expression
+        (identifier))
+      (argument_list
+        (argument
+          (keyword_property)
+          (member_expression
+            (primary_expression
+              (identifier))
+            (keyword_property)))))))
+
+==================
+Executable tuple rest forwarding and nested capture
+==================
+const forward = (...args: Args) => operation(...args)
+const deferred = (...args: Args) => () => operation(...args)
+
+---
+
+(source_file
+  (const_declaration
+    (identifier)
+    (arrow_closure
+      (lambda_parameter
+        (identifier)
+        (type_identifier))
+      (call_expression
+        (primary_expression
+          (identifier))
+        (argument_list
+          (argument
+            (spread
+              (primary_expression
+                (identifier))))))))
+  (const_declaration
+    (identifier)
+    (arrow_closure
+      (lambda_parameter
+        (identifier)
+        (type_identifier))
+      (arrow_closure
+        (call_expression
+          (primary_expression
+            (identifier))
+          (argument_list
+            (argument
+              (spread
+                (primary_expression
+                  (identifier))))))))))

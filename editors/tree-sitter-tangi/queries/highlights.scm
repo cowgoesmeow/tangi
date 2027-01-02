@@ -26,6 +26,11 @@
 "await" @keyword
 "new" @keyword
 "for" @keyword
+"while" @keyword
+"loop" @keyword
+"break" @keyword
+(continue_statement) @keyword
+"?." @operator
 "impl" @keyword
 "trait" @keyword
 (brand_declaration "brand" @keyword)
@@ -109,6 +114,7 @@
 ; ── Parameters ───────────────────────────────────────────
 (parameter
   name: (identifier) @variable.parameter)
+(constructor_field name: (identifier) @property)
 
 (lambda_parameter
   name: (identifier) @variable.parameter)
@@ -246,6 +252,7 @@
 "," @punctuation.delimiter
 ":" @punctuation.delimiter
 "." @punctuation.delimiter
+";" @punctuation.delimiter
 "=" @operator
 
 ; ── Comments ─────────────────────────────────────────────

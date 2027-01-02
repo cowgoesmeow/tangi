@@ -296,6 +296,49 @@ struct Document {
 }
 
 impl Document {
+    fn overload_declaration_at(
+        &self,
+        offset: usize,
+    ) -> Option<&tangi_core::parser::ast::FunctionDecl<Arc<Type>>> {
+        fn in_items(
+            items: &[tangi_core::parser::ast::TypedItem],
+            offset: usize,
+        ) -> Option<&tangi_core::parser::ast::FunctionDecl<Arc<Type>>> {
+            use tangi_core::parser::ast::ItemKind;
+            items.iter().find_map(|item| {
+                let functions = match &item.kind {
+                    ItemKind::Function(function) => std::slice::from_ref(function),
+                    ItemKind::ForBlock(block) => block.functions.as_slice(),
+                    _ => return None,
+                };
+                functions
+                    .iter()
+                    .flat_map(|function| &function.overload_signatures)
+                    .find(|signature| {
+                        signature.body.span.start <= offset && offset <= signature.body.span.end
+                    })
+            })
+        }
+        let program = self.typed_program.as_ref()?;
+        let mut declaration = in_items(&program.items, offset);
+        tangi_core::walk::walk_program(program, &mut |expr| {
+            if declaration.is_none()
+                && let tangi_core::parser::ast::ExprKind::Block(items) = &expr.kind
+            {
+                declaration = in_items(items, offset);
+            }
+        });
+        declaration
+    }
+    fn overload_at_offset(&self, offset: usize) -> Option<&tangi_core::hir::OverloadCall> {
+        self.typed_program
+            .as_ref()?
+            .resolution
+            .overload_calls
+            .values()
+            .filter(|call| call.callee_span.start <= offset && offset <= call.callee_span.end)
+            .min_by_key(|call| call.callee_span.len())
+    }
     fn member_at_offset(&self, offset: usize) -> Option<&analyse::MemberAccess> {
         self.members
             .iter()
@@ -415,6 +458,10 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("const", "const ${1:name} = ${0:value}"),
     ("let", "let ${1:name} = ${0:value}"),
     ("for", "for "),
+    ("while", "while ${1:condition} {\n\t$0\n}"),
+    ("loop", "loop {\n\t$0\n}"),
+    ("break", "break"),
+    ("continue", "continue"),
     ("async", "async "),
     ("from", "from "),
     ("type", "type ${1:Name} = ${0:Type}"),
@@ -957,8 +1004,14 @@ impl TangiLsp {
     }
 
     fn prepare_editor_program(typed_program: &mut TypedProgram) {
-        // Release emitter-only plans and the interner before indexing.
+        // Keep only the checked editor call projection, not emitter plans or the interner.
+        let resolution = Arc::make_mut(&mut typed_program.resolution);
+        let overload_calls = std::mem::take(&mut resolution.overload_calls);
+        let selected_overloads = std::mem::take(&mut resolution.selected_overloads);
         typed_program.resolution = Arc::default();
+        let resolution = Arc::make_mut(&mut typed_program.resolution);
+        resolution.overload_calls = overload_calls;
+        resolution.selected_overloads = selected_overloads;
         tangi_core::checker::mark_async_functions(typed_program);
         share_primitive_expression_types(typed_program);
     }
@@ -1003,11 +1056,15 @@ impl TangiLsp {
                 };
                 // Recovery trees retain complete imports. Keep semantic answers, but
                 // publish only parser errors until the buffer parses again.
-                let (pass, symbols) = compiler.analyse_editor(path, source, program, |path| {
+                let overlay = |path: &Path| {
                     overlays
                         .get(&Url::from_file_path(path).ok()?)
                         .map(AsRef::as_ref)
-                });
+                };
+                let (mut pass, symbols) = compiler.analyse_editor(path, source, program, overlay);
+                if full_parse_ok && !cancelled() {
+                    compiler.validate_overlay(path, source, &mut pass, overlay);
+                }
                 foreign = symbols;
                 environment_globals = pass.environment_globals;
                 environment_label = pass.environment_label;
@@ -2079,9 +2136,28 @@ impl TangiLsp {
         specifier: &str,
         symbol_name: &str,
     ) -> Option<Location> {
+        Self::resolve_import_location_inner(
+            documents,
+            source_uri,
+            specifier,
+            symbol_name,
+            &mut HashSet::new(),
+        )
+    }
+
+    fn resolve_import_location_inner(
+        documents: &HashMap<Url, Document>,
+        source_uri: &Url,
+        specifier: &str,
+        symbol_name: &str,
+        visited: &mut HashSet<(Url, String)>,
+    ) -> Option<Location> {
         let resolved_path = Self::resolve_editor_import(documents, source_uri, specifier)?;
 
         let target_uri = Url::from_file_path(&resolved_path).ok()?;
+        if !visited.insert((target_uri.clone(), symbol_name.to_owned())) {
+            return None;
+        }
         if !resolved_path.extension().is_some_and(|ext| ext == "tg") {
             return None;
         }
@@ -2118,6 +2194,22 @@ impl TangiLsp {
                     uri: target_uri,
                     range: offset_to_range(source, span.start, span.end),
                 });
+            }
+        }
+        let (program, _) = Parser::parse_lossy(source);
+        for item in &program.items {
+            if let tangi_core::parser::ast::ItemKind::ReExport(export) = &item.kind
+                && let Some(specifier) = export.specifiers.iter().find(|specifier| {
+                    specifier.alias.as_deref().unwrap_or(&specifier.name) == symbol_name
+                })
+            {
+                return Self::resolve_import_location_inner(
+                    documents,
+                    &target_uri,
+                    &export.source,
+                    &specifier.name,
+                    visited,
+                );
             }
         }
         None

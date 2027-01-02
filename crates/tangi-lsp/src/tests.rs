@@ -5803,3 +5803,44 @@ async fn review_local_completions_do_not_wait_for_unimported_provider() {
     }
     transport.abort();
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn callable_protocol_completions_use_tsrs_function_members() {
+    use tower_lsp::LanguageServer;
+    use tower_lsp::lsp_types::CompletionResponse;
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("package.json"), "{}").unwrap();
+    std::fs::write(
+        dir.path().join("foreign.d.ts"),
+        "export declare function foreign(value: number): string;\n",
+    ).unwrap();
+    let path = dir.path().join("main.tg");
+    let uri = Url::from_file_path(&path).unwrap();
+    let (server, mut wire, transport) = scheduling_server().await;
+    for (version, source) in [
+        "fn operation(value: number): string { \"ok\" }\noperation.",
+        "import { foreign } from \"./foreign\"\nforeign.",
+        "fn inspect(operation: (number) -> string) { operation.call }",
+    ].into_iter().enumerate() {
+        std::fs::write(&path, source).unwrap();
+        server.edit_document(uri.clone(), source, version as i32 + 1, version == 0).await;
+        scheduling_diagnostic(&mut wire).await;
+        let offset = source.rfind('.').unwrap() + 1;
+        let response = server.completion(serde_json::from_value(serde_json::json!({
+            "textDocument": {"uri": uri},
+            "position": offset_to_position(source, offset)
+        })).unwrap()).await.unwrap().unwrap();
+        let CompletionResponse::Array(items) = response else {
+            panic!("expected completion array");
+        };
+        for name in ["call", "apply", "bind"] {
+            let item = items.iter().find(|item| item.label == name)
+                .unwrap_or_else(|| panic!("missing {name}: {items:?}"));
+            let detail = item.detail.as_deref().unwrap_or_default();
+            assert!(detail.contains("this"), "{name}: {detail}");
+        }
+    }
+    transport.abort();
+}

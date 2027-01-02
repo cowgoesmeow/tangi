@@ -102,6 +102,97 @@ fn suppress_trigger(trigger: Option<&str>, source: &str, offset: usize) -> bool 
             && !is_pipe_context(source, offset))
 }
 
+fn named_argument_completions(
+    doc: &super::Document,
+    offset: usize,
+    prefix: &str,
+) -> Vec<CompletionItem> {
+    let Some((name, _, callee)) = super::hover::call_at_offset(&doc.content, offset) else {
+        return Vec::new();
+    };
+    use tangi_core::lexer::{Lexer, token::TokenKind};
+    let tokens = Lexer::new(&doc.content[callee..offset]).tokenize();
+    let mut depth = 0usize;
+    let mut angles = 0usize;
+    let mut current_named = false;
+    let mut used = std::collections::HashSet::new();
+    for (index, token) in tokens.iter().enumerate() {
+        match &token.kind {
+            TokenKind::LessThan if depth == 0 => angles += 1,
+            TokenKind::GreaterThan if depth == 0 => angles = angles.saturating_sub(1),
+            TokenKind::LeftParen | TokenKind::LeftBracket | TokenKind::LeftBrace if angles == 0 => {
+                depth += 1
+            }
+            TokenKind::RightParen | TokenKind::RightBracket | TokenKind::RightBrace
+                if angles == 0 =>
+            {
+                depth = depth.saturating_sub(1)
+            }
+            TokenKind::Comma if depth == 1 => current_named = false,
+            TokenKind::Identifier(label)
+                if depth == 1
+                    && matches!(
+                        tokens.get(index + 1).map(|token| &token.kind),
+                        Some(TokenKind::Colon)
+                    ) =>
+            {
+                used.insert(label.as_str());
+                current_named = true;
+            }
+            _ => {}
+        }
+    }
+    if current_named {
+        return Vec::new();
+    }
+    let signatures = if let Some(call) = doc.overload_at_offset(callee) {
+        call.candidates
+            .iter()
+            .filter(|candidate| candidate.rejection.is_none())
+            .map(|candidate| candidate.signature.as_str())
+            .collect::<Vec<_>>()
+    } else if let Some(method) = doc.method_at_offset(callee).or_else(|| {
+        doc.index.symbols.iter().find(|symbol| {
+            symbol.name == "constructor" && symbol.owner_type.as_deref() == Some(name)
+        })
+    }) {
+        method.detail.lines().collect()
+    } else {
+        doc.index
+            .find_by_name(name)
+            .into_iter()
+            .filter(|symbol| symbol.kind == SymbolKind::FUNCTION)
+            .flat_map(|symbol| symbol.detail.lines())
+            .collect()
+    };
+    let mut seen = std::collections::HashSet::new();
+    signatures
+        .into_iter()
+        .filter_map(super::hover::signature_parameters)
+        .flatten()
+        .filter_map(|parameter| {
+            let (label, _) = parameter.split_once(':')?;
+            let label = label.trim().strip_prefix("self.").unwrap_or(label.trim());
+            if label == "self"
+                || !label.starts_with(prefix)
+                || used.contains(label)
+                || !label.bytes().all(super::is_word_char)
+                || !seen.insert(label.to_owned())
+            {
+                return None;
+            }
+            Some(CompletionItem {
+                label: format!("{label}:"),
+                kind: Some(CompletionItemKind::FIELD),
+                insert_text: Some(format!("{label}: $0")),
+                insert_text_format: Some(InsertTextFormat::SNIPPET),
+                detail: Some(parameter),
+                ..Default::default()
+            })
+        })
+        .collect()
+}
+
 fn local_context_completions(
     doc: &super::Document,
     offset: usize,
@@ -298,6 +389,27 @@ impl TangiLsp {
             })
         };
         if let Some(mut items) = members {
+            let callable = member
+                .is_some_and(|member| member.receiver_type.native_member_type("call").is_some())
+                || receiver.is_some_and(|name| {
+                    doc.index
+                        .symbols
+                        .iter()
+                        .any(|symbol| symbol.name == name && symbol.kind == SymbolKind::FUNCTION)
+                });
+            if callable {
+                for item in super::completion::type_field_completions(
+                    "CallableFunction",
+                    &prefix,
+                    &doc.type_map,
+                    &doc.index,
+                    |name| doc.foreign.get(name).map(|symbol| &symbol.ts_type),
+                ) {
+                    if !items.iter().any(|existing| existing.label == item.label) {
+                        items.push(item);
+                    }
+                }
+            }
             let receiver_type = receiver
                 .filter(|name| {
                     doc.index
@@ -335,6 +447,24 @@ impl TangiLsp {
                     &prefix,
                     &mut items,
                 );
+                if let Some(member) = member {
+                    for name in ["then", "catch", "finally"] {
+                        if !name.starts_with(&prefix) || items.iter().any(|item| item.label == name)
+                        {
+                            continue;
+                        }
+                        if let Some(signature) = member.receiver_type.native_member_type(name) {
+                            items.push(CompletionItem {
+                                label: name.to_owned(),
+                                kind: Some(CompletionItemKind::METHOD),
+                                detail: Some(signature.to_string()),
+                                insert_text: Some(name.to_owned()),
+                                insert_text_format: Some(InsertTextFormat::PLAIN_TEXT),
+                                ..Default::default()
+                            });
+                        }
+                    }
+                }
                 items.extend(builtin_member(&receiver_type, &prefix));
                 for symbol in &doc.index.symbols {
                     if !matches!(
@@ -422,7 +552,7 @@ impl TangiLsp {
         }
 
         // ── Normal completions ──────────────────────────────────
-        let mut items = Vec::new();
+        let mut items = named_argument_completions(doc, offset, &prefix);
 
         // Symbols from the current document
         for sym in doc.index.completions_at(offset) {

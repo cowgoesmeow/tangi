@@ -1,4 +1,5 @@
 import examples from "../../.compiler/examples.json";
+import { digitsSchema } from "./examples";
 
 let teardown: (() => void) | undefined;
 function initializeLibrary() {
@@ -122,7 +123,7 @@ function initializeLibrary() {
         const program = `const exports = {}; const logs = []; console.log = (...args) => logs.push(args.map(String).join(" "));
 ${example.javascript}
 (async () => { try {
-const fixture = ${example.fixture === "response" ? 'new Response("A local response")' : example.fixture === "record" ? "{ tea: 4, coffee: 6 }" : "undefined"};
+const fixture = ${example.fixture === "response" ? 'new Response("A local response")' : example.fixture === "record" ? "{ tea: 4, coffee: 6 }" : example.fixture === "schema" ? `(${digitsSchema.toString()})()` : "undefined"};
 const result = await exports.sample(fixture);
 parent.postMessage({ token: ${JSON.stringify(token)}, result: String(result), logs }, "*");
 } catch (error) { parent.postMessage({ token: ${JSON.stringify(token)}, result: String(error), error: true, logs }, "*"); } })();`;

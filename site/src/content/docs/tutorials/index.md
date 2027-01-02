@@ -9,6 +9,8 @@ Choose a project and try its success and failure paths. Already have a working a
 
 [Build a roster](/tutorials/roster/) that gives each screen the right return type and keeps credentials out of notices. Then [keep a live board current](/tutorials/updates/) when edits arrive faster than you can publish them.
 
+[Dispatch the first available crew](/tutorials/dispatch/) from a browser form. Turn a string into a checked seat count, stop searching when a station can help, and report a failure that a JavaScript caller recognizes.
+
 ## Correctness · What did the tests miss?
 
 [Choose a check](/correctness/) or follow one incident from symptom to regression test:

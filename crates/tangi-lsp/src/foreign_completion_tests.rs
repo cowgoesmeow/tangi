@@ -19,6 +19,8 @@ export declare function query<Row>(): Query<Row>;
         ("query<Row>().select(\"id\").first().|", vec!["id"], vec!["label", "where"]),
         ("query<Row>().first().la|", vec!["label"], vec!["id"]),
         ("{ const selected = query<Row>().select(\"id\")\nselected.first().| }", vec!["id"], vec!["label"]),
+        ("query<Row>()[\"first\"]().|", vec!["id", "label"], vec!["where", "select"]),
+        ("query<Row>().select(\"id\")[\"first\"]().|", vec!["id"], vec!["label", "where"]),
     ].into_iter().enumerate() {
         let marked = format!("import {{ query }} from \"./sdk\"\ntype Row = {{ id: number, label: string }}\nexport fn inspect() {{ {expression} }}");
         let offset = marked.find('|').unwrap();

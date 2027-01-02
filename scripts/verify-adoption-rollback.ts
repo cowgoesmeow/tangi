@@ -47,8 +47,8 @@ try {
   };
   const previousVersion = execFileSync(previous, ["--version"], { encoding: "utf8" }).trim();
   const candidateVersion = execFileSync(candidate, ["--version"], { encoding: "utf8" }).trim();
-  assert.equal(previousVersion, "tangi 0.51.0", "Use the published Tangi control");
-  assert.equal(candidateVersion, "tangi 0.52.0", "Use the Tangi candidate");
+  assert.equal(previousVersion, "tangi 0.52.0", "Use the published Tangi control");
+  assert.equal(candidateVersion, "tangi 0.53.0", "Use the Tangi candidate");
   build(previous);
   consume();
   cpSync(app, saved, { recursive: true, filter: (path) => !path.includes("node_modules") });
@@ -56,12 +56,7 @@ try {
   const lock = readFileSync(join(app, "bun.lock"));
   rmSync(join(app, "dist"), { recursive: true });
   build(candidate);
-  // 0.52 adds a declaration map; the API preceding the link must be byte-identical.
-  assert.equal(
-    readFileSync(join(app, "dist/index.d.ts"), "utf8"),
-    api.toString() + "//# sourceMappingURL=index.d.ts.map",
-    "Compatible upgrade changed API or dropped the declaration map link",
-  );
+  assert.deepEqual(readFileSync(join(app, "dist/index.d.ts")), api);
   assert.deepEqual(
     JSON.parse(readFileSync(join(app, "dist/index.d.ts.map"), "utf8")).sources,
     ["../src/index.tg"],

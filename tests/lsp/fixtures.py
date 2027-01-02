@@ -996,7 +996,9 @@ struct Widget {
 
 fn pick(w: Widget): string { w.match }
 
-fn view(w: Widget): JSX.Element { <label match="a" fn="b" /> }
+type LabelProps = { match: string, fn: string }
+fn Label(props: LabelProps): JSX.Element { <label>{props.match}{props.fn}</label> }
+fn view(w: Widget): JSX.Element { <Label match="a" fn="b" /> }
 """
 
 TANGI_KEYWORD_BINDING = """\

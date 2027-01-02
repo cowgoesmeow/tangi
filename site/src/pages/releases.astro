@@ -33,6 +33,57 @@ const current = existsSync(feed) ? authenticate(readFileSync(feed, "utf8")) : un
         <a href="/releases/stable.json">Signed checksums</a>
       </section>
     )}
+    <section id="v0.53.0">
+      <h2>0.53.0 · Dispatch a crew from a JavaScript app</h2>
+      <a href="https://github.com/cowgoesmeow/tangi/releases/tag/v0.53.0">Release assets</a>
+      <p>
+        A request arrives with a string where your service needs a number. The operator needs a
+        useful error, and the dashboard needs the latest reading.{" "}
+        <a href="/tutorials/dispatch/">Follow the request from validation to display</a>.
+      </p>
+      <ul>
+        <li>
+          <a href="/tutorials/roster/#give-each-screen-the-result-it-asked-for">
+            Explicit overload signatures
+          </a>{" "}
+          replace match-derived overloads. One body serves both languages.
+        </li>
+        <li>
+          <a href="/tutorials/roster/#read-a-roster-saved-by-another-app">
+            Match and update records
+          </a>{" "}
+          without dropping extra fields, then{" "}
+          <a href="/tutorials/roster/#count-requests-without-changing-the-call">
+            wrap a generic request
+          </a>{" "}
+          without changing argument count or promise identity.
+        </li>
+        <li>
+          <a href="/tutorials/dispatch/#keep-the-original-error">Positional constructors</a> let a
+          JavaScript caller create the same error a Tangi caller catches. Private fields survive
+          formatting.
+        </li>
+        <li>
+          <a href="/tutorials/dispatch/#decode-once">Standard Schema</a> keeps input, output and
+          issue paths distinct. Nested options that lose information are rejected.
+        </li>
+        <li>
+          <a href="/tutorials/dispatch/#let-the-catalog-define-the-routes">
+            Checked literal catalogs
+          </a>{" "}
+          supply exact keys and tuple types.{" "}
+          <a href="/tutorials/dispatch/#stop-at-the-first-open-station">Value-producing loops</a>{" "}
+          stop work as soon as the answer is known.
+        </li>
+        <li>
+          <a href="/tutorials/dispatch/#start-independent-reads-together">
+            Named promise joins and optional calls
+          </a>{" "}
+          keep ownership visible. The compiler checks generated bodies and declarations before you
+          ship.
+        </li>
+      </ul>
+    </section>
     <section id="v0.52.0">
       <h2>0.52.0 · One roster, two very different screens</h2>
       <a href="https://github.com/cowgoesmeow/tangi/releases/tag/v0.52.0">Release assets</a>

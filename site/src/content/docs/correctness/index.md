@@ -23,6 +23,6 @@ Two notifications arrive for one payment. Both have valid types. Both pass valid
 
 ## Run the incidents locally
 
-Use [Tangi 0.52.0 and Bun](/start/). Give each lesson its own empty directory. Copy the named files, run the passing version, then make the suggested edit. A failure is the point: keep the revealing input and undo the edit. The proof lessons also need [Z3](https://github.com/Z3Prover/z3/releases) on your path. Check with `z3 -version`. The browser playground doesn’t run these commands.
+Use [Tangi 0.53.0 and Bun](/start/). Give each lesson its own empty directory. Copy the named files, run the passing version, then make the suggested edit. A failure is the point: keep the revealing input and undo the edit. The proof lessons also need [Z3](https://github.com/Z3Prover/z3/releases) on your path. Check with `z3 -version`. The browser playground doesn’t run these commands.
 
 Finish with [a reservation desk with one seat left](/correctness/reservations/). You’ll see why proving a counter never goes negative can still leave you with two tickets for the same seat.

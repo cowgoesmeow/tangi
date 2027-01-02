@@ -14,8 +14,9 @@ export type Team = "mobile" | "entrance" | "hall"
 export struct Mobile { minutesAway: number }
 export struct Fixed { seats: number }
 
-#[overload]
-export fn emptyRoster(team: Team) {
+export fn emptyRoster(team: "mobile"): Mobile;
+export fn emptyRoster(team: "entrance" | "hall"): Fixed;
+export fn emptyRoster(team) {
     match team {
         "mobile" -> Mobile { minutesAway: 15 },
         "entrance" | "hall" -> Fixed { seats: 4 },
@@ -25,7 +26,7 @@ export fn emptyRoster(team: Team) {
 
 The literal `emptyRoster("mobile")` lets the caller read `minutesAway` immediately. A selection from a menu still has type `Team`. Its caller has to handle both shapes. That's the useful distinction: a literal proves which branch runs, a variable might not.
 
-Try adding `"warehouse"` to `Team` without touching the match. The build points you back to the missing decision. A guard like “if the shift has started” can't select an overload: two calls with the same argument could then return different shapes. Use an ordinary function returning a union for that policy.
+Try returning `Fixed { seats: 4 }` in the mobile arm. Both records are legitimate results somewhere in this function, but only `Mobile` meets the promise you made to a mobile caller. The signatures declare the choices; the match implements them. Keep the signatures and body together, with the same visibility. If a shift’s start time can change the result for the very same input, use an ordinary union return instead.
 
 ## Let the list decide what's allowed
 
@@ -40,6 +41,51 @@ export const openingTeam = firstTeam(Type.values<Team>(), "entrance")
 ```
 
 Try replacing `"entrance"` in the call with `"warehouse"`. Without `NoInfer` the second argument could broaden the choice. Here it gets checked only after the compiler has inferred `T` from the list. The default `Team` applies when inference has no answer; it never replaces a more specific list type.
+
+## Read a roster saved by another app
+
+The mobile app stores one list. The desktop app stores groups. A newer desktop client also saves a `members` count for its preview. Checking for a `members` key would send that file down the mobile path and read `.length` on a number. Match the layout tag before reading its payload.
+
+```tg
+export type Saved =
+    { layout: "flat", members: Array<string> }
+    | { layout: "grouped", groups: Array<Array<string>> }
+
+export fn headcount(saved: Saved): number {
+    match saved {
+        { layout: "flat", members } -> members.length,
+        { layout: "grouped", groups } -> {
+            let total = 0
+            for group in groups {
+                total = total + group.length
+            }
+            total
+        },
+    }
+}
+
+export fn markReviewed(saved: Saved) { { ...saved, reviewed: true } }
+```
+
+This assumes an already checked `Saved`. A field name alone doesn't prove that a JSON array contains strings. [Validate the file first](/tutorials/dispatch/#decode-once). The spread keeps extra enumerable data, such as a newer app's map coordinates. Use a projection instead when that data must not leave the service.
+
+## Count requests without changing the call
+
+The desktop app sometimes supplies a page limit. Its data source distinguishes an omitted limit from a supplied second argument. A wrapper that always passes `limit` would silently turn one argument into two.
+
+```tg
+export fn track<Args: Array<unknown>, T>(
+    request: (...Args) -> Promise<T>,
+    started: () -> (),
+): (...Args) -> Promise<T> {
+    (...args: Args) => {
+        started()
+        request(...args)
+    }
+}
+```
+
+`Args` stands for the entire argument list, including optional positions. Returning the original promise lets two screens recognize the same in-flight request. Avoid an `async` wrapper here: it would make a different promise. For an operation you own, `limit: Option<number> = None` allows omission; `limit: Option<number>` requires an argument even when that argument is `None`.
 
 ## Keep a token out of the roster
 
@@ -90,7 +136,7 @@ Use `value is string` to branch on runtime identity. An erased interface can't t
 
 ## Make changes visible in review
 
-Suppose a teammate removes `: number` from `trySeat`. It still works today, but changing the fallback to a string tomorrow could silently change every caller's API. The default W012 warning flags that missing public contract. Run `tangi check roster.tg --fix --dry-run` to preview the inferred return, then `tangi check roster.tg --fix` to insert it. If the type would need an inaccessible name, write the intended public signature yourself. The match in `emptyRoster` already defines its overloads.
+Suppose a teammate removes `: number` from `trySeat`. It still works today, but changing the fallback to a string tomorrow could silently change every caller's API. The default W012 warning flags that missing public contract. Run `tangi check roster.tg --fix --dry-run` to preview the inferred return, then `tangi check roster.tg --fix` to insert it. If the type would need an inaccessible name, write the intended public signature yourself. The two signatures above `emptyRoster` already specify its public results.
 
 W013 asks a different question: does a known throwing path reach a call where nobody owns recovery? Catch failures you can repair, or expose them deliberately. A quiet checker does not mean an arbitrary JavaScript callback can't throw. For a test that intentionally lets the test runner catch a failure, put `// tangi-lint-next-line: W013=allow` immediately above that call. To make missing public returns fail CI, set `"lints": { "missing-public-return": "deny" }` in `tangi.jsonc`.
 
@@ -102,6 +148,9 @@ Run `tangi build roster.tg`. Save this as `try.ts` and run `bun try.ts`. Change 
 import assert from "node:assert/strict";
 import {
   emptyRoster,
+  headcount,
+  markReviewed,
+  track,
   firstTeam,
   prepare,
   announce,
@@ -112,6 +161,27 @@ import {
 
 assert.equal(emptyRoster("mobile").minutesAway, 15);
 assert.equal(emptyRoster("hall").seats, 4);
+assert.equal(headcount({ layout: "flat", members: ["A", "B"] }), 2);
+const saved = { layout: "grouped" as const, groups: [["A", "B"], ["C"]], members: 3, mapRevision: 7 };
+assert.equal(headcount(saved), 3);
+assert.deepEqual(markReviewed(saved), { ...saved, reviewed: true });
+assert.equal("reviewed" in saved, false);
+const pending = Promise.resolve(saved);
+const arities: number[] = [];
+let starts = 0;
+const load = track(
+  function (_team: string, _limit?: number) {
+    arities.push(arguments.length);
+    return pending;
+  },
+  () => {
+    starts++;
+  },
+);
+assert.equal(load("hall"), pending);
+assert.equal(load("hall", 20), pending);
+assert.equal(starts, 2);
+assert.deepEqual(arities, [1, 2]);
 assert.equal(firstTeam<string>([], "hall"), "hall");
 assert.equal(firstTeam(["mobile"], "hall"), "mobile");
 const job = prepare("entrance", "demo-token");
@@ -157,6 +227,6 @@ export fn entrance(): Station { Station { name: "North" } }
 
 If the widget later requires a `zone` field, the declaration is where you'll see the missing requirement. Multiple contracts can share one method. Keep field types explicit. For context-typed methods, name the arguments and let the contract supply their types so drift shows up at the implementation.
 
-Use `private` on class fields for JavaScript private storage. An unexported record field still exists on the object. For a native base such as `Error`, put `#[class(Error)]` on the struct and map fields explicitly in `fn constructor(message: string) { super(message) }` inside the impl. Don't read `self` before base initialization. Use `new` for foreign constructors, and ordinary Tangi construction for your own values.
+Use `private` on class fields for JavaScript private storage. An unexported record field still exists on the object. For a native base such as `Error`, put `#[class(Error)]` on the struct and map fields explicitly in `fn constructor(message: string) { super(message) }` inside the impl. Don't read `self` before base initialization. Use `new` for foreign constructors. Call a Tangi class with an explicit constructor as `DispatchError("OFFLINE", "Lost contact")`; [see the error crossing a JavaScript boundary](/tutorials/dispatch/#run-the-whole-request).
 
 Next: [publish a coherent package and choose what happens to concurrent edits](/tutorials/updates/).
