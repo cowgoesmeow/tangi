@@ -41,6 +41,10 @@ impl CheckBatch {
         let absolute = path
             .canonicalize()
             .unwrap_or_else(|_| crate::environment::absolute(path));
+        // Project::open and SourceGraph use drive/UNC paths, not the
+        // verbatim prefix returned by Windows canonicalization.
+        #[cfg(windows)]
+        let absolute = crate::environment::absolute(&absolute);
         let target = absolute.with_extension(if output.has_jsx { "tsx" } else { "ts" });
         if let Some(code) = declaration {
             self.declarations.insert(target.clone(), code);

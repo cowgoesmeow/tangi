@@ -37,5 +37,8 @@ echo 'export const flag: boolean = true' > flag.ts
 printf '%s\n' 'import { flag } from "./flag"' \
   'export const result = if flag { 1 } else { 2 }' > main.tg
 "${cli[@]}" check main.tg
+printf '%s\n' 'import { result } from "./main.tg"' \
+  'export const copy: number = result' > consumer.tg
+"${cli[@]}" check consumer.tg
 "${cli[@]}" build main.tg
 grep -q 'export const result' .tangi/main.ts
