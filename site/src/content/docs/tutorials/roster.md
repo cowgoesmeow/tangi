@@ -162,7 +162,12 @@ import {
 assert.equal(emptyRoster("mobile").minutesAway, 15);
 assert.equal(emptyRoster("hall").seats, 4);
 assert.equal(headcount({ layout: "flat", members: ["A", "B"] }), 2);
-const saved = { layout: "grouped" as const, groups: [["A", "B"], ["C"]], members: 3, mapRevision: 7 };
+const saved = {
+  layout: "grouped" as const,
+  groups: [["A", "B"], ["C"]],
+  members: 3,
+  mapRevision: 7,
+};
 assert.equal(headcount(saved), 3);
 assert.deepEqual(markReviewed(saved), { ...saved, reviewed: true });
 assert.equal("reviewed" in saved, false);
