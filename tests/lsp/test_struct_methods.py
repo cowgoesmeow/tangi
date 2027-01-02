@@ -37,7 +37,8 @@ def test_generic_method_hover_and_definition(lsp, expression, method, line):
     open_doc(lsp, URI, source)
     cursor = position(source, method)
     hover = hover_text(lsp.hover(URI, *cursor))
-    assert hover and f"fn {method}(" in hover and "Box<T>" in hover, hover
+    signature = "map<U>" if method == "map" else method
+    assert hover and f"fn {signature}(" in hover and "Box<T>" in hover, hover
     locations = def_locations(lsp.goto_definition(URI, *cursor))
     assert locations and locations[0]["range"]["start"]["line"] == line, locations
 

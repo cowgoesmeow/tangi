@@ -1,86 +1,154 @@
-# Beagle review · 0.52.0 design boundary
+# Beagle review · 0.53.0 design boundary
 
-[Execution order](TASKS.md) · [Roadmap](README.md)
+[Execution order and external acceptance](TASKS.md) · [Roadmap](README.md) · [Previous decisions](https://github.com/cowgoesmeow/tangi/blob/v0.52.0/tangi-roadmap/BEAGLE.md)
 
-The design decisions below explain the 0.52.0 scope. See the [release notes](../CHANGELOG.md) for user-facing changes and [qualification results](TASKS.md#external-acceptance) for the limits of the migration.
+**Frozen design, not shipped behavior.** The fresh 0.52 port preserved the public shapes with workarounds. The goal now is to delete the workarounds without losing what they protected. Each numbered section corresponds to a finding from that port. Examples describe the target language.
 
 ## Simplification review
 
-| Collision | Resolution and regression to catch |
-|---|---|
-| `#[satisfies]` inference vs default return lint | Do not insert redundant annotations into fully context-typed methods. Removing an upstream requirement must expose lost inference rather than leave a silently detached signature. Extra members remain legal. |
-| `#[overload]` vs return fixes | A union annotation alone loses the input/result relationship. Keep arm types even with an explicit overall bound. Never apply a fix that changes a call's inferred result, contextual typing or public overload set. |
-| TypeScript interfaces vs runtime identity | A contract check cannot install methods on a record. If JS expects a callable member, require an actual field or class method. A structural interface is not a catch filter. |
-| Exception warnings vs async work | Reuse checked control flow. A catch around returning an unawaited promise does not handle its later rejection. Do not equate handling a rejected promise with inspecting a fulfilled `Err`. |
-| Privacy vs serialization | Omitting a field from a type does not remove a runtime property. Test nested records, spread, JSON and historical changes from JS. Redaction never silently changes codecs. |
-| Source checking vs deployed declarations | Derive the public contract before optimization. Use it for editor signatures, fixes, declaration emission and semantic invalidation. Do not infer the API again from optimized JS. |
-| Stable types vs stale executable code | Track actual codegen dependencies separately. An inlined body edit can require new consumer JS without a new public declaration. A moved origin can require a new map without a type change. |
-| Fast editor vs safe publication | Unsaved overlays belong to the editor. Only validated on-disk builds publish artifacts. A declaration-only build must not imply runtime output is fresh. |
+| Pressure | Use one mechanism | Avoid |
+|---|---|---|
+| Class constructors, generic callbacks, overloads, optional calls | One checked call contract: parameter positions, external names, omission, receiver, generic substitutions, result and source identity. Project it into signatures, diagnostics and declarations. | Inferring public APIs from emitted code, per-feature argument reordering or a second dispatch language. |
+| Native records and foreign libraries | Tangi owns native identity and absence. TSRS owns foreign operations, even midway through a chain. Cache the reference and result, not a reconstruction of the library. | A parallel TypeScript type system or special cases named after packages. |
+| Match, conditionals, overloads and spread | Reuse branch facts about reachable alternatives. Invalidate affected facts on assignment or possibly invalidating mutation. | Type-level match, generated structural predicates, assertions that manufacture evidence. |
+| Async code, schema literals, receiver calls and loops | Preserve evaluation order, context, suspension and source mapping in typed lowering before Oxc printing. | Post-processing text, synthetic async wrappers, blanket casts or blanket freezing. |
+| Check, build, watch and LSP | Reuse revision-aware semantic and generated validation results. Compare warm results with fresh output. | A second full build per check, stale editor answers, or a correctness check users must opt into. |
+
+**Breaking changes are deliberate.** Replace 0.52 `#[overload]` arm inference with written signatures. Migrate its examples, fixtures, declarations, fixes and editor support together. An explicit constructor defines its JS arguments; an ordinary record does not change construction style. Reject ambiguous nested options instead of silently flattening them. Provide before/after guidance, not a new migration command or permanent alternative syntax.
+
+**Complexity limits.** Share work across overloads, but never substitute a check against the broad union for verifying each contract. Preserve correlations without expanding unrelated unions. Keep cache keys sensitive to substitution, compilation target, resolution environment and dependency revisions; bound retention across edits. Diagnose an unprovable contract at its source instead of emitting `any` or changing runtime behavior. Measure before introducing another command, mode or abstraction.
 
 ## Decisions and acceptance cases
 
-### 01 · Structs, classes and contracts
+### 01 · Formatting cannot change a program
 
-Keep ordinary structs as records and inherent `impl` methods as standalone functions. `#[class]` supplies JS identity and prototype methods; `#[class(Base)]` supports concrete and abstract bases. Use Tangi construction for Tangi values and `new` for foreign constructors. Check explicit `super(...)` argument mapping against the base constructor, evaluate arguments once and forbid access to `self` before initialization. Verify `instanceof`, native Error ancestry and inherited abstract requirements in JS.
+`private values: Array<number> = []` must never become a field named `private`. Compare normalized parsed/lowered structure before writing changed output. Ignore spans, trivia and generated IDs, not identifiers, visibility, attributes, initializers or significant grouping. Preserve comments and directives separately. Reuse the initial parse, skip unchanged output and reject new parse failures. CLI and LSP must leave the original intact with a useful diagnostic on disagreement. Require idempotence and property-based round trips for syntax combinations, including every new construct below.
 
-Put `#[satisfies(A, B)]` on the declaration, never an impl block. Check the complete runtime-visible shape even when unused: fields, defaults, inherited members, function-valued fields and methods across blocks. Support functions, constants, types and enums where meaningful. Share compatible requirements, diagnose conflicts and offer missing-member fixes and navigation. Keep field types explicit. Recommend named parameters without redundant type annotations on context-typed methods. Contract checking neither widens the public type nor generates adapters. No new class grammar, named factory protocol or delegation machinery.
-
-### 02 · Exceptions and ownership
-
-Keep native throw, try/catch/finally, explicit `Result.try(() => work())` and existing `orThrow` behavior. Lower selective `catch (error: NotFoundError)` arms in order to one JS catch; rethrow the original unmatched value. Test primitive throws, subclasses, finally ordering and asynchronous rejection. Warn on identifiable unhandled throws or rejections across known call chains, respecting typed filters, explicit result conversion and exported boundaries. Never claim complete foreign throw inference. Allow project, file and local suppression through shared lint policy; no mandatory throws annotations or special lazy syntax.
-
-### 03 · Collections
-
-Use JS mutation and return semantics for native Array, Map and Set operations. Replace immutable `Map.set` and `Set.add` usage with `with`; use `without` for removal. Check readonly receivers. Cover native `getOrInsertComputed` where available, live `for (key, value) in map`, async iteration and explicit snapshots. Demonstrate mutation during iteration. No mutation markers, Entry abstraction or new sparse-array syntax.
-
-### 04 · Platform APIs
-
-Native names retain native behavior: `Date.now()` returns milliseconds; `new Date()` produces an object. Recommend Temporal for civil dates and time zones, with explicit target availability and no injected polyfill. Test constructor overloads, namespaces and generic platform APIs. Audit conflicting stdlib names and document replacements. Treat named foreign arguments as an investigation only: parameter renames and ambiguous overloads must not silently change calls.
-
-### 05 · Foreign type fidelity
-
-Keep lazy, cached references into TSRS for connected foreign expressions, preserving intermediate types for incomplete chains and Kysely-style completion. TSRS owns assignability, overloads, generics, conditional types, intersections, foreign brands and intentional `any`/`unknown`. Do not reinterpret a foreign brand as a native brand, invent a codec or accept a plain string where TSRS rejects it. Distinguish resolution failure from an intentionally unknown value. Exercise `AccessTokenClaims.exp`, `JwtRuntimeConfig.accessTokenTtlSeconds` and filtered `Type.values<Scope>()` without narrowing projections or tuple workarounds.
-
-### 06 · Runtime narrowing
-
-Use one runtime-checkability rule for `is`, `match error { is Error -> ..., _ -> ... }` and selective catches. No generated structural `Type.is`; use codecs for data validation. Accept explicitly declared predicates such as `value is string` only when both branches are justified. Leave imported predicates to TSRS. No inferred predicates or positive-only narrowing; partial tests can return Option or Result.
-
-### 07 · Services, privacy and secrets
-
-Use structs plus impl, closures and ordinary function fields, not methods inside record literals, DI or a service keyword. Only class-backed structs get `private` storage, lowered to JS `#` fields. Defaults are per instance. Prevent external construction requiring private data; use ordinary associated functions for authorized construction. Check private access against the emitting class's lexical scope. Unexported records provide no runtime secrecy.
-
-Use real allowlist projections for outbound data. Keep `#[sensitive]` and `Debug.inspect` redaction separate from configurable diagnostics at known logging and serialization sinks, including nested paths. `Secret.wrap` and explicit `Secret.reveal` protect against accidental disclosure with private storage and redacted string, JSON and supported inspection output. Test Bun and Node separately; do not promise hostile-inspection resistance. Keep wrappers through Mutation and Changes history. No implicit codec reveal, automatic record `toJSON`, or non-enumerable-field policy.
-
-### 08 · Generics and overloads
+### 02 · Constructor parameters are not fields
 
 ```tangi
-#[overload]
-export fn createRoster(team: Team) {
-    match team {
-        "mobility" -> createMobility(),
-        "attack" | "defense" -> createFlat(team),
+#[class(Error)]
+export struct ServiceError {
+    readonly code: string
+    details: Option<string>
+}
+
+impl ServiceError {
+    fn constructor(self.code, message: string, self.details = None, options: Option<ErrorOptions> = None) {
+        super(message, options)
+        self.name = "ServiceError"
     }
 }
 ```
 
-Opt in to deriving public overloads from one exhaustive finite dispatch. Preserve each arm's checked result and a safe union fallback for dynamic callers. Reject overlapping or ambiguous dispatch, arbitrary guards and erased type tests. Emit one runtime match. Check compatible imported overloaded contracts under each applicable input, not just against the union. No repeated signatures, function clauses or type-level match language.
+`message` and `options` are ordinary parameters, not storage. `self.code` binds a declared field, infers its type and initializes it after `super` and before subsequent user statements. Check defaults, readonly initialization and definite assignment on every successful path. Require exactly one valid `super` before using `self` in derived constructors. Test branching, early failure, unknown and duplicate bindings, missing initialization and pre-super access. Never panic on an invalid mapping. No automatic error naming.
 
-Support generic defaults, native and foreign constraints, contextual callbacks and `NoInfer<T>`. Verify a fallback cannot widen an inferred literal union, a schema determines handler input and output, and a map callback can still infer its result. No new inference attributes.
+### 03 · Preserve the JavaScript constructor
 
-### 09 · Async orchestration
+An explicit constructor gives positional JS and declaration signatures. Named Tangi calls preserve source evaluation order and use `undefined` for necessary interior gaps, not gratuitous trailing arguments. Derive imports from actual type and runtime uses, including thrown classes and base constructors. Verify `new ServiceError("E_IO", "read failed")`, `instanceof`, cause, private defaults per instance and declaration consumers through re-exports.
 
-Exercise projection cooldowns, stale timer ownership, forced updates, reposts, rejection recovery, cancellation and shutdown with controlled clocks and explicit event traces. Keep these policies in application code using ordinary promises, AbortSignal, collections and cleanup. Document sharing active work, serializing every write and replacing pending updates as distinct cookbook patterns. No SingleFlight, keyed queue, coalescer, supervisor, new scheduler or concurrency package in this scope. Revisit library extraction only after independent uses establish a common contract.
+Keep field-based construction for ordinary structs and plain classes without explicit constructors. A derived class without new required fields or an explicit constructor inherits its base call contract, including foreign overloads via TSRS; otherwise require an explicit constructor. No positional attribute, separate primary constructor or factory wrapper.
 
-### 10 · Declarations and fixes
+### 04 · A successful check covers generated code
 
-One semantic contract across TS, JS and `--emit dts`. Preserve portable foreign references; ask TSRS for representable inferred types and diagnose unnameable exports rather than silently widening. Verify declaration maps for reexports, fields, overloads, classes and generated members against actual TSX navigation into `.tg`. Map generated members to the source responsible for them. Use existing API snapshots and compatibility checks; support entry discovery from package exports, including subpaths, without removing explicit entries.
+Preserve contextual literals through temporaries, callbacks and branches. Add a precise annotation or `satisfies` only when needed. Mutable by default; `readonly` literals retain exact keys, tuple positions and values. `Map.empty<K, V>()` and `Set.empty<T>()` also take type arguments from context. Avoid accidental `never` and unnecessary empty arrays.
 
-Warn by default on missing public function return annotations, configurable by project. Share one edit between editor actions, `tangi check --fix --dry-run` and `tangi check --fix`. Respect complete contextual contracts. Only insert a nameable Tangi type after checking imports, shadowing, generic bindings and unchanged semantics in the combined overlay. Leave unsafe cases diagnostic-only with a reason. Verify a second fix does nothing. Test successful and rejected strict TS calls, emitted runtime behavior and property-based combinations of brands, defaults, optional fields, codecs, generics and derives.
+Validate emitted TypeScript bodies and public declarations in memory during `tangi check`, including affected dependents. Reuse results in build; update LSP in the background without publishing stale diagnostics. Recheck local bodies after private edits; invalidate callers when a dependency they consume changes, including inlined or reflected facts. Test malformed output, recovery and strict downstream calls without relying on `@ts-nocheck`. Map failures to source, distinguish compiler defects from foreign contract errors and expose both to agents. No `--fast` escape hatch without measurements.
 
-### 11 · Workspace builds
+### 05 · Foreign types stay foreign
 
-`check`, `build` and `watch` discover existing workspace membership and package exports. Inside a package select it and required Tangi dependencies; at the workspace root select all Tangi packages. Support `--workspace`, `-p`/`--package` and explicit entries. Keep the `tangi` source condition for Tangi siblings and `types` plus `import`/`default` for built consumers. No new manifest, arbitrary package scripts or application process management.
+Preserve foreign brands, conditional and mapped types, predicates, overloads, generic inference, constraints and intersections under TSRS. Ask it about the connected operation, including computed literal and symbol access, contextual callbacks, `#[satisfies]` and intermediate builder results. Do not demand spurious `Object` members or eagerly visit unrelated schema fields. Test accepted and rejected Effect, Zod, ArkType and Kysely calls; completion mid-chain, upstream contract drift and bounded cache retention matter as much as the final result.
 
-Reuse the session engine across CLI, watch and LSP, with bounded parallelism and persistent compatible caches. Track source, consumed interfaces, runtime output, declarations, codegen inputs and resolution independently. Invalidate conservatively on uncertain settings, compiler changes or foreign graph edits. Preserve unchanged timestamps. Compare cold and incremental diagnostics and artifacts after body, signature, inline, reflection, default, export-map, lockfile, delete and rename edits.
+```tangi
+const result = StandardSchema.validate(schema, raw) |> await
+```
 
-Publish coherent successful outputs; retain the last good dependent set on failure, report stale packages and allow independent packages to advance. Remove only obsolete compiler-owned files. Show reasons via `--explain` and `--explain --json`. Extend `doctor` for missing, stale, misresolved or conflicting outputs. Offer build/watch editor actions with automatic builds opt-in only. Test a clean checkout, simultaneous editor and CLI activity, failure and recovery. No mandatory daemon, `tangi dev`, or command execution through watch.
+Use `StandardSchema.Input<typeof schema>` and `StandardSchema.Output<typeof schema>`. Normalize sync and async validation to an awaited `Result` preserving issue paths. A successful thenable payload stays inside the success case, not implicitly awaited. Exercise distinct input/output types and an explicit decoder-side codec adapter. No inferred inverse for transforms.
+
+### 06 · Static tools see the literal
+
+A schema that works at runtime but falls back during bundling is a regression. Emit direct object and array literals when written as such; no helper, spread rewrite or IIFE that hides them from a static consumer. `readonly` is compile-time only. `Object.freeze` is explicit and shallow. Test emitted Oxc shapes, real ArkType precompilation with zero fallbacks and equivalent runtime output in both optimization modes. Include the emission decision in `--explain-optimizations`. No `#[static]`.
+
+### 07 · Generic calls, defaults and arity
+
+```tangi
+trait Repository {
+    fn transaction<T>(self, op: (Transaction) -> Promise<T>): Promise<T>;
+    fn recent(self, limit: Option<number> = None): Promise<Array<User>>;
+}
+```
+
+Support method and function generics, constraints including intersections and foreign types, defaults such as `<T: HasId = User>`, and explicit polymorphic callable fields such as `<T>((Transaction) -> Promise<T>) -> Promise<T>`. The caller chooses `T` on each invocation. Keep names for named calls, not structural identity. Preserve tuple rest forwarding, for example `fn admit<Args: Array<unknown>, T>(operation: (...Args) -> Promise<T>): (...Args) -> Promise<T>`. No unrestricted higher-rank inference.
+
+| Parameter | Omit? | Meaning |
+|---|---|---|
+| `limit: Option<number>` | No | The caller passes a value or `None`. |
+| `limit: Option<number> = None` | Yes | Omission means absence. |
+| `limit: number = 25` | Yes | The implementation supplies the default. |
+| `limit: number \| null` | No | `null` is a value, not absence. |
+
+A contract with an omittable argument can use a concrete implementation default when every legal call remains compatible. Respect foreign optionality. Test omission, explicit `undefined` from JS, null, reordered named calls and observable argument count. No `= _` syntax.
+
+### 08 · Aliases, intersections and one absence representation
+
+Resolve transparent aliases lazily with cycle detection and shared canonical identity. Keep readable alias names, brands, opacity and readonly distinctions. Independent symbol identities survive import aliases and re-exports without duplicate TS declarations. Combine compatible native requirements; diagnose contradictory required fields. Use `Override` for deliberate replacement. Hand foreign intersections to TSRS.
+
+`Option<P | null>` distinguishes `None` (omitted), `Some(null)` (present clear) and `Some(value)` (present update) when `P` excludes `undefined`. Keep domain mutation intent in `Mutation` and `FieldMutation`. Carry representability constraints through generic construction and instantiation: reject `Option<Option<T>>` and aliases or substitutions that admit indistinguishable `Some(undefined)`. No implicit boxing or flattening. Test generic vice-slot data through check, declaration and execution.
+
+### 09 · Promise ownership and optional calls
+
+Native `.then`, `.catch` and `.finally` operate on a promise without an intervening await or E026. Use TSRS for `Promise.all` with tuples and dynamic arrays, `allSettled`, `any`, `race`, `resolve` and `reject`. `Promise.props({ user: fetchUser(), roles: fetchRoles() })` joins a statically named record through one tuple join. Preserve start order and result names; elide reconstruction only when unobservable. It does not bound concurrency.
+
+Use `Promise.detach` with an explicit rejection handler; report handler failures through the host. `Promise.ignore` deliberately suppresses rejection. Warn by default on floating promises and async-as-void callbacks. Suggest ownership choices without automatically inserting `await` or `async`.
+
+Support `?.()`, optional member access and native `.call`, `.apply`, `.bind`. Evaluate the receiver once, preserve `this`, skip argument side effects on absent calls and keep one short-circuit absence layer. Do not auto-bind extracted methods. Distinguish an absent receiver from a missing method.
+
+### 10 · Preserve observable suspension
+
+A direct promise return preserves identity; an async function has its own promise. Never turn a synchronous throw into rejection, or add a microtask via a synthetic async IIFE. Lower branches and early exits in the owning frame. Compare traces for direct return, explicit await, rejected calls, `try`/`finally`, stale timers, refresh replacement and shutdown using deterministic scheduling. Keep application concurrency policy out of the standard library.
+
+### 11 · Ordinary JavaScript data and control flow
+
+Add `while`, `loop`, `break` and `continue`; only `loop` accepts `break expr`. Check exit type joins and nearest-loop control flow. No labels or `do while`. Distinguish `{}` as empty record data from `()` as unit and TS `{}` as non-nullish. Express an empty string-keyed payload with `Record<string, never>`.
+
+Resolve Tangi operations first, then delegate JS-backed arrays, maps, dates and strings to TSRS, respecting readonly and target availability. Cover negative `.slice`, `Object.hasOwn`, `Object.entries`/`fromEntries`, `Reflect.ownKeys`/`get` and `Array.isArray`. Add `Object.isPlainObject` with tests for null prototypes, arrays and class instances. Preserve sparse JS behavior; derived array codecs check density. No polyfills, `Array.isDense` or generated structural `Type.is`. Runtime `is` needs real evidence, such as a primitive, class or `Array<unknown>`, not an element-type assertion.
+
+```tangi
+#[satisfies(ReadonlyArray<PathDefinition>)]
+export const paths = readonly [
+    { name: "home", path: "/" },
+    { name: "settings", path: "/settings" },
+]
+```
+
+Check catalog shape without widening its literals. Support `T["field"]`, `Settings[K]`, `Type.Key<T>`, `Type.Value<T>`, `Type.Element<T>` and deterministic `Type.keys<T>()` / `Type.values<T>()` for finite supported types. Test exact tuple results and invalid keys in both languages. No general compile-time evaluator or new expression-level `satisfies`.
+
+### 12 · Structural dispatch, spreads and overloads
+
+Match required properties in source order using patterns such as `{ members }` and `{ subteams }`. Distinguish inherited membership (`in`) from own presence (`Object.hasOwn`). Do not infer exclusion merely because an open structural type does not declare a field. Check overlapping and optional shapes conservatively for reachability and exhaustiveness. Prefer explicit discriminants when the producer controls the model. Use `Option<FlatTeam>` projections or imported TS predicates rather than a new predicate language.
+
+Distribute record spreads over union alternatives without mixing their fields. Preserve JS own enumerable keys, including symbols, getter order, presence and overwrite order. Do not promise prototype preservation or generic `T -> T` for a spread that loses refinements. Test the dual/three-team roster distinction with extra fields and ambiguous input. Use a separate function where a stronger promise cannot be established.
+
+#### Overload declarations
+
+```tangi
+export fn read(path: string): Promise<Uint8Array>;
+export fn read(path: string, encoding: "utf8"): Promise<string>;
+export fn read(path: string, encoding: "json"): Promise<JsonValue>;
+
+export async fn read(path, encoding) {
+    match encoding {
+        None -> readBytes(path) |> await,
+        Some("utf8") -> readText(path) |> await,
+        Some("json") -> readJson(path) |> await,
+    }
+}
+```
+
+1. Adjacent semicolon signatures, consistent explicit visibility and exactly one body, except declaration-only contracts such as traits. Apply to functions, methods, constructors and generic signatures. Infer body parameters, omission and result constraints from the written contracts; allow compatible explicit annotations. Declare generic binders explicitly when referenced in the body. Public return lint and fixes must respect the written set.
+2. Only public signatures participate in calls. Resolve by legal arity, argument names, constraints and types in declaration order. Diagnose duplicate, shadowed, ambiguous and incompatible overlapping signatures. Named arguments lower to positions; erased brands and parameter names are not runtime discriminants.
+3. Keep the surviving argument tuples together. Recommend `match` on a discriminant; equivalent ordinary control flow works. For `send("email", address, subject, body)` versus `send("sms", phone, body)`, narrowing the channel also narrows destination and required slots. Check every reachable return against each applicable signature, including promised results. A `string -> number` / `number -> string` implementation returning its input must fail. Emit one body with only developer-written dispatch.
+4. Distribute finite unions when every possible call is covered. Expose a safe union fallback to TS callers where representable without widening the accepted calls. A union of valid argument tuples is not a tuple of independent unions. Reject the latter if any combination fails. Never publish the implementation signature as a shortcut. Keep foreign resolution with TSRS.
+5. Filter completion and signature help as arguments arrive. Hover shows the selected contract; navigation reaches the declaration and body. Distinguish references by selected signature. Include candidates, substitutions and rejection reasons in structured diagnostics. Test invalid prefixes, named calls and dynamic arguments as well as successful calls.
+
+Use indexed maps for simple key-to-result relationships and defaults for genuinely optional values. No `#[preserve_variant]`, `#[returns]`, function clauses, hidden runtime tags or inferred public overloads from arbitrary bodies.

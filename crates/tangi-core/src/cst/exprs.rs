@@ -93,9 +93,14 @@ impl<'src> CstParser<'src> {
         {
             self.builder
                 .start_node_at(checkpoint, SyntaxKind::BINARY_EXPR.into());
+            let runtime_test = self.at_identifier("is");
             self.bump();
             self.eat_trivia();
-            self.branch(Self::parse_additive_expr);
+            if runtime_test {
+                self.branch(Self::parse_type_expr);
+            } else {
+                self.branch(Self::parse_additive_expr);
+            }
             self.builder.finish_node();
             self.extend_chain();
         }
@@ -143,6 +148,29 @@ impl<'src> CstParser<'src> {
         loop {
             self.eat_trivia();
             match self.current_kind() {
+                Some(TokenKind::Question) if self.peek_is(&TokenKind::Dot) => {
+                    self.builder
+                        .start_node_at(checkpoint, SyntaxKind::UNARY_EXPR.into());
+                    self.bump();
+                    self.eat_trivia();
+                    self.expect(&TokenKind::Dot);
+                    self.builder.finish_node();
+                    self.eat_trivia();
+                    if !self.at_any(&[
+                        TokenKind::LeftParen,
+                        TokenKind::LeftBracket,
+                        TokenKind::LessThan,
+                    ]) {
+                        self.builder
+                            .start_node_at(checkpoint, SyntaxKind::MEMBER_EXPR.into());
+                        if self.at_member_name() {
+                            self.bump();
+                        } else {
+                            self.expect_ident();
+                        }
+                        self.builder.finish_node();
+                    }
+                }
                 Some(TokenKind::Question) => {
                     self.builder
                         .start_node_at(checkpoint, SyntaxKind::UNWRAP_EXPR.into());
@@ -274,6 +302,14 @@ impl<'src> CstParser<'src> {
     fn parse_primary_expr(&mut self) {
         match self.current_kind() {
             Some(TokenKind::For) => self.parse_for_expr(),
+            Some(TokenKind::While) => self.parse_while_expr(),
+            Some(TokenKind::Loop) => self.parse_loop_expr(),
+            Some(TokenKind::Break) => self.parse_break_expr(),
+            Some(TokenKind::Continue) => {
+                self.builder.start_node(SyntaxKind::CONTINUE_EXPR.into());
+                self.bump();
+                self.builder.finish_node();
+            }
             Some(TokenKind::Throw) => {
                 self.builder.start_node(SyntaxKind::THROW_EXPR.into());
                 self.bump();
@@ -729,6 +765,8 @@ impl<'src> CstParser<'src> {
                 self.eat_trivia();
                 self.parse_expr();
             }
+        } else if self.at(&TokenKind::DotDotDot) {
+            self.parse_value_spread();
         } else {
             self.parse_expr();
         }
@@ -782,7 +820,7 @@ impl<'src> CstParser<'src> {
 
         self.expect(&TokenKind::LeftParen);
         self.eat_trivia();
-        self.parse_comma_separated(Self::parse_param, &TokenKind::RightParen);
+        self.parse_comma_separated(Self::parse_arrow_param, &TokenKind::RightParen);
         self.expect(&TokenKind::RightParen);
         self.eat_trivia();
         if self.at(&TokenKind::ThinArrow) {
@@ -794,6 +832,30 @@ impl<'src> CstParser<'src> {
         self.eat_trivia();
         self.parse_expr();
 
+        self.builder.finish_node();
+    }
+
+    fn parse_arrow_param(&mut self) {
+        if !self.at(&TokenKind::DotDotDot) {
+            self.parse_param();
+            return;
+        }
+        self.builder.start_node(SyntaxKind::PARAM.into());
+        self.bump();
+        self.eat_trivia();
+        self.expect_binding_name();
+        self.eat_trivia();
+        if self.at(&TokenKind::Colon) {
+            self.bump();
+            self.eat_trivia();
+            self.parse_type_expr();
+            self.eat_trivia();
+        }
+        if !self.at(&TokenKind::RightParen)
+            && !(self.at(&TokenKind::Comma) && self.peek_is(&TokenKind::RightParen))
+        {
+            self.error("a rest parameter must be last and cannot have a default");
+        }
         self.builder.finish_node();
     }
 
@@ -1123,7 +1185,7 @@ impl<'src> CstParser<'src> {
             return false;
         }
         let first = &self.tokens[i].kind;
-        if matches!(first, TokenKind::DotDotDot) {
+        if matches!(first, TokenKind::DotDotDot | TokenKind::RightBrace) {
             return true;
         }
         if !first.can_name_property() && !matches!(first, TokenKind::String(_)) {
@@ -1181,6 +1243,44 @@ impl<'src> CstParser<'src> {
     }
 
     // ── Block Expression ─────────────────────────────────────────
+    fn parse_while_expr(&mut self) {
+        self.builder.start_node(SyntaxKind::WHILE_EXPR.into());
+        self.bump();
+        self.eat_trivia();
+        self.builder.start_node(SyntaxKind::GROUPED_EXPR.into());
+        self.parse_expr();
+        self.builder.finish_node();
+        self.eat_trivia();
+        self.parse_block_expr();
+        self.builder.finish_node();
+    }
+
+    fn parse_loop_expr(&mut self) {
+        self.builder.start_node(SyntaxKind::LOOP_EXPR.into());
+        self.bump();
+        self.eat_trivia();
+        self.parse_block_expr();
+        self.builder.finish_node();
+    }
+
+    fn parse_break_expr(&mut self) {
+        self.builder.start_node(SyntaxKind::BREAK_EXPR.into());
+        self.bump();
+        self.eat_trivia();
+        if !self.preceded_by_newline()
+            && !self.at_end()
+            && !self.at_any(&[
+                TokenKind::RightBrace,
+                TokenKind::RightParen,
+                TokenKind::Comma,
+                TokenKind::Semicolon,
+            ])
+        {
+            self.parse_expr();
+        }
+        self.builder.finish_node();
+    }
+
     fn parse_for_expr(&mut self) {
         self.builder.start_node(SyntaxKind::FOR_EXPR.into());
         self.bump();

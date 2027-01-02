@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { initSync, compile, version } from "../../.compiler/tangi_wasm.js";
-import { examples } from "./examples";
+import { digitsSchema, examples } from "./examples";
 import api from "../../.compiler/api.json";
 
 initSync({ module: readFileSync(new URL("../../.compiler/tangi_wasm_bg.wasm", import.meta.url)) });
@@ -55,7 +55,9 @@ for (const example of examples) {
       ? new Response("A local response")
       : example.fixture === "record"
         ? { tea: 4, coffee: 6 }
-        : undefined;
+        : example.fixture === "schema"
+          ? digitsSchema()
+          : undefined;
   const result = await exports.sample(fixture);
   assert.equal(String(result), example.expected, `${example.module} result`);
   if (example.module === "Debug") {

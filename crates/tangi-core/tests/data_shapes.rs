@@ -333,3 +333,79 @@ if (false) {
 "#,
     );
 }
+
+#[test]
+fn readonly_catalogs_flow_to_readonly_array_views_without_losing_field_checks() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"
+type Station = { name: string, route: string }
+const stations = readonly [{ name: "Alpha", route: "/alpha" }, { name: "Beta", route: "/beta" }]
+export fn candidates(): ReadonlyArray<Station> { stations }
+export fn view(input: ReadonlyArray<Readonly<Station>>): ReadonlyArray<Station> { input }
+"#;
+    let good = compile(dir.path(), source);
+    assert!(!good.has_errors(), "{:?}", good.diagnostics);
+    let mutable = compile(
+        dir.path(),
+        &source.replace(
+            "candidates(): ReadonlyArray<Station>",
+            "candidates(): Array<Station>",
+        ),
+    );
+    assert!(
+        mutable.has_errors(),
+        "a readonly catalog must not become a mutable array"
+    );
+    let wrong = compile(dir.path(), &source.replace("route: \"/alpha\"", "route: 1"));
+    assert!(
+        wrong.has_errors(),
+        "a readonly view must still verify every field type"
+    );
+}
+
+#[test]
+fn foreign_record_lookups_require_the_original_pure_string_index_contract() {
+    let dir = tempfile::tempdir().unwrap();
+    for (annotation, accepted) in [
+        ("{ [key: string]: number }", true),
+        ("{ readonly [key: string]: number }", true),
+        ("{ [key: number]: number }", false),
+        ("{ [key: string]: number; named: number }", false),
+    ] {
+        fs::write(dir.path().join("foreign.ts"),
+            format!("export declare const dictionary: {annotation};\nexport type Dictionary = {annotation};")).unwrap();
+        for expression in [
+            "Record.get(dictionary, key)",
+            "dictionary |> Record.get(key)",
+        ] {
+            let source = format!(
+                "import {{ dictionary }} from \"./foreign\"\nexport fn lookup(key: string) {{ {expression} }}"
+            );
+            let compiled = compile(dir.path(), &source);
+            assert_eq!(
+                !compiled.has_errors(),
+                accepted,
+                "{annotation}: {:?}",
+                compiled.diagnostics
+            );
+            if !accepted {
+                assert!(
+                    compiled
+                        .diagnostics
+                        .iter()
+                        .any(|diagnostic| diagnostic.message.contains("Record")),
+                    "{:?}",
+                    compiled.diagnostics
+                );
+            }
+        }
+        let source = "import { Dictionary } from \"./foreign\"\nexport fn lookup(dictionary: Dictionary, key: string) { Record.get(dictionary, key) }";
+        let compiled = compile(dir.path(), source);
+        assert_eq!(
+            !compiled.has_errors(),
+            accepted,
+            "{annotation}: {:?}",
+            compiled.diagnostics
+        );
+    }
+}

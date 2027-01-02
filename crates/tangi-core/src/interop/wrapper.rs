@@ -1,4 +1,5 @@
 //! Boundary type wrapping: converts TypeScript types to Tangi types at the import boundary.
+use std::collections::HashMap;
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -9,10 +10,10 @@ use super::{TsType, Type};
 
 use crate::type_layout;
 
-fn wrap_parameter(param: &TsType, optional: bool) -> Type {
-    let ty = wrap_boundary_type_at(param, true);
+fn wrap_parameter(param: &TsType, optional: bool, scope: Option<&HashMap<String, Type>>) -> Type {
+    let ty = wrap_boundary_type_at(param, true, scope);
     if optional && matches!(param, TsType::Union(parts) if parts.contains(&TsType::Null)) {
-        Type::Settable(Arc::new(wrap_non_null_inner(param)))
+        Type::Settable(Arc::new(wrap_non_null_inner(param, scope)))
     } else if optional && !matches!(param, TsType::Rest(_)) {
         Type::option_of(ty.unwrap_option())
     } else {
@@ -26,11 +27,19 @@ fn wrap_parameter(param: &TsType, optional: bool) -> Type {
 /// - `T | null | undefined` -> `Option<T | null>`
 /// - `any` -> `unknown`
 pub fn wrap_boundary_type(ts_type: &TsType) -> Type {
-    wrap_boundary_type_at(ts_type, false)
+    wrap_boundary_type_at(ts_type, false, None)
 }
 
-fn wrap_boundary_type_at(ts_type: &TsType, patch: bool) -> Type {
-    let wrap = |ty: &TsType| wrap_boundary_type_at(ty, patch);
+pub(crate) fn wrap_boundary_type_scoped(ts_type: &TsType, scope: &HashMap<String, Type>) -> Type {
+    wrap_boundary_type_at(ts_type, false, Some(scope))
+}
+
+fn wrap_boundary_type_at(
+    ts_type: &TsType,
+    patch: bool,
+    scope: Option<&HashMap<String, Type>>,
+) -> Type {
+    let wrap = |ty: &TsType| wrap_boundary_type_at(ty, patch, scope);
     match ts_type {
         TsType::Primitive(name) => match name.as_str() {
             "string" => Type::String,
@@ -50,6 +59,10 @@ fn wrap_boundary_type_at(ts_type: &TsType, patch: bool) -> Type {
         TsType::Any | TsType::Unknown | TsType::This => Type::Unknown,
 
         TsType::TangiNamed(name) => Type::Named(name.clone()),
+        TsType::TypeParameter(name) => scope
+            .and_then(|scope| scope.get(name))
+            .cloned()
+            .unwrap_or_else(|| Type::Named(name.clone())),
         TsType::Named(name) => {
             // Single uppercase letter = generic type variable (T, U, S)
             if name.len() == 1 && name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
@@ -65,10 +78,16 @@ fn wrap_boundary_type_at(ts_type: &TsType, patch: bool) -> Type {
 
         TsType::Generic { name, args } => {
             match name.as_str() {
-                "Array" | "ReadonlyArray" if args.len() == 1 => {
-                    Type::Array(Arc::new(wrap(&args[0])))
+                "Array" if args.len() == 1 => Type::Array(Arc::new(wrap(&args[0]))),
+                "ReadonlyArray" if args.len() == 1 => {
+                    Type::readonly(Type::Array(Arc::new(wrap(&args[0]))))
                 }
+                "Readonly" if args.len() == 1 => Type::readonly(wrap(&args[0])),
                 "Promise" if args.len() == 1 => Type::Promise(Arc::new(wrap(&args[0]))),
+                "globalThis.Awaited" if args.len() == 1 => Type::Applied {
+                    name: crate::type_layout::TYPE_AWAITED.into(),
+                    args: vec![wrap(&args[0])].into(),
+                },
                 // TangiOption<T> → Option<T> (our probe wrapper for Option)
                 "TangiOption" if args.len() == 1 => Type::option_of(wrap(&args[0])),
                 // TS Record<K, V> → Tangi RecordMap<K, V> (plain-object map)
@@ -80,16 +99,16 @@ fn wrap_boundary_type_at(ts_type: &TsType, patch: bool) -> Type {
                 "Dispatch" if args.len() == 1 => {
                     let inner = unwrap_set_state_action(&args[0]);
                     Type::Function {
-                        params: vec![wrap_boundary_type(inner)],
+                        params: vec![wrap(inner)],
                         return_type: Arc::new(Type::Unit),
                         required_params: 1,
                     }
                 }
-                _ => wrap_foreign_application(name, args),
+                _ => wrap_foreign_application(name, args, scope),
             }
         }
 
-        TsType::Union(parts) => wrap_union_boundary_at(parts, patch),
+        TsType::Union(parts) => wrap_union_boundary_at(parts, patch, scope),
 
         TsType::Function {
             params,
@@ -98,9 +117,9 @@ fn wrap_boundary_type_at(ts_type: &TsType, patch: bool) -> Type {
             let required_params = params.iter().filter(|p| !p.optional).count();
             let wrapped_params: Vec<Type> = params
                 .iter()
-                .map(|p| wrap_parameter(&p.ty, p.optional))
+                .map(|p| wrap_parameter(&p.ty, p.optional, scope))
                 .collect();
-            let wrapped_return = wrap_boundary_type(return_type);
+            let wrapped_return = wrap_boundary_type_at(return_type, false, scope);
             Type::Function {
                 params: wrapped_params,
                 return_type: Arc::new(wrapped_return),
@@ -116,7 +135,7 @@ fn wrap_boundary_type_at(ts_type: &TsType, patch: bool) -> Type {
                 .iter()
                 .map(|f| {
                     let ty = if patch && f.preserves_clear() {
-                        Type::Settable(Arc::new(wrap_non_null_inner(&f.ty)))
+                        Type::Settable(Arc::new(wrap_non_null_inner(&f.ty, scope)))
                     } else if f.optional {
                         // Optional reads retain null, while absence is undefined.
                         Type::option_of(wrap(&f.ty).unwrap_option())
@@ -148,8 +167,15 @@ fn wrap_boundary_type_at(ts_type: &TsType, patch: bool) -> Type {
     }
 }
 
-fn wrap_foreign_application(name: &str, args: &[TsType]) -> Type {
-    let wrapped: Vec<_> = args.iter().map(wrap_boundary_type).collect();
+fn wrap_foreign_application(
+    name: &str,
+    args: &[TsType],
+    scope: Option<&HashMap<String, Type>>,
+) -> Type {
+    let wrapped: Vec<_> = args
+        .iter()
+        .map(|arg| wrap_boundary_type_at(arg, false, scope))
+        .collect();
     // Unresolved placeholders participate in inference, not name comparisons.
     let display = if wrapped.iter().any(contains_placeholder_param) {
         name.to_owned()
@@ -267,26 +293,30 @@ pub fn inject_implicit_object_methods(fields: &mut Vec<(String, Type)>) {
 }
 
 /// Preserve null as a value; only undefined introduces Option.
-fn wrap_union_boundary_at(parts: &[TsType], patch: bool) -> Type {
+fn wrap_union_boundary_at(
+    parts: &[TsType],
+    patch: bool,
+    scope: Option<&HashMap<String, Type>>,
+) -> Type {
     let has_undefined = parts.contains(&TsType::Undefined);
     let payload: Vec<&TsType> = parts
         .iter()
         .filter(|p| !matches!(p, TsType::Undefined))
         .collect();
     let inner = if payload.len() == 1 {
-        wrap_boundary_type_at(payload[0], patch)
+        wrap_boundary_type_at(payload[0], patch, scope)
     } else if payload.is_empty() {
         return Type::Undefined;
     } else if payload.len() == 2
-        && let Some(result) = try_parse_result_union(&payload)
+        && let Some(result) = try_parse_result_union(&payload, scope)
     {
         result
-    } else if let Some(merged) = try_merge_object_union(&payload, patch) {
+    } else if let Some(merged) = try_merge_object_union(&payload, patch, scope) {
         merged
     } else {
         let mut members = Vec::with_capacity(payload.len());
         for part in payload {
-            let member = wrap_boundary_type_at(part, patch);
+            let member = wrap_boundary_type_at(part, patch, scope);
             if !members.contains(&member) {
                 members.push(member);
             }
@@ -325,7 +355,11 @@ fn wrap_union_boundary_at(parts: &[TsType], patch: bool) -> Type {
 /// Returns None if any member is not an object or if there are no common fields.
 ///
 /// Example: `{ data: A, error: null } | { data: B, error: E }` → `Record { data: A|B, error: null|E }`
-fn try_merge_object_union(parts: &[&TsType], patch: bool) -> Option<Type> {
+fn try_merge_object_union(
+    parts: &[&TsType],
+    patch: bool,
+    scope: Option<&HashMap<String, Type>>,
+) -> Option<Type> {
     use super::ts_types::ObjectField;
     use std::collections::HashMap;
 
@@ -393,12 +427,12 @@ fn try_merge_object_union(parts: &[&TsType], patch: bool) -> Option<Type> {
         } else {
             TsType::Union(field_types)
         };
-        let ty = wrap_boundary_type_at(&merged_ts, patch);
+        let ty = wrap_boundary_type_at(&merged_ts, patch, scope);
         let merged_ty = if any_optional
             && patch
             && matches!(&merged_ts, TsType::Union(parts) if parts.contains(&TsType::Null))
         {
-            Type::Settable(Arc::new(wrap_non_null_inner(&merged_ts)))
+            Type::Settable(Arc::new(wrap_non_null_inner(&merged_ts, scope)))
         } else if any_optional {
             Type::option_of(ty.unwrap_option())
         } else {
@@ -420,7 +454,10 @@ fn try_merge_object_union(parts: &[&TsType], patch: bool) -> Option<Type> {
 
 /// Try to detect the Result discriminated union pattern:
 /// `{ ok: true, value: T } | { ok: false, error: E }` → `Result<T, E>`
-fn try_parse_result_union(parts: &[&TsType]) -> Option<Type> {
+fn try_parse_result_union(
+    parts: &[&TsType],
+    scope: Option<&HashMap<String, Type>>,
+) -> Option<Type> {
     if parts.len() != 2 {
         return None;
     }
@@ -452,7 +489,7 @@ fn try_parse_result_union(parts: &[&TsType]) -> Option<Type> {
         if slot.is_some() {
             return None;
         }
-        *slot = Some(wrap_boundary_type(&payload.ty));
+        *slot = Some(wrap_boundary_type_at(&payload.ty, false, scope));
     }
 
     if let (Some(ok), Some(err)) = (ok_type, err_type) {
@@ -464,7 +501,7 @@ fn try_parse_result_union(parts: &[&TsType]) -> Option<Type> {
 
 /// Extract the non-null/non-undefined inner type and wrap it.
 /// For `T | null` returns wrapped T. For bare `null` returns Unit.
-fn wrap_non_null_inner(ty: &TsType) -> Type {
+fn wrap_non_null_inner(ty: &TsType, scope: Option<&HashMap<String, Type>>) -> Type {
     match ty {
         // Use the same normalization as required fields: native projection can
         // supply boolean while declaration decoding supplies false | true.
@@ -478,11 +515,11 @@ fn wrap_non_null_inner(ty: &TsType) -> Type {
             if payload.is_empty() {
                 Type::Unit
             } else {
-                wrap_union_boundary_at(&payload, true)
+                wrap_union_boundary_at(&payload, true, scope)
             }
         }
         TsType::Null | TsType::Undefined => Type::Unit,
-        other => wrap_boundary_type_at(other, true),
+        other => wrap_boundary_type_at(other, true, scope),
     }
 }
 

@@ -937,7 +937,7 @@ type Mapper = (number) -> Option<number | null>
 export fn direct(xs: Array<number>, mapper: Mapper) { Array.filterMap(xs, mapper) }
 export fn piped(xs: Array<number>, mapper: Mapper) { xs |> Array.filterMap(mapper) }
 export fn inline(xs: Array<number>, mapper: Mapper) { Array.filterMap(xs, (n) => mapper(n)) }
-export fn loop(xs: Array<number>, mapper: (number) -> number): Array<number> {
+export fn mappedLoop(xs: Array<number>, mapper: (number) -> number): Array<number> {
     Array.filterMap(xs, (n) => Some(mapper(n)))
 }
 export fn typedLoop(xs: Array<number>, mapper: (number) -> number): Array<number> {
@@ -1017,7 +1017,7 @@ for (const filter of [direct, piped, inline]) {
     const nullable = filter([1], () => null);
     assert(nullable.length === 1 && nullable[0] === null);
 }
-for (const filter of [direct, piped, inline, loop, typedLoop]) {
+for (const filter of [direct, piped, inline, mappedLoop, typedLoop]) {
     equal(filter(large, n => n * 2), large.map(n => n * 2));
     equal(filter([], () => { throw Error("empty callback"); }), []);
     const sparse = [1, , 3] as number[];

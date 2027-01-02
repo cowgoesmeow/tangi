@@ -52,6 +52,8 @@ pub enum TsType {
     Named(String),
     /// A Tangi declaration whose nominal identity survived native inference.
     TangiNamed(String),
+    /// A native checker type parameter, distinct from a nominal name.
+    TypeParameter(String),
     /// Check the fields of a closed intersection, but pass the SDK value
     /// through unchanged. Its members may refer to private declarations.
     NamedIntersection {
@@ -109,9 +111,10 @@ pub fn ts_type_to_string(ty: &TsType) -> String {
         TsType::Undefined => "undefined".to_string(),
         TsType::Any => "any".to_string(),
         TsType::Unknown => "unknown".to_string(),
-        TsType::Named(n) | TsType::TangiNamed(n) | TsType::NamedIntersection { name: n, .. } => {
-            n.clone()
-        }
+        TsType::Named(n)
+        | TsType::TangiNamed(n)
+        | TsType::TypeParameter(n)
+        | TsType::NamedIntersection { name: n, .. } => n.clone(),
         TsType::Generic { name, args } => {
             let args_str: Vec<String> = args.iter().map(ts_type_to_string).collect();
             format!("{}<{}>", name, args_str.join(", "))

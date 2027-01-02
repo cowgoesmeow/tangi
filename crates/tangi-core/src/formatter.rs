@@ -21,14 +21,15 @@ pub const MAX_WIDTH: usize = 100;
 pub enum FormatError {
     Parse(crate::cst::CstError),
     UnsafeComment { offset: usize },
+    UnsafeStructure { offset: usize, reason: String },
 }
 
-/// Format a parseable file, refusing to write if any comment would be lost.
+/// Format a parseable file, refusing changes to its program or comments.
 pub fn format(source: &str) -> Option<String> {
     format_with_error(source).ok()
 }
 
-/// Format with the first parse error or the first comment that would change.
+/// Format with a diagnostic when syntax, program structure or comments are unsafe.
 pub fn format_with_error(source: &str) -> Result<String, FormatError> {
     let tokens = Lexer::new(source).tokenize_with_trivia();
     let extra = ModuleExtra::from_tokens(source, &tokens);
@@ -37,6 +38,7 @@ pub fn format_with_error(source: &str) -> Result<String, FormatError> {
         return Err(FormatError::Parse(error.clone()));
     }
     let root = parse.syntax();
+    let program = parsed_program(&root, source)?;
     let mut formatter = Formatter::new(source, extra);
     let doc = formatter.fmt_node(&root);
     let rendered = doc.pretty_print(MAX_WIDTH);
@@ -47,20 +49,24 @@ pub fn format_with_error(source: &str) -> Result<String, FormatError> {
     while result.ends_with("\n\n") {
         result.pop();
     }
-    if result != source && !formatter.comments.is_empty() {
-        let output = Lexer::new(&result).tokenize_with_trivia();
-        let after = output
-            .iter()
-            .filter(|t| {
+    if result == source {
+        return Ok(result);
+    }
+    let output = verify_structure(&program, source, &result)?;
+    if !formatter.comments.is_empty() {
+        let mut after = output
+            .descendants_with_tokens()
+            .filter_map(|element| element.into_token())
+            .filter(|token| {
                 matches!(
-                    crate::syntax::token_kind_to_syntax(&t.kind),
+                    token.kind(),
                     SyntaxKind::COMMENT | SyntaxKind::BLOCK_COMMENT
                 )
-            })
-            .map(|t| result[t.span.start..t.span.end].trim_end());
-        let mut after = after;
+            });
         for &span in &formatter.comments {
-            if after.next() != Some(formatter.text(span).trim_end()) {
+            if after.next().as_ref().map(|token| token.text().trim_end())
+                != Some(formatter.text(span).trim_end())
+            {
                 return Err(FormatError::UnsafeComment {
                     offset: span.start as usize,
                 });
@@ -73,6 +79,342 @@ pub fn format_with_error(source: &str) -> Result<String, FormatError> {
         }
     }
     Ok(result)
+}
+
+impl std::fmt::Display for FormatError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Parse(error) => write!(f, "parse error: {}", error.message),
+            Self::UnsafeComment { .. } => {
+                f.write_str("formatting refused: a comment would change; source left unchanged")
+            }
+            Self::UnsafeStructure { reason, .. } => {
+                write!(f, "formatting refused: {reason}; source left unchanged")
+            }
+        }
+    }
+}
+
+/// Compare lowered programs, not a token bag: punctuation may be optional,
+/// but grouping, names, visibility, attributes and initializers are not.
+/// The original CST is reused rather than reparsing the input.
+fn parsed_program(
+    root: &SyntaxNode,
+    source: &str,
+) -> Result<crate::parser::ast::Program, FormatError> {
+    crate::lower::lower_program(root, source).map_err(|errors| {
+        let error = errors.into_iter().next().expect("lowering failed");
+        FormatError::Parse(crate::cst::CstError {
+            message: error.message,
+            span: error.span,
+            kind: error.kind,
+        })
+    })
+}
+
+fn verify_structure(
+    before: &crate::parser::ast::Program,
+    source: &str,
+    output: &str,
+) -> Result<SyntaxNode, FormatError> {
+    let parse = CstParser::new(output, Lexer::new(output).tokenize_with_trivia()).parse();
+    if let Some(error) = parse.errors.first() {
+        return Err(FormatError::UnsafeStructure {
+            offset: 0,
+            reason: format!("formatted output does not parse: {}", error.message),
+        });
+    }
+    let root = parse.syntax();
+    let after = parsed_program(&root, output).map_err(|error| FormatError::UnsafeStructure {
+        offset: 0,
+        reason: format!("formatted output does not parse: {error}"),
+    })?;
+    if normalized_program(before, source) != normalized_program(&after, output) {
+        return Err(FormatError::UnsafeStructure {
+            offset: 0,
+            reason: "formatted output changes the parsed program".into(),
+        });
+    }
+    Ok(root)
+}
+
+fn normalized_program(program: &crate::parser::ast::Program, source: &str) -> serde_json::Value {
+    use std::collections::HashSet;
+
+    fn collect_written_gensym_references(
+        value: &serde_json::Value,
+        source: &str,
+        written: &mut HashSet<String>,
+    ) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                if let Some(name) = fields
+                    .get("kind")
+                    .and_then(|kind| kind.get("Identifier"))
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|name| name.starts_with('$'))
+                {
+                    if fields
+                        .get("span")
+                        .and_then(|span| span.get("start"))
+                        .and_then(serde_json::Value::as_u64)
+                        .and_then(|start| source.get(start as usize..))
+                        .is_some_and(|tail| tail.starts_with(name))
+                    {
+                        written.insert(name.to_owned());
+                    }
+                }
+                for child in fields.values() {
+                    collect_written_gensym_references(child, source, written);
+                }
+            }
+            serde_json::Value::Array(values) => {
+                for child in values {
+                    collect_written_gensym_references(child, source, written);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn rename_generated_references(
+        value: &mut serde_json::Value,
+        original: &str,
+        canonical: &str,
+        source: &str,
+    ) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                if fields
+                    .get("kind")
+                    .and_then(|kind| kind.get("Identifier"))
+                    .and_then(serde_json::Value::as_str)
+                    == Some(original)
+                {
+                    let start = fields
+                        .get("span")
+                        .and_then(|span| span.get("start"))
+                        .and_then(serde_json::Value::as_u64);
+                    // Source-written identifiers, even ones that resemble a
+                    // compiler gensym, must never be renamed by normalization.
+                    if start.is_some_and(|start| {
+                        !source
+                            .get(start as usize..)
+                            .is_some_and(|tail| tail.starts_with(original))
+                    }) {
+                        fields.get_mut("kind").unwrap()["Identifier"] =
+                            serde_json::Value::String(canonical.into());
+                    }
+                }
+                for child in fields.values_mut() {
+                    rename_generated_references(child, original, canonical, source);
+                }
+            }
+            serde_json::Value::Array(values) => {
+                for child in values {
+                    rename_generated_references(child, original, canonical, source);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn normalize_caught_binding(
+        fields: &mut serde_json::Map<String, serde_json::Value>,
+        source: &str,
+        next_generated: &mut usize,
+        written: &HashSet<String>,
+    ) -> Option<()> {
+        let start = fields.get("span")?.get("start")?.as_u64()?;
+        let end = fields.get("span")?.get("end")?.as_u64()?;
+        let catch = fields
+            .get_mut("kind")?
+            .get_mut("Try")?
+            .get_mut("catch")?
+            .as_array_mut()?;
+        let original = catch.first()?.as_str()?;
+        if written.contains(original) {
+            return None;
+        }
+        if original.strip_prefix("$caught")?.parse::<u64>().ok()? != start {
+            return None;
+        }
+        let original = original.to_owned();
+        let handler = catch.get_mut(1)?;
+        // A synthesized handler is a Match spanning the owning try, unlike
+        // any source-written catch block (which retains its own block span).
+        if handler.pointer("/span/start")?.as_u64()? != start
+            || handler.pointer("/span/end")?.as_u64()? != end
+            || handler
+                .pointer("/kind/Match/subject/kind/Identifier")?
+                .as_str()?
+                != original
+        {
+            return None;
+        }
+        let canonical = format!("\0formatter:caught:{}", *next_generated);
+        *next_generated += 1;
+        rename_generated_references(handler, &original, &canonical, source);
+        catch[0] = serde_json::Value::String(canonical);
+        Some(())
+    }
+
+    fn normalize_ignored_binding(
+        fields: &mut serde_json::Map<String, serde_json::Value>,
+        source: &str,
+        written: &HashSet<String>,
+    ) -> Option<()> {
+        let start = fields.get("span")?.get("start")?.as_u64()?;
+        let binding = fields.get_mut("pattern")?.pointer_mut("/kind/Binding")?;
+        if written.contains(binding.as_str()?) {
+            return None;
+        }
+        if binding
+            .as_str()?
+            .strip_prefix("$ignored")?
+            .parse::<u64>()
+            .ok()?
+            != start
+        {
+            return None;
+        }
+        let mut lexer = Lexer::new(source.get(start as usize..)?);
+        if lexer.next_token().kind != crate::lexer::token::TokenKind::Catch
+            || lexer.next_token().kind != crate::lexer::token::TokenKind::LeftBrace
+        {
+            return None;
+        }
+        *binding = serde_json::Value::String("\0formatter:ignored".into());
+        Some(())
+    }
+
+    fn normalize_pipe_binding(
+        fields: &mut serde_json::Map<String, serde_json::Value>,
+        source: &str,
+        next_generated: &mut usize,
+        written: &HashSet<String>,
+    ) -> Option<()> {
+        let id = fields.get("id")?.as_u64()?;
+        let arms = fields
+            .get_mut("kind")?
+            .get_mut("Match")?
+            .get_mut("arms")?
+            .as_array_mut()?;
+        if arms.len() != 1 {
+            return None;
+        }
+        let arm = &mut arms[0];
+        let start = arm.pointer("/pattern/span/start")?.as_u64()?;
+        let end = arm.pointer("/pattern/span/end")?.as_u64()?;
+        let original = arm.pointer("/pattern/kind/Binding")?.as_str()?;
+        if written.contains(original) {
+            return None;
+        }
+        // A projection's binding is synthetic and has a zero-width span;
+        // source-written match patterns always consume their identifier.
+        if start != end || original.strip_prefix("$pipe")?.parse::<u64>().ok()? != id {
+            return None;
+        }
+        let original = original.to_owned();
+        let canonical = format!("\0formatter:pipe:{}", *next_generated);
+        *next_generated += 1;
+        rename_generated_references(arm.get_mut("body")?, &original, &canonical, source);
+        *arm.pointer_mut("/pattern/kind/Binding")? = serde_json::Value::String(canonical);
+        Some(())
+    }
+
+    fn normalize_type_test_binding(
+        fields: &mut serde_json::Map<String, serde_json::Value>,
+        source: &str,
+        written: &HashSet<String>,
+    ) -> Option<()> {
+        // `is Type` lowers to a generated binding and an Is guard. Its
+        // `$is<source offset>` name is an identity, not a source identifier.
+        // Recognize the complete lowering pair, and rewrite only its two
+        // generated names; never normalize arbitrary identifiers or strings.
+        let binding = fields.get("pattern")?.pointer("/kind/Binding")?.as_str()?;
+        if written.contains(binding) {
+            return None;
+        }
+        let start = fields.get("span")?.get("start")?.as_u64()?;
+        if binding.strip_prefix("$is")?.parse::<u64>().ok()? != start {
+            return None;
+        }
+        let spelling = source.get(start as usize..)?;
+        let token = Lexer::new(spelling).next_token();
+        if &spelling[token.span.start..token.span.end] != "is" {
+            return None;
+        }
+        let generated = binding.to_owned();
+        let mut test = fields.get_mut("guard")?.pointer_mut("/kind/Binary")?;
+        if test.get("op")?.as_str()? == "And" {
+            test = test.pointer_mut("/left/kind/Binary")?;
+        }
+        if test.get("op")?.as_str()? != "Is" {
+            return None;
+        }
+        let reference = test.pointer_mut("/left/kind/Identifier")?;
+        if reference.as_str()? != generated {
+            return None;
+        }
+        *reference = serde_json::Value::String("\0formatter:type_test".into());
+        *fields.get_mut("pattern")?.pointer_mut("/kind/Binding")? =
+            serde_json::Value::String("\0formatter:type_test".into());
+        Some(())
+    }
+
+    fn normalize(
+        value: &mut serde_json::Value,
+        source: &str,
+        next_generated: &mut usize,
+        written: &HashSet<String>,
+    ) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                let _ = normalize_type_test_binding(fields, source, written);
+                let _ = normalize_caught_binding(fields, source, next_generated, written);
+                let _ = normalize_ignored_binding(fields, source, written);
+                let _ = normalize_pipe_binding(fields, source, next_generated, written);
+                // Span also occurs in tuple variants and fields such as
+                // Assign.target, so normalize its serialized shape, not a
+                // list of field names. User records are named entry arrays,
+                // never arbitrary JSON maps that could resemble a Span.
+                if fields.len() == 4
+                    && ["start", "end", "line", "column"]
+                        .iter()
+                        .all(|key| fields.get(*key).is_some_and(serde_json::Value::is_u64))
+                {
+                    *value = serde_json::Value::Null;
+                    return;
+                }
+                if fields.contains_key("kind") && fields.contains_key("ty") {
+                    fields.remove("id");
+                }
+                for child in fields.values_mut() {
+                    normalize(child, source, next_generated, written);
+                }
+            }
+            serde_json::Value::Array(values) => {
+                for child in values {
+                    normalize(child, source, next_generated, written);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut value = serde_json::to_value(program).expect("untyped AST is serializable");
+    // A source-written dollar name can collide with a lowerer's gensym.
+    // Preserve such identities verbatim: changing its generated binder could
+    // change capture, even when the source reference's spelling is unchanged.
+    let mut written = HashSet::new();
+    if ["$is", "$caught", "$ignored", "$pipe"]
+        .iter()
+        .any(|prefix| source.contains(prefix))
+    {
+        collect_written_gensym_references(&value, source, &mut written);
+    }
+    normalize(&mut value, source, &mut 0, &written);
+    value
 }
 
 fn strip_trailing_whitespace(s: &str) -> String {
@@ -119,7 +461,11 @@ impl<'src> Formatter<'src> {
             SyntaxKind::USE_DECL => self.fmt_use_decl(node),
             SyntaxKind::TYPE_DECL => self.fmt_type_decl(node),
             SyntaxKind::BLOCK_EXPR => self.fmt_block(node),
-            SyntaxKind::FOR_EXPR => self.fmt_for(node),
+            SyntaxKind::FOR_EXPR
+            | SyntaxKind::WHILE_EXPR
+            | SyntaxKind::LOOP_EXPR
+            | SyntaxKind::BREAK_EXPR
+            | SyntaxKind::CONTINUE_EXPR => self.fmt_for(node),
             SyntaxKind::PIPE_EXPR => self.fmt_pipe(node),
             SyntaxKind::MATCH_EXPR => self.fmt_match(node),
             SyntaxKind::IF_EXPR => self.fmt_if(node),

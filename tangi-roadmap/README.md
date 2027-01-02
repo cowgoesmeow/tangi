@@ -1,6 +1,6 @@
 # Tangi roadmap
 
-[Current tasks](TASKS.md) · [Beagle decisions and simplification review](BEAGLE.md) · [0.50 proposals](PROPOSALS.md) · [Measurements](BASELINE.md) · [Compatibility and rollback](COMPATIBILITY.md) · [Previous release](https://github.com/cowgoesmeow/tangi/releases/tag/v0.51.0)
+[Current tasks](TASKS.md) · [Beagle decisions and simplification review](BEAGLE.md) · [0.50 proposals](PROPOSALS.md) · [Measurements](BASELINE.md) · [Compatibility and rollback](COMPATIBILITY.md) · [Previous release](https://github.com/cowgoesmeow/tangi/releases/tag/v0.52.0)
 
 **Goal:** A TypeScript team can move a domain module to Tangi, use it from an unchanged application, debug it in its normal editor, and ship or roll it back without maintaining a second implementation. Tangi should earn its place through precise types, readable data transformations, exhaustive matching and explicit failure handling. Keep JavaScript's ecosystem, framework tooling and deployment model.
 
@@ -18,7 +18,7 @@ These are related failures, not proof of a single implementation defect. Plan th
 
 ## Sequence and status
 
-**0.50: Derives and branded values.** Use explicit attributes and direct constructors to express domain constraints in Tangi and TypeScript. The [frozen design](DESIGN-DECISIONS.md) governs implementation; earlier milestones below describe historical goals.
+**0.53: One contract from source to callers.** The [frozen scope](BEAGLE.md) covers the twelve findings from the fresh 0.52 Beagle port. Fix source corruption and check/build disagreements before adding call forms. Success means removing workarounds while preserving consumer types and runtime behavior, not maximizing translated lines.
 
 | ID | Proposed slot | Outcome | Depends on | Status |
 |---|---|---|---|---|
@@ -44,7 +44,8 @@ These are related failures, not proof of a single implementation defect. Plan th
 | C5 | 0.49 | First-class contracts, generated properties, structural proofs and caller obligations | C2–C4, A3 | [Shipped 0.49](https://github.com/cowgoesmeow/tangi/tree/v0.49.0/tangi-roadmap); see V00 for suspension |
 | D | 0.50 | [Derives and branded values](DESIGN-DECISIONS.md) | C5 suspension | [Shipped](https://github.com/cowgoesmeow/tangi/tree/v0.50.0/tangi-roadmap) |
 | J2 | 0.51 | JavaScript interop, mutations and predictable lowering | D | [Shipped](https://github.com/cowgoesmeow/tangi/tree/v0.51.0/tangi-roadmap) |
-| B | 0.52 | [Replace Beagle workarounds and test consumer compatibility](BEAGLE.md) | J2 | [Qualification and remaining differences](TASKS.md) |
+| B | 0.52 | [Replace Beagle workarounds and test consumer compatibility](https://github.com/cowgoesmeow/tangi/blob/v0.52.0/tangi-roadmap/BEAGLE.md) | J2 | [Shipped and qualified](https://github.com/cowgoesmeow/tangi/blob/v0.52.0/tangi-roadmap/TASKS.md) |
+| B2 | 0.53 | [Preserve one contract across source, generated code and consumers](BEAGLE.md) | B | [Scope frozen; implementation pending](TASKS.md) |
 
 
 ## 0.41 — Make intent checkable, including for agents

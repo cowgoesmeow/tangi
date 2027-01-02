@@ -14,6 +14,7 @@ mod refactor;
 mod rename;
 mod resolution;
 mod stdlib_hover;
+mod validation;
 mod watch;
 
 #[cfg(test)]
@@ -269,7 +270,7 @@ struct Document {
     /// Owns the dependency registrations of this published snapshot, even if
     /// the next edit selects a different project.
     owner: Option<Arc<Project>>,
-    pub(crate) environment_globals: Vec<String>,
+    pub(crate) environment_globals: Arc<[String]>,
     environment_label: Option<String>,
     index: SymbolIndex,
     /// Type map from the checker: variable/function name -> inferred type display name.
@@ -296,6 +297,49 @@ struct Document {
 }
 
 impl Document {
+    fn overload_declaration_at(
+        &self,
+        offset: usize,
+    ) -> Option<&tangi_core::parser::ast::FunctionDecl<Arc<Type>>> {
+        fn in_items(
+            items: &[tangi_core::parser::ast::TypedItem],
+            offset: usize,
+        ) -> Option<&tangi_core::parser::ast::FunctionDecl<Arc<Type>>> {
+            use tangi_core::parser::ast::ItemKind;
+            items.iter().find_map(|item| {
+                let functions = match &item.kind {
+                    ItemKind::Function(function) => std::slice::from_ref(function),
+                    ItemKind::ForBlock(block) => block.functions.as_slice(),
+                    _ => return None,
+                };
+                functions
+                    .iter()
+                    .flat_map(|function| &function.overload_signatures)
+                    .find(|signature| {
+                        signature.body.span.start <= offset && offset <= signature.body.span.end
+                    })
+            })
+        }
+        let program = self.typed_program.as_ref()?;
+        let mut declaration = in_items(&program.items, offset);
+        tangi_core::walk::walk_program(program, &mut |expr| {
+            if declaration.is_none()
+                && let tangi_core::parser::ast::ExprKind::Block(items) = &expr.kind
+            {
+                declaration = in_items(items, offset);
+            }
+        });
+        declaration
+    }
+    fn overload_at_offset(&self, offset: usize) -> Option<&tangi_core::hir::OverloadCall> {
+        self.typed_program
+            .as_ref()?
+            .resolution
+            .overload_calls
+            .values()
+            .filter(|call| call.callee_span.start <= offset && offset <= call.callee_span.end)
+            .min_by_key(|call| call.callee_span.len())
+    }
     fn member_at_offset(&self, offset: usize) -> Option<&analyse::MemberAccess> {
         self.members
             .iter()
@@ -415,6 +459,10 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("const", "const ${1:name} = ${0:value}"),
     ("let", "let ${1:name} = ${0:value}"),
     ("for", "for "),
+    ("while", "while ${1:condition} {\n\t$0\n}"),
+    ("loop", "loop {\n\t$0\n}"),
+    ("break", "break"),
+    ("continue", "continue"),
     ("async", "async "),
     ("from", "from "),
     ("type", "type ${1:Name} = ${0:Type}"),
@@ -568,6 +616,7 @@ impl Input {
 
 #[derive(Default)]
 struct Inputs {
+    validation: validation::Queue,
     open: HashMap<Url, Input>,
     // Readers share an immutable revision. Only overlapping writes copy the map.
     overlays: Arc<HashMap<Url, Arc<str>>>,
@@ -717,7 +766,7 @@ pub struct TangiLsp {
     // Metadata only: never held while analysing a project.
     projects: Mutex<Projects>,
     // Input acceptance and publication share a short gate, never analysis.
-    inputs: Mutex<Inputs>,
+    inputs: Arc<Mutex<Inputs>>,
     code_action_support: std::sync::OnceLock<code_actions::ClientSupport>,
     refactor_roots: std::sync::OnceLock<Vec<PathBuf>>,
     /// Reverse-dependency index: canonical file path → open documents
@@ -875,7 +924,7 @@ impl TangiLsp {
             refactor_roots: std::sync::OnceLock::new(),
             documents: Arc::new(RwLock::new(HashMap::new())),
             projects: Mutex::default(),
-            inputs: Mutex::default(),
+            inputs: Arc::default(),
             reverse_deps: Arc::new(RwLock::new(HashMap::new())),
         }
     }
@@ -957,8 +1006,14 @@ impl TangiLsp {
     }
 
     fn prepare_editor_program(typed_program: &mut TypedProgram) {
-        // Release emitter-only plans and the interner before indexing.
+        // Keep only the checked editor call projection, not emitter plans or the interner.
+        let resolution = Arc::make_mut(&mut typed_program.resolution);
+        let overload_calls = std::mem::take(&mut resolution.overload_calls);
+        let selected_overloads = std::mem::take(&mut resolution.selected_overloads);
         typed_program.resolution = Arc::default();
+        let resolution = Arc::make_mut(&mut typed_program.resolution);
+        resolution.overload_calls = overload_calls;
+        resolution.selected_overloads = selected_overloads;
         tangi_core::checker::mark_async_functions(typed_program);
         share_primitive_expression_types(typed_program);
     }
@@ -970,6 +1025,26 @@ impl TangiLsp {
         source: &Arc<str>,
         version: i32,
         cancelled: impl Fn() -> bool,
+    ) -> Option<(Document, Vec<Diagnostic>)> {
+        Self::analyse_snapshot(
+            compiler_cache,
+            overlays,
+            uri,
+            source,
+            version,
+            cancelled,
+            true,
+        )
+    }
+
+    fn analyse_snapshot(
+        compiler_cache: &mut Option<(AmbientFingerprint, PackageCompiler)>,
+        overlays: &HashMap<Url, Arc<str>>,
+        uri: &Url,
+        source: &Arc<str>,
+        version: i32,
+        cancelled: impl Fn() -> bool,
+        validate: bool,
     ) -> Option<(Document, Vec<Diagnostic>)> {
         if cancelled() {
             return None;
@@ -983,7 +1058,7 @@ impl TangiLsp {
         drop(errors);
 
         let mut foreign = HashMap::new();
-        let mut environment_globals = Vec::new();
+        let mut environment_globals = Arc::default();
         let mut environment_label = None;
         let path = uri.to_file_path().ok();
         let config_path = path
@@ -1003,11 +1078,15 @@ impl TangiLsp {
                 };
                 // Recovery trees retain complete imports. Keep semantic answers, but
                 // publish only parser errors until the buffer parses again.
-                let (pass, symbols) = compiler.analyse_editor(path, source, program, |path| {
+                let overlay = |path: &Path| {
                     overlays
                         .get(&Url::from_file_path(path).ok()?)
                         .map(AsRef::as_ref)
-                });
+                };
+                let (mut pass, symbols) = compiler.analyse_editor(path, source, program, overlay);
+                if validate && full_parse_ok && !cancelled() {
+                    compiler.validate_overlay(path, source, &mut pass, overlay);
+                }
                 foreign = symbols;
                 environment_globals = pass.environment_globals;
                 environment_label = pass.environment_label;
@@ -1362,13 +1441,14 @@ impl TangiLsp {
             {
                 *cache = None;
             }
-            let result = Self::analyse_document(
+            let result = Self::analyse_snapshot(
                 &mut cache,
                 &overlays,
                 &worker_uri,
                 &source,
                 version,
                 || *cancellation.borrow(),
+                false,
             );
             // Only imported overlays can affect publication validation.
             // Release unrelated buffers before waiting for the input gate.
@@ -1481,10 +1561,16 @@ impl TangiLsp {
                 input.project.finish_analysis(cache, true);
                 continue;
             }
+            let validate = diagnostics
+                .iter()
+                .all(|d| d.severity != Some(DiagnosticSeverity::ERROR));
             let retired = self
                 .publish_document(&mut inputs, &uri, &input.project, document, diagnostics)
                 .await;
             requests.completed.store(covered, Relaxed);
+            if validate {
+                self.schedule_validation(&mut inputs, &uri, &input, covered);
+            }
             drop(inputs);
             input.project.finish_analysis(cache, false);
             if let Some(retired) = retired {
@@ -2079,9 +2165,28 @@ impl TangiLsp {
         specifier: &str,
         symbol_name: &str,
     ) -> Option<Location> {
+        Self::resolve_import_location_inner(
+            documents,
+            source_uri,
+            specifier,
+            symbol_name,
+            &mut HashSet::new(),
+        )
+    }
+
+    fn resolve_import_location_inner(
+        documents: &HashMap<Url, Document>,
+        source_uri: &Url,
+        specifier: &str,
+        symbol_name: &str,
+        visited: &mut HashSet<(Url, String)>,
+    ) -> Option<Location> {
         let resolved_path = Self::resolve_editor_import(documents, source_uri, specifier)?;
 
         let target_uri = Url::from_file_path(&resolved_path).ok()?;
+        if !visited.insert((target_uri.clone(), symbol_name.to_owned())) {
+            return None;
+        }
         if !resolved_path.extension().is_some_and(|ext| ext == "tg") {
             return None;
         }
@@ -2118,6 +2223,22 @@ impl TangiLsp {
                     uri: target_uri,
                     range: offset_to_range(source, span.start, span.end),
                 });
+            }
+        }
+        let (program, _) = Parser::parse_lossy(source);
+        for item in &program.items {
+            if let tangi_core::parser::ast::ItemKind::ReExport(export) = &item.kind
+                && let Some(specifier) = export.specifiers.iter().find(|specifier| {
+                    specifier.alias.as_deref().unwrap_or(&specifier.name) == symbol_name
+                })
+            {
+                return Self::resolve_import_location_inner(
+                    documents,
+                    &target_uri,
+                    &export.source,
+                    &specifier.name,
+                    visited,
+                );
             }
         }
         None

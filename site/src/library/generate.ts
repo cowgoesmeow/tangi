@@ -196,6 +196,27 @@ const descriptions: Record<string, string> = {
   getAll: "Return all values for the named query parameter, or an empty array.",
 };
 const overrides: Record<string, string> = {
+  "Promise.props":
+    "Wait for independent operations together and read the results by field name. A rejection does not cancel the other operations.",
+  "Promise.ignore":
+    "Explicitly discard both the result and rejection. Use detach instead when failures need reporting.",
+  "Promise.detach":
+    "Start observing a background promise without waiting for it. Pass a handler to report failures.",
+  "StandardSchema.validate":
+    "Await a Standard Schema validator and return its transformed value or the original issues, including paths. Thrown exceptions still reject.",
+  "Array.isArray":
+    "Check the container at runtime. This neither validates element types nor rules out holes.",
+  "Number.isSafeInteger":
+    "Check for a whole number whose value is exact in JavaScript, without converting strings.",
+  "Object.hasOwn":
+    "Distinguish a missing key from an own property set to undefined, without accepting inherited keys.",
+  "Object.fromEntries":
+    "Build an object from key-value pairs. Later entries replace earlier entries with the same key.",
+  "Reflect.ownKeys": "List all own keys, including symbols and non-enumerable properties.",
+  "Reflect.get": "Read a property by key, including inherited properties. Getters can run.",
+  "Object.entries": "Read own enumerable string-keyed properties as key-value pairs.",
+  "Object.isPlainObject":
+    "Accept objects with Object.prototype or a null prototype. Reject arrays and class instances.",
   "Map.delete": "Delete this key in place. Return whether it existed.",
   "Set.delete": "Delete this element in place. Return whether it existed.",
   "Map.with": "Copy the map and assign the value in the copy.",

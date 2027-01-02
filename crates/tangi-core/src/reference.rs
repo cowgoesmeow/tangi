@@ -23,6 +23,8 @@ pub struct ReferenceTracker {
     /// exist yet. Lets `definition_for_name` / iteration pick up unused defs.
     definitions: HashMap<String, Span>,
     definition_names: HashMap<Span, String>,
+    /// Binding display survives when a later error removes its enclosing typed subtree.
+    binding_displays: HashMap<Span, String>,
     implicit_bindings: Vec<Span>,
 }
 
@@ -104,6 +106,14 @@ impl ReferenceTracker {
 
     pub fn is_implicit(&self, span: Span) -> bool {
         self.implicit_bindings.contains(&span)
+    }
+
+    pub(crate) fn record_binding_display(&mut self, definition: Span, display: String) {
+        self.binding_displays.insert(definition, display);
+    }
+
+    pub fn binding_display(&self, definition: Span) -> Option<&str> {
+        self.binding_displays.get(&definition).map(String::as_str)
     }
 
     /// Retain the identity of a resolved local without changing name lookup.

@@ -529,6 +529,10 @@ pub struct ImportedDispatch {
 pub struct ImportedFunction {
     #[serde(default)]
     pub dispatch: Option<ImportedDispatch>,
+    #[serde(default)]
+    pub overload_signatures: Vec<ImportedFunction>,
+    #[serde(default)]
+    pub declaration_span: Option<crate::lexer::span::Span>,
     pub exported: bool,
     pub async_fn: bool,
     pub name: String,
@@ -550,6 +554,12 @@ impl From<&FunctionDecl> for ImportedFunction {
             params: decl.params.clone(),
             contracts: decl.contracts.clone(),
             dispatch: None,
+            overload_signatures: decl
+                .overload_signatures
+                .iter()
+                .map(ImportedFunction::from)
+                .collect(),
+            declaration_span: Some(decl.body.span),
             return_type: decl.return_type.clone(),
             predicate: decl.predicate.clone(),
         }
@@ -560,6 +570,9 @@ impl From<&FunctionDecl> for ImportedFunction {
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ProbeTypeScope {
     pub declarations: Vec<TypeDecl>,
+    /// Producer-local values referenced by `typeof` in a declaration.
+    #[serde(default)]
+    pub constants: Vec<(String, TypeExpr)>,
     /// Local binding, producer module, exported binding, generic parameters.
     pub type_bindings: Vec<(String, PathBuf, String, Vec<String>)>,
     pub foreign_imports: Vec<(Option<PathBuf>, ImportDecl)>,
@@ -1210,23 +1223,184 @@ fn resolve_single_import<'a>(
     result
 }
 
-// A literal's primitive contract needs neither a checker pass nor the producer's type scope.
-fn literal_contract(expr: &crate::parser::ast::Expr) -> Option<TypeExpr> {
-    use crate::parser::ast::ExprKind;
-    let name = match &expr.kind {
-        ExprKind::String(_) | ExprKind::TemplateLiteral(_) => "string",
-        ExprKind::Bool(_) => "boolean",
-        ExprKind::Number(_) => "number",
-        _ => return None,
-    };
-    Some(TypeExpr {
-        kind: TypeExprKind::Named {
-            name: name.into(),
-            type_args: vec![],
-            bounds: vec![],
-        },
-        span: expr.span,
-    })
+// Literal contracts are captured in producer scope without evaluating code.
+pub(crate) fn literal_contract(expr: &crate::parser::ast::Expr) -> Option<TypeExpr> {
+    fn literal(expr: &crate::parser::ast::Expr, exact: bool) -> Option<TypeExpr> {
+        use crate::parser::ast::{ExprKind, RecordField, UnaryOp};
+        let named = |name: String, type_args: Vec<TypeExpr>| TypeExprKind::Named {
+            name,
+            type_args,
+            bounds: Vec::new(),
+        };
+        let kind = match &expr.kind {
+            ExprKind::Unary {
+                op: UnaryOp::Readonly,
+                operand,
+            } => return literal(operand, true),
+            ExprKind::Grouped(inner) => return literal(inner, exact),
+            ExprKind::String(value) if exact => TypeExprKind::StringLiteral(value.clone()),
+            ExprKind::String(_) | ExprKind::TemplateLiteral(_) => named("string".into(), vec![]),
+            ExprKind::Bool(value) => named(
+                if exact {
+                    value.to_string()
+                } else {
+                    "boolean".into()
+                },
+                vec![],
+            ),
+            ExprKind::Number(value) => named(
+                if exact {
+                    value.replace('_', "")
+                } else {
+                    "number".into()
+                },
+                vec![],
+            ),
+            ExprKind::Null => named("null".into(), vec![]),
+            ExprKind::Unary {
+                op: UnaryOp::Neg,
+                operand,
+            } => {
+                let ExprKind::Number(value) = &operand.kind else {
+                    return None;
+                };
+                named(
+                    if exact {
+                        format!("-{}", value.replace('_', ""))
+                    } else {
+                        "number".into()
+                    },
+                    vec![],
+                )
+            }
+            ExprKind::Array(items) | ExprKind::Tuple(items) => {
+                let parts = items
+                    .iter()
+                    .map(|item| literal(item, exact))
+                    .collect::<Option<Vec<_>>>()?;
+                let target = if exact || matches!(expr.kind, ExprKind::Tuple(_)) {
+                    TypeExprKind::Tuple(parts)
+                } else {
+                    named(
+                        "Array".into(),
+                        vec![TypeExpr {
+                            kind: named("OneOf".into(), parts),
+                            span: expr.span,
+                        }],
+                    )
+                };
+                if exact {
+                    named(
+                        "Readonly".into(),
+                        vec![TypeExpr {
+                            kind: target,
+                            span: expr.span,
+                        }],
+                    )
+                } else {
+                    target
+                }
+            }
+            ExprKind::Object(fields) => {
+                let fields = fields
+                    .iter()
+                    .map(|(name, value)| {
+                        Some(RecordField {
+                            sensitive: false,
+                            name: name.clone(),
+                            type_ann: literal(value, exact)?,
+                            default: None,
+                            default_scope: None,
+                            span: value.span,
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                let target = TypeExprKind::Record(fields);
+                if exact {
+                    named(
+                        "Readonly".into(),
+                        vec![TypeExpr {
+                            kind: target,
+                            span: expr.span,
+                        }],
+                    )
+                } else {
+                    target
+                }
+            }
+            _ => return None,
+        };
+        Some(TypeExpr {
+            kind,
+            span: expr.span,
+        })
+    }
+    literal(expr, false)
+}
+
+fn capture_value_types(target: &mut TypeExpr, values: &HashMap<String, TypeExpr>) {
+    match &mut target.kind {
+        TypeExprKind::TypeOf(name) => {
+            if let Some(contract) = values.get(name) {
+                *target = contract.clone();
+            }
+        }
+        TypeExprKind::Named { type_args, .. }
+        | TypeExprKind::Tuple(type_args)
+        | TypeExprKind::Intersection(type_args) => {
+            for argument in type_args {
+                capture_value_types(argument, values);
+            }
+        }
+        TypeExprKind::Array(inner) => capture_value_types(inner, values),
+        TypeExprKind::Record(fields) => {
+            for field in fields {
+                capture_value_types(&mut field.type_ann, values);
+            }
+        }
+        TypeExprKind::Function {
+            params,
+            return_type,
+            type_params,
+        } => {
+            for parameter in params {
+                capture_value_types(&mut parameter.type_ann, values);
+            }
+            capture_value_types(return_type, values);
+            for parameter in type_params {
+                if let Some(default) = &mut parameter.default {
+                    capture_value_types(default, values);
+                }
+            }
+        }
+        TypeExprKind::StringLiteral(_) => {}
+    }
+}
+
+fn capture_decl_value_types(declaration: &mut TypeDecl, values: &HashMap<String, TypeExpr>) {
+    match &mut declaration.def {
+        TypeDef::Alias(target) => capture_value_types(target, values),
+        TypeDef::Record(entries) => {
+            for entry in entries {
+                match entry {
+                    RecordEntry::Field(field) => capture_value_types(&mut field.type_ann, values),
+                    RecordEntry::Spread(spread) => {
+                        if let Some(target) = &mut spread.type_expr {
+                            capture_value_types(target, values);
+                        }
+                    }
+                }
+            }
+        }
+        TypeDef::Union(variants) => {
+            for variant in variants {
+                for field in &mut variant.fields {
+                    capture_value_types(&mut field.type_ann, values);
+                }
+            }
+        }
+        TypeDef::StringLiteralUnion(_) => {}
+    }
 }
 
 // A conservative demand filter, not an inference rule. Numeric/boolean
@@ -1305,6 +1479,7 @@ fn resolve_from_source<'a>(
         imports.probe_scopes.extend(module.probe_scopes.clone());
     }
     let mut probe_scope = ProbeTypeScope::default();
+    let mut probe_binding_identities = HashSet::new();
     for item in &program.items {
         let (source, specifiers) = match &item.kind {
             ItemKind::TypeDecl(decl) => {
@@ -1350,12 +1525,41 @@ fn resolve_from_source<'a>(
                     .rev()
                     .find(|decl| decl.exported && decl.name == *exported)
             }) {
+                // Importing and forwarding one symbol is one binding in the
+                // producer namespace, even through different barrel paths.
+                let identity = module.origins.get(exported).map_or_else(
+                    || (module.probe_module.clone(), 0, 0, exported.clone()),
+                    |(path, span)| (path.clone(), span.start, span.end, String::new()),
+                );
+                if !probe_binding_identities.insert((local.clone(), identity)) {
+                    continue;
+                }
                 probe_scope.type_bindings.push((
                     local.clone(),
                     module.probe_module.clone(),
                     exported.clone(),
                     decl.type_params.clone(),
                 ));
+            }
+        }
+    }
+    // Keep private catalog values inside their producer's probe namespace.
+    // A consumer can shadow the name without changing the imported type.
+    if !probe_scope.declarations.is_empty() {
+        let mut referenced = HashSet::new();
+        for declaration in &probe_scope.declarations {
+            collect_type_decl_type_names(declaration, &mut referenced);
+        }
+        for item in &program.items {
+            if let ItemKind::Const(decl) = &item.kind
+                && let ConstBinding::Name(name) = &decl.binding
+                && referenced.contains(name)
+                && let Some(annotation) = decl
+                    .type_ann
+                    .clone()
+                    .or_else(|| literal_contract(&decl.value))
+            {
+                probe_scope.constants.push((name.clone(), annotation));
             }
         }
     }
@@ -1531,6 +1735,12 @@ fn resolve_from_source<'a>(
 
     // Capture producer evidence before merging consumes dependency bindings.
     // Cache within this graph only: editor overlays/config changes start a new graph.
+    let mut reflected_values = HashSet::new();
+    for item in &program.items {
+        if let ItemKind::TypeDecl(declaration) = &item.kind {
+            collect_type_decl_type_names(declaration, &mut reflected_values);
+        }
+    }
     let needs_literal_evidence = program.items.iter().any(|item| match &item.kind {
         ItemKind::TypeDecl(decl) => decl.attrs.brand && !decl.attrs.validators.is_empty(),
         ItemKind::Function(decl) => {
@@ -1546,6 +1756,9 @@ fn resolve_from_source<'a>(
             .functions
             .iter()
             .any(|decl| block.exports(decl) && decl.return_type.is_none()),
+        ItemKind::Const(declaration) => declaration.type_ann.is_none()
+            && (declaration.exported || matches!(&declaration.binding, ConstBinding::Name(name) if reflected_values.contains(name)))
+            && literal_contract(&declaration.value).is_none(),
         _ => false,
     });
     if needs_literal_evidence && !graph.literal_evidence.contains_key(resolved_path) {
@@ -1626,13 +1839,20 @@ fn resolve_from_source<'a>(
         graph
             .inferred_signatures
             .insert(resolved_path.to_owned(), signatures);
-        // Keep only public return types, not every expression and the entire HIR.
+        // Retain exposed return/value contracts, not the whole checked HIR.
         let returns = program
             .items
             .iter()
             .filter_map(|item| match &item.kind {
                 ItemKind::Function(decl) if decl.exported && decl.return_type.is_none() => {
                     let id = decl.body.id;
+                    types.get(&id).map(|ty| (id, ty.clone()))
+                }
+                ItemKind::Const(declaration)
+                    if (declaration.exported && declaration.type_ann.is_none())
+                        || matches!(&declaration.binding, ConstBinding::Name(name) if reflected_values.contains(name)) =>
+                {
+                    let id = declaration.value.id;
                     types.get(&id).map(|ty| (id, ty.clone()))
                 }
                 _ => None,
@@ -1713,6 +1933,35 @@ fn resolve_from_source<'a>(
     imports.origins.extend(bound_origins);
     imports.type_decls.extend(bound_types);
 
+    let value_contracts: HashMap<String, TypeExpr> = program
+        .items
+        .iter()
+        .filter_map(|item| {
+            let ItemKind::Const(declaration) = &item.kind else {
+                return None;
+            };
+            let ConstBinding::Name(name) = &declaration.binding else {
+                return None;
+            };
+            let contract = declaration
+                .type_ann
+                .clone()
+                .or_else(|| literal_contract(&declaration.value))
+                .or_else(|| {
+                    inferred_types
+                        .and_then(|types| types.get(&declaration.value.id))
+                        .and_then(|ty| {
+                            let ty = ty.deep_resolved();
+                            crate::checker::inferred_type_annotation(
+                                &ty,
+                                declaration.value.span,
+                                &mut |_| String::new(),
+                            )
+                        })
+                });
+            contract.map(|contract| (name.clone(), contract))
+        })
+        .collect();
     // Collect ALL type decls (exported and non-exported) to build a type map
     // for resolving spreads within this file's scope.
     let mut all_type_decls: Vec<TypeDecl> = Vec::new();
@@ -1720,6 +1969,7 @@ fn resolve_from_source<'a>(
         if let ItemKind::TypeDecl(decl) = &item.kind {
             let mut declaration = decl.clone();
             crate::record_resolution::scope_default_initializers(&mut declaration, resolved_path);
+            capture_decl_value_types(&mut declaration, &value_contracts);
             all_type_decls.push(declaration);
         }
     }
@@ -1764,7 +2014,15 @@ fn resolve_from_source<'a>(
                     }
                 }
             }
-            exported_block.functions.retain(|f| block.exports(f));
+            let class_constructor = block.type_name.base_name().is_some_and(|owner| {
+                program.items.iter().any(|item| {
+                    matches!(&item.kind,
+                    ItemKind::TypeDecl(decl) if decl.name == owner && decl.attrs.class.is_some())
+                })
+            });
+            exported_block
+                .functions
+                .retain(|f| block.exports(f) || (class_constructor && f.name == "constructor"));
             if let Some(signatures) = graph.inferred_signatures.get(resolved_path) {
                 for function in &mut exported_block.functions {
                     if let Some(signature) = signatures.get(&function.body.id) {
@@ -1934,13 +2192,11 @@ fn resolve_from_source<'a>(
             ItemKind::Const(decl) if decl.exported => {
                 if let ConstBinding::Name(name) = &decl.binding {
                     imports.const_names.push(name.clone());
-                    if let Some(annotation) = &decl.type_ann {
+                    if let Some(annotation) = value_contracts.get(name) {
                         collect_type_names(annotation, &mut referenced_types);
                         imports
                             .const_annotations
                             .insert(name.clone(), annotation.clone());
-                    } else if let Some(ty) = literal_contract(&decl.value) {
-                        imports.const_annotations.insert(name.clone(), ty);
                     }
                 }
             }
@@ -2003,7 +2259,11 @@ fn resolve_from_source<'a>(
 
     // An unrelated transitive declaration must not mask a foreign binding.
     for name in &referenced_types {
-        if !native_names.contains(name) && !crate::type_layout::is_builtin_type(name) {
+        if !native_names.contains(name)
+            && !crate::type_layout::is_builtin_type(name)
+            && !crate::type_layout::is_ts_utility_type(name)
+            && !value_contracts.contains_key(name)
+        {
             imports.foreign_type_names.push(name.clone());
         }
     }
@@ -2431,11 +2691,21 @@ pub(crate) fn collect_type_names(type_expr: &TypeExpr, names: &mut HashSet<Strin
         TypeExprKind::Function {
             params,
             return_type,
+            type_params,
         } => {
             for param in params {
                 collect_type_names(&param.type_ann, names);
             }
             collect_type_names(return_type, names);
+            for parameter in type_params {
+                names.remove(&parameter.name);
+                for bound in &parameter.bounds {
+                    names.insert(bound.clone());
+                }
+                if let Some(default) = &parameter.default {
+                    collect_type_names(default, names);
+                }
+            }
         }
         TypeExprKind::Record(fields) => {
             for field in fields {

@@ -1303,7 +1303,7 @@ mod tests {
                     "import { value } from \"./api\"\nexport const result: number = value.value\n",
                 )
                 .unwrap();
-                std::fs::write(root.join("other.tg"), "import { independent } from \"../external/base.d.ts\"\nexport const other = independent\n").unwrap();
+                std::fs::write(root.join("other.tg"), "import { independent } from \"../external/base\"\nexport const other = independent\n").unwrap();
                 base
             } else {
                 let config = root.join("tsconfig.json");

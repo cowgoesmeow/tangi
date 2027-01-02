@@ -1,5 +1,367 @@
 use super::format;
 
+#[test]
+fn private_storage_r1_control_preserves_the_checked_program() {
+    let source = "#[class]\nexport struct Counter { private values: Array<number> = [] }\nimpl Counter { export fn size(self): number { self.values.length } }\n";
+    let formatted = super::format_with_error(source).expect("R1 private storage control");
+    assert!(
+        formatted.contains("private values: Array<number> = []"),
+        "{formatted}"
+    );
+    let before = crate::parser::Parser::parse(source).unwrap();
+    let after = crate::parser::Parser::parse(&formatted).unwrap();
+    assert_eq!(
+        super::normalized_program(&before, source),
+        super::normalized_program(&after, &formatted)
+    );
+    for program in [&before, &after] {
+        let diagnostics = crate::checker::Checker::new().check(program);
+        assert!(
+            !diagnostics
+                .iter()
+                .any(|d| d.severity == crate::diagnostic::Severity::Error),
+            "{diagnostics:?}"
+        );
+    }
+    assert_eq!(format(&formatted).as_deref(), Some(formatted.as_str()));
+}
+
+#[test]
+fn contextual_field_modifiers_and_names_roundtrip() {
+    for field in [
+        "private values: Array<number> = []",
+        "private readonly values: Array<number> = []",
+        "readonly private values: Array<number> = []",
+        "private: number = 1",
+        "readonly: number = 1",
+        "private readonly: number = 1",
+        "readonly private: number = 1",
+    ] {
+        let source = format!("#[class]struct Storage{{{field}}}");
+        let formatted = super::format_with_error(&source).expect(&source);
+        assert!(formatted.contains(field), "{formatted}");
+        assert_eq!(format(&formatted).as_deref(), Some(formatted.as_str()));
+    }
+}
+
+#[test]
+fn type_test_generated_bindings_roundtrip_after_source_offsets_change() {
+    for expression in [
+        "match value { is string -> true, _ -> false }",
+        "match value { is string when ready -> true, _ -> false }",
+        "match value { is string -> match other { is number -> true, _ -> false }, _ -> false }",
+        "match value { is string | number -> true, _ -> false }",
+    ] {
+        let source = format!(
+            "fn lead():boolean{{true}}\nfn classify(value:unknown,other:unknown,ready:boolean):boolean{{{expression}}}\n"
+        );
+        let formatted = super::format_with_error(&source).expect(&source);
+        assert_ne!(formatted, source);
+        let before = crate::parser::Parser::parse(&source).unwrap();
+        let after = crate::parser::Parser::parse(&formatted).unwrap();
+        assert_eq!(
+            super::normalized_program(&before, &source),
+            super::normalized_program(&after, &formatted)
+        );
+        assert_eq!(format(&formatted).as_deref(), Some(formatted.as_str()));
+    }
+}
+
+#[test]
+fn normalizing_generated_type_test_names_keeps_types_guards_and_identifiers_significant() {
+    let source = "fn classify(value:unknown,ready:boolean):boolean{match value{is string when ready->true,_->false}}";
+    let before = crate::parser::Parser::parse(source).unwrap();
+    for changed in [
+        source.replace("is string", "is number"),
+        source.replace("when ready", "when false"),
+        source.replace("ready->true", "ready->false"),
+        source.replace("match value", "match other"),
+    ] {
+        assert!(
+            matches!(
+                super::verify_structure(&before, source, &changed),
+                Err(super::FormatError::UnsafeStructure { .. })
+            ),
+            "{changed}"
+        );
+    }
+    let source = "const text=\"$is37\"\nfn classify(value:unknown):boolean{match value{is string->true,_->false}}";
+    let before = crate::parser::Parser::parse(source).unwrap();
+    assert!(matches!(
+        super::verify_structure(&before, source, &source.replace("$is37", "$is38")),
+        Err(super::FormatError::UnsafeStructure { .. })
+    ));
+    let source = "fn classify(value:unknown):boolean{match value{is string->true,_->false}}";
+    let before = crate::parser::Parser::parse(source).unwrap();
+    let invented = source.replace("is string", "$type_test when $type_test is string");
+    assert!(matches!(
+        super::verify_structure(&before, source, &invented),
+        Err(super::FormatError::UnsafeStructure { .. })
+    ));
+}
+
+#[test]
+fn generated_binding_collisions_with_source_references_are_not_erased() {
+    let prefix = "fn classify(value:unknown):unknown{match value{";
+    let start = prefix.len();
+    let source = format!("{prefix}is string->$is{start},_->false}}}}");
+    let before = crate::parser::Parser::parse(&source).unwrap();
+    // Moving the type test changes its generated name, and hence capture of
+    // the source-written dollar identifier. Refuse rather than mask that.
+    let changed = format!(" {source}");
+    assert!(matches!(
+        super::verify_structure(&before, &source, &changed),
+        Err(super::FormatError::UnsafeStructure { .. })
+    ));
+}
+
+#[test]
+fn source_type_test_lookalike_bindings_are_not_generated_identities() {
+    let prefix = "fn classify(value:unknown):boolean{match value{";
+    let start = prefix.len();
+    let source = format!("{prefix}$is{start} when $is{start} is string->true,_->false}}}}");
+    let shifted = start + 1;
+    let changed = format!("{prefix} $is{shifted} when $is{shifted} is string->true,_->false}}}}");
+    let before = crate::parser::Parser::parse(&source).unwrap();
+    assert!(matches!(
+        super::verify_structure(&before, &source, &changed),
+        Err(super::FormatError::UnsafeStructure { .. })
+    ));
+}
+
+#[test]
+fn projection_identity_normalization_keeps_nested_binding_scopes() {
+    use crate::parser::ast::{ExprKind, PatternKind};
+    let source = "input |> send(_.name, (other |> send(_.name)))";
+    let before = crate::parser::Parser::parse(source).unwrap();
+    let mut shifted = before.clone();
+    for item in &mut shifted.items {
+        crate::walk::walk_item_mut(item, &mut |expr| {
+            let rename = |name: &mut String| {
+                if let Some(id) = name
+                    .strip_prefix("$pipe")
+                    .and_then(|id| id.parse::<u32>().ok())
+                {
+                    *name = format!("$pipe{}", id + 100);
+                }
+            };
+            expr.id.0 += 100;
+            match &mut expr.kind {
+                ExprKind::Identifier(name) => rename(name),
+                ExprKind::Match { arms, .. } => {
+                    for arm in arms {
+                        if let PatternKind::Binding(name) = &mut arm.pattern.kind {
+                            rename(name);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        });
+    }
+    assert_eq!(
+        super::normalized_program(&before, source),
+        super::normalized_program(&shifted, source)
+    );
+}
+
+#[test]
+fn exception_and_projection_generated_identities_roundtrip_without_erasing_source_names() {
+    for expression in [
+        "try { operation() } catch (error: Error) { false } catch { true }",
+        "try { operation() } catch (error: Error) { false }",
+        "try { operation() } catch (error: Error) { false } catch /* ignored */ { true }",
+        "input |> send(_.name, (other |> send(_.name)))",
+        "try { operation() } catch ($caught0: Error) { consume($caught0) } catch { false }",
+    ] {
+        let source = format!("fn lead():boolean{{true}}\nfn run(){{{expression}}}\n");
+        let formatted = super::format_with_error(&source).expect(&source);
+        let before = crate::parser::Parser::parse(&source).unwrap();
+        super::verify_structure(&before, &source, &formatted).unwrap();
+        assert_eq!(format(&formatted).as_deref(), Some(formatted.as_str()));
+    }
+    let source = "input |> send(_.name, (other |> send(_.name)))";
+    let before = crate::parser::Parser::parse(source).unwrap();
+    assert!(matches!(
+        super::verify_structure(&before, source, &source.replace("_.name)))", "_.email)))")),
+        Err(super::FormatError::UnsafeStructure { .. })
+    ));
+    let source = "try { operation() } catch (error: Error) { false } catch { true }";
+    let before = crate::parser::Parser::parse(source).unwrap();
+    let invented = source.replace("catch { true }", "catch ($ignored) { true }");
+    assert!(matches!(
+        super::verify_structure(&before, source, &invented),
+        Err(super::FormatError::UnsafeStructure { .. })
+    ));
+}
+
+#[test]
+fn normalized_guard_rejects_program_changes_and_new_parse_errors() {
+    for (source, changed) in [
+        (
+            "#[class]struct Box { private values: Array<number> = [] }",
+            "#[class]struct Box { private: Array<number> = [] }",
+        ),
+        (
+            "#[class]struct Box { private values: Array<number> = [] }",
+            "#[class]struct Box { values: Array<number> = [] }",
+        ),
+        (
+            "struct Box { readonly value: number }",
+            "struct Box { value: number }",
+        ),
+        (
+            "#[class]struct Box { value: number = 1 }",
+            "#[class]struct Box { value: number = 2 }",
+        ),
+        (
+            "#[class]struct Box { value: number = 1 }",
+            "struct Box { value: number = 1 }",
+        ),
+        ("export const value = 1", "const value = 1"),
+        ("const value = (1 + 2) * 3", "const value = 1 + 2 * 3"),
+        (
+            "const value = (service?.run).call(service)",
+            "const value = service?.run.call(service)",
+        ),
+        ("const value = 1", "const value = ("),
+        (
+            "const value = { id: 1, span: 2 }",
+            "const value = { id: 2, span: 1 }",
+        ),
+    ] {
+        let before = crate::parser::Parser::parse(source).expect(source);
+        assert!(
+            matches!(
+                super::verify_structure(&before, source, changed),
+                Err(super::FormatError::UnsafeStructure { .. })
+            ),
+            "{source} -> {changed}"
+        );
+    }
+}
+
+#[test]
+fn normalized_guard_accepts_trivia_and_optional_commas_without_losing_grouping() {
+    let source = "const x = [(1 + 2), 3]";
+    let before = crate::parser::Parser::parse(source).unwrap();
+    super::verify_structure(&before, source, "\nconst x = [(1 + 2), 3,]\n").unwrap();
+}
+
+#[test]
+fn generated_syntax_combinations_preserve_programs_and_are_idempotent() {
+    // A deterministic product generator keeps every failing input reproducible
+    // and exercises combinations, not just isolated printer branches.
+    for visibility in ["", "export "] {
+        for modifier in ["", "private ", "readonly ", "private readonly "] {
+            for value in ["[]", "[1,2]", "[1 + 2,(3 + 4) * 5]"] {
+                for gap in [" ", "\n"] {
+                    let source = format!(
+                        "// storage directive\n#[class]{gap}{visibility}struct Store{{{modifier}values:Array<number> = {value}}}\n\
+                         fn read(value:number=1):number{{(value + 2) * 3}}\n"
+                    );
+                    let formatted = super::format_with_error(&source).expect(&source);
+                    let before = crate::parser::Parser::parse(&source).unwrap();
+                    let after = crate::parser::Parser::parse(&formatted).unwrap();
+                    assert_eq!(
+                        super::normalized_program(&before, &source),
+                        super::normalized_program(&after, &formatted),
+                        "{source}"
+                    );
+                    assert!(
+                        formatted.starts_with("// storage directive\n"),
+                        "{formatted}"
+                    );
+                    assert_eq!(
+                        format(&formatted).as_deref(),
+                        Some(formatted.as_str()),
+                        "{source}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn malformed_lowered_syntax_is_never_formatted() {
+    assert!(matches!(
+        super::format_with_error("const text = `${1 +}`\n"),
+        Err(super::FormatError::Parse(_))
+    ));
+}
+
+#[test]
+fn span_shaped_user_properties_are_not_metadata() {
+    let source = "const point = { start: 1, end: 2, line: 3, column: 4 }";
+    let before = crate::parser::Parser::parse(source).unwrap();
+    assert!(matches!(
+        super::verify_structure(
+            &before,
+            source,
+            "const point = { start: 2, end: 2, line: 3, column: 4 }"
+        ),
+        Err(super::FormatError::UnsafeStructure { .. })
+    ));
+    let formatted = format("fn change():number{const x=1\nx=2\nx}").unwrap();
+    assert_eq!(format(&formatted).as_deref(), Some(formatted.as_str()));
+}
+
+#[test]
+fn generated_release_syntax_roundtrips_with_comments_and_whitespace() {
+    let constructs = [
+        "#[class(Error)]export struct Fault{readonly code:string,details:Option<string>}\n\
+         impl Fault{fn constructor(self.code,message:string,self.details=None){super(message)}}",
+        "trait Repository{fn transaction<T>(self,op:(Transaction)->Promise<T>):Promise<T>;\
+         fn recent(self,limit:Option<number> = None):Promise<Array<User>>;}",
+        "type Combined<T> = (T&{id:string})|null\n\
+         type Update=Option<{value:string|null}>",
+        "const value=service?.run?.(arg())\n\
+         const bound=service.run.bind(service)\n\
+         const called=service.run.call(service,1)\n\
+         const applied=service.run.apply(service,[1])",
+        "fn spin():number{const n=0\nwhile n<2{n=n+1\ncontinue}\n\
+         loop{if n>1{break n}else{continue}}}",
+        "#[satisfies(ReadonlyArray<PathDefinition>)]export const paths=readonly[\
+         {name:\"home\",path:\"/\"},{name:\"settings\",path:\"/settings\"}]\n\
+         type Name=PathDefinition[\"name\"]",
+        "fn dispatch(value:\"text\"):number;\nfn dispatch(value:\"count\"):string;\n\
+         fn dispatch(value){match value{\"text\"->1,_->\"number\"}}",
+        "const merged={..first,tag:\"changed\",..second}\n\
+         const result=match item{{members}->members,{subteams}->subteams}",
+        "fn delegate<Args:Array<unknown>,T>(op:(...Args)->Promise<T>):(...Args)->Promise<T>{op}",
+        "const result=StandardSchema.validate(schema,raw)|>await\n\
+         const keys=Type.keys<Settings>()",
+        "struct Operations{run:<T>((Transaction)->Promise<T>)->Promise<T>}\n\
+         fn identity<T:HasId=User>(value:T):T{value}",
+        "fn preserve(promise:Promise<number>):Promise<number>{try{promise}finally{cleanup()}}\n\
+         const joined=Promise.props({user:fetchUser(),roles:fetchRoles()})\nconst empty={}",
+    ];
+    for construct in constructs {
+        for prefix in [
+            "",
+            "// @preserve source directive\n",
+            "/* source boundary */\n",
+        ] {
+            let source = format!("{prefix}{construct}\n");
+            let formatted = super::format_with_error(&source).expect(&source);
+            let before = crate::parser::Parser::parse(&source).unwrap();
+            let after = crate::parser::Parser::parse(&formatted).unwrap();
+            assert_eq!(
+                super::normalized_program(&before, &source),
+                super::normalized_program(&after, &formatted),
+                "{source}"
+            );
+            assert!(formatted.starts_with(prefix), "{formatted}");
+            assert_eq!(
+                format(&formatted).as_deref(),
+                Some(formatted.as_str()),
+                "{source}"
+            );
+        }
+    }
+}
+
 fn assert_fmt(input: &str, expected: &str) {
     let result = format(input).expect("format should succeed (no parse errors)");
     assert_eq!(
@@ -1577,4 +1939,68 @@ fn pipe_projections_format_without_changing_scope() {
         "user|>send(_.name,(other|>send(_.name)))",
         "user |> send(_.name, (other |> send(_.name)))",
     );
+}
+
+#[test]
+fn catalog_types_and_runtime_array_evidence_roundtrip() {
+    let source = "struct PathDefinition { name: string, path: string }\n#[satisfies(ReadonlyArray<PathDefinition>)]\nexport const paths = readonly [{ name: \"home\", path: \"/\" }]\nexport fn key(value: Type.Key<PathDefinition>): Type.Key<PathDefinition> { value }\nexport fn empty(): {} { {} }\nexport fn array(value: unknown): boolean { value is Array<unknown> }\n";
+    let formatted = super::format_with_error(source).expect("catalog syntax");
+    let before = crate::parser::Parser::parse(source).unwrap();
+    let after = crate::parser::Parser::parse(&formatted).unwrap();
+    assert_eq!(
+        super::normalized_program(&before, source),
+        super::normalized_program(&after, &formatted)
+    );
+    assert_eq!(format(&formatted).as_deref(), Some(formatted.as_str()));
+}
+
+#[test]
+fn overload_declaration_terminators_and_comments_roundtrip() {
+    for source in [
+        "/// choose by contract\nexport fn choose(kind:\"count\"):number; // count contract\n\
+         /// label contract\nexport fn choose(kind:\"label\"):string;\n\
+         // dispatch implementation\nexport fn choose(kind){match kind{\"count\"->1,_->\"label\"}}",
+        "struct Box{}\nimpl Box{\n/// numeric method\nexport fn choose(self,kind:\"count\"):number;\n\
+         // string method\nexport fn choose(self,kind:\"label\"):string; // declaration tail\n\
+         export fn choose(self,kind){match kind{\"count\"->1,_->\"label\"}}}",
+        "#[class]struct Box{}\nimpl Box{fn constructor(kind:\"count\");\n\
+         // extra constructor slot\nfn constructor(kind:\"label\",value:string);\n\
+         fn constructor(kind,value){}}",
+        "trait Mapper{\n/// text contract\nfn map(self,value:string):string;\n\
+         // array contract\nfn map(self,value:Array<number>):Array<number>;}",
+        "fn identity<T>(value:T):T;\nfn identity(value:number):number;\n\
+         fn identity<T>(value){value}",
+        "fn inspect(value:string):string /* contract note */;\nfn inspect(value){value}",
+        "fn inspect(value:string):string // contract note\n;\nfn inspect(value){value}",
+        "fn inspect(value:string) /* omitted result */;\nfn inspect(value){value}",
+    ] {
+        let formatted = super::format_with_error(source).expect(source);
+        assert_eq!(
+            formatted.matches(';').count(),
+            source.matches(';').count(),
+            "{formatted}"
+        );
+        let before = crate::parser::Parser::parse(source).unwrap();
+        let after = crate::parser::Parser::parse(&formatted).unwrap();
+        assert_eq!(
+            super::normalized_program(&before, source),
+            super::normalized_program(&after, &formatted),
+            "{source}"
+        );
+        assert_eq!(
+            format(&formatted).as_deref(),
+            Some(formatted.as_str()),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn overload_callable_intersections_keep_function_grouping() {
+    let source = "type Callback=((string)->string)&((number)->number)";
+    assert_fmt(
+        source,
+        "type Callback = ((string) -> string) & ((number) -> number)",
+    );
+    assert_idempotent(source);
 }

@@ -96,6 +96,7 @@
       if (kind === 'tuple' && value.length !== schema[1].length) fail(path, 'Incorrect tuple length');
       let result = value;
       for (let index = 0; index < value.length; index++) {
+        if (!own(value, index)) fail([...path, index], 'Expected a dense array', 'sparse_array');
         const item = $AWAITwalk(kind === 'tuple' ? schema[1][index] : schema[1], value[index], [...path, index]);
         if (item !== value[index]) { if (result === value) result = value.slice(); result[index] = item; }
       }
@@ -132,7 +133,14 @@
       }
       return result;
     }
-    if (kind === 'array' || kind === 'tuple') return value.map((item: any, index: number) => encodeValue(kind === 'tuple' ? schema[1][index] : schema[1], item));
+    if (kind === 'array' || kind === 'tuple') {
+      if (!globalThis.Array.isArray(value)) throw new globalThis.TypeError('Expected an array');
+      if (kind === 'tuple' && value.length !== schema[1].length) throw new globalThis.TypeError('Incorrect tuple length');
+      for (let index = 0; index < value.length; index++) {
+        if (!own(value, index)) throw new globalThis.TypeError('Expected a dense array at index ' + index);
+      }
+      return value.map((item: any, index: number) => encodeValue(kind === 'tuple' ? schema[1][index] : schema[1], item));
+    }
     if (kind === 'union') {
       // Only representation structure is inspected: encoding never calls a validator.
       const matches = (branch: any, item: any): boolean => {
@@ -145,6 +153,7 @@
           if (!globalThis.Array.isArray(item)) return false;
           if (branch[0] === 'tuple' && item.length !== branch[1].length) return false;
           for (let index = 0; index < item.length; index++) {
+            if (!own(item, index)) return false;
             if (!matches(branch[0] === 'tuple' ? branch[1][index] : branch[1], item[index])) return false;
           }
           return true;

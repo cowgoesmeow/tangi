@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use super::{Checker, Type, expr};
+use super::{Checker, Type};
 use crate::interop::is_implicit_object_method;
 
 /// Split a Foreign type name like `Foo<a, b<c>>` into a (base, args) pair
@@ -95,23 +95,44 @@ impl Checker {
         {
             return None;
         }
-        if crate::record_resolution::is_scoped_alias(&info.def)
-            && let crate::parser::ast::TypeDef::Alias(alias) = &info.def
-        {
-            let target = expr::simple_resolve_type_expr(alias);
-            return Some(match ty {
-                Type::Applied { args, .. } => {
-                    super::type_var::substitute_params(&target, &info.type_params, args)
+        if crate::record_resolution::is_scoped_alias(&info.def) {
+            let mut current = ty.clone();
+            let mut active = Vec::new();
+            loop {
+                if active.contains(&current) || active.len() >= 64 {
+                    return None;
                 }
-                _ => target,
-            });
+                let (Type::Named(name) | Type::Applied { name, .. }) = &current else {
+                    return Some(current);
+                };
+                let Some(info) = self.env.lookup_type(name) else {
+                    return Some(current);
+                };
+                if !crate::record_resolution::is_scoped_alias(&info.def) {
+                    return Some(current);
+                }
+                let crate::parser::ast::TypeDef::Alias(alias) = &info.def else {
+                    return Some(current);
+                };
+                let target = self.env.resolve_type_expression(alias);
+                let target = match &current {
+                    Type::Applied { args, .. } => {
+                        super::type_var::substitute_params(&target, &info.type_params, args)
+                    }
+                    _ => target,
+                };
+                active.push(current);
+                current = target;
+            }
         }
-        if !matches!(info.def, crate::parser::ast::TypeDef::Alias(_)) {
+        if !matches!(
+            info.def,
+            crate::parser::ast::TypeDef::Alias(_)
+                | crate::parser::ast::TypeDef::StringLiteralUnion(_)
+        ) {
             return None;
         }
-        let resolved = self
-            .env
-            .resolve_to_concrete(ty, &expr::simple_resolve_type_expr);
+        let resolved = self.env.resolve_to_concrete(ty);
         (resolved != *ty).then_some(resolved)
     }
 
@@ -130,9 +151,7 @@ impl Checker {
             {
                 return None;
             }
-            let resolved = self
-                .env
-                .resolve_to_concrete(ty, &expr::simple_resolve_type_expr);
+            let resolved = self.env.resolve_to_concrete(ty);
             if &resolved != ty {
                 Some(resolved)
             } else {
@@ -174,9 +193,11 @@ impl Checker {
                     _ => true,
                 }
             }
-            (Type::Promise(a), Type::Promise(b)) | (Type::Array(a), Type::Array(b)) => {
+            (Type::Promise(a), Type::Promise(b)) => {
                 self.types_unifiable(a, b)
+                    || self.types_unifiable(&a.awaited_type(), &b.awaited_type())
             }
+            (Type::Array(a), Type::Array(b)) => self.types_unifiable(a, b),
             (Type::Applied { name: a, args: xs }, Type::Applied { name: b, args: ys }) => {
                 a == b
                     && xs.len() == ys.len()
@@ -392,6 +413,13 @@ impl Checker {
             )
         {
             return true;
+        }
+        // A selected foreign signature can accept a fixed tuple as an array.
+        // Native tuples alone do not grant a length-changing array permission.
+        if native_verified && let (Type::Array(element), Type::Tuple(items)) = (expected, actual) {
+            return items
+                .iter()
+                .all(|item| self.types_compatible(element, item));
         }
         if let Some(payload) = expected.option_inner()
             && !actual.is_option()
@@ -614,6 +642,16 @@ impl Checker {
         actual: &Type,
         unknown_is_absence: bool,
     ) -> bool {
+        if let Some(signatures) = expected.overload_signatures() {
+            return signatures.iter().all(|signature| {
+                self.types_compatible_inner(signature, actual, unknown_is_absence)
+            });
+        }
+        if let Some(signatures) = actual.overload_signatures() {
+            return signatures.iter().any(|signature| {
+                self.types_compatible_inner(expected, signature, unknown_is_absence)
+            });
+        }
         if let Some(payload) = expected.mutation_payload() {
             return self.types_compatible_inner(
                 payload,
@@ -640,12 +678,52 @@ impl Checker {
         if let Some(inner) = actual.readonly_field_inner() {
             return self.types_compatible_inner(expected, inner, unknown_is_absence);
         }
+        // Compare readonly permissions on each union alternative, not on the
+        // union container (which has no write permission of its own).
+        if expected.readonly_inner().is_some()
+            && let Type::TsUnion(members) = actual
+        {
+            return members
+                .iter()
+                .all(|member| self.types_compatible_inner(expected, member, unknown_is_absence));
+        }
+        if actual.readonly_inner().is_some()
+            && let Type::TsUnion(members) = expected
+        {
+            return members
+                .iter()
+                .any(|member| self.types_compatible_inner(member, actual, unknown_is_absence));
+        }
         if let Some(inner) = expected.readonly_inner() {
             let actual = actual.without_readonly();
-            if let (Type::Array(element), Type::Tuple(items)) = (inner, actual) {
-                return items
-                    .iter()
-                    .all(|item| self.types_compatible_inner(element, item, unknown_is_absence));
+            match (inner, actual) {
+                (Type::Array(element), Type::Tuple(items)) => {
+                    return items.iter().all(|item| {
+                        self.types_compatible_inner(
+                            element,
+                            item.without_readonly(),
+                            unknown_is_absence,
+                        )
+                    });
+                }
+                (Type::Array(element), Type::Array(item)) => {
+                    return self.types_compatible_inner(
+                        element,
+                        item.without_readonly(),
+                        unknown_is_absence,
+                    );
+                }
+                (Type::Tuple(expected), Type::Tuple(actual)) => {
+                    return expected.len() == actual.len()
+                        && expected.iter().zip(actual).all(|(expected, actual)| {
+                            self.types_compatible_inner(
+                                expected,
+                                actual.without_readonly(),
+                                unknown_is_absence,
+                            )
+                        });
+                }
+                _ => {}
             }
             return self.types_compatible_inner(inner, actual, unknown_is_absence);
         }
@@ -763,6 +841,11 @@ impl Checker {
         {
             return false;
         }
+        if let Type::Named(owner) = expected
+            && self.class_descends_from(actual, owner)
+        {
+            return true;
+        }
         // Structural alias unfolding: `type F = () -> string` names a
         // structural shape, so `Named("F")` must unfold to its RHS before
         // comparison. Nominal types (record defs, tagged unions, newtypes,
@@ -866,7 +949,7 @@ impl Checker {
             {
                 return false;
             }
-            let mut representation = expr::simple_resolve_type_expr(alias);
+            let mut representation = self.env.resolve_type_expression(alias);
             if let Type::Applied { args, .. } = actual {
                 representation =
                     super::type_var::substitute_params(&representation, &info.type_params, args);
@@ -986,7 +1069,8 @@ impl Checker {
             },
 
             Type::Promise(a) => {
-                matches!(actual, Type::Promise(b) if self.types_compatible_inner(a, b, unknown_is_absence))
+                matches!(actual, Type::Promise(b) if self.types_compatible_inner(a, b, unknown_is_absence)
+                    || self.types_compatible_inner(&a.awaited_type(), &b.awaited_type(), unknown_is_absence))
             }
 
             Type::Settable(a) => match actual {
@@ -1010,13 +1094,48 @@ impl Checker {
                 }
                 _ => false,
             },
-            Type::RecordMap { key: k1, value: v1 } => match actual {
-                Type::RecordMap { key: k2, value: v2 } => {
-                    self.types_compatible_inner(k1, k2, unknown_is_absence)
-                        && self.types_compatible_inner(v1, v2, unknown_is_absence)
+            Type::RecordMap { key: k1, value: v1 } => {
+                match actual {
+                    Type::RecordMap { key: k2, value: v2 } => {
+                        self.types_compatible_inner(k1, k2, unknown_is_absence)
+                            && self.types_compatible_inner(v1, v2, unknown_is_absence)
+                    }
+                    Type::Record(fields) => {
+                        fn required_present(ty: &Type, fields: &[(String, Type)]) -> bool {
+                            match ty {
+                                Type::StringLiteral(key) | Type::NumberLiteral(key) => {
+                                    fields.iter().any(|(name, _)| name == key)
+                                }
+                                Type::TsUnion(parts) => {
+                                    parts.iter().all(|part| required_present(part, fields))
+                                }
+                                _ => true,
+                            }
+                        }
+                        required_present(k1, fields)
+                        && fields.iter().all(|(name, value)| {
+                            // Foreign projections also expose inherited methods.
+                            // They aren't entries in a finite-key dictionary.
+                            if is_implicit_object_method(name)
+                                && matches!(value, Type::Function { params, .. } if params.is_empty())
+                                && !self.types_compatible_inner(k1, &Type::StringLiteral(name.clone()), unknown_is_absence)
+                            {
+                                return true;
+                            }
+                            let key = if matches!(k1.as_ref(), Type::Number)
+                                && name.parse::<f64>().is_ok()
+                            {
+                                Type::NumberLiteral(name.clone())
+                            } else {
+                                Type::StringLiteral(name.clone())
+                            };
+                            self.types_compatible_inner(k1, &key, unknown_is_absence)
+                                && self.types_compatible_inner(v1, value, unknown_is_absence)
+                        })
+                    }
+                    _ => false,
                 }
-                _ => false,
-            },
+            }
 
             Type::Set { element: e1 } => match actual {
                 Type::Set { element: e2 } => {
@@ -1038,19 +1157,27 @@ impl Checker {
             Type::Function {
                 params: p1,
                 return_type: r1,
-                ..
+                required_params: required1,
             } => match actual {
                 Type::Function {
                     params: p2,
                     return_type: r2,
-                    ..
+                    required_params: required2,
                 } => {
-                    p1.len() == p2.len()
-                        && p1
-                            .iter()
-                            .zip(p2.iter())
-                            .all(|(x, y)| self.types_compatible_inner(x, y, unknown_is_absence))
-                        && self.types_compatible_inner(r1, r2, unknown_is_absence)
+                    if let Some(rigid) = self.rigid_callable_signature(expected) {
+                        let implementation = self.align_callable_implementation(actual);
+                        return self.types_compatible_inner(&rigid, &implementation, false);
+                    }
+                    Type::function_required(p2, *required2)
+                        <= Type::function_required(p1, *required1)
+                        && self.function_parameter_contract(
+                            p1,
+                            p2,
+                            Type::function_required(p2, *required2),
+                            unknown_is_absence,
+                        )
+                        && (matches!(r1.as_ref(), Type::Unit)
+                            || self.types_compatible_inner(r1, r2, unknown_is_absence))
                 }
                 _ => false,
             },

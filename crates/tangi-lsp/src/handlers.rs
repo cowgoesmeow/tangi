@@ -303,6 +303,42 @@ impl LanguageServer for TangiLsp {
         if word.is_empty() {
             return Ok(None);
         }
+        if doc.overload_at_offset(offset).is_some()
+            || doc
+                .overload_declaration_at(offset)
+                .is_some_and(|signature| signature.name == word)
+        {
+            // A private top-level overload set cannot have closed importers.
+            // Avoid reanalysing unrelated packages for a local reference query.
+            if doc.typed_program.as_ref().is_some_and(|program| {
+                program.items.iter().any(|item| {
+                    matches!(&item.kind, tangi_core::parser::ast::ItemKind::Function(function)
+                        if function.name == word && !function.exported && !function.internal
+                            && !function.overload_signatures.is_empty())
+                })
+            }) {
+                return Ok(super::goto_def::overload_references(
+                    &open_docs,
+                    &uri,
+                    doc,
+                    offset,
+                    include_decl,
+                ));
+            }
+            drop(open_docs);
+            let snapshot = self.reference_snapshot().await?;
+            let Some(doc) = snapshot.docs.get(&uri) else {
+                return Ok(None);
+            };
+            let offset = position_to_offset(&doc.content, position);
+            return Ok(super::goto_def::overload_references(
+                &snapshot.docs,
+                &uri,
+                doc,
+                offset,
+                include_decl,
+            ));
+        }
 
         let Some(def_span) = resolve_def_span(doc, offset, word) else {
             return Ok(None);
@@ -461,17 +497,16 @@ impl LanguageServer for TangiLsp {
             return Ok(None);
         };
         let worker_source = source.clone();
-        let Some(mut formatted) = tokio::task::spawn_blocking(move || {
-            tangi_core::formatter::format(&worker_source).filter(|formatted| {
-                same_tokens(&worker_source, formatted)
-                    && tangi_core::formatter::format(formatted).as_ref() == Some(formatted)
-            })
+        let mut formatted = tokio::task::spawn_blocking(move || {
+            tangi_core::formatter::format_with_error(&worker_source)
         })
         .await
         .map_err(|_| tower_lsp::jsonrpc::Error::internal_error())?
-        else {
-            return Ok(None);
-        };
+        .map_err(|error| {
+            tower_lsp::jsonrpc::Error::invalid_params(format!(
+                "{error}; no formatting edits applied"
+            ))
+        })?;
         if formatted == source.as_ref() {
             return Ok(None);
         }
@@ -496,45 +531,6 @@ impl LanguageServer for TangiLsp {
             formatted,
         )]))
     }
-}
-
-/// Editor edits must preserve every token, including comments. Only whitespace
-/// and optional trailing list commas may change without manual review.
-fn same_tokens(before: &str, after: &str) -> bool {
-    use tangi_core::lexer::{Lexer, token::TokenKind};
-    fn tokens(source: &str) -> impl Iterator<Item = &str> {
-        let mut iter = Lexer::new(source)
-            .tokenize_with_trivia()
-            .into_iter()
-            .filter(|t| t.kind != TokenKind::Whitespace)
-            .peekable();
-        std::iter::from_fn(move || {
-            loop {
-                let t = iter.next()?;
-                if t.kind == TokenKind::Comma
-                    && iter.peek().is_some_and(|next| {
-                        matches!(
-                            next.kind,
-                            TokenKind::RightBrace
-                                | TokenKind::RightBracket
-                                | TokenKind::RightParen
-                                | TokenKind::GreaterThan
-                        )
-                    })
-                {
-                    continue;
-                }
-                let text = &source[t.span.start..t.span.end];
-                // The lexer includes the CR of CRLF in a line comment.
-                return Some(if t.kind == TokenKind::Comment {
-                    text.trim_end_matches('\r')
-                } else {
-                    text
-                });
-            }
-        })
-    }
-    tokens(before).eq(tokens(after))
 }
 
 /// Position pointing at the end of `content`, covering any trailing newline.

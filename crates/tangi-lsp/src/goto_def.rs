@@ -28,6 +28,122 @@ pub(super) fn symbol_range(
     offset_to_range(source, symbol.start, symbol.end)
 }
 
+pub(super) fn overload_origin(
+    docs: &std::collections::HashMap<Url, Document>,
+    uri: &Url,
+    doc: &Document,
+    callee: usize,
+) -> Url {
+    let word = word_at_offset(&doc.content, callee);
+    let binding = doc.references.definition_at_offset(callee);
+    if let Some(method) = doc.method_at_offset(callee)
+        && let Some(source) = &method.import_source
+        && let Some(path) = TangiLsp::method_source_path(docs, uri, source)
+        && let Ok(target) = Url::from_file_path(path)
+    {
+        return target;
+    }
+    if let Some(symbol) = doc.index.find_by_name(word).into_iter().find(|symbol| {
+        symbol.import_source.is_some()
+            && binding.is_some_and(|span| symbol.start == span.start && symbol.end == span.end)
+    }) && let Some(source) = &symbol.import_source
+        && let Some(location) = TangiLsp::resolve_import_location(
+            docs,
+            uri,
+            source,
+            imported_name(symbol, &doc.content),
+        )
+    {
+        return location.uri;
+    }
+    uri.clone()
+}
+
+fn overload_range(
+    docs: &std::collections::HashMap<Url, Document>,
+    doc: &Document,
+    uri: &Url,
+    target: &Url,
+    span: tangi_core::lexer::span::Span,
+) -> Option<tower_lsp::lsp_types::Range> {
+    if target == uri {
+        return Some(offset_to_range(&doc.content, span.start, span.end));
+    }
+    if let Some(target) = docs.get(target) {
+        return Some(offset_to_range(&target.content, span.start, span.end));
+    }
+    target
+        .to_file_path()
+        .ok()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .map(|source| offset_to_range(&source, span.start, span.end))
+}
+
+pub(super) fn overload_references(
+    docs: &std::collections::HashMap<Url, Document>,
+    uri: &Url,
+    doc: &Document,
+    offset: usize,
+    include_declaration: bool,
+) -> Option<Vec<Location>> {
+    let (target, declarations) = if let Some(call) = doc.overload_at_offset(offset) {
+        (
+            overload_origin(docs, uri, doc, call.callee_span.start),
+            call.candidates
+                .iter()
+                .filter(|candidate| candidate.selected)
+                .map(|candidate| candidate.declaration_span)
+                .collect::<Vec<_>>(),
+        )
+    } else if let Some(signature) = doc.overload_declaration_at(offset)
+        && word_at_offset(&doc.content, offset) == signature.name
+    {
+        (uri.clone(), vec![signature.body.span])
+    } else {
+        return None;
+    };
+    if declarations.is_empty() {
+        return None;
+    }
+    let mut locations = Vec::new();
+    for (site_uri, site_doc) in docs {
+        let Some(program) = &site_doc.typed_program else {
+            continue;
+        };
+        for call in program.resolution.overload_calls.values() {
+            if call.candidates.iter().any(|candidate| {
+                candidate.selected && declarations.contains(&candidate.declaration_span)
+            }) && overload_origin(docs, site_uri, site_doc, call.callee_span.start) == target
+            {
+                locations.push(Location::new(
+                    site_uri.clone(),
+                    offset_to_range(
+                        &site_doc.content,
+                        call.callee_span.start,
+                        call.callee_span.end,
+                    ),
+                ));
+            }
+        }
+    }
+    if include_declaration {
+        for declaration in declarations {
+            if let Some(range) = overload_range(docs, doc, uri, &target, declaration) {
+                locations.push(Location::new(target.clone(), range));
+            }
+        }
+    }
+    locations.sort_by(|left, right| {
+        left.uri
+            .as_str()
+            .cmp(right.uri.as_str())
+            .then(left.range.start.line.cmp(&right.range.start.line))
+            .then(left.range.start.character.cmp(&right.range.start.character))
+    });
+    locations.dedup();
+    Some(locations)
+}
+
 fn config_definition(uri: &Url, doc: &Document, offset: usize) -> Option<Location> {
     if !super::config::is_config(uri) || word_at_offset(&doc.content, offset) != "defineConfig" {
         return None;
@@ -49,17 +165,45 @@ fn annotated_receiver_owner<'a>(
     doc: &'a Document,
     member: &tangi_core::analyse::MemberAccess,
 ) -> Option<&'a str> {
-    let receiver = doc
-        .content
-        .get(member.receiver_span.start..member.receiver_span.end)?
-        .trim();
-    let binding = doc
-        .index
-        .completions_at(member.receiver_span.start)
-        .into_iter()
-        .find(|symbol| symbol.name == receiver)?;
+    let mut span = member.receiver_span;
+    let mut fields = Vec::new();
+    // Structural aliases are expanded by the checker. Follow only the
+    // actual member chain back to its binding, not a same-named local.
+    while let Some(parent) = doc.member_at_offset(span.end)
+        && parent.span == span
+    {
+        fields.push(word_at_offset(&doc.content, span.end));
+        span = parent.receiver_span;
+    }
+    let receiver = doc.content.get(span.start..span.end)?.trim();
+    let binding = if receiver == "_" {
+        // The typed tree has already lowered the pipe. Require a tracked
+        // binding at the input, rather than looking up a bare name by text.
+        let pipe = doc.content.get(..span.start)?.rfind("|>")?;
+        let left = doc.content[..pipe].trim_end();
+        let position = left.char_indices().next_back()?.0;
+        let definition = doc.references.definition_at_offset(position)?;
+        let name = word_at_offset(left, position);
+        doc.index.symbols.iter().find(|symbol| {
+            symbol.name == name && symbol.start <= definition.start && definition.end <= symbol.end
+        })?
+    } else {
+        doc.index
+            .completions_at(span.start)
+            .into_iter()
+            .find(|symbol| symbol.name == receiver)?
+    };
     let (_, annotation) = binding.detail.split_once(": ")?;
-    Some(super::completion::base_type_name(annotation))
+    let mut owner = super::completion::base_type_name(annotation);
+    for field in fields.into_iter().rev() {
+        let property = doc.index.symbols.iter().find(|symbol| {
+            symbol.kind == tower_lsp::lsp_types::SymbolKind::PROPERTY
+                && symbol.owner_type.as_deref() == Some(owner)
+                && symbol.name == field
+        })?;
+        owner = super::completion::base_type_name(property.detail.split_once(": ")?.1);
+    }
+    Some(owner)
 }
 
 fn find_def_in_doc(
@@ -69,17 +213,7 @@ fn find_def_in_doc(
     word: &str,
     cursor_offset: Option<usize>,
 ) -> Option<Location> {
-    if let Some(target) = doc.foreign.get(word) {
-        let (line, character) = target.start_pos;
-        let (end_line, end_character) = target.end_pos;
-        return Some(Location::new(
-            Url::from_file_path(&target.path).ok()?,
-            tower_lsp::lsp_types::Range::new(
-                tower_lsp::lsp_types::Position::new(line, character),
-                tower_lsp::lsp_types::Position::new(end_line, end_character),
-            ),
-        ));
-    }
+    // Explicit Tangi bindings take precedence over same-named ambient symbols.
     for sym in doc.index.find_by_name(word) {
         if sym.owner_type.is_some() {
             continue;
@@ -108,6 +242,17 @@ fn find_def_in_doc(
             uri: doc_uri.clone(),
             range: symbol_range(&doc.content, sym),
         });
+    }
+    if let Some(target) = doc.foreign.get(word) {
+        let (line, character) = target.start_pos;
+        let (end_line, end_character) = target.end_pos;
+        return Some(Location::new(
+            Url::from_file_path(&target.path).ok()?,
+            tower_lsp::lsp_types::Range::new(
+                tower_lsp::lsp_types::Position::new(line, character),
+                tower_lsp::lsp_types::Position::new(end_line, end_character),
+            ),
+        ));
     }
     None
 }
@@ -262,6 +407,26 @@ impl TangiLsp {
 
         if word.is_empty() {
             return Ok(None);
+        }
+        if let Some(call) = doc.overload_at_offset(offset) {
+            let target = overload_origin(&docs, &uri, doc, call.callee_span.start);
+            let mut locations = call
+                .candidates
+                .iter()
+                .filter(|candidate| candidate.selected)
+                .filter_map(|candidate| {
+                    overload_range(&docs, doc, &uri, &target, candidate.declaration_span)
+                        .map(|range| Location::new(target.clone(), range))
+                })
+                .collect::<Vec<_>>();
+            if !locations.is_empty() {
+                if let Some(location) = find_def_in_doc(&docs, doc, &uri, word, Some(offset)) {
+                    if !locations.contains(&location) {
+                        locations.push(location);
+                    }
+                }
+                return Ok(Some(GotoDefinitionResponse::Array(locations)));
+            }
         }
         let requirements =
             super::contract_navigation::implementation_definitions(&docs, &uri, doc, offset, word);

@@ -549,7 +549,31 @@ impl<'a> TypeScriptGenerator<'a> {
             return pretty::concat([statements, self.emit_const(&decl)]);
         }
         let mut docs = Vec::new();
-        let region = self.statement_region(&decl.value, &mut docs);
+        let value = &decl.value;
+        let region = self.statement_region(value, &mut docs).or_else(|| {
+            // Return position already has its own statement destination. Only
+            // an initializer that actually produces a value needs a capture.
+            if !super::control_flow::needs_statements(value)
+                || matches!(
+                    value.kind,
+                    ExprKind::Todo | ExprKind::Unreachable | ExprKind::Throw(_)
+                )
+            {
+                return None;
+            }
+            let name = self.fresh_capture_name();
+            let annotation = self
+                .callback_input(&value.ty)
+                .map(|ty| format!(": {ty}"))
+                .unwrap_or_default();
+            docs.extend([
+                pretty::str(format!("let {name}{annotation};")),
+                pretty::line(),
+                self.emit_to(value, super::control_flow::Destination::Assign(&name)),
+                pretty::line(),
+            ]);
+            Some(pretty::str(name))
+        });
         let alias = match &decl.binding {
             ConstBinding::Name(name) if decl.exported => {
                 let local = self.binding_name(name);
@@ -652,53 +676,186 @@ impl<'a> TypeScriptGenerator<'a> {
         decl: &TypedFunctionDecl,
         name: &str,
     ) -> (Document, Option<Document>) {
-        let Some(dispatch) = self.ctx.resolution.overloads.get(&decl.body.id).cloned() else {
-            return (pretty::str(""), None);
-        };
-        let annotation = |ty: &Type| {
-            crate::checker::inferred_type_annotation(ty, decl.body.span, &mut |id| {
-                self.ctx
-                    .resolution
-                    .generic_names
-                    .get(&id)
-                    .cloned()
-                    .unwrap_or_default()
-            })
-            .map(crate::checker::typed_annotation)
-        };
-        let groups = dispatch.signatures();
-        let fallback = Type::TsUnion(groups.iter().map(|(_, ty)| (*ty).clone()).collect());
-        let signatures = groups
-            .iter()
-            .map(|(input, output)| (Some(input), *output))
-            .chain(std::iter::once((None, &fallback)))
-            .map(|(input, output)| (input.and_then(annotation), annotation(output)))
-            .collect::<Vec<_>>();
+        self.emit_overload_signatures(decl, name, 0, "function ")
+    }
+
+    pub(super) fn emit_overload_signatures(
+        &mut self,
+        decl: &TypedFunctionDecl,
+        name: &str,
+        skip: usize,
+        prefix: &str,
+    ) -> (Document, Option<Document>) {
         let mut docs = Vec::new();
-        let implementation = signatures
-            .last()
-            .and_then(|(_, result)| result.as_ref())
-            .map(|result| self.emit_type_expr(result));
-        let mut params = decl.params.clone();
-        for (input, output) in signatures {
+        for signature in &decl.overload_signatures {
             if decl.exported {
                 docs.push(pretty::str("export "));
             }
-            docs.push(pretty::str(format!("function {name}")));
-            if !decl.type_params.is_empty() {
-                docs.push(self.emit_type_params(&decl.type_params));
+            docs.push(pretty::str(format!("{prefix}{name}")));
+            if !signature.type_params.is_empty() {
+                docs.push(self.emit_type_params(&signature.type_params));
             }
-            params[dispatch.slot].type_ann =
-                input.or_else(|| decl.params[dispatch.slot].type_ann.clone());
             docs.push(pretty::str("("));
-            docs.push(self.emit_signature_params(&params));
+            docs.push(
+                self.emit_signature_params(&signature.params[skip.min(signature.params.len())..]),
+            );
             docs.push(pretty::str("): "));
-            if let Some(output) = output {
-                docs.push(self.emit_type_expr(&output));
+            if signature.async_fn {
+                docs.push(pretty::str("Promise<"));
+            }
+            if let Some(result) = &signature.return_type {
+                docs.push(self.emit_type_expr(result));
+            }
+            if signature.async_fn {
+                docs.push(pretty::str(">"));
             }
             docs.push(pretty::str(";\n"));
         }
+        let Some(mut checked) = self.ctx.resolution.overloads.get(&decl.body.id).cloned() else {
+            return (pretty::concat(docs), None);
+        };
+        for contract in &mut checked.contracts {
+            contract.params.drain(..skip.min(contract.params.len()));
+            contract.names.drain(..skip.min(contract.names.len()));
+            contract.required = contract.required.saturating_sub(skip);
+        }
+        let result = crate::checker::overload::overload_union(
+            checked
+                .contracts
+                .iter()
+                .map(|contract| contract.result.clone())
+                .collect(),
+        );
+        let result = crate::checker::inferred_type_annotation(&result, decl.body.span, &mut |id| {
+            self.ctx
+                .resolution
+                .generic_names
+                .get(&id)
+                .cloned()
+                .unwrap_or_default()
+        })
+        .map(crate::checker::typed_annotation);
+        let shared_generics = decl.overload_signatures.windows(2).all(|pair| {
+            let a = &pair[0].type_params;
+            let b = &pair[1].type_params;
+            a.len() == b.len()
+                && a.iter().zip(b).all(|(a, b)| {
+                    a.name == b.name
+                        && a.bounds == b.bounds
+                        && a.constraint
+                            .as_ref()
+                            .map(crate::parser::ast::type_expr_to_string)
+                            == b.constraint
+                                .as_ref()
+                                .map(crate::parser::ast::type_expr_to_string)
+                        && a.default
+                            .as_ref()
+                            .map(crate::parser::ast::type_expr_to_string)
+                            == b.default
+                                .as_ref()
+                                .map(crate::parser::ast::type_expr_to_string)
+                })
+        });
+        if checked.contracts.len() > 1
+            && shared_generics
+            && let Some(result) = &result
+        {
+            // A single varying position can be collapsed into a union.
+            // Otherwise retain the union of complete legal argument tuples.
+            let first = &checked.contracts[0];
+            let rectangular = checked.contracts.iter().all(|contract| {
+                contract.params.len() == first.params.len() && contract.required == first.required
+            }) && (0..first.params.len())
+                .filter(|slot| {
+                    checked
+                        .contracts
+                        .iter()
+                        .any(|contract| contract.params[*slot] != first.params[*slot])
+                })
+                .count()
+                <= 1;
+            if decl.exported {
+                docs.push(pretty::str("export "));
+            }
+            docs.push(pretty::str(format!("{prefix}{name}")));
+            if let Some(signature) = decl.overload_signatures.first()
+                && !signature.type_params.is_empty()
+            {
+                docs.push(self.emit_type_params(&signature.type_params));
+            }
+            docs.push(pretty::str("("));
+            if rectangular {
+                let mut params = decl.overload_signatures[0]
+                    .params
+                    .iter()
+                    .skip(skip)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                for (slot, parameter) in params.iter_mut().enumerate() {
+                    let ty = crate::checker::overload::overload_union(
+                        checked
+                            .contracts
+                            .iter()
+                            .map(|contract| contract.params[slot].clone())
+                            .collect(),
+                    );
+                    parameter.type_ann =
+                        crate::checker::inferred_type_annotation(&ty, parameter.span, &mut |id| {
+                            self.ctx
+                                .resolution
+                                .generic_names
+                                .get(&id)
+                                .cloned()
+                                .unwrap_or_default()
+                        })
+                        .map(crate::checker::typed_annotation);
+                }
+                docs.push(self.emit_signature_params(&params));
+            } else {
+                docs.push(pretty::str("...args: "));
+                docs.push(self.emit_overload_argument_tuples(decl, skip));
+            }
+            docs.push(pretty::str("): "));
+            docs.push(self.emit_type_expr(result));
+            docs.push(pretty::str(";\n"));
+        }
+        let implementation = result.as_ref().map(|result| self.emit_type_expr(result));
         (pretty::concat(docs), implementation)
+    }
+
+    pub(super) fn emit_overload_argument_tuples(
+        &mut self,
+        decl: &TypedFunctionDecl,
+        skip: usize,
+    ) -> Document {
+        let mut docs = Vec::new();
+        for (index, signature) in decl.overload_signatures.iter().enumerate() {
+            if index != 0 {
+                docs.push(pretty::str(" | "));
+            }
+            docs.push(pretty::str("["));
+            for (slot, parameter) in signature.params.iter().skip(skip).enumerate() {
+                if slot != 0 {
+                    docs.push(pretty::str(", "));
+                }
+                if parameter.rest {
+                    docs.push(pretty::str("..."));
+                }
+                docs.push(pretty::str(self.binding_name(&parameter.name)));
+                docs.push(pretty::str(
+                    if parameter.default.is_some() && !parameter.rest {
+                        "?: "
+                    } else {
+                        ": "
+                    },
+                ));
+                if let Some(ty) = &parameter.type_ann {
+                    docs.push(self.emit_type_expr(ty));
+                }
+            }
+            docs.push(pretty::str("]"));
+        }
+        pretty::concat(docs)
     }
 
     pub(super) fn emit_function_named(
@@ -1021,13 +1178,20 @@ impl<'a> TypeScriptGenerator<'a> {
     }
 
     pub(super) fn emit_type_params(&mut self, type_params: &[TypeParam]) -> Document {
+        if type_params.is_empty() {
+            return pretty::nil();
+        }
         let mut s = String::from("<");
         for (i, tp) in type_params.iter().enumerate() {
             if i > 0 {
                 s.push_str(", ");
             }
             s.push_str(&tp.name);
-            if !tp.bounds.is_empty() {
+            if let Some(constraint) = &tp.constraint {
+                s.push_str(" extends ");
+                let constraint = crate::checker::typed_annotation(constraint.clone());
+                s.push_str(&Self::doc_to_string(&self.emit_type_expr(&constraint)));
+            } else if !tp.bounds.is_empty() {
                 s.push_str(" extends ");
                 s.push_str(&tp.bounds.join(" & "));
             }
@@ -1084,6 +1248,9 @@ impl<'a> TypeScriptGenerator<'a> {
 
     pub(super) fn emit_param(&mut self, param: &TypedParam) -> Document {
         let mut docs = Vec::new();
+        if param.rest {
+            docs.push(pretty::str("..."));
+        }
         match &param.destructure {
             Some(ParamDestructure::Object(fields)) => {
                 docs.push(pretty::str(format!(
@@ -1163,17 +1330,26 @@ impl<'a> TypeScriptGenerator<'a> {
             });
 
         let factory_name = format!("{type_name}__make");
+        let owner_generics = self
+            .ctx
+            .decl_params
+            .get(type_name)
+            .filter(|params| !params.is_empty())
+            .map(|params| format!("<{}>", params.join(", ")))
+            .unwrap_or_default();
         let mut docs = vec![
             pretty::str("export function "),
             pretty::str(&factory_name),
+            pretty::str(owner_generics),
             pretty::str("(__data: "),
             self.emit_type_expr(type_expr),
             // Infer the returned data plus bound methods, not just the input type.
             pretty::str(") {"),
         ];
 
-        let mut inner = vec![pretty::line(), pretty::str("const __record = {")];
+        let inner = vec![pretty::line(), pretty::str("const __record = {")];
         let mut markers = Vec::new();
+        let mut local_functions = Vec::new();
 
         let mut return_inner = Vec::new();
         return_inner.push(pretty::line());
@@ -1185,40 +1361,69 @@ impl<'a> TypeScriptGenerator<'a> {
                     func.params.iter().filter(|p| p.name != "self").collect();
                 let mangled = for_block_fn_name(&block.type_name, &func.name);
 
-                return_inner.push(pretty::line());
-                let mut param_parts = Vec::new();
-                for (i, param) in non_self_params.iter().enumerate() {
-                    if i > 0 {
-                        param_parts.push(", ".to_string());
+                if !func.overload_signatures.is_empty() {
+                    let local = format!("__trait_{}", func.name);
+                    let mut contract = func.clone();
+                    contract.exported = false;
+                    let (signatures, result) =
+                        self.emit_overload_signatures(&contract, &local, 1, "function ");
+                    local_functions.push(pretty::line());
+                    local_functions.push(signatures);
+                    local_functions.push(pretty::str(format!("function {local}")));
+                    if !func.type_params.is_empty() {
+                        local_functions.push(self.emit_type_params(&func.type_params));
                     }
-                    let mut p = param.name.clone();
-                    if let Some(ta) = &param.type_ann {
-                        p.push_str(": ");
-                        let type_doc = self.emit_type_expr(ta);
-                        p.push_str(&Self::doc_to_string(&type_doc));
+                    local_functions.push(pretty::str("(...__args: "));
+                    local_functions.push(self.emit_overload_argument_tuples(func, 1));
+                    local_functions.push(pretty::str(")"));
+                    if let Some(result) = result {
+                        local_functions.push(pretty::str(": "));
+                        local_functions.push(result);
                     }
-                    param_parts.push(p);
-                }
-                let params_str = param_parts.join("");
-
-                let call_args: Vec<String> =
-                    non_self_params.iter().map(|p| p.name.clone()).collect();
-                let call_args_str = if call_args.is_empty() {
-                    String::new()
+                    local_functions.push(pretty::str(format!(
+                        " {{ return {mangled}(__data, ...__args); }}"
+                    )));
+                    local_functions.push(pretty::line());
+                    return_inner.push(pretty::line());
+                    return_inner.push(pretty::str(format!("{}: {local},", func.name)));
                 } else {
-                    format!(", {}", call_args.join(", "))
-                };
-
+                    return_inner.push(pretty::line());
+                    let mut param_parts = Vec::new();
+                    for (i, param) in non_self_params.iter().enumerate() {
+                        if i > 0 {
+                            param_parts.push(", ".to_string());
+                        }
+                        let mut p = param.name.clone();
+                        if let Some(ta) = &param.type_ann {
+                            p.push_str(": ");
+                            p.push_str(&Self::doc_to_string(&self.emit_type_expr(ta)));
+                        }
+                        param_parts.push(p);
+                    }
+                    let call_args = non_self_params
+                        .iter()
+                        .map(|p| p.name.as_str())
+                        .collect::<Vec<_>>();
+                    let suffix = if call_args.is_empty() {
+                        String::new()
+                    } else {
+                        format!(", {}", call_args.join(", "))
+                    };
+                    return_inner.push(pretty::str(format!(
+                        "{}: ({}) => {mangled}(__data{suffix}),",
+                        func.name,
+                        param_parts.join("")
+                    )));
+                }
                 let name = &func.name;
-                return_inner.push(pretty::str(format!(
-                    "{name}: ({params_str}) => {mangled}(__data{call_args_str}),"
-                )));
                 markers.push(pretty::line());
                 markers.push(pretty::str(format!(
                     r#"globalThis.Object.defineProperty(__record.{name}, globalThis.Symbol.for("tangi.traitMethod"), {{ value: [__record, "{name}", {mangled}] }});"#
                 )));
             }
         }
+        local_functions.extend(inner);
+        let mut inner = local_functions;
 
         inner.push(pretty::nest(2, pretty::concat(return_inner)));
         inner.push(pretty::line());
@@ -1254,12 +1459,17 @@ impl<'a> TypeScriptGenerator<'a> {
 
                 s.push_str("  ");
                 s.push_str(&method.name);
+                let generics = self.emit_type_params(&method.type_params);
+                s.push_str(&Self::doc_to_string(&generics));
                 s.push('(');
                 for (i, param) in non_self_params.iter().enumerate() {
                     if i > 0 {
                         s.push_str(", ");
                     }
                     s.push_str(&param.name);
+                    if param.default.is_some() {
+                        s.push('?');
+                    }
                     if let Some(ta) = &param.type_ann {
                         s.push_str(": ");
                         let type_doc = self.emit_type_expr(ta);
@@ -1289,6 +1499,79 @@ impl<'a> TypeScriptGenerator<'a> {
     ) -> Document {
         let for_type = &block.type_name;
         let mut docs = Vec::new();
+        if !func.overload_signatures.is_empty() {
+            let mut projected = func.clone();
+            projected.exported = block.exports(func);
+            let owner_params = block
+                .type_name
+                .base_name()
+                .and_then(|owner| self.ctx.decl_params.get(&owner))
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|name| crate::parser::ast::TypeParam {
+                    name,
+                    bounds: Vec::new(),
+                    constraint: None,
+                    default: None,
+                })
+                .collect::<Vec<_>>();
+            projected.type_params.extend(owner_params.iter().cloned());
+            for signature in &mut projected.overload_signatures {
+                signature.type_params.extend(owner_params.iter().cloned());
+            }
+            for signature in &mut projected.overload_signatures {
+                for parameter in &mut signature.params {
+                    if parameter.name == "self" {
+                        parameter.type_ann = Some(block.type_name.clone());
+                    }
+                }
+            }
+            for parameter in &mut projected.params {
+                if parameter.name == "self" {
+                    parameter.type_ann = Some(block.type_name.clone());
+                }
+            }
+            let mangled = for_block_fn_name(&block.type_name, &func.name);
+            let class = block.type_name.base_name().is_some_and(|owner| {
+                self.ctx
+                    .type_attrs
+                    .get(&owner)
+                    .is_some_and(|attrs| attrs.class.is_some())
+            });
+            if !class {
+                return self.emit_function_named(&projected, &mangled, false);
+            }
+            let (signatures, result) =
+                self.emit_overload_signatures(&projected, &mangled, 0, "function ");
+            docs.push(signatures);
+            if projected.exported {
+                docs.push(pretty::str("export "));
+            }
+            docs.push(pretty::str(format!("function {mangled}")));
+            if !projected.type_params.is_empty() {
+                docs.push(self.emit_type_params(&projected.type_params));
+            }
+            docs.push(pretty::str("(...__args: "));
+            docs.push(self.emit_overload_argument_tuples(&projected, 0));
+            docs.push(pretty::str(")"));
+            if let Some(result) = result {
+                docs.push(pretty::str(": "));
+                docs.push(result);
+            }
+            if crate::parser::ast::params_have_self(&func.params) {
+                docs.push(pretty::str(format!(
+                    " {{ const [self, ...__params] = __args; return self.{}(...__params); }}",
+                    func.name
+                )));
+            } else if let Some(owner) = block.type_name.base_name() {
+                docs.push(pretty::str(format!(
+                    " {{ return {owner}.{}(...__args); }}",
+                    func.name
+                )));
+            }
+            return pretty::concat(docs);
+        }
         let owner_params = for_type.base_name().and_then(|owner| {
             matches!(
                 self.ctx.type_defs.get(&owner),
@@ -1961,11 +2244,21 @@ impl<'a> TypeScriptGenerator<'a> {
     }
 }
 
+// A temporary without a contextual type widens discriminants before the
+// surrounding call or return can check them. Preserve only literal-bearing shapes.
+fn needs_literal_context(ty: &Type) -> bool {
+    match ty {
+        Type::StringLiteral(_) | Type::BoolLiteral(_) | Type::NumberLiteral(_) => true,
+        Type::TsUnion(parts) | Type::Tuple(parts) => parts.iter().any(needs_literal_context),
+        Type::Record(fields) => fields.iter().any(|(_, field)| needs_literal_context(field)),
+        Type::Array(inner) => needs_literal_context(inner),
+        _ => false,
+    }
+}
+
 impl TypeScriptGenerator<'_> {
     fn emit_control_flow_binding(&self, name: &str, ty: &crate::checker::Type) -> Document {
-        // Only literal results need protection from widening. Let TypeScript
-        // infer structural values so optional properties stay omittable.
-        let annotation = if ty.is_string_literal_union() || matches!(ty, Type::StringLiteral(_)) {
+        let annotation = if needs_literal_context(ty) {
             self.callback_input(ty).map(|ty| format!(": {ty}"))
         } else {
             None
@@ -1984,7 +2277,8 @@ impl TypeScriptGenerator<'_> {
         let annotation = if matches!(
             value.kind,
             ExprKind::Arrow { .. } | ExprKind::DotShorthand { .. }
-        ) {
+        ) || needs_literal_context(&value.ty)
+        {
             self.callback_input(&value.ty).map(|ty| format!(": {ty}"))
         } else {
             None
@@ -2270,6 +2564,45 @@ impl TypeScriptGenerator<'_> {
         let mut docs = Vec::new();
         for step in steps {
             match step {
+                Step::While { condition, body } => {
+                    let mut parts = vec![self.emit_return_plan(condition)];
+                    parts.extend([
+                        pretty::str("if (!("),
+                        self.emit_expr(&condition.value),
+                        pretty::str(")) break;"),
+                        pretty::line(),
+                        self.emit_exception_plan_block(body, None),
+                    ]);
+                    docs.extend([
+                        pretty::str("while (true) "),
+                        Self::function_block(
+                            None,
+                            pretty::concat([pretty::line(), pretty::concat(parts)]),
+                        ),
+                    ]);
+                }
+                Step::Loop { name, ty, body } => {
+                    docs.extend([
+                        self.emit_control_flow_binding(name, ty),
+                        pretty::line(),
+                        pretty::str("while (true) "),
+                        self.emit_exception_plan_block(body, None),
+                    ]);
+                }
+                Step::Break { result, value } => {
+                    if let Some(result) = result {
+                        docs.extend([
+                            pretty::str(format!("{result} = ")),
+                            self.emit_expr(value),
+                            pretty::str(";"),
+                            pretty::line(),
+                        ]);
+                    } else if !matches!(value.kind, ExprKind::Unit) {
+                        docs.extend([self.emit_expr(value), pretty::str(";"), pretty::line()]);
+                    }
+                    docs.push(pretty::str("break;"));
+                }
+                Step::Continue => docs.push(pretty::str("continue;")),
                 Step::For {
                     bindings,
                     iterable,

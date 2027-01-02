@@ -18,7 +18,11 @@ pub(super) enum Destination<'a> {
 pub(super) fn needs_statements(expr: &TypedExpr) -> bool {
     match &expr.kind {
         ExprKind::Grouped(inner) => needs_statements(inner),
-        ExprKind::For { .. } => true,
+        ExprKind::For { .. }
+        | ExprKind::While { .. }
+        | ExprKind::Loop { .. }
+        | ExprKind::Break(_)
+        | ExprKind::Continue => true,
         ExprKind::Block(items) => match items.as_slice() {
             [item] => !matches!(&item.kind, ItemKind::Expr(inner) if !needs_statements(inner)),
             _ => true,
@@ -124,7 +128,8 @@ impl TypeScriptGenerator<'_> {
 
     pub(super) fn emit_to(&mut self, expr: &TypedExpr, dest: Destination<'_>) -> Document {
         if !matches!(dest, Destination::Expression | Destination::Condition)
-            && crate::lowering::returns::has_native_try(expr)
+            && (crate::lowering::returns::has_loops(expr)
+                || crate::lowering::returns::has_native_try(expr))
         {
             let plan = self
                 .ctx

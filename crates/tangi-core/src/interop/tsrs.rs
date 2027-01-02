@@ -35,6 +35,8 @@ use specifier_map::build_specifier_map;
 pub struct TsrsResult {
     pub diagnostics: Vec<crate::diagnostic::Diagnostic>,
     pub calls: HashMap<crate::parser::ast::ExprId, TsType>,
+    /// Predicate evidence from the selected foreign invocation, not its name.
+    pub predicates: HashMap<crate::parser::ast::ExprId, (usize, TsType)>,
     pub constructs: std::collections::HashSet<crate::parser::ast::ExprId>,
     /// Resolved exports per import specifier.
     pub exports: HashMap<String, Vec<DtsExport>>,
@@ -177,12 +179,13 @@ impl TsrsResolver {
     pub(crate) fn editor_globals(
         &self,
         source: &str,
+        callable_members: bool,
         symbols: &mut HashMap<String, super::native::EditorSymbol>,
-    ) -> Result<std::collections::BTreeSet<String>, String> {
+    ) -> Result<std::sync::Arc<[String]>, String> {
         self.native
             .as_ref()
             .ok_or("TSRS: missing editor revision")?
-            .editor_globals(source, symbols)
+            .editor_globals(source, callable_members, symbols)
     }
 
     pub(crate) fn globals(
@@ -331,10 +334,17 @@ impl TsrsResolver {
                     .filter(|(range, _)| range.contains(&problem.start))
                     .min_by_key(|(range, _)| range.len())
                 {
-                    result.diagnostics.push(
+                    let mut diagnostic =
                         crate::diagnostic::Diagnostic::error(problem.message, *span)
-                            .with_code(format!("TS{}", problem.code)),
-                    );
+                            .with_code(format!("TS{}", problem.code));
+                    if problem.code == 2345
+                        && snapshot.array_to_fixed_tuple_argument(problem.start)?
+                    {
+                        diagnostic = diagnostic.with_help(
+                            "use a tuple literal such as `(first, second)` instead of an array; fixed tuple parameters require exactly their declared number of elements",
+                        );
+                    }
+                    result.diagnostics.push(diagnostic);
                 }
             }
         }
@@ -801,6 +811,8 @@ fn test() {
         let fetch_fn = FunctionDecl {
             inline: false,
             overload: false,
+            overload_signatures: Vec::new(),
+            signature_only: false,
             satisfies: Vec::new(),
             exported: true,
             internal: false,
@@ -811,6 +823,8 @@ fn test() {
             predicate: None,
             params: vec![Param {
                 name: "category".to_string(),
+                field_binding: false,
+                rest: false,
                 type_ann: Some(TypeExpr {
                     kind: TypeExprKind::Named {
                         name: "string".to_string(),

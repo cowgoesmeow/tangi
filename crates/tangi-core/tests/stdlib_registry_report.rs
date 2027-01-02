@@ -31,7 +31,7 @@ fn host_contract(module: &str) -> &'static str {
             "host JSON; parse catches syntax errors, does not validate schema; stringify retains native throws/undefined"
         }
         "Promise" => {
-            "host Promise and timers; rejection is not a typed domain error; allSettled normalizes reasons"
+            "host Promise and timers; native settlement records and rejection identity retained"
         }
         "Console" => "host console; effects and host errors retained",
         "Model" => {

@@ -46,6 +46,28 @@ impl TangiLsp {
         };
 
         let offset = position_to_offset(&doc.content, position);
+        if let Some(signature) = doc.overload_declaration_at(offset)
+            && word_at_offset(&doc.content, offset) == signature.name
+        {
+            return Ok(Some(markdown_hover(format!(
+                "```tangi\n{}\n```",
+                super::index::function_detail(signature)
+            ))));
+        }
+        if let Some(call) = doc.overload_at_offset(offset) {
+            let selected = call
+                .candidates
+                .iter()
+                .filter(|candidate| candidate.selected)
+                .map(|candidate| candidate.signature.as_str())
+                .collect::<Vec<_>>();
+            if !selected.is_empty() {
+                return Ok(Some(markdown_hover(format!(
+                    "```tangi\n{}\n```",
+                    selected.join("\n")
+                ))));
+            }
+        }
         if let Some(program) = &doc.typed_program
             && let Some(hover) = super::inlay::hover(&doc.content, program, offset)
         {
@@ -183,17 +205,25 @@ impl TangiLsp {
             .typed_program
             .as_ref()
             .and_then(|p| find_expr_type_at_offset(p, offset));
-        // An invalid call can have a narrower error span than the
-        // parameter it references. Show the binding, not the failed call.
+        // A failed call does not erase the type of its lexical binding.
         if matches!(typed_ast, Some((_, Type::Error)))
-            && let Some(span) = doc.references.definition_at_offset(offset)
-            && let Some(binding) = symbols
-                .iter()
-                .find(|s| s.import_source.is_none() && s.start <= span.start && s.end >= span.end)
+            && let Some(binding) = doc
+                .index
+                .completions_at(offset)
+                .into_iter()
+                .find(|symbol| symbol.name == word && symbol.import_source.is_none())
         {
             return Ok(Some(markdown_hover(format!(
                 "```tangi\n{}\n```",
                 binding.detail
+            ))));
+        }
+        if matches!(typed_ast, Some((_, Type::Error)))
+            && let Some(definition) = doc.references.definition_at_offset(offset)
+            && let Some(display) = doc.references.binding_display(definition)
+        {
+            return Ok(Some(markdown_hover(format!(
+                "```tangi\n{word}: {display}\n```"
             ))));
         }
 
@@ -340,6 +370,16 @@ impl TangiLsp {
             "if" | "else" => {
                 "```tangi\nif condition { value } else { alternative }\n```\nConditional expression. The condition must be boolean; a final `else` is required. Branch results follow the same compatibility rules as `match`."
             }
+            "while" => {
+                "```tangi\nwhile condition { body }\n```\nRepeat while the condition is true. `break` exits and `continue` starts the next iteration."
+            }
+            "loop" => {
+                "```tangi\nloop { break value }\n```\nRepeat until `break`. The values of reachable breaks determine the loop result."
+            }
+            "break" => {
+                "```tangi\nbreak\nbreak value\n```\nExit the nearest loop. Only `loop` accepts a result value."
+            }
+            "continue" => "```tangi\ncontinue\n```\nStart the next iteration of the nearest loop.",
             // Note: |> is handled earlier (before empty word check) since it's not a word char
             "todo" => "```tangi\ntodo\n```\nPlaceholder for unfinished code. Throws at runtime.",
             "unreachable" => {
@@ -366,6 +406,42 @@ impl TangiLsp {
         let Some((name, active, callee)) = call_at_offset(&doc.content, offset) else {
             return Ok(None);
         };
+        if let Some(call) = doc.overload_at_offset(callee) {
+            let signatures = call
+                .candidates
+                .iter()
+                .filter(|candidate| candidate.rejection.is_none())
+                .filter_map(|candidate| {
+                    let parameters = signature_parameters(&candidate.signature)?;
+                    let parameter =
+                        named_active_parameter(&doc.content, offset, &parameters).unwrap_or(active);
+                    Some(
+                        signature_help(
+                            candidate.signature.clone(),
+                            parameters.into_iter(),
+                            parameter,
+                            None,
+                        )
+                        .signatures
+                        .remove(0),
+                    )
+                })
+                .collect::<Vec<_>>();
+            let active_signature = call
+                .candidates
+                .iter()
+                .filter(|candidate| candidate.rejection.is_none())
+                .position(|candidate| candidate.selected)
+                .unwrap_or(0) as u32;
+            let active_parameter = signatures
+                .get(active_signature as usize)
+                .and_then(|signature| signature.active_parameter);
+            return Ok(Some(tower_lsp::lsp_types::SignatureHelp {
+                signatures,
+                active_signature: active_parameter.map(|_| active_signature),
+                active_parameter,
+            }));
+        }
         let binding = doc.references.definition_at_offset(callee);
         let symbol = binding.and_then(|span| {
             doc.index
@@ -385,9 +461,19 @@ impl TangiLsp {
                 prefix[..start].trim_end().ends_with("|>")
             });
         let method = doc.method_at_offset(callee);
+        let constructor = doc.index.symbols.iter().find(|symbol| {
+            symbol.name == "constructor" && symbol.owner_type.as_deref() == Some(name)
+        });
+        let native = doc
+            .member_at_offset(callee)
+            .and_then(|member| member.receiver_type.native_member_type(name));
         let implicit_self = method
             .is_some_and(|symbol| symbol.has_receiver && member != symbol.owner_type.as_deref());
-        let signature = if let Some(method) = method {
+        let signature = if let Some(constructor) = constructor {
+            Some(constructor.detail.clone())
+        } else if let Some(native) = native {
+            Some(format!("{name}{native}"))
+        } else if let Some(method) = method {
             Some(method.detail.clone())
         } else if local {
             symbol
@@ -430,15 +516,28 @@ impl TangiLsp {
         let Some(signature) = signature else {
             return Ok(None);
         };
-        let Some(parameters) = signature_parameters(&signature) else {
+        let signatures = signature
+            .lines()
+            .filter_map(|signature| {
+                let parameters = signature_parameters(signature)?;
+                let active = named_active_parameter(&doc.content, offset, &parameters)
+                    .unwrap_or(active + u32::from(piped || implicit_self));
+                Some(
+                    signature_help(signature.to_owned(), parameters.into_iter(), active, None)
+                        .signatures
+                        .remove(0),
+                )
+            })
+            .collect::<Vec<_>>();
+        if signatures.is_empty() {
             return Ok(None);
-        };
-        Ok(Some(signature_help(
-            signature,
-            parameters.into_iter(),
-            active + u32::from(piped || implicit_self),
-            None,
-        )))
+        }
+        let active_parameter = signatures[0].active_parameter;
+        Ok(Some(tower_lsp::lsp_types::SignatureHelp {
+            signatures,
+            active_signature: Some(0),
+            active_parameter,
+        }))
     }
 }
 
@@ -473,31 +572,79 @@ fn signature_help(
 
 /// Use compiler tokens so commas and parentheses in strings/comments never
 /// affect the active argument, including in an unfinished call.
-fn call_at_offset(source: &str, offset: usize) -> Option<(&str, u32, usize)> {
+pub(super) fn call_at_offset(source: &str, offset: usize) -> Option<(&str, u32, usize)> {
+    call_context(source, offset).map(|(name, active, callee, _)| (name, active, callee))
+}
+
+fn call_context(source: &str, offset: usize) -> Option<(&str, u32, usize, usize)> {
     use tangi_core::lexer::{Lexer, token::TokenKind};
     let tokens = Lexer::new(source.get(..offset)?).tokenize();
-    let mut stack: Vec<(usize, u32)> = Vec::new();
+    let mut stack: Vec<(usize, u32, usize)> = Vec::new();
+    let mut generic_end = None;
     for (index, token) in tokens.iter().enumerate() {
+        if generic_end.is_some_and(|end| index <= end) {
+            continue;
+        }
+        if matches!(token.kind, TokenKind::LessThan)
+            && index > 0
+            && matches!(tokens[index - 1].kind, TokenKind::Identifier(_))
+        {
+            let mut depth = 1usize;
+            let end = tokens
+                .iter()
+                .enumerate()
+                .skip(index + 1)
+                .find_map(|(end, token)| {
+                    match token.kind {
+                        TokenKind::LessThan => depth += 1,
+                        TokenKind::GreaterThan => depth -= 1,
+                        _ => {}
+                    }
+                    (depth == 0).then_some(end)
+                });
+            if let Some(end) = end
+                && matches!(
+                    tokens.get(end + 1).map(|token| &token.kind),
+                    Some(
+                        TokenKind::LeftParen
+                            | TokenKind::Comma
+                            | TokenKind::RightParen
+                            | TokenKind::Dot
+                            | TokenKind::Question
+                    )
+                )
+            {
+                generic_end = Some(end);
+                continue;
+            }
+        }
         match token.kind {
             TokenKind::LeftParen | TokenKind::LeftBracket | TokenKind::LeftBrace => {
-                stack.push((index, 0));
+                stack.push((index, 0, token.span.end));
             }
             TokenKind::RightParen | TokenKind::RightBracket | TokenKind::RightBrace => {
                 stack.pop();
             }
             TokenKind::Comma => {
-                if let Some((_, active)) = stack.last_mut() {
+                if let Some((_, active, argument_start)) = stack.last_mut() {
                     *active += 1;
+                    *argument_start = token.span.end;
                 }
             }
             _ => {}
         }
     }
-    for (open, active) in stack.into_iter().rev() {
+    for (open, active, argument_start) in stack.into_iter().rev() {
         if !matches!(tokens[open].kind, TokenKind::LeftParen) {
             continue;
         }
         let mut callee = open.checked_sub(1)?;
+        if matches!(tokens[callee].kind, TokenKind::Dot)
+            && callee > 0
+            && matches!(tokens[callee - 1].kind, TokenKind::Question)
+        {
+            callee = callee.checked_sub(2)?;
+        }
         if matches!(tokens[callee].kind, TokenKind::GreaterThan) {
             let mut depth = 1;
             while callee > 0 && depth > 0 {
@@ -512,7 +659,12 @@ fn call_at_offset(source: &str, offset: usize) -> Option<(&str, u32, usize)> {
         }
         if matches!(tokens[callee].kind, TokenKind::Identifier(_)) {
             let span = tokens[callee].span;
-            return Some((&source[span.start..span.end], active, span.start));
+            return Some((
+                &source[span.start..span.end],
+                active,
+                span.start,
+                argument_start,
+            ));
         }
     }
     None
@@ -594,8 +746,8 @@ fn stdlib_signature(name: &str, module: Option<&str>, receiver: Option<&str>) ->
     Some(function.to_string())
 }
 
-fn signature_parameters(signature: &str) -> Option<Vec<String>> {
-    let start = signature.find('(')? + 1;
+pub(super) fn signature_parameters(signature: &str) -> Option<Vec<String>> {
+    let start = signature_parameter_start(signature)?;
     let mut depth = 0usize;
     let mut parameter = start;
     let mut parameters = Vec::new();
@@ -635,8 +787,101 @@ fn signature_parameters(signature: &str) -> Option<Vec<String>> {
     None
 }
 
+fn signature_parameter_start(signature: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    for (offset, ch) in signature.char_indices() {
+        match ch {
+            '<' => depth += 1,
+            '>' if signature.as_bytes().get(offset.wrapping_sub(1)) != Some(&b'-') => {
+                depth = depth.saturating_sub(1);
+            }
+            '(' if depth == 0 => return Some(offset + 1),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn named_active_parameter(source: &str, offset: usize, parameters: &[String]) -> Option<u32> {
+    let (_, _, _, argument_start) = call_context(source, offset)?;
+    let tokens = tangi_core::lexer::Lexer::new(source.get(argument_start..offset)?).tokenize();
+    use tangi_core::lexer::token::TokenKind;
+    let TokenKind::Identifier(label) = &tokens.first()?.kind else {
+        return None;
+    };
+    if !matches!(tokens.get(1)?.kind, TokenKind::Colon) {
+        return None;
+    }
+    parameters
+        .iter()
+        .position(|parameter| {
+            parameter.split_once(':').is_some_and(|(name, _)| {
+                name.trim().strip_prefix("self.").unwrap_or(name.trim()) == label
+            })
+        })
+        .map(|position| position as u32)
+}
+
 #[cfg(test)]
 mod signature_tests {
+    #[test]
+    fn generic_argument_commas_do_not_advance_the_enclosing_call() {
+        for source in [
+            "consume(identity<number, string>(), ",
+            "consume(identity<number, string>, ",
+            "consume(left < right, ",
+        ] {
+            let (name, active, _) = call_at_offset(source, source.len()).unwrap();
+            assert_eq!((name, active), ("consume", 1), "{source}");
+        }
+    }
+    #[test]
+    fn generic_callback_constraints_do_not_become_value_parameters() {
+        assert_eq!(
+            signature_parameters(
+                "fn run<T: (number, string) -> bool, U = string>(value: T, fallback: U): U"
+            )
+            .unwrap(),
+            ["value: T", "fallback: U"]
+        );
+        assert_eq!(
+            signature_parameters("<T>((T) -> T) -> T").unwrap(),
+            ["(T) -> T"]
+        );
+    }
+
+    #[test]
+    fn reordered_named_arguments_track_the_declared_parameter() {
+        let parameters = vec!["first: string".into(), "last: string".into()];
+        for (source, expected) in [
+            ("label(last: ", Some(1)),
+            ("label(last: \"B\", first: ", Some(0)),
+            ("label(nested(1, 2), ", None),
+            ("label({ first: ", None),
+            ("label(\"last: \", ", None),
+        ] {
+            assert_eq!(
+                named_active_parameter(source, source.len(), &parameters),
+                expected,
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn generic_method_and_optional_invocation_keep_the_callee() {
+        for (source, expected) in [
+            ("Map.empty<string, number>(", "empty"),
+            ("identity<Array<Result<number, string>>>(", "identity"),
+            ("callback?.(", "callback"),
+        ] {
+            assert_eq!(
+                call_at_offset(source, source.len()).map(|call| call.0),
+                Some(expected),
+                "{source}"
+            );
+        }
+    }
     use super::*;
 
     #[tokio::test]

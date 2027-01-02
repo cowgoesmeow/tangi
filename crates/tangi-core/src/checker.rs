@@ -206,6 +206,8 @@ pub(crate) struct CheckContext {
     pub current_return_type: Option<Type>,
     /// Native catch boundaries in the current function only.
     pub native_catch_depth: usize,
+    /// Nearest loop: accepts a value, joined exits, contextual result type.
+    pub loops: Vec<(bool, Option<Type>, Option<Type>)>,
     pub pipe_input_literal: Option<String>,
     /// Whether we are currently inside a `collect` block.
     pub inside_collect: bool,
@@ -323,6 +325,7 @@ pub struct Checker {
     dts_imports: HashMap<String, Vec<DtsExport>>,
     /// Instantiated signatures keyed by the callee expression, never by export name.
     pub(crate) foreign_calls: HashMap<ExprId, interop::TsType>,
+    pub(crate) foreign_predicates: HashMap<ExprId, (usize, interop::TsType)>,
     pub(crate) foreign_constructs: HashSet<ExprId>,
     /// Failed native queries already have mapped diagnostics. Do not retry
     /// unresolved bindings as unchecked foreign functions.
@@ -357,6 +360,8 @@ pub struct Checker {
     fn_generic_defaults: HashMap<String, Vec<Option<Type>>>,
     fn_inference_params: HashMap<String, Vec<Option<Type>>>,
     generic_constraints: HashMap<u64, Vec<Type>>,
+    /// Explicit callable binders, indexed by their first variable identity.
+    callable_generics: HashMap<u64, (Type, Vec<Type>, Vec<Option<Type>>)>,
     imported_const_types: HashMap<String, HashMap<String, Type>>,
     /// Maps function names to their parameter names (for validating named arguments).
     fn_param_names: HashMap<String, Vec<String>>,
@@ -369,6 +374,7 @@ pub struct Checker {
     imported_dispatch: HashMap<Span, overload::DispatchSignature>,
     /// Inherent struct functions by method name and nominal receiver, never lexical bindings.
     struct_methods: HashMap<String, HashMap<String, Arc<methods::StructMethod>>>,
+    extension_overload_sets: HashMap<String, HashMap<String, (ExprId, Span)>>,
     method_owners: HashMap<String, String>,
     lexical_class: Option<String>,
     /// Maps component_name -> prop_name -> resolved callback parameter type.
@@ -407,6 +413,8 @@ pub struct Checker {
     /// variables minted for them. Populated at the top of each fn decl
     /// (see `hydrator::Hydrator`) and cleared when the fn scope pops.
     active_type_params: HashMap<String, Type>,
+    /// Free parameters whose alias requirements await an actual application.
+    alias_template_parameters: Vec<String>,
     /// Stop at nominal back-edges while expanding generic record fields.
     expanding_types: Vec<String>,
     shadowed_import_types: HashSet<String>,
@@ -416,6 +424,8 @@ pub struct Checker {
     type_resolution_depth: usize,
     type_resolution_budget: Option<usize>,
     type_resolution_span: Span,
+    /// Closed literal projections shared by fields of one annotation.
+    literal_projections: HashMap<String, Type>,
     /// Tracks `(definition_span, reference_span)` pairs across the whole
     /// program. LSP features (go-to-definition, find-references, rename)
     /// query this side-table instead of re-walking the AST.
@@ -442,12 +452,14 @@ pub struct Checker {
 #[derive(Debug, Clone)]
 pub(crate) struct TraitMethodSig {
     pub name: String,
+    pub span: Span,
     /// Whether this method has a default implementation.
     pub has_default: bool,
     /// Whether the trait method's first parameter is `self`.
     pub has_self: bool,
     /// Non-self parameters from the trait definition (for signature checking).
     pub params: Vec<Param>,
+    pub type_params: Vec<crate::parser::ast::TypeParam>,
     /// Return type from the trait definition (for signature checking).
     pub return_type: Option<TypeExpr>,
 }
@@ -657,6 +669,7 @@ impl Checker {
             resolved_imports: Arc::default(),
             dts_imports: HashMap::new(),
             foreign_calls: HashMap::new(),
+            foreign_predicates: HashMap::new(),
             foreign_constructs: HashSet::new(),
             foreign_query_failed: false,
             failed_foreign_argument_context: false,
@@ -670,6 +683,7 @@ impl Checker {
             fn_generic_defaults: HashMap::new(),
             fn_inference_params: HashMap::new(),
             generic_constraints: HashMap::new(),
+            callable_generics: HashMap::new(),
             imported_const_types: HashMap::new(),
             fn_param_names: HashMap::new(),
             for_block_overloads: HashMap::new(),
@@ -677,6 +691,7 @@ impl Checker {
             dispatch_functions: HashMap::new(),
             imported_dispatch: HashMap::new(),
             struct_methods: HashMap::new(),
+            extension_overload_sets: HashMap::new(),
             method_owners: HashMap::new(),
             lexical_class: None,
             jsx_callback_hints: HashMap::new(),
@@ -687,6 +702,7 @@ impl Checker {
             imported_root_names: HashSet::new(),
             missing_npm_packages: HashMap::new(),
             active_type_params: HashMap::new(),
+            alias_template_parameters: Vec::new(),
             expanding_types: Vec::new(),
             shadowed_import_types: HashSet::new(),
             nominal_import_types: HashSet::new(),
@@ -694,6 +710,7 @@ impl Checker {
             type_resolution_depth: 0,
             type_resolution_budget: Some(4096),
             type_resolution_span: Span::new(0, 0, 0, 0),
+            literal_projections: HashMap::new(),
             references: crate::reference::ReferenceTracker::new(),
             query_offset: None,
             expression_info: None,
@@ -928,6 +945,22 @@ impl Checker {
         // Codegen reads the same set, so both passes agree on whether a bare
         // name in a pipe means the user's function or a stdlib template.
         self.local_names = crate::parser::ast::file_scope_names(&program.items);
+        // Retain foreign source identity before resolving native declarations:
+        // a projected TS interface can otherwise look like an ordinary record.
+        for item in &program.items {
+            if let ItemKind::Import(import) = &item.kind
+                && !self.resolved_imports.contains_key(&import.source)
+            {
+                self.npm_imports.extend(
+                    import
+                        .specifiers
+                        .iter()
+                        .map(|spec| spec.alias.as_ref().unwrap_or(&spec.name).clone()),
+                );
+                self.npm_imports
+                    .extend(import.default_import.iter().cloned());
+            }
+        }
         for item in &program.items {
             if let ItemKind::Function(function) = &item.kind
                 && let Some((parameter, target)) = function.predicate.as_deref()
@@ -1323,6 +1356,7 @@ impl Checker {
             }
         }
 
+        self.prepare_inherited_constructors(program);
         self.register_derived_declarations(program);
         self.check_module_items(program);
         self.check_shape_contracts(program);

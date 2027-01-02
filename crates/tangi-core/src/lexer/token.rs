@@ -60,6 +60,10 @@ pub enum TokenKind {
     Opaque,
     /// `for` separates a trait from its target and selects extension imports.
     For,
+    While,
+    Loop,
+    Break,
+    Continue,
     /// Inherent and trait implementations.
     Impl,
     /// Explicit method receiver.
@@ -271,6 +275,10 @@ impl TokenKind {
             | Self::When
             | Self::Typeof
             | Self::Async
+            | Self::Loop
+            | Self::While
+            | Self::Break
+            | Self::Continue
             | Self::Value => Some(IdentRole::Keyword),
 
             _ => None,
@@ -391,6 +399,10 @@ pub fn lookup_keyword(word: &str) -> Option<TokenKind> {
         "enum" => Some(TokenKind::Enum),
         "opaque" => Some(TokenKind::Opaque),
         "for" => Some(TokenKind::For),
+        "while" => Some(TokenKind::While),
+        "loop" => Some(TokenKind::Loop),
+        "break" => Some(TokenKind::Break),
+        "continue" => Some(TokenKind::Continue),
         "impl" => Some(TokenKind::Impl),
         "self" => Some(TokenKind::SelfKw),
         "trait" => Some(TokenKind::Trait),

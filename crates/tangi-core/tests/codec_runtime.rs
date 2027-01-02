@@ -52,6 +52,24 @@ const invalid = await codec.decode({detail:{tag:'set',value:{scores:[-1]}}});
 if (invalid.ok) throw Error('nested brand not validated');
 same(invalid.error.issues[0].path,['detail','value','scores',0]);
 if (invalid.error.issues[0].code !== 'positive') throw Error('validation code');
+// R1 control: an explicit undefined slot is present; a hole is not, even
+// when an inherited numeric property supplies a superficially valid value.
+const sparse = new Array(1);
+const inheritedSparse = new Array(1);
+Object.setPrototypeOf(inheritedSparse, Object.assign(Object.create(Array.prototype), {0: 1}));
+for (const scores of [sparse, inheritedSparse]) {
+  const rejected = await codec.decode({detail:{tag:'set',value:{scores}}});
+  if (rejected.ok) throw Error('accepted sparse array');
+  same(rejected.error.issues[0].path,['detail','value','scores',0]);
+  if (rejected.error.issues[0].code !== 'sparse_array') throw Error('missing density diagnostic');
+  let encoded = false;
+  try { codec.encode({detail:{scores}} as any); encoded = true; } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+  }
+  if (encoded) throw Error('encoded sparse array');
+}
+const dense = await codec.decode({detail:{tag:'set',value:{scores:[1]}}});
+if (!dense.ok || dense.value.detail.scores[0] !== 1) throw Error('dense array rejected');
 const plain = plainCodec();
 const simple = await plain.decode({nickname:null,nullable:null});
 if (!simple.ok || !Object.hasOwn(simple.value,'nickname') || simple.value.nickname !== undefined || simple.value.nullable !== null || Object.hasOwn(simple.value,'name')) throw Error('plain semantics');

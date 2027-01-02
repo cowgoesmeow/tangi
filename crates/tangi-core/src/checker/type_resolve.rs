@@ -7,6 +7,11 @@ use super::{
 pub(super) const TYPE_STRUCTURE_BUDGET: usize = 4096;
 const TYPE_STRUCTURE_DEPTH: usize = 64;
 
+enum NativeIntersectionError {
+    Disjoint,
+    Complexity,
+}
+
 #[derive(PartialEq, Eq)]
 struct ErasedApplication {
     name: String,
@@ -100,9 +105,7 @@ impl Checker {
                             && matches!(info.def, super::TypeDef::Alias(_))
                     }) =>
             {
-                unfolded = self
-                    .env
-                    .resolve_to_concrete(ty, &expr::simple_resolve_type_expr);
+                unfolded = self.env.resolve_to_concrete(ty);
                 &unfolded
             }
             _ => ty,
@@ -153,6 +156,7 @@ impl Checker {
         if self.type_resolution_depth == 0 {
             self.type_resolution_budget = Some(TYPE_STRUCTURE_BUDGET);
             self.type_resolution_span = type_expr.span;
+            self.literal_projections.clear();
         }
         let Some(remaining) = self.type_resolution_budget.as_mut() else {
             return Type::Error;
@@ -173,6 +177,11 @@ impl Checker {
         info: super::TypeInfo,
         args: Vec<Type>,
     ) -> Type {
+        let cache_alias = !self.registering_types
+            && info.type_params.is_empty()
+            && !info.opaque
+            && !info.attrs.brand
+            && matches!(info.def, super::TypeDef::Alias(_));
         // Resolve arguments in caller scope before entering the declaration.
         // Box<Box<T>> is finite; Node<T> in Node's own fields is a back-edge.
         self.expanding_types.push(name.to_owned());
@@ -220,6 +229,9 @@ impl Checker {
         };
         self.active_type_params = previous;
         self.expanding_types.pop();
+        if cache_alias && resolved != Type::Named(name.to_owned()) && !resolved.is_undetermined() {
+            self.env.cache_type_alias(name, resolved.clone());
+        }
         resolved
     }
 
@@ -236,11 +248,25 @@ impl Checker {
     }
 
     pub(super) fn report_type_expansion_error(&mut self, span: Span) -> Type {
+        let context = self
+            .expanding_types
+            .iter()
+            .rev()
+            .take(4)
+            .rev()
+            .map(|name| name.rsplit("::").next().unwrap_or(name))
+            .collect::<Vec<_>>()
+            .join(" → ");
+        let label = if context.is_empty() {
+            "reduce nested or branching generic type expansion".to_owned()
+        } else {
+            format!("reduce nested or branching expansion in {context}")
+        };
         self.emit_error(
             "type expansion exceeds the structural complexity budget",
             span,
             ErrorCode::TypeMismatch,
-            "reduce nested or branching generic type expansion",
+            label,
         );
         Type::Error
     }
@@ -253,43 +279,126 @@ impl Checker {
                 bounds,
             } => self.resolve_named_expression(name, type_args, bounds, type_expr.span),
             TypeExprKind::Record(fields) => {
-                let field_types: Vec<_> = fields
-                    .iter()
-                    .map(|f| (f.name.clone(), self.resolve_type(&f.type_ann)))
-                    .collect();
+                let mut field_types = Vec::new();
+                for field in fields {
+                    let requirement = self.resolve_type(&field.type_ann);
+                    if !self.merge_native_requirement(
+                        &mut field_types,
+                        field.name.clone(),
+                        requirement,
+                        type_expr.span,
+                    ) {
+                        return Type::Error;
+                    }
+                }
                 Type::Record(field_types)
             }
             TypeExprKind::Function {
                 params,
                 return_type,
+                type_params,
             } => {
-                let param_types: Vec<_> = params
+                let outer = self.active_type_params.clone();
+                let generics = type_params
                     .iter()
-                    .map(|p| self.resolve_type(&p.type_ann))
+                    .map(|p| self.method_param(&p.name))
+                    .collect::<Vec<_>>();
+                self.register_generic_metadata("<callable>", type_params, &[], type_expr.span);
+                let defaults = self
+                    .fn_generic_defaults
+                    .remove("<callable>")
+                    .unwrap_or_default();
+                let mut saw_optional = false;
+                let param_types = params
+                    .iter()
+                    .enumerate()
+                    .map(|(index, p)| {
+                        if (saw_optional && !p.optional && !p.rest)
+                            || (p.rest && (index + 1 != params.len() || p.optional))
+                        {
+                            self.emit_error(
+                                "invalid callable parameter order",
+                                p.span,
+                                ErrorCode::TypeMismatch,
+                                "put required parameters first and a single rest parameter last",
+                            );
+                        }
+                        saw_optional |= p.optional;
+                        let ty = self.resolve_type(&p.type_ann);
+                        if p.rest { Type::rest(ty) } else { ty }
+                    })
                     .collect();
                 let ret = self.resolve_type(return_type);
-                let required_params = param_types.len();
-                Type::Function {
+                let required_params = params.iter().take_while(|p| !p.optional && !p.rest).count();
+                let signature = Type::Function {
                     params: param_types,
                     return_type: Arc::new(ret),
                     required_params,
+                };
+                if let Some(id) = generics.first().and_then(Type::var_id) {
+                    self.callable_generics
+                        .insert(id, (signature.clone(), generics, defaults));
                 }
+                self.active_type_params = outer;
+                signature
             }
             TypeExprKind::Array(inner) => Type::Array(Arc::new(self.resolve_type(inner))),
             TypeExprKind::Tuple(types) => {
                 Type::Tuple(types.iter().map(|t| self.resolve_type(t)).collect())
             }
             TypeExprKind::Intersection(types) => {
+                let resolved: Vec<_> = types
+                    .iter()
+                    .map(|member| self.resolve_type(member))
+                    .collect();
+                if resolved.iter().any(Type::is_foreign)
+                    || self.is_foreign_contract(&crate::parser::ast::type_expr_to_string(type_expr))
+                {
+                    // A foreign operand owns the entire intersection, including
+                    // nullable distribution and conditional/brand requirements.
+                    return Type::foreign(crate::parser::ast::type_expr_to_string(type_expr));
+                }
+                if !resolved.is_empty()
+                    && resolved.iter().all(|member| {
+                        matches!(member, Type::Function { .. })
+                            || member.overload_signatures().is_some()
+                    })
+                {
+                    let mut signatures = Vec::new();
+                    for member in resolved {
+                        if let Some(arms) = member.overload_signatures() {
+                            signatures.extend_from_slice(arms);
+                        } else {
+                            signatures.push(member);
+                        }
+                    }
+                    return Type::overloaded(signatures);
+                }
                 // Nullable intersections require distribution and elimination
                 // of impossible members; retaining one operand is unsound.
-                let mut first = None;
                 let mut fields = Vec::new();
                 let mut all_records = true;
-                for member in types {
-                    let ty = self.resolve_type(member);
-                    let concrete = self
-                        .env
-                        .resolve_to_concrete(&ty, &expr::simple_resolve_type_expr);
+                let mut readonly = false;
+                for ty in &resolved {
+                    let nominal = match ty {
+                        Type::Named(name) | Type::Applied { name, .. } => self
+                            .env
+                            .lookup_type(name)
+                            .is_some_and(|info| info.opaque || info.attrs.brand),
+                        Type::Opaque { .. } => true,
+                        _ => false,
+                    };
+                    let concrete = if nominal {
+                        ty.clone()
+                    } else {
+                        self.env.resolve_to_concrete(ty)
+                    };
+                    let concrete = if let Some(inner) = concrete.readonly_inner() {
+                        readonly = true;
+                        inner.clone()
+                    } else {
+                        concrete
+                    };
                     if types.len() > 1 && has_explicit_null(&concrete) {
                         self.emit_error(
                             "nullable intersections are not supported",
@@ -301,16 +410,70 @@ impl Checker {
                     }
                     if all_records {
                         match concrete {
-                            Type::Record(record) => fields.extend(record),
+                            Type::Record(record) => {
+                                for (name, requirement) in record {
+                                    if !self.merge_native_requirement(
+                                        &mut fields,
+                                        name,
+                                        requirement,
+                                        type_expr.span,
+                                    ) {
+                                        return Type::Error;
+                                    }
+                                }
+                            }
                             _ => all_records = false,
                         }
                     }
-                    first.get_or_insert(ty);
                 }
-                if all_records && !fields.is_empty() {
-                    Type::Record(fields)
+                if all_records {
+                    let record = Type::Record(fields);
+                    if readonly {
+                        Type::readonly(record)
+                    } else {
+                        record
+                    }
                 } else {
-                    first.unwrap_or(Type::Unknown)
+                    let mut members = resolved.into_iter();
+                    let Some(mut intersection) = members.next() else {
+                        return Type::Record(Vec::new());
+                    };
+                    intersection = self.native_intersection_root(intersection);
+                    let mut remaining = TYPE_STRUCTURE_BUDGET;
+                    for member in members {
+                        let member = self.native_intersection_root(member);
+                        intersection = match self.intersect_native_requirement(
+                            &intersection,
+                            &member,
+                            &mut remaining,
+                            0,
+                        ) {
+                            Ok(intersection) => intersection,
+                            Err(NativeIntersectionError::Complexity) => {
+                                return self.report_type_expansion_error(type_expr.span);
+                            }
+                            Err(NativeIntersectionError::Disjoint) => {
+                                let mut expression =
+                                    crate::parser::ast::type_expr_to_string(type_expr);
+                                if expression.len() > 240 {
+                                    let mut end = 240;
+                                    while !expression.is_char_boundary(end) {
+                                        end -= 1;
+                                    }
+                                    expression.truncate(end);
+                                    expression.push_str("...");
+                                }
+                                self.emit_error(
+                                    format!("cannot combine native intersection requirements `{expression}`"),
+                                    type_expr.span,
+                                    ErrorCode::TypeMismatch,
+                                    "requirements must preserve compatible fields and nominal identities",
+                                );
+                                return Type::Error;
+                            }
+                        };
+                    }
+                    intersection
                 }
             }
             TypeExprKind::StringLiteral(value) => Type::StringLiteral(value.clone()),
@@ -336,6 +499,178 @@ impl Checker {
                     Type::Error
                 }
             }
+        }
+    }
+
+    fn merge_native_requirement(
+        &mut self,
+        fields: &mut Vec<(String, Type)>,
+        name: String,
+        requirement: Type,
+        span: Span,
+    ) -> bool {
+        if let Some((_, previous)) = fields.iter_mut().find(|(field, _)| field == &name) {
+            let mut remaining = TYPE_STRUCTURE_BUDGET;
+            let merged = match self.intersect_native_requirement(
+                previous,
+                &requirement,
+                &mut remaining,
+                0,
+            ) {
+                Ok(merged) => merged,
+                Err(NativeIntersectionError::Complexity) => {
+                    self.report_type_expansion_error(span);
+                    return false;
+                }
+                Err(NativeIntersectionError::Disjoint) => {
+                    self.emit_error(
+                        format!("contradictory intersection requirements for field `{name}`"),
+                        span,
+                        ErrorCode::TypeMismatch,
+                        "use Override for deliberate field replacement",
+                    );
+                    return false;
+                }
+            };
+            *previous = merged;
+        } else {
+            fields.push((name, requirement));
+        }
+        true
+    }
+
+    fn native_intersection_root(&self, ty: Type) -> Type {
+        if let Some(inner) = ty.readonly_inner() {
+            return Type::readonly(self.native_intersection_root(inner.clone()));
+        }
+        if let Type::Named(name) | Type::Applied { name, .. } = &ty
+            && self.env.lookup_type(name).is_some_and(|info| {
+                !info.opaque && !info.attrs.brand && matches!(info.def, super::TypeDef::Record(_))
+            })
+        {
+            return self.env.resolve_to_concrete(&ty);
+        }
+        match ty {
+            Type::TsUnion(members) => Type::TsUnion(
+                members
+                    .into_iter()
+                    .map(|member| self.native_intersection_root(member))
+                    .collect(),
+            ),
+            _ => ty,
+        }
+    }
+
+    fn is_abstract_alias_parameter(&self, ty: &Type) -> bool {
+        matches!(ty, Type::Named(name)
+            if self.alias_template_parameters.contains(name)
+                && self.active_type_params.values().any(|parameter| parameter == ty))
+    }
+
+    fn intersect_native_requirement(
+        &self,
+        left: &Type,
+        right: &Type,
+        remaining: &mut usize,
+        depth: usize,
+    ) -> Result<Type, NativeIntersectionError> {
+        if *remaining == 0 || depth >= TYPE_STRUCTURE_DEPTH {
+            return Err(NativeIntersectionError::Complexity);
+        }
+        *remaining -= 1;
+        if matches!(left, Type::Never) || matches!(right, Type::Never) {
+            return Err(NativeIntersectionError::Disjoint);
+        }
+        if left == right {
+            return Ok(left.clone());
+        }
+        // A template can constrain a free parameter without proving that all
+        // substitutions satisfy it. Recheck the meet at each application.
+        if self.is_abstract_alias_parameter(left) {
+            return Ok(right.clone());
+        }
+        if self.is_abstract_alias_parameter(right) {
+            return Ok(left.clone());
+        }
+        if let Some(unfolded) = self.unfold_structural_alias(left) {
+            return self.intersect_native_requirement(&unfolded, right, remaining, depth + 1);
+        }
+        if let Some(unfolded) = self.unfold_structural_alias(right) {
+            return self.intersect_native_requirement(left, &unfolded, remaining, depth + 1);
+        }
+        if left.readonly_field_inner().is_some() || right.readonly_field_inner().is_some() {
+            return self
+                .intersect_native_requirement(
+                    left.readonly_field_inner().unwrap_or(left),
+                    right.readonly_field_inner().unwrap_or(right),
+                    remaining,
+                    depth + 1,
+                )
+                .map(Type::readonly_field);
+        }
+        if left.readonly_inner().is_some() || right.readonly_inner().is_some() {
+            return self
+                .intersect_native_requirement(
+                    left.readonly_inner().unwrap_or(left),
+                    right.readonly_inner().unwrap_or(right),
+                    remaining,
+                    depth + 1,
+                )
+                .map(Type::readonly);
+        }
+        if let (Some(left), Some(right)) = (left.option_inner(), right.option_inner()) {
+            return match self.intersect_native_requirement(left, right, remaining, depth + 1) {
+                Ok(payload) => Ok(Type::option_of(payload)),
+                Err(NativeIntersectionError::Disjoint) => Ok(Type::option_of(Type::Never)),
+                Err(error) => Err(error),
+            };
+        }
+        if let Some(payload) = left.option_inner() {
+            return self.intersect_native_requirement(payload, right, remaining, depth + 1);
+        }
+        if let Some(payload) = right.option_inner() {
+            return self.intersect_native_requirement(left, payload, remaining, depth + 1);
+        }
+        if let (Type::Record(left), Type::Record(right)) = (left, right) {
+            let mut fields = left.clone();
+            for (name, requirement) in right {
+                if let Some((_, previous)) = fields.iter_mut().find(|(field, _)| field == name) {
+                    *previous = self.intersect_native_requirement(
+                        previous,
+                        requirement,
+                        remaining,
+                        depth + 1,
+                    )?;
+                } else {
+                    fields.push((name.clone(), requirement.clone()));
+                }
+            }
+            return Ok(Type::Record(fields));
+        }
+        if let Type::TsUnion(members) = left {
+            let mut intersection = Vec::new();
+            for member in members {
+                match self.intersect_native_requirement(member, right, remaining, depth + 1) {
+                    Ok(member) if !intersection.contains(&member) => intersection.push(member),
+                    Ok(_) | Err(NativeIntersectionError::Disjoint) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            return match intersection.len() {
+                0 => Err(NativeIntersectionError::Disjoint),
+                1 => Ok(intersection.pop().expect("one intersection member")),
+                _ => Ok(Type::TsUnion(intersection)),
+            };
+        }
+        if matches!(right, Type::TsUnion(_)) {
+            return self.intersect_native_requirement(right, left, remaining, depth + 1);
+        }
+        if self.record_types_compatible(left, right) {
+            Ok(right.clone())
+        } else if self.record_types_compatible(right, left) {
+            Ok(left.clone())
+        } else {
+            Err(NativeIntersectionError::Disjoint)
         }
     }
 
@@ -414,6 +749,26 @@ impl Checker {
                 )]),
             ]);
         }
+        if matches!(name, "StandardSchema.Input" | "StandardSchema.Output") {
+            let [target] = type_args else {
+                self.emit_error(
+                    format!("{name} expects one schema type"),
+                    span,
+                    ErrorCode::TypeMismatch,
+                    "use typeof schema",
+                );
+                return Type::Error;
+            };
+            let ty = self.resolve_type(target);
+            return self.schema_projection(
+                &ty,
+                if name == "StandardSchema.Input" {
+                    "input"
+                } else {
+                    "output"
+                },
+            );
+        }
         if name == "__Indexed" {
             return self.resolve_union_utility(name, type_args, span);
         }
@@ -454,6 +809,9 @@ impl Checker {
         if active.len() >= TYPE_STRUCTURE_DEPTH {
             return true;
         }
+        if let Some(inner) = ty.readonly_inner().or_else(|| ty.readonly_field_inner()) {
+            return self.erased_collision(inner, null, active, remaining);
+        }
         match ty {
             Type::Null => null,
             Type::Unit | Type::Undefined | Type::Settable(_) => !null,
@@ -462,11 +820,29 @@ impl Checker {
                 type_var::TypeVar::Link { type_ } => {
                     self.erased_collision(&type_, null, active, remaining)
                 }
-                _ => true,
+                type_var::TypeVar::Generic { id } => {
+                    if active.contains(ty) {
+                        return true;
+                    }
+                    active.push(ty.clone());
+                    let collision = self.generic_constraints.get(&id).is_none_or(|bounds| {
+                        bounds
+                            .iter()
+                            .all(|bound| self.erased_collision(bound, null, active, remaining))
+                    });
+                    active.pop();
+                    collision
+                }
+                type_var::TypeVar::Unbound { .. } => true,
             },
             Type::Named(name) | Type::Applied { name, .. } => {
-                let Some(info) = self.env.lookup_type(name) else {
+                // A free template parameter is not an unknown value: only the
+                // actual substitution and its bounds determine erasure safety.
+                if self.is_abstract_alias_parameter(ty) {
                     return false;
+                }
+                let Some(info) = self.env.lookup_type(name) else {
+                    return self.env.get_type_param_bounds(name).is_some();
                 };
                 let super::TypeDef::Alias(alias) = &info.def else {
                     return false;
@@ -474,7 +850,7 @@ impl Checker {
                 if active.contains(ty) {
                     return false;
                 }
-                let resolved = expr::simple_resolve_type_expr(alias);
+                let resolved = self.env.resolve_type_expression(alias);
                 let resolved = if let Type::Applied { args, .. } = ty {
                     let substitutions = info
                         .type_params
@@ -521,7 +897,7 @@ impl Checker {
                     format!("`{name}<{inner}>` cannot distinguish a present value from absence"),
                     span,
                     ErrorCode::TypeMismatch,
-                    "an unconstrained parameter can be undefined, the representation of None",
+                    "the parameter's constraints do not exclude undefined, the representation of None",
                     "use a tagged enum for generic values, e.g. enum Maybe<T> { Present(T), Missing }, or store a record in Option",
                 );
                 return;
@@ -613,6 +989,7 @@ impl Checker {
             TypeExprKind::Function {
                 params,
                 return_type,
+                ..
             } => {
                 params.iter().any(|parameter| {
                     self.type_expr_reaches_erased_payload(&parameter.type_ann, active, remaining)
@@ -664,7 +1041,7 @@ impl Checker {
         }
         active.push(application);
         let mut check = |expression: &TypeExpr| {
-            let resolved = expr::simple_resolve_type_expr(expression);
+            let resolved = self.env.resolve_type_expression(expression);
             let resolved = if let Type::Applied { args, .. } = ty {
                 let substitutions = info
                     .type_params
@@ -823,6 +1200,7 @@ impl Checker {
             if self.is_imported_name(name)
                 && let super::TypeExprKind::Named { name: target, .. } = &alias.kind
                 && !type_layout::is_builtin_type(target)
+                && !type_layout::is_tangi_native_utility_type(target)
                 && self.env.lookup_type(target).is_none()
                 && self.env.lookup(target).is_none()
             {
@@ -1039,14 +1417,23 @@ impl Checker {
             return Type::Error;
         }
         let resolved = self.resolve_type(&args[0]);
-        let target = self
-            .env
-            .resolve_to_concrete(&resolved, &expr::simple_resolve_type_expr);
+        let target = self.env.resolve_to_concrete(&resolved);
         let target = if let Some(inner) = target.readonly_inner() {
             inner.clone()
         } else {
             target
         };
+        if name == "__Indexed" {
+            let index = self.resolve_type(&args[1]);
+            if super::type_var::any_nested(&target, &|ty| matches!(ty, Type::Var(_)))
+                || super::type_var::any_nested(&index, &|ty| matches!(ty, Type::Var(_)))
+            {
+                return Type::Applied {
+                    name: "__Indexed".into(),
+                    args: vec![target, index].into(),
+                };
+            }
+        }
         let union = |members: Vec<Type>| {
             let mut unique = Vec::new();
             for member in members {
@@ -1071,7 +1458,15 @@ impl Checker {
         span: Span,
         union: fn(Vec<Type>) -> Type,
     ) -> Type {
+        let target = target.readonly_inner().cloned().unwrap_or(target);
         match (name, target) {
+            ("__Indexed", Type::TsUnion(members)) => {
+                let values = members
+                    .into_iter()
+                    .map(|member| self.resolve_structural_utility(name, member, args, span, union))
+                    .collect();
+                union(values)
+            }
             ("__Indexed", Type::Record(fields)) => {
                 let index = self.resolve_type(&args[1]);
                 let keys = match index {
@@ -1198,9 +1593,7 @@ impl Checker {
             }
             ("Override", Type::Record(mut fields)) => {
                 let resolved = self.resolve_type(&args[1]);
-                let replacement = self
-                    .env
-                    .resolve_to_concrete(&resolved, &expr::simple_resolve_type_expr);
+                let replacement = self.env.resolve_to_concrete(&resolved);
                 if let Type::Record(replacements) = replacement {
                     for (key, value) in replacements {
                         if let Some((_, previous)) =
@@ -1338,7 +1731,9 @@ impl Checker {
                 args: type_args.iter().map(|arg| self.resolve_type(arg)).collect(),
             };
         }
-        if let Some(builtin) = super::types::BuiltinGeneric::named(name) {
+        if self.env.lookup_type(name).is_none()
+            && let Some(builtin) = super::types::BuiltinGeneric::named(name)
+        {
             self.check_type_arg_arity(name, builtin.arity(), type_args.len(), span);
             return builtin.resolve(|index| {
                 let inner = type_args
@@ -1359,7 +1754,7 @@ impl Checker {
             type_layout::TYPE_NUMBER => Type::Number,
             type_layout::TYPE_STRING => Type::String,
             type_layout::TYPE_BOOLEAN => Type::Bool,
-            "bigint" => {
+            "bigint" | "symbol" => {
                 self.check_type_arg_arity(name, 0, type_args.len(), span);
                 Type::Named(name.to_string())
             }
@@ -1412,10 +1807,65 @@ impl Checker {
                     // declaration's scope, before a consumer can shadow their names.
                     && self.should_expand_named_type(name, info)
                 {
+                    if self.signature_scope != super::SignatureScope::Imported
+                        && type_args.is_empty()
+                        && info.type_params.is_empty()
+                        && let super::TypeDef::Alias(alias) = &info.def
+                        && !self.env.type_expr_depends_on_value(alias)
+                        && let Some(result) = self.env.checked_type_alias(name)
+                    {
+                        let Some(remaining) = self.type_resolution_budget.as_mut() else {
+                            return Type::Error;
+                        };
+                        if !charge_type_structure(result, remaining) {
+                            return self.type_expansion_error(span);
+                        }
+                        return result.clone();
+                    }
+                    // Catalogs may contain many columns, but a projected key
+                    // costs only the resulting literals at each subsequent use.
+                    let projection = type_args.is_empty()
+                        && info.type_params.is_empty()
+                        && matches!(&info.def, super::TypeDef::Alias(TypeExpr {
+                            kind: TypeExprKind::Named { name, .. }, ..
+                        }) if name == "__Indexed");
+                    if projection && let Some(result) = self.literal_projections.get(name) {
+                        let Some(remaining) = self.type_resolution_budget.as_mut() else {
+                            return Type::Error;
+                        };
+                        if !charge_type_structure(result, remaining) {
+                            return self.type_expansion_error(span);
+                        }
+                        return result.clone();
+                    }
                     let info = info.clone();
                     self.check_type_arg_arity(name, info.type_params.len(), type_args.len(), span);
                     let args: Vec<_> = type_args.iter().map(|arg| self.resolve_type(arg)).collect();
-                    self.specialize_type_definition(name, info, args)
+                    let result = self.specialize_type_definition(name, info, args);
+                    if projection
+                        && matches!(&result, Type::TsUnion(parts) if parts.iter().all(|part| matches!(part, Type::StringLiteral(_))))
+                    {
+                        self.literal_projections
+                            .insert(name.to_owned(), result.clone());
+                    }
+                    result
+                } else if let Some(info) = self.env.lookup_type(name)
+                    && !self.registering_types
+                    && type_args.is_empty()
+                    && info.type_params.is_empty()
+                    && !info.opaque
+                    && !info.attrs.brand
+                    && matches!(info.def, super::TypeDef::Alias(_))
+                    && !self.expanding_types.iter().any(|active| active == name)
+                    && !self.env.has_checked_alias(name)
+                {
+                    // Keep the nested name for navigation, but prepare its
+                    // semantic projection while all producer declarations are
+                    // available. The context-free resolver cannot evaluate
+                    // utilities inside a captured record's fields.
+                    let info = info.clone();
+                    self.specialize_type_definition(name, info, Vec::new());
+                    Type::Named(name.to_owned())
                 } else if !type_args.is_empty()
                     && let Some(info) = self.env.lookup_type(name)
                     && (info.opaque
@@ -1431,6 +1881,10 @@ impl Checker {
                     };
                     self.check_applied_erased_payloads(&applied, span);
                     applied
+                } else if type_layout::is_ts_utility_type(name)
+                    && self.env.lookup_type(name).is_none()
+                {
+                    self.resolve_ts_utility(name, type_args, span)
                 } else if self.registering_types || self.env.lookup_type(name).is_some() {
                     Type::Named(name.to_string())
                 } else if name.contains('.') {
@@ -1464,8 +1918,6 @@ impl Checker {
                         self.resolve_type(arg);
                     }
                     Type::Named(name.to_string())
-                } else if type_layout::is_ts_utility_type(name) {
-                    self.resolve_ts_utility(name, type_args, span)
                 } else {
                     self.emit_error_with_help(
                         format!("unknown type `{name}`"),

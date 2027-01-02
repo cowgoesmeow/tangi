@@ -19,6 +19,8 @@ impl Checker {
             .iter()
             .map(|m| TraitMethodSig {
                 name: m.name.clone(),
+                span: m.span,
+                type_params: m.type_params.clone(),
                 has_default: m.body.is_some(),
                 has_self: params_have_self(&m.params),
                 params: m
@@ -33,9 +35,53 @@ impl Checker {
         self.traits.trait_defs.insert(decl.name.clone(), methods);
     }
 
+    fn checked_trait_contract(
+        &mut self,
+        method: &TraitMethodSig,
+    ) -> super::overload::CheckedOverload {
+        let outer = self.active_type_params.clone();
+        for parameter in &method.type_params {
+            self.active_type_params.remove(&parameter.name);
+        }
+        let mut contract = self.check_overload_signature(
+            &method.type_params,
+            &method.params,
+            method.return_type.as_ref(),
+            false,
+            method.span,
+        );
+        self.active_type_params = outer;
+        if method.has_self {
+            contract.params.insert(0, Type::Unknown);
+            contract.names.insert(0, "self".into());
+            contract.required += 1;
+        }
+        if let Some(id) = contract.type_parameters.first().and_then(Type::var_id) {
+            self.callable_generics.insert(
+                id,
+                (
+                    contract.callable_type(),
+                    contract.type_parameters.clone(),
+                    contract.defaults.clone(),
+                ),
+            );
+        }
+        contract
+    }
+
     pub(crate) fn check_trait_decl(&mut self, decl: &TraitDecl) {
         // Validate method signatures (return types, param types)
         for method in &decl.methods {
+            let outer = self.active_type_params.clone();
+            for parameter in &method.type_params {
+                self.method_param(&parameter.name);
+            }
+            self.register_generic_metadata(
+                &method.name,
+                &method.type_params,
+                &method.params,
+                method.span,
+            );
             self.validate_self_receiver(&method.params, "trait method", &method.name, method.span);
             self.validate_non_self_params_have_types(&method.params, "trait method", &method.name);
 
@@ -47,9 +93,33 @@ impl Checker {
                     self.resolve_type(ta);
                 }
             }
+            self.active_type_params = outer;
             // Default bodies are NOT type-checked here. They reference other
             // trait methods (like `self |> eq(other)`) which aren't defined yet.
             // The bodies will be checked when used in a concrete for-block impl.
+        }
+        let methods = self
+            .traits
+            .trait_defs
+            .get(&decl.name)
+            .cloned()
+            .unwrap_or_default();
+        let mut groups: HashMap<String, Vec<super::overload::CheckedOverload>> = HashMap::new();
+        let mut previous_name: Option<&str> = None;
+        for method in &methods {
+            if groups.contains_key(&method.name) && previous_name != Some(method.name.as_str()) {
+                self.emit_error(
+                    "trait overload signatures must be adjacent",
+                    method.span,
+                    ErrorCode::TypeMismatch,
+                    "keep every contract of this method together",
+                );
+            }
+            let contract = self.checked_trait_contract(method);
+            let previous = groups.entry(method.name.clone()).or_default();
+            self.validate_overload_contracts(previous, &contract);
+            previous.push(contract);
+            previous_name = Some(&method.name);
         }
 
         if decl.exported {
@@ -165,6 +235,29 @@ impl Checker {
             }
 
             let impl_fn = impl_fns[method.name.as_str()];
+            if !impl_fn.overload_signatures.is_empty() {
+                let expected = self.checked_trait_contract(method);
+                let expected = expected.callable_type();
+                let mut candidates = Vec::new();
+                for signature in &impl_fn.overload_signatures {
+                    let contract = self.check_overload_signature(
+                        &signature.type_params,
+                        &signature.params,
+                        signature.return_type.as_ref(),
+                        signature.async_fn,
+                        signature.body.span,
+                    );
+                    candidates.push(contract.callable_type());
+                }
+                if !self.types_compatible(&expected, &Type::overloaded(candidates)) {
+                    self.emit_error(
+                        format!("overload set for `{}` does not implement every `{trait_name}` contract", method.name),
+                        impl_fn.body.span, ErrorCode::TraitMethodSignatureMismatch,
+                        format!("missing compatible contract `{expected}`"),
+                    );
+                }
+                continue;
+            }
 
             // Check self presence
             if params_have_self(&impl_fn.params) != method.has_self {
@@ -212,6 +305,21 @@ impl Checker {
                 );
                 continue;
             }
+            if impl_fn.type_params.len() != method.type_params.len() {
+                self.emit_error(
+                    "method generic parameters do not match the trait contract",
+                    span,
+                    ErrorCode::TraitMethodSignatureMismatch,
+                    "declare the same number of generic parameters",
+                );
+                continue;
+            }
+            let outer = self.active_type_params.clone();
+            for (contract, implementation) in method.type_params.iter().zip(&impl_fn.type_params) {
+                let generic = self.method_param(&contract.name);
+                self.active_type_params
+                    .insert(implementation.name.clone(), generic);
+            }
 
             // Check each parameter type
             for (i, (impl_param, trait_param)) in
@@ -228,7 +336,14 @@ impl Checker {
                     .map(|ta| self.resolve_type(ta))
                     .unwrap_or(Type::Unknown);
 
-                if !impl_ty.is_undetermined() && !trait_ty.is_undetermined() && impl_ty != trait_ty
+                let accepts_omission =
+                    trait_param.default.is_none() || impl_param.default.is_some();
+                if !accepts_omission
+                    || !self.parameter_value_contract(
+                        &impl_ty,
+                        &trait_ty,
+                        impl_param.default.is_some(),
+                    )
                 {
                     let param_span = impl_param
                         .type_ann
@@ -262,7 +377,7 @@ impl Checker {
 
                 if !impl_ret.is_undetermined()
                     && !trait_ret.is_undetermined()
-                    && impl_ret != trait_ret
+                    && !self.types_compatible(&trait_ret, &impl_ret)
                 {
                     let ret_span = impl_fn
                         .return_type
@@ -281,6 +396,7 @@ impl Checker {
                     );
                 }
             }
+            self.active_type_params = outer;
         }
 
         // Record the implementation
@@ -313,14 +429,52 @@ impl Checker {
         &mut self,
         method_name: &str,
         bounds: &[String],
+        callee: crate::parser::ast::ExprId,
     ) -> Option<Type> {
         for bound_trait in bounds {
             let methods = self.traits.trait_defs.get(bound_trait.as_str())?.clone();
+            let matching = methods
+                .iter()
+                .filter(|method| method.name == method_name)
+                .collect::<Vec<_>>();
+            if matching.len() > 1 {
+                let contracts = matching
+                    .into_iter()
+                    .map(|method| self.checked_trait_contract(method))
+                    .collect::<Vec<_>>();
+                let public = Type::overloaded(
+                    contracts
+                        .iter()
+                        .map(|contract| contract.callable_type())
+                        .collect(),
+                );
+                self.expr_types.resolution_mut().overloads.insert(
+                    callee,
+                    super::overload::DispatchSignature {
+                        slot: 0,
+                        cases: Vec::new(),
+                        contracts,
+                    },
+                );
+                return Some(public);
+            }
             for method in &methods {
                 if method.name == method_name {
                     // Build a Type::Function from the trait method signature
                     // Include self as first param (type Unknown — it's the generic receiver)
                     let mut param_types = vec![Type::Unknown]; // self
+                    let outer = self.active_type_params.clone();
+                    let generics = method
+                        .type_params
+                        .iter()
+                        .map(|p| self.method_param(&p.name))
+                        .collect::<Vec<_>>();
+                    self.register_generic_metadata(
+                        method_name,
+                        &method.type_params,
+                        &method.params,
+                        method.span,
+                    );
                     for param in &method.params {
                         let ty = param
                             .type_ann
@@ -335,11 +489,27 @@ impl Checker {
                         .map(|rt| self.resolve_type(rt))
                         .unwrap_or(Type::Unknown);
 
-                    return Some(Type::Function {
+                    let signature = Type::Function {
                         params: param_types,
                         return_type: Arc::new(return_type),
-                        required_params: method.params.len() + 1, // +1 for self
-                    });
+                        required_params: method
+                            .params
+                            .iter()
+                            .take_while(|p| p.default.is_none())
+                            .count()
+                            + 1,
+                    };
+                    if let Some(id) = generics.first().and_then(Type::var_id) {
+                        let defaults = self
+                            .fn_generic_defaults
+                            .get(method_name)
+                            .cloned()
+                            .unwrap_or_default();
+                        self.callable_generics
+                            .insert(id, (signature.clone(), generics, defaults));
+                    }
+                    self.active_type_params = outer;
+                    return Some(signature);
                 }
             }
         }

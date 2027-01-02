@@ -61,14 +61,27 @@ fn fresh_unbound(next_id: &mut u64) -> TypeVarRef {
 /// using a shared id-keyed mapping so the *same* generic (by id) becomes the
 /// *same* unbound across the produced tree. This is the let-polymorphism step:
 /// each call site gets its own copy of the signature's variables.
-pub fn instantiate(ty: &Type, next_id: &mut u64) -> Type {
-    let mut mapping: HashMap<u64, TypeVarRef> = HashMap::new();
-    instantiate_with(ty, next_id, &mut mapping)
+///
+/// Instantiate the callable's own binders without freshening arbitrary types
+/// already chosen by an enclosing caller (including record-held callbacks).
+pub fn instantiate_preserving<F: Fn(u64) -> bool>(
+    ty: &Type,
+    next_id: &mut u64,
+    preserve: &F,
+) -> Type {
+    let mut mapping = HashMap::new();
+    instantiate_with(ty, next_id, &mut mapping, preserve)
 }
 
-fn instantiate_with(ty: &Type, next_id: &mut u64, mapping: &mut HashMap<u64, TypeVarRef>) -> Type {
+fn instantiate_with<F: Fn(u64) -> bool>(
+    ty: &Type,
+    next_id: &mut u64,
+    mapping: &mut HashMap<u64, TypeVarRef>,
+    preserve: &F,
+) -> Type {
     map_children(ty, &mut |t| match t {
         Type::Var(var) => match type_var::snapshot(var) {
+            TypeVar::Generic { id } if preserve(id) => Some(t.clone()),
             TypeVar::Generic { id } => {
                 let fresh = mapping
                     .entry(id)
@@ -76,7 +89,7 @@ fn instantiate_with(ty: &Type, next_id: &mut u64, mapping: &mut HashMap<u64, Typ
                     .clone();
                 Some(Type::Var(fresh))
             }
-            TypeVar::Link { type_ } => Some(instantiate_with(&type_, next_id, mapping)),
+            TypeVar::Link { type_ } => Some(instantiate_with(&type_, next_id, mapping, preserve)),
             TypeVar::Unbound { .. } => Some(t.clone()),
         },
         _ => None,
@@ -95,9 +108,9 @@ pub fn instantiate_signature(
     let mut mapping: HashMap<u64, TypeVarRef> = HashMap::new();
     let inst_params = params
         .iter()
-        .map(|p| instantiate_with(p, next_id, &mut mapping))
+        .map(|p| instantiate_with(p, next_id, &mut mapping, &|_| false))
         .collect();
-    let inst_ret = instantiate_with(return_type, next_id, &mut mapping);
+    let inst_ret = instantiate_with(return_type, next_id, &mut mapping, &|_| false);
     (inst_params, inst_ret)
 }
 
@@ -181,7 +194,7 @@ mod tests {
         };
         assert!(a.is_generic_var());
 
-        let inst = instantiate(&sig, &mut next);
+        let inst = instantiate_preserving(&sig, &mut next, &|_| false);
         if let Type::Function {
             params,
             return_type,

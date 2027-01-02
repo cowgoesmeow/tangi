@@ -3,6 +3,144 @@ use crate::lexer::span::Span;
 use crate::parser::ast::{Param, TypeExpr, TypeExprKind, TypeParam};
 
 impl Checker {
+    pub(super) fn generic_return_compatible(&self, expected: &Type, actual: &Type) -> bool {
+        if super::type_var::any_nested(expected, &Type::is_generic_var) {
+            self.record_types_compatible(expected, actual)
+        } else {
+            self.types_compatible(expected, actual)
+        }
+    }
+
+    pub(super) fn generic_bound_satisfied(&self, bound: &Type, actual: &Type) -> bool {
+        let expected = self
+            .resolve_named_to_concrete(bound)
+            .unwrap_or_else(|| bound.clone());
+        let actual = self
+            .resolve_named_to_concrete(actual)
+            .unwrap_or_else(|| actual.clone());
+        // A tuple pack satisfies an array bound element by element. Keep its
+        // actual tuple type so forwarding does not grant push/pop permission.
+        if let (Type::Array(element), Type::Tuple(items)) = (&expected, &actual) {
+            return items
+                .iter()
+                .all(|item| self.types_compatible(element, item));
+        }
+        if let (Type::Record(requirements), Type::Record(fields)) = (&expected, &actual) {
+            return requirements.iter().all(|(name, required)| {
+                fields
+                    .iter()
+                    .find(|(candidate, _)| candidate == name)
+                    .is_some_and(|(_, field)| self.types_compatible(required, field))
+            });
+        }
+        self.types_compatible(&expected, &actual)
+    }
+
+    pub(super) fn rigid_callable_signature(&self, signature: &Type) -> Option<Type> {
+        let (binders, _) = self.callable_generic_metadata(signature)?;
+        let ids = binders.iter().filter_map(Type::var_id).collect::<Vec<_>>();
+        Some(super::type_var::map_children(signature, &mut |ty| {
+            let id = ty.var_id()?;
+            ids.iter()
+                .position(|candidate| *candidate == id)
+                .map(|index| Type::Named(format!("__CallableBinder{index}")))
+        }))
+    }
+
+    pub(super) fn align_callable_implementation(&self, signature: &Type) -> Type {
+        if let Some(signature) = self.rigid_callable_signature(signature) {
+            return signature;
+        }
+        let mut binders = Vec::new();
+        super::type_var::map_children(signature, &mut |ty| {
+            if !ty.is_generic_var()
+                || self
+                    .active_type_params
+                    .values()
+                    .any(|outer| outer.var_id() == ty.var_id())
+            {
+                return None;
+            }
+            let id = ty.var_id()?;
+            let index = binders
+                .iter()
+                .position(|candidate| *candidate == id)
+                .unwrap_or_else(|| {
+                    binders.push(id);
+                    binders.len() - 1
+                });
+            Some(Type::Named(format!("__CallableBinder{index}")))
+        })
+    }
+
+    pub(super) fn parameter_value_contract(
+        &self,
+        implementation: &Type,
+        contract: &Type,
+        implementation_has_default: bool,
+    ) -> bool {
+        self.types_compatible(implementation, contract)
+            || (implementation_has_default
+                && contract
+                    .option_inner()
+                    .is_some_and(|payload| self.types_compatible(implementation, payload)))
+    }
+
+    pub(super) fn function_parameter_contract(
+        &self,
+        expected: &[Type],
+        actual: &[Type],
+        actual_required: usize,
+        unknown_is_absence: bool,
+    ) -> bool {
+        fn expand(params: &[Type], arity: usize) -> std::borrow::Cow<'_, [Type]> {
+            let Some(rest) = params.last().and_then(Type::rest_tuple) else {
+                return std::borrow::Cow::Borrowed(params);
+            };
+            let mut result = params[..params.len() - 1].to_vec();
+            match rest.resolved() {
+                Type::Tuple(elements) => result.extend(
+                    elements
+                        .into_iter()
+                        .map(|element| element.tuple_slot_payload().cloned().unwrap_or(element)),
+                ),
+                Type::Array(element) => {
+                    result.resize(arity.max(result.len()), element.as_ref().clone())
+                }
+                _ => return std::borrow::Cow::Borrowed(params),
+            }
+            std::borrow::Cow::Owned(result)
+        }
+        let expected = expand(expected, actual.len());
+        let actual = expand(actual, expected.len());
+        if actual.len() > expected.len() {
+            return false;
+        }
+        actual
+            .iter()
+            .zip(expected.iter())
+            .enumerate()
+            .all(|(index, (implementation, contract))| {
+                // A concrete default consumes absence before entering the body,
+                // but an Option implementation still receives the full value
+                // contract. Do not erase absence from identical signatures.
+                self.parameter_value_contract(implementation, contract, index >= actual_required)
+                    || (unknown_is_absence && implementation.is_undetermined())
+            })
+    }
+
+    pub(super) fn callable_generic_metadata(
+        &self,
+        signature: &Type,
+    ) -> Option<(Vec<Type>, Vec<Option<Type>>)> {
+        self.callable_generics
+            .iter()
+            .find_map(|(id, (_, binders, defaults))| {
+                super::type_var::any_nested(signature, &|ty| ty.var_id() == Some(*id))
+                    .then(|| (binders.clone(), defaults.clone()))
+            })
+    }
+
     pub(super) fn register_generic_metadata(
         &mut self,
         name: &str,
@@ -15,7 +153,31 @@ impl Checker {
         }
         for parameter in type_params {
             let mut constraints = Vec::new();
+            if let Some(constraint) = &parameter.constraint {
+                fn collect<'a>(ty: &'a TypeExpr, parts: &mut Vec<&'a TypeExpr>) {
+                    if let TypeExprKind::Intersection(members) = &ty.kind {
+                        for member in members {
+                            collect(member, parts);
+                        }
+                    } else {
+                        parts.push(ty);
+                    }
+                }
+                let mut parts = Vec::new();
+                collect(constraint, &mut parts);
+                for part in parts {
+                    if matches!(&part.kind, TypeExprKind::Named { name, .. } if self.traits.trait_defs.contains_key(name))
+                    {
+                        continue;
+                    }
+                    let bound = self.resolve_type(part);
+                    constraints.push(self.resolve_type_to_concrete(&bound));
+                }
+            }
             for bound in &parameter.bounds {
+                if parameter.constraint.is_some() {
+                    break;
+                }
                 if self.traits.trait_defs.contains_key(bound.as_str()) {
                     continue;
                 }
@@ -61,7 +223,7 @@ impl Checker {
                     && let Some(bounds) = self.generic_constraints.get(&id).cloned()
                 {
                     for bound in bounds {
-                        if !resolved.is_generic_var() && !self.types_compatible(&bound, &resolved) {
+                        if !resolved.is_generic_var() && !self.generic_bound_satisfied(&bound, &resolved) {
                             self.emit_error_with_help(
                                 format!("default type `{resolved}` does not satisfy constraint `{bound}`"),
                                 default.span,
@@ -108,6 +270,7 @@ impl Checker {
                 TypeExprKind::Function {
                     params,
                     return_type,
+                    ..
                 } => params.iter().any(|param| contains(&param.type_ann)) || contains(return_type),
                 TypeExprKind::Array(inner) => contains(inner),
                 TypeExprKind::Tuple(parts) | TypeExprKind::Intersection(parts) => {
@@ -143,6 +306,7 @@ impl Checker {
                 TypeExprKind::Function {
                     params,
                     return_type,
+                    ..
                 } => {
                     let inputs = params
                         .iter_mut()

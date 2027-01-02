@@ -2,6 +2,9 @@ use super::*;
 use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
+#[path = "loop_tests.rs"]
+mod loop_tests;
+
 #[test]
 fn raw_keyword_binding_references_resolve_to_the_same_value() {
     let program = Parser::new("const r#class = 3\nexport const value: number = r#class")
@@ -4004,6 +4007,30 @@ fn conditional_later_conditions_are_boolean_and_branches_are_checked() {
 }
 
 #[test]
+fn conditional_records_may_choose_different_arms_of_a_declared_union() {
+    let source = r#"
+type Reply = { ok: false, reason: "missing" | "stale" } | { ok: true, id: number }
+export fn reply(found: boolean): Reply {
+    const result: Reply = if found { { ok: true, id: 1 } } else { { ok: false, reason: "stale" } }
+    result
+}
+"#;
+    let diagnostics = check(source);
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|d| d.severity == crate::diagnostic::Severity::Error),
+        "{diagnostics:?}"
+    );
+    let invalid = source.replace("reason: \"stale\"", "reason: \"typo\"");
+    assert!(
+        check(&invalid)
+            .iter()
+            .any(|d| d.severity == crate::diagnostic::Severity::Error)
+    );
+}
+
+#[test]
 fn conditional_rejects_nonboolean_conditions_at_source() {
     for condition in ["42", "\"truthy\"", "[]"] {
         let source = format!("const _x = if {condition} {{ 1 }} else {{ 2 }}");
@@ -5239,8 +5266,11 @@ fn resolved_module_with_display_trait() -> ResolvedImports {
         name: "Display".to_string(),
         methods: vec![TraitMethod {
             name: "display".to_string(),
+            type_params: Vec::new(),
             params: vec![Param {
                 name: "self".to_string(),
+                field_binding: false,
+                rest: false,
                 type_ann: None,
                 default: None,
                 destructure: None,
@@ -7249,6 +7279,8 @@ fn for_block_same_fn_name_different_types_no_conflict() {
             async_fn: false,
             inline: false,
             overload: false,
+            overload_signatures: Vec::new(),
+            signature_only: false,
             satisfies: Vec::new(),
             name: "fromRow".to_string(),
             type_params: vec![],
@@ -8746,18 +8778,29 @@ const x = pair[5]
 }
 
 #[test]
-fn bracket_access_tuple_dynamic_index_errors() {
+fn bracket_access_tuple_dynamic_index_preserves_possible_absence() {
     let diags = check(
         r#"
 const pair: [string, number] = ["hello", 42]
-const i = 0
-const x = pair[i]
+fn selected(i: number): Option<string | number> { pair[i] }
 "#,
     );
-    assert!(has_error_containing(
-        &diags,
-        "tuple index must be a numeric literal"
-    ));
+    assert!(
+        !has_error(&diags, ErrorCode::InvalidTupleIndex),
+        "{diags:?}"
+    );
+    assert!(!has_error(&diags, ErrorCode::TypeMismatch), "{diags:?}");
+}
+
+#[test]
+fn bracket_access_tuple_rejects_non_numeric_index_and_unhandled_absence() {
+    let diags = check(
+        "const pair: [string, number] = [\"hello\", 42]\n\
+         fn invalid(): unknown { pair[\"bad\"] }\n\
+         fn absent(i: number): string | number { pair[i] }",
+    );
+    assert!(has_error(&diags, ErrorCode::InvalidTupleIndex), "{diags:?}");
+    assert!(has_error(&diags, ErrorCode::TypeMismatch), "{diags:?}");
 }
 
 // ── Qualified for-block pipe ────────────────────────────────────

@@ -237,8 +237,15 @@ impl Checker {
                     super::overload::DispatchSignature {
                         slot: dispatch.slot,
                         cases,
+                        contracts: Vec::new(),
                     },
                 );
+            }
+            if let Some(function) = resolved
+                .as_ref()
+                .and_then(|module| module.function_decls.iter().find(|f| f.name == spec.name))
+            {
+                self.register_imported_overloads(function, spec.span);
             }
             if let Some(function) = resolved
                 .as_ref()
@@ -286,6 +293,24 @@ impl Checker {
                         if base_type_name == spec.name && block.trait_name.is_none() {
                             self.check_for_block_imported_with_source(block, &decl.source);
                         }
+                    }
+                    if let Some(constructor) = resolved
+                        .for_blocks
+                        .iter()
+                        .filter(|block| {
+                            block.type_name.base_name().as_deref() == Some(spec.name.as_str())
+                        })
+                        .flat_map(|block| &block.functions)
+                        .find(|function| function.name == "constructor")
+                        && self
+                            .env
+                            .lookup_type(spec.alias.as_deref().unwrap_or(&spec.name))
+                            .is_some_and(|info| info.attrs.class.is_some())
+                    {
+                        self.register_class_constructor(
+                            spec.alias.as_deref().unwrap_or(&spec.name),
+                            constructor,
+                        );
                     }
                 }
             }

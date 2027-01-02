@@ -2,6 +2,10 @@
 
 ## Upgrade and rollback
 
+For 0.53, [replace `#[overload]` with adjacent signatures](https://tangi.cowgoesmoo.org/tutorials/roster/#give-each-screen-the-result-it-asked-for). Give every signature and its single implementation the same visibility. Calls must match a written signature. For [classes with explicit constructors](https://tangi.cowgoesmoo.org/tutorials/dispatch/#keep-the-original-error), replace the old field object with positional arguments in both Tangi and JavaScript callers. Assign fields through `self.field` after `super(...)` in a derived class. Field construction without an explicit constructor is unchanged.
+
+Nested `Option` cannot preserve two different missing states in JavaScript. Use `Option<T | null>` for omission versus an explicit null, or a tagged union if both states need names. Run `tangi check` on the producer, rebuild, then check its callers: a passing source check in 0.52 can now expose an invalid generated TypeScript contract. Roll back the source, compiler, extension and generated package together; do not pair 0.52 callers with a changed constructor ABI.
+
 For 0.51, remove `trusted` from imports. Previously unmarked calls that relied on automatic `Result` wrapping now need explicit `Result.try` at the failure boundary. Review integrations that use `diff`: it returns before/after history. Use `Changes.forward(history)` to replay it. When a separate deployment needs copies of handwritten dependencies, build with `--dependencies emit`; the default preserves their identity instead. Give each Tangi implementation a distinct basename from its TypeScript facade.
 
 The Wavelength rehearsal stages both packages outside the checkout. It checks the public API in both directions, exercises the previous and candidate build layouts and restores the original imports on rollback. Restore sources, dependencies, compiler and generated outputs together.

@@ -23,6 +23,20 @@ impl<'a> TypeScriptGenerator<'a> {
     }
 
     fn emit_named_type_operator(&mut self, name: &str, type_args: &[TypedTypeExpr]) -> Document {
+        if matches!(name, "StandardSchema.Input" | "StandardSchema.Output")
+            && let [schema] = type_args
+        {
+            let key = if name == "StandardSchema.Input" {
+                "input"
+            } else {
+                "output"
+            };
+            return pretty::concat([
+                pretty::str("NonNullable<("),
+                self.emit_type_expr(schema),
+                pretty::str(format!(")[\"~standard\"][\"types\"]>[\"{key}\"]")),
+            ]);
+        }
         if name == "__Indexed" && type_args.len() == 2 {
             return pretty::concat([
                 self.emit_type_expr_at(&type_args[0], 4),
@@ -67,6 +81,11 @@ impl<'a> TypeScriptGenerator<'a> {
     }
 
     fn emit_named_type(&mut self, name: &str, type_args: &[TypedTypeExpr]) -> Document {
+        if name == "__OptionalSlot"
+            && let Some(value) = type_args.first()
+        {
+            return pretty::concat([self.emit_type_expr(value), pretty::str("?")]);
+        }
         if name == "ParseError" && self.ctx.type_binding(name) == name {
             return pretty::str("{ message: string }");
         }
@@ -171,14 +190,17 @@ impl<'a> TypeScriptGenerator<'a> {
             TypeExprKind::Function {
                 params,
                 return_type,
+                type_params,
             } => {
-                let mut docs = vec![pretty::str("(")];
+                let mut docs = vec![self.emit_type_params(type_params), pretty::str("(")];
                 for (i, param) in params.iter().enumerate() {
                     if i > 0 {
                         docs.push(pretty::str(", "));
                     }
                     let name = param.label.clone().unwrap_or_else(|| format!("_p{i}"));
-                    docs.push(pretty::str(format!("{name}: ")));
+                    let rest = if param.rest { "..." } else { "" };
+                    let optional = if param.optional { "?" } else { "" };
+                    docs.push(pretty::str(format!("{rest}{name}{optional}: ")));
                     docs.push(self.emit_type_expr(&param.type_ann));
                 }
                 docs.push(pretty::str(") => "));

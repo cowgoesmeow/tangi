@@ -27,6 +27,20 @@ pub struct Arm {
 
 #[derive(Debug)]
 pub enum Step {
+    While {
+        condition: Box<Plan>,
+        body: Box<Plan>,
+    },
+    Loop {
+        name: String,
+        ty: std::sync::Arc<crate::checker::Type>,
+        body: Box<Plan>,
+    },
+    Break {
+        result: Option<String>,
+        value: TypedExpr,
+    },
+    Continue,
     For {
         bindings: Vec<String>,
         iterable: TypedExpr,
@@ -100,6 +114,7 @@ impl Returns {
             next: &self.next,
             reserved_names: &self.reserved_names,
             resolution: &self.resolution,
+            loops: Vec::new(),
         };
         match &expr.kind {
             ExprKind::Block(items) => builder.block(expr, items),
@@ -112,6 +127,7 @@ struct Builder<'a> {
     next: &'a std::cell::Cell<usize>,
     reserved_names: &'a std::collections::HashSet<String>,
     resolution: &'a crate::hir::Resolution,
+    loops: Vec<Option<String>>,
 }
 
 impl Builder<'_> {
@@ -387,6 +403,52 @@ impl Builder<'_> {
         let mut steps = Vec::new();
         let mut value = expr.clone();
         match &expr.kind {
+            ExprKind::While { condition, body } => {
+                self.loops.push(None);
+                let condition = Box::new(self.lower(condition));
+                let body = Box::new(self.lower(body));
+                self.loops.pop();
+                steps.push(Step::While { condition, body });
+                value.kind = ExprKind::Unit;
+            }
+            ExprKind::Loop { body } => {
+                let name = self.name();
+                self.loops.push(Some(name.clone()));
+                let body = Box::new(self.lower(body));
+                self.loops.pop();
+                steps.push(Step::Loop {
+                    name: name.clone(),
+                    ty: expr.ty.clone(),
+                    body,
+                });
+                if matches!(expr.ty.as_ref(), crate::checker::Type::Never) {
+                    value.kind = ExprKind::Unreachable;
+                } else {
+                    value = Self::reference(expr, name);
+                }
+            }
+            ExprKind::Break(inner) => {
+                let result = self.loops.last().cloned().flatten();
+                let inner = inner
+                    .as_ref()
+                    .map(|inner| self.capture(inner, &mut steps))
+                    .unwrap_or_else(|| {
+                        TypedExpr::synthetic_with_type(
+                            ExprKind::Unit,
+                            std::sync::Arc::new(crate::checker::Type::Unit),
+                            expr.span,
+                        )
+                    });
+                steps.push(Step::Break {
+                    result,
+                    value: inner,
+                });
+                value.kind = ExprKind::Unreachable;
+            }
+            ExprKind::Continue => {
+                steps.push(Step::Continue);
+                value.kind = ExprKind::Unreachable;
+            }
             ExprKind::For {
                 bindings,
                 iterable,
@@ -394,7 +456,9 @@ impl Builder<'_> {
                 is_async,
             } => {
                 let iterable = self.capture(iterable, &mut steps);
+                self.loops.push(None);
                 let body = Box::new(self.lower(body));
+                self.loops.pop();
                 steps.push(Step::For {
                     bindings: bindings.clone(),
                     iterable,
@@ -573,8 +637,16 @@ impl Builder<'_> {
 /// which would add suspension points and assimilate promise-valued arms.
 pub(crate) fn needs_plan(expr: &TypedExpr) -> bool {
     contains_control_flow(expr, |value| {
-        matches!(value.kind, ExprKind::Unwrap(_) | ExprKind::Try { .. })
-            || matches!(value.ty.as_ref(), crate::checker::Type::Never)
+        matches!(
+            value.kind,
+            ExprKind::Unwrap(_)
+                | ExprKind::Try { .. }
+                | ExprKind::For { .. }
+                | ExprKind::While { .. }
+                | ExprKind::Loop { .. }
+                | ExprKind::Break(_)
+                | ExprKind::Continue
+        ) || matches!(value.ty.as_ref(), crate::checker::Type::Never)
             || matches!(value.kind, ExprKind::Match { .. })
                 && crate::checker::body_has_promise_await(value)
             || match &value.kind {
@@ -590,6 +662,20 @@ pub(crate) fn needs_plan(expr: &TypedExpr) -> bool {
                 }
                 _ => false,
             }
+    })
+}
+
+/// Loop control must stay in the owning frame, including expression operands.
+pub(crate) fn has_loops(expr: &TypedExpr) -> bool {
+    contains_control_flow(expr, |value| {
+        matches!(
+            value.kind,
+            ExprKind::For { .. }
+                | ExprKind::While { .. }
+                | ExprKind::Loop { .. }
+                | ExprKind::Break(_)
+                | ExprKind::Continue
+        )
     })
 }
 
@@ -614,6 +700,9 @@ fn contains_control_flow(expr: &TypedExpr, predicate: fn(&TypedExpr) -> bool) ->
     let part_contains = |part: &crate::parser::ast::TypedTemplatePart| matches!(part, TemplatePart::Expr(value) if contains(value));
     match &expr.kind {
         ExprKind::For { iterable, body, .. } => contains(iterable) || contains(body),
+        ExprKind::While { condition, body } => contains(condition) || contains(body),
+        ExprKind::Loop { body } => contains(body),
+        ExprKind::Break(value) => value.as_ref().is_some_and(|value| contains(value)),
         ExprKind::Try {
             body,
             catch,

@@ -201,7 +201,8 @@ impl TypeScriptGenerator<'_> {
                     .iter()
                     .map(|(key, ty)| {
                         let name = serde_json::to_string(key).ok()?;
-                        Some(format!("{name}: {}", self.callback_input(ty)?))
+                        let optional = if ty.is_option() { "?" } else { "" };
+                        Some(format!("{name}{optional}: {}", self.callback_input(ty)?))
                     })
                     .collect::<Option<Vec<_>>>()?;
                 Some(format!("{{ {} }}", parts.join("; ")))
@@ -435,6 +436,203 @@ impl TypeScriptGenerator<'_> {
         }
     }
 
+    // Keep each optional boundary in the same continuation as the remaining
+    // chain. An absent receiver skips the rest; a present receiver with a
+    // missing nonoptional member still throws.
+    fn emit_partial_reference(
+        &mut self,
+        expr: &TypedExpr,
+        next: &mut dyn FnMut(&mut Self, Document, Option<Document>) -> Document,
+    ) -> Document {
+        match &expr.kind {
+            ExprKind::Grouped(inner) if !inner.has_optional_chain() => {
+                self.emit_partial_reference(inner, next)
+            }
+            ExprKind::Unary {
+                op: crate::parser::ast::UnaryOp::Optional,
+                operand,
+            } => self.emit_partial_reference(operand, &mut |this, value, receiver| {
+                pretty::concat([
+                    value.clone(),
+                    pretty::str(" == null ? undefined : "),
+                    next(this, value, receiver),
+                ])
+            }),
+            ExprKind::Member { object, field } => {
+                self.emit_partial_reference(object, &mut |this, object, _| {
+                    let binding = this.fresh_capture_name();
+                    let body = next(this, pretty::str(&binding), Some(object.clone()));
+                    Self::partial_reference_binding(
+                        pretty::concat([object, pretty::str(format!(".{field}"))]),
+                        &binding,
+                        body,
+                    )
+                })
+            }
+            ExprKind::Index { object, index } => {
+                self.emit_partial_reference(object, &mut |this, object, _| {
+                    let binding = this.fresh_capture_name();
+                    let key = this.emit_expr(index);
+                    let body = next(this, pretty::str(&binding), Some(object.clone()));
+                    Self::partial_reference_binding(
+                        pretty::concat([object, pretty::str("["), key, pretty::str("]")]),
+                        &binding,
+                        body,
+                    )
+                })
+            }
+            ExprKind::Call {
+                callee,
+                type_args,
+                args,
+            } if callee.has_optional_chain() => {
+                let plan = Invocation::lower(&self.ctx.resolution, expr, None);
+                self.emit_partial_reference(callee, &mut |this, function, receiver| {
+                    let callable = Self::partial_receiver(function, receiver);
+                    let mut call = vec![callable, this.emit_type_args(type_args), pretty::str("(")];
+                    // The tuple evaluates source arguments before applying the
+                    // checked positional permutation.
+                    call.push(pretty::str("...(<T extends unknown[]>(v: [...T]) => ["));
+                    call.push(separated(plan.slots.iter().map(|slot| match slot {
+                        Input::Argument(i) => pretty::str(format!("v[{i}]")),
+                        Input::Default => pretty::str("undefined"),
+                        _ => unreachable!("checked intermediate optional call"),
+                    })));
+                    call.push(pretty::str("] as const)(["));
+                    call.push(separated(args.iter().map(|arg| this.emit_expr(value(arg)))));
+                    call.push(pretty::str("]))"));
+                    let binding = this.fresh_capture_name();
+                    let body = next(this, pretty::str(&binding), None);
+                    Self::partial_reference_binding(pretty::concat(call), &binding, body)
+                })
+            }
+            _ => {
+                let binding = self.fresh_capture_name();
+                let input = self.emit_expr(expr);
+                let body = next(self, pretty::str(&binding), None);
+                Self::partial_reference_binding(input, &binding, body)
+            }
+        }
+    }
+
+    fn partial_reference_binding(input: Document, binding: &str, body: Document) -> Document {
+        pretty::concat([
+            pretty::str("(<T, R>(v: T, k: (v: T) => R) => k(v))("),
+            input,
+            pretty::str(format!(", {binding} => (")),
+            body,
+            pretty::str("))"),
+        ])
+    }
+
+    fn partial_receiver(function: Document, receiver: Option<Document>) -> Document {
+        if let Some(receiver) = receiver {
+            pretty::concat([function, pretty::str(".bind("), receiver, pretty::str(")")])
+        } else {
+            function
+        }
+    }
+
+    fn emit_optional_partial(
+        &mut self,
+        stage: &TypedExpr,
+        callee: &TypedExpr,
+        types: &[TypedTypeExpr],
+        args: &[TypedArg],
+        plan: &Invocation,
+    ) -> Document {
+        let callable_type = stage.ty.option_inner().unwrap_or(stage.ty.as_ref());
+        let hole_types = match callable_type {
+            Type::Function { params, .. } => params
+                .iter()
+                .map(|ty| self.callback_input(ty))
+                .collect::<Vec<_>>(),
+            _ => Vec::new(),
+        };
+        let adapter = self.emit_partial_reference(callee, &mut |this, function, receiver| {
+            let callable = this.fresh_capture_name();
+            let mut captures = Vec::new();
+            let mut arguments = vec![None; args.len()];
+            for (index, arg) in args.iter().enumerate() {
+                if !matches!(value(arg).kind, ExprKind::Placeholder) {
+                    let binding = this.fresh_capture_name();
+                    let slot = plan
+                        .slots
+                        .iter()
+                        .position(|input| *input == Input::Argument(index))
+                        .expect("checked optional argument slot");
+                    let ty = this
+                        .callback_input(value(arg).ty.as_ref())
+                        .unwrap_or_else(|| format!("Parameters<typeof {callable}>[{slot}]"));
+                    captures.push(pretty::str(format!("{binding}: {ty}")));
+                    arguments[index] = Some(binding);
+                }
+            }
+            let mut holes = plan
+                .slots
+                .iter()
+                .enumerate()
+                .filter_map(|(slot, input)| {
+                    if let Input::Hole(index) = input {
+                        Some((*index, slot))
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>();
+            holes.sort_unstable();
+            let hole_names = holes
+                .iter()
+                .map(|_| this.fresh_capture_name())
+                .collect::<Vec<_>>();
+            let mut docs = vec![pretty::str("("), separated(captures), pretty::str(") => (")];
+            docs.push(separated(holes.iter().enumerate().map(
+                |(index, (_, slot))| {
+                    let ty = hole_types
+                        .get(index)
+                        .and_then(Option::as_ref)
+                        .cloned()
+                        .unwrap_or_else(|| format!("Parameters<typeof {callable}>[{slot}]"));
+                    pretty::str(format!("{}: {ty}", hole_names[index]))
+                },
+            )));
+            docs.extend([
+                pretty::str(") => "),
+                pretty::str(&callable),
+                this.emit_type_args(types),
+                pretty::str("("),
+            ]);
+            docs.push(separated(plan.slots.iter().map(|input| match input {
+                Input::Argument(index) => pretty::str(arguments[*index].as_ref().unwrap()),
+                Input::Hole(index) => {
+                    pretty::str(&hole_names[holes.iter().position(|(i, _)| i == index).unwrap()])
+                }
+                Input::Default => pretty::str("undefined"),
+                _ => unreachable!("checked optional partial input"),
+            })));
+            docs.push(pretty::str(")"));
+            let body = pretty::concat(docs);
+            Self::partial_reference_binding(
+                Self::partial_receiver(function, receiver),
+                &callable,
+                body,
+            )
+        });
+        // Native optional invocation keeps eager captures lazy on absence, and
+        // leaves await expressions in their owning frame rather than a helper.
+        pretty::concat([
+            pretty::str("("),
+            adapter,
+            pretty::str(")?.("),
+            separated(
+                args.iter()
+                    .filter(|arg| !matches!(value(arg).kind, ExprKind::Placeholder))
+                    .map(|arg| self.emit_expr(value(arg))),
+            ),
+            pretty::str(")"),
+        ])
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(super) fn emit_invocation(
         &mut self,
@@ -462,6 +660,57 @@ impl TypeScriptGenerator<'_> {
             }
             _ => (stage, &[], &[]),
         };
+        if callee.has_optional_chain()
+            && pipe.is_none()
+            && plan.slots.iter().any(|slot| matches!(slot, Input::Hole(_)))
+        {
+            return self.emit_optional_partial(stage, callee, types, args, plan);
+        }
+        // Keep the entire argument evaluation inside the native optional call.
+        // Reordered labels use a tuple expression *in* the argument list, not
+        // eager captures outside it; the original receiver therefore keeps this.
+        if callee.has_optional_chain() && pipe.is_none() {
+            let reordered = !plan
+                .slots
+                .iter()
+                .filter_map(|slot| match slot {
+                    Input::Argument(index) => Some(*index),
+                    _ => None,
+                })
+                .is_sorted();
+            let mut docs = vec![
+                self.emit_expr(callee),
+                self.emit_type_args(types),
+                pretty::str("("),
+            ];
+            if reordered {
+                let generics = (0..args.len())
+                    .map(|index| format!("_T{index}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let parameters = (0..args.len())
+                    .map(|index| format!("_arg{index}: _T{index}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                docs.push(pretty::str(format!("...(<{generics},>({parameters}) => [")));
+                docs.push(separated(plan.slots.iter().map(|slot| match slot {
+                    Input::Argument(index) => pretty::str(format!("_arg{index}")),
+                    Input::Default => pretty::str("undefined"),
+                    _ => unreachable!("checked optional invocation argument"),
+                })));
+                docs.push(pretty::str("] as const)("));
+                docs.push(separated(args.iter().map(|arg| self.emit_expr(value(arg)))));
+                docs.push(pretty::str(")"));
+            } else {
+                docs.push(separated(plan.slots.iter().map(|slot| match slot {
+                    Input::Argument(index) => self.emit_expr(value(&args[*index])),
+                    Input::Default => pretty::str("undefined"),
+                    _ => unreachable!("checked optional invocation argument"),
+                })));
+            }
+            docs.push(pretty::str(")"));
+            return pretty::concat(docs);
+        }
         let pipe = pipe.or_else(|| Invocation::intrinsic_receiver(&ctx.resolution, callee));
         let intrinsic = (plan.target == Target::Intrinsic).then(|| {
             let dispatch = &ctx.resolution.dispatch[&callee.id];
@@ -517,11 +766,44 @@ impl TypeScriptGenerator<'_> {
         let capture_template = intrinsic
             .filter(|function| function.module == "Result" && function.name == "try")
             .map(|_| Self::result_capture_template(stage, pipe, plan.slots.len() > 1));
+        let props_template = intrinsic
+            .filter(|function| function.module == "Promise" && function.name == "props")
+            .map(|_| {
+                let Type::Promise(inner) = stage.ty.as_ref() else {
+                    unreachable!("checked Promise.props result");
+                };
+                let Type::Record(fields) = inner.as_ref() else {
+                    unreachable!("checked Promise.props record");
+                };
+                let keys: Vec<_> = fields.iter()
+                    .map(|(name, _)| format!("\"{}\"", crate::codegen::escape_string(name)))
+                    .collect();
+                let inputs = keys.iter().map(|key| format!("_record[{key}]")).collect::<Vec<_>>().join(", ");
+                let outputs = keys.iter().enumerate()
+                    .map(|(index, key)| format!("[{key}]: _values[{index}]"))
+                    .collect::<Vec<_>>().join(", ");
+                let parameters = keys.iter().enumerate()
+                    .map(|(index, key)| format!("[{key}]: _P{index}"))
+                    .collect::<Vec<_>>().join("; ");
+                let generics = if keys.is_empty() { String::new() } else {
+                    format!("<{},>", (0..keys.len()).map(|index| format!("_P{index}")).collect::<Vec<_>>().join(", "))
+                };
+                format!("({generics}(_record: {{ {parameters} }}) => Promise.all([{inputs}]).then(_values => ({{ {outputs} }})))($0)")
+            });
+        let empty_promise_template = intrinsic
+            .filter(|function| function.module == "Promise" && plan.slots.is_empty())
+            .and_then(|function| match function.name {
+                "resolve" => Some("Promise.resolve()"),
+                "reject" => Some("Promise.reject()"),
+                _ => None,
+            });
         let mut template = json_parse_template
             .as_deref()
             .or(struct_default_template.as_deref())
             .or(inspection_template.as_deref())
             .or(capture_template.as_deref())
+            .or(props_template.as_deref())
+            .or(empty_promise_template)
             .or_else(|| intrinsic.map(|function| function.codegen));
         let stable = |input: Input| match input {
             Input::Pipe => {
@@ -1028,8 +1310,6 @@ impl TypeScriptGenerator<'_> {
             && let Some(alias) = self.import_aliases.get(id)
         {
             pretty::str(alias)
-        } else if !capture && let Some(method) = self.emit_direct_map_method(callee) {
-            method
         } else {
             self.emit_expr(callee)
         };

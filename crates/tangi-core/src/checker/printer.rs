@@ -52,6 +52,42 @@ pub(crate) fn fmt_type(
         Type::Null => f.write_str("null"),
         Type::Named(n) => f.write_str(crate::record_resolution::display_name(n)),
         Type::Applied { name, args } => {
+            if name == "__Overload" {
+                for (index, signature) in args.iter().enumerate() {
+                    if index != 0 {
+                        f.write_str(" & ")?;
+                    }
+                    write!(
+                        f,
+                        "({})",
+                        TypeDisplay {
+                            ty: signature,
+                            style
+                        }
+                    )?;
+                }
+                return Ok(());
+            }
+            if name == "__OptionalSlot"
+                && let Some(value) = args.first()
+            {
+                return write!(f, "{}?", TypeDisplay { ty: value, style });
+            }
+            if name == "__Rest"
+                && let Some(tuple) = args.first()
+            {
+                return write!(f, "...{}", TypeDisplay { ty: tuple, style });
+            }
+            if name == "__Indexed"
+                && let [target, index] = args.as_ref()
+            {
+                return write!(
+                    f,
+                    "({})[{}]",
+                    TypeDisplay { ty: target, style },
+                    TypeDisplay { ty: index, style }
+                );
+            }
             write!(f, "{}<", crate::record_resolution::display_name(name))?;
             for (index, arg) in args.iter().enumerate() {
                 if index > 0 {

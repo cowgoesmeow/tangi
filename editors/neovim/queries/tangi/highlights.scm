@@ -26,6 +26,13 @@
 "await" @keyword
 "new" @keyword
 "for" @keyword
+"while" @keyword
+"loop" @keyword
+"break" @keyword
+(continue_statement) @keyword
+"?." @operator
+(constructor_field name: (identifier) @property)
+";" @punctuation.delimiter
 "impl" @keyword
 "trait" @keyword
 (brand_declaration "brand" @keyword)

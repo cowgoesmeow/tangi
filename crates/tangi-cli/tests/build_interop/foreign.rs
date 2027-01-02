@@ -1,6 +1,41 @@
 use super::{compile, fixture, rejected, run_checked};
 
 #[test]
+fn check_rejects_an_invalid_generated_schema_call_and_recovers_without_output() {
+    let bad = "export fn decode(input: unknown) { StandardSchema.validate(42, input) }";
+    let dir = fixture(&[("main.tg", bad)]);
+    let check = || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_tangi"))
+            .current_dir(dir.path())
+            .args(["check", "main.tg"])
+            .output()
+            .unwrap()
+    };
+    for _ in 0..2 {
+        let output = check();
+        let diagnostics = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(
+            diagnostics.contains("TS2345") && diagnostics.contains("main.tg"),
+            "{diagnostics}"
+        );
+        assert!(!dir.path().join("main.ts").exists());
+    }
+    let build = super::build(dir.path());
+    assert!(
+        !build.status.success() && String::from_utf8_lossy(&build.stderr).contains("TS2345"),
+        "{build:?}"
+    );
+    std::fs::write(
+        dir.path().join("main.tg"),
+        "export fn decode(input: string): string { input }",
+    )
+    .unwrap();
+    super::success(check());
+    assert!(!dir.path().join("main.ts").exists());
+}
+
+#[test]
 fn handler_calls_check_actual_arguments_including_local_bindings() {
     let sdk = r#"
         export interface Context<T, P = string> { json(value: string, status: 200 | 201): string }

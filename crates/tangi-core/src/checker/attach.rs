@@ -192,6 +192,12 @@ impl Attacher<'_> {
         FunctionDecl {
             inline: decl.inline,
             overload: decl.overload,
+            overload_signatures: decl
+                .overload_signatures
+                .into_iter()
+                .map(|s| self.function_decl(s))
+                .collect(),
+            signature_only: decl.signature_only,
             satisfies: decl.satisfies,
             exported: decl.exported,
             internal: decl.internal,
@@ -227,6 +233,8 @@ impl Attacher<'_> {
     fn param(&self, param: Param<()>) -> Param<Arc<Type>> {
         Param {
             name: param.name,
+            field_binding: param.field_binding,
+            rest: param.rest,
             type_ann: param
                 .type_ann
                 .or_else(|| {
@@ -350,6 +358,7 @@ impl Attacher<'_> {
     fn trait_method(&self, method: TraitMethod<()>) -> TraitMethod<Arc<Type>> {
         TraitMethod {
             name: method.name,
+            type_params: method.type_params,
             params: method.params.into_iter().map(|p| self.param(p)).collect(),
             return_type: method.return_type.map(|t| self.type_expr(t)),
             body: method.body.map(|e| self.expr(e)),
@@ -403,6 +412,8 @@ impl Attacher<'_> {
     fn fn_type_param(&self, param: FnTypeParam<()>) -> FnTypeParam<Arc<Type>> {
         FnTypeParam {
             label: param.label,
+            optional: param.optional,
+            rest: param.rest,
             type_ann: self.type_expr(param.type_ann),
             span: param.span,
         }
@@ -425,7 +436,9 @@ impl Attacher<'_> {
             TypeExprKind::Function {
                 params,
                 return_type,
+                type_params,
             } => TypeExprKind::Function {
+                type_params,
                 params: params.into_iter().map(|p| self.fn_type_param(p)).collect(),
                 return_type: Box::new(self.type_expr(*return_type)),
             },
@@ -478,6 +491,37 @@ impl Attacher<'_> {
             };
         }
 
+        if let ExprKind::Construct {
+            type_name,
+            args,
+            syntax: crate::parser::ast::ConstructSyntax::Paren,
+            spread: None,
+        } = &expr.kind
+            && matches!(
+                self.types.resolution.constructors.get(&expr.id),
+                Some(crate::hir::Constructor::Foreign { .. })
+            )
+            && let Some(call) = self.types.resolution.calls.get(&expr.id)
+        {
+            return Expr {
+                id: expr.id,
+                span: expr.span,
+                ty,
+                kind: ExprKind::Call {
+                    callee: Box::new(Expr {
+                        id: expr.id,
+                        span: expr.span,
+                        kind: ExprKind::Identifier(type_name.clone()),
+                        ty: call
+                            .signature
+                            .clone()
+                            .unwrap_or_else(|| Arc::clone(&UNKNOWN)),
+                    }),
+                    type_args: Vec::new(),
+                    args: args.iter().cloned().map(|arg| self.arg(arg)).collect(),
+                },
+            };
+        }
         Expr {
             id: expr.id,
             kind: self.expr_kind(expr.kind),
@@ -615,6 +659,15 @@ impl Attacher<'_> {
             ExprKind::Unreachable => ExprKind::Unreachable,
             ExprKind::Unit => ExprKind::Unit,
             ExprKind::Jsx(el) => ExprKind::Jsx(self.jsx_element(el)),
+            ExprKind::While { condition, body } => ExprKind::While {
+                condition: self.boxed_expr(condition),
+                body: self.boxed_expr(body),
+            },
+            ExprKind::Loop { body } => ExprKind::Loop {
+                body: self.boxed_expr(body),
+            },
+            ExprKind::Break(value) => ExprKind::Break(value.map(|value| self.boxed_expr(value))),
+            ExprKind::Continue => ExprKind::Continue,
             ExprKind::For {
                 bindings,
                 iterable,

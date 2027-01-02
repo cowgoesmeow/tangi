@@ -35,6 +35,8 @@ module.exports = grammar({
     [$.self, $.keyword_property],
     [$.null, $.keyword_property],
     [$.keyword_property, $.return_statement],
+    [$.keyword_property, $.break_statement],
+    [$.keyword_property, $.continue_statement],
     [$.keyword_property, $.primary_expression],
     [$.function_type_param, $.tuple_type],
     [$.function_type_param, $.grouped_type],
@@ -189,7 +191,7 @@ module.exports = grammar({
         optional(field("type_parameters", $.type_parameters)),
         field("parameters", $.parameter_list),
         optional(seq(":", field("return_type", $._type_expression))),
-        optional(field("body", $.block)),
+        optional(choice(field("body", $.block), ";")),
       ),
 
     self: (_$) => "self",
@@ -244,7 +246,7 @@ module.exports = grammar({
         field("parameters", $.parameter_list),
         optional(seq(":", field("return_type", choice($._type_expression, $.type_predicate)))),
         repeat($.contract_clause),
-        field("body", $.block),
+        choice(field("body", $.block), ";"),
       ),
 
     contract_clause: ($) =>
@@ -257,10 +259,13 @@ module.exports = grammar({
 
     parameter: ($) =>
       seq(
-        field("name", choice($.identifier, $.self, $.object_pattern)),
+        optional("..."),
+        field("name", choice($.identifier, $.self, $.constructor_field, $.object_pattern)),
         optional(seq(":", field("type", $._type_expression))),
         optional(seq("=", field("default", $._expression))),
       ),
+
+    constructor_field: ($) => seq($.self, ".", field("name", $.identifier)),
 
     // ── Types ───────────────────────────────────────────────
 
@@ -357,6 +362,10 @@ module.exports = grammar({
       choice(
         // JavaScript reserves these. `IdentRole::PropertyOnly`.
         "for",
+        "while",
+        "loop",
+        "break",
+        "continue",
         "const",
         "class",
         "throw",
@@ -429,6 +438,7 @@ module.exports = grammar({
         $.boolean,
         $.readonly_type,
         $.typeof_type,
+        $.indexed_type,
       ),
 
     nullable_type: ($) => prec.left(1, seq($._type_expression, "|", "null")),
@@ -437,10 +447,12 @@ module.exports = grammar({
 
     intersection_type: ($) => prec.left(2, seq($._type_expression, "&", $._type_expression)),
 
+    indexed_type: ($) => prec.left(4, seq($._type_expression, "[", $._type_expression, "]")),
+
     grouped_type: ($) => seq("(", $._type_expression, ")"),
 
     qualified_type: ($) =>
-      seq($.type_identifier, ".", $.type_identifier),
+      prec.left(seq($.type_identifier, repeat1(seq(".", $.type_identifier)), optional($.type_arguments))),
 
     literal_union_type: ($) => prec.left(1, seq($._type_expression, "|", $._type_expression)),
 
@@ -460,12 +472,13 @@ module.exports = grammar({
     type_arguments: ($) =>
       seq(alias($._less_than, "<"), commaSep1($._type_expression), optional(","), ">"),
     type_parameters: ($) =>
-      seq("<", commaSep1(seq($.type_identifier, optional(seq(":", $.type_identifier)), optional(seq("=", $._type_expression)))), ">"),
+      seq("<", commaSep1(seq($.type_identifier, optional(seq(":", $._type_expression)), optional(seq("=", $._type_expression)))), optional(","), ">"),
 
     type_predicate: ($) => seq($.identifier, "is", $._runtime_type),
 
     function_type: ($) =>
       seq(
+        optional($.type_parameters),
         "(",
         commaSep($.function_type_param),
         optional(","),
@@ -476,6 +489,7 @@ module.exports = grammar({
 
     function_type_param: ($) =>
       choice(
+        seq("...", $._type_expression),
         seq(field("label", $.identifier), ":", $._type_expression),
         $._type_expression,
       ),
@@ -559,12 +573,25 @@ module.exports = grammar({
 
     expression_statement: ($) => $._expression,
 
+    while_expression: ($) =>
+      seq("while", field("condition", $._expression), field("body", $.block)),
+
+    loop_expression: ($) => seq("loop", field("body", $.block)),
+
+    break_statement: ($) => prec.right(seq("break", optional($._expression))),
+
+    continue_statement: (_$) => "continue",
+
     _expression: ($) =>
       choice(
         $.primary_expression,
         $.binary_expression,
         $.is_expression,
         $.for_expression,
+        $.while_expression,
+        $.loop_expression,
+        $.break_statement,
+        $.continue_statement,
         $.implies_expression,
         $.unary_expression,
         $.pipe_expression,
@@ -848,7 +875,7 @@ module.exports = grammar({
     call_expression: ($) =>
       prec.left(
         "call",
-        seq(field("function", $._expression), $.argument_list),
+        seq(field("function", $._expression), optional("?."), $.argument_list),
       ),
 
     tagged_template_expression: ($) =>
@@ -864,6 +891,7 @@ module.exports = grammar({
       choice(
         seq(field("label", $.identifier), ":", optional(field("value", $._expression))),
         seq(field("label", $.keyword_property), ":", field("value", $._expression)),
+        $.spread,
         $._expression,
       ),
 
@@ -872,13 +900,13 @@ module.exports = grammar({
     member_expression: ($) =>
       prec.left(
         "member",
-        seq(field("object", $._expression), ".", field("property", choice($._property_name, $.type_identifier, $.generic_function, $.number))),
+        seq(field("object", $._expression), choice(".", "?."), field("property", choice($._property_name, $.type_identifier, $.generic_function, $.number))),
       ),
 
     index_expression: ($) =>
       prec.left(
         "member",
-        seq(field("object", $._expression), "[", field("index", $._expression), "]"),
+        seq(field("object", $._expression), optional("?."), "[", field("index", $._expression), "]"),
       ),
 
     // ── Constructors & Variants ─────────────────────────────
@@ -942,6 +970,7 @@ module.exports = grammar({
 
     lambda_parameter: ($) =>
       seq(
+        optional("..."),
         field("name", choice($.identifier, $.object_pattern)),
         optional(seq(":", field("type", $._type_expression))),
       ),

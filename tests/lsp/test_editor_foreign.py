@@ -109,8 +109,14 @@ def test_declaration_file_multiline_identifier_range(lsp, tmp_path):
     assert 'Generic declaration.' in text
 
 
-def test_missing_export_does_not_jump_to_file_top(lsp, tmp_path):
-    uri, source, _ = _project(lsp, tmp_path, 'export function identityExtra() {}\n', 'identity(1)')
+@pytest.mark.parametrize("declaration", [
+    'export function identityExtra() {}\n',
+    'export { missing as identity } from "./implementation";\n',
+    'export * from "./implementation";\n',
+])
+def test_missing_export_does_not_jump_to_file_top(lsp, tmp_path, declaration):
+    (tmp_path / "implementation.ts").write_text("export function identityExtra() {}\n")
+    uri, source, _ = _project(lsp, tmp_path, declaration, 'identity(1)')
     assert def_locations(lsp.goto_definition(uri, *at(source, 'local', nth=1))) == []
 
 
@@ -215,12 +221,12 @@ def test_export_star_and_alias_preserve_foreign_editor_information(lsp, tmp_path
     assert signature["signatures"][0]["parameters"] == [{"label": "value: number"}]
 
 
-@pytest.mark.parametrize("body", [
-    "fn run(local: number): number { local(1) }\n",
-    "fn run(): number {\n    const local = 2\n    local(1)\n}\n",
+@pytest.mark.parametrize("body,expected_type", [
+    ("fn run(local: number): number { local(1) }\n", "number"),
+    ("fn run(): number {\n    const local = 2\n    local(1)\n}\n", "2"),
 ])
 def test_shadowed_foreign_alias_never_uses_foreign_definition_or_signature(
-    lsp, tmp_path, body
+    lsp, tmp_path, body, expected_type
 ):
     target = _barrel(tmp_path)
     source = 'import { increment as local } from "./barrel"\n' + body
@@ -229,7 +235,7 @@ def test_shadowed_foreign_alias_never_uses_foreign_definition_or_signature(
     locations, hover, signature = _foreign_editor_answer(lsp, uri, source, "1)")
     assert all(location["uri"] != target.as_uri() for location in locations)
     assert locations and all(location["uri"] == uri for location in locations)
-    assert "number" in hover
+    assert f"local: {expected_type}" in hover, hover
     assert "Increment a number." not in hover
     assert "original(" not in hover
     assert signature is None or not signature["signatures"]
@@ -308,3 +314,28 @@ def test_plain_object_tuple_diagnostics_follow_member_demand(
     if expected_errors:
         assert errors[0]["code"] == "E059", errors
         assert "typed TypeScript wrapper" in errors[0]["message"], errors
+
+
+def test_invalid_calls_keep_distinct_shadowed_binding_hover_types(lsp, tmp_path):
+    target = _barrel(tmp_path)
+    source = '''import { increment as local } from "./barrel"
+fn first(): number {
+    const local = 2
+    local(1)
+}
+fn second(): string {
+    const local: string = "two"
+    local(1)
+}
+'''
+    uri = (tmp_path / "shadowed_invalid_calls.tg").as_uri()
+    diagnostics = open_doc(lsp, uri, source)
+    assert diagnostics.errors, diagnostics
+    for occurrence, expected, declaration_line in [(0, "2", 2), (1, "string", 6)]:
+        position = at(source, "local(1)", nth=occurrence)
+        hover = hover_text(lsp.hover(uri, *position))
+        assert f"local: {expected}" in hover and "original(" not in hover, hover
+        locations = def_locations(lsp.goto_definition(uri, *position))
+        assert locations and all(location["uri"] == uri for location in locations), locations
+        assert all(location["uri"] != target.as_uri() for location in locations), locations
+        assert locations[0]["range"]["start"]["line"] == declaration_line, locations

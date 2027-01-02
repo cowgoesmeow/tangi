@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use super::{
     Checker, ErrorCode, LiteralPattern, MatchArm, Pattern, PatternKind, Span, StringPatternSegment,
-    Type, VariantPatternFields, expr,
+    Type, VariantPatternFields,
 };
 
 // ── Match Exhaustiveness (delegated to exhaustiveness module) ────
@@ -14,9 +14,7 @@ impl Checker {
         ty: &Type,
         covers: bool,
     ) -> bool {
-        let ty = self
-            .env
-            .resolve_to_concrete(ty, &expr::simple_resolve_type_expr);
+        let ty = self.env.resolve_to_concrete(ty);
         match (&pattern.kind, &ty) {
             (PatternKind::Wildcard | PatternKind::Binding(_), _)
             | (PatternKind::Literal(LiteralPattern::Null), Type::Null) => true,
@@ -36,9 +34,53 @@ impl Checker {
                     members
                         .iter()
                         .find(|(name, _)| name == key)
-                        .is_some_and(|(_, ty)| self.structural_pattern_matches(pattern, ty, covers))
+                        .map_or(!covers, |(_, ty)| {
+                            // Option fields may be absent, even when their payload matches.
+                            (!covers || !ty.is_option())
+                                && self.structural_pattern_matches(pattern, ty, covers)
+                        })
                 })
             }
+            (
+                PatternKind::Variant { name, fields },
+                Type::Union {
+                    name: owner,
+                    variants,
+                },
+            ) => {
+                let variant = name.rsplit('.').next().unwrap_or(name);
+                let Some((_, payload)) = variants.iter().find(|(name, _)| name == variant) else {
+                    return false;
+                };
+                let labels = self.lookup_declared_field_names(owner, variant);
+                (!covers || variants.len() == 1)
+                    && fields.entries().all(|(index, label, pattern)| {
+                        let index = label.map_or(Some(index), |label| {
+                            labels
+                                .as_ref()?
+                                .iter()
+                                .position(|name| name.as_deref() == Some(label))
+                        });
+                        index
+                            .and_then(|index| payload.get(index))
+                            .is_some_and(|ty| self.structural_pattern_matches(pattern, ty, covers))
+                    })
+            }
+            (PatternKind::Tuple(patterns), Type::Tuple(items)) => {
+                patterns.len() == items.len()
+                    && patterns
+                        .iter()
+                        .zip(items)
+                        .all(|(pattern, ty)| self.structural_pattern_matches(pattern, ty, covers))
+            }
+            (PatternKind::Array { elements, rest }, Type::Array(inner)) => {
+                (!covers || (elements.is_empty() && rest.is_some()))
+                    && elements
+                        .iter()
+                        .all(|pattern| self.structural_pattern_matches(pattern, inner, covers))
+            }
+            (PatternKind::StringPattern { .. }, Type::String | Type::StringLiteral(_))
+            | (PatternKind::Range { .. }, Type::Number | Type::NumberLiteral(_)) => !covers,
             (PatternKind::Literal(LiteralPattern::String(value)), Type::StringLiteral(literal)) => {
                 value == literal
             }
@@ -64,16 +106,36 @@ impl Checker {
         }
     }
 
+    fn structural_pattern_field(&mut self, ty: &Type, field: &str, span: Span) -> Type {
+        let ty = self.resolve_type_to_concrete(ty);
+        match ty {
+            Type::TsUnion(members) => {
+                let fields: Vec<Type> = members
+                    .iter()
+                    .map(|member| self.structural_pattern_field(member, field, span))
+                    .collect();
+                if fields.iter().any(|ty| matches!(ty, Type::Unknown)) {
+                    Type::Unknown
+                } else {
+                    Self::union_members(fields)
+                }
+            }
+            Type::Record(fields) => fields
+                .into_iter()
+                .find(|(name, _)| name == field)
+                .map_or(Type::Unknown, |(_, ty)| ty),
+            Type::Unknown | Type::Error => ty,
+            _ => self.resolve_member_type(&ty, field, span),
+        }
+    }
+
     pub(super) fn check_match_exhaustiveness(
         &mut self,
         subject_ty: &Type,
         arms: &[MatchArm],
         span: Span,
     ) {
-        let resolve_named = |ty: &Type| {
-            self.env
-                .resolve_to_concrete(ty, &expr::simple_resolve_type_expr)
-        };
+        let resolve_named = |ty: &Type| self.env.resolve_to_concrete(ty);
         let diagnostics = crate::exhaustiveness::check_match_exhaustiveness(
             subject_ty,
             arms,
@@ -306,11 +368,21 @@ impl Checker {
                 }
             }
             PatternKind::Record { fields } => {
-                let ty = self
-                    .env
-                    .resolve_to_concrete(subject_ty, &expr::simple_resolve_type_expr);
+                let ty = self.env.resolve_to_concrete(subject_ty);
+                let ty = if let Type::TsUnion(members) = ty {
+                    Self::union_members(
+                        members
+                            .into_iter()
+                            .filter(|member| {
+                                self.structural_pattern_matches(pattern, member, false)
+                            })
+                            .collect(),
+                    )
+                } else {
+                    ty
+                };
                 for (field, pat) in fields {
-                    let field_ty = self.resolve_member_type(&ty, field, pat.span);
+                    let field_ty = self.structural_pattern_field(&ty, field, pat.span);
                     self.check_pattern(pat, &field_ty, false);
                 }
             }

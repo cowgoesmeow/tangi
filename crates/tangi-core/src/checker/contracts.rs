@@ -131,3 +131,19 @@ impl Checker {
         }
     }
 }
+
+impl Checker {
+    pub(super) fn is_foreign_contract(&self, contract: &str) -> bool {
+        contract
+            .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$')
+            .any(|name| {
+                self.npm_imports.contains(name)
+                    || self.env.lookup_def_span(name).is_some_and(|id| {
+                        self.expr_types
+                            .resolution()
+                            .foreign_imports
+                            .contains_key(&id)
+                    })
+            })
+    }
+}

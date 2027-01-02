@@ -167,7 +167,8 @@ impl Report {
     fn read(compiler: &PackageCompiler, file: &std::path::Path, source: &str) -> Self {
         let mut report = Self::default();
         let mut diagnostics = match compiler.analyse_path(file, source) {
-            Ok(pass) => {
+            Ok(mut pass) => {
+                compiler.validate_pass(file, source, &mut pass);
                 report.symbols(&pass.analysed);
                 pass.analysed.diagnostics
             }

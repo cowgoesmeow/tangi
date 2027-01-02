@@ -1037,7 +1037,7 @@ fn formatting_check_fails_for_skipped_files_without_writing() {
         )));
     }
     assert_eq!(fs::read_to_string(root.join("main.tg")).unwrap(), raw);
-    success(root, &["fmt", "."]);
+    assert!(!run(root, &["fmt", "."]).status.success());
     assert_eq!(fs::read_to_string(root.join("bad.tg")).unwrap(), broken);
 }
 
@@ -1049,7 +1049,7 @@ fn formatting_reports_unsafe_comment_location_without_writing() {
     put(root, "comment.tg", source);
     for args in [vec!["fmt", "--check", "."], vec!["fmt", "."]] {
         let output = run(root, &args);
-        assert_eq!(output.status.success(), !args.contains(&"--check"));
+        assert!(!output.status.success());
         let err = String::from_utf8_lossy(&output.stderr);
         assert!(
             err.contains("comment.tg:2:13: unsafe comment change:"),
@@ -1059,6 +1059,91 @@ fn formatting_reports_unsafe_comment_location_without_writing() {
         assert!(err.contains("move the comment to its own line"), "{err}");
         assert_eq!(fs::read_to_string(root.join("comment.tg")).unwrap(), source);
     }
+}
+
+#[test]
+fn formatting_private_storage_r1_control_preserves_check_and_idempotence() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let source = "#[class]\nexport struct Counter { private values: Array<number> = [] }\nimpl Counter { export fn size(self): number { self.values.length } }\n";
+    put(root, "private.tg", source);
+    success(root, &["check", "private.tg"]);
+    assert!(
+        !run(root, &["fmt", "--check", "private.tg"])
+            .status
+            .success()
+    );
+    assert_eq!(fs::read_to_string(root.join("private.tg")).unwrap(), source);
+    success(root, &["fmt", "private.tg"]);
+    let formatted = fs::read_to_string(root.join("private.tg")).unwrap();
+    assert!(
+        formatted.contains("private values: Array<number> = []"),
+        "{formatted}"
+    );
+    success(root, &["check", "private.tg"]);
+    success(root, &["fmt", "--check", "private.tg"]);
+    success(root, &["fmt", "private.tg"]);
+    assert_eq!(
+        fs::read_to_string(root.join("private.tg")).unwrap(),
+        formatted
+    );
+}
+
+#[test]
+fn formatting_type_test_bindings_ignores_only_their_generated_offsets() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let source = "fn lead():boolean{true}\nfn classify(value:unknown):boolean{match value{is string->true,_->false}}\n";
+    put(root, "patterns.tg", source);
+    let check = run(root, &["fmt", "--check", "patterns.tg"]);
+    assert!(!check.status.success());
+    assert!(!String::from_utf8_lossy(&check.stderr).contains("unsafe program change"));
+    assert_eq!(
+        fs::read_to_string(root.join("patterns.tg")).unwrap(),
+        source
+    );
+    success(root, &["fmt", "patterns.tg"]);
+    let formatted = fs::read_to_string(root.join("patterns.tg")).unwrap();
+    assert!(formatted.contains("is string -> true"), "{formatted}");
+    success(root, &["fmt", "--check", "patterns.tg"]);
+    assert_eq!(
+        fs::read_to_string(root.join("patterns.tg")).unwrap(),
+        formatted
+    );
+}
+
+#[test]
+fn formatting_overload_signatures_preserves_semicolons_and_contract_comments() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let source = "/// count contract\nexport fn choose(kind:\"count\"):number; // count\n\
+                  /// label contract\nexport fn choose(kind:\"label\"):string;\n\
+                  export fn choose(kind){match kind{\"count\"->1,_->\"label\"}}\n";
+    put(root, "overloads.tg", source);
+    let output = run(root, &["fmt", "--check", "overloads.tg"]);
+    assert!(!output.status.success());
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("unsafe program change"));
+    assert_eq!(
+        fs::read_to_string(root.join("overloads.tg")).unwrap(),
+        source
+    );
+    success(root, &["fmt", "overloads.tg"]);
+    let formatted = fs::read_to_string(root.join("overloads.tg")).unwrap();
+    assert!(
+        formatted.contains("export fn choose(kind: \"count\"): number; // count"),
+        "{formatted}"
+    );
+    assert!(
+        formatted.contains("export fn choose(kind: \"label\"): string;"),
+        "{formatted}"
+    );
+    assert!(formatted.contains("/// count contract"), "{formatted}");
+    assert!(formatted.contains("/// label contract"), "{formatted}");
+    success(root, &["fmt", "--check", "overloads.tg"]);
+    assert_eq!(
+        fs::read_to_string(root.join("overloads.tg")).unwrap(),
+        formatted
+    );
 }
 
 #[test]

@@ -1,5 +1,5 @@
-//! An overloaded interface cannot be projected as a single union-returning
-//! function. Ask TSRS to compare the checked overload set to the original type.
+//! Foreign contracts are compared by TSRS against the original declaration.
+//! Projecting a foreign interface into a native record loses brands and overloads.
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::path::Path;
@@ -7,12 +7,13 @@ use std::path::Path;
 use super::{TsrsResolver, probe_gen};
 use crate::diagnostic::Diagnostic;
 use crate::lexer::span::Span;
-use crate::parser::ast::{ExprId, ItemKind, Program, TypedProgram};
+use crate::parser::ast::{FunctionDecl, ItemKind, Program, TypedProgram};
 use crate::resolve::ResolvedImports;
 
 pub(crate) struct ContractProbe {
     source: String,
-    checks: Vec<(ExprId, Span, String, Vec<Option<String>>)>,
+    checks: Vec<(Span, String, FunctionDecl)>,
+    values: Vec<(Span, String, crate::parser::ast::ExprId)>,
 }
 
 impl ContractProbe {
@@ -20,7 +21,13 @@ impl ContractProbe {
         program: &Program,
         imports: &HashMap<String, ResolvedImports>,
     ) -> Option<Self> {
-        if !program.items.iter().any(|item| matches!(&item.kind, ItemKind::Function(f) if f.overload && !f.satisfies.is_empty())) { return None; }
+        if !program.items.iter().any(|item| match &item.kind {
+            ItemKind::Function(f) => !f.satisfies.is_empty(),
+            ItemKind::Const(c) => !c.satisfies.is_empty(),
+            _ => false,
+        }) {
+            return None;
+        }
         let mut source = String::new();
         let mut foreign = HashSet::new();
         for item in &program.items {
@@ -47,27 +54,34 @@ impl ContractProbe {
                 _ => {}
             }
         }
+        source.push_str("type TangiOption<T> = T | undefined;\n");
         let mut checks = Vec::new();
+        let mut values = Vec::new();
+        let is_foreign = |name: &str| {
+            name.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$')
+                .any(|part| foreign.iter().any(|name| name.as_str() == part))
+        };
         for item in &program.items {
-            if let ItemKind::Function(f) = &item.kind
-                && f.overload
-            {
+            if let ItemKind::Function(f) = &item.kind {
                 for name in &f.satisfies {
-                    if foreign.contains(name) {
-                        checks.push((
-                            f.body.id,
-                            item.span,
-                            name.clone(),
-                            f.params
-                                .iter()
-                                .map(|p| p.type_ann.as_ref().map(probe_gen::type_expr_to_ts))
-                                .collect(),
-                        ));
+                    if is_foreign(name) {
+                        checks.push((item.span, name.clone(), f.clone()));
+                    }
+                }
+            }
+            if let ItemKind::Const(c) = &item.kind {
+                for name in &c.satisfies {
+                    if is_foreign(name) {
+                        values.push((item.span, name.clone(), c.value.id));
                     }
                 }
             }
         }
-        (!checks.is_empty()).then_some(Self { source, checks })
+        (!checks.is_empty() || !values.is_empty()).then_some(Self {
+            source,
+            checks,
+            values,
+        })
     }
 }
 
@@ -79,54 +93,103 @@ impl TsrsResolver {
         program: &TypedProgram,
     ) -> Result<Vec<Diagnostic>, String> {
         let mut regions = Vec::new();
-        for (index, (id, span, name, annotations)) in probe.checks.into_iter().enumerate() {
-            let Some(dispatch) = program.resolution.overloads.get(&id) else {
-                continue;
-            };
-            let Some(function) = program.items.iter().find_map(|item| match &item.kind {
-                ItemKind::Function(f) if f.body.id == id => Some(f),
-                _ => None,
-            }) else {
-                continue;
-            };
-            let render = |ty: &crate::checker::Type| {
-                crate::checker::inferred_type_annotation(ty, span, &mut |id| {
-                    program
-                        .resolution
-                        .generic_names
-                        .get(&id)
-                        .cloned()
-                        .unwrap_or_default()
-                })
-                .map(|ty| probe_gen::type_expr_to_ts(&ty))
-                .ok_or_else(|| format!("cannot represent a signature of {}", function.name))
-            };
+        for (index, (span, name, function)) in probe.checks.into_iter().enumerate() {
             let start = probe.source.len();
-            let generics = probe_gen::function_type_params_to_ts(&function.type_params);
-            let last_required = function.params.iter().rposition(|p| p.default.is_none());
-            for (key, result) in dispatch.signatures() {
-                let mut params = Vec::new();
-                for (i, p) in function.params.iter().enumerate() {
-                    let ty = if i == dispatch.slot {
-                        render(&key)?
-                    } else {
-                        annotations[i].clone().ok_or_else(|| {
-                            format!("annotate parameter {} to check {name}", p.name)
-                        })?
-                    };
-                    let optional = p.default.is_some() && last_required.is_none_or(|last| i > last);
-                    params.push(format!("p{i}{}: {ty}", if optional { "?" } else { "" }));
+            // Written overloads alone are public. Never manufacture contracts
+            // from implementation branches or expose its broad signature.
+            let signatures = if function.overload_signatures.is_empty() {
+                std::slice::from_ref(&function)
+            } else {
+                function.overload_signatures.as_slice()
+            };
+            for signature in signatures {
+                let generics = probe_gen::function_type_params_to_ts(&signature.type_params);
+                let mut params = Vec::with_capacity(signature.params.len());
+                for (i, param) in signature.params.iter().enumerate() {
+                    let mut param = param.clone();
+                    if param.type_ann.is_none() {
+                        param.type_ann =
+                            program.resolution.inferred_params.get(&param.span).cloned();
+                    }
+                    if param.type_ann.is_none() {
+                        return Err(format!("annotate parameter {} to check {name}", param.name));
+                    }
+                    params.push(probe_gen::parameter_to_ts(
+                        &param,
+                        signature.params[i..].iter().all(|p| p.default.is_some()),
+                    ));
                 }
+                let inferred;
+                let result = if let Some(ty) = &signature.return_type {
+                    ty
+                } else if let Some(ty) = program.resolution.inferred_returns.get(&function.body.id)
+                {
+                    ty
+                } else {
+                    let body = program
+                        .items
+                        .iter()
+                        .find_map(|item| match &item.kind {
+                            ItemKind::Function(f) if f.body.id == function.body.id => {
+                                Some(&f.body.ty)
+                            }
+                            _ => None,
+                        })
+                        .ok_or_else(|| format!("missing checked body of {}", function.name))?;
+                    inferred = crate::checker::inferred_type_annotation(body, span, &mut |id| {
+                        program
+                            .resolution
+                            .generic_names
+                            .get(&id)
+                            .cloned()
+                            .unwrap_or_default()
+                    })
+                    .ok_or_else(|| {
+                        format!("cannot represent the return type of {}", function.name)
+                    })?;
+                    &inferred
+                };
+                let result = probe_gen::type_expr_to_ts(result);
+                let result = if signature.async_fn && !result.starts_with("Promise<") {
+                    format!("Promise<{result}>")
+                } else {
+                    result
+                };
                 let _ = writeln!(
                     probe.source,
-                    "declare function $actual{index}{generics}({}): {};",
-                    params.join(", "),
-                    render(result)?
+                    "declare function $actual{index}{generics}({}): {result};",
+                    params.join(", ")
                 );
             }
             let _ = writeln!(
                 probe.source,
                 "export const $check{index}: {name} = $actual{index};"
+            );
+            regions.push((start..probe.source.len(), span));
+        }
+        for (index, (span, name, id)) in probe.values.into_iter().enumerate() {
+            let value = program
+                .items
+                .iter()
+                .find_map(|item| match &item.kind {
+                    ItemKind::Const(c) if c.value.id == id => Some(&c.value),
+                    _ => None,
+                })
+                .ok_or_else(|| format!("missing checked value for {name}"))?;
+            let annotation = crate::checker::inferred_type_annotation(&value.ty, span, &mut |id| {
+                program
+                    .resolution
+                    .generic_names
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_default()
+            })
+            .ok_or_else(|| format!("cannot represent the checked value for {name}"))?;
+            let ty = probe_gen::type_expr_to_ts(&annotation);
+            let start = probe.source.len();
+            let _ = writeln!(
+                probe.source,
+                "declare const $value{index}: {ty};\nexport const $valueCheck{index}: {name} = $value{index};"
             );
             regions.push((start..probe.source.len(), span));
         }

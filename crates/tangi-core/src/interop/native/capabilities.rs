@@ -78,20 +78,28 @@ fn selected_fields_survive_an_opaque_recursive_builder() {
 }
 
 #[test]
-fn unsupported_types_name_the_construct_and_remediation() {
+fn symbols_project_and_unsupported_types_name_the_construct_and_remediation() {
     let dir = tempfile::tempdir().unwrap();
     let mut project = Project::open(dir.path()).unwrap();
-    let source = "declare const integer: bigint; declare const token: unique symbol;";
+    let source = "declare const integer: bigint; declare const token: unique symbol; declare const key: symbol;";
     let file = dir.path().join("main.ts");
     let snapshot = project.snapshot(&file, source).unwrap();
-    for (binding, spelling) in [("integer", "bigint"), ("token", "unique symbol")] {
-        let error = snapshot
-            .type_at(source.find(binding).unwrap())
-            .unwrap()
-            .project()
-            .unwrap_err();
-        assert!(error.contains(spelling), "{error}");
-        assert!(error.contains("typed TypeScript wrapper"), "{error}");
-        assert!(!error.contains("flags"), "{error}");
+    for binding in ["token", "key"] {
+        assert_eq!(
+            snapshot
+                .type_at(source.find(binding).unwrap())
+                .unwrap()
+                .project()
+                .unwrap(),
+            TsType::Named("symbol".into())
+        );
     }
+    let error = snapshot
+        .type_at(source.find("integer").unwrap())
+        .unwrap()
+        .project()
+        .unwrap_err();
+    assert!(error.contains("bigint"), "{error}");
+    assert!(error.contains("typed TypeScript wrapper"), "{error}");
+    assert!(!error.contains("flags"), "{error}");
 }

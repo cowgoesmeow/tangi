@@ -73,6 +73,24 @@ fn cold_cache_rejection_preserves_new_context_and_ambient_invalidation() {
 }
 
 #[test]
+fn checking_foreign_imports_does_not_emit_the_static_config_as_a_dependency() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    run(root, &["config", "init", "--runtime", "browser"], true);
+    fs::write(root.join("flag.ts"), "export const flag: boolean = true").unwrap();
+    fs::write(
+        root.join("main.tg"),
+        "import { flag } from \"./flag\"\nexport const result = if flag { 1 } else { 2 }",
+    )
+    .unwrap();
+    run(root, &["check", "main.tg"], true);
+    assert!(!root.join(".tangi/tangi.config.ts").exists());
+    run(root, &["build", "main.tg"], true);
+    assert!(root.join(".tangi/main.ts").exists());
+    assert!(!root.join(".tangi/tangi.config.ts").exists());
+}
+
+#[test]
 fn browser_build_accepts_literal_and_narrowed_boolean_conditions() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

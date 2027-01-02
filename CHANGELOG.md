@@ -1,5 +1,14 @@
 # Changelog
 
+## [Tangi 0.53.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.53.0)
+
+- **Breaking:** [Write overload signatures](https://tangi.cowgoesmoo.org/tutorials/roster/#give-each-screen-the-result-it-asked-for) above a single implementation instead of deriving them from match arms. Explicit constructors now take positional JavaScript arguments. [Upgrade a service error](https://tangi.cowgoesmoo.org/tutorials/dispatch/#keep-the-original-error).
+- [Match and spread existing record layouts](https://tangi.cowgoesmoo.org/tutorials/roster/#read-a-roster-saved-by-another-app) without losing extra fields. [Forward generic argument tuples](https://tangi.cowgoesmoo.org/tutorials/roster/#count-requests-without-changing-the-call) without changing arity or promise identity.
+- [Validate incoming requests](https://tangi.cowgoesmoo.org/tutorials/dispatch/#decode-once) through Standard Schema, retaining transformed outputs and issue paths. Use a single `Option` around nullable data instead of nesting indistinguishable absence states.
+- [Join independent work](https://tangi.cowgoesmoo.org/tutorials/dispatch/#start-independent-reads-together), handle background rejections and preserve the timing of direct returns, explicit awaits and cleanup.
+- [Use a checked catalog](https://tangi.cowgoesmoo.org/tutorials/dispatch/#let-the-catalog-define-the-routes) for literal keys and tuple elements, and [search with a value-producing loop](https://tangi.cowgoesmoo.org/tutorials/dispatch/#stop-at-the-first-open-station). Native collections and record spreads retain JavaScript behavior.
+- `tangi check` validates generated TypeScript and declaration diagnostics in memory. The formatter checks that rewriting preserves the program, including private fields.
+
 ## [Tangi 0.52.0](https://github.com/cowgoesmeow/tangi/releases/tag/v0.52.0)
 
 - [Return the right shape for each caller](https://tangi.cowgoesmoo.org/tutorials/roster/#give-each-screen-the-result-it-asked-for) with checked overloads, pattern alternatives, generic defaults and `NoInfer`. Keep foreign types intact across callbacks and builder chains.

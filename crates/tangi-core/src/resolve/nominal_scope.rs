@@ -230,11 +230,14 @@ fn rewrite_expr(
         TypeExprKind::Function {
             params,
             return_type,
+            type_params,
         } => {
+            let mut parameters = parameters.to_vec();
+            parameters.extend(type_params.iter().map(|p| p.name.clone()));
             for param in params {
-                rewrite_expr(&mut param.type_ann, identities, parameters);
+                rewrite_expr(&mut param.type_ann, identities, &parameters);
             }
-            rewrite_expr(return_type, identities, parameters);
+            rewrite_expr(return_type, identities, &parameters);
         }
         TypeExprKind::Array(inner) => rewrite_expr(inner, identities, parameters),
         TypeExprKind::Tuple(parts) | TypeExprKind::Intersection(parts) => {

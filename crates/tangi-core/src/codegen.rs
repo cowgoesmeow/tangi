@@ -336,6 +336,7 @@ pub(crate) fn unaryop_str(op: UnaryOp) -> &'static str {
         UnaryOp::Not => "!",
         UnaryOp::Readonly => "",
         UnaryOp::New => "new ",
+        UnaryOp::Optional => "?.",
     }
 }
 
@@ -360,6 +361,16 @@ pub(crate) fn collect_constructor_names(program: &TypedProgram) -> HashSet<Strin
 
 fn collect_constructors_from_expr(expr: &TypedExpr, names: &mut HashSet<String>) {
     match &expr.kind {
+        ExprKind::While { condition, body } => {
+            collect_constructors_from_expr(condition, names);
+            collect_constructors_from_expr(body, names);
+        }
+        ExprKind::Loop { body } => collect_constructors_from_expr(body, names),
+        ExprKind::Break(value) => {
+            if let Some(value) = value {
+                collect_constructors_from_expr(value, names);
+            }
+        }
         ExprKind::For { iterable, body, .. } => {
             collect_constructors_from_expr(iterable, names);
             collect_constructors_from_expr(body, names);
@@ -555,6 +566,16 @@ pub(crate) fn collect_value_names_from_expr<T>(
                         collect_value_names_from_expr(e, names);
                     }
                 }
+            }
+        }
+        ExprKind::While { condition, body } => {
+            collect_value_names_from_expr(condition, names);
+            collect_value_names_from_expr(body, names);
+        }
+        ExprKind::Loop { body } => collect_value_names_from_expr(body, names),
+        ExprKind::Break(value) => {
+            if let Some(value) = value {
+                collect_value_names_from_expr(value, names);
             }
         }
         ExprKind::For { iterable, body, .. } => {

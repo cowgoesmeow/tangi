@@ -327,7 +327,13 @@ impl Lowerer<'_> {
         let exprs = self.lower_child_exprs(node);
         let object = exprs.into_iter().next()?;
         // Find the field name: the token AFTER the DOT
-        let mut found_dot = false;
+        let mut found_dot = matches!(
+            object.kind,
+            ExprKind::Unary {
+                op: UnaryOp::Optional,
+                ..
+            }
+        );
         let mut field = String::new();
         let mut field_span = span;
         for token in node.children_with_tokens() {
@@ -688,6 +694,21 @@ impl Lowerer<'_> {
 
         match node.kind() {
             SyntaxKind::FOR_EXPR => self.lower_for_node(node, span),
+            SyntaxKind::WHILE_EXPR => {
+                let mut children = node.children();
+                let condition = Box::new(self.lower_expr_node(&children.next()?)?);
+                let body = Box::new(self.lower_expr_node(&children.next()?)?);
+                Some(self.expr(ExprKind::While { condition, body }, span))
+            }
+            SyntaxKind::LOOP_EXPR => {
+                let body = Box::new(self.lower_expr_node(&node.children().next()?)?);
+                Some(self.expr(ExprKind::Loop { body }, span))
+            }
+            SyntaxKind::BREAK_EXPR => {
+                let value = self.lower_first_expr(node).map(Box::new);
+                Some(self.expr(ExprKind::Break(value), span))
+            }
+            SyntaxKind::CONTINUE_EXPR => Some(self.expr(ExprKind::Continue, span)),
             SyntaxKind::THROW_EXPR => {
                 let value = self.lower_child_exprs(node).into_iter().next()?;
                 Some(self.expr(ExprKind::Throw(Box::new(value)), span))
@@ -923,6 +944,20 @@ impl Lowerer<'_> {
         for child_or_token in node.children_with_tokens() {
             match child_or_token {
                 rowan::NodeOrToken::Node(child) => {
+                    if child.kind() == SyntaxKind::TYPE_EXPR
+                        && node.kind() == SyntaxKind::BINARY_EXPR
+                        && self.find_binary_op(node) == Some(super::BinOp::Is)
+                    {
+                        if let Some(target) = self.lower_type_expr(&child) {
+                            exprs.push(self.expr(
+                                ExprKind::Identifier(crate::parser::ast::type_expr_to_string(
+                                    &target,
+                                )),
+                                self.node_span(&child),
+                            ));
+                        }
+                        continue;
+                    }
                     if let Some(expr) = self.lower_expr_node(&child) {
                         exprs.push(expr);
                     }
@@ -1271,6 +1306,8 @@ impl Lowerer<'_> {
             );
             vec![Param {
                 name: synthetic_name,
+                field_binding: false,
+                rest: false,
                 type_ann: None,
                 default: None,
                 destructure: Some(ParamDestructure::Object(fields)),
@@ -1281,6 +1318,8 @@ impl Lowerer<'_> {
                 .into_iter()
                 .map(|name| Param {
                     name,
+                    field_binding: false,
+                    rest: false,
                     type_ann: None,
                     default: None,
                     destructure: None,
@@ -1387,6 +1426,8 @@ fn visit_pipe_projections(expr: &mut Expr, visit: &mut impl FnMut(&mut Expr)) {
         | ExprKind::Match { .. }
         | ExprKind::Block(_)
         | ExprKind::For { .. }
+        | ExprKind::While { .. }
+        | ExprKind::Loop { .. }
         | ExprKind::Collect(_)
         | ExprKind::DotShorthand { .. } => false,
         ExprKind::Member { .. } => {

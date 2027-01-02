@@ -131,7 +131,20 @@ pub fn is_ts_utility_type(name: &str) -> bool {
 }
 
 pub fn is_tangi_native_utility_type(name: &str) -> bool {
-    matches!(name, TYPE_ONE_OF | TYPE_INTERSECT)
+    matches!(
+        name,
+        TYPE_ONE_OF
+            | TYPE_INTERSECT
+            | "__Indexed"
+            | "__ReadonlyField"
+            | "Readonly"
+            | "ElementOf"
+            | "KeyOf"
+            | "ValueOf"
+            | "Override"
+            | "Exclude"
+            | "Extract"
+    )
 }
 
 /// Returns true if the name is a built-in type (not user-defined or npm).

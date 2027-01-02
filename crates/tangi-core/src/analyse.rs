@@ -27,6 +27,7 @@ pub struct ExternTypes {
     pub dts_imports: HashMap<String, Vec<DtsExport>>,
     pub foreign_diagnostics: Vec<Diagnostic>,
     pub foreign_calls: HashMap<crate::parser::ast::ExprId, crate::interop::TsType>,
+    pub foreign_predicates: HashMap<crate::parser::ast::ExprId, (usize, crate::interop::TsType)>,
     pub foreign_constructs: std::collections::HashSet<crate::parser::ast::ExprId>,
     /// Generic type parameter metadata (name + optional default) keyed
     /// by the generic's declaration name. Populated alongside
@@ -124,6 +125,7 @@ pub(crate) fn analyse_at(
     }
     checker.set_missing_npm_packages(inputs.externs.missing_npm_packages);
     checker.foreign_calls = inputs.externs.foreign_calls;
+    checker.foreign_predicates = inputs.externs.foreign_predicates;
     checker.foreign_constructs = inputs.externs.foreign_constructs;
     checker.foreign_query_failed = inputs
         .externs

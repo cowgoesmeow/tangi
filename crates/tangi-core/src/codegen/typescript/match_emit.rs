@@ -555,14 +555,26 @@ impl<'a> TypeScriptGenerator<'a> {
             PatternKind::Record { fields } => {
                 let subj_str = self.emit_projection_string(subject);
                 let ctx = self.ctx;
-                let items = fields.iter().map(|(name, pat)| {
-                    (
-                        format!("{subj_str}.{name}"),
-                        pat,
-                        project_pattern_type(ctx, &subject.ty, None, Some(name), 0),
-                    )
-                });
-                self.emit_field_pattern_conditions(subject.span, items, bindings, captures)
+                let mut docs = vec![pretty::str(format!(
+                    "({subj_str} !== null && (typeof {subj_str} === \"object\" || typeof {subj_str} === \"function\"))"
+                ))];
+                for (name, pat) in fields {
+                    docs.push(pretty::str(format!(
+                        " && \"{}\" in {subj_str}",
+                        escape_string(name)
+                    )));
+                    if !matches!(pat.kind, PatternKind::Wildcard | PatternKind::Binding(_)) {
+                        docs.push(pretty::str(" && "));
+                        let mut field = TypedExpr::synthetic_typed(
+                            ExprKind::Identifier(format!("{subj_str}.{name}")),
+                            subject.span,
+                        );
+                        field.ty =
+                            project_pattern_type(ctx, &subject.ty, None, Some(name), 0).into();
+                        docs.push(self.emit_pattern_condition(&field, pat, bindings, captures));
+                    }
+                }
+                pretty::concat(docs)
             }
             PatternKind::Tuple(patterns) => {
                 let subj_str = self.emit_projection_string(subject);
@@ -611,7 +623,7 @@ impl<'a> TypeScriptGenerator<'a> {
                         elements, &subj_str, subject, bindings, &mut docs, captures,
                     );
                 }
-                pretty::concat(docs)
+                pattern_conjunction(docs)
             }
             PatternKind::Binding(_) | PatternKind::Wildcard => pretty::str("true"),
         }
@@ -848,6 +860,29 @@ fn collect_bindings_inner(
     }
 }
 
+// A flat chain of thousands of && operations creates a left-deep syntax
+// tree that overflows the editor worker stack. Split between predicates,
+// preserving both short-circuit order and the initial length check.
+fn pattern_conjunction(mut docs: Vec<Document>) -> Document {
+    if docs.len() <= 63 {
+        return pretty::concat(docs);
+    }
+    // At very large sizes the host also reaches its control-flow budget.
+    // Evaluate chunks in separate predicates without hoisting any reads.
+    let separate_flow = docs.len() > 1023;
+    let right = docs.split_off((docs.len() / 2) & !1);
+    docs.pop();
+    let group = |part| {
+        let body = pattern_conjunction(part);
+        if separate_flow {
+            pretty::concat([pretty::str("((): boolean => "), body, pretty::str(")()")])
+        } else {
+            pretty::concat([pretty::str("("), body, pretty::str(")")])
+        }
+    };
+    pretty::concat([group(docs), pretty::str(" && "), group(right)])
+}
+
 /// Project the checked subject shape along the same path used by JS accessors.
 /// A nested pattern must not fall back to variant-name-based builtin layouts.
 pub(super) fn project_pattern_type(
@@ -867,6 +902,10 @@ pub(super) fn project_pattern_type(
             }
         }
         Type::Named(name) | Type::Applied { name, .. } => {
+            if let Some(crate::parser::ast::TypeDef::Alias(target)) = ctx.type_defs.get(name) {
+                let resolved = ctx.pattern_field_type(subject, target);
+                return project_pattern_type(ctx, &resolved, variant, field, index);
+            }
             if let Some(variant) = variant
                 && let Some(crate::parser::ast::TypeDef::Union(variants)) = ctx.type_defs.get(name)
             {
@@ -897,6 +936,23 @@ pub(super) fn project_pattern_type(
                 });
             }
             Type::Unknown
+        }
+        Type::TsUnion(members) => {
+            let mut projected = Vec::new();
+            for member in members {
+                let ty = project_pattern_type(ctx, member, variant, field, index);
+                if matches!(ty, Type::Unknown) {
+                    return Type::Unknown;
+                }
+                if !projected.contains(&ty) {
+                    projected.push(ty);
+                }
+            }
+            if projected.len() == 1 {
+                projected.pop().expect("single projected type")
+            } else {
+                Type::TsUnion(projected)
+            }
         }
         Type::Record(fields) => field
             .and_then(|name| fields.iter().find(|(field, _)| field == name))

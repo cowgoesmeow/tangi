@@ -17,3 +17,15 @@ export fn startSession(account: string, token: string, ttlMs: number): Session {
 export fn describeSession(session: Session): PublicSession {
     PublicSession { ...session }
 }
+
+// Only public claims can be requested, and callers keep the selected claim's type.
+export fn sessionClaim(session: PublicSession, key: "account"): string;
+
+export fn sessionClaim(session: PublicSession, key: "expiresAt"): number;
+
+export fn sessionClaim(session, key) {
+    match key {
+        "account" -> session.account,
+        "expiresAt" -> session.expiresAt,
+    }
+}
